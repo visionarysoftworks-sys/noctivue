@@ -51,6 +51,10 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_module::{DataDescription, FuncId as ClifFuncId, Linkage, Module};
 use cranelift_object::{ObjectBuilder, ObjectModule};
 
+use crate::backends::{
+    ArtifactFormat, BackendArtifact, BackendError, BackendOptions, CodegenBackend,
+    OptimizationLevel, TargetSpec,
+};
 use crate::hir::types::Ty;
 use crate::nir::instr::{ConstValue, Instr};
 use crate::nir::module::NirModule;
@@ -149,13 +153,40 @@ pub fn compile_to_object(
     module: &NirModule,
     output_path: &Path,
 ) -> Result<(), CompileError> {
-    // Host-native target: Phase 3's exit criterion is "a native binary",
-    // not cross-compilation (that's M6, IMPLEMENTATION_PLAN.md Phase 7).
+    let bytes = compile_to_object_bytes(module, &BackendOptions::default())?;
+    std::fs::write(output_path, bytes)?;
+    Ok(())
+}
+
+pub fn compile_to_object_bytes(
+    module: &NirModule,
+    options: &BackendOptions,
+) -> Result<Vec<u8>, CompileError> {
+    // The default target is the host; explicit triples flow through the
+    // shared backend options for cross-target object generation.
     let mut flag_builder = settings::builder();
     flag_builder
         .set("is_pic", "true")
         .map_err(|e| CompileError::Cranelift(e.to_string()))?;
-    let isa_builder = cranelift_codegen::isa::lookup(target_lexicon::HOST)
+    let target_triple = match &options.target {
+        TargetSpec::Host => target_lexicon::HOST,
+        TargetSpec::Triple(triple) => triple.parse().map_err(|error| {
+            CompileError::Cranelift(format!("invalid target triple `{triple}`: {error}"))
+        })?,
+    };
+    match options.optimization {
+        OptimizationLevel::Default => {}
+        OptimizationLevel::None => flag_builder
+            .set("opt_level", "none")
+            .map_err(|e| CompileError::Cranelift(e.to_string()))?,
+        OptimizationLevel::Speed => flag_builder
+            .set("opt_level", "speed")
+            .map_err(|e| CompileError::Cranelift(e.to_string()))?,
+        OptimizationLevel::SpeedAndSize => flag_builder
+            .set("opt_level", "speed_and_size")
+            .map_err(|e| CompileError::Cranelift(e.to_string()))?,
+    }
+    let isa_builder = cranelift_codegen::isa::lookup(target_triple)
         .map_err(|e| CompileError::Cranelift(e.to_string()))?;
     let isa = isa_builder
         .finish(settings::Flags::new(flag_builder))
@@ -236,8 +267,29 @@ pub fn compile_to_object(
     let bytes = product
         .emit()
         .map_err(|e| CompileError::Cranelift(e.to_string()))?;
-    std::fs::write(output_path, bytes)?;
-    Ok(())
+    Ok(bytes)
+}
+
+pub struct CraneliftBackend;
+
+impl CodegenBackend for CraneliftBackend {
+    fn compile(
+        &self,
+        module: &NirModule,
+        options: &BackendOptions,
+    ) -> Result<BackendArtifact, BackendError> {
+        let target = match &options.target {
+            TargetSpec::Host => target_lexicon::HOST.to_string(),
+            TargetSpec::Triple(triple) => triple.clone(),
+        };
+        let bytes = compile_to_object_bytes(module, options)
+            .map_err(|error| BackendError::new("cranelift", error.to_string()))?;
+        Ok(BackendArtifact {
+            format: ArtifactFormat::NativeObject,
+            target,
+            bytes,
+        })
+    }
 }
 
 /// Declare every row of `abi::RUNTIME_IMPORTS` as an imported function.

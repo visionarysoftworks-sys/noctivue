@@ -528,58 +528,64 @@ developer using only public tooling.
 **Preconditions:** Phase 6.5 exit criteria met (which subsumes Phase 6/M5 exit criteria for the backend-app side); UI-M1 gate criteria (UI_SPEC.md §4) met or the FFI-wrapped-toolkit fallback in use for the UI side — this phase's WASM/mobile work assumes *a* UI story exists, not necessarily the in-house one.
 
 **Work:**
-1. **WASM backend** — a third NIR lowering target alongside Cranelift
-   and LLVM (COMPILER_ARCHITECTURE.md §5); validate that mode-tagging
-   (NIR.md §2) holds under a genuinely different target (no native
-   pointers/syscalls the way Cranelift assumes) rather than only
-   under native-vs-native variation as M2 validated.
-2. **Web UI target** — the widget-tree runtime (UI-M1/UI-M2) rendering
-   through the WASM backend, so the same Noctivue UI code targets
-   desktop/mobile/web rather than needing a separate web framework.
-3. **REPL & script mode** — `noct repl` on top of the existing
-   interpreter/VM (Phase 1/2 already built these; this is exposing
-   them ergonomically, not new execution machinery), plus a script
-   mode that runs a single `.nv` file without requiring project
-   scaffolding or a `main` boilerplate ceremony, for Python-style
-   one-off use.
-4. **Freestanding native profile** — a native-mode build profile with
-   no managed runtime assumptions and minimal/no heap allocation
-   requirement, for embedded targets (MEMORY_MODEL.md's native mode
-   already supports this in principle; this phase makes it a
-   supported, documented profile rather than an implicit possibility).
-5. **C++ interop shim generator** — per FFI.md §9, scoped to plain
-   functions and simple (non-template, single-inheritance) classes.
-6. **Workspace/multi-package support** — `noct` gains multi-package
-   workspace resolution (shared lockfile across packages in one repo),
-   for large-codebase ergonomics closer to enterprise monorepo norms.
+1. **Backend-neutral code-generation contract** — establish the
+   LLVM-ready NIR-to-artifact interface, adapt Cranelift, and route
+   `noct build` through it without changing its default output.
+2. **Complete native Cranelift lowering** — finish control-flow and
+   aggregate lowering, and differential-test the resulting native
+   programs against the interpreter/VM.
+3. **Load-bearing borrow checking** — enforce ownership and use-after-
+   move rules on native code paths, with focused diagnostics and tests.
+4. **Finish native FFI** — complete the declared native ABI surface and
+   validate calls in both directions across the runtime boundary.
+5. **Reproducibility gates in CI** — test lockfile stability, stdlib
+   parsing, and fresh-clone package behavior so these guarantees cannot
+   regress.
+6. **LLVM backend** — implement a second native adapter against the
+   shared contract, then compare its behavior with Cranelift and the
+   interpreter/VM oracle.
+7. **WASM backend and web UI** — lower the same NIR to WASM, validate
+   mode tagging without native pointers/syscalls, and render the widget
+   tree through that target.
+8. **REPL & script mode** — finish persistent REPL scope on the existing
+   interpreter/VM; `noct run file.nv` already provides script execution
+   without project scaffolding or a `main` ceremony.
+9. **Freestanding native profile** — support and document native builds
+   without managed-runtime assumptions for embedded targets.
+10. **C++ interop shim generator** — per FFI.md §9, scoped to plain
+    functions and simple (non-template, single-inheritance) classes.
+11. **Workspace/multi-package support** — add multi-package resolution
+    with a shared lockfile across packages in one repository.
 
 **Exit criteria:**
-- A Noctivue program compiles and runs correctly through all three
-  backends (Cranelift, LLVM, WASM) from the same source, with
-  differential testing against the Phase 1/2 interpreter/VM oracle
-  (mirroring the Phase 2 exit-criteria pattern).
-- The M4 reference app's UI (if UI-M1 landed) or a comparable widget
-  demo runs in a browser via the WASM backend.
+- The backend facade preserves Cranelift's existing native output and
+  exposes target, optimization, artifact-format, and error information.
+- Control flow, aggregates, borrow checking, and native FFI are covered
+  by focused native tests; supported native behavior agrees with the
+  Phase 1/2 interpreter/VM oracle.
+- CI verifies lockfile stability, stdlib parsing, and fresh-clone
+  behavior.
+- A Noctivue program compiles and runs through Cranelift, LLVM, and WASM
+  from the same source, with differential testing against the oracle.
+- A comparable widget demo runs in a browser via WASM, if UI-M1 landed.
 - `noct repl` supports interactive evaluation with the same semantics
-  as `noct run`; a script-mode `.nv` file runs with zero project
-  scaffolding.
+  as `noct run`, including persistent declarations; script mode remains
+  available without project scaffolding.
 - The FFI.md §9 exit criterion (C++ shim round-trip under a sanitizer)
   is met.
 - A multi-package workspace builds, tests, and locks dependencies
   consistently across its member packages via `noct`.
 
-**Status log (2026-12-02):** Phase 7 is still **NO-GO** while M5's
-deployment/second-team criteria are open, so the work
-below is *in progress only where it does not depend on those gates*.
-Work item 3 is started: `noct repl` is implemented on the M0 interpreter
-(`noct-cli/src/cmd_repl.rs`, CLI tests in `noct-cli/tests/repl.rs`), and
-script mode is already satisfied by `noct run file.nv` with no scaffolding
-or `main` ceremony beyond the language's own entry form. The REPL re-executes
-session declarations per expression and does not yet keep locals across
-prompts — that persistent-scope work, plus the WASM backend, web UI target,
-freestanding profile, C++ shim generator and multi-package workspace,
-remains outstanding. Differential testing against the interpreter/VM
-oracle is unchanged.
+**Status log (2026-12-02):** M6 implementation is underway by user
+direction, while M5 deployment and independent onboarding evidence remain
+open. Work item 1 is in progress: a shared NIR backend contract now wraps
+Cranelift and `noct build` routes through it. `noct repl` is implemented
+on the M0 interpreter (`noct-cli/src/cmd_repl.rs`, CLI tests in
+`noct-cli/tests/repl.rs`), and `noct run file.nv` already supplies script
+mode. The REPL re-executes session declarations per expression and does
+not yet keep locals across prompts. Cranelift completion, borrow checking,
+native FFI, reproducibility CI, LLVM, WASM/web, freestanding builds, C++
+interop, and multi-package workspaces remain outstanding.
 
 ## 11. Phase 8 — M7: Cross-Ecosystem Package Interop
 

@@ -97,19 +97,24 @@ cases before promotion to Confirmed.
 
 ## 5. Backend Strategy
 
-Cranelift first (ADR-003): faster development cycle, easier embedding,
-useful early native codegen, lower initial implementation complexity
-than standing up LLVM integration from day one. LLVM is added later as
-an optional high-optimization backend for release builds. A WASM
-backend is added at M6 (ROADMAP.md §6, ADR-014) for the web target;
-NIR's mode-tagged design (NIR.md §2) was deliberately kept
-backend-agnostic so this is a new lowering target, not a NIR redesign:
+Cranelift is the current native backend (ADR-003). Before adding LLVM,
+the compiler defines a backend-neutral NIR code-generation contract:
+target and optimization options in, an artifact (format, target, bytes)
+out. `noct build` uses this facade, while the existing Cranelift object
+driver remains the implementation behind it. This keeps today's output
+unchanged and makes LLVM and WASM adapters explicit follow-on work.
+
+LLVM remains a planned optimized native backend; WASM is a planned M6
+target (ROADMAP.md §6, ADR-014). NIR's mode-tagged design (NIR.md §2)
+was deliberately kept backend-agnostic so these are new lowering
+targets, not a NIR redesign:
 
 ```text
 NIR
- ├── Cranelift → native/debug builds (default)
- ├── LLVM      → optional optimized/release builds (later milestone)
- └── WASM      → web target (M6)
+ └── backend contract
+      ├── Cranelift → native object (implemented, default)
+      ├── LLVM      → optimized native builds (planned)
+      └── WASM      → web target (planned)
 ```
 
 ## 6. Diagnostics

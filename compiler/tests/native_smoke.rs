@@ -5,14 +5,20 @@
 //! those bytes against `runtime-native` and executing them is the next
 //! step (`noct build`), not this file.
 
-use compiler::backends::cranelift::driver::compile_to_object;
+use compiler::backends::{
+    self, ArtifactFormat, BackendKind, BackendOptions, OptimizationLevel, TargetSpec,
+};
 use compiler::diagnostics::DiagnosticSink;
 use compiler::{lexer, parser, resolver, typeck};
 
 /// Lower `source` through the full frontend to NIR, compile to an object
 /// file in a unique temp dir, assert the object is non-empty, and return
 /// its path (left on disk for inspection on failure).
-fn compile_source_to_object(case: &str, source: &str) -> std::path::PathBuf {
+fn compile_source_to_object(
+    case: &str,
+    source: &str,
+    options: &BackendOptions,
+) -> std::path::PathBuf {
     let mut sink = DiagnosticSink::new();
     let tokens = lexer::lex(source, &mut sink);
     let program = parser::parse(&tokens, &mut sink);
@@ -30,7 +36,14 @@ fn compile_source_to_object(case: &str, source: &str) -> std::path::PathBuf {
     ));
     std::fs::create_dir_all(&dir).expect("create temp dir");
     let obj = dir.join(format!("{case}.o"));
-    compile_to_object(&nir_module, &obj).expect("[{case}] compile_to_object failed");
+    let artifact = backends::compile(BackendKind::Cranelift, &nir_module, options)
+        .expect("[{case}] backend compilation failed");
+    assert_eq!(artifact.format, ArtifactFormat::NativeObject);
+    assert!(
+        !artifact.target.is_empty(),
+        "backend must identify its target"
+    );
+    std::fs::write(&obj, artifact.bytes).expect("write emitted object");
     let meta = std::fs::metadata(&obj).expect("stat emitted object");
     assert!(
         meta.len() > 0,
@@ -49,6 +62,7 @@ fn arithmetic_call_print_and_interp() {
     compile_source_to_object(
         "arithmetic",
         "fn add(a: Int, b: Int) -> Int:\n    a + b\n\nmain():\n    let x = add(20, 22)\n    print(\"{x}\")\n",
+        &BackendOptions::default(),
     );
 }
 
@@ -59,5 +73,15 @@ fn int_division_and_int_return() {
     compile_source_to_object(
         "div",
         "fn main() -> Int:\n    let q = 100 / 4\n    q - 25\n",
+        &BackendOptions::default(),
     );
+}
+
+#[test]
+fn backend_options_configure_cranelift() {
+    let options = BackendOptions {
+        target: TargetSpec::Host,
+        optimization: OptimizationLevel::SpeedAndSize,
+    };
+    compile_source_to_object("optimized", "fn main() -> Int:\n    42\n", &options);
 }
