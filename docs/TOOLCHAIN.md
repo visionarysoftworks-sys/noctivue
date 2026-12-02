@@ -30,7 +30,14 @@ noct fmt        run the official formatter
 noct lint       run the official linter
 noct doc        generate documentation from doc comments
 noct publish    publish to the package registry
+noct repl       interactive evaluation on the interpreter (M6; :help inside)
 ```
+
+Script mode needs no command and no scaffolding: `noct run file.nv` executes
+a single file directly, which is the M6 "one-off script" criterion already
+satisfied by the M0 CLI. The REPL's persistent session scope (locals across
+prompts) is M6 follow-up work; today, top-level declarations entered as
+colon blocks persist and are re-executed for each expression.
 
 AI-facing extensions to this surface are specified separately in
 AI_TOOLING.md (`--json` flags on diagnostics/ast/etc.), since these are a

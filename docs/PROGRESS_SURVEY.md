@@ -51,7 +51,7 @@ what the documentation still claims, and ends with a gated next-step list.
 | **M4** — Networked/data-backed apps | ✅ Landed (rescoped) | HTTP client/server, SQLite, JSON, config, log; blocking-thread executor + sync DB per the dated amendments, not the original async/Postgres wording |
 | **M5** — Production/enterprise hardening | ⚠ Partial (advanced 2026-12-02) | Content store, ADR-027/028/029/030, `noct audit --require-signed` gate, and observability/resilience stdlib surfaces landed; deployment pipeline against a real collector backend and second-team onboarding still open |
 | **Phase 6.5** — Foundation reconciliation | ⚠ Mostly closed, docs stale | Import resolution, re-exports, managed-mode mirror and ARC ownership landed; `IMPLEMENTATION_PLAN.md` §9 still carries the older NO-GO verdict while §13 calls M6 unblocked |
-| **M6** — Multi-target + interop | ❌ Not started | No WASM backend, REPL, freestanding profile, or C++ interop tier |
+| **M6** — Multi-target + interop | ⚠ Started (item 3 only) | `noct repl` landed with CLI tests; script mode is `noct run file.nv`. WASM backend, web UI target, freestanding profile, C++ shim and multi-package workspace not started |
 | **M7** — Cross-ecosystem package interop | ❌ Not started | Five-tier model specified (ADR-015), no implementation |
 | **UI-S0** — ARC runtime prototype | ✅ | ARC runtime + managed builtins reachable from `.nv`, interpreter and VM |
 | **UI-S1** — Widget-tree prototype | ⚠ | `libs/ui` with ownership and identity-diff tests; demo runs; one `.nv` test still fails |
@@ -136,8 +136,10 @@ what the documentation still claims, and ends with a gated next-step list.
 9. **No native UI rendering backend.** `stdlib/gui/*.nv` are
    backend-neutral data contracts; nothing yet turns `WindowConfig` into an
    OS window or submits `DrawCommand`s to a surface (`GUI_FIRST.md`).
-10. **M6/M7 not started.** WASM/web target, REPL/script mode, freestanding
-    embedded profile, scoped C++ interop, and cross-ecosystem package tiers.
+10. **M6/M7 mostly not started.** REPL and script mode landed 2026-12-02
+    (`noct repl`, `noct run file.nv`); WASM/web target, freestanding embedded
+    profile, scoped C++ interop, multi-package workspaces and the
+    cross-ecosystem package tiers remain open.
 
 ## 5. What's next — recommended order before going deep on UI/libraries
 

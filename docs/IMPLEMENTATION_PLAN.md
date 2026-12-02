@@ -570,6 +570,19 @@ developer using only public tooling.
 - A multi-package workspace builds, tests, and locks dependencies
   consistently across its member packages via `noct`.
 
+**Status log (2026-12-02):** Phase 7 is still **NO-GO** while M5's
+deployment/second-team criteria and UI-M1 gate (d) are open, so the work
+below is *in progress only where it does not depend on those gates*.
+Work item 3 is started: `noct repl` is implemented on the M0 interpreter
+(`noct-cli/src/cmd_repl.rs`, CLI tests in `noct-cli/tests/repl.rs`), and
+script mode is already satisfied by `noct run file.nv` with no scaffolding
+or `main` ceremony beyond the language's own entry form. The REPL re-executes
+session declarations per expression and does not yet keep locals across
+prompts — that persistent-scope work, plus the WASM backend, web UI target,
+freestanding profile, C++ shim generator and multi-package workspace,
+remains outstanding. Differential testing against the interpreter/VM
+oracle is unchanged.
+
 ## 11. Phase 8 — M7: Cross-Ecosystem Package Interop
 
 **Preconditions:** Phase 7/M6 exit criteria met — the WASM backend and
