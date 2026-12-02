@@ -35,6 +35,7 @@ mod cmd_audit;
 mod cmd_completions;
 mod cmd_outdated;
 mod cmd_publish;
+mod cmd_repl;
 mod cmd_vendor;
 mod cmd_get;
 mod cmd_clean;
@@ -70,6 +71,7 @@ fn main() {
         Some("outdated")    => cmd_outdated::run(&args[2..]),
         Some("completions") => cmd_completions::run(&args[2..]),
         Some("run-vm")      => cmd_run_vm::run(&args[2..]),
+        Some("repl")        => cmd_repl::run(&args[2..]),
         Some("--version") | Some("-V") => {
             println!("noct {}", env!("CARGO_PKG_VERSION"));
             0
@@ -114,6 +116,7 @@ COMMANDS:
     clean        [Phase 4] Reclaim the content store (and legacy in-tree dirs)
     outdated     [Phase 4] Show newer indexed versions (informational)
     completions  [Phase 4] Print a shell completion stub
+    repl         [Phase 7] Interactive evaluation (noct repl; :help inside)
 
 OPTIONS:
     -h, --help     Print this help message
