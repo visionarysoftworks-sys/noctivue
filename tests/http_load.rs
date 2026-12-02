@@ -40,6 +40,7 @@ const STDLIB_LIBS: &[&str] = &[
     "stdlib/net/http/server.nv",
     "stdlib/db/sqlite.nv",
     "stdlib/db/pool.nv",
+    "stdlib/env/variables.nv",
     // M5 observability: the reference app exposes /metrics built from
     // these values, so the load harness must see the same stdlib as the
     // runnable package (proof and package cannot diverge).
@@ -77,7 +78,17 @@ fn error_texts(sink: &DiagnosticSink) -> Vec<String> {
 fn check(source: &str, what: &str) -> compiler::hir::Module {
     let mut sink = DiagnosticSink::new();
     let tokens = compiler::lexer::lex(source, &mut sink);
-    let program = compiler::parser::parse(&tokens, &mut sink);
+    let mut program = compiler::parser::parse(&tokens, &mut sink);
+    // This harness concatenates root files directly; mirror ModuleGraph's
+    // root-link step so exported declarations are visible to type checking.
+    program.items = program
+        .items
+        .into_iter()
+        .map(|item| match item {
+            compiler::ast::Item::Export(inner) => *inner,
+            other => other,
+        })
+        .collect();
     let program = compiler::resolver::resolve(program, &mut sink);
     let module = compiler::typeck::typecheck(program, &mut sink);
     let errors = error_texts(&sink);
