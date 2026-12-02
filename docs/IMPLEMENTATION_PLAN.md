@@ -325,10 +325,15 @@ developer using only public tooling.
    `noct-cli/tests/audit.rs`). Stdlib M5 surfaces added under
    `stdlib/observability/` and `stdlib/resilience/`, gated by
    `tests/m5_test.rs`. The duplicate ADR-026 numbering was corrected
-   (panic/unwind is now ADR-027). Still open: the deployment pipeline
-   actually running against an OTel/Prometheus backend, observability
-   export wiring, resilience integration in the reference app, and
-   second-team onboarding.
+   (panic/unwind is now ADR-027). The hosted deployment pipeline and
+   observability export are now verified below; still open are resilience
+   integration in the reference app and second-team onboarding.
+- 2026-12-02 — hosted M5 deployment **PASS** (GitHub Actions run
+  `46965351622`): the Compose app became healthy, exposed metrics, exported
+  an OTLP span received by the collector, and passed collector metrics and
+  Prometheus scrape checks. CI run `46965351496` also passed, including
+  signed audit and package gates. The independent second-team onboarding
+  drill remains open, so M5 is not complete.
 
 ## 9. Phase 6.5 — Foundation Reconciliation (Gap Closure Between M5 and M6)
 
@@ -518,18 +523,19 @@ developer using only public tooling.
 - MODULES.md updated: §1 directory-module nesting rules, §5 re-exports, and §4.1 diagnostic gaps all marked **Decided**.
 
 **Go/No-Go for Phase 7 (M6):**
-- **Phase 6/M5 exit criteria met?** **NO.** Phase 6 exit criteria (IMPLEMENTATION_PLAN.md §8 lines 284–300) require: deployed reference app with metrics/traces, `noct audit` clean with signing enforced, second-team onboarding, content-store met. Only content-store is met (2026-09-26). The rest are open.
+- **Phase 6/M5 exit criteria met?** **NO.** The content-store criterion was met (2026-09-26); hosted deployment, metrics/traces, and signed audit gates passed in run `46965351622`. The independent second-team onboarding criterion remains open.
 - **UI-M1 gate criteria met? (amended 2026-12-02)** **NO.** Measured this snapshot: (a) ARC real workload **PASS** (`libs/ui/tests/ownership_test.nv`, 5/5 on the interpreter); (b) non-owning ratio **PASS** at half the bar; (c) re-render performance **PASS** as of 2026-12-02 — N0 identical 0 ms, N1 one-leaf change at 1,000 nodes 13 ms against a ≤16 ms budget, after replacing the O(N²) index walk with a one-pass `arc_identity_diff_builtin`; (d) dogfooding ergonomics **PASS as a baseline** — `libs/ui/tests/ui_test.nv` is 4/4 green and `examples/ui_demo` completes with package imports and reports a live frame/edit result; CI now pins both commands. Independent developer review remains recommended but is no longer unassessed.
 - **FFI-wrapped toolkit fallback genuinely in place?** **NO.** No native-mode FFI-wrapped UI toolkit exists; ADR-001 fallback is architectural intent, not implemented code.
-- **Conclusion (amended 2026-12-02):** **NO-GO for Phase 7 stands, but for a narrower reason.** Phase 6.5's foundation work (imports, re-exports, managed-mode mirror, ARC ownership, diagnostic gaps) has landed; the remaining blocker is M5's exit criteria (deployment pipeline, enforced signing/audit, observability, second-team onboarding). Baseline UI-M1 dogfooding now passes through automated package and application runs. Phase 7 must not start until M5 closes.
+- **Conclusion (amended 2026-12-02):** **NO-GO for Phase 7 stands, but for a narrower reason.** Phase 6.5's foundation work (imports, re-exports, managed-mode mirror, ARC ownership, diagnostic gaps) has landed; the remaining M5 exit blocker is the independent second-team onboarding drill. Baseline UI-M1 dogfooding now passes through automated package and application runs. Phase 7 must not start until M5 closes.
 
 ## 10. Phase 7 — M6: Multi-Target Compilation & Interop Expansion
 
 **Preconditions:** Phase 6.5 exit criteria met (which subsumes Phase 6/M5 exit criteria for the backend-app side); UI-M1 gate criteria (UI_SPEC.md §4) met or the FFI-wrapped-toolkit fallback in use for the UI side — this phase's WASM/mobile work assumes *a* UI story exists, not necessarily the in-house one.
 
 **Work:**
-1. **Backend-neutral code-generation contract** — establish the
-   LLVM-ready NIR-to-artifact interface, adapt Cranelift, and route
+1. **Backend-neutral code-generation contract (complete 2026-12-02)** —
+   established the LLVM-ready NIR-to-artifact interface, adapted
+   Cranelift, and routed
    `noct build` through it without changing its default output.
 2. **Complete native Cranelift lowering** — finish control-flow and
    aggregate lowering, and differential-test the resulting native
@@ -538,9 +544,10 @@ developer using only public tooling.
    move rules on native code paths, with focused diagnostics and tests.
 4. **Finish native FFI** — complete the declared native ABI surface and
    validate calls in both directions across the runtime boundary.
-5. **Reproducibility gates in CI** — test lockfile stability, stdlib
-   parsing, and fresh-clone package behavior so these guarantees cannot
-   regress.
+5. **Reproducibility gates in CI (already covered)** — the CI workflow
+   tests package-lock behavior, stdlib parsing, fresh-checkout fixtures,
+   differential execution, and project scaffolds; run `46965351496`
+   passed these gates.
 6. **LLVM backend** — implement a second native adapter against the
    shared contract, then compare its behavior with Cranelift and the
    interpreter/VM oracle.
@@ -577,14 +584,16 @@ developer using only public tooling.
   consistently across its member packages via `noct`.
 
 **Status log (2026-12-02):** M6 implementation is underway by user
-direction, while M5 deployment and independent onboarding evidence remain
-open. Work item 1 is in progress: a shared NIR backend contract now wraps
-Cranelift and `noct build` routes through it. `noct repl` is implemented
+direction. M5's hosted deployment evidence has passed; the independent
+second-team onboarding criterion remains open. Work item 1 is complete:
+a shared NIR backend contract now wraps Cranelift and `noct build` routes
+through it. Existing CI reproducibility gates pass in run
+`46965351496`. `noct repl` is implemented
 on the M0 interpreter (`noct-cli/src/cmd_repl.rs`, CLI tests in
 `noct-cli/tests/repl.rs`), and `noct run file.nv` already supplies script
 mode. The REPL re-executes session declarations per expression and does
 not yet keep locals across prompts. Cranelift completion, borrow checking,
-native FFI, reproducibility CI, LLVM, WASM/web, freestanding builds, C++
+native FFI, LLVM, WASM/web, freestanding builds, C++
 interop, and multi-package workspaces remain outstanding.
 
 ## 11. Phase 8 — M7: Cross-Ecosystem Package Interop

@@ -49,12 +49,12 @@ what the documentation still claims, and ends with a gated next-step list.
 | **M2** — Native compilation (Cranelift) | ✅ Complete | Control flow and aggregate lowering, native move checks, C `strlen` FFI, and dashboard interpreter/VM/native differential regression |
 | **M3** — Stdlib + package manager + fmt + LSP | ✅ Implemented | Manifest `nestpkg.nvpm`, lockfile, content store, 18 CLI commands, LSP protocol tests; a fresh formal "second developer" re-verification is not recorded in this snapshot |
 | **M4** — Networked/data-backed apps | ✅ Landed (rescoped) | HTTP client/server, SQLite, JSON, config, log; blocking-thread executor + sync DB per the dated amendments, not the original async/Postgres wording |
-| **M5** — Production/enterprise hardening | ⚠ Partial (advanced 2026-12-02) | Content store, ADR-027/028/029/030, `noct audit --require-signed` gate, and observability/resilience stdlib surfaces landed; deployment pipeline against a real collector backend and second-team onboarding still open |
+| **M5** — Production/enterprise hardening | ⚠ Partial (advanced 2026-12-02) | Content store, ADR-027/028/029/030, signed audit, and observability/resilience surfaces landed; hosted Docker deployment, OTLP collector receipt, and Prometheus scrape passed (run `46965351622`); second-team onboarding remains open |
 | **Phase 6.5** — Foundation reconciliation | ⚠ Mostly closed, docs stale | Import resolution, re-exports, managed-mode mirror and ARC ownership landed; `IMPLEMENTATION_PLAN.md` §9 still carries the older NO-GO verdict while §13 calls M6 unblocked |
-| **M6** — Multi-target + interop | ⚠ Started (item 3 only) | `noct repl` landed with CLI tests; script mode is `noct run file.nv`. WASM backend, web UI target, freestanding profile, C++ shim and multi-package workspace not started |
+| **M6** — Multi-target + interop | ⚠ Started | Backend contract and Cranelift adapter route `noct build` through the facade; existing reproducibility gates pass in CI run `46965351496`; `noct repl` has CLI tests and script mode is `noct run file.nv`. Cranelift completion, borrow-checking, native FFI, LLVM, WASM/web, freestanding profile, C++ shim, and multi-package workspace remain |
 | **M7** — Cross-ecosystem package interop | ❌ Not started | Five-tier model specified (ADR-015), no implementation |
 | **UI-S0** — ARC runtime prototype | ✅ | ARC runtime + managed builtins reachable from `.nv`, interpreter and VM |
-| **UI-S1** — Widget-tree prototype | ⚠ | `libs/ui` with ownership and identity-diff tests; demo runs; one `.nv` test still fails |
+| **UI-S1** — Widget-tree prototype | ⚠ | `libs/ui` ownership, identity-diff, and re-render tests pass 4/4; `examples/ui_demo` runs end-to-end |
 | **UI-M1** — Promotion to production | ⚠ | Gate (a) PASS, (b) PASS at half the bar, (c) PASS at ≤16 ms budget, (d) PASS as baseline: `libs/ui` tests 4/4 and `examples/ui_demo` run end-to-end with import-aware package resolution |
 | **UI-M2** — Enterprise UI | ❌ | No rendering targets committed; no window/surface backend |
 
@@ -127,8 +127,10 @@ what the documentation still claims, and ends with a gated next-step list.
    (retry/circuit-breaker/graceful shutdown) stdlib values exist and are
    gated by `tests/m5_test.rs`; ADR-027 (panic/unwind), ADR-028 (SemVer/LTS),
    ADR-029 (error convention) and ADR-030 (signing) are recorded. Still
-   open: the deployment pipeline running against an OTel/Prometheus backend
-   and second-team onboarding — both need external infrastructure.
+   open: the independent second-team onboarding drill and resilience
+   integration in the reference app. The hosted Docker pipeline now passes
+   against the OTel collector and Prometheus (GitHub Actions run
+   `46965351622`).
 8. **ADR-024 Wave 2 open.** `TicklessTimerHeap` is implemented but
    unreachable (an entry blocker for Wave 2); work-stealing pool, readiness
    thread and VM/native task lowering are not shipped; cancellation is
