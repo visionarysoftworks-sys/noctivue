@@ -552,10 +552,11 @@ developer using only public tooling.
 **Preconditions:** Phase 6.5 exit criteria met (which subsumes Phase 6/M5 exit criteria for the backend-app side); UI-M1 gate criteria (UI_SPEC.md §4) met or the FFI-wrapped-toolkit fallback in use for the UI side — this phase's WASM/mobile work assumes *a* UI story exists, not necessarily the in-house one.
 
 **Work:**
-1. **Backend-neutral code-generation contract and planner (in progress)** —
+1. **Backend-neutral code-generation contract and planner (complete)** —
    established the NIR-to-artifact interface, adapted Cranelift, added an
    initial LLVM adapter, and made `noct build` default to capability-aware
-   automatic selection. Keep the planner synchronized with backend support.
+   automatic selection. Keep the planner synchronized with backend support
+   as backend capabilities evolve.
 2. **Complete native Cranelift lowering** — finish control-flow and
    aggregate lowering, and differential-test the resulting native
    programs against the interpreter/VM.
@@ -565,12 +566,13 @@ developer using only public tooling.
    validate calls in both directions across the runtime boundary.
 5. **Reproducibility gates in CI (already covered)** — the CI workflow
    tests package-lock behavior, stdlib parsing, fresh-checkout fixtures,
-   differential execution, and project scaffolds; run `46965351496`
-   passed these gates.
+   differential execution, and project scaffolds; hosted CI run
+   `46989211784` passed.
 6. **LLVM backend** — an initial adapter emits scalar/control-flow LLVM IR
-   and native objects through Clang; extend aggregate/runtime coverage,
-   verify on hosted Linux and Windows toolchains, and compare behavior with
-   Cranelift and the interpreter/VM.
+   and native objects through Clang. Hosted CI run `46989211784` passed the
+   Clang-backed LLVM CLI build/run and object/link tests on Linux. Aggregate
+   and broader runtime/FFI coverage, Windows validation, and behavior parity
+   with Cranelift and the interpreter/VM remain.
 7. **WASM backend and web UI** — lower the same NIR to WASM, validate
    mode tagging without native pointers/syscalls, and render the widget
    tree through that target.
@@ -608,17 +610,19 @@ underway by user direction. The hosted M5 deployment evidence passed, and
 the onboarding gate is now closed under the owner-authorized AI surrogate
 recorded in §8; human sign-off is not claimed. Work item 1 is complete:
 a shared NIR backend contract now wraps Cranelift and `noct build` routes
-through it. Existing CI reproducibility gates pass in run
-`46965351496`. `noct repl` is implemented
-on the M0 interpreter (`noct-cli/src/cmd_repl.rs`, CLI tests in
+through the capability-aware planner. Hosted CI run `46989211784` passed
+workspace CI, reproducibility gates, and Clang-backed LLVM object/link
+tests; the hosted M5 deployment run `46989211994` also passed. `noct repl`
+is implemented on the M0 interpreter (`noct-cli/src/cmd_repl.rs`, CLI tests in
 `noct-cli/tests/repl.rs`), and `noct run file.nv` already supplies script
 mode. The REPL re-executes session declarations per expression and does
 not yet keep locals across prompts. LLVM is selectable manually and by
 the new automatic planner; it currently covers scalar arithmetic, calls,
-strings/printing, and CFG/phi lowering, with Clang object emission gated in
-CI. Aggregate and full behavior parity remain outstanding. The planner
-uses Cranelift for development by default and prefers LLVM for production
-or performance intents only when the module and toolchain are compatible.
+strings/printing, and CFG/phi lowering; Clang object emission and the CLI
+build/run path now pass hosted CI. Aggregate and full behavior parity remain
+outstanding. The planner uses Cranelift for development by default and
+prefers LLVM for production or performance intents only when the module and
+toolchain are compatible.
 Cranelift control-flow/aggregate lowering, load-bearing borrow checking,
 source-level C FFI (including a C `strlen` round-trip), and reproducibility
 CI are recorded complete. Broader ABI coverage remains part of backend
