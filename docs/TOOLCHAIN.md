@@ -21,7 +21,8 @@ noct get        fetch the whole locked dependency closure (the `pub get`
 noct clean      reclaim derived dependency data (.noct/cache/ +
                 .noct/packages/; never vendor/, the manifest, the lock,
                 or sources)
-noct audit       show dependency trust rows (tiers + signers, no vuln DB yet)
+noct audit       show dependency trust rows (tiers + signers, no vuln DB yet);
+                 --require-signed [--trusted-keys <file>] is the M5 CI gate
 noct build      compile the current package
 noct run        build and execute
 noct test       run the test suite

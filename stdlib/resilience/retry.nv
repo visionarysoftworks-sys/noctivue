@@ -1,0 +1,16 @@
+//! resilience/retry — bounded retry decisions and capped backoff.
+//!
+//! Status: runnable (M5 foundation, IMPLEMENTATION_PLAN.md §8 item 3).
+//! Retry is a *decision* helper, not a higher-order function: function-
+//! typed parameters do not type-check yet, so the caller owns the loop
+//! and asks these total functions whether to try again and how long to
+//! wait. Keeping the policy in a value avoids hidden timers or ambient
+//! retry state (Principle 9: libraries, not language features).
+
+/// Whether attempt `n` (1-based) may be followed by another attempt.
+fn should_retry(attempt: Int, max_attempts: Int) -> Bool:
+    attempt < max_attempts
+
+/// Exponential backoff, capped: `base * 2^(attempt-1)`, never above `cap`.
+fn backoff_ms(attempt: Int, base_ms: Int, cap_ms: Int) -> Int:
+    min_int(base_ms * pow_int(2, attempt - 1), cap_ms)

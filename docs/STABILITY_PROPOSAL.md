@@ -1,4 +1,9 @@
-**Status:** Draft proposal for Phase 6, not normative.
+**Status:** Superseded 2026-12-02 by **ADR-028** in `DECISIONS.md`, which
+confirms the SemVer surface (§§1–3), closes §7's open items (new diagnostic
+codes are **minor**; channel choice is **Option A**, 6-month LTS with
+12-month security backports), and makes the policy normative. This draft
+is kept as the rationale record; where it and ADR-028 disagree, ADR-028
+wins.
 
 # STABILITY_PROPOSAL.md — Stability Policy (Draft)
 

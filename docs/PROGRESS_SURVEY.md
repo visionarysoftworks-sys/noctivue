@@ -49,7 +49,7 @@ what the documentation still claims, and ends with a gated next-step list.
 | **M2** — Cranelift native | ✅ Complete | `noct build`, FFI round-trip, aggregate/borrow lowering |
 | **M3** — Stdlib + package manager + fmt + LSP | ✅ Implemented | Manifest `nestpkg.nvpm`, lockfile, content store, 18 CLI commands, LSP protocol tests; a fresh formal "second developer" re-verification is not recorded in this snapshot |
 | **M4** — Networked/data-backed apps | ✅ Landed (rescoped) | HTTP client/server, SQLite, JSON, config, log; blocking-thread executor + sync DB per the dated amendments, not the original async/Postgres wording |
-| **M5** — Production/enterprise hardening | ⚠ Partial | Content store landed and verified; audit/signing enforcement, observability, resilience, deployment templates and stability policy still open (IMPLEMENTATION_PLAN §8 exit criteria) |
+| **M5** — Production/enterprise hardening | ⚠ Partial (advanced 2026-12-02) | Content store, ADR-027/028/029/030, `noct audit --require-signed` gate, and observability/resilience stdlib surfaces landed; deployment pipeline against a real collector backend and second-team onboarding still open |
 | **Phase 6.5** — Foundation reconciliation | ⚠ Mostly closed, docs stale | Import resolution, re-exports, managed-mode mirror and ARC ownership landed; `IMPLEMENTATION_PLAN.md` §9 still carries the older NO-GO verdict while §13 calls M6 unblocked |
 | **M6** — Multi-target + interop | ❌ Not started | No WASM backend, REPL, freestanding profile, or C++ interop tier |
 | **M7** — Cross-ecosystem package interop | ❌ Not started | Five-tier model specified (ADR-015), no implementation |
@@ -121,10 +121,14 @@ what the documentation still claims, and ends with a gated next-step list.
    docs, but `noct publish` only validates locally (`--dry-run`); real
    publishing stays refused until signing/integrity are enforced, and there
    is no default registry — `--index <dir>` is the only fetch path today.
-7. **M5 exit criteria still open.** Enforced signing/audit, observability
-   (metrics/tracing/correlation), resilience patterns, deployment/CI
-   reference templates, a SemVer/LTS stability policy, a go/no-go on a
-   standard `Error` trait, and native panic/unwind semantics.
+7. **M5 exit criteria — library/governance half closed 2026-12-02.** Signing
+   is enforced by `noct audit --require-signed [--trusted-keys <file>]`;
+   observability (correlation/metrics/tracing) and resilience
+   (retry/circuit-breaker/graceful shutdown) stdlib values exist and are
+   gated by `tests/m5_test.rs`; ADR-027 (panic/unwind), ADR-028 (SemVer/LTS),
+   ADR-029 (error convention) and ADR-030 (signing) are recorded. Still
+   open: the deployment pipeline running against an OTel/Prometheus backend
+   and second-team onboarding — both need external infrastructure.
 8. **ADR-024 Wave 2 open.** `TicklessTimerHeap` is implemented but
    unreachable (an entry blocker for Wave 2); work-stealing pool, readiness
    thread and VM/native task lowering are not shipped; cancellation is
@@ -160,12 +164,15 @@ cheaper.
    `compiler/tests/stdlib_parse.rs` walks all 95 `.nv` files; six parse
    failures were fixed. The same class of gap caused the missing module
    fixtures — this gate now catches it.
-5. **Commit the two missing module fixtures** (or regenerate them from a
-   documented recipe) so a fresh clone passes `cargo test --workspace`.
-6. **Close the M5 gate.** Record the `Error`-trait and panic/unwind ADRs,
-   finish audit/signing enforcement and observability, add deployment/CI
-   templates and the stability policy. Per `IMPLEMENTATION_PLAN.md` §10,
-   Phase 7 must not start before this.
+5. **Commit the two missing module fixtures (done 2026-12-02, commit
+   `f5840a4`)** so a fresh clone passes `cargo test --workspace`.
+6. **Close the M5 gate (in progress).** ADR-027/028/029/030, the signing
+   audit gate, and the observability/resilience stdlib values landed in
+   this session. Remaining: stand up the documented deployment pipeline
+   with an OTel collector and a Prometheus-compatible backend, wire the
+   M5 values into the reference app, and run the second-team onboarding
+   drill. Per `IMPLEMENTATION_PLAN.md` §10, Phase 7 must not start before
+   this.
 7. **Wire the registry, then publish.** Keep `noct publish --dry-run` as the
    only path until signing/integrity pass; define the index/API and the
    publication workflow for `https://github.com/noctivue-language/registry`.

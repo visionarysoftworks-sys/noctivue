@@ -1,0 +1,15 @@
+//! observability/correlation — correlation ids for logs, traces and metrics.
+//!
+//! Status: runnable (M5 foundation, IMPLEMENTATION_PLAN.md §8 item 1).
+//! A correlation id is an ordinary String, not ambient state: the caller
+//! creates it once and passes it to the log/trace/metric calls in a
+//! request. No process-global mutable counter is introduced (ADR-020/021).
+
+/// Build a request id from a run tag and a caller-owned sequence number.
+fn correlation_id(tag: String, n: Int) -> String:
+    "{tag}-{n}"
+
+/// An id a child span inherits. The trace id stays stable; only the
+/// span segment changes, so a log line can name both without a lookup.
+fn child_correlation(trace_id: String, span: String) -> String:
+    "{trace_id}/{span}"

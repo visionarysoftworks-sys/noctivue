@@ -20,9 +20,16 @@ toward the Confirmed text until an ADR amendment lands (`docs/DECISIONS.md`
   amendment); rebuilding silently against newer satisfying versions is
   rejected.
 - The gate order is fixed: `noct fmt --check`, `noct lint`, `noct test`,
-  then `noct publish --dry-run`. Containerize only what passed all four;
-  `noct audit` rows travel with the build report (vulnerability data itself
-  is Phase 6 work, `docs/PHASE5_PRODUCTION.md` §6).
+  `noct audit --require-signed --trusted-keys <project-keys>`, then
+  `noct publish --dry-run`. Containerize only what passed all five
+  (ADR-030). `noct audit` rows travel with the build report; the
+  `--advisories <file>` database is optional until a blessed feed exists,
+  but the signing gate is not.
+- Observability export is a collector concern, not a core dependency: the
+  M5 stdlib surfaces (`stdlib/observability/` correlation ids, counters and
+  spans) produce collector-shaped lines; the reference pipeline ships them
+  to an OTel collector / Prometheus-compatible backend as a deployment
+  choice (ADR-028 does not bless a vendor).
 
 ## 2. Native binaries and the static-footprint goal
 

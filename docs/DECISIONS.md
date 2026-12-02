@@ -1384,7 +1384,11 @@ this documentation set.
 
 ---
 
-### ADR-026 — Panic/Unwind Semantics for Native Mode
+### ADR-027 - Panic/Unwind Semantics for Native Mode
+
+> Numbering note (2026-12-02): this entry was originally labelled ADR-026,
+> colliding with the dependency-content-store ADR-026 above. Renumbered here;
+> the decision text and its 2026-09-26 acceptance are unchanged.
 
 **Status:** Accepted (2026-09-26).
 
@@ -1404,3 +1408,41 @@ this documentation set.
 - ERROR_HANDLING.md §4 updated to reflect this decision.
 
 **Related:** NIR.md §6 (panic/assert not representable in NIR yet — now explicitly lowers to abort), FFI.md §6 (FFI boundary discipline: no exceptions crossing).
+
+### ADR-028 - Stability Policy for the Language and Stdlib (Phase 6/M5)
+
+**Status:** Confirmed (2026-12-02). Supersedes the draft in `docs/STABILITY_PROPOSAL.md`; its open items are closed below.
+
+**Decision:**
+- Language SemVer covers accepted syntax, diagnostic codes, the IR shape consumers pin (`docs/NIR.md`), and the `noct` CLI surface including `--json` flags. Major: a previously accepted program is newly rejected, a diagnostic code is removed/renumbered, or IR/CLI shape breaks a pinned consumer; new keywords and reserved-word promotions are major. Minor: new syntax that only accepts previously rejected programs, **new diagnostic codes** (explicitly minor, not patch), and new CLI flags that default off. Patch: bug fixes converging on the documented behavior with no surface change.
+- Stdlib is addition-only within a major: new modules/functions are minor, behavior fixes matching documented contracts are patches, signature changes/removals/renames are major. Public stdlib names survive the deprecation window in `docs/STABILITY_PROPOSAL.md` §5 and are never silently rewritten.
+- First-party `libs/` packages version independently in their own manifests; a trust-tier change is a major for that package.
+- Channels: a rolling `stable` channel plus **Option A** LTS - 6-month LTS windows with 12-month security backports. Majors open a new channel; they never rewrite an old one. Stable auto-follows only when a project opts in; the checked-in lock pins per project otherwise.
+- Deprecation: one full LTS window or one major version, whichever is longer; removals only in a major, warned through lint rules/diagnostic codes first.
+- All changes to this policy land as an ADR or ADR amendment (`docs/DECISIONS.md` §2), never as a quiet edit.
+
+**Impact:** enterprises can pin a language channel and a stdlib major with a stated backport commitment; CI can assert diagnostic-code stability; the draft's status line is now historical.
+
+### ADR-029 - Standard Error Convention (Phase 6/M5)
+
+**Status:** Confirmed (2026-12-02). A standard `Error` trait is **Deferred**, not adopted; this ADR records the convention instead.
+
+**Decision:**
+- The stdlib fallible-function convention is `Result<T, String>` (SPEC.md E3). Structured records use `stdlib/error/types.nv`'s `ErrorInfo { code, message, source }` with its free functions. Application-specific enums are free and carry no stdlib promise.
+- No trait-based error handling in this release: `stdlib/error/traits.nv` reserves it for M4+, trait dispatch and the cross-mode data question remain open, and adding a trait now would freeze an API before the type system can support it.
+- Linter rule L-005 (ad-hoc error types) remains a default-off style rule; it is recommended-on for stdlib and first-party `libs/` packages so a new distinct error shape is a visible choice, not an accident.
+
+**Impact:** the five distinct shapes catalogued in `IMPLEMENTATION_PLAN.md` §9 item 4 are now a documented convention plus an opt-in lint, closing the "decide, or document every distinct shape" gate without freezing a trait.
+
+### ADR-030 - Registry Signing Enforcement (Phase 6/M5)
+
+**Status:** Confirmed (2026-12-02).
+
+**Decision:**
+- Every `registry`/`git` lock entry must carry a `sha256:` content hash and a `signed_by` publisher key; `nestpkg::parse_lockfile` already refuses entries without them, and fetch re-verifies the hash and signature against the key.
+- `noct audit --require-signed` is the CI enforcement gate: it exits 1 when a fetched row lacks either field. With `--trusted-keys <file>` (one key-id per line, `#` comments allowed), a row signed by a key outside the project's set also fails.
+- `path` sources remain `local` and exempt: they are the project's own tree, not a fetched artifact.
+- `noct publish` stays `--dry-run` until the registry service is live; real publication always requires a signing key and records it as `signed_by`.
+- No default registry is configured in this checkout; `--index <dir>` supplies the index. The designated publication target is `https://github.com/noctivue-language/registry` (`docs/TOOLCHAIN.md` §3).
+
+**Impact:** the M5 exit criterion "package signing enforced end-to-end, not optional" is checkable in CI without a live registry, and the audit gate has CLI tests in `noct-cli/tests/audit.rs`.

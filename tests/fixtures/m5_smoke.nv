@@ -1,0 +1,30 @@
+//! Self-verifying smoke for the M5 observability + resilience surfaces.
+
+main():
+    let id = correlation_id("req", 7)
+    assert(id == "req-7", "correlation id: {id}")
+    assert(child_correlation(id, "db") == "req-7/db", "child correlation")
+
+    let c = counter_add(counter("requests"), 2)
+    assert(c.value == 2, "counter value")
+    assert(counter_line(c) == "# TYPE requests counter\nrequests 2", "counter line")
+
+    assert(should_retry(1, 3), "retry 1 of 3")
+    assert(!should_retry(3, 3), "no retry after the last attempt")
+    assert(backoff_ms(3, 10, 100) == 40, "backoff 40ms")
+    assert(backoff_ms(10, 10, 100) == 100, "backoff capped at 100ms")
+
+    let b0 = breaker_new(2)
+    assert(breaker_allows(b0), "a fresh breaker is closed")
+    let b1 = breaker_record_failure(breaker_record_failure(b0))
+    assert(!breaker_allows(b1), "two failures open the breaker")
+    assert(breaker_allows(breaker_record_success(b1)), "a success closes it")
+
+    assert(accepts_new_work(false), "accept while not draining")
+    assert(!accepts_new_work(true), "refuse while draining")
+    assert(drain_complete(0), "no in-flight work means drained")
+    assert(!drain_complete(1), "one in-flight request is not drained")
+
+    let s = span_end(span_start(id, "db"))
+    assert(span_duration_ms(s) >= 0, "monotonic span duration")
+    println("m5 smoke ok")

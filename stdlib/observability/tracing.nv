@@ -1,0 +1,30 @@
+//! observability/tracing — span values with monotonic timestamps.
+//!
+//! Status: runnable (M5 foundation, ADR-020 clock source). A span is a
+//! value: start and end both return a new Span, and the caller threads it
+//! through the request. The monotonic clock is explicit at the boundary,
+//! so a span never reads ambient time behind the caller's back.
+
+/// One timed operation inside a trace.
+export struct Span:
+    trace_id: String
+    name: String
+    start_ms: Int
+    end_ms: Int
+
+/// Begin a span using the explicit monotonic clock.
+fn span_start(trace_id: String, name: String) -> Span:
+    Span { trace_id: trace_id, name: name, start_ms: time_mono_ms_builtin(), end_ms: 0 }
+
+/// Close a span with a second explicit clock read.
+fn span_end(s: Span) -> Span:
+    Span { trace_id: s.trace_id, name: s.name, start_ms: s.start_ms, end_ms: time_mono_ms_builtin() }
+
+/// Elapsed milliseconds. An unclosed span reports a negative value, which
+/// is deliberately loud to a caller that formats it.
+fn span_duration_ms(s: Span) -> Int:
+    s.end_ms - s.start_ms
+
+/// One line of a trace record: trace id, span name, elapsed milliseconds.
+fn span_line(s: Span) -> String:
+    "{s.trace_id} {s.name} {span_duration_ms(s)}ms"

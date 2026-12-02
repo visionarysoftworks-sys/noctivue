@@ -318,6 +318,19 @@ developer using only public tooling.
   legacy-migration decision are in the dated amendment under
   TOOLCHAIN.md §3. Still open in this phase: the deployment-pipeline,
   audit/signing-enforcement and second-team criteria above.
+ - 2026-12-02 — governance and the library half of this phase landed:
+   **ADR-028** confirms the SemVer/LTS stability policy (6-month LTS,
+   12-month backports; new diagnostic codes are minor), **ADR-029** records
+   the `Result<T, String>` / `ErrorInfo` error convention and defers a
+   standard trait, and **ADR-030** makes registry signing enforceable via
+   `noct audit --require-signed [--trusted-keys <file>]` (CLI tests in
+   `noct-cli/tests/audit.rs`). Stdlib M5 surfaces added under
+   `stdlib/observability/` and `stdlib/resilience/`, gated by
+   `tests/m5_test.rs`. The duplicate ADR-026 numbering was corrected
+   (panic/unwind is now ADR-027). Still open: the deployment pipeline
+   actually running against an OTel/Prometheus backend, observability
+   export wiring, resilience integration in the reference app, and
+   second-team onboarding.
 
 ## 9. Phase 6.5 — Foundation Reconciliation (Gap Closure Between M5 and M6)
 
