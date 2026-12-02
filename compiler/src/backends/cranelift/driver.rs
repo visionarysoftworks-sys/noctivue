@@ -41,8 +41,8 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use cranelift_codegen::ir::{
-    AbiParam, Block as ClifBlock, FuncRef, GlobalValue, InstBuilder, Signature, UserFuncName,
-    types as clif_types,
+    types as clif_types, AbiParam, Block as ClifBlock, FuncRef, GlobalValue, InstBuilder,
+    Signature, UserFuncName,
 };
 use cranelift_codegen::isa::CallConv;
 use cranelift_codegen::settings::{self, Configurable};
@@ -61,15 +61,18 @@ use crate::nir::module::NirModule;
 use crate::nir::types::{BlockId as NirBlockId, FuncId as NirFuncId, ValueId};
 
 use super::abi::{
-    NOCTIVUE_RT_CHAR_EQ, NOCTIVUE_RT_CHECKED_SDIV, NOCTIVUE_RT_CHECKED_SREM, NOCTIVUE_RT_CHECKED_UDIV,
+    NOCTIVUE_DASHBOARD_ARITH, NOCTIVUE_DASHBOARD_ECHO, NOCTIVUE_RT_ALLOC, NOCTIVUE_RT_CHAR_EQ,
+    NOCTIVUE_RT_CHECKED_SDIV, NOCTIVUE_RT_CHECKED_SREM, NOCTIVUE_RT_CHECKED_UDIV,
     NOCTIVUE_RT_CHECKED_UREM, NOCTIVUE_RT_ENV_SET, NOCTIVUE_RT_FREM, NOCTIVUE_RT_FS_EXISTS,
     NOCTIVUE_RT_HTTP_SERVER_REGISTER, NOCTIVUE_RT_HTTP_SERVER_SHUTDOWN, NOCTIVUE_RT_IO_WRITE,
-    NOCTIVUE_RT_IO_WRITELN, NOCTIVUE_RT_LOG_EMIT, NOCTIVUE_RT_PANIC, NOCTIVUE_RT_PRINT,
-    NOCTIVUE_RT_SLEEP_MS, NOCTIVUE_RT_ALLOC, NOCTIVUE_RT_LIST_GET, NOCTIVUE_RT_STR_CONCAT, NOCTIVUE_RT_STR_FROM_BOOL, NOCTIVUE_RT_STR_FROM_FLOAT,
-    NOCTIVUE_RT_STR_FROM_INT, NOCTIVUE_RT_STR_FROM_PARTS, NOCTIVUE_RT_STRING_EQ, NOCTIVUE_DASHBOARD_ARITH,
-    NOCTIVUE_DASHBOARD_ECHO, RUNTIME_IMPORTS,
+    NOCTIVUE_RT_IO_WRITELN, NOCTIVUE_RT_LIST_GET, NOCTIVUE_RT_LOG_EMIT, NOCTIVUE_RT_PANIC,
+    NOCTIVUE_RT_PRINT, NOCTIVUE_RT_SLEEP_MS, NOCTIVUE_RT_STRING_EQ, NOCTIVUE_RT_STR_CONCAT,
+    NOCTIVUE_RT_STR_FROM_BOOL, NOCTIVUE_RT_STR_FROM_FLOAT, NOCTIVUE_RT_STR_FROM_INT,
+    NOCTIVUE_RT_STR_FROM_PARTS, RUNTIME_IMPORTS,
 };
-use super::lower::{clif_type_for, clif_type_for_opt, lower_instr, signature_for, FuncLowerCtx, RtRefs};
+use super::lower::{
+    clif_type_for, clif_type_for_opt, lower_instr, signature_for, FuncLowerCtx, RtRefs,
+};
 
 #[derive(Debug)]
 pub enum CompileError {
@@ -77,12 +80,18 @@ pub enum CompileError {
     /// (control flow, aggregates, managed-mode). Names the function and
     /// the instruction's `Display` form so the operator can tell exactly
     /// which Phase-3 step needs to land before this program compiles.
-    UnsupportedInstr { function: String, instr: String },
+    UnsupportedInstr {
+        function: String,
+        instr: String,
+    },
     /// A function has zero blocks or an empty entry block with no
     /// terminator — malformed NIR reaching codegen, which should have
     /// been caught earlier in the pipeline (mirrors `VmError::MalformedCfg`'s
     /// "trap loudly" stance — this is the native backend's equivalent).
-    MalformedFunction { function: String, reason: String },
+    MalformedFunction {
+        function: String,
+        reason: String,
+    },
     Cranelift(String),
     Io(std::io::Error),
 }
@@ -149,10 +158,7 @@ pub struct RtIds {
 /// link — linking to a runnable binary (against `runtime-native` and the
 /// platform C runtime) is `noct-cli`'s job, since link.exe/cc invocation
 /// is a toolchain concern, not a codegen concern.
-pub fn compile_to_object(
-    module: &NirModule,
-    output_path: &Path,
-) -> Result<(), CompileError> {
+pub fn compile_to_object(module: &NirModule, output_path: &Path) -> Result<(), CompileError> {
     let bytes = compile_to_object_bytes(module, &BackendOptions::default())?;
     std::fs::write(output_path, bytes)?;
     Ok(())
@@ -260,7 +266,15 @@ pub fn compile_to_object_bytes(
         if nir_func.is_extern {
             continue;
         }
-        compile_function(&mut obj_module, &mut fb_ctx, nir_func, &clif_funcs, call_conv, &rt_ids, &module.struct_fields)?;
+        compile_function(
+            &mut obj_module,
+            &mut fb_ctx,
+            nir_func,
+            &clif_funcs,
+            call_conv,
+            &rt_ids,
+            &module.struct_fields,
+        )?;
     }
 
     let product = obj_module.finish();
@@ -394,7 +408,7 @@ fn is_supported(instr: &Instr) -> bool {
         | Instr::ICmp { .. }
         | Instr::FCmp { .. }
         | Instr::ToString { .. }
-        |         Instr::Call { .. }
+        | Instr::Call { .. }
         | Instr::StructNew { .. }
         | Instr::FieldGet { .. }
         | Instr::FieldSet { .. }
@@ -424,6 +438,85 @@ fn is_supported(instr: &Instr) -> bool {
         | Instr::Return { .. } => true,
         _ => false,
     }
+}
+
+/// Return the first NIR feature this backend cannot lower. Used by the
+/// automatic planner before it chooses a backend; compilation remains the
+/// authority for detailed malformed-NIR diagnostics.
+pub fn support_issue(module: &NirModule) -> Option<String> {
+    let main = module
+        .functions
+        .iter()
+        .find(|function| function.name == "main");
+    match main {
+        None => return Some("module has no `main` entry point".to_string()),
+        Some(function) if function.is_extern => {
+            return Some("`main` cannot be an imported C function".to_string())
+        }
+        Some(function) if !function.sig.params.is_empty() => {
+            return Some("native `main` cannot have parameters".to_string())
+        }
+        _ => {}
+    }
+
+    for function in &module.functions {
+        for ty in function
+            .sig
+            .params
+            .iter()
+            .map(|ty| &ty.inner)
+            .chain(std::iter::once(&function.sig.ret.inner))
+        {
+            if !matches!(
+                ty,
+                Ty::Int
+                    | Ty::UInt
+                    | Ty::Float
+                    | Ty::Bool
+                    | Ty::Char
+                    | Ty::String
+                    | Ty::Unit
+                    | Ty::Named(_, _)
+                    | Ty::List(_)
+                    | Ty::Tuple(_)
+                    | Ty::Option(_)
+                    | Ty::Result(_, _)
+            ) {
+                return Some(format!(
+                    "function `{}` uses unsupported type `{ty}`",
+                    function.name
+                ));
+            }
+        }
+        if function.is_extern {
+            continue;
+        }
+        if function.blocks.is_empty() {
+            return Some(format!("function `{}` has no blocks", function.name));
+        }
+        for (index, block) in function.blocks.iter().enumerate() {
+            if index != 0 && !block.params.is_empty() {
+                return Some(format!(
+                    "block {} in function `{}` has unsupported block parameters",
+                    block.id, function.name
+                ));
+            }
+            for instr in block.instrs.iter().chain(block.terminator.iter()) {
+                if !is_supported(instr) {
+                    return Some(format!("`{instr}` in function `{}`", function.name));
+                }
+                if let Instr::ToString { from_ty, .. } = instr {
+                    if !matches!(from_ty, Ty::Int | Ty::Float | Ty::Bool | Ty::String) {
+                        return Some(format!(
+                            "ToString of `{from_ty}` in function `{}`",
+                            function.name
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    None
 }
 
 /// Map every ValueId in the function to its static `Ty`, for
@@ -601,7 +694,9 @@ fn collect_value_types(
                 Instr::FsExists { dst, .. } => {
                     types.insert(*dst, Ty::Bool);
                 }
-                Instr::Phi { dst, ty, incoming, .. } => {
+                Instr::Phi {
+                    dst, ty, incoming, ..
+                } => {
                     if matches!(ty.inner, Ty::Unknown) {
                         pending_phis.push((*dst, incoming.iter().map(|(v, _)| *v).collect()));
                     } else {
@@ -776,7 +871,12 @@ fn compile_function(
     let mut str_counter: u64 = 0;
     for block in &nir_func.blocks {
         for instr in &block.instrs {
-            if let Instr::Const { dst, value: ConstValue::String(s), .. } = instr {
+            if let Instr::Const {
+                dst,
+                value: ConstValue::String(s),
+                ..
+            } = instr
+            {
                 let data_name = format!("noct_str_{}_{}_{}", prefix, dst, str_counter);
                 str_counter += 1;
                 let bytes = s.as_bytes().to_vec().into_boxed_slice();
@@ -830,8 +930,10 @@ fn compile_function(
         io_writeln: obj_module.declare_func_in_func(rt_ids.io_writeln, &mut ctx.func),
         env_set: obj_module.declare_func_in_func(rt_ids.env_set, &mut ctx.func),
         log_emit: obj_module.declare_func_in_func(rt_ids.log_emit, &mut ctx.func),
-        http_server_register: obj_module.declare_func_in_func(rt_ids.http_server_register, &mut ctx.func),
-        http_server_shutdown: obj_module.declare_func_in_func(rt_ids.http_server_shutdown, &mut ctx.func),
+        http_server_register: obj_module
+            .declare_func_in_func(rt_ids.http_server_register, &mut ctx.func),
+        http_server_shutdown: obj_module
+            .declare_func_in_func(rt_ids.http_server_shutdown, &mut ctx.func),
         checked_sdiv: obj_module.declare_func_in_func(rt_ids.checked_sdiv, &mut ctx.func),
         checked_udiv: obj_module.declare_func_in_func(rt_ids.checked_udiv, &mut ctx.func),
         checked_srem: obj_module.declare_func_in_func(rt_ids.checked_srem, &mut ctx.func),
@@ -926,10 +1028,16 @@ fn compile_function(
         let entry_block_ref = nir_func.entry_block().expect("checked non-empty above");
         let clif_params = builder.block_params(clif_blocks[&entry_nir_id]).to_vec();
         for (i, (val_id, _ty)) in entry_block_ref.params.iter().enumerate() {
-            let p = *clif_params.get(i).ok_or_else(|| CompileError::MalformedFunction {
-                function: nir_func.name.clone(),
-                reason: format!("NIR declares {} params, Cranelift signature has {}", entry_block_ref.params.len(), clif_params.len()),
-            })?;
+            let p = *clif_params
+                .get(i)
+                .ok_or_else(|| CompileError::MalformedFunction {
+                    function: nir_func.name.clone(),
+                    reason: format!(
+                        "NIR declares {} params, Cranelift signature has {}",
+                        entry_block_ref.params.len(),
+                        clif_params.len()
+                    ),
+                })?;
             lower_ctx.set(&mut builder, *val_id, p);
         }
 
@@ -1003,7 +1111,11 @@ fn compile_function(
                     )?;
                     builder.ins().jump(clif_blocks[target], &[]);
                 }
-                Some(Instr::CondBranch { cond, then_block, else_block }) => {
+                Some(Instr::CondBranch {
+                    cond,
+                    then_block,
+                    else_block,
+                }) => {
                     let cond_val = lower_ctx.get(&mut builder, *cond);
                     // Both edges' copies are emitted before the branch.
                     // Each incoming VALUE is read here, on the current
@@ -1042,7 +1154,9 @@ fn compile_function(
                 }
                 Some(Instr::Unreachable) => {
                     let ptr = builder.ins().symbol_value(clif_types::I64, unreachable_gv);
-                    let len = builder.ins().iconst(clif_types::I64, unreachable_msg.len() as i64);
+                    let len = builder
+                        .ins()
+                        .iconst(clif_types::I64, unreachable_msg.len() as i64);
                     let call_inst = builder.ins().call(lower_ctx.rt.str_from_parts, &[ptr, len]);
                     let msg = builder.inst_results(call_inst)[0];
                     // 1 == NOCTIVUE_TRAP_EXIT_CODE (all traps exit 1 per

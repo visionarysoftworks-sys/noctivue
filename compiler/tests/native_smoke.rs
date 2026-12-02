@@ -6,7 +6,8 @@
 //! step (`noct build`), not this file.
 
 use compiler::backends::{
-    self, ArtifactFormat, BackendKind, BackendOptions, OptimizationLevel, TargetSpec,
+    self, ArtifactFormat, BackendKind, BackendOptions, CompilationIntent, OptimizationLevel,
+    TargetSpec,
 };
 use compiler::diagnostics::DiagnosticSink;
 use compiler::{lexer, parser, resolver, typeck};
@@ -82,6 +83,7 @@ fn backend_options_configure_cranelift() {
     let options = BackendOptions {
         target: TargetSpec::Host,
         optimization: OptimizationLevel::SpeedAndSize,
+        intent: CompilationIntent::Development,
     };
     compile_source_to_object("optimized", "fn main() -> Int:\n    42\n", &options);
 }

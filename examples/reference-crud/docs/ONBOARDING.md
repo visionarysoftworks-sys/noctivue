@@ -56,6 +56,9 @@ surface only.
 
 ## 4. Run the full M5 pipeline
 
+From the repository root (the directory containing `Cargo.toml` and
+`deploy/`), not from `examples/reference-crud`:
+
 ```bash
 # Host-native fallback (build, test, audit, run, health, /metrics)
 deploy/run-pipeline.sh --host

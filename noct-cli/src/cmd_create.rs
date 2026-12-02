@@ -226,10 +226,9 @@ fn main_source(name: &str) -> String {
     )
 }
 
-/// Minimal assert-based smoke. Runnable today via
-/// `noct run tests/main_test.nv`; project-aware `test` discovery
-/// (running a project's own `tests/` dir) does not exist yet, so the
-/// file documents its own invocation instead of pretending otherwise.
+/// Minimal assert-based smoke. Runnable directly via
+/// `noct run tests/main_test.nv` or discovered by project-aware
+/// `noct test`.
 ///
 /// Two canonical rules are load-bearing here, both because a template
 /// that fails `noct fmt --check` breaks the second-developer loop on
@@ -239,7 +238,7 @@ fn main_source(name: &str) -> String {
 /// as one line.
 fn test_source(name: &str) -> String {
     format!(
-        "//! Smoke test for {name} (run: noct run tests/main_test.nv).\n\nfn double(x: Int) -> Int:\n    x * 2\n\nmain():\n    assert(double(21) == 42, \"double works\"); println(\"tests ok\")\n"
+        "//! Smoke test for {name} (run: noct run tests/main_test.nv or noct test).\n\nfn double(x: Int) -> Int:\n    x * 2\n\nmain():\n    assert(double(21) == 42, \"double works\"); println(\"tests ok\")\n"
     )
 }
 
@@ -288,7 +287,9 @@ fn docs_source(name: &str) -> String {
 }
 
 fn readme_source(name: &str) -> String {
-    format!("# {name}\n\nCreated with `noct create`.\n\nRun it:\n\n    noct run lib/main.nv\n")
+    format!(
+        "# {name}\n\nCreated with `noct create`.\n\nRun and check it from this directory:\n\n    noct run lib/main.nv\n    noct test\n    noct fmt --check lib/main.nv tests/main_test.nv\n    noct lint lib/main.nv\n    noct build lib/main.nv\n"
+    )
 }
 
 fn ci_workflow_source() -> String {
@@ -303,17 +304,25 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Checkout Noctivue toolchain
+        uses: actions/checkout@v4
+        with:
+          repository: visionarysoftworks-sys/noctivue
+          ref: main
+          path: .noctivue-toolchain
       - uses: dtolnay/rust-toolchain@stable
-      - name: Build workspace
-        run: cargo build --workspace
-      - name: Test workspace
-        run: cargo test --workspace
       - name: Format gate
-        run: cargo run -p noct-cli -- fmt --check lib/main.nv tests/main_test.nv
+        run: cargo run --locked --manifest-path .noctivue-toolchain/Cargo.toml -p noct-cli -- fmt --check lib/main.nv tests/main_test.nv
       - name: Lint gate
-        run: cargo run -p noct-cli -- lint lib/main.nv
+        run: cargo run --locked --manifest-path .noctivue-toolchain/Cargo.toml -p noct-cli -- lint lib/main.nv
       - name: Test package
-        run: cargo run -p noct-cli -- test
+        run: cargo run --locked --manifest-path .noctivue-toolchain/Cargo.toml -p noct-cli -- test
+      - name: Build native application
+        run: |
+          mkdir -p .noct
+          cargo run --locked --manifest-path .noctivue-toolchain/Cargo.toml -p noct-cli -- build lib/main.nv --out .noct/ci-smoke
+      - name: Run application
+        run: cargo run --locked --manifest-path .noctivue-toolchain/Cargo.toml -p noct-cli -- run lib/main.nv
 "#
     .to_string()
 }

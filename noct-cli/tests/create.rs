@@ -78,7 +78,7 @@ fn create_generates_canonical_tree_byte_exact() {
     );
     assert_eq!(
         read(&dir, "hello_world/tests/main_test.nv"),
-        "//! Smoke test for hello_world (run: noct run tests/main_test.nv).\n\nfn double(x: Int) -> Int:\n    x * 2\n\nmain():\n    assert(double(21) == 42, \"double works\"); println(\"tests ok\")\n"
+        "//! Smoke test for hello_world (run: noct run tests/main_test.nv or noct test).\n\nfn double(x: Int) -> Int:\n    x * 2\n\nmain():\n    assert(double(21) == 42, \"double works\"); println(\"tests ok\")\n"
     );
     assert_eq!(
         read(&dir, "hello_world/docs/overview.md"),
@@ -86,7 +86,7 @@ fn create_generates_canonical_tree_byte_exact() {
     );
     assert_eq!(
         read(&dir, "hello_world/README.md"),
-        "# hello_world\n\nCreated with `noct create`.\n\nRun it:\n\n    noct run lib/main.nv\n"
+        "# hello_world\n\nCreated with `noct create`.\n\nRun and check it from this directory:\n\n    noct run lib/main.nv\n    noct test\n    noct fmt --check lib/main.nv tests/main_test.nv\n    noct lint lib/main.nv\n    noct build lib/main.nv\n"
     );
     assert_eq!(
         read(&dir, "hello_world/.gitignore"),
@@ -123,7 +123,10 @@ fn create_generates_canonical_tree_byte_exact() {
 #[test]
 fn scaffolded_gitignore_keeps_the_lockfile_and_vendor_tracked() {
     let dir = scratch_dir();
-    assert_eq!(run_cli_in(&dir, &["create", "demo_app"]).status.code(), Some(0));
+    assert_eq!(
+        run_cli_in(&dir, &["create", "demo_app"]).status.code(),
+        Some(0)
+    );
     let ignore = read(&dir, "demo_app/.gitignore");
 
     let patterns: Vec<&str> = ignore
@@ -174,6 +177,20 @@ fn create_output_runs_and_tests_pass() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert_eq!(String::from_utf8_lossy(&out.stdout), "tests ok\n");
+    let out = run_cli_in(&dir.join("demo_app"), &["test"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "project-aware test command failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let out = run_cli_in(&dir.join("demo_app"), &["lint", "lib/main.nv"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "project lint failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     // Generated manifest parses under the package rules.
     let out = run_cli_in(&dir, &["diagnostics", "demo_app/lib/main.nv"]);
     assert_eq!(out.status.code(), Some(0));
@@ -184,14 +201,23 @@ fn create_output_runs_and_tests_pass() {
 fn create_template_ci_adds_a_real_ci_workflow() {
     let dir = scratch_dir();
     assert_eq!(
-        run_cli_in(&dir, &["create", "ci_app", "--template", "ci"]).status.code(),
+        run_cli_in(&dir, &["create", "ci_app", "--template", "ci"])
+            .status
+            .code(),
         Some(0)
     );
     let workflow = dir.join("ci_app/.github/workflows/ci.yml");
     assert!(workflow.is_file(), "CI template workflow must be generated");
     let text = std::fs::read_to_string(workflow).expect("read generated workflow");
-    assert!(text.contains("cargo test --workspace"));
-    assert!(text.contains("cargo run -p noct-cli -- test"));
+    assert!(text.contains("repository: visionarysoftworks-sys/noctivue"));
+    assert!(text.contains("path: .noctivue-toolchain"));
+    assert!(text
+        .contains("--locked --manifest-path .noctivue-toolchain/Cargo.toml -p noct-cli -- test"));
+    assert!(text.contains("-- build lib/main.nv --out .noct/ci-smoke"));
+    assert!(text.contains("-- run lib/main.nv"));
+    assert!(text.contains("-- run lib/main.nv"));
+    assert!(!text.contains("cargo build --workspace"));
+    assert!(!text.contains("cargo test --workspace"));
     cleanup(&dir);
 }
 
@@ -214,7 +240,12 @@ fn scaffolded_tree_is_already_fmt_clean() {
     );
     let out = run_cli_in(
         &dir,
-        &["fmt", "--check", "demo_app/lib/main.nv", "demo_app/tests/main_test.nv"],
+        &[
+            "fmt",
+            "--check",
+            "demo_app/lib/main.nv",
+            "demo_app/tests/main_test.nv",
+        ],
     );
     assert_eq!(
         out.status.code(),
