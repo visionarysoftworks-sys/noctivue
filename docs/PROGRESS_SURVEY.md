@@ -1,0 +1,200 @@
+# PROGRESS_SURVEY.md — Language Development Progress & What's Next
+
+**Snapshot:** 2026-12-02, `main` at commit `5991051`.
+**Evidence:** `cargo build --workspace` (green), `cargo test --workspace`
+(583 Rust tests, 0 failures), `noct run lib/main.nv` in `examples/ui_demo`
+(exit 0), `noct test` in `libs/ui` (4 passed, 0 failed after this session's
+fix), plus the dated audits in `IMPLEMENTATION_PLAN.md`, `DECISIONS.md`,
+and `GUI_FIRST.md`.
+
+**Update 2026-12-02 (same session):** recommendation steps 1, 2 and 4 are
+closed — the docs were reconciled to the code, `libs/ui/tests/ui_test.nv`
+now passes 4/4, and `compiler/tests/stdlib_parse.rs` gates every stdlib
+file's standalone parse (six files were fixed to make it green). Step 3
+(gate (c) budget) and step 5 (committing fixtures) are tracked below.
+
+This is a checkpoint taken **before** committing to deep UI work and
+third-party library creation. It separates what the code actually does from
+what the documentation still claims, and ends with a gated next-step list.
+
+---
+
+## 1. Executive summary
+
+- The **core language is real and stable**: lexer → parser → AST → resolve →
+  typeck → HIR → NIR, with three execution paths (interpreter, bytecode VM,
+  Cranelift native backend) and a 583-test Rust suite that is green.
+- The **toolchain surface is implemented**, not just specified: 18 `noct`
+  subcommands are wired, with manifest/lockfile, a global content-addressed
+  store, `--frozen`/`--offline`/`--index`, and an LSP with cross-file
+  hover/goto.
+- The **stdlib is broad** (95 `.nv` files) and the M4 "standard app" data
+  surfaces (SQLite, HTTP, JSON, config, structured logging) are present.
+- The **managed/ARC path has landed** across typeck, interpreter and VM;
+  a `ui` package with ownership and identity-diff tests exists, and the UI
+  demo runs end to end.
+- **What still blocks a deep UI/library push:** M5 exit criteria (deployment
+  pipeline, enforced signing/audit, observability, second-team onboarding)
+  and ADR-024 Wave-2 items are open, UI-M1 gate (d) dogfooding is
+  unassessed, and the third-party registry is a designated target rather
+  than a live service. UI-M1 gate (c) re-render performance was closed in
+  this session (13 ms at 1,000 nodes, ≤16 ms budget).
+
+## 2. Milestone status at this snapshot
+
+| Track | Status | Evidence / caveat |
+|---|---|---|
+| **M0** — Core language + interpreter | ✅ Complete | Compiler crate + 212 unit tests; `noct run`/`test`/`ast`/`diagnostics` wired |
+| **M1** — NIR + bytecode VM | ✅ Complete | `noct run-vm`, NIR tests, differential harness |
+| **M2** — Cranelift native | ✅ Complete | `noct build`, FFI round-trip, aggregate/borrow lowering |
+| **M3** — Stdlib + package manager + fmt + LSP | ✅ Implemented | Manifest `nestpkg.nvpm`, lockfile, content store, 18 CLI commands, LSP protocol tests; a fresh formal "second developer" re-verification is not recorded in this snapshot |
+| **M4** — Networked/data-backed apps | ✅ Landed (rescoped) | HTTP client/server, SQLite, JSON, config, log; blocking-thread executor + sync DB per the dated amendments, not the original async/Postgres wording |
+| **M5** — Production/enterprise hardening | ⚠ Partial | Content store landed and verified; audit/signing enforcement, observability, resilience, deployment templates and stability policy still open (IMPLEMENTATION_PLAN §8 exit criteria) |
+| **Phase 6.5** — Foundation reconciliation | ⚠ Mostly closed, docs stale | Import resolution, re-exports, managed-mode mirror and ARC ownership landed; `IMPLEMENTATION_PLAN.md` §9 still carries the older NO-GO verdict while §13 calls M6 unblocked |
+| **M6** — Multi-target + interop | ❌ Not started | No WASM backend, REPL, freestanding profile, or C++ interop tier |
+| **M7** — Cross-ecosystem package interop | ❌ Not started | Five-tier model specified (ADR-015), no implementation |
+| **UI-S0** — ARC runtime prototype | ✅ | ARC runtime + managed builtins reachable from `.nv`, interpreter and VM |
+| **UI-S1** — Widget-tree prototype | ⚠ | `libs/ui` with ownership and identity-diff tests; demo runs; one `.nv` test still fails |
+| **UI-M1** — Promotion to production | ⚠ | Gate (a) PASS, (b) PASS at half the bar, (c) PASS at ≤16 ms budget (13 ms @ 1,000 nodes, 2026-12-02), (d) dogfooding unassessed — promotion still requires (d) |
+| **UI-M2** — Enterprise UI | ❌ | No rendering targets committed; no window/surface backend |
+
+## 3. What is actually in the tree
+
+- **Compiler/interpreter/runtime crates:** `compiler`, `interp`,
+  `runtime-native`; NIR with native + managed instruction sets, a bytecode VM
+  with host-I/O tests, and Cranelift codegen with an FFI ABI table.
+- **Backends:** `noct run` (interpreter), `noct run-vm` (VM), `noct build`
+  (native). Differential tests compare all three where supported.
+- **CLI (`noct-cli/src/main.rs`):** `run`, `test`, `ast`, `diagnostics`,
+  `build`, `create`, `fmt`, `lint`, `add`, `audit`, `publish`, `doc`,
+  `vendor`, `get`, `clean`, `outdated`, `completions`, `run-vm`.
+- **Module system:** file + directory modules, `export`, `export import`,
+  alias rewriting, manifest `path:` roots, `vendor/`, global content store,
+  and stdlib-root fallback. 22 dedicated module tests.
+- **Stdlib:** 95 `.nv` files across `core`, `collections`, `strings`, `math`,
+  `net/http`, `db`, `encoding/json`, `fs`, `env`, `log`, `concurrency`,
+  `time`, `testing`, and `gui` (data contracts only).
+- **Managed mode:** `heap_alloc`, `arc_retain`, `arc_release`,
+  `weak_create`/`weak_load`, `unowned_create`/`unowned_load`, `arc_load`,
+  `arc_id` — typed, interpreted, and executed in the VM; Cranelift routes
+  them to a loud rejection path.
+- **In-tree libraries:** `libs/ui`, `libs/semver`, `libs/terminal` — each
+  with `nestpkg.nvpm`, source, docs and `.nv` tests.
+- **Examples:** `examples/reference-crud` (working backend app),
+  `examples/ui_demo` (working UI tree/diff demo), `examples/nightshade`.
+- **Editor support:** `noctivue-lsp` with hover cards, go-to-definition,
+  completions, cross-file import-aware roots, and stdio protocol tests.
+
+## 4. Known gaps and risks
+
+1. **UI-M1 gate (c) — re-render performance (closed 2026-12-02).** Final
+   `noct test` in `libs/ui`: N0 (identical frames, same `Arc`) **0 ms**,
+   N1 (one leaf changed at 1,000 nodes) **13 ms** with exactly 1 mutation,
+   against a ≤16 ms budget. The fix was a one-pass
+   `arc_identity_diff_builtin` scan replacing `xs[i]` walks that copied
+   the list on every access (previous run: 729–1,526 ms). A frame where
+   *every* leaf changes still costs O(N) loads, and gate (d) (dogfooding
+   ergonomics) remains unassessed.
+2. **One UI test was stale (fixed 2026-12-02).** `libs/ui/tests/ui_test.nv`
+   used `Widget` where `frame`/`status`/`describe_tree` now take
+   `Arc<Widget>`; the four call sites were corrected and all four `.nv`
+   tests now pass. Kept here as history: it was the concrete blocker for
+   dogfooding at snapshot time.
+3. **Documentation/code drift (reconciled 2026-12-02).** §9's stale
+   "demo does not run" bullets are now marked as history with a dated
+   amendment; the Go/No-Go carries measured verdicts (a PASS, b PASS,
+   c FAIL, d unassessed) and §13 no longer claims Phase 7 is unblocked.
+   NO-GO for M6 stands, but on M5 exit criteria and UI gate (c)/(d), not
+   on unfinished Phase 6.5 cleanup.
+4. **Stdlib standalone-parse hygiene (fixed 2026-12-02).** Six files failed
+   standalone parse: four with stray leading indentation (`core/add.nv`,
+   `core/logic.nv`, `strings/push.nv`, `strings/pop.nv`), plus
+   `error/macros.nv` (`if not cond`) and `strings/pop.nv`'s unsupported
+   prefix slice. All are fixed and `compiler/tests/stdlib_parse.rs` now
+   gates all 95 stdlib files.
+5. **Fresh-clone test gap.** Two compiler tests referenced fixture files
+   that were never committed (`tests/fixtures/stdlib/probe.nv` and
+   `tests/fixtures/stdlib/shadow/probe.nv`); they were added locally in this
+   checkout and are still untracked. A fresh upstream clone is not green
+   until they are committed.
+6. **Registry is a target, not a service.** The URL is now recorded in the
+   docs, but `noct publish` only validates locally (`--dry-run`); real
+   publishing stays refused until signing/integrity are enforced, and there
+   is no default registry — `--index <dir>` is the only fetch path today.
+7. **M5 exit criteria still open.** Enforced signing/audit, observability
+   (metrics/tracing/correlation), resilience patterns, deployment/CI
+   reference templates, a SemVer/LTS stability policy, a go/no-go on a
+   standard `Error` trait, and native panic/unwind semantics.
+8. **ADR-024 Wave 2 open.** `TicklessTimerHeap` is implemented but
+   unreachable (an entry blocker for Wave 2); work-stealing pool, readiness
+   thread and VM/native task lowering are not shipped; cancellation is
+   interpreter-only.
+9. **No native UI rendering backend.** `stdlib/gui/*.nv` are
+   backend-neutral data contracts; nothing yet turns `WindowConfig` into an
+   OS window or submits `DrawCommand`s to a surface (`GUI_FIRST.md`).
+10. **M6/M7 not started.** WASM/web target, REPL/script mode, freestanding
+    embedded profile, scoped C++ interop, and cross-ecosystem package tiers.
+
+## 5. What's next — recommended order before going deep on UI/libraries
+
+These are gates, not a wish list. Do them in order; each one makes the next
+cheaper.
+
+1. **Reconcile the docs to the code (one amendment pass).** Update
+   `IMPLEMENTATION_PLAN.md` §9's stale demo/gate verdicts and its Go/No-Go,
+   and make §13 agree. Preserve the amendment convention in
+   `DECISIONS.md` — annotate rather than silently rewrite. Output: one
+   canonical status page, ideally this survey.
+2. **Get `libs/ui` to 4/4 `.nv` tests.** Fix the `ui_test.nv` `Widget` →
+   `Arc<Widget>` mismatch. This is small, and dogfooding cannot be evaluated
+   while a library test is red.
+3. **Close UI-M1 gate (c) with a measured budget (done 2026-12-02).**
+   Added `arc_identity_diff_builtin` (typeck + interpreter + `is_builtin`;
+   VM/native refuse it loudly), rewrote `diff_live_kids` to visit only
+   changed positions, and measured N1 at 1,000 nodes: **13 ms**, inside
+   the ≤16 ms budget. `rerender_test.nv` still asserts mutation counts,
+   not wall-clock, so the gate is recorded here rather than in a flaky
+   timing assertion. Deeper Rc/interning and content-hash work remains
+   deferred for all-leaves-changed frames.
+4. **Add a "every stdlib file parses standalone" gate (done 2026-12-02).**
+   `compiler/tests/stdlib_parse.rs` walks all 95 `.nv` files; six parse
+   failures were fixed. The same class of gap caused the missing module
+   fixtures — this gate now catches it.
+5. **Commit the two missing module fixtures** (or regenerate them from a
+   documented recipe) so a fresh clone passes `cargo test --workspace`.
+6. **Close the M5 gate.** Record the `Error`-trait and panic/unwind ADRs,
+   finish audit/signing enforcement and observability, add deployment/CI
+   templates and the stability policy. Per `IMPLEMENTATION_PLAN.md` §10,
+   Phase 7 must not start before this.
+7. **Wire the registry, then publish.** Keep `noct publish --dry-run` as the
+   only path until signing/integrity pass; define the index/API and the
+   publication workflow for `https://github.com/noctivue-language/registry`.
+   `stdlib/` stays in-tree foundation; `libs/` are the first candidates for
+   third-party publication.
+8. **Only then: deep UI and library creation.** Build the native rendering
+   backend (window lifecycle, event loop, draw surface), then higher-level
+   UI syntax/components on top of the GUI contracts. Grow the library set
+   with the same shape as `libs/semver` and `libs/terminal` (manifest,
+   docs, tests). Keep ADR-001's FFI-wrapped-toolkit fallback ready if the
+   in-house widget tree misses the performance gate.
+
+## 6. Where the registry fits
+
+- **`stdlib/`** — in-tree foundation, shipped with the compiler.
+- **`libs/`** — in-tree libraries under active development; the first
+  candidates for publication.
+- **Registry (`https://github.com/noctivue-language/registry`)** — where
+  third-party, non-stdlib packages will be published. Recorded in
+  `README.md`, `docs/TOOLCHAIN.md` §3, and `docs/MODULES.md` §4.
+- **Interop packages (M7)** — external PyPI/npm/Maven/crates.io libraries
+  integrated at an explicitly declared trust tier; a separate, later
+  concern from publishing native `.nv` packages.
+
+## 7. Reproduce this snapshot
+
+```bash
+cargo build --workspace
+cargo test --workspace                       # 583 passed, 0 failed
+cd examples/ui_demo && noct run lib/main.nv  # exit 0
+cd ../../libs/ui && noct test                # 4 passed, 0 failed
+```

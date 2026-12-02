@@ -66,6 +66,16 @@ dated amendment at the end of §3.
   public registry launch (not merely "eventually") per the design
   brief — this is a security-relevant precondition on the registry
   going live, not a nice-to-have.
+- **Public third-party registry:** community packages will be published to
+  the Noctivue registry at **https://github.com/noctivue-language/registry**.
+  That repository is the designated publication target for third-party
+  libraries; it is not a live service yet. `noct publish` validates locally
+  (`--dry-run`) and real publication stays refused until the signing and
+  integrity preconditions above are met, and there is still no default
+  registry — `--index <dir>` is what enables fetching today (see the
+  2026-09-26 amendment at the end of this section). `stdlib/` and `libs/`
+  in this repository are in-tree foundation/example packages, not registry
+  publications.
 - **Dependency trust tier (M7, ADR-015):** every dependency entry
   declares one of `native` / `c-shim` / `cxx-shim` / `wasm-component` /
   `foreign-runtime`. This is required, not inferred, so `noct audit`

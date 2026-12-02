@@ -27,7 +27,7 @@
 /// the caller must uphold (e.g. non-negative input). Do NOT use it for
 /// caller-recoverable input — return `Result<T, String>` instead (E3).
 fn ensure(cond: Bool, msg: String):
-    if not cond:
+    if cond == false:
         panic(msg)
 
 /// Prepend a parent context to a child error message (SPEC.md E3).

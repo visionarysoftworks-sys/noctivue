@@ -55,7 +55,10 @@ package's `lib/` directory. Workspace package names are also searched as
 checked-out sibling packages, `packages/<name>/lib`, and cached packages
 under `.noct/packages/<name>-<version>/lib`. Every file is parsed
 independently, linked through its import graph, and cycles are diagnosed at
-the import edge. Registry and Git fetching remain package-manager work.
+the import edge. Registry and Git fetching remain package-manager work. The
+designated home for third-party packages is the Noctivue registry at
+https://github.com/noctivue-language/registry (see TOOLCHAIN.md §3 for its
+signing/integrity preconditions and the current local-index behaviour).
 
 Directory modules: when `a/b.nv` does not exist, `import a::b` falls
 back to `a/b/<last>.nv` then `a/b/mod.nv` (exact files always win),

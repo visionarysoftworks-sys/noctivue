@@ -359,7 +359,8 @@ developer using only public tooling.
      - Real: the `managed` keyword (lexer `token.rs:54` + `mod.rs:981`, parser
        `grammar.rs:311-400`, HIR mode tag) and the NIR variants
        (`instr.rs:78-84`: `HeapAlloc`, `ArcRetain`, `WeakLoad`, …).
-   - *UI-S1 does not use ARC at all:* `libs/ui/lib/*.nv` contains **zero**
+   - **Amendment 2026-12-02 (supersedes the next four bullets, kept as history).** Commit `20856ce` (2026-09-28) landed the managed-mode mirror, package-root import resolution, ARC ownership and an identity-diff path; `5991051` fixed VM `.length`. As of this snapshot `libs/ui` uses ARC, has `tests/` and `docs/overview.md`, and `examples/ui_demo` runs end to end (`noct run lib/main.nv`, exit 0). The bullets through "will not build" describe the older 2026-09-26 state; the measured verdicts immediately below are current. Do not read the historical bullets as current.
+- *UI-S1 does not use ARC at all:* `libs/ui/lib/*.nv` contains **zero**
      ARC/managed calls — its only two hits for `managed`/ARC are comments.
      `cycle_mitigation.nv` is honest pure-value code whose own header says
      the checks "are checks on values and a heap object needs different ones"
@@ -454,6 +455,23 @@ developer using only public tooling.
        equal hashes skip subtrees; dirty-path updates so a change costs
        O(depth). The first three should take minutes to seconds; the
        last three are what make sub-millisecond realistic.
+      - *Amendment 2026-12-02 — gate (c) verdict changed to **PASS** at the
+        re-render budget.* The O(N^2) term was not the value diff but the
+        position-by-position walk: `xs[i]` copies the whole list in the
+        interpreter on every access. A new interpreter-only builtin,
+        `arc_identity_diff_builtin([Arc<T>], [Arc<T>]) -> [Int]`, scans
+        both lists in one pass and returns only the positions whose heap
+        ids differ; `diff_live_kids` now visits those positions alone.
+        Measured with `libs/ui/tests/rerender_test.nv` after the change:
+        **N0 identical 0 ms / 0 mutations; N1 one-changed-leaf at 1,000
+        nodes 13 ms / 1 mutation** (previous run in the same environment:
+        729–1,526 ms). Budget: ≤16 ms. The remaining cost is proportional
+        to changed positions, not tree size, so the identical-frame case
+        stays O(1) and a one-leaf change is O(changed). Not sub-ms yet,
+        and a frame whose *every* leaf changes still pays O(N) loads —
+        the deeper Rc/interning and content-hash work above is deferred,
+        not claimed. VM/native refuse the new builtin loudly, matching
+        the existing managed-UI precedent.
 
 4. **Standard Error trait — decide, or document every distinct shape**
    - *Current state:* **Not decided.** `stdlib/error/traits.nv:5–10` explicitly reserves trait-based error handling for M4+ (requires trait/impl support, SPEC.md C4). `ERROR_HANDLING.md:62–66` confirms: "`E` in `Result<T, E>` is an ordinary Noctivue type… standard-library error trait/convention is Deferred."
@@ -490,9 +508,9 @@ developer using only public tooling.
 
 **Go/No-Go for Phase 7 (M6):**
 - **Phase 6/M5 exit criteria met?** **NO.** Phase 6 exit criteria (IMPLEMENTATION_PLAN.md §8 lines 284–300) require: deployed reference app with metrics/traces, `noct audit` clean with signing enforced, second-team onboarding, content-store met. Only content-store is met (2026-09-26). The rest are open.
-- **UI-M1 gate criteria met?** **NO.** UI-SPEC.md §4 requires: (a) ARC viable under real workloads — blocked by zero managed-mode execution path; (b) cycle-mitigation strategy holds — unvalidated; (c) re-render performance acceptable — unmeasured; (d) ergonomics compelling in dogfooding — untested.
+- **UI-M1 gate criteria met? (amended 2026-12-02)** **NO.** Measured this snapshot: (a) ARC real workload **PASS** (`libs/ui/tests/ownership_test.nv`, 5/5 on the interpreter); (b) non-owning ratio **PASS** at half the bar; (c) re-render performance **PASS** as of 2026-12-02 — N0 identical 0 ms, N1 one-leaf change at 1,000 nodes 13 ms against a ≤16 ms budget, after replacing the O(N²) index walk with a one-pass `arc_identity_diff_builtin`; (d) dogfooding ergonomics **unassessed**. `libs/ui/tests/ui_test.nv` is now 4/4 green after its `Arc<Widget>` signatures were corrected.
 - **FFI-wrapped toolkit fallback genuinely in place?** **NO.** No native-mode FFI-wrapped UI toolkit exists; ADR-001 fallback is architectural intent, not implemented code.
-- **Conclusion:** **NO-GO for Phase 7.** Phase 6.5 is not "informal cleanup that can run in parallel" — it is the actual blocking work. Phase 7 must not start until Phase 6.5 exit criteria are met.
+- **Conclusion (amended 2026-12-02):** **NO-GO for Phase 7 stands, but for a narrower reason.** Phase 6.5's foundation work (imports, re-exports, managed-mode mirror, ARC ownership, diagnostic gaps) has landed; the remaining blockers are M5's exit criteria (deployment pipeline, enforced signing/audit, observability, second-team onboarding) and UI-M1 gate (c)/(d). Phase 7 must not start until those are closed, not because Phase 6.5 cleanup is still outstanding.
 
 ## 10. Phase 7 — M6: Multi-Target Compilation & Interop Expansion
 
@@ -625,7 +643,7 @@ tree research succeeding on schedule.
 | 4 (M3) | Real multi-file projects with dependencies, tests, and formatting — the first point where "start a project with Noctivue" means something close to what it means in an established language |
 | 5 (M4) | **Standard apps**: networked, data-backed services — REST APIs against a real database, with logging and config — the "build a to-do app with a real backend" tier |
 | 6 (M5) | **Enterprise-grade apps**: the M4 app hardened with observability, security auditing, resilience patterns, and a deployment/CI pipeline a company can actually run in production |
-| 6.5 (Foundation Reconciliation) | **Unblocked M6**: M5 gaps closed (executor contract, ARC runtime path, error convention, panic semantics, module system settled) — Phase 7 can now start |
+| 6.5 (Foundation Reconciliation) | **Foundation settled** (executor contract, ARC runtime path, module system, re-exports); Phase 7 remains gated on M5 exit criteria and UI-M1 gate (c)/(d) — see the amended Go/No-Go in §9 |
 | UI-M1 (if reached) | UI applications (single-app/prototype maturity) |
 | UI-M2 (targeted alongside M5) | Production/enterprise UI — accessible, themeable, packaged per platform, usable as the front end of the M5-tier backend for genuine full-stack delivery |
 | 10 (M6) | **One-language coverage**: the same source targets native (Cranelift/LLVM), WASM/web, script/REPL use, embedded (freestanding profile), and can call into existing C++ libraries — the "C++/Python/Rust/Flutter/Java/JS, one language" claim becomes checkable rather than aspirational |

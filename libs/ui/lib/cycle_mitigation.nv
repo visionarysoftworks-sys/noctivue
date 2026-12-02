@@ -625,9 +625,14 @@ export managed fn diff_live_kids(a: Arc<Widget>, b: Arc<Widget>, parent_uid: Int
     else:
         let oc: [Arc<Widget>] = arc_load_builtin(a).children
         let nc: [Arc<Widget>] = arc_load_builtin(b).children
-        var out: Option<Mutation> = None; var i = 0; let stop = bigger(oc.length, nc.length)
-        while i < stop:
-            out = join(out, diff_live_slot(oc, nc, i, parent_uid, depth)); i = i + 1
+        // One O(N) identity scan instead of N list-index clones. The
+        // interpreter copies a list on every `xs[i]`, so the old
+        // position-by-position walk was O(N^2) even when every child
+        // was shared. Now only genuinely changed slots pay for a load.
+        let changed: [Int] = arc_identity_diff_builtin(oc, nc)
+        var out: Option<Mutation> = None
+        for i in changed:
+            out = join(out, diff_live_slot(oc, nc, i, parent_uid, depth))
         out
 
 /// One child slot of two live parents. Mirrors `diff_slot` exactly —

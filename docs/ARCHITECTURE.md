@@ -182,6 +182,7 @@ is **not** part of the MVP gate.
 | [AI_TOOLING.md](./AI_TOOLING.md) | Machine-readable compiler interfaces |
 | [STYLE_GUIDE.md](./STYLE_GUIDE.md) | Naming, formatting conventions, file identity/branding |
 | [ROADMAP.md](./ROADMAP.md) | M0–M3, UI-S0–UI-M1, comparative notes |
+| [PROGRESS_SURVEY.md](./PROGRESS_SURVEY.md) | Implementation snapshot, remaining gates, next steps |
 | [DECISIONS.md](./DECISIONS.md) | ADR log, status taxonomy, consistency review |
 | `examples/dashboard.nv` | ~100-line worked UI example |
 

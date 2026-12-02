@@ -1379,6 +1379,7 @@ impl Interpreter {
                 | "arc_release_builtin"
                 | "arc_load_builtin"
                 | "arc_id_builtin"
+                | "arc_identity_diff_builtin"
                 | "weak_create_builtin"
                 | "weak_load_builtin"
                 | "unowned_create_builtin"
@@ -2601,6 +2602,36 @@ impl Interpreter {
                 Some(Value::Arc(arc)) => Some(Ok(Value::Int(arc.heap_id.0 as i128))),
                 _ => Some(Err(RuntimeError::Panic(
                     "arc_id_builtin: expected Arc value".to_string(),
+                ))),
+            },
+            // The one-pass identity scan a re-render needs. Indexing a
+            // list from `.nv` copies the list on every access (the
+            // interpreter's value model), so walking N child slots with
+            // `xs[i]` is O(N^2). Taking both lists at once lets this scan
+            // them in O(N) and return only the positions whose Arc ids
+            // differ. Interpreter-only, like the other managed UI
+            // primitives: VM/native refuse it loudly rather than
+            // silently answering with a different semantics.
+            "arc_identity_diff_builtin" => match (args.first(), args.get(1)) {
+                (Some(Value::List(old)), Some(Value::List(next))) => {
+                    let mut out = Vec::new();
+                    let stop = old.len().min(next.len());
+                    for i in 0..stop {
+                        let same = match (&old[i], &next[i]) {
+                            (Value::Arc(a), Value::Arc(b)) => a.heap_id == b.heap_id,
+                            _ => false,
+                        };
+                        if !same {
+                            out.push(Value::Int(i as i128));
+                        }
+                    }
+                    for i in stop..old.len().max(next.len()) {
+                        out.push(Value::Int(i as i128));
+                    }
+                    Some(Ok(Value::List(out)))
+                }
+                _ => Some(Err(RuntimeError::Panic(
+                    "arc_identity_diff_builtin: expected two lists of Arc values".to_string(),
                 ))),
             },
             // weak_load: upgrade a Weak reference to Option<Arc>
