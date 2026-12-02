@@ -17,7 +17,11 @@
 //!   ../../stdlib/testing/assertions.nv ../../stdlib/net/http/request.nv \
 //!   ../../stdlib/net/http/response.nv ../../stdlib/net/http/client.nv \
 //!   ../../stdlib/net/http/server.nv ../../stdlib/db/sqlite.nv \
-//!   ../../stdlib/db/pool.nv lib/main.nv
+//!   ../../stdlib/db/pool.nv \
+//!   ../../stdlib/observability/correlation.nv \
+//!   ../../stdlib/observability/metrics.nv \
+//!   ../../stdlib/observability/tracing.nv \
+//!   ../../stdlib/env/variables.nv lib/main.nv
 //! ```
 //!
 //! The demo serves 60 s on port 18080 (`crud.db` in the working
@@ -175,6 +179,31 @@ fn exec_delete(co: PoolCheckout, id: String) -> String:
 fn health(body: String) -> String:
     "ok"
 
+/// Prometheus exposition contains metrics only; trace samples have a
+/// separate diagnostic route below.
+fn metrics(body: String) -> String:
+    let span = span_end(span_start(correlation_id("reference-crud", 1), "scrape"))
+    let export_error = export_trace(span)
+    if export_error != "":
+        assert(false, export_error)
+    let requests = counter_add(counter("http_requests_total"), 1)
+    counter_line(requests)
+
+fn traces(body: String) -> String:
+    let span = span_end(span_start(correlation_id("reference-crud", 1), "scrape"))
+    let export_error = export_trace(span)
+    if export_error != "":
+        assert(false, export_error)
+    span_line(span)
+
+fn export_trace(span: Span) -> String:
+    match env_get("OTEL_EXPORTER_OTLP_ENDPOINT"):
+        Some(endpoint):
+            match span_export(span, endpoint):
+                Ok(_): ""
+                Err(e): "OTLP span export failed: {e}"
+        None: ""
+
 fn poolcheck(body: String) -> String:
     match pool_open(db_path(), 1):
         Ok(pool): check_one(pool)
@@ -232,6 +261,9 @@ fn listen_now() -> Unit:
             http_server_route(srv, "POST", "/delete", "items_delete")
             http_server_route(srv, "GET", "/health", "health")
             http_server_route(srv, "GET", "/poolcheck", "poolcheck")
-            http_server_route(srv, "GET", "/integrity", "integrity"); let t = serve(srv)
+            http_server_route(srv, "GET", "/integrity", "integrity")
+            http_server_route(srv, "GET", "/metrics", "metrics")
+            http_server_route(srv, "GET", "/traces", "traces")
+            let t = serve(srv)
             sleep_builtin(60000); http_server_stop(srv); await t; println("reference-crud done")
         Err(e): assert(false, "listen failed")

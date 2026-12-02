@@ -16,8 +16,8 @@
 //! `declare_*_in_func` APIs need `&mut Function`, which the builder owns.
 
 use cranelift_codegen::ir::{
-    types as clif_types, AbiParam, FuncRef, GlobalValue, InstBuilder, Signature, Type as ClifType,
-    Value as ClifValue,
+    types as clif_types, AbiParam, FuncRef, GlobalValue, InstBuilder, MemFlagsData, Signature,
+    Type as ClifType, Value as ClifValue,
 };
 use cranelift_codegen::isa::CallConv;
 use cranelift_frontend::{FunctionBuilder, Variable};
@@ -35,9 +35,13 @@ use crate::nir::types::{FuncId as NirFuncId, ValueId};
 pub(crate) fn clif_type_for_opt(ty: &Ty) -> Option<ClifType> {
     match ty {
         Ty::Int | Ty::UInt | Ty::String => Some(clif_types::I64),
+        Ty::Char => Some(clif_types::I32),
         Ty::Float => Some(clif_types::F64),
         Ty::Bool => Some(clif_types::I8),
         Ty::Unit => Some(clif_types::I8),
+        Ty::Named(_, _) | Ty::List(_) | Ty::Tuple(_) | Ty::Option(_) | Ty::Result(_, _) => {
+            Some(clif_types::I64)
+        }
         _ => None,
     }
 }
@@ -50,9 +54,13 @@ pub(crate) fn clif_type_for_opt(ty: &Ty) -> Option<ClifType> {
 pub(crate) fn clif_type_for(ty: &Ty) -> ClifType {
     match ty {
         Ty::Int | Ty::UInt | Ty::String => clif_types::I64,
+        Ty::Char => clif_types::I32,
         Ty::Float => clif_types::F64,
         Ty::Bool => clif_types::I8,
         Ty::Unit => clif_types::I8, // Unit is represented but never read; matches VmValue::Unit's role as a real, defined value (see NIR.md §4.1 item 9's sibling concern for defined-not-uninitialized values).
+        Ty::Named(_, _) | Ty::List(_) | Ty::Tuple(_) | Ty::Option(_) | Ty::Result(_, _) => {
+            clif_types::I64
+        }
         other => unimplemented!(
             "clif_type_for({:?}): aggregate/pointer types belong to Step 2 \
              (StackAlloc/Load/Store) or Step 4 (managed mode) of the Phase 3 \
@@ -67,6 +75,8 @@ pub(crate) fn clif_type_for(ty: &Ty) -> ClifType {
 /// reads it.
 #[derive(Debug, Clone, Copy)]
 pub struct RtRefs {
+    pub alloc: FuncRef,
+    pub list_get: FuncRef,
     pub print: FuncRef,
     pub panic: FuncRef,
     pub str_from_parts: FuncRef,
@@ -117,6 +127,8 @@ pub struct FuncLowerCtx<'a> {
     /// holding the byte address, byte length). Populated by the driver's
     /// data pass before lowering starts.
     pub strings: HashMap<ValueId, (GlobalValue, i64)>,
+    pub value_types: HashMap<ValueId, Ty>,
+    pub struct_fields: &'a HashMap<String, Vec<(String, Ty)>>,
     pub rt: RtRefs,
     /// True when the enclosing NIR function returns `Unit` (its Cranelift
     /// signature therefore declares no return value — see
@@ -178,6 +190,60 @@ fn call_one(builder: &mut FunctionBuilder, fref: FuncRef, args: &[ClifValue]) ->
         "runtime helper declared with exactly one return in abi::RUNTIME_IMPORTS \
          must produce exactly one result — declaration/use drifted",
     )
+}
+
+fn native_field_layout(ty: &Ty) -> Option<(u32, u32)> {
+    match ty {
+        Ty::Bool | Ty::Unit => Some((1, 1)),
+        Ty::Char => Some((4, 4)),
+        Ty::Int | Ty::UInt | Ty::Float | Ty::String | Ty::Named(_, _) | Ty::List(_) | Ty::Tuple(_) => {
+            Some((8, 8))
+        }
+        _ => None,
+    }
+}
+
+fn align_to(value: u32, alignment: u32) -> u32 {
+    (value + alignment - 1) & !(alignment - 1)
+}
+
+fn struct_field_offset(fields: &[(String, Ty)], wanted: &str) -> Option<(u32, Ty, u32)> {
+    let mut offset = 0;
+    let mut max_align = 1;
+    let mut result = None;
+    for (name, ty) in fields {
+        let (size, alignment) = native_field_layout(ty)?;
+        offset = align_to(offset, alignment);
+        if name == wanted {
+            result = Some((offset, ty.clone()));
+        }
+        offset += size;
+        max_align = max_align.max(alignment);
+    }
+    let total_size = align_to(offset.max(1), max_align);
+    result.map(|(offset, ty)| (offset, ty, total_size))
+}
+
+fn store_as_i64(builder: &mut FunctionBuilder, value: ClifValue, ty: &Ty) -> Option<ClifValue> {
+    let bits = match clif_type_for_opt(ty)? {
+        clif_types::I64 => value,
+        clif_types::F64 => builder.ins().bitcast(clif_types::I64, MemFlagsData::new(), value),
+        clif_types::I8 => builder.ins().uextend(clif_types::I64, value),
+        clif_types::I32 => builder.ins().uextend(clif_types::I64, value),
+        _ => return None,
+    };
+    Some(bits)
+}
+
+fn load_from_i64(builder: &mut FunctionBuilder, bits: ClifValue, ty: &Ty) -> Option<ClifValue> {
+    let value = match clif_type_for_opt(ty)? {
+        clif_types::I64 => bits,
+        clif_types::F64 => builder.ins().bitcast(clif_types::F64, MemFlagsData::new(), bits),
+        clif_types::I8 => builder.ins().ireduce(clif_types::I8, bits),
+        clif_types::I32 => builder.ins().ireduce(clif_types::I32, bits),
+        _ => return None,
+    };
+    Some(value)
 }
 
 /// Lower one instruction from the straight-line category. Returns `false`
@@ -395,6 +461,288 @@ pub fn lower_instr(
             ctx.set(builder, *dst, v);
         }
 
+        Instr::StructNew { dst, fields, field_names, ty } => {
+            match &ty.inner {
+                Ty::Named(name, _) => {
+                    let Some(layout) = ctx.struct_fields.get(name) else {
+                        return false;
+                    };
+                    if fields.len() != field_names.len() || fields.len() != layout.len() {
+                        return false;
+                    }
+                    let Some((_, _, size)) = layout
+                        .last()
+                        .and_then(|(field, _)| struct_field_offset(layout, field))
+                    else {
+                        return false;
+                    };
+                    let size_val = builder.ins().iconst(clif_types::I64, size as i64);
+                    let ptr = call_one(builder, ctx.rt.alloc, &[size_val]);
+                    for (value, field_name) in fields.iter().zip(field_names) {
+                        let Some((offset, field_ty, _)) = struct_field_offset(layout, field_name) else {
+                            return false;
+                        };
+                        let Some(_) = clif_type_for_opt(&field_ty) else {
+                            return false;
+                        };
+                        let value = ctx.get(builder, *value);
+                        builder.ins().store(MemFlagsData::new(), value, ptr, offset as i32);
+                    }
+                    ctx.set(builder, *dst, ptr);
+                }
+                Ty::List(element_ty) => {
+                    if !field_names.is_empty() || fields.iter().any(|id| {
+                        ctx.value_types.get(id) != Some(element_ty.as_ref())
+                    }) {
+                        return false;
+                    }
+                    let size = ((fields.len() + 1) * 8) as i64;
+                    let size_val = builder.ins().iconst(clif_types::I64, size);
+                    let ptr = call_one(builder, ctx.rt.alloc, &[size_val]);
+                    let len = builder.ins().iconst(clif_types::I64, fields.len() as i64);
+                    builder.ins().store(
+                        MemFlagsData::new(),
+                        len,
+                        ptr,
+                        0,
+                    );
+                    for (index, value) in fields.iter().enumerate() {
+                        let value = ctx.get(builder, *value);
+                        let Some(bits) = store_as_i64(builder, value, element_ty) else {
+                            return false;
+                        };
+                        builder.ins().store(MemFlagsData::new(), bits, ptr, ((index + 1) * 8) as i32);
+                    }
+                    ctx.set(builder, *dst, ptr);
+                }
+                Ty::Tuple(element_tys) => {
+                    if !field_names.is_empty() || fields.len() != element_tys.len() {
+                        return false;
+                    }
+                    let size = ((fields.len() + 1) * 8) as i64;
+                    let size_val = builder.ins().iconst(clif_types::I64, size);
+                    let ptr = call_one(builder, ctx.rt.alloc, &[size_val]);
+                    let len = builder.ins().iconst(clif_types::I64, fields.len() as i64);
+                    builder.ins().store(
+                        MemFlagsData::new(),
+                        len,
+                        ptr,
+                        0,
+                    );
+                    for (index, (value, element_ty)) in fields.iter().zip(element_tys).enumerate() {
+                        let value = ctx.get(builder, *value);
+                        let Some(bits) = store_as_i64(builder, value, element_ty) else {
+                            return false;
+                        };
+                        builder.ins().store(MemFlagsData::new(), bits, ptr, ((index + 1) * 8) as i32);
+                    }
+                    ctx.set(builder, *dst, ptr);
+                }
+                _ => return false,
+            }
+        }
+
+        Instr::FieldGet { dst, obj, field, ty } => {
+            let Some(object_ty) = ctx.value_types.get(obj) else {
+                return false;
+            };
+            let ptr = ctx.get(builder, *obj);
+            match object_ty {
+                Ty::Named(name, _) => {
+                    let Some(layout) = ctx.struct_fields.get(name) else {
+                        return false;
+                    };
+                    let Some((offset, field_ty, _)) = struct_field_offset(layout, field) else {
+                        return false;
+                    };
+                    let Some(clif_ty) = clif_type_for_opt(&field_ty) else {
+                        return false;
+                    };
+                    let value = builder.ins().load(clif_ty, MemFlagsData::new(), ptr, offset as i32);
+                    ctx.set(builder, *dst, value);
+                }
+                Ty::Tuple(element_tys) => {
+                    let Some(index) = field.parse::<usize>().ok().filter(|i| *i < element_tys.len()) else {
+                        return false;
+                    };
+                    let bits = builder.ins().load(
+                        clif_types::I64,
+                        MemFlagsData::new(),
+                        ptr,
+                        ((index + 1) * 8) as i32,
+                    );
+                    let Some(value) = load_from_i64(builder, bits, &ty.inner) else {
+                        return false;
+                    };
+                    ctx.set(builder, *dst, value);
+                }
+                _ => return false,
+            }
+        }
+
+        Instr::FieldSet { dst, obj, field, val } => {
+            let Some(Ty::Named(name, _)) = ctx.value_types.get(obj) else {
+                return false;
+            };
+            let Some(layout) = ctx.struct_fields.get(name) else {
+                return false;
+            };
+            let Some((_, _, size)) = layout.last().and_then(|(f, _)| struct_field_offset(layout, f)) else {
+                return false;
+            };
+            if !layout.iter().any(|(f, _)| f == field) {
+                return false;
+            }
+            let ptr = ctx.get(builder, *obj);
+            let size_val = builder.ins().iconst(clif_types::I64, size as i64);
+            let new_ptr = call_one(builder, ctx.rt.alloc, &[size_val]);
+            for (name, field_ty) in layout {
+                let Some((offset, _, _)) = struct_field_offset(layout, name) else {
+                    return false;
+                };
+                let value = if name == field {
+                    ctx.get(builder, *val)
+                } else {
+                    let Some(clif_ty) = clif_type_for_opt(field_ty) else {
+                        return false;
+                    };
+                    builder.ins().load(clif_ty, MemFlagsData::new(), ptr, offset as i32)
+                };
+                builder.ins().store(MemFlagsData::new(), value, new_ptr, offset as i32);
+            }
+            ctx.set(builder, *dst, new_ptr);
+        }
+
+        Instr::ListLen { dst, src } => {
+            let Some(source_ty) = ctx.value_types.get(src) else {
+                return false;
+            };
+            let ptr = ctx.get(builder, *src);
+            let len = match source_ty {
+                Ty::List(_) => builder.ins().load(clif_types::I64, MemFlagsData::new(), ptr, 0),
+                Ty::String => builder.ins().load(clif_types::I64, MemFlagsData::new(), ptr, 8),
+                Ty::Tuple(items) => builder.ins().iconst(clif_types::I64, items.len() as i64),
+                _ => return false,
+            };
+            ctx.set(builder, *dst, len);
+        }
+
+        Instr::ListIndex { dst, src, index, ty } => {
+            let Some(source_ty) = ctx.value_types.get(src) else {
+                return false;
+            };
+            if !matches!(source_ty, Ty::List(_) | Ty::Tuple(_)) {
+                return false;
+            }
+            let list = ctx.get(builder, *src);
+            let index = ctx.get(builder, *index);
+            let bits = call(builder, ctx.rt.list_get, &[list, index])[0];
+            let Some(value) = load_from_i64(builder, bits, &ty.inner) else {
+                return false;
+            };
+            ctx.set(builder, *dst, value);
+        }
+
+        Instr::EnumTag { dst, src } => {
+            let ptr = ctx.get(builder, *src);
+            let tag = builder.ins().load(clif_types::I64, MemFlagsData::new(), ptr, 0);
+            ctx.set(builder, *dst, tag);
+        }
+
+        Instr::EnumPayload { dst, src, index, ty } => {
+            let payload_ty = if !matches!(ty.inner, Ty::Unknown) {
+                ty.inner.clone()
+            } else {
+                match ctx.value_types.get(src) {
+                    Some(Ty::Option(inner)) => inner.as_ref().clone(),
+                    Some(Ty::Result(ok, err)) if ok == err => ok.as_ref().clone(),
+                    _ => return false,
+                }
+            };
+            let ptr = ctx.get(builder, *src);
+            let bits = builder.ins().load(
+                clif_types::I64,
+                MemFlagsData::new(),
+                ptr,
+                (8 + 8 * *index) as i32,
+            );
+            let Some(value) = load_from_i64(builder, bits, &payload_ty) else {
+                return false;
+            };
+            ctx.set(builder, *dst, value);
+        }
+
+        Instr::EnumNew { dst, tag, fields, .. } => {
+            let size = (8 + 8 * fields.len()) as i64;
+            let size_val = builder.ins().iconst(clif_types::I64, size);
+            let ptr = call_one(builder, ctx.rt.alloc, &[size_val]);
+            let tag = ctx.get(builder, *tag);
+            builder.ins().store(MemFlagsData::new(), tag, ptr, 0);
+            for (index, value) in fields.iter().enumerate() {
+                let Some(value_ty) = ctx.value_types.get(value) else {
+                    return false;
+                };
+                let value = ctx.get(builder, *value);
+                let Some(bits) = store_as_i64(builder, value, value_ty) else {
+                    return false;
+                };
+                builder.ins().store(MemFlagsData::new(), bits, ptr, (8 + 8 * index) as i32);
+            }
+            ctx.set(builder, *dst, ptr);
+        }
+
+        Instr::OptionNone { dst, .. } => {
+            let size = builder.ins().iconst(clif_types::I64, 16);
+            let ptr = call_one(builder, ctx.rt.alloc, &[size]);
+            ctx.set(builder, *dst, ptr);
+        }
+
+        Instr::OptionSome { dst, val, .. }
+        | Instr::ResultOk { dst, val, .. }
+        | Instr::ResultErr { dst, val, .. } => {
+            let Some(value_ty) = ctx.value_types.get(val) else {
+                return false;
+            };
+            let value = ctx.get(builder, *val);
+            let Some(bits) = store_as_i64(builder, value, value_ty) else {
+                return false;
+            };
+            let size = builder.ins().iconst(clif_types::I64, 16);
+            let ptr = call_one(builder, ctx.rt.alloc, &[size]);
+            let tag = if matches!(instr, Instr::OptionSome { .. } | Instr::ResultErr { .. }) { 1 } else { 0 };
+            let tag = builder.ins().iconst(clif_types::I64, tag);
+            builder.ins().store(MemFlagsData::new(), tag, ptr, 0);
+            builder.ins().store(MemFlagsData::new(), bits, ptr, 8);
+            ctx.set(builder, *dst, ptr);
+        }
+
+        Instr::TryUnwrap { dst, src, ty } => {
+            let Some(source_ty) = ctx.value_types.get(src) else {
+                return false;
+            };
+            let ptr = ctx.get(builder, *src);
+            let tag = builder.ins().load(clif_types::I64, MemFlagsData::new(), ptr, 0);
+            let expected = match source_ty {
+                Ty::Option(_) => 1,
+                Ty::Result(_, _) => 0,
+                _ => return false,
+            };
+            let invalid = builder.ins().icmp_imm_s(
+                cranelift_codegen::ir::condcodes::IntCC::NotEqual,
+                tag,
+                expected,
+            );
+            builder.ins().trapnz(
+                invalid,
+                cranelift_codegen::ir::TrapCode::unwrap_user(1),
+            );
+            let bits = builder.ins().load(clif_types::I64, MemFlagsData::new(), ptr, 8);
+            let Some(value) = load_from_i64(builder, bits, &ty.inner) else {
+                return false;
+            };
+            ctx.set(builder, *dst, value);
+        }
+
         Instr::Print { val, newline } => {
             // One header-pointer argument (abi.rs string model). No dst:
             // Print is a statement-shaped instruction in a value world.
@@ -487,9 +835,7 @@ pub fn lower_instr(
         }
 
         // Everything else belongs to a later step — including the
-        // VM-only host-IO builtins (aggregate Result/Option/List
-        // returns have no native representation yet, and
-        // `HttpServerServeLoop` needs callbacks into program code):
+        // VM-only host-IO builtins and managed-mode operations:
         // the driver's `is_supported` pre-check rejects them with a
         // clean `UnsupportedInstr` naming the instruction, never a
         // silently-skipped call.
@@ -500,13 +846,8 @@ pub fn lower_instr(
         | Instr::FsRead { .. } | Instr::FsWrite { .. } | Instr::FsListDir { .. } | Instr::FsModifiedMillis { .. }
         | Instr::EnvGet { .. } | Instr::ConfigGet { .. } | Instr::DotenvLoad { .. }
         | Instr::StackAlloc { .. } | Instr::Load { .. } | Instr::Store { .. }
-        | Instr::StructNew { .. } | Instr::FieldGet { .. }
-        | Instr::FieldSet { .. } | Instr::ListLen { .. } | Instr::ListIndex { .. }
-        | Instr::EnumTag { .. } | Instr::EnumPayload { .. } | Instr::EnumNew { .. }
         | Instr::Branch { .. } | Instr::CondBranch { .. } | Instr::Switch { .. }
         | Instr::Phi { .. } | Instr::Unreachable | Instr::EarlyReturn { .. }
-        | Instr::ResultOk { .. } | Instr::ResultErr { .. } | Instr::TryUnwrap { .. }
-        | Instr::OptionSome { .. } | Instr::OptionNone { .. }
         | Instr::ClosureNew { .. } | Instr::ClosureCall { .. }
         | Instr::CallIndirect { .. } | Instr::HeapAlloc { .. } | Instr::ArcRetain { .. }
         | Instr::ArcRelease { .. } | Instr::WeakCreate { .. } | Instr::WeakLoad { .. }

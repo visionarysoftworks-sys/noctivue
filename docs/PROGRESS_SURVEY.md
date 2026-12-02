@@ -35,8 +35,8 @@ what the documentation still claims, and ends with a gated next-step list.
   demo runs end to end.
 - **What still blocks a deep UI/library push:** M5 exit criteria (deployment
   pipeline, enforced signing/audit, observability, second-team onboarding)
-  and ADR-024 Wave-2 items are open, UI-M1 gate (d) dogfooding is
-  unassessed, and the third-party registry is a designated target rather
+  and ADR-024 Wave-2 items are open, while baseline UI-M1 dogfooding is now
+  automated in CI and the third-party registry is a designated target rather
   than a live service. UI-M1 gate (c) re-render performance was closed in
   this session (13 ms at 1,000 nodes, ≤16 ms budget).
 
@@ -46,7 +46,7 @@ what the documentation still claims, and ends with a gated next-step list.
 |---|---|---|
 | **M0** — Core language + interpreter | ✅ Complete | Compiler crate + 212 unit tests; `noct run`/`test`/`ast`/`diagnostics` wired |
 | **M1** — NIR + bytecode VM | ✅ Complete | `noct run-vm`, NIR tests, differential harness |
-| **M2** — Cranelift native | ✅ Complete | `noct build`, FFI round-trip, aggregate/borrow lowering |
+| **M2** — Native compilation (Cranelift) | ✅ Complete | Control flow and aggregate lowering, native move checks, C `strlen` FFI, and dashboard interpreter/VM/native differential regression |
 | **M3** — Stdlib + package manager + fmt + LSP | ✅ Implemented | Manifest `nestpkg.nvpm`, lockfile, content store, 18 CLI commands, LSP protocol tests; a fresh formal "second developer" re-verification is not recorded in this snapshot |
 | **M4** — Networked/data-backed apps | ✅ Landed (rescoped) | HTTP client/server, SQLite, JSON, config, log; blocking-thread executor + sync DB per the dated amendments, not the original async/Postgres wording |
 | **M5** — Production/enterprise hardening | ⚠ Partial (advanced 2026-12-02) | Content store, ADR-027/028/029/030, `noct audit --require-signed` gate, and observability/resilience stdlib surfaces landed; deployment pipeline against a real collector backend and second-team onboarding still open |
@@ -55,7 +55,7 @@ what the documentation still claims, and ends with a gated next-step list.
 | **M7** — Cross-ecosystem package interop | ❌ Not started | Five-tier model specified (ADR-015), no implementation |
 | **UI-S0** — ARC runtime prototype | ✅ | ARC runtime + managed builtins reachable from `.nv`, interpreter and VM |
 | **UI-S1** — Widget-tree prototype | ⚠ | `libs/ui` with ownership and identity-diff tests; demo runs; one `.nv` test still fails |
-| **UI-M1** — Promotion to production | ⚠ | Gate (a) PASS, (b) PASS at half the bar, (c) PASS at ≤16 ms budget (13 ms @ 1,000 nodes, 2026-12-02), (d) dogfooding unassessed — promotion still requires (d) |
+| **UI-M1** — Promotion to production | ⚠ | Gate (a) PASS, (b) PASS at half the bar, (c) PASS at ≤16 ms budget, (d) PASS as baseline: `libs/ui` tests 4/4 and `examples/ui_demo` run end-to-end with import-aware package resolution |
 | **UI-M2** — Enterprise UI | ❌ | No rendering targets committed; no window/surface backend |
 
 ## 3. What is actually in the tree

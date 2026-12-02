@@ -325,6 +325,135 @@ main():
 }
 
 #[test]
+fn native_move_check_rejects_use_after_move() {
+    let src = "fn main():\n    let values = [42]\n    let moved = values\n    let first = values[0]\n";
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(src, &mut sink);
+    let program = parse(&tokens, &mut sink);
+    let program = resolve(program, &mut sink);
+    let _module = typecheck(program, &mut sink);
+    assert!(
+        sink.diagnostics().iter().any(|d| d.code.as_deref() == Some("E0310")),
+        "native typecheck must report use-after-move: {:?}",
+        sink.diagnostics()
+    );
+}
+
+#[test]
+fn move_check_forks_if_arms_and_merges_moved_state() {
+    let src = "fn choose(flag: Bool):\n    let value = [42]\n    if flag:\n        let moved = value\n    else:\n        let moved = value\n";
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(src, &mut sink);
+    let program = parse(&tokens, &mut sink);
+    let program = resolve(program, &mut sink);
+    let _module = typecheck(program, &mut sink);
+    assert!(
+        !sink.diagnostics().iter().any(|d| d.code.as_deref() == Some("E0310")),
+        "exclusive branches must not leak move state: {:?}",
+        sink.diagnostics()
+    );
+
+    let src = "fn choose(flag: Bool):\n    let value = [42]\n    if flag:\n        let moved = value\n    let first = value[0]\n";
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(src, &mut sink);
+    let program = parse(&tokens, &mut sink);
+    let program = resolve(program, &mut sink);
+    let _module = typecheck(program, &mut sink);
+    assert!(
+        sink.diagnostics().iter().any(|d| d.code.as_deref() == Some("E0310")),
+        "a move on one branch must invalidate later use: {:?}",
+        sink.diagnostics()
+    );
+}
+
+#[test]
+fn move_check_allows_reinitialization() {
+    let src = "fn main():\n    var value = [1]\n    let moved = value\n    value = [2]\n    let first = value[0]\n";
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(src, &mut sink);
+    let program = parse(&tokens, &mut sink);
+    let program = resolve(program, &mut sink);
+    let _module = typecheck(program, &mut sink);
+    assert!(
+        !sink.diagnostics().iter().any(|d| d.code.as_deref() == Some("E0310")),
+        "assigning a new value must restore a moved binding: {:?}",
+        sink.diagnostics()
+    );
+}
+
+#[test]
+fn move_check_copies_structs_with_only_copy_fields() {
+    let src = "struct Handle:\n    id: Int\n\nfn consume(value: Handle):\n    let id = value.id\n\nfn main():\n    let handle = Handle { id: 7 }\n    consume(handle)\n    let id = handle.id\n";
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(src, &mut sink);
+    let program = parse(&tokens, &mut sink);
+    let program = resolve(program, &mut sink);
+    let _module = typecheck(program, &mut sink);
+    assert!(
+        !sink.diagnostics().iter().any(|d| d.code.as_deref() == Some("E0310")),
+        "all-copy-field structs must be copy-eligible: {:?}",
+        sink.diagnostics()
+    );
+}
+
+#[test]
+fn foreign_calls_require_unsafe_blocks() {
+    let src = "extern \"C\" fn foreign(value: Int) -> Int\nfn main():\n    let value = foreign(1)\n";
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(src, &mut sink);
+    let program = parse(&tokens, &mut sink);
+    let program = resolve(program, &mut sink);
+    let _module = typecheck(program, &mut sink);
+    assert!(
+        sink.diagnostics().iter().any(|d| d.code.as_deref() == Some("E0206")),
+        "foreign calls outside unsafe must be rejected: {:?}",
+        sink.diagnostics()
+    );
+
+    let src = "extern \"C\" fn foreign(value: Int) -> Int\nfn main():\n    unsafe:\n        let value = foreign(1)\n";
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(src, &mut sink);
+    let program = parse(&tokens, &mut sink);
+    let program = resolve(program, &mut sink);
+    let _module = typecheck(program, &mut sink);
+    assert!(
+        !sink.diagnostics().iter().any(|d| d.code.as_deref() == Some("E0206")),
+        "foreign calls inside unsafe must be permitted: {:?}",
+        sink.diagnostics()
+    );
+}
+
+#[test]
+fn foreign_signatures_reject_aggregate_types() {
+    let src = "extern \"C\" fn foreign(value: [Int]) -> Int\nfn main():\n    unsafe:\n        let value = foreign([1])\n";
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(src, &mut sink);
+    let program = parse(&tokens, &mut sink);
+    let program = resolve(program, &mut sink);
+    let _module = typecheck(program, &mut sink);
+    assert!(
+        sink.diagnostics().iter().any(|d| d.code.as_deref() == Some("E0207")),
+        "Noctivue aggregates must not cross the C ABI by value: {:?}",
+        sink.diagnostics()
+    );
+}
+
+#[test]
+fn foreign_signatures_reject_unimplemented_abis() {
+    let src = "extern \"system\" fn foreign(value: Int) -> Int\nfn main():\n    unsafe:\n        let value = foreign(1)\n";
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(src, &mut sink);
+    let program = parse(&tokens, &mut sink);
+    let program = resolve(program, &mut sink);
+    let _module = typecheck(program, &mut sink);
+    assert!(
+        sink.diagnostics().iter().any(|d| d.code.as_deref() == Some("E0101")),
+        "non-C foreign ABIs must be rejected: {:?}",
+        sink.diagnostics()
+    );
+}
+
+#[test]
 fn typeck_task_registers_int_handle_and_checks() {
     // Task calls yield `Int` handles; `await` degrades to `Unknown`;
     // the body checks exactly like a Unit function (no errors here).

@@ -1238,7 +1238,7 @@ impl Vm {
                 };
                 frame.locals[dst.0 as usize] = VmValue::Int(len);
             }
-            Instr::ListIndex { dst, src, index } => {
+            Instr::ListIndex { dst, src, index, .. } => {
                 let src_val = self.get_value(frame, *src)?;
                 let idx_val = self.get_value(frame, *index)?;
                 let result = match (src_val, idx_val) {
@@ -1257,12 +1257,13 @@ impl Vm {
             }
             Instr::EnumTag { dst, src } => {
                 let src_val = self.get_value(frame, *src)?;
-                let tag = if let VmValue::Enum { tag, .. } = src_val {
-                    VmValue::Int(tag as i128)
-                } else {
-                    VmValue::Int(0)
+                let tag = match src_val {
+                    VmValue::Enum { tag, .. } => tag,
+                    VmValue::Option(Some(_)) | VmValue::Result(Err(_)) => 1,
+                    VmValue::Option(None) | VmValue::Result(Ok(_)) => 0,
+                    _ => 0,
                 };
-                frame.locals[dst.0 as usize] = tag;
+                frame.locals[dst.0 as usize] = VmValue::Int(tag as i128);
             }
             Instr::EnumPayload { dst, src, index, ty: _ } => {
                 let src_val = self.get_value(frame, *src)?;

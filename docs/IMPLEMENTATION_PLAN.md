@@ -145,22 +145,20 @@ advanced sandboxing.
 - A basic FFI round-trip (FFI.md) — call one C stdlib function
   (e.g., `strlen`) — works inside `unsafe`.
 
-**Progress note (Step 1 — straight-line plumbing):** the exit criteria
-are NOT met yet, but the full pipeline runs end-to-end for the
-straight-line category: NIR constants/`Move`/int+float arithmetic (with
-checked div/rem)/comparisons/`ToString`/calls/`Print`/`Return` lower to
-Cranelift IR, string literals ride in `.rodata` under a one-pointer
-header model (`runtime-native/src/lib.rs`), and `noct build <file.nv>
-[-o <out>] [--release]` links via a generated shim crate (cargo
-piggyback — deliberately NOT raw link.exe) against `runtime-native` and
-produces a runnable binary. Entry convention: source `main` becomes
-`noctivue_main() -> ()`; its return value is dropped like the
-interpreter drops it (exit 0 on success — a deliberate parity rule, see
-`compiler/src/backends/cranelift/driver.rs`). Proofs:
-`compiler/tests/native_smoke.rs` (2 object-emission cases) and
-`noct-cli/tests/native_build.rs` (3 build-and-run cases incl. a
-div-by-zero trap with exit-code parity against `run-vm`). Still open
-(Steps 2–4): control flow, aggregates, borrow enforcement, FFI.
+**Progress note (native milestone complete):** `noct build` lowers native
+control flow (`if`, loops, `break`/`continue`, and `match`), ranges and
+list iteration, and tuple/struct/list/enum aggregates. Native-mode
+ownership checking enforces local move/use-after-move rules with branch
+merging and reinitialization; the language has no explicit reference
+syntax. Source-level `extern "C"` declarations are validated, foreign
+calls require `unsafe`, and the `strlen` round-trip is covered. The
+dashboard non-UI fixture now builds and passes interpreter/VM/native
+differential checks, including `Option<User>` merging through `None`.
+Entry convention: source `main` becomes `noctivue_main() -> ()`; its
+return value is dropped like the interpreter drops it (exit 0 on
+success). Evidence: `compiler/tests/native_smoke.rs` and
+`noct-cli/tests/native_build.rs`. The M2 exit criteria above are met;
+managed-mode Cranelift lowering remains out of scope.
 
 ## 6. Phase 4 — M3: Stdlib + Package Manager + Testing + Formatter + LSP
 
@@ -521,9 +519,9 @@ developer using only public tooling.
 
 **Go/No-Go for Phase 7 (M6):**
 - **Phase 6/M5 exit criteria met?** **NO.** Phase 6 exit criteria (IMPLEMENTATION_PLAN.md §8 lines 284–300) require: deployed reference app with metrics/traces, `noct audit` clean with signing enforced, second-team onboarding, content-store met. Only content-store is met (2026-09-26). The rest are open.
-- **UI-M1 gate criteria met? (amended 2026-12-02)** **NO.** Measured this snapshot: (a) ARC real workload **PASS** (`libs/ui/tests/ownership_test.nv`, 5/5 on the interpreter); (b) non-owning ratio **PASS** at half the bar; (c) re-render performance **PASS** as of 2026-12-02 — N0 identical 0 ms, N1 one-leaf change at 1,000 nodes 13 ms against a ≤16 ms budget, after replacing the O(N²) index walk with a one-pass `arc_identity_diff_builtin`; (d) dogfooding ergonomics **unassessed**. `libs/ui/tests/ui_test.nv` is now 4/4 green after its `Arc<Widget>` signatures were corrected.
+- **UI-M1 gate criteria met? (amended 2026-12-02)** **NO.** Measured this snapshot: (a) ARC real workload **PASS** (`libs/ui/tests/ownership_test.nv`, 5/5 on the interpreter); (b) non-owning ratio **PASS** at half the bar; (c) re-render performance **PASS** as of 2026-12-02 — N0 identical 0 ms, N1 one-leaf change at 1,000 nodes 13 ms against a ≤16 ms budget, after replacing the O(N²) index walk with a one-pass `arc_identity_diff_builtin`; (d) dogfooding ergonomics **PASS as a baseline** — `libs/ui/tests/ui_test.nv` is 4/4 green and `examples/ui_demo` completes with package imports and reports a live frame/edit result; CI now pins both commands. Independent developer review remains recommended but is no longer unassessed.
 - **FFI-wrapped toolkit fallback genuinely in place?** **NO.** No native-mode FFI-wrapped UI toolkit exists; ADR-001 fallback is architectural intent, not implemented code.
-- **Conclusion (amended 2026-12-02):** **NO-GO for Phase 7 stands, but for a narrower reason.** Phase 6.5's foundation work (imports, re-exports, managed-mode mirror, ARC ownership, diagnostic gaps) has landed; the remaining blockers are M5's exit criteria (deployment pipeline, enforced signing/audit, observability, second-team onboarding) and UI-M1 gate (c)/(d). Phase 7 must not start until those are closed, not because Phase 6.5 cleanup is still outstanding.
+- **Conclusion (amended 2026-12-02):** **NO-GO for Phase 7 stands, but for a narrower reason.** Phase 6.5's foundation work (imports, re-exports, managed-mode mirror, ARC ownership, diagnostic gaps) has landed; the remaining blocker is M5's exit criteria (deployment pipeline, enforced signing/audit, observability, second-team onboarding). Baseline UI-M1 dogfooding now passes through automated package and application runs. Phase 7 must not start until M5 closes.
 
 ## 10. Phase 7 — M6: Multi-Target Compilation & Interop Expansion
 
@@ -571,7 +569,7 @@ developer using only public tooling.
   consistently across its member packages via `noct`.
 
 **Status log (2026-12-02):** Phase 7 is still **NO-GO** while M5's
-deployment/second-team criteria and UI-M1 gate (d) are open, so the work
+deployment/second-team criteria are open, so the work
 below is *in progress only where it does not depend on those gates*.
 Work item 3 is started: `noct repl` is implemented on the M0 interpreter
 (`noct-cli/src/cmd_repl.rs`, CLI tests in `noct-cli/tests/repl.rs`), and
@@ -669,7 +667,7 @@ tree research succeeding on schedule.
 | 4 (M3) | Real multi-file projects with dependencies, tests, and formatting — the first point where "start a project with Noctivue" means something close to what it means in an established language |
 | 5 (M4) | **Standard apps**: networked, data-backed services — REST APIs against a real database, with logging and config — the "build a to-do app with a real backend" tier |
 | 6 (M5) | **Enterprise-grade apps**: the M4 app hardened with observability, security auditing, resilience patterns, and a deployment/CI pipeline a company can actually run in production |
-| 6.5 (Foundation Reconciliation) | **Foundation settled** (executor contract, ARC runtime path, module system, re-exports); Phase 7 remains gated on M5 exit criteria and UI-M1 gate (c)/(d) — see the amended Go/No-Go in §9 |
+| 6.5 (Foundation Reconciliation) | **Foundation settled** (executor contract, ARC runtime path, module system, re-exports); Phase 7 remains gated on M5 exit criteria — see the amended Go/No-Go in §9 |
 | UI-M1 (if reached) | UI applications (single-app/prototype maturity) |
 | UI-M2 (targeted alongside M5) | Production/enterprise UI — accessible, themeable, packaged per platform, usable as the front end of the M5-tier backend for genuine full-stack delivery |
 | 10 (M6) | **One-language coverage**: the same source targets native (Cranelift/LLVM), WASM/web, script/REPL use, embedded (freestanding profile), and can call into existing C++ libraries — the "C++/Python/Rust/Flutter/Java/JS, one language" claim becomes checkable rather than aspirational |

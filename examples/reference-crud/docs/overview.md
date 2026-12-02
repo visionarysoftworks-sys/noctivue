@@ -17,12 +17,23 @@ noct run ../../stdlib/core/convert.nv ../../stdlib/core/compare.nv \
   ../../stdlib/testing/assertions.nv ../../stdlib/net/http/request.nv \
   ../../stdlib/net/http/response.nv ../../stdlib/net/http/client.nv \
   ../../stdlib/net/http/server.nv ../../stdlib/db/sqlite.nv \
-  ../../stdlib/db/pool.nv lib/main.nv
+  ../../stdlib/db/pool.nv ../../stdlib/observability/correlation.nv \
+  ../../stdlib/observability/metrics.nv \
+  ../../stdlib/observability/tracing.nv \
+  ../../stdlib/env/variables.nv lib/main.nv
 ```
 
 Serves 60 s on port 18080, keeping `crud.db` next to the working
 directory (git-ignored). The port is one line in `lib/main.nv`
 (`app_port`) if 18080 is taken.
+
+## Telemetry (M5 in progress)
+
+`GET /metrics` exposes a Prometheus counter, and both `/metrics` and
+`/traces` export an OTLP span when `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
+`GET /traces` also returns the raw monotonic span sample for diagnostics.
+The deployment pipeline verifies collector receipt of the span and checks
+that metrics reach the collector/Prometheus path.
 
 ## Test it
 

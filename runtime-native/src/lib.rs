@@ -100,6 +100,32 @@ pub unsafe extern "C" fn noctivue_rt_str_from_parts(ptr: *const u8, len: usize) 
     alloc_str(slice::from_raw_parts(ptr, len))
 }
 
+/// `noctivue_rt_string_to_cstr(header)` — copy a Noctivue string into a
+/// newly allocated, NUL-terminated buffer for explicit C-ABI handoff.
+///
+/// # Safety
+/// `header` must be a string header produced by this runtime.
+#[no_mangle]
+pub unsafe extern "C" fn noctivue_rt_string_to_cstr(header: *const u8) -> *mut u8 {
+    if header.is_null() {
+        return std::ptr::null_mut();
+    }
+    let data = *(header as *const *const u8);
+    let len = *(header as *const usize).add(1);
+    if data.is_null() {
+        return std::ptr::null_mut();
+    }
+    let layout = Layout::from_size_align(len.saturating_add(1).max(1), 1)
+        .expect("C string allocation layout");
+    let cstr = alloc(layout);
+    if cstr.is_null() {
+        return cstr;
+    }
+    std::ptr::copy_nonoverlapping(data, cstr, len);
+    *cstr.add(len) = 0;
+    cstr
+}
+
 /// `noctivue_rt_str_from_int(v)` — decimal rendering, matching Rust's
 /// `{}` (and therefore the VM's `to_string`) for integers.
 #[no_mangle]

@@ -180,6 +180,21 @@ fn create_output_runs_and_tests_pass() {
     cleanup(&dir);
 }
 
+#[test]
+fn create_template_ci_adds_a_real_ci_workflow() {
+    let dir = scratch_dir();
+    assert_eq!(
+        run_cli_in(&dir, &["create", "ci_app", "--template", "ci"]).status.code(),
+        Some(0)
+    );
+    let workflow = dir.join("ci_app/.github/workflows/ci.yml");
+    assert!(workflow.is_file(), "CI template workflow must be generated");
+    let text = std::fs::read_to_string(workflow).expect("read generated workflow");
+    assert!(text.contains("cargo test --workspace"));
+    assert!(text.contains("cargo run -p noct-cli -- test"));
+    cleanup(&dir);
+}
+
 /// The scaffolded tree must already be in `noct fmt`'s canonical form.
 ///
 /// This is the invariant that broke once already: the templates shipped

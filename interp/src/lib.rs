@@ -46,9 +46,11 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
+use std::time::Duration;
 
 use compiler::ast::{BinOp, UnaryOp};
 use compiler::diagnostics::{Diagnostic, DiagnosticSink, Severity};
@@ -88,6 +90,7 @@ static INTERP_DB_OPEN: AtomicU64 = AtomicU64::new(0);
 /// the load harness asserts overlap happened, then zero at rest).
 static INTERP_CONN_PEAK: AtomicU64 = AtomicU64::new(0);
 static INTERP_DB_PEAK: AtomicU64 = AtomicU64::new(0);
+static OTEL_SPAN_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 fn track_up(gauge: &AtomicU64, peak: &AtomicU64) {
     let now = gauge.fetch_add(1, Ordering::Relaxed) + 1;
@@ -1419,6 +1422,7 @@ impl Interpreter {
                 | "doc_len_builtin"
                 | "doc_stringify_builtin"
                 | "http_send_builtin"
+                | "otel_export_span_builtin"
                 | "json_serialize_builtin"
                 | "http_server_listen"
                 | "http_server_register_route"
@@ -2144,6 +2148,32 @@ impl Interpreter {
                     "fs_modified_millis: expected path String".to_string(),
                 )))))),
             },
+            "otel_export_span_builtin" => {
+                let result = match (
+                    args.first(),
+                    args.get(1),
+                    args.get(2),
+                    args.get(3),
+                    args.get(4),
+                ) {
+                    (
+                        Some(Value::String(correlation_id)),
+                        Some(Value::String(name)),
+                        Some(Value::Int(start_ms)),
+                        Some(Value::Int(end_ms)),
+                        Some(Value::String(endpoint)),
+                    ) => export_otlp_span(correlation_id, name, *start_ms, *end_ms, endpoint),
+                    _ => Err(
+                        "otel_export_span_builtin: expected correlation id, name, start/end milliseconds, and endpoint"
+                            .to_string(),
+                    ),
+                };
+                Some(Ok(Value::Result(
+                    result
+                        .map(|body| Box::new(Value::String(body)))
+                        .map_err(|error| Box::new(Value::String(error))),
+                )))
+            }
             "http_send_builtin" => match (args.first(), args.get(1), args.get(2), args.get(3)) {
                 (
                     Some(Value::String(method)),
@@ -2778,6 +2808,7 @@ impl Interpreter {
                 Err(RuntimeError::Break)
             }
             TypedStmtKind::Continue => Err(RuntimeError::Continue),
+            TypedStmtKind::Unsafe(body) => self.eval_body(body, scope, sink),
 
             TypedStmtKind::Expr(expr) => self.eval_expr(expr, scope, sink),
 
@@ -3212,6 +3243,18 @@ impl Interpreter {
                 variant: variant.clone(),
                 fields: Vec::new(),
             }),
+            TypedExprKind::EnumConstruct {
+                variant, payloads, ..
+            } => {
+                let mut fields = Vec::with_capacity(payloads.len());
+                for payload in payloads {
+                    fields.push(self.eval_expr(payload, scope, sink)?);
+                }
+                Ok(Value::Enum {
+                    variant: variant.clone(),
+                    fields,
+                })
+            }
 
             TypedExprKind::StructLit { name, fields } => {
                 let mut field_vals = std::collections::HashMap::new();
@@ -4189,6 +4232,90 @@ fn split_http_body(bytes: &[u8]) -> Option<String> {
     let body_start = text.find("\r\n\r\n")?;
     Some(text[body_start + 4..].to_string())
 }
+
+fn export_otlp_span(
+    correlation_id: &str,
+    name: &str,
+    start_ms: i128,
+    end_ms: i128,
+    endpoint: &str,
+) -> Result<String, String> {
+    let duration_ms = end_ms
+        .checked_sub(start_ms)
+        .and_then(|duration| u128::try_from(duration).ok())
+        .ok_or_else(|| "OTLP span end precedes its start".to_string())?;
+    let duration_ns = duration_ms
+        .checked_mul(1_000_000)
+        .ok_or_else(|| "OTLP span duration overflows nanoseconds".to_string())?;
+    let end_ns = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|error| format!("system clock is before Unix epoch: {error}"))?
+        .as_nanos();
+    let start_ns = end_ns.saturating_sub(duration_ns);
+    let unique = OTEL_SPAN_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let trace_id = format!("{:016x}{unique:016x}", end_ns as u64);
+    let span_id = format!("{unique:016x}");
+    let payload = serde_json::json!({
+        "resourceSpans": [{
+            "resource": {
+                "attributes": [{
+                    "key": "service.name",
+                    "value": { "stringValue": "noctivue-reference-crud" }
+                }]
+            },
+            "scopeSpans": [{
+                "scope": { "name": "noctivue.observability", "version": "0.1.0" },
+                "spans": [{
+                    "traceId": trace_id,
+                    "spanId": span_id,
+                    "name": name,
+                    "kind": 1,
+                    "startTimeUnixNano": start_ns.to_string(),
+                    "endTimeUnixNano": end_ns.to_string(),
+                    "attributes": [{
+                        "key": "noctivue.correlation_id",
+                        "value": { "stringValue": correlation_id }
+                    }],
+                    "status": { "code": 1 }
+                }]
+            }]
+        }]
+    });
+    let body = serde_json::to_string(&payload)
+        .map_err(|error| format!("cannot encode OTLP span: {error}"))?;
+    let (host, port, path) = parse_http_url(endpoint)
+        .ok_or_else(|| format!("unsupported OTLP endpoint (expected http://): {endpoint}"))?;
+    let request = format!(
+        "POST {path} HTTP/1.1\r\nHost: {host}:{port}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    let mut conn = std::net::TcpStream::connect((host.as_str(), port))
+        .map_err(|error| format!("OTLP connection failed: {error}"))?;
+    conn.set_read_timeout(Some(Duration::from_secs(5)))
+        .map_err(|error| format!("cannot set OTLP read timeout: {error}"))?;
+    conn.set_write_timeout(Some(Duration::from_secs(5)))
+        .map_err(|error| format!("cannot set OTLP write timeout: {error}"))?;
+    conn.write_all(request.as_bytes())
+        .map_err(|error| format!("OTLP request failed: {error}"))?;
+    let mut response = Vec::new();
+    conn.read_to_end(&mut response)
+        .map_err(|error| format!("OTLP response failed: {error}"))?;
+    let response_text = std::str::from_utf8(&response)
+        .map_err(|error| format!("OTLP response is not UTF-8: {error}"))?;
+    let status = response_text
+        .lines()
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .and_then(|code| code.parse::<u16>().ok())
+        .ok_or_else(|| "OTLP response has no HTTP status".to_string())?;
+    let response_body = split_http_body(&response)
+        .ok_or_else(|| "OTLP response has malformed HTTP headers".to_string())?;
+    if !(200..300).contains(&status) {
+        return Err(format!("OTLP collector returned HTTP {status}: {response_body}"));
+    }
+    Ok(response_body)
+}
+
 fn json_object_string_field(text: &str, wanted: &str) -> Result<String, String> {
     let trimmed = text.trim();
     if !trimmed.starts_with('{') || !trimmed.ends_with('}') {
@@ -4599,6 +4726,79 @@ mod tests {
             "expected exit 0; diagnostics: {:#?}",
             sink.diagnostics()
         );
+    }
+
+    #[test]
+    fn interp_otel_export_sends_valid_span_and_rejects_http_errors() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server_thread = std::thread::spawn(move || {
+            let mut bodies = Vec::new();
+            for status in ["202 Accepted", "503 Service Unavailable"] {
+                let (mut conn, _) = listener.accept().unwrap();
+                let mut request = Vec::new();
+                loop {
+                    let mut chunk = [0u8; 1024];
+                    let count = conn.read(&mut chunk).unwrap();
+                    assert_ne!(count, 0, "client closed before sending request");
+                    request.extend_from_slice(&chunk[..count]);
+                    if let Some(header_end) =
+                        request.windows(4).position(|window| window == b"\r\n\r\n")
+                    {
+                        let headers = String::from_utf8_lossy(&request[..header_end]);
+                        let content_length = headers
+                            .lines()
+                            .find_map(|line| {
+                                let (name, value) = line.split_once(':')?;
+                                name.eq_ignore_ascii_case("content-length")
+                                    .then(|| value.trim().parse::<usize>().ok())
+                                    .flatten()
+                            })
+                            .expect("content-length header");
+                        if request.len() >= header_end + 4 + content_length {
+                            bodies.push(
+                                String::from_utf8(
+                                    request[header_end + 4..header_end + 4 + content_length]
+                                        .to_vec(),
+                                )
+                                .unwrap(),
+                            );
+                            break;
+                        }
+                    }
+                }
+                let response = format!(
+                    "HTTP/1.1 {status}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+                );
+                conn.write_all(response.as_bytes()).unwrap();
+            }
+            bodies
+        });
+
+        let endpoint = format!("http://127.0.0.1:{port}/v1/traces");
+        let source = format!(
+            "fn main():\n    match otel_export_span_builtin(\"request-7\", \"scrape\", 10, 12, \"{endpoint}\"):\n        Ok(_):\n            match otel_export_span_builtin(\"request-8\", \"scrape\", 12, 14, \"{endpoint}\"):\n                Ok(_): 1\n                Err(_): 0\n        Err(_): 2\n"
+        );
+        let (exit, sink) = run_source(&source);
+        let bodies = server_thread.join().unwrap();
+        assert_eq!(exit, 0, "diagnostics: {:#?}", sink.diagnostics());
+        assert_eq!(bodies.len(), 2);
+
+        let payload: serde_json::Value = serde_json::from_str(&bodies[0]).unwrap();
+        let span = &payload["resourceSpans"][0]["scopeSpans"][0]["spans"][0];
+        let trace_id = span["traceId"].as_str().unwrap();
+        let span_id = span["spanId"].as_str().unwrap();
+        assert_eq!(trace_id.len(), 32);
+        assert_eq!(span_id.len(), 16);
+        assert!(trace_id.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        assert!(span_id.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        assert_eq!(span["name"], "scrape");
+        assert_eq!(
+            span["attributes"][0]["value"]["stringValue"],
+            "request-7"
+        );
+        assert!(span["startTimeUnixNano"].as_str().is_some());
+        assert!(span["endTimeUnixNano"].as_str().is_some());
     }
 
     #[test]

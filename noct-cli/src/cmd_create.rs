@@ -36,7 +36,7 @@
 //! never should be (ADR-017, DEPLOYMENT.md §§1/4).
 //!
 //! Usage:
-//!   noct create <project-name> [--dir <path>] [--force]
+//!   noct create <project-name> [--dir <path>] [--force] [--template ci]
 
 use std::path::PathBuf;
 
@@ -48,6 +48,7 @@ use crate::manifest::{parse_manifest, serialize_manifest, Manifest, Package, Sem
 pub fn run(args: &[String]) -> i32 {
     let mut dir = PathBuf::from(".");
     let mut force = false;
+    let mut template_ci = false;
     let mut name: Option<&str> = None;
 
     let mut i = 0;
@@ -64,9 +65,30 @@ pub fn run(args: &[String]) -> i32 {
             dir = PathBuf::from(p);
         } else if a == "--force" || a == "-f" {
             force = true;
+        } else if a == "--template" {
+            i += 1;
+            if i >= args.len() {
+                eprintln!("error: `--template` requires a template name");
+                return 1;
+            }
+            match args[i].as_str() {
+                "ci" => template_ci = true,
+                other => {
+                    eprintln!("error: unknown create template `{other}`");
+                    return 1;
+                }
+            }
+        } else if let Some(template) = a.strip_prefix("--template=") {
+            match template {
+                "ci" => template_ci = true,
+                other => {
+                    eprintln!("error: unknown create template `{other}`");
+                    return 1;
+                }
+            }
         } else if a.starts_with('-') {
             eprintln!("error: `noct create` does not recognize flag `{}`", a);
-            eprintln!("usage: noct create <project-name> [--dir <path>] [--force]");
+            eprintln!("usage: noct create <project-name> [--dir <path>] [--force] [--template ci]");
             return 1;
         } else {
             if name.is_none() {
@@ -114,7 +136,7 @@ pub fn run(args: &[String]) -> i32 {
         }
     }
 
-    match scaffold(name, &root) {
+    match scaffold(name, &root, template_ci) {
         Ok(files) => {
             println!("created  {} ({} files)", root.display(), files);
             println!("run it:  noct run {}/lib/main.nv", root.display());
@@ -133,7 +155,7 @@ pub fn run(args: &[String]) -> i32 {
 /// spec §8: the manifest is authoritative, the filesystem materializes
 /// it) and each failure names its step — a partial tree may remain and
 /// the message says where it stopped.
-fn scaffold(name: &str, root: &std::path::Path) -> Result<usize, String> {
+fn scaffold(name: &str, root: &std::path::Path, template_ci: bool) -> Result<usize, String> {
     let manifest = Manifest {
         package: Package {
             name: name.to_string(),
@@ -150,7 +172,7 @@ fn scaffold(name: &str, root: &std::path::Path) -> Result<usize, String> {
         dependencies: Vec::new(),
         dev_dependencies: Vec::new(),
     };
-    let files: &[(&str, String)] = &[
+    let mut files = vec![
         ("nestpkg.nvpm", serialize_manifest(&manifest)),
         (".gitignore", gitignore_source()),
         ("lib/main.nv", main_source(name)),
@@ -158,8 +180,15 @@ fn scaffold(name: &str, root: &std::path::Path) -> Result<usize, String> {
         ("docs/overview.md", docs_source(name)),
         ("README.md", readme_source(name)),
     ];
+    if template_ci {
+        files.push((".github/workflows/ci.yml", ci_workflow_source()));
+    }
 
-    for dir in ["lib", "tests", "docs"] {
+    let mut dirs = vec!["lib", "tests", "docs"];
+    if template_ci {
+        dirs.push(".github/workflows");
+    }
+    for dir in dirs {
         std::fs::create_dir_all(root.join(dir))
             .map_err(|e| format!("cannot create `{}/{dir}`: {e}", root.display()))?;
     }
@@ -260,4 +289,31 @@ fn docs_source(name: &str) -> String {
 
 fn readme_source(name: &str) -> String {
     format!("# {name}\n\nCreated with `noct create`.\n\nRun it:\n\n    noct run lib/main.nv\n")
+}
+
+fn ci_workflow_source() -> String {
+    r#"name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  gates:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build workspace
+        run: cargo build --workspace
+      - name: Test workspace
+        run: cargo test --workspace
+      - name: Format gate
+        run: cargo run -p noct-cli -- fmt --check lib/main.nv tests/main_test.nv
+      - name: Lint gate
+        run: cargo run -p noct-cli -- lint lib/main.nv
+      - name: Test package
+        run: cargo run -p noct-cli -- test
+"#
+    .to_string()
 }

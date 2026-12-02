@@ -798,6 +798,11 @@ pub fn find_type_at(
                     }
                 }
             }
+            TypedStmtKind::Unsafe(body) => {
+                for s in body {
+                    in_stmt(s, offset, best);
+                }
+            }
             TypedStmtKind::Break(e) => {
                 if let Some(e) = e {
                     in_expr(e, offset, best);
@@ -1433,6 +1438,11 @@ fn find_enclosing_struct_literal(
                     in_expr(e, offset, best);
                 }
             }
+            Expr::Tuple(elements, _) => {
+                for e in elements {
+                    in_expr(e, offset, best);
+                }
+            }
             Expr::Closure(c) => in_expr(&c.body, offset, best),
             Expr::Spread(s) => in_expr(&s.expr, offset, best),
             _ => {}
@@ -1715,6 +1725,11 @@ fn find_hir_member_at(
                     }
                 }
             }
+            TypedStmtKind::Unsafe(body) => {
+                for s in body {
+                    in_stmt(s, source, offset, ident, best);
+                }
+            }
             TypedStmtKind::Break(e) => {
                 if let Some(e) = e {
                     in_expr(e, source, offset, ident, best);
@@ -1803,6 +1818,7 @@ fn stmt_span_of(stmt: &crate::ast::Stmt) -> Span {
         Stmt::Loop(s) => s.span.clone(),
         Stmt::For(s) => s.span.clone(),
         Stmt::Match(s) => s.span.clone(),
+        Stmt::Unsafe(block) => block.span.clone(),
         Stmt::Function(f) => f.span.clone(),
         Stmt::Task(t) => t.span.clone(),
         Stmt::Struct(s) => s.span.clone(),

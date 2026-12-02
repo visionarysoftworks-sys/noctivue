@@ -68,6 +68,8 @@ pub struct Function {
     /// VM semantics, documented); native backends must refuse task
     /// calls loudly rather than silently running them inline.
     pub is_task: bool,
+    /// True for imported C-ABI declarations with no native body.
+    pub is_extern: bool,
 }
 
 // ── Statements ────────────────────────────────────────────────────────────────
@@ -134,6 +136,7 @@ pub enum TypedStmtKind {
         scrutinee: TypedExpr,
         arms: Vec<TypedArm>,
     },
+    Unsafe(Vec<TypedStmt>),
     /// `break [value]` — exits the innermost enclosing loop.
     ///
     /// `value`, if present, is type-checked (so errors inside it are still
@@ -266,6 +269,12 @@ pub enum TypedExprKind {
     EnumVariant {
         enum_name: String,
         variant: String,
+    },
+    /// Payload-bearing enum constructor.
+    EnumConstruct {
+        enum_name: String,
+        variant: String,
+        payloads: Vec<TypedExpr>,
     },
     /// Struct literal `Name { field: val, … }`.
     StructLit {

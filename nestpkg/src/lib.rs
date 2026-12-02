@@ -981,7 +981,18 @@ fn lockfile_of(tree: &BTreeMap<String, (Node, usize)>) -> Result<Lockfile, Manif
         });
     }
     let mut packages = Vec::new();
-    if let Some((pkgs_map, _)) = take_map(tree, "packages", false, "lockfile")? {
+    // A stdlib-only project has an empty dependency closure, and M5's
+    // `noct audit --require-signed` gate must still be runnable on it.
+    // `packages: {}` spells that explicitly; a bare `packages:` with no
+    // indented body stays a loud error (see parse_block).
+    if let Some((Node::Scalar(marker), line)) = tree.get("packages") {
+        if marker.trim() != "{}" {
+            return Err(ManifestError {
+                line: *line,
+                message: "lockfile key `packages` must be a block or `{}`".to_string(),
+            });
+        }
+    } else if let Some((pkgs_map, _)) = take_map(tree, "packages", false, "lockfile")? {
         for (name, (node, line)) in pkgs_map {
             let Node::Map(map) = node else {
                 return Err(ManifestError {
@@ -1606,6 +1617,13 @@ x-notes:
     }
 
     #[test]
+    fn empty_lockfile_marker_is_a_valid_closure() {
+        let lock = parse_lockfile("lock_version: 1\npackages: {}\n").expect("empty closure");
+        assert!(lock.packages.is_empty());
+        // A bare `packages:` with no body must still fail loudly.
+        assert!(parse_lockfile("lock_version: 1\npackages:\n").is_err());
+    }
+
     fn lockfile_round_trip_is_identity() {
         let lock = Lockfile {
             lock_version: 1,

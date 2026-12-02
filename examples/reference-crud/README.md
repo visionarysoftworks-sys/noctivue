@@ -12,7 +12,10 @@ command):
       ../../stdlib/testing/assertions.nv ../../stdlib/net/http/request.nv \
       ../../stdlib/net/http/response.nv ../../stdlib/net/http/client.nv \
       ../../stdlib/net/http/server.nv ../../stdlib/db/sqlite.nv \
-      ../../stdlib/db/pool.nv lib/main.nv
+      ../../stdlib/db/pool.nv ../../stdlib/observability/correlation.nv \
+      ../../stdlib/observability/metrics.nv \
+      ../../stdlib/observability/tracing.nv \
+      ../../stdlib/env/variables.nv lib/main.nv
 
 Run the serve smoke:
 

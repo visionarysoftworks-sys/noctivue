@@ -1,0 +1,7 @@
+.git
+.noct
+target
+**/.noct
+**/target
+**/crud.db
+**/*.nv.env

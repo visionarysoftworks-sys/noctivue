@@ -1,9 +1,9 @@
 //! observability/tracing — span values with monotonic timestamps.
 //!
-//! Status: runnable (M5 foundation, ADR-020 clock source). A span is a
-//! value: start and end both return a new Span, and the caller threads it
-//! through the request. The monotonic clock is explicit at the boundary,
-//! so a span never reads ambient time behind the caller's back.
+//! Status: runnable M5 tracing surface (ADR-020 duration clock). A span
+//! is a value: start and end both return a new Span, and the caller threads
+//! it through the request. Durations use the explicit monotonic clock;
+//! OTLP export maps that duration onto Unix time at delivery.
 
 /// One timed operation inside a trace.
 export struct Span:
@@ -28,3 +28,8 @@ fn span_duration_ms(s: Span) -> Int:
 /// One line of a trace record: trace id, span name, elapsed milliseconds.
 fn span_line(s: Span) -> String:
     "{s.trace_id} {s.name} {span_duration_ms(s)}ms"
+
+/// Export one completed span to an OTLP/HTTP JSON endpoint.
+/// The current runtime exporter accepts plain HTTP URLs only.
+export fn span_export(s: Span, endpoint: String) -> Result<String, String>:
+    otel_export_span_builtin(s.trace_id, s.name, s.start_ms, s.end_ms, endpoint)

@@ -19,11 +19,11 @@
 //! | E0204 | Unknown struct field                         |
 //! | E0205 | `break`/`continue` outside a loop              |
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::ast::{
-    self, BinOp, Block, Expr, FunctionBody, FunctionDecl, InterpPart, Item, MatchBody, Program,
-    Stmt, StructField, TypeExpr, UnaryOp,
+    self, BinOp, Block, Expr, FunctionBody, FunctionDecl, InterpPart, Item, Literal, MatchBody,
+    Program, Stmt, StructField, TypeExpr, UnaryOp,
 };
 use crate::diagnostics::{Diagnostic, DiagnosticSink, Span};
 use crate::hir;
@@ -42,7 +42,9 @@ use crate::hir::types::{Mode, Ty};
 /// possible in a single compilation).
 pub fn typecheck(program: Program, sink: &mut DiagnosticSink) -> hir::Module {
     let mut checker = TypeChecker::new(sink);
-    checker.check_program(program)
+    let module = checker.check_program(program);
+    crate::borrowck::check_module(&module, sink);
+    module
 }
 
 // ── Type checker state ────────────────────────────────────────────────────────
@@ -57,6 +59,10 @@ struct TypeChecker<'s> {
     fn_sigs: HashMap<String, (Vec<Ty>, Ty)>,
     /// Maps enum variant names to (enum_name, payload_tys) for payload-less variants.
     enum_variants: HashMap<String, (String, Vec<Ty>)>,
+    /// Maps payload-bearing enum variant names to their constructor signatures.
+    enum_payload_variants: HashMap<String, (String, Vec<Ty>)>,
+    extern_functions: HashSet<String>,
+    unsafe_depth: usize,
     /// Loop-nesting depth, for validating `break`/`continue`. Reset on
     /// every function entry (a `break` inside a nested `fn` does not see
     /// the outer loop); match arms do not touch it (transparent).
@@ -70,6 +76,17 @@ enum TypeDef {
     Enum(Vec<(String, Vec<Ty>)>),
 }
 
+fn is_c_abi_type(ty: &Ty, allow_unit: bool) -> bool {
+    match ty {
+        // Strings cross as opaque pointers to runtime headers, not as C
+        // `char *`; callers must use the runtime's string interop helpers.
+        Ty::Int | Ty::UInt | Ty::Float | Ty::Bool | Ty::String => true,
+        Ty::Unit => allow_unit,
+        Ty::Named(name, args) if name == "Ptr" => args.len() == 1,
+        _ => false,
+    }
+}
+
 impl<'s> TypeChecker<'s> {
     fn new(sink: &'s mut DiagnosticSink) -> Self {
         let mut tc = TypeChecker {
@@ -78,6 +95,9 @@ impl<'s> TypeChecker<'s> {
             trait_defs: HashMap::new(),
             fn_sigs: HashMap::new(),
             enum_variants: HashMap::new(),
+            enum_payload_variants: HashMap::new(),
+            extern_functions: HashSet::new(),
+            unsafe_depth: 0,
             loop_depth: 0,
         };
         // Register built-in functions so calls to them type-check.
@@ -321,6 +341,19 @@ impl<'s> TypeChecker<'s> {
             ),
         );
         tc.fn_sigs.insert(
+            "otel_export_span_builtin".to_string(),
+            (
+                vec![
+                    Ty::String,
+                    Ty::String,
+                    Ty::Int,
+                    Ty::Int,
+                    Ty::String,
+                ],
+                Ty::Result(Box::new(Ty::String), Box::new(Ty::String)),
+            ),
+        );
+        tc.fn_sigs.insert(
             "http_server_listen".to_string(),
             (
                 vec![Ty::Int],
@@ -506,13 +539,14 @@ impl<'s> TypeChecker<'s> {
                     for (variant_name, payload_tys) in &hir_enum.variants {
                         if !payload_tys.is_empty() {
                             // For payload variants, the constructor is a function from payload to enum
-                            let constructor_ty = Ty::Fn(
-                                payload_tys.clone(),
-                                Box::new(Ty::Named(hir_enum.name.clone(), vec![])),
-                            );
+                            let constructor_ty = Ty::Named(hir_enum.name.clone(), vec![]);
                             self.fn_sigs.insert(
                                 variant_name.clone(),
                                 (payload_tys.clone(), constructor_ty),
+                            );
+                            self.enum_payload_variants.insert(
+                                variant_name.clone(),
+                                (hir_enum.name.clone(), payload_tys.clone()),
                             );
                         } else {
                             // For payload-less variants, register in enum_variants map
@@ -555,6 +589,9 @@ impl<'s> TypeChecker<'s> {
                         None => Ty::Unit,
                     };
                     self.fn_sigs.insert(f.name.clone(), (params, ret));
+                    if f.extern_abi.is_some() {
+                        self.extern_functions.insert(f.name.clone());
+                    }
                 }
                 Item::Task(t) => {
                     // Task declarations register an opaque join-handle
@@ -600,6 +637,7 @@ impl<'s> TypeChecker<'s> {
                     return_ty: None,
                     body: FunctionBody::Block(t.body.clone()),
                     span: t.span.clone(),
+                    extern_abi: None,
                     is_managed: false,
                 };
                 if let Some(hir_fn) = self.check_function(f, true, Mode::Native) {
@@ -615,6 +653,7 @@ impl<'s> TypeChecker<'s> {
                         return_ty: decl.return_ty.clone(),
                         body: FunctionBody::Block(decl.body.clone()),
                         span: decl.span.clone(),
+                        extern_abi: None,
                         is_managed: decl.is_managed,
                     };
 if let Some(hir_fn) = self.check_function(f, false, Mode::Native) {
@@ -806,10 +845,37 @@ if let Some(hir_fn) = self.check_function(f, false, Mode::Native) {
             .map(|p| (p.name.clone(), self.lower_ty(&p.ty)))
             .collect();
 
+        if f.extern_abi.is_some() {
+            for (param, (_, ty)) in f.params.iter().zip(&params) {
+                if !is_c_abi_type(ty, false) {
+                    self.sink.emit(
+                        Diagnostic::error(format!(
+                            "type `{ty}` is not supported in a C ABI parameter"
+                        ))
+                        .with_span(param.ty.span(), "unsupported C ABI parameter")
+                        .with_code("E0207"),
+                    );
+                }
+            }
+            if !is_c_abi_type(&return_ty, true) {
+                let span = f.return_ty.as_ref().map(TypeExpr::span).unwrap_or(f.span.clone());
+                self.sink.emit(
+                    Diagnostic::error(format!(
+                        "type `{return_ty}` is not supported as a C ABI return value"
+                    ))
+                    .with_span(span, "unsupported C ABI return type")
+                    .with_code("E0207"),
+                );
+            }
+        }
+
         let mut env = LocalEnv::new(&params, &return_ty);
 
         // Type-check the body.
-        let typed_body = match &f.body {
+        let typed_body = if f.extern_abi.is_some() {
+            Vec::new()
+        } else {
+            match &f.body {
             FunctionBody::Block(block) => {
                 let stmts = self.check_block(block, &mut env);
                 // Check that the last expression statement type-checks against
@@ -849,6 +915,7 @@ if let Some(hir_fn) = self.check_function(f, false, Mode::Native) {
                     span: expr_span,
                 }]
             }
+            }
         };
 
         Some(Function {
@@ -858,6 +925,7 @@ if let Some(hir_fn) = self.check_function(f, false, Mode::Native) {
             body: typed_body,
             mode,
             is_task,
+            is_extern: f.extern_abi.is_some(),
         })
     }
 
@@ -1090,9 +1158,12 @@ if let Some(hir_fn) = self.check_function(f, false, Mode::Native) {
             Stmt::For(fs) => {
                 let iter_expr = self.infer_expr(&fs.iterable, env);
                 // Infer element type from the iterable.
-                let elem_ty = match &iter_expr.ty {
-                    Ty::List(inner) => *inner.clone(),
-                    _ => Ty::Unknown,
+                let elem_ty = match &iter_expr.kind {
+                    TypedExprKind::Range { .. } => Ty::Int,
+                    _ => match &iter_expr.ty {
+                        Ty::List(inner) => *inner.clone(),
+                        _ => Ty::Unknown,
+                    },
                 };
                 let mut child = env.child();
                 child.bind(fs.binding.clone(), elem_ty);
@@ -1122,6 +1193,17 @@ if let Some(hir_fn) = self.check_function(f, false, Mode::Native) {
                     ty: Ty::Unit,
                     kind: TypedStmtKind::Match { scrutinee, arms },
                     span: ms.span.clone(),
+                })
+            }
+
+            Stmt::Unsafe(block) => {
+                self.unsafe_depth += 1;
+                let body = self.check_block(block, env);
+                self.unsafe_depth -= 1;
+                Some(TypedStmt {
+                    kind: TypedStmtKind::Unsafe(body),
+                    ty: Ty::Unit,
+                    span: block.span.clone(),
                 })
             }
 
@@ -1167,6 +1249,7 @@ if let Some(hir_fn) = self.check_function(f, false, Mode::Native) {
                     return_ty: None,
                     body: FunctionBody::Block(t.body.clone()),
                     span: t.span.clone(),
+                    extern_abi: None,
                     is_managed: false,
                 };
                 let outer_depth = self.loop_depth;
@@ -1292,10 +1375,23 @@ if let Some(hir_fn) = self.check_function(f, false, Mode::Native) {
         match pat {
             ast::Pattern::Wildcard(_) => TypedPattern::Wildcard,
             ast::Pattern::Ident(name, _) => {
-                // Could be a variable binding or an enum variant name with no
-                // payload.  For M0 we treat single identifiers as bindings.
-                env.bind(name.clone(), scrutinee_ty.clone());
-                TypedPattern::Ident(name.clone())
+                let is_variant = match (scrutinee_ty, name.as_str()) {
+                    (Ty::Option(_), "None") | (Ty::Result(_, _), "Err") => true,
+                    (Ty::Named(enum_name, _), _) => {
+                        matches!(
+                            self.type_defs.get(enum_name),
+                            Some(TypeDef::Enum(variants))
+                                if variants.iter().any(|(variant, _)| variant == name)
+                        )
+                    }
+                    _ => false,
+                };
+                if is_variant {
+                    TypedPattern::Variant(name.clone(), Vec::new())
+                } else {
+                    env.bind(name.clone(), scrutinee_ty.clone());
+                    TypedPattern::Ident(name.clone())
+                }
             }
             ast::Pattern::Literal(lit, _) => {
                 let tl = match lit {
@@ -1431,6 +1527,14 @@ if let Some(hir_fn) = self.check_function(f, false, Mode::Native) {
                 let idx = self.infer_expr(&ie.index, env);
                 let elem_ty = match &obj.ty {
                     Ty::List(inner) => *inner.clone(),
+                    Ty::Tuple(elements) => match &*ie.index {
+                        Expr::Literal(Literal::Int(i), _) => {
+                            usize::try_from(*i).ok()
+                                .and_then(|index| elements.get(index).cloned())
+                                .unwrap_or(Ty::Unknown)
+                        }
+                        _ => Ty::Unknown,
+                    },
                     Ty::Unknown | Ty::Error => Ty::Unknown,
                     _ => Ty::Unknown,
                 };
@@ -1524,6 +1628,18 @@ if let Some(hir_fn) = self.check_function(f, false, Mode::Native) {
             Expr::Range(re) => {
                 let start = self.infer_expr(&re.start, env);
                 let end = self.infer_expr(&re.end, env);
+                for (bound, label) in [(&start, "range start"), (&end, "range end")] {
+                    if !matches!(bound.ty, Ty::Int | Ty::Unknown | Ty::Error) {
+                        self.sink.emit(
+                            Diagnostic::error(format!(
+                                "{label} must be Int, found `{}`",
+                                bound.ty
+                            ))
+                            .with_span(bound.span.clone(), "expected Int")
+                            .with_code("E0200"),
+                        );
+                    }
+                }
                 TypedExpr {
                     ty: Ty::Unknown, // Range type not specified in M0.
                     kind: TypedExprKind::Range {
@@ -1593,6 +1709,19 @@ if let Some(hir_fn) = self.check_function(f, false, Mode::Native) {
                 }
             }
 
+            Expr::Tuple(elements, span) => {
+                let values: Vec<TypedExpr> = elements
+                    .iter()
+                    .map(|element| self.infer_expr(element, env))
+                    .collect();
+                let ty = Ty::Tuple(values.iter().map(|value| value.ty.clone()).collect());
+                TypedExpr {
+                    ty,
+                    kind: TypedExprKind::Tuple(values),
+                    span: span.clone(),
+                }
+            }
+
             // ── Closure: `|params| body` ─────────────────────────────────────
             Expr::Closure(cl) => {
                 // Create a new scope for the closure parameters
@@ -1658,6 +1787,15 @@ if let Some(hir_fn) = self.check_function(f, false, Mode::Native) {
     // ── Call inference ────────────────────────────────────────────────────────
 
     fn infer_call(&mut self, call: &ast::CallExpr, env: &mut LocalEnv) -> TypedExpr {
+        if let Expr::Ident(name, _) = call.callee.as_ref() {
+            if self.extern_functions.contains(name) && self.unsafe_depth == 0 {
+                self.sink.emit(
+                    Diagnostic::error(format!("call to foreign function `{name}` requires an unsafe block"))
+                        .with_span(call.span.clone(), "foreign call")
+                        .with_code("E0206"),
+                );
+            }
+        }
         // Special handling for well-known constructors: Some, Ok, Err.
         if let Expr::Ident(name, _) = call.callee.as_ref() {
             match name.as_str() {
@@ -1713,6 +1851,55 @@ if let Some(hir_fn) = self.check_function(f, false, Mode::Native) {
                     };
                 }
                 _ => {}
+            }
+        }
+
+        if let Expr::Ident(name, _) = call.callee.as_ref() {
+            if let Some((enum_name, parameter_tys)) =
+                self.enum_payload_variants.get(name).cloned()
+            {
+                let payloads: Vec<TypedExpr> = call
+                    .args
+                    .iter()
+                    .map(|arg| self.infer_expr(&arg.value, env))
+                    .collect();
+                if payloads.len() != parameter_tys.len() {
+                    self.sink.emit(
+                        Diagnostic::error(format!(
+                            "expected {} enum payload value(s), found {}",
+                            parameter_tys.len(),
+                            payloads.len()
+                        ))
+                        .with_span(call.span.clone(), "incorrect enum payload arity")
+                        .with_code("E0200"),
+                    );
+                } else {
+                    for (index, (payload, expected)) in
+                        payloads.iter().zip(&parameter_tys).enumerate()
+                    {
+                        if !payload.ty.compatible_with(expected) {
+                            self.sink.emit(
+                                Diagnostic::error(format!(
+                                    "enum payload {} type mismatch: expected `{}`, found `{}`",
+                                    index + 1,
+                                    expected,
+                                    payload.ty
+                                ))
+                                .with_span(payload.span.clone(), "payload type mismatch")
+                                .with_code("E0200"),
+                            );
+                        }
+                    }
+                }
+                return TypedExpr {
+                    ty: Ty::Named(enum_name.clone(), vec![]),
+                    kind: TypedExprKind::EnumConstruct {
+                        enum_name,
+                        variant: name.clone(),
+                        payloads,
+                    },
+                    span: call.span.clone(),
+                };
             }
         }
 

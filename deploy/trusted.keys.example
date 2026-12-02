@@ -1,0 +1,4 @@
+# Project trusted publisher keys for `noct audit --require-signed --trusted-keys`.
+# One key id per line. Empty is valid for a stdlib-only project: every
+# dependency row is `local` and therefore exempt. Add a key when you pull
+# a signed registry package, and record why in the comment above it.

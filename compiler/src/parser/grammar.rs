@@ -289,6 +289,7 @@ impl<'a> Parser<'a> {
                 Some(Item::Export(Box::new(inner)))
             }
             Token::Fn => Some(Item::Function(self.parse_fn_decl()?)),
+            Token::Extern => Some(Item::Function(self.parse_extern_fn_decl()?)),
             Token::Task => Some(Item::Task(self.parse_task_decl()?)),
             Token::Derive => Some(Item::Derive(self.parse_derive_decl()?)),
             Token::Struct => Some(Item::Struct(self.parse_struct_decl()?)),
@@ -430,6 +431,63 @@ impl<'a> Parser<'a> {
             return_ty,
             body,
             span: Span { start, end },
+            extern_abi: None,
+            is_managed: false,
+        })
+    }
+
+    fn parse_extern_fn_decl(&mut self) -> Option<FunctionDecl> {
+        let start = self.current_span().start;
+        self.expect(&Token::Extern)?;
+        let abi = match self.peek() {
+            Token::StringLit(abi) => {
+                let abi = abi.clone();
+                self.advance();
+                abi
+            }
+            _ => {
+                self.sink.emit(
+                    Diagnostic::error("expected ABI string after `extern`")
+                        .with_span(self.current_span(), "expected `\"C\"`")
+                        .with_code("E0101"),
+                );
+                return None;
+            }
+        };
+        if abi != "C" {
+            self.sink.emit(
+                Diagnostic::error(format!("unsupported foreign ABI `{abi}`; only `C` is supported"))
+                    .with_span(self.current_span(), "unsupported ABI")
+                    .with_code("E0101"),
+            );
+            return None;
+        }
+        self.expect(&Token::Fn)?;
+        let name = self.parse_ident()?;
+        let generic_params = self.parse_generic_params_opt();
+        let params = if *self.peek() == Token::LParen {
+            self.parse_param_list()?
+        } else {
+            vec![]
+        };
+        let return_ty = if *self.peek() == Token::Arrow {
+            self.advance();
+            Some(self.parse_type_expr()?)
+        } else {
+            None
+        };
+        let end = self.current_span().start;
+        Some(FunctionDecl {
+            name,
+            generic_params,
+            params,
+            return_ty,
+            body: FunctionBody::Block(Block {
+                stmts: Vec::new(),
+                span: Span { start: end, end },
+            }),
+            span: Span { start, end },
+            extern_abi: Some(abi),
             is_managed: false,
         })
     }
@@ -1093,6 +1151,10 @@ impl<'a> Parser<'a> {
             Token::Loop => self.parse_loop_stmt().map(Stmt::Loop),
             Token::For => self.parse_for_stmt().map(Stmt::For),
             Token::Match => self.parse_match_stmt().map(Stmt::Match),
+            Token::Unsafe => {
+                self.advance();
+                self.parse_colon_block().map(Stmt::Unsafe)
+            }
             Token::Fn => self.parse_fn_decl().map(|f| Stmt::Function(f)),
             Token::Task => self.parse_task_decl().map(|t| Stmt::Task(t)),
             // ADR-018 allows exactly one derive form (top level only):
@@ -1187,6 +1249,7 @@ impl<'a> Parser<'a> {
                 return_ty,
                 body: FunctionBody::Block(body),
                 span: Span { start, end },
+                extern_abi: None,
                 is_managed: false,
             };
             return Some(Stmt::Function(func));
@@ -1281,6 +1344,7 @@ impl<'a> Parser<'a> {
             return_ty,
             body: FunctionBody::Block(body),
             span: Span { start, end },
+            extern_abi: None,
             is_managed: false,
         };
         Some(Stmt::Function(func))
@@ -2276,11 +2340,10 @@ impl<'a> Parser<'a> {
                 Some(Expr::Ident("type".to_string(), span))
             }
             Token::LParen => {
+                let start = self.current_span().start;
                 self.advance();
-                // Could be a parenthesised expression or a tuple.
                 let expr = self.parse_expr()?;
                 if self.eat(&Token::Comma) {
-                    // Tuple
                     let mut elems = vec![expr];
                     loop {
                         self.skip_newlines();
@@ -2294,10 +2357,9 @@ impl<'a> Parser<'a> {
                             break;
                         }
                     }
+                    let end = self.current_span().end;
                     self.expect(&Token::RParen);
-                    // Represent as a call to a synthetic "tuple" — for now just return first element
-                    // TODO: add Tuple variant to Expr in a later pass
-                    return Some(elems.remove(0));
+                    return Some(Expr::Tuple(elems, Span { start, end }));
                 }
                 self.expect(&Token::RParen);
                 Some(expr)
@@ -2550,6 +2612,7 @@ fn expr_span(expr: &Expr) -> &Span {
         Expr::StringInterp(e) => &e.span,
         Expr::StructLit(e) => &e.span,
         Expr::ListLit(e) => &e.span,
+        Expr::Tuple(_, span) => span,
         Expr::Closure(e) => &e.span,
         Expr::Spread(e) => &e.span,
     }
