@@ -1,0 +1,28 @@
+//! resilience/circuit_breaker — a value-based breaker for flaky calls.
+//!
+//! Status: runnable (M5 foundation). The breaker is a struct value the
+//! caller threads through its loop; there is no global registry of named
+//! breakers, so two callers cannot accidentally share a policy.
+
+/// A breaker that opens after `threshold` consecutive failures.
+export struct Breaker:
+    failures: Int
+    threshold: Int
+    open: Bool
+
+/// A closed breaker with no recorded failures.
+fn breaker_new(threshold: Int) -> Breaker:
+    Breaker { failures: 0, threshold: threshold, open: false }
+
+/// Record a failure; reaching the threshold opens the breaker.
+fn breaker_record_failure(b: Breaker) -> Breaker:
+    let n = b.failures + 1
+    Breaker { failures: n, threshold: b.threshold, open: n >= b.threshold }
+
+/// Record a success; a success closes the breaker and resets the count.
+fn breaker_record_success(b: Breaker) -> Breaker:
+    Breaker { failures: 0, threshold: b.threshold, open: false }
+
+/// Whether a call may pass through right now.
+fn breaker_allows(b: Breaker) -> Bool:
+    b.open == false

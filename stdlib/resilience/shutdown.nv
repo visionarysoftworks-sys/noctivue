@@ -1,0 +1,14 @@
+//! resilience/shutdown — graceful-drain decision values.
+//!
+//! Status: runnable (M5 foundation). Deployment requires SIGTERM to stop
+//! accepting traffic and then drain in-flight work (`docs/DEPLOYMENT.md`).
+//! These helpers let a handler make that decision from explicit values;
+//! the runtime signal wiring stays in the deployment layer.
+
+/// Whether a new request may be accepted: not while draining.
+fn accepts_new_work(draining: Bool) -> Bool:
+    draining == false
+
+/// A drain is complete when no in-flight requests remain.
+fn drain_complete(in_flight: Int) -> Bool:
+    in_flight == 0

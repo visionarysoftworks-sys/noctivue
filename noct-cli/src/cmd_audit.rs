@@ -13,33 +13,61 @@
 //!   `signed_by:`, enforced at parse; VALUES are verified at fetch,
 //!   not here).
 //!
+//! [Phase 6 / M5] `--require-signed` turns the presence check into an
+//! enforceable gate for CI: every non-path entry must carry a sha256
+//! content hash and a publisher key, and with `--trusted-keys <file>`
+//! that key must appear in the project's trusted set. Path entries stay
+//! `local` and are exempt — they are your tree, not a fetched artifact.
+//!
 //! Usage:
-//!   noct audit [--advisories <file>]
+//!   noct audit [--advisories <file>] [--require-signed] [--trusted-keys <file>]
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
 pub fn run(args: &[String]) -> i32 {
     let mut advisories_path: Option<String> = None;
+    let mut trusted_keys_path: Option<String> = None;
+    let mut require_signed = false;
     let mut it = args.iter();
     while let Some(arg) = it.next() {
-        if arg == "--advisories" {
-            match it.next() {
+        match arg.as_str() {
+            "--require-signed" => require_signed = true,
+            "--advisories" => match it.next() {
                 Some(value) => advisories_path = Some(value.clone()),
                 None => {
                     eprintln!("noct audit: --advisories requires a file path");
                     return 1;
                 }
+            },
+            "--trusted-keys" => match it.next() {
+                Some(value) => trusted_keys_path = Some(value.clone()),
+                None => {
+                    eprintln!("noct audit: --trusted-keys requires a file path");
+                    return 1;
+                }
+            },
+            _ => {
+                if let Some(value) = arg.strip_prefix("--advisories=") {
+                    if value.is_empty() {
+                        eprintln!("noct audit: --advisories requires a file path");
+                        return 1;
+                    }
+                    advisories_path = Some(value.to_string());
+                } else if let Some(value) = arg.strip_prefix("--trusted-keys=") {
+                    if value.is_empty() {
+                        eprintln!("noct audit: --trusted-keys requires a file path");
+                        return 1;
+                    }
+                    trusted_keys_path = Some(value.to_string());
+                } else {
+                    eprintln!(
+                        "noct audit: unknown flag `{arg}` (usage: noct audit [--advisories <file>] [--require-signed] [--trusted-keys <file>])"
+                    );
+                    return 1;
+                }
             }
-        } else if let Some(value) = arg.strip_prefix("--advisories=") {
-            if value.is_empty() {
-                eprintln!("noct audit: --advisories requires a file path");
-                return 1;
-            }
-            advisories_path = Some(value.to_string());
-        } else {
-            eprintln!("noct audit: unknown flag `{arg}` (usage: noct audit [--advisories <file>])");
-            return 1;
         }
     }
 
@@ -70,64 +98,105 @@ pub fn run(args: &[String]) -> i32 {
         },
     };
 
-    match db {
-        None => {
-            println!("{:<20} {:<10} {:<16} {:<12} {}", "name", "version", "tier", "signed_by", "audit");
-            for pkg in &lock.packages {
-                let tier = pkg.tier.as_str();
-                let tier = if pkg.experimental {
-                    format!("{tier} (experimental)")
-                } else {
-                    tier.to_string()
-                };
-                let (signed_by, status) = match &pkg.source {
-                    crate::manifest::Source::Path(_) => ("-".to_string(), "local"),
-                    _ => (
-                        pkg.signed_by.clone().unwrap_or_else(|| "-".to_string()),
-                        "signed",
-                    ),
-                };
-                println!(
-                    "{:<20} {:<10} {:<16} {:<12} {} (no vuln database)",
-                    pkg.name, pkg.version, tier, signed_by, status
-                );
+    // A trusted-key file is one key-id per line; blank lines and `#`
+    // comments are ignored so a project can document why a key is there.
+    let trusted: Option<BTreeSet<String>> = match trusted_keys_path {
+        None => None,
+        Some(path) => match fs::read_to_string(Path::new(&path)) {
+            Ok(text) => Some(
+                text.lines()
+                    .map(str::trim)
+                    .filter(|line| !line.is_empty() && !line.starts_with('#'))
+                    .map(str::to_string)
+                    .collect(),
+            ),
+            Err(e) => {
+                eprintln!("noct audit: cannot read trusted keys `{path}`: {e}");
+                return 1;
             }
-            0
-        }
-        Some(db) => {
-            println!(
+        },
+    };
+
+    let mut violations = Vec::new();
+    match &db {
+        None => println!(
+            "{:<20} {:<10} {:<16} {:<12} {}",
+            "name", "version", "tier", "signed_by", "audit"
+        ),
+        Some(_) => println!(
+            "{:<20} {:<10} {:<16} {:<12} {} {}",
+            "name", "version", "tier", "signed_by", "audit", "vulns"
+        ),
+    }
+
+    for pkg in &lock.packages {
+        let tier = pkg.tier.as_str();
+        let tier = if pkg.experimental {
+            format!("{tier} (experimental)")
+        } else {
+            tier.to_string()
+        };
+        let is_path = matches!(pkg.source, crate::manifest::Source::Path(_));
+        let (signed_by, status) = if is_path {
+            ("-".to_string(), "local")
+        } else {
+            (pkg.signed_by.clone().unwrap_or_else(|| "-".to_string()), "signed")
+        };
+
+        let vulns = db.as_ref().map(|db| {
+            let hits = db.matching(&pkg.name, pkg.version);
+            if hits.is_empty() {
+                "clean".to_string()
+            } else {
+                hits.iter()
+                    .map(|a| format!("{}({})", a.id, a.severity.as_str()))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            }
+        });
+
+        match &vulns {
+            None => println!(
+                "{:<20} {:<10} {:<16} {:<12} {} (no vuln database)",
+                pkg.name, pkg.version, tier, signed_by, status
+            ),
+            Some(vulns) => println!(
                 "{:<20} {:<10} {:<16} {:<12} {} {}",
-                "name", "version", "tier", "signed_by", "audit", "vulns"
-            );
-            for pkg in &lock.packages {
-                let tier = pkg.tier.as_str();
-                let tier = if pkg.experimental {
-                    format!("{tier} (experimental)")
-                } else {
-                    tier.to_string()
-                };
-                let (signed_by, status) = match &pkg.source {
-                    crate::manifest::Source::Path(_) => ("-".to_string(), "local"),
-                    _ => (
-                        pkg.signed_by.clone().unwrap_or_else(|| "-".to_string()),
-                        "signed",
-                    ),
-                };
-                let hits = db.matching(&pkg.name, pkg.version);
-                let vulns = if hits.is_empty() {
-                    "clean".to_string()
-                } else {
-                    hits.iter()
-                        .map(|a| format!("{}({})", a.id, a.severity.as_str()))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                };
-                println!(
-                    "{:<20} {:<10} {:<16} {:<12} {} {}",
-                    pkg.name, pkg.version, tier, signed_by, status, vulns
-                );
-            }
-            0
+                pkg.name, pkg.version, tier, signed_by, status, vulns
+            ),
         }
+
+        if require_signed && !is_path {
+            match &pkg.signed_by {
+                None => violations.push(format!("{}: fetched package has no signed_by", pkg.name)),
+                Some(key) => {
+                    if let Some(trusted) = &trusted {
+                        if !trusted.contains(key) {
+                            violations.push(format!(
+                                "{}: signed by untrusted key `{key}`",
+                                pkg.name
+                            ));
+                        }
+                    }
+                }
+            }
+            match &pkg.content {
+                Some(hash) if hash.starts_with("sha256:") => {}
+                _ => violations.push(format!("{}: fetched package has no sha256 content hash", pkg.name)),
+            }
+        }
+    }
+
+    if violations.is_empty() {
+        0
+    } else {
+        for v in &violations {
+            eprintln!("noct audit: {v}");
+        }
+        eprintln!(
+            "noct audit: {} unsigned/untrusted dependency row(s) — refusing",
+            violations.len()
+        );
+        1
     }
 }

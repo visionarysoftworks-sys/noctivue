@@ -196,3 +196,47 @@ fn audit_missing_db_is_not_an_error() {
     assert!(stdout.contains("clean"), "got:\n{stdout}");
     cleanup(&base);
 }
+
+// ── Phase 6/M5: enforced signing gate ────────────────────────────────────────
+
+const SIGNED_LOCK: &str = "lock_version: 1\npackages:\n    http:\n        version: 1.2.4\n        source: registry\n        content: sha256:abababababababababababababababababababababababababababababababab\n        tier: native\n        signed_by: key:trusted\n";
+
+fn signed_project(dir: &Path, keys: &str) -> String {
+    std::fs::write(dir.join("nestpkg.nvpm"), APP_MANIFEST).unwrap();
+    std::fs::write(dir.join("nestpkg.lock"), SIGNED_LOCK).unwrap();
+    let keys_path = dir.join("trusted.keys");
+    std::fs::write(&keys_path, keys).unwrap();
+    keys_path.to_str().unwrap().to_string()
+}
+
+#[test]
+fn audit_require_signed_accepts_local_path_rows() {
+    let (base, dir) = scratch(false);
+    setup_sibling_project(&dir);
+    let out = run_cli_in(&dir, &["audit", "--require-signed"]);
+    assert_eq!(out.status.code(), Some(0), "stderr:\n{}", String::from_utf8_lossy(&out.stderr));
+    cleanup(&base);
+}
+
+#[test]
+fn audit_require_signed_accepts_a_trusted_key() {
+    let (base, dir) = scratch(false);
+    let keys = signed_project(&dir, "# project keys\nkey:trusted\n");
+    let out = run_cli_in(&dir, &["audit", "--require-signed", "--trusted-keys", &keys]);
+    assert_eq!(out.status.code(), Some(0), "stderr:\n{}", String::from_utf8_lossy(&out.stderr));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("key:trusted"));
+    cleanup(&base);
+}
+
+#[test]
+fn audit_require_signed_refuses_an_untrusted_key() {
+    let (base, dir) = scratch(false);
+    let keys = signed_project(&dir, "key:someone-else\n");
+    let out = run_cli_in(&dir, &["audit", "--require-signed", "--trusted-keys", &keys]);
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("untrusted key `key:trusted`"), "got:\n{stderr}");
+    assert!(stderr.contains("refusing"), "got:\n{stderr}");
+    cleanup(&base);
+}
+

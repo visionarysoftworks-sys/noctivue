@@ -1,0 +1,24 @@
+//! observability/metrics — counter values with an OpenTelemetry-shaped line.
+//!
+//! Status: runnable (M5 foundation). Counters are pure values: updating one
+//! returns a new Counter, so a request handler owns its counters instead of
+//! mutating a process-global registry. Export is a text line a collector or
+//! a blessed exporter package can consume; no vendor is mandated in core.
+
+/// A monotonic counter with a stable metric name.
+export struct Counter:
+    name: String
+    value: Int
+
+/// A fresh counter at zero.
+fn counter(name: String) -> Counter:
+    Counter { name: name, value: 0 }
+
+/// The counter advanced by `by`; negative advances are refused by the
+/// caller's own guard (this function is total, matching the stdlib style).
+fn counter_add(c: Counter, by: Int) -> Counter:
+    Counter { name: c.name, value: c.value + by }
+
+/// Prometheus/OpenMetrics-style sample line for a counter.
+fn counter_line(c: Counter) -> String:
+    "# TYPE {c.name} counter\n{c.name} {c.value}"
