@@ -25,7 +25,7 @@
 //! in a temp dir and lets `cargo build` do the final link:
 //!
 //! ```text
-//! <staging>/module.obj   <- compile_to_object (this process)
+//! <staging>/module.obj   <- backend artifact emitted by this process
 //! <staging>/Cargo.toml   <- bin crate + `runtime-native` path dependency
 //! <staging>/src/main.rs  <- extern `noctivue_main`; exit(code)
 //! <staging>/build.rs     <- cargo:rustc-link-arg=<staging>/module.obj
@@ -47,7 +47,7 @@
 //! - The staging dir is deleted on success but KEPT on failure, with its
 //!   path printed, so a broken link is debuggable instead of vanishing.
 
-use compiler::backends::cranelift::driver::compile_to_object;
+use compiler::backends::{self, ArtifactFormat, BackendKind, BackendOptions};
 use compiler::diagnostics::DiagnosticSink;
 use compiler::{lexer, parser, resolver, typeck};
 use std::io::Write;
@@ -324,8 +324,25 @@ pub fn run(args: &[String]) -> i32 {
     // rustc-link-arg) treats `.obj` as an object input unconditionally,
     // while `.o` relies on content sniffing.
     let obj_path = staging.join("module.obj");
-    if let Err(e) = compile_to_object(&nir_module, &obj_path) {
-        eprintln!("noct build: codegen failed: {e}");
+    let artifact = match backends::compile(
+        BackendKind::Cranelift,
+        &nir_module,
+        &BackendOptions::default(),
+    ) {
+        Ok(artifact) => artifact,
+        Err(e) => {
+            eprintln!("noct build: codegen failed: {e}");
+            let _ = std::fs::remove_dir_all(&staging);
+            return 1;
+        }
+    };
+    if artifact.format != ArtifactFormat::NativeObject {
+        eprintln!("noct build: Cranelift returned a non-object artifact");
+        let _ = std::fs::remove_dir_all(&staging);
+        return 1;
+    }
+    if let Err(e) = std::fs::write(&obj_path, artifact.bytes) {
+        eprintln!("noct build: cannot write native object: {e}");
         let _ = std::fs::remove_dir_all(&staging);
         return 1;
     }
