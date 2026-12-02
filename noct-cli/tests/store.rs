@@ -88,7 +88,13 @@ impl Scratch {
     }
 
     fn cleanup(&self) {
+        make_writable(&self.base);
         let _ = std::fs::remove_dir_all(&self.base);
+    }
+
+    fn remove_store(&self) {
+        make_writable(&self.store);
+        std::fs::remove_dir_all(&self.store).unwrap();
     }
 
     /// `noct` in `project`, with the key store AND the content store
@@ -507,7 +513,7 @@ fn auto_fetch_fills_a_missing_dependency_and_the_build_then_succeeds() {
     s.write_project(&s.dir, "leaf");
     s.add(&s.dir, "leaf");
     // A clean machine: the lock survives, the store does not.
-    std::fs::remove_dir_all(&s.store).unwrap();
+    s.remove_store();
 
     // No --index: a miss is a loud error naming the closure command.
     let out = s.run_in(&s.dir, None, &["build", "main.nv"]);
@@ -599,7 +605,7 @@ fn offline_and_frozen_both_refuse_to_fetch() {
 
     // `--offline` is a hard opt-out even WITH an index: the flag is what
     // stopped it, and the message says so.
-    std::fs::remove_dir_all(&s.store).unwrap();
+    s.remove_store();
     let out = s.run_in(
         &s.dir,
         None,
@@ -669,7 +675,7 @@ fn a_stale_lock_still_errors_without_fetching() {
     s.build_index();
     s.write_project(&s.dir, "leaf");
     s.add(&s.dir, "leaf");
-    std::fs::remove_dir_all(&s.store).unwrap();
+    s.remove_store();
 
     // The manifest gains a dependency the lock does not know about. That
     // is a lock problem, and auto-fetch must not paper over it: fetching
@@ -713,7 +719,7 @@ fn a_legacy_in_tree_project_refetches_and_never_trusts_the_old_tree() {
     std::fs::write(s.dir.join(".noct/cache/leaf-1.4.0.pkg"), b"legacy-bytes").unwrap();
     std::fs::write(s.dir.join(".noct/packages/leaf-1.4.0/lib/main.nv"), LEGACY_LEAF).unwrap();
     // And remove the store, so the build has to find its bytes somewhere.
-    std::fs::remove_dir_all(&s.store).unwrap();
+    s.remove_store();
 
     // 1. The legacy tree alone cannot satisfy the build: the run fails
     //    rather than compiling those bytes.
