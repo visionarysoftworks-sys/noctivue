@@ -91,7 +91,29 @@ fn scratch() -> (PathBuf, PathBuf, PathBuf) {
 }
 
 fn cleanup(base: &PathBuf) {
-    let _ = std::fs::remove_dir_all(base);
+    if base.exists() {
+        make_tree_writable(base);
+        std::fs::remove_dir_all(base).unwrap();
+    }
+}
+
+fn make_tree_writable(path: &Path) {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return;
+    };
+    if meta.is_dir() {
+        if let Ok(entries) = std::fs::read_dir(path) {
+            for entry in entries.flatten() {
+                make_tree_writable(&entry.path());
+            }
+        }
+    }
+    let mut permissions = meta.permissions();
+    if permissions.readonly() {
+        permissions.set_readonly(false);
+        std::fs::set_permissions(path, permissions)
+            .unwrap_or_else(|error| panic!("make {} writable: {error}", path.display()));
+    }
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
@@ -207,7 +229,9 @@ fn establish(dir: &Path, keys: &Path, index: &Path, wipe_store: bool) {
         String::from_utf8_lossy(&out.stderr)
     );
     if wipe_store {
-        std::fs::remove_dir_all(store_of(dir)).unwrap();
+        let store = store_of(dir);
+        make_tree_writable(&store);
+        std::fs::remove_dir_all(store).unwrap();
     }
 }
 
