@@ -70,6 +70,6 @@ fn main():
         Ok(report): println(report)
         Err(problem): println("cannot draw: {problem}")
     // An edit bumps a cell's version, so the next frame knows to rebuild.
-    let edited: Cell = set_count(total, 4)
-    let after: [Cell] = [filter, edited]; println("--- after adding a task ---")
-    println(status(root, after)); println("filter still clean: {!is_dirty(filter)}")
+    let edited: Cell = set_count(cells[1], 4)
+    let after: [Cell] = [cells[0], edited]; println("--- after adding a task ---")
+    println(status(root, after)); println("filter still clean: {!is_dirty(cells[0])}")

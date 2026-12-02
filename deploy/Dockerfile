@@ -22,21 +22,21 @@ WORKDIR /opt/noctivue/app
 # Health/readiness is GET /health; metrics are GET /metrics.
 EXPOSE 18080
 CMD ["/opt/noctivue/bin/noct", "run", \
-     "../../lib/stdlib/core/convert.nv", \
-     "../../lib/stdlib/core/compare.nv", \
-     "../../lib/stdlib/option/option.nv", \
-     "../../lib/stdlib/result/result.nv", \
-     "../../lib/stdlib/strings/string.nv", \
-     "../../lib/stdlib/strings/format.nv", \
-     "../../lib/stdlib/testing/assertions.nv", \
-     "../../lib/stdlib/net/http/request.nv", \
-     "../../lib/stdlib/net/http/response.nv", \
-     "../../lib/stdlib/net/http/client.nv", \
-     "../../lib/stdlib/net/http/server.nv", \
-     "../../lib/stdlib/db/sqlite.nv", \
-     "../../lib/stdlib/db/pool.nv", \
-     "../../lib/stdlib/observability/correlation.nv", \
-     "../../lib/stdlib/observability/metrics.nv", \
-     "../../lib/stdlib/observability/tracing.nv", \
-     "../../lib/stdlib/env/variables.nv", \
+     "../lib/stdlib/core/convert.nv", \
+     "../lib/stdlib/core/compare.nv", \
+     "../lib/stdlib/option/option.nv", \
+     "../lib/stdlib/result/result.nv", \
+     "../lib/stdlib/strings/string.nv", \
+     "../lib/stdlib/strings/format.nv", \
+     "../lib/stdlib/testing/assertions.nv", \
+     "../lib/stdlib/net/http/request.nv", \
+     "../lib/stdlib/net/http/response.nv", \
+     "../lib/stdlib/net/http/client.nv", \
+     "../lib/stdlib/net/http/server.nv", \
+     "../lib/stdlib/db/sqlite.nv", \
+     "../lib/stdlib/db/pool.nv", \
+     "../lib/stdlib/observability/correlation.nv", \
+     "../lib/stdlib/observability/metrics.nv", \
+     "../lib/stdlib/observability/tracing.nv", \
+     "../lib/stdlib/env/variables.nv", \
      "lib/main.nv"]
