@@ -97,23 +97,29 @@ cases before promotion to Confirmed.
 
 ## 5. Backend Strategy
 
-Cranelift is the current native backend (ADR-003). Before adding LLVM,
-the compiler defines a backend-neutral NIR code-generation contract:
-target and optimization options in, an artifact (format, target, bytes)
-out. `noct build` uses this facade, while the existing Cranelift object
-driver remains the implementation behind it. This keeps today's output
-unchanged and makes LLVM and WASM adapters explicit follow-on work.
+Cranelift remains the fast-iteration native backend (ADR-003). The shared
+NIR code-generation contract accepts target, optimization, and workload
+intent and returns an artifact (format, target, bytes). `noct build`
+routes through the facade and defaults to automatic backend planning;
+`--backend cranelift|llvm` remains an explicit override.
 
-LLVM remains a planned optimized native backend; WASM is a planned M6
-target (ROADMAP.md §6, ADR-014). NIR's mode-tagged design (NIR.md §2)
-was deliberately kept backend-agnostic so these are new lowering
-targets, not a NIR redesign:
+The initial LLVM adapter emits LLVM IR for scalar arithmetic, calls,
+strings/printing, and control flow, then invokes Clang to produce a native
+object. Clang/LLVM 15 or newer must be available on `PATH`; missing tools
+are reported explicitly, with no Cranelift fallback. Aggregate lowering
+and full Cranelift parity remain open. The planner checks module support
+and toolchain availability before applying intent: development favors
+Cranelift, while performance/production favors LLVM when it can compile
+the module. Use `--explain-backend` to see the resolved choice and reason.
+See BACKEND_STRATEGY.md for the support matrix and completion gates.
+WASM is a planned M6 target (ROADMAP.md §6, ADR-014). NIR's mode-tagged
+design (NIR.md §2) remains backend-agnostic:
 
 ```text
 NIR
  └── backend contract
-      ├── Cranelift → native object (implemented, default)
-      ├── LLVM      → optimized native builds (planned)
+      ├── Cranelift → native object (implemented; fast-compile choice)
+      ├── LLVM      → native object via LLVM IR + Clang (partial)
       └── WASM      → web target (planned)
 ```
 

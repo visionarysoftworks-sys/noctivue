@@ -18,7 +18,7 @@
 //!
 //! ## Strategy: cargo piggyback (NOT raw link.exe)
 //!
-//! Linking a Cranelift-emitted COFF object against `runtime-native` (a Rust
+//! Linking a backend-emitted native object against `runtime-native` (a Rust
 //! crate using std) with raw `link.exe` would require re-resolving the
 //! Rust std staticlibs, the MSVC/SDK lib paths, and the CRT entry — all of
 //! which cargo already knows. So `noct build` generates a tiny shim crate
@@ -47,7 +47,10 @@
 //! - The staging dir is deleted on success but KEPT on failure, with its
 //!   path printed, so a broken link is debuggable instead of vanishing.
 
-use compiler::backends::{self, ArtifactFormat, BackendKind, BackendOptions};
+use compiler::backends::{
+    self, ArtifactFormat, BackendKind, BackendOptions, CompilationIntent, OptimizationLevel,
+    TargetSpec,
+};
 use compiler::diagnostics::DiagnosticSink;
 use compiler::{lexer, parser, resolver, typeck};
 use std::io::Write;
@@ -82,11 +85,14 @@ fn runtime_native_dir() -> PathBuf {
 }
 
 fn usage() {
-    eprintln!("usage: noct build <file.nv>... [-o <out.exe>] [--release] [--frozen] [--offline] [--index <dir>] [--emit-nir[=<path>]]");
+    eprintln!("usage: noct build <file.nv>... [-o <out.exe>] [--backend <auto|cranelift|llvm>] [--intent <name>] [--release] [--frozen] [--offline] [--index <dir>] [--emit-nir[=<path>]]");
     eprintln!("  multiple files concatenate in order, entry point last (tank libraries first)");
     eprintln!("  --frozen: fail if nestpkg.lock is missing or stale (reproducible builds; metadata-only)");
     eprintln!("  --offline: never fetch; a dependency missing from the store is an error");
     eprintln!("  --index <dir>: fetch a locked dependency missing from the store while building");
+    eprintln!("  --backend <name>: select codegen (default: auto; explicit backends never fall back)");
+    eprintln!("  --intent <name>: development, short-lived, performance, compute, production, low-latency, benchmark-selected, profile-guided, or jit");
+    eprintln!("  --explain-backend: print the planner's backend choice and reason");
     eprintln!("  --emit-nir[=<path>]: write the NIR text dump (.nvir) and stop (no codegen/link)");
 }
 
@@ -170,6 +176,9 @@ pub fn run(args: &[String]) -> i32 {
     let mut frozen = false;
     let mut offline = false;
     let mut index: Option<PathBuf> = None;
+    let mut backend = BackendKind::Auto;
+    let mut intent = None;
+    let mut explain_backend = false;
     // `Some(None)` = bare `--emit-nir`; `Some(Some(path))` = explicit path.
     let mut emit_nir: Option<Option<String>> = None;
     let mut it = args.iter().peekable();
@@ -191,6 +200,45 @@ pub fn run(args: &[String]) -> i32 {
                     return 1;
                 }
             },
+            "--backend" => match it.next().map(|value| value.as_str()) {
+                Some("auto") => backend = BackendKind::Auto,
+                Some("cranelift") => backend = BackendKind::Cranelift,
+                Some("llvm") => backend = BackendKind::Llvm,
+                Some(value) => {
+                    eprintln!("noct build: unsupported backend `{value}`");
+                    usage();
+                    return 1;
+                }
+                None => {
+                    eprintln!("noct build: --backend needs a value");
+                    usage();
+                    return 1;
+                }
+            },
+            "--intent" => {
+                intent = match it.next().map(|value| value.as_str()) {
+                    Some("development") => Some(CompilationIntent::Development),
+                    Some("short-lived") => Some(CompilationIntent::ShortLived),
+                    Some("performance") => Some(CompilationIntent::PerformanceCritical),
+                    Some("compute") => Some(CompilationIntent::ComputeIntensive),
+                    Some("production") => Some(CompilationIntent::Production),
+                    Some("low-latency") => Some(CompilationIntent::LowLatency),
+                    Some("benchmark-selected") => Some(CompilationIntent::BenchmarkSelected),
+                    Some("profile-guided") => Some(CompilationIntent::ProfileGuided),
+                    Some("jit") => Some(CompilationIntent::Jit),
+                    Some(value) => {
+                        eprintln!("noct build: unsupported compilation intent `{value}`");
+                        usage();
+                        return 1;
+                    }
+                    None => {
+                        eprintln!("noct build: --intent needs a value");
+                        usage();
+                        return 1;
+                    }
+                };
+            }
+            "--explain-backend" => explain_backend = true,
             "--release" => release = true,
             // Auto-fetch on a store miss is opt-OUT, not opt-in: the
             // lock still decides WHAT is fetched, and `--frozen` /
@@ -310,6 +358,34 @@ pub fn run(args: &[String]) -> i32 {
         }
     }
 
+    let options = BackendOptions {
+        target: TargetSpec::Host,
+        optimization: if release {
+            OptimizationLevel::Speed
+        } else {
+            OptimizationLevel::Default
+        },
+        intent: intent.unwrap_or(if release {
+            CompilationIntent::Production
+        } else {
+            CompilationIntent::Development
+        }),
+    };
+    let plan = match compiler::backends::planner::plan_backend(backend, &nir_module, &options) {
+        Ok(plan) => plan,
+        Err(error) => {
+            eprintln!("noct build: backend planning failed: {error}");
+            return 1;
+        }
+    };
+    if explain_backend {
+        eprintln!(
+            "noct build: backend planner selected {}: {}",
+            plan.backend.as_str(),
+            plan.reason
+        );
+    }
+
     // ── 2. Staging dir + object emission ───────────────────────────────
     let id = COUNTER.fetch_add(1, Ordering::SeqCst);
     let staging = std::env::temp_dir().join(format!("noctivue-build-{}-{id}", std::process::id()));
@@ -324,11 +400,7 @@ pub fn run(args: &[String]) -> i32 {
     // rustc-link-arg) treats `.obj` as an object input unconditionally,
     // while `.o` relies on content sniffing.
     let obj_path = staging.join("module.obj");
-    let artifact = match backends::compile(
-        BackendKind::Cranelift,
-        &nir_module,
-        &BackendOptions::default(),
-    ) {
+    let artifact = match backends::compile(plan.backend, &nir_module, &options) {
         Ok(artifact) => artifact,
         Err(e) => {
             eprintln!("noct build: codegen failed: {e}");
@@ -337,7 +409,7 @@ pub fn run(args: &[String]) -> i32 {
         }
     };
     if artifact.format != ArtifactFormat::NativeObject {
-        eprintln!("noct build: Cranelift returned a non-object artifact");
+        eprintln!("noct build: {} returned a non-object artifact", plan.backend.as_str());
         let _ = std::fs::remove_dir_all(&staging);
         return 1;
     }

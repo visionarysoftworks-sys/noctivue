@@ -43,6 +43,15 @@ AI-facing extensions to this surface are specified separately in
 AI_TOOLING.md (`--json` flags on diagnostics/ast/etc.), since these are a
 cross-cutting concern rather than a single command.
 
+### 2.1 Creating a package
+
+Project names use lowercase `snake_case` (for example, `hello_world`);
+uppercase letters, hyphens, and reserved names are rejected. Create a
+project with `noct create hello_world`. Add `--template ci` to generate
+a GitHub Actions workflow for the standalone package. That workflow checks
+out the Noctivue toolchain and runs `noct fmt`, `noct lint`, `noct test`,
+and `noct run`; a generated package is not itself a Cargo workspace.
+
 **Amendment 2026-09-26 (additive note, nothing above rewritten).** The
 `noct get` / `noct clean` lines above describe the pre-store behaviour
 of `.noct/cache/` + `.noct/packages/`. Both commands now read and

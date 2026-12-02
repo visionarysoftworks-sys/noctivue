@@ -125,11 +125,7 @@ use cranelift_codegen::ir::Type as ClifType;
 pub const RUNTIME_IMPORTS: &[(&str, &[ClifType], &[ClifType])] = &[
     (NOCTIVUE_RT_PRINT, &[clif_types::I64], &[]),
     (NOCTIVUE_RT_ALLOC, &[clif_types::I64], &[clif_types::I64]),
-    (
-        NOCTIVUE_RT_PANIC,
-        &[clif_types::I64, clif_types::I32],
-        &[],
-    ),
+    (NOCTIVUE_RT_PANIC, &[clif_types::I64, clif_types::I32], &[]),
     (
         NOCTIVUE_RT_STR_FROM_PARTS,
         &[clif_types::I64, clif_types::I64],
@@ -162,11 +158,7 @@ pub const RUNTIME_IMPORTS: &[(&str, &[ClifType], &[ClifType])] = &[
     ),
     // Phase 5/M4 host-IO scalar subset (one row per `lower.rs` arm).
     (NOCTIVUE_RT_SLEEP_MS, &[clif_types::I64], &[]),
-    (
-        NOCTIVUE_RT_FS_EXISTS,
-        &[clif_types::I64],
-        &[clif_types::I8],
-    ),
+    (NOCTIVUE_RT_FS_EXISTS, &[clif_types::I64], &[clif_types::I8]),
     (NOCTIVUE_RT_IO_WRITE, &[clif_types::I64], &[]),
     (NOCTIVUE_RT_IO_WRITELN, &[clif_types::I64], &[]),
     (
@@ -216,11 +208,7 @@ pub const RUNTIME_IMPORTS: &[(&str, &[ClifType], &[ClifType])] = &[
         &[clif_types::F64],
     ),
     // Phase 5: net.http FFI stubs (string-header pointers, I64 contract).
-    (
-        NOCTIVUE_RT_HTTP_GET,
-        &[clif_types::I64],
-        &[clif_types::I64],
-    ),
+    (NOCTIVUE_RT_HTTP_GET, &[clif_types::I64], &[clif_types::I64]),
     (
         NOCTIVUE_RT_HTTP_POST,
         &[clif_types::I64, clif_types::I64],
@@ -231,11 +219,7 @@ pub const RUNTIME_IMPORTS: &[(&str, &[ClifType], &[ClifType])] = &[
         &[clif_types::I64],
         &[clif_types::I64],
     ),
-    (
-        NOCTIVUE_RT_HTTP_SERVER_SERVE,
-        &[clif_types::I64],
-        &[],
-    ),
+    (NOCTIVUE_RT_HTTP_SERVER_SERVE, &[clif_types::I64], &[]),
     // Phase 3, Step 4: dashboard FFI exposure.
     (
         NOCTIVUE_DASHBOARD_ECHO,

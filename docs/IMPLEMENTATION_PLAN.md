@@ -334,6 +334,20 @@ developer using only public tooling.
   Prometheus scrape checks. CI run `46965351496` also passed, including
   signed audit and package gates. The independent second-team onboarding
   drill remains open, so M5 is not complete.
+- 2026-12-03 — owner-authorized AI-assisted onboarding surrogate **PASS**.
+  A separate-context agent followed only the public onboarding docs and
+  `noct` CLI in a fresh project under `D:\Projects\Noctivue-M5-Onboarding`.
+  It ran the reference app tests, exercised health/items/metrics/traces and
+  CRUD requests, added `GET /onboarding`, and verified the new route over
+  HTTP. It also created a `noct create --template ci` package and ran its
+  tests, formatting, lint, interpreter run, and native Cranelift build/run.
+  The agent was not a human second team; the project owner explicitly
+  accepted this clean-context AI drill as the available substitute.
+  Onboarding exposed a broken generated CI workflow (it assumed the
+  generated package was a Cargo workspace) and missing README guidance.
+  The template and docs were corrected and the scaffold tests now pin the
+  working workflow. Docker was not run locally; the hosted deployment
+  evidence above remains the proof for that gate.
 
 ## 9. Phase 6.5 — Foundation Reconciliation (Gap Closure Between M5 and M6)
 
@@ -527,16 +541,21 @@ developer using only public tooling.
 - **UI-M1 gate criteria met? (amended 2026-12-02)** **NO.** Measured this snapshot: (a) ARC real workload **PASS** (`libs/ui/tests/ownership_test.nv`, 5/5 on the interpreter); (b) non-owning ratio **PASS** at half the bar; (c) re-render performance **PASS** as of 2026-12-02 — N0 identical 0 ms, N1 one-leaf change at 1,000 nodes 13 ms against a ≤16 ms budget, after replacing the O(N²) index walk with a one-pass `arc_identity_diff_builtin`; (d) dogfooding ergonomics **PASS as a baseline** — `libs/ui/tests/ui_test.nv` is 4/4 green and `examples/ui_demo` completes with package imports and reports a live frame/edit result; CI now pins both commands. Independent developer review remains recommended but is no longer unassessed.
 - **FFI-wrapped toolkit fallback genuinely in place?** **NO.** No native-mode FFI-wrapped UI toolkit exists; ADR-001 fallback is architectural intent, not implemented code.
 - **Conclusion (amended 2026-12-02):** **NO-GO for Phase 7 stands, but for a narrower reason.** Phase 6.5's foundation work (imports, re-exports, managed-mode mirror, ARC ownership, diagnostic gaps) has landed; the remaining M5 exit blocker is the independent second-team onboarding drill. Baseline UI-M1 dogfooding now passes through automated package and application runs. Phase 7 must not start until M5 closes.
+- **Amendment 2026-12-03:** The M5 onboarding blocker is closed for this
+  project by the owner-approved, isolated AI-assisted surrogate described
+  in §8. It is explicitly not represented as a human second-team review.
+  The M5 prerequisite is therefore met under that accepted substitution;
+  UI-M1's separate fallback condition remains unchanged.
 
 ## 10. Phase 7 — M6: Multi-Target Compilation & Interop Expansion
 
 **Preconditions:** Phase 6.5 exit criteria met (which subsumes Phase 6/M5 exit criteria for the backend-app side); UI-M1 gate criteria (UI_SPEC.md §4) met or the FFI-wrapped-toolkit fallback in use for the UI side — this phase's WASM/mobile work assumes *a* UI story exists, not necessarily the in-house one.
 
 **Work:**
-1. **Backend-neutral code-generation contract (complete 2026-12-02)** —
-   established the LLVM-ready NIR-to-artifact interface, adapted
-   Cranelift, and routed
-   `noct build` through it without changing its default output.
+1. **Backend-neutral code-generation contract and planner (in progress)** —
+   established the NIR-to-artifact interface, adapted Cranelift, added an
+   initial LLVM adapter, and made `noct build` default to capability-aware
+   automatic selection. Keep the planner synchronized with backend support.
 2. **Complete native Cranelift lowering** — finish control-flow and
    aggregate lowering, and differential-test the resulting native
    programs against the interpreter/VM.
@@ -548,9 +567,10 @@ developer using only public tooling.
    tests package-lock behavior, stdlib parsing, fresh-checkout fixtures,
    differential execution, and project scaffolds; run `46965351496`
    passed these gates.
-6. **LLVM backend** — implement a second native adapter against the
-   shared contract, then compare its behavior with Cranelift and the
-   interpreter/VM oracle.
+6. **LLVM backend** — an initial adapter emits scalar/control-flow LLVM IR
+   and native objects through Clang; extend aggregate/runtime coverage,
+   verify on hosted Linux and Windows toolchains, and compare behavior with
+   Cranelift and the interpreter/VM.
 7. **WASM backend and web UI** — lower the same NIR to WASM, validate
    mode tagging without native pointers/syscalls, and render the widget
    tree through that target.
@@ -583,18 +603,28 @@ developer using only public tooling.
 - A multi-package workspace builds, tests, and locks dependencies
   consistently across its member packages via `noct`.
 
-**Status log (2026-12-02):** M6 implementation is underway by user
-direction. M5's hosted deployment evidence has passed; the independent
-second-team onboarding criterion remains open. Work item 1 is complete:
+**Status log (2026-12-02, amended 2026-12-03):** M6 implementation is
+underway by user direction. The hosted M5 deployment evidence passed, and
+the onboarding gate is now closed under the owner-authorized AI surrogate
+recorded in §8; human sign-off is not claimed. Work item 1 is complete:
 a shared NIR backend contract now wraps Cranelift and `noct build` routes
 through it. Existing CI reproducibility gates pass in run
 `46965351496`. `noct repl` is implemented
 on the M0 interpreter (`noct-cli/src/cmd_repl.rs`, CLI tests in
 `noct-cli/tests/repl.rs`), and `noct run file.nv` already supplies script
 mode. The REPL re-executes session declarations per expression and does
-not yet keep locals across prompts. Cranelift completion, borrow checking,
-native FFI, LLVM, WASM/web, freestanding builds, C++
-interop, and multi-package workspaces remain outstanding.
+not yet keep locals across prompts. LLVM is selectable manually and by
+the new automatic planner; it currently covers scalar arithmetic, calls,
+strings/printing, and CFG/phi lowering, with Clang object emission gated in
+CI. Aggregate and full behavior parity remain outstanding. The planner
+uses Cranelift for development by default and prefers LLVM for production
+or performance intents only when the module and toolchain are compatible.
+Cranelift control-flow/aggregate lowering, load-bearing borrow checking,
+source-level C FFI (including a C `strlen` round-trip), and reproducibility
+CI are recorded complete. Broader ABI coverage remains part of backend
+parity. M5's onboarding gate is closed under the owner-authorized AI
+surrogate in §8; human sign-off is not claimed. WASM/web, freestanding
+builds, C++ interop, and multi-package workspaces remain outstanding.
 
 ## 11. Phase 8 — M7: Cross-Ecosystem Package Interop
 

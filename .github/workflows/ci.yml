@@ -19,6 +19,11 @@ jobs:
       - name: Install Rust (stable)
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Install Clang for LLVM backend
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang
+
       - name: Install Node (for theme audit)
         uses: actions/setup-node@v4
         with:
