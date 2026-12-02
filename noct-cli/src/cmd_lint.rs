@@ -653,6 +653,7 @@ fn collect_stmt_refs(stmt: &Stmt, refs: &mut HashSet<String>) {
                 }
             }
         }
+        Stmt::Unsafe(block) => collect_block_refs(block, refs),
         Stmt::Function(f) => collect_item_refs(&Item::Function(f.clone()), refs),
         Stmt::Task(t) => collect_item_refs(&Item::Task(t.clone()), refs),
         Stmt::Struct(s) => collect_item_refs(&Item::Struct(s.clone()), refs),
@@ -714,6 +715,11 @@ fn collect_expr_refs(expr: &Expr, refs: &mut HashSet<String>) {
         }
         Expr::ListLit(l) => {
             for e in &l.elements {
+                collect_expr_refs(e, refs);
+            }
+        }
+        Expr::Tuple(elements, _) => {
+            for e in elements {
                 collect_expr_refs(e, refs);
             }
         }

@@ -1305,6 +1305,11 @@ fn collect_qualified_expr(expr: &Expr, out: &mut Vec<(String, String, Span)>) {
                 collect_qualified_expr(e, out);
             }
         }
+        Expr::Tuple(elements, _) => {
+            for e in elements {
+                collect_qualified_expr(e, out);
+            }
+        }
         Expr::Closure(x) => collect_qualified_expr(&x.body, out),
         Expr::Spread(x) => collect_qualified_expr(&x.expr, out),
         _ => {}
@@ -1529,6 +1534,11 @@ fn collect_used_expr(expr: &Expr, used: &mut HashMap<String, Span>) {
         }
         Expr::ListLit(x) => {
             for e in &x.elements {
+                collect_used_expr(e, used);
+            }
+        }
+        Expr::Tuple(elements, _) => {
+            for e in elements {
                 collect_used_expr(e, used);
             }
         }
@@ -1959,6 +1969,11 @@ fn rewrite_expr(expr: &mut Expr, aliases: &HashMap<String, HashSet<String>>) {
         }
         Expr::ListLit(x) => {
             for e in &mut x.elements {
+                rewrite_expr(e, aliases);
+            }
+        }
+        Expr::Tuple(elements, _) => {
+            for e in elements {
                 rewrite_expr(e, aliases);
             }
         }

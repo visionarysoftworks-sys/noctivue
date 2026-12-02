@@ -1,0 +1,14 @@
+global:
+  scrape_interval: 5s
+
+scrape_configs:
+  # Collector's Prometheus exporter (the OTel-shaped metrics pipeline).
+  - job_name: otel-collector
+    static_configs:
+      - targets: ["otel-collector:9464"]
+  # The reference app's own /metrics route, scraped directly as a fallback
+  # so a collector outage does not lose the M5 signals entirely.
+  - job_name: reference-crud
+    static_configs:
+      - targets: ["app:18080"]
+    metrics_path: /metrics

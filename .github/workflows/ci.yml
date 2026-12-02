@@ -24,9 +24,19 @@ jobs:
         with:
           node-version: lts/*
 
-      # (a) Test gate — the documented equivalent from AGENTS.md.
+      # (a) Test gate — serial harness execution avoids worker-pool
+      # exhaustion between otherwise independent async integration tests.
       - name: cargo test --workspace
-        run: cargo test --workspace
+        run: cargo test --workspace -- --test-threads=1
+
+      # Reproducibility gates: package lock behavior, stdlib parser hygiene,
+      # fresh-checkout fixtures, differential execution, and project scaffolds.
+      - name: Package and reproducibility tests
+        run: |
+          cargo test -p noct-cli --test add
+          cargo test -p compiler --test stdlib_parse
+          cargo test -p noct-cli --test differential
+          cargo test -p noct-cli --test create
 
       # (b) Grammar drift gate — the TextMate grammar is generated from
       # compiler tokens, never hand-edited. Regenerate and fail if the
@@ -44,3 +54,13 @@ jobs:
       - name: Theme audit
         working-directory: editors/vscode
         run: node audit-theme.js themes/noctivue-dark-color-theme.json
+
+      # (d) UI dogfooding gate — exercise the package through the CLI and
+      # run a real import-aware application against the package manifest.
+      - name: UI package tests
+        working-directory: libs/ui
+        run: cargo run --manifest-path ../../Cargo.toml -p noct-cli -- test
+
+      - name: UI demo
+        working-directory: examples/ui_demo
+        run: cargo run --manifest-path ../../Cargo.toml -p noct-cli -- run lib/main.nv

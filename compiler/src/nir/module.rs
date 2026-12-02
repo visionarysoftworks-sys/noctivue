@@ -45,11 +45,12 @@ pub struct NirFunction {
     pub blocks: Vec<Block>,
     /// Mapping from HIR function for debugging
     pub hir_name: String,
+    pub is_extern: bool,
 }
 
 impl NirFunction {
-    pub fn new(id: FuncId, name: String, sig: FuncSig, hir_name: String) -> Self {
-        NirFunction { id, name, sig, blocks: Vec::new(), hir_name }
+    pub fn new(id: FuncId, name: String, sig: FuncSig, hir_name: String, is_extern: bool) -> Self {
+        NirFunction { id, name, sig, blocks: Vec::new(), hir_name, is_extern }
     }
 
     pub fn add_block(&mut self, block: Block) {
@@ -70,6 +71,7 @@ impl NirFunction {
 pub struct NirModule {
     pub functions: Vec<NirFunction>,
     pub type_defs: HashMap<String, Ty>, // struct/enum definitions
+    pub struct_fields: HashMap<String, Vec<(String, Ty)>>,
     pub func_by_name: HashMap<String, FuncId>,
     pub next_func_id: u32,
     pub next_block_id: u32,
@@ -81,6 +83,7 @@ impl NirModule {
         NirModule {
             functions: Vec::new(),
             type_defs: HashMap::new(),
+            struct_fields: HashMap::new(),
             func_by_name: HashMap::new(),
             next_func_id: 0,
             next_block_id: 0,
@@ -279,6 +282,7 @@ mod nir_text_tests {
             "answer".to_string(),
             FuncSig::new(vec![int_ty()], int_ty(), Mode::Native),
             "answer".to_string(),
+            false,
         );
         let entry = m.new_block_id();
         let dst = m.new_value_id();

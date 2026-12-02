@@ -140,6 +140,8 @@ pub struct FunctionDecl {
     pub return_ty: Option<TypeExpr>,
     pub body: FunctionBody,
     pub span: Span,
+    /// ABI name for declarations imported from foreign code.
+    pub extern_abi: Option<String>,
     /// True if this function was declared with `managed` prefix
     /// (UI-S0: managed mode / ARC runtime)
     pub is_managed: bool,
@@ -284,6 +286,8 @@ pub enum Stmt {
     Loop(LoopStmt),
     For(ForStmt),
     Match(MatchStmt),
+    /// `unsafe:` block; external calls are permitted only within one.
+    Unsafe(Block),
     /// Local function definition.
     Function(FunctionDecl),
     /// Local task definition (`task …`).
@@ -439,6 +443,8 @@ pub enum Expr {
     StructLit(StructLitExpr),
     /// List literal: `[a, b, c]`
     ListLit(ListLitExpr),
+    /// Tuple literal: `(a, b, c)`.
+    Tuple(Vec<Expr>, Span),
     /// Closure: `|params| body`
     Closure(ClosureExpr),
     /// Spread expression: `...expr`
@@ -459,6 +465,7 @@ impl Expr {
             Expr::StringInterp(e) => e.span.clone(),
             Expr::StructLit(e) => e.span.clone(),
             Expr::ListLit(e) => e.span.clone(),
+            Expr::Tuple(_, s) => s.clone(),
             Expr::Closure(e) => e.span.clone(),
             Expr::Spread(e) => e.span.clone(),
         }

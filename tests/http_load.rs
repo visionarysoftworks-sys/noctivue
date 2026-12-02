@@ -40,6 +40,12 @@ const STDLIB_LIBS: &[&str] = &[
     "stdlib/net/http/server.nv",
     "stdlib/db/sqlite.nv",
     "stdlib/db/pool.nv",
+    // M5 observability: the reference app exposes /metrics built from
+    // these values, so the load harness must see the same stdlib as the
+    // runnable package (proof and package cannot diverge).
+    "stdlib/observability/correlation.nv",
+    "stdlib/observability/metrics.nv",
+    "stdlib/observability/tracing.nv",
 ];
 
 fn read(path: &str) -> String {

@@ -61,7 +61,7 @@ use super::abi::{
     NOCTIVUE_RT_CHECKED_UREM, NOCTIVUE_RT_ENV_SET, NOCTIVUE_RT_FREM, NOCTIVUE_RT_FS_EXISTS,
     NOCTIVUE_RT_HTTP_SERVER_REGISTER, NOCTIVUE_RT_HTTP_SERVER_SHUTDOWN, NOCTIVUE_RT_IO_WRITE,
     NOCTIVUE_RT_IO_WRITELN, NOCTIVUE_RT_LOG_EMIT, NOCTIVUE_RT_PANIC, NOCTIVUE_RT_PRINT,
-    NOCTIVUE_RT_SLEEP_MS, NOCTIVUE_RT_STR_CONCAT, NOCTIVUE_RT_STR_FROM_BOOL, NOCTIVUE_RT_STR_FROM_FLOAT,
+    NOCTIVUE_RT_SLEEP_MS, NOCTIVUE_RT_ALLOC, NOCTIVUE_RT_LIST_GET, NOCTIVUE_RT_STR_CONCAT, NOCTIVUE_RT_STR_FROM_BOOL, NOCTIVUE_RT_STR_FROM_FLOAT,
     NOCTIVUE_RT_STR_FROM_INT, NOCTIVUE_RT_STR_FROM_PARTS, NOCTIVUE_RT_STRING_EQ, NOCTIVUE_DASHBOARD_ARITH,
     NOCTIVUE_DASHBOARD_ECHO, RUNTIME_IMPORTS,
 };
@@ -113,6 +113,8 @@ impl From<std::io::Error> for CompileError {
 /// this by construction, so a missing row is a compile error here, not a
 /// link error later.
 pub struct RtIds {
+    pub alloc: ClifFuncId,
+    pub list_get: ClifFuncId,
     pub print: ClifFuncId,
     pub panic: ClifFuncId,
     pub str_from_parts: ClifFuncId,
@@ -189,8 +191,20 @@ pub fn compile_to_object(
     // entry-convention note above, mirrored in `compile_function`).
     let mut clif_funcs: HashMap<NirFuncId, ClifFuncId> = HashMap::new();
     for nir_func in &module.functions {
+        if nir_func.is_extern && nir_func.name == "main" {
+            return Err(CompileError::MalformedFunction {
+                function: nir_func.name.clone(),
+                reason: "an imported C function cannot be the program entry point".to_string(),
+            });
+        }
         let is_entry = nir_func.name == "main";
-        let (sym, sig, linkage) = if is_entry {
+        let (sym, sig, linkage) = if nir_func.is_extern {
+            (
+                nir_func.name.clone(),
+                signature_for(&nir_func.sig, call_conv),
+                Linkage::Import,
+            )
+        } else if is_entry {
             (
                 "noctivue_main".to_string(),
                 Signature::new(call_conv),
@@ -212,7 +226,10 @@ pub fn compile_to_object(
     // Pass 2: lower each function body.
     let mut fb_ctx = FunctionBuilderContext::new();
     for nir_func in &module.functions {
-        compile_function(&mut obj_module, &mut fb_ctx, nir_func, &clif_funcs, call_conv, &rt_ids)?;
+        if nir_func.is_extern {
+            continue;
+        }
+        compile_function(&mut obj_module, &mut fb_ctx, nir_func, &clif_funcs, call_conv, &rt_ids, &module.struct_fields)?;
     }
 
     let product = obj_module.finish();
@@ -252,6 +269,8 @@ fn declare_runtime_imports(
         })
     };
     Ok(RtIds {
+        alloc: get(NOCTIVUE_RT_ALLOC),
+        list_get: get(NOCTIVUE_RT_LIST_GET),
         print: get(NOCTIVUE_RT_PRINT),
         panic: get(NOCTIVUE_RT_PANIC),
         str_from_parts: get(NOCTIVUE_RT_STR_FROM_PARTS),
@@ -324,6 +343,19 @@ fn is_supported(instr: &Instr) -> bool {
         | Instr::FCmp { .. }
         | Instr::ToString { .. }
         |         Instr::Call { .. }
+        | Instr::StructNew { .. }
+        | Instr::FieldGet { .. }
+        | Instr::FieldSet { .. }
+        | Instr::ListLen { .. }
+        | Instr::ListIndex { .. }
+        | Instr::EnumTag { .. }
+        | Instr::EnumPayload { .. }
+        | Instr::EnumNew { .. }
+        | Instr::OptionNone { .. }
+        | Instr::OptionSome { .. }
+        | Instr::ResultOk { .. }
+        | Instr::ResultErr { .. }
+        | Instr::TryUnwrap { .. }
         | Instr::Print { .. }
         | Instr::Sleep { .. }
         | Instr::FsExists { .. }
@@ -358,6 +390,54 @@ fn is_supported(instr: &Instr) -> bool {
 /// stays undeclared and the first use panics honestly (see
 /// `FuncLowerCtx::get`). Unhandled (Step-3+) instructions need no arm:
 /// the pre-check rejects the function before collection runs.
+fn merge_phi_types(left: &Ty, right: &Ty) -> Option<Ty> {
+    match (left, right) {
+        (Ty::Unknown, ty) | (ty, Ty::Unknown) => Some(ty.clone()),
+        (Ty::Option(left), Ty::Option(right)) => {
+            Some(Ty::Option(Box::new(merge_phi_types(left, right)?)))
+        }
+        (Ty::Result(left_ok, left_err), Ty::Result(right_ok, right_err)) => Some(Ty::Result(
+            Box::new(merge_phi_types(left_ok, right_ok)?),
+            Box::new(merge_phi_types(left_err, right_err)?),
+        )),
+        (Ty::List(left), Ty::List(right)) => {
+            Some(Ty::List(Box::new(merge_phi_types(left, right)?)))
+        }
+        (Ty::Tuple(left), Ty::Tuple(right)) if left.len() == right.len() => Some(Ty::Tuple(
+            left.iter()
+                .zip(right)
+                .map(|(left, right)| merge_phi_types(left, right))
+                .collect::<Option<Vec<_>>>()?,
+        )),
+        (Ty::Named(left_name, left_args), Ty::Named(right_name, right_args))
+            if left_name == right_name && left_args.len() == right_args.len() =>
+        {
+            Some(Ty::Named(
+                left_name.clone(),
+                left_args
+                    .iter()
+                    .zip(right_args)
+                    .map(|(left, right)| merge_phi_types(left, right))
+                    .collect::<Option<Vec<_>>>()?,
+            ))
+        }
+        (Ty::Fn(left_args, left_ret), Ty::Fn(right_args, right_ret))
+            if left_args.len() == right_args.len() =>
+        {
+            Some(Ty::Fn(
+                left_args
+                    .iter()
+                    .zip(right_args)
+                    .map(|(left, right)| merge_phi_types(left, right))
+                    .collect::<Option<Vec<_>>>()?,
+                Box::new(merge_phi_types(left_ret, right_ret)?),
+            ))
+        }
+        _ if left == right => Some(left.clone()),
+        _ => None,
+    }
+}
+
 fn collect_value_types(
     nir_func: &crate::nir::module::NirFunction,
     function: &str,
@@ -375,8 +455,8 @@ fn collect_value_types(
     // their incoming values instead, to a fixpoint AFTER the main walk
     // (incoming values are often defined in later-positioned blocks,
     // e.g. loop bodies after headers — a single forward pass cannot see
-    // them yet). Unanimous concrete incoming required; disagreement is
-    // malformed NIR, never a guess.
+    // them yet). Incoming types are unified recursively, allowing nested
+    // Unknowns to resolve while rejecting concrete disagreements.
     let mut pending_phis: Vec<(ValueId, Vec<ValueId>)> = Vec::new();
     let mut pending_moves: Vec<(ValueId, ValueId)> = Vec::new();
 
@@ -419,6 +499,53 @@ fn collect_value_types(
                 Instr::ToString { dst, .. } => {
                     types.insert(*dst, Ty::String);
                 }
+                Instr::StructNew { dst, ty, .. }
+                | Instr::FieldGet { dst, ty, .. }
+                | Instr::OptionNone { dst, ty }
+                | Instr::OptionSome { dst, ty, .. }
+                | Instr::ResultOk { dst, ty, .. }
+                | Instr::ResultErr { dst, ty, .. }
+                | Instr::EnumNew { dst, ty, .. } => {
+                    types.insert(*dst, ty.inner.clone());
+                }
+                Instr::FieldSet { dst, obj, .. } => {
+                    if let Some(ty) = types.get(obj).cloned() {
+                        types.insert(*dst, ty);
+                    }
+                }
+                Instr::EnumTag { dst, .. } => {
+                    types.insert(*dst, Ty::Int);
+                }
+                Instr::EnumPayload { dst, src, ty, .. } => {
+                    let inferred = match (&ty.inner, types.get(src)) {
+                        (Ty::Unknown, Some(Ty::Option(inner))) => Some(inner.as_ref().clone()),
+                        (Ty::Unknown, Some(Ty::Result(ok, err))) if ok == err => {
+                            Some(ok.as_ref().clone())
+                        }
+                        (known, _) if !matches!(known, Ty::Unknown) => Some(known.clone()),
+                        _ => None,
+                    };
+                    if let Some(inferred) = inferred {
+                        types.insert(*dst, inferred);
+                    }
+                }
+                Instr::TryUnwrap { dst, ty, .. } => {
+                    types.insert(*dst, ty.inner.clone());
+                }
+                Instr::ListIndex { dst, src, ty, .. } => {
+                    if !matches!(ty.inner, Ty::Unknown) {
+                        types.insert(*dst, ty.inner.clone());
+                    } else if let Some(Ty::List(element)) = types.get(src) {
+                        types.insert(*dst, (**element).clone());
+                    } else if let Some(Ty::Tuple(elements)) = types.get(src) {
+                        if let Some(element) = elements.first() {
+                            types.insert(*dst, element.clone());
+                        }
+                    }
+                }
+                Instr::ListLen { dst, .. } => {
+                    types.insert(*dst, Ty::Int);
+                }
                 Instr::FsExists { dst, .. } => {
                     types.insert(*dst, Ty::Bool);
                 }
@@ -449,18 +576,20 @@ fn collect_value_types(
         }
     }
 
-    // Disagreement check first, with its own precise error: if any two
-    // PRESENT incoming types differ, no later resolution can reconcile
-    // them (more information never un-differs two types).
+    // Validate available incoming types recursively: Unknowns can be
+    // reconciled inside wrappers, but incompatible concrete types cannot.
     for (dst, incoming_ids) in &pending_phis {
-        let mut tys = incoming_ids.iter().filter_map(|v| types.get(v));
-        if let Some(first) = tys.next().cloned() {
-            if tys.any(|t| *t != first) {
-                return Err(malformed(format!(
-                    "Phi {dst} merges disagreeing incoming types (malformed NIR — \
-                     a merge must join same-typed values)"
-                )));
-            }
+        let mut merged_ty: Option<Ty> = None;
+        for ty in incoming_ids.iter().filter_map(|value| types.get(value)) {
+            merged_ty = Some(match merged_ty {
+                Some(previous) => merge_phi_types(&previous, ty).ok_or_else(|| {
+                    malformed(format!(
+                        "Phi {dst} merges disagreeing incoming types (malformed NIR — \
+                         a merge must join same-typed values)"
+                    ))
+                })?,
+                None => ty.clone(),
+            });
         }
     }
 
@@ -479,20 +608,32 @@ fn collect_value_types(
             }
             None => true,
         });
+        let mut phi_type_conflict = None;
         pending_phis.retain(|(dst, incoming_ids)| {
-            let mut incoming_tys = incoming_ids.iter().filter_map(|v| types.get(v));
-            let first = match incoming_tys.next() {
-                Some(t) => t.clone(),
+            let mut merged_ty: Option<Ty> = None;
+            for ty in incoming_ids.iter().filter_map(|value| types.get(value)) {
+                merged_ty = match merged_ty {
+                    Some(previous) => merge_phi_types(&previous, ty),
+                    None => Some(ty.clone()),
+                };
+                if merged_ty.is_none() {
+                    phi_type_conflict = Some(*dst);
+                    return true;
+                }
+            }
+            let Some(merged_ty) = merged_ty else {
                 // None of the incoming values are typed yet — retry next pass.
-                None => return true,
+                return true;
             };
-            // Unanimous (possibly still Unknown — a later pass refines it
-            // once ITS sources resolve, or it stays Unknown and the id
-            // stays undeclared, which is honest: nothing representable
-            // was ever merged). Disagreement was already rejected above.
-            types.insert(*dst, first);
+            types.insert(*dst, merged_ty);
             false
         });
+        if let Some(dst) = phi_type_conflict {
+            return Err(malformed(format!(
+                "Phi {dst} merges disagreeing incoming types (malformed NIR — \
+                 a merge must join same-typed values)"
+            )));
+        }
         if pending_phis.len() + pending_moves.len() == before {
             // No progress: genuinely unresolvable references (at least one
             // list is non-empty — that is the loop condition). Fail loudly
@@ -520,6 +661,7 @@ fn compile_function(
     clif_funcs: &HashMap<NirFuncId, ClifFuncId>,
     call_conv: CallConv,
     rt_ids: &RtIds,
+    struct_fields: &HashMap<String, Vec<(String, Ty)>>,
 ) -> Result<(), CompileError> {
     let clif_id = *clif_funcs.get(&nir_func.id).expect("declared in pass 1");
     // Entry signature override — must match pass 1 exactly (same branch,
@@ -643,6 +785,8 @@ fn compile_function(
         checked_srem: obj_module.declare_func_in_func(rt_ids.checked_srem, &mut ctx.func),
         checked_urem: obj_module.declare_func_in_func(rt_ids.checked_urem, &mut ctx.func),
         frem: obj_module.declare_func_in_func(rt_ids.frem, &mut ctx.func),
+        alloc: obj_module.declare_func_in_func(rt_ids.alloc, &mut ctx.func),
+        list_get: obj_module.declare_func_in_func(rt_ids.list_get, &mut ctx.func),
         dashboard_echo: obj_module.declare_func_in_func(rt_ids.dashboard_echo, &mut ctx.func),
         dashboard_arith: obj_module.declare_func_in_func(rt_ids.dashboard_arith, &mut ctx.func),
     };
@@ -716,6 +860,8 @@ fn compile_function(
             funcrefs: &funcrefs,
             vars,
             strings,
+            value_types: value_types.clone(),
+            struct_fields,
             rt,
             ret_is_unit: matches!(nir_func.sig.ret.inner, Ty::Unit),
             is_entry,

@@ -541,6 +541,56 @@ fn auto_fetch_fills_a_missing_dependency_and_the_build_then_succeeds() {
 }
 
 #[test]
+fn signed_dependency_passes_build_and_required_audit() {
+    let s = Scratch::new("signed-audit");
+    s.build_index();
+    s.write_project(&s.dir, "leaf");
+    s.add(&s.dir, "leaf");
+
+    let lock = std::fs::read_to_string(s.dir.join("nestpkg.lock")).unwrap();
+    assert!(lock.contains(&format!("signed_by: {KEY_ID}")), "got:\n{lock}");
+
+    let build = s.run_in(&s.dir, None, &["build", "main.nv"]);
+    assert_eq!(
+        build.status.code(),
+        Some(0),
+        "signed dependency build failed:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+
+    let trusted = s.base.join("trusted.keys");
+    std::fs::write(&trusted, format!("{KEY_ID}\n")).unwrap();
+    let trusted_arg = trusted.to_string_lossy().into_owned();
+    let audit = s.run_in(
+        &s.dir,
+        None,
+        &["audit", "--require-signed", "--trusted-keys", &trusted_arg],
+    );
+    assert_eq!(
+        audit.status.code(),
+        Some(0),
+        "trusted signed dependency should pass audit:\n{}",
+        String::from_utf8_lossy(&audit.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&audit.stdout).contains(KEY_ID),
+        "audit must show the signer:\n{}",
+        String::from_utf8_lossy(&audit.stdout)
+    );
+
+    std::fs::write(&trusted, "key:someone-else\n").unwrap();
+    let audit = s.run_in(
+        &s.dir,
+        None,
+        &["audit", "--require-signed", "--trusted-keys", &trusted_arg],
+    );
+    assert_eq!(audit.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&audit.stderr);
+    assert!(stderr.contains("untrusted key"), "got:\n{stderr}");
+    s.cleanup();
+}
+
+#[test]
 fn offline_and_frozen_both_refuse_to_fetch() {
     let s = Scratch::new("optout");
     s.build_index();

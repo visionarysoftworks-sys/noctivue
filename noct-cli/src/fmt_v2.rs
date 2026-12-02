@@ -947,6 +947,11 @@ fn print_stmt(stmt: &Stmt, level: usize, cx: &mut Cx, suffix: &str) -> StmtLines
                 lines.extend(print_arm(arm, level + 1, cx, &suffix));
             }
         }
+        Stmt::Unsafe(block) => {
+            joinable = false;
+            lines.push(format!("{pad}unsafe:"));
+            lines.extend(print_block(block, level + 1, cx));
+        }
         Stmt::Function(f) => {
             joinable = false;
             for line in print_function_decl(f, level, cx, false, "") {
@@ -1004,6 +1009,7 @@ fn stmt_span(stmt: &Stmt) -> compiler::diagnostics::Span {
         Stmt::Loop(l) => l.span.clone(),
         Stmt::For(f) => f.span.clone(),
         Stmt::Match(m) => m.span.clone(),
+        Stmt::Unsafe(block) => block.span.clone(),
         Stmt::Function(f) => f.span.clone(),
         Stmt::Task(t) => t.span.clone(),
         Stmt::Struct(s) => s.span.clone(),
@@ -1025,6 +1031,7 @@ fn expr_span(e: &Expr) -> compiler::diagnostics::Span {
         Expr::StringInterp(s) => s.span.clone(),
         Expr::StructLit(s) => s.span.clone(),
         Expr::ListLit(l) => l.span.clone(),
+        Expr::Tuple(_, span) => span.clone(),
         Expr::Closure(c) => c.span.clone(),
         Expr::Spread(s) => s.span.clone(),
     }
@@ -1266,6 +1273,10 @@ fn print_expr(e: &Expr) -> String {
         Expr::ListLit(l) => {
             let elems: Vec<String> = l.elements.iter().map(print_expr).collect();
             print_broken("[", "]", &elems, ",")
+        }
+        Expr::Tuple(elements, _) => {
+            let elems: Vec<String> = elements.iter().map(print_expr).collect();
+            format!("({},)", elems.join(", "))
         }
         Expr::Closure(c) => {
             let params = c.params.join(", ");
@@ -1771,6 +1782,9 @@ fn ast_eq_expr(a: &Expr, b: &Expr) -> bool {
                     .iter()
                     .zip(&y.elements)
                     .all(|(p, q)| ast_eq_expr(p, q))
+        }
+        (Expr::Tuple(x, _), Expr::Tuple(y, _)) => {
+            x.len() == y.len() && x.iter().zip(y).all(|(p, q)| ast_eq_expr(p, q))
         }
         (Expr::Closure(x), Expr::Closure(y)) => {
             x.params == y.params && ast_eq_expr(&x.body, &y.body)

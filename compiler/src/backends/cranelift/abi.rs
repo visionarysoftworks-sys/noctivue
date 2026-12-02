@@ -16,6 +16,10 @@
 
 /// `noctivue_rt_print(str: I64)`.
 pub const NOCTIVUE_RT_PRINT: &str = "noctivue_rt_print";
+/// `noctivue_rt_alloc(bytes: I64) -> I64` — zeroed native aggregate storage.
+pub const NOCTIVUE_RT_ALLOC: &str = "noctivue_rt_alloc";
+/// `noctivue_rt_list_get(list: I64, index: I64) -> I64` — checked list slot read.
+pub const NOCTIVUE_RT_LIST_GET: &str = "noctivue_rt_list_get";
 
 /// `noctivue_rt_panic(str: I64, exit_code: I32) -> !`.
 pub const NOCTIVUE_RT_PANIC: &str = "noctivue_rt_panic";
@@ -120,6 +124,7 @@ use cranelift_codegen::ir::Type as ClifType;
 /// their runtime definitions, never one side alone.
 pub const RUNTIME_IMPORTS: &[(&str, &[ClifType], &[ClifType])] = &[
     (NOCTIVUE_RT_PRINT, &[clif_types::I64], &[]),
+    (NOCTIVUE_RT_ALLOC, &[clif_types::I64], &[clif_types::I64]),
     (
         NOCTIVUE_RT_PANIC,
         &[clif_types::I64, clif_types::I32],
@@ -147,6 +152,11 @@ pub const RUNTIME_IMPORTS: &[(&str, &[ClifType], &[ClifType])] = &[
     ),
     (
         NOCTIVUE_RT_STR_CONCAT,
+        &[clif_types::I64, clif_types::I64],
+        &[clif_types::I64],
+    ),
+    (
+        NOCTIVUE_RT_LIST_GET,
         &[clif_types::I64, clif_types::I64],
         &[clif_types::I64],
     ),

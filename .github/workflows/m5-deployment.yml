@@ -1,0 +1,28 @@
+name: M5 reference deployment
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  reference-deployment:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      NOCT: ${{ github.workspace }}/target/debug/noct
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Run Docker-backed M5 deployment pipeline
+        run: bash deploy/run-pipeline.sh --docker
+
+      - name: Show deployment logs on failure
+        if: failure()
+        run: docker compose -f deploy/docker-compose.yml logs --no-color
+
+      - name: Stop deployment stack
+        if: always()
+        run: docker compose -f deploy/docker-compose.yml down --volumes --remove-orphans

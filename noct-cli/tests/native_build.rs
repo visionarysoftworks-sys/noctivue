@@ -58,6 +58,38 @@ fn noct_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_noct"))
 }
 
+#[test]
+fn native_list_lowering() {
+    let list = build_and_run(
+        "native_list",
+        "main():\n    let values = [10, 20, 12]\n    let length = values.length\n    let item = values[1]\n    print(\"{length}:{item}\")\n",
+    );
+    assert_eq!(list.status.code(), Some(0), "[native_list] exit: {:?}", list.status.code());
+    assert_eq!(
+        String::from_utf8_lossy(&list.stdout),
+        "3:20",
+        "[native_list] stdout"
+    );
+
+}
+
+#[test]
+fn native_option_struct_if_none_phi() {
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("workspace root")
+        .join("tests")
+        .join("fixtures")
+        .join("dashboard_nonui.nv");
+    let source = std::fs::read_to_string(fixture).expect("read dashboard fixture");
+    let (_, _, output) = check_three_way("native_dashboard_nonui", &source);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "[native_dashboard_nonui] expected successful run"
+    );
+}
+
 /// Seconds before a case fails instead of hanging CI. Cold-cache first
 /// builds compile an entire Rust crate; 300s is generous but finite.
 const CASE_TIMEOUT_SECS: u64 = 300;
@@ -136,6 +168,82 @@ fn native_arithmetic_call_print_and_interp() {
         String::from_utf8_lossy(&out.stdout),
         "42",
         "[arithmetic] stdout"
+    );
+}
+
+#[test]
+fn native_struct_construct_and_read_fields() {
+    let out = build_and_run(
+        "struct_fields",
+        "struct Point:\n    x: Int\n    y: Int\n\nmain():\n    let point = Point { x: 40, y: 2 }\n    let sum = point.x + point.y\n    print(\"{sum}\")\n",
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "[struct_fields] exit: {:?}",
+        out.status.code()
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "42",
+        "[struct_fields] stdout"
+    );
+}
+
+#[test]
+fn native_struct_field_update() {
+    let out = build_and_run(
+        "struct_field_update",
+        "struct Point:\n    x: Int\n    y: Int\n\nmain():\n    var point = Point { x: 1, y: 2 }\n    point.x = 40\n    print(\"{point.x + point.y}\")\n",
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "[struct_field_update] exit: {:?}",
+        out.status.code()
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "42",
+        "[struct_field_update] stdout"
+    );
+}
+
+#[test]
+fn native_tuple_construct_and_index_fields() {
+    let out = build_and_run(
+        "tuple_fields",
+        "main():\n    let pair = (40, 2)\n    print(\"{pair[0] + pair[1]}\")\n",
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "[tuple_fields] exit: {:?}",
+        out.status.code()
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "42",
+        "[tuple_fields] stdout"
+    );
+}
+
+#[test]
+fn native_list_index_traps_out_of_bounds() {
+    let out = build_and_run(
+        "native_list_bounds",
+        "main():\n    let values = [10]\n    print(\"{values[1]}\")\n",
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "[native_list_bounds] exit: {:?}",
+        out.status.code()
+    );
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("list index out of bounds"),
+        "[native_list_bounds] stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
     );
 }
 
@@ -275,37 +383,80 @@ fn native_build_supports_if_else_now() {
 }
 
 #[test]
-fn native_build_rejects_enum_match_loudly_not_silently() {
-    // Enum/Option match (EnumTag/EnumPayload) is genuinely Step 3
-    // territory — this is the CONTRACT check now: `noct build` must fail
-    // LOUDLY naming the function and the unsupported instruction, never
-    // silently miscompile, hang, or drop the arm.
-    let _guard = BUILD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let source = "main():\n    let x: Option<Int> = Some(1)\n    match x:\n        Some(v): print(\"{v}\")\n        None: print(\"none\")\n";
-    let (src, exe) = write_case("diff3_unsupported_enum", source);
-
-    let run = run_with_timeout({
-        let mut c = Command::new(noct_bin());
-        c.arg("run").arg(&src);
-        c
-    });
-    assert_eq!(run.status.code(), Some(0), "sanity: Option match must be valid, interpretable Noctivue today");
-
-    let build = run_with_timeout({
-        let mut c = Command::new(noct_bin());
-        c.arg("build").arg(&src).arg("-o").arg(&exe);
-        c
-    });
-    let _ = std::fs::remove_dir_all(src.parent().expect("temp dir"));
-
-    assert_eq!(
-        build.status.code(), Some(1),
-        "[diff3_unsupported_enum] `noct build` must fail loudly (exit 1), not silently succeed, on aggregates Step 2 doesn't support yet"
+fn native_build_matches_option_arm_and_payload() {
+    let out = build_and_run(
+        "native_option",
+        "main():\n    let value: Option<Int> = Some(42)\n    match value:\n        Some(n): print(\"{n}\")\n        None: print(\"none\")\n",
     );
-    let stderr = String::from_utf8_lossy(&build.stderr);
-    assert!(
-        stderr.contains("does not yet lower") && stderr.contains("main"),
-        "[diff3_unsupported_enum] stderr must name the unsupported instruction and owning function: {stderr}"
+    assert_eq!(out.status.code(), Some(0), "[native_option] exit: {:?}", out.status.code());
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "42",
+        "[native_option] stdout"
+    );
+
+    let none = build_and_run(
+        "native_none",
+        "main():\n    let value: Option<Int> = None\n    match value:\n        Some(n): print(\"{n}\")\n        None: print(\"none\")\n",
+    );
+    assert_eq!(none.status.code(), Some(0), "[native_none] exit: {:?}", none.status.code());
+    assert_eq!(
+        String::from_utf8_lossy(&none.stdout),
+        "none",
+        "[native_none] stdout"
+    );
+}
+
+#[test]
+fn native_build_matches_tagged_enum() {
+    let out = build_and_run(
+        "native_enum",
+        "enum Direction:\n    North\n    South\n\nmain():\n    let direction = South\n    match direction:\n        North: print(\"north\")\n        South: print(\"south\")\n",
+    );
+    assert_eq!(out.status.code(), Some(0), "[native_enum] exit: {:?}", out.status.code());
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "south",
+        "[native_enum] stdout"
+    );
+}
+
+#[test]
+fn native_build_constructs_and_matches_enum_payloads() {
+    let out = build_and_run(
+        "enum_payload",
+        "enum Message:\n    Count(Int)\n    Empty\n\nmain():\n    let message = Count(42)\n    match message:\n        Count(value): print(\"{value}\")\n        Empty: print(\"empty\")\n",
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "[enum_payload] exit: {:?}",
+        out.status.code()
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "42",
+        "[enum_payload] stdout"
+    );
+}
+
+#[test]
+fn native_c_ffi_strlen_round_trip() {
+    let out = build_and_run(
+        "native_ffi_strlen",
+        "extern \"C\" fn noctivue_rt_string_to_cstr(value: String) -> Ptr<Char>\nextern \"C\" fn strlen(value: Ptr<Char>) -> Int\n\nmain():\n    unsafe:\n        let cstr = noctivue_rt_string_to_cstr(\"native ffi\")\n        let length = strlen(cstr)\n        print(\"{length}\")\n",
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "[native_ffi_strlen] exit: {:?}; stderr: {}",
+        out.status.code(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "10",
+        "[native_ffi_strlen] stdout"
     );
 }
 
@@ -324,38 +475,40 @@ fn native_while_loop() {
 }
 
 #[test]
-fn native_build_rejects_for_loop_loudly_not_silently() {
-    // `for` desugars through ListLen/ListIndex (lowering.rs), which are
-    // Step 3 aggregate ops — no Cranelift list representation exists yet,
-    // so this CANNOT work in Step 2 and must fail loudly instead. Second
-    // contract test alongside the enum-match one: each names the exact
-    // missing instruction, pinning the Step-3 boundary precisely.
-    let _guard = BUILD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let source = "main():\n    for n in [10, 20, 30]:\n        print(\"{n}\")\n";
-    let (src, exe) = write_case("diff3_unsupported_for", source);
-
-    let run = run_with_timeout({
-        let mut c = Command::new(noct_bin());
-        c.arg("run").arg(&src);
-        c
-    });
-    assert_eq!(run.status.code(), Some(0), "sanity: `for` must be valid, interpretable Noctivue today");
-
-    let build = run_with_timeout({
-        let mut c = Command::new(noct_bin());
-        c.arg("build").arg(&src).arg("-o").arg(&exe);
-        c
-    });
-    let _ = std::fs::remove_dir_all(src.parent().expect("temp dir"));
-
-    assert_eq!(
-        build.status.code(), Some(1),
-        "[diff3_unsupported_for] `noct build` must fail loudly (exit 1), not silently succeed, on list ops Step 2 doesn't support yet"
+fn native_for_list_iteration() {
+    let out = build_and_run(
+        "native_for_list",
+        "main():\n    for n in [10, 20, 30]:\n        print(\"{n}\")\n",
     );
-    let stderr = String::from_utf8_lossy(&build.stderr);
-    assert!(
-        stderr.contains("does not yet lower") && stderr.contains("main"),
-        "[diff3_unsupported_for] stderr must name the unsupported instruction and owning function: {stderr}"
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "[native_for_list] exit: {:?}",
+        out.status.code()
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "102030",
+        "[native_for_list] stdout"
+    );
+}
+
+#[test]
+fn native_for_range_iteration() {
+    let out = build_and_run(
+        "native_for_range",
+        "main():\n    for n in 1..=3:\n        print(\"{n}\")\n    for n in 0..3:\n        print(\"{n}\")\n    for n in 3..1:\n        print(\"x\")\n    for n in 0..4:\n        if n == 1:\n            continue\n        if n == 3:\n            break\n        print(\"{n}\")\n",
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "[native_for_range] exit: {:?}",
+        out.status.code()
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "12301202",
+        "[native_for_range] stdout"
     );
 }
 

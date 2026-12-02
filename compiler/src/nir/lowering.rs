@@ -16,6 +16,7 @@ pub struct LoweringContext {
     func_infos: Vec<(String, FuncId, FuncSig)>,
     next_local_index: u32,
     enum_variants: HashMap<String, (String, u32)>,
+    enum_payload_types: HashMap<String, Vec<Ty>>,
     /// Mode tag applied to every type/signature this lowering produces.
     /// The single-IR invariant (NIR.md §2) is that lowering the same HIR
     /// under either mode yields the same instruction *shape* — mode may
@@ -34,14 +35,17 @@ impl LoweringContext {
         let mut nir_module = NirModule::new();
 
         let mut enum_variants = HashMap::new();
+        let mut enum_payload_types = HashMap::new();
 
         for s in &module.structs {
             nir_module.add_type_def(s.name.clone(), Ty::Named(s.name.clone(), vec![]));
+            nir_module.struct_fields.insert(s.name.clone(), s.fields.clone());
         }
         for e in &module.enums {
             nir_module.add_type_def(e.name.clone(), Ty::Named(e.name.clone(), vec![]));
-            for (i, (variant_name, _)) in e.variants.iter().enumerate() {
+            for (i, (variant_name, payload_types)) in e.variants.iter().enumerate() {
                 enum_variants.insert(variant_name.clone(), (e.name.clone(), i as u32));
+                enum_payload_types.insert(variant_name.clone(), payload_types.clone());
             }
         }
         for t in &module.traits {
@@ -57,6 +61,7 @@ impl LoweringContext {
             func_infos: Vec::new(),
             next_local_index: 0,
             enum_variants,
+            enum_payload_types,
             mode: Mode::Native,
             loop_exit: None,
             loop_cont: None,
@@ -194,14 +199,20 @@ impl LoweringContext {
         }).collect();
 
         for (name, func_id, sig) in &self.func_infos {
+            let is_extern = functions
+                .iter()
+                .find(|func| &func.name == name)
+                .is_some_and(|func| func.is_extern);
             let nir_func = crate::nir::module::NirFunction::new(
-                *func_id, name.clone(), sig.clone(), name.clone()
+                *func_id, name.clone(), sig.clone(), name.clone(), is_extern
             );
             self.module.add_function(nir_func);
         }
 
         for func in functions {
-            self.lower_function_body(func);
+            if !func.is_extern {
+                self.lower_function_body(func);
+            }
         }
         self.module
     }
@@ -291,7 +302,7 @@ impl LoweringContext {
                 }
                 crate::hir::items::TypedStmtKind::Match { scrutinee, arms } => {
                     let scrut_val = self.lower_expr(scrutinee, nir_block);
-                    result = self.lower_match(scrut_val, arms, nir_block);
+                    result = self.lower_match(scrut_val, &scrutinee.ty, arms, nir_block);
                 }
                 crate::hir::items::TypedStmtKind::Return(_) => {
                     self.lower_stmt(stmt, nir_block);
@@ -663,6 +674,140 @@ impl LoweringContext {
         }
     }
 
+    fn lower_range_for(
+        &mut self,
+        binding: &str,
+        start: &TypedExpr,
+        end: &TypedExpr,
+        inclusive: bool,
+        body: &[TypedStmt],
+        nir_block: &mut crate::nir::module::Block,
+    ) {
+        let start_value = self.lower_expr(start, nir_block);
+        let end_value = self.lower_expr(end, nir_block);
+        let preheader = nir_block.id;
+        let header_id = self.module.new_block_id();
+        let body_id = self.module.new_block_id();
+        let continue_id = self.module.new_block_id();
+        let increment_id = self.module.new_block_id();
+        let exit_id = self.module.new_block_id();
+        let carried_index = self.fresh_value();
+
+        nir_block.set_terminator(Instr::Branch { target: header_id });
+
+        let mut header = crate::nir::module::Block::new(header_id);
+        let index = self.fresh_value();
+        header.add_instr(Instr::Phi {
+            dst: index,
+            incoming: vec![(start_value, preheader), (carried_index, increment_id)],
+            ty: NirTy::new(Ty::Int, self.mode),
+        });
+        let condition = self.fresh_value();
+        header.add_instr(Instr::ICmp {
+            dst: condition,
+            op: if inclusive { CmpOp::Le } else { CmpOp::Lt },
+            lhs: index,
+            rhs: end_value,
+        });
+        header.set_terminator(Instr::CondBranch {
+            cond: condition,
+            then_block: body_id,
+            else_block: exit_id,
+        });
+
+        let mut body_block = crate::nir::module::Block::new(body_id);
+        self.local_values.insert(binding.to_string(), index);
+        let previous_exit = self.loop_exit.replace(exit_id);
+        let previous_continue = self.loop_cont.replace(continue_id);
+        let _ = self.lower_stmts_with_result(body, &mut body_block);
+        self.loop_exit = previous_exit;
+        self.loop_cont = previous_continue;
+        if !body_block.has_terminator() {
+            body_block.set_terminator(Instr::Branch { target: continue_id });
+        }
+
+        let mut continue_block = crate::nir::module::Block::new(continue_id);
+        if inclusive {
+            let more = self.fresh_value();
+            continue_block.add_instr(Instr::ICmp {
+                dst: more,
+                op: CmpOp::Lt,
+                lhs: index,
+                rhs: end_value,
+            });
+            continue_block.set_terminator(Instr::CondBranch {
+                cond: more,
+                then_block: increment_id,
+                else_block: exit_id,
+            });
+        } else {
+            continue_block.set_terminator(Instr::Branch { target: increment_id });
+        }
+
+        let mut increment_block = crate::nir::module::Block::new(increment_id);
+        let one = self.fresh_value();
+        increment_block.add_instr(Instr::Const {
+            dst: one,
+            value: ConstValue::Int(1),
+            ty: NirTy::new(Ty::Int, self.mode),
+        });
+        increment_block.add_instr(Instr::Add {
+            dst: carried_index,
+            lhs: index,
+            rhs: one,
+            ty: NirTy::new(Ty::Int, self.mode),
+        });
+        increment_block.set_terminator(Instr::Branch { target: header_id });
+        self.local_values.insert(binding.to_string(), carried_index);
+
+        let merge_id = self.module.new_block_id();
+        let mut exit_block = crate::nir::module::Block::new(exit_id);
+        exit_block.set_terminator(Instr::Branch { target: merge_id });
+
+        if let Some(function) = self
+            .module
+            .functions
+            .iter_mut()
+            .find(|function| function.name == self.current_func.clone().unwrap_or_default())
+        {
+            function.add_block(header);
+            function.add_block(body_block);
+            function.add_block(continue_block);
+            function.add_block(increment_block);
+            function.add_block(exit_block);
+        }
+        self.split_current_block(nir_block, crate::nir::module::Block::new(merge_id));
+    }
+
+    fn lower_member_set(
+        &mut self,
+        target: &crate::hir::items::TypedExpr,
+        value: ValueId,
+        nir_block: &mut crate::nir::module::Block,
+    ) -> Option<ValueId> {
+        let crate::hir::items::TypedExprKind::Member { object, field } = &target.kind else {
+            return None;
+        };
+        let object_value = self.lower_expr(object, nir_block);
+        let updated = self.fresh_value();
+        nir_block.add_instr(Instr::FieldSet {
+            dst: updated,
+            obj: object_value,
+            field: field.clone(),
+            val: value,
+        });
+        match &object.kind {
+            crate::hir::items::TypedExprKind::Ident(name) => {
+                self.local_values.insert(name.clone(), updated);
+            }
+            crate::hir::items::TypedExprKind::Member { .. } => {
+                self.lower_member_set(object, updated, nir_block)?;
+            }
+            _ => {}
+        }
+        Some(updated)
+    }
+
     fn lower_stmt(&mut self, stmt: &crate::hir::items::TypedStmt, nir_block: &mut crate::nir::module::Block) {
         use crate::hir::items::TypedStmtKind;
         match &stmt.kind {
@@ -699,9 +844,16 @@ impl LoweringContext {
                 }
             }
             TypedStmtKind::Assign { target, value } => {
-                let target_val = self.lower_expr(target, nir_block);
                 let value_val = self.lower_expr(value, nir_block);
-                nir_block.add_instr(Instr::Move { dst: target_val, src: value_val });
+                if matches!(target.kind, crate::hir::items::TypedExprKind::Member { .. }) {
+                    if self.lower_member_set(target, value_val, nir_block).is_none() {
+                        let target_val = self.lower_expr(target, nir_block);
+                        nir_block.add_instr(Instr::Move { dst: target_val, src: value_val });
+                    }
+                } else {
+                    let target_val = self.lower_expr(target, nir_block);
+                    nir_block.add_instr(Instr::Move { dst: target_val, src: value_val });
+                }
             }
             TypedStmtKind::If { condition, then_body, else_body } => {
                 // Statement position discards the value, but the merge swap
@@ -797,127 +949,151 @@ impl LoweringContext {
                 self.split_current_block(nir_block, merge);
             }
             TypedStmtKind::For { binding, iterable, body } => {
-                let iter_val = self.lower_expr(iterable, nir_block);
+                if let crate::hir::items::TypedExprKind::Range {
+                    start,
+                    end,
+                    inclusive,
+                } = &iterable.kind
+                {
+                    self.lower_range_for(binding, start, end, *inclusive, body, nir_block);
+                } else {
+                    let iter_val = self.lower_expr(iterable, nir_block);
 
-                let len_val = ValueId(self.next_local_index);
-                self.next_local_index += 1;
-                nir_block.add_instr(Instr::ListLen {
-                    dst: len_val,
-                    src: iter_val,
-                });
+                    let len_val = ValueId(self.next_local_index);
+                    self.next_local_index += 1;
+                    nir_block.add_instr(Instr::ListLen {
+                        dst: len_val,
+                        src: iter_val,
+                    });
 
-                let idx_val = ValueId(self.next_local_index);
-                self.next_local_index += 1;
-                nir_block.add_instr(Instr::Const {
-                    dst: idx_val,
-                    value: ConstValue::Int(0),
-                    ty: NirTy::new(Ty::Int, self.mode),
-                });
-                self.local_values.insert(binding.clone(), idx_val);
+                    let idx_val = ValueId(self.next_local_index);
+                    self.next_local_index += 1;
+                    nir_block.add_instr(Instr::Const {
+                        dst: idx_val,
+                        value: ConstValue::Int(0),
+                        ty: NirTy::new(Ty::Int, self.mode),
+                    });
+                    self.local_values.insert(binding.clone(), idx_val);
 
-                let header_block = self.module.new_block_id();
-                let body_block = self.module.new_block_id();
-                let cont_block = self.module.new_block_id();
-                let exit_block = self.module.new_block_id();
-                // Pre-allocate the carried index id: the header Phi needs
-                // it before the cont block (which computes it) is built.
-                let carried_idx = self.fresh_value();
-                let pre_id = nir_block.id;
+                    let header_block = self.module.new_block_id();
+                    let body_block = self.module.new_block_id();
+                    let cont_block = self.module.new_block_id();
+                    let exit_block = self.module.new_block_id();
+                    // Pre-allocate the carried index id: the header Phi needs
+                    // it before the cont block (which computes it) is built.
+                    let carried_idx = self.fresh_value();
+                    let pre_id = nir_block.id;
 
-                nir_block.set_terminator(Instr::Branch { target: header_block });
+                    nir_block.set_terminator(Instr::Branch { target: header_block });
 
-                // Header threads the loop index through a Phi: initial
-                // value on entry from the preheader, incremented value on
-                // back-edges. (Previously the header re-read the initial
-                // index every iteration — an infinite loop on any
-                // non-empty collection, masked until lists actually had
-                // length because StructNew used to build Structs.)
-                let mut header_nir_block = crate::nir::module::Block::new(header_block);
-                let idx_phi = self.fresh_value();
-                header_nir_block.add_instr(Instr::Phi {
-                    dst: idx_phi,
-                    incoming: vec![(idx_val, pre_id), (carried_idx, cont_block)],
-                    ty: NirTy::new(Ty::Int, self.mode),
-                });
-                let cond_val = ValueId(self.next_local_index);
-                self.next_local_index += 1;
-                header_nir_block.add_instr(Instr::ICmp {
-                    dst: cond_val,
-                    op: CmpOp::Lt,
-                    lhs: idx_phi,
-                    rhs: len_val,
-                });
-                header_nir_block.set_terminator(Instr::CondBranch {
-                    cond: cond_val,
-                    then_block: body_block,
-                    else_block: exit_block,
-                });
+                    // Header threads the loop index through a Phi: initial
+                    // value on entry from the preheader, incremented value on
+                    // back-edges. (Previously the header re-read the initial
+                    // index every iteration — an infinite loop on any
+                    // non-empty collection, masked until lists actually had
+                    // length because StructNew used to build Structs.)
+                    let mut header_nir_block = crate::nir::module::Block::new(header_block);
+                    let idx_phi = self.fresh_value();
+                    header_nir_block.add_instr(Instr::Phi {
+                        dst: idx_phi,
+                        incoming: vec![(idx_val, pre_id), (carried_idx, cont_block)],
+                        ty: NirTy::new(Ty::Int, self.mode),
+                    });
+                    let cond_val = ValueId(self.next_local_index);
+                    self.next_local_index += 1;
+                    header_nir_block.add_instr(Instr::ICmp {
+                        dst: cond_val,
+                        op: CmpOp::Lt,
+                        lhs: idx_phi,
+                        rhs: len_val,
+                    });
+                    header_nir_block.set_terminator(Instr::CondBranch {
+                        cond: cond_val,
+                        then_block: body_block,
+                        else_block: exit_block,
+                    });
 
-                let mut body_nir_block = crate::nir::module::Block::new(body_block);
-                let elem_val = ValueId(self.next_local_index);
-                self.next_local_index += 1;
-                body_nir_block.add_instr(Instr::ListIndex {
-                    dst: elem_val,
-                    src: iter_val,
-                    index: idx_phi,
-                });
-                self.local_values.insert(binding.clone(), elem_val);
+                    let mut body_nir_block = crate::nir::module::Block::new(body_block);
+                    let elem_val = ValueId(self.next_local_index);
+                    self.next_local_index += 1;
+                    body_nir_block.add_instr(Instr::ListIndex {
+                        dst: elem_val,
+                        src: iter_val,
+                        index: idx_phi,
+                        ty: NirTy::new(
+                            match &iterable.ty {
+                                Ty::List(element) => element.as_ref().clone(),
+                                Ty::Tuple(elements) => {
+                                    elements.first().cloned().unwrap_or(Ty::Unknown)
+                                }
+                                _ => Ty::Unknown,
+                            },
+                            self.mode,
+                        ),
+                    });
+                    self.local_values.insert(binding.clone(), elem_val);
 
-                let prev_exit = self.loop_exit.replace(exit_block);
-                let prev_cont = self.loop_cont.replace(cont_block);
-                let _body_result = self.lower_stmts_with_result(body, &mut body_nir_block);
-                self.loop_exit = prev_exit;
-                self.loop_cont = prev_cont;
+                    let prev_exit = self.loop_exit.replace(exit_block);
+                    let prev_cont = self.loop_cont.replace(cont_block);
+                    let _body_result = self.lower_stmts_with_result(body, &mut body_nir_block);
+                    self.loop_exit = prev_exit;
+                    self.loop_cont = prev_cont;
 
-                // Never overwrite an existing terminator: the body may end
-                // in `return`/`break`/`continue`, whose targets were chosen
-                // deliberately. (Checking only for Return here used to
-                // clobber `break`/`continue` branches back into the loop.)
-                if !body_nir_block.has_terminator() {
-                    body_nir_block.set_terminator(Instr::Branch { target: cont_block });
+                    // Never overwrite an existing terminator: the body may end
+                    // in `return`/`break`/`continue`, whose targets were chosen
+                    // deliberately. (Checking only for Return here used to
+                    // clobber `break`/`continue` branches back into the loop.)
+                    if !body_nir_block.has_terminator() {
+                        body_nir_block.set_terminator(Instr::Branch { target: cont_block });
+                    }
+
+                    let mut cont_nir_block = crate::nir::module::Block::new(cont_block);
+                    let next_idx = ValueId(self.next_local_index);
+                    self.next_local_index += 1;
+                    cont_nir_block.add_instr(Instr::Const {
+                        dst: next_idx,
+                        value: ConstValue::Int(1),
+                        ty: NirTy::new(Ty::Int, self.mode),
+                    });
+                    cont_nir_block.add_instr(Instr::Add {
+                        dst: carried_idx,
+                        lhs: idx_phi,
+                        rhs: next_idx,
+                        ty: NirTy::new(Ty::Int, self.mode),
+                    });
+                    self.local_values.insert(binding.clone(), carried_idx);
+                    cont_nir_block.set_terminator(Instr::Branch { target: header_block });
+
+                    // Loop exit converges to a merge (swapped into current) so
+                    // post-loop code — including a trailing value the function
+                    // returns — actually runs. The old `Return None` here
+                    // discarded loop-carried results (e.g. an accumulator) and
+                    // skipped everything after the loop.
+                    let merge_block = self.module.new_block_id();
+                    let mut exit_nir_block = crate::nir::module::Block::new(exit_block);
+                    exit_nir_block.set_terminator(Instr::Branch { target: merge_block });
+
+                    if let Some(nir_func) = self.module.functions.iter_mut().find(|f| f.name == self.current_func.clone().unwrap_or_default()) {
+                        nir_func.add_block(header_nir_block);
+                        nir_func.add_block(body_nir_block);
+                        nir_func.add_block(cont_nir_block);
+                        nir_func.add_block(exit_nir_block);
+                    }
+
+                    let merge = crate::nir::module::Block::new(merge_block);
+                    self.split_current_block(nir_block, merge);
                 }
-
-                let mut cont_nir_block = crate::nir::module::Block::new(cont_block);
-                let next_idx = ValueId(self.next_local_index);
-                self.next_local_index += 1;
-                cont_nir_block.add_instr(Instr::Const {
-                    dst: next_idx,
-                    value: ConstValue::Int(1),
-                    ty: NirTy::new(Ty::Int, self.mode),
-                });
-                cont_nir_block.add_instr(Instr::Add {
-                    dst: carried_idx,
-                    lhs: idx_phi,
-                    rhs: next_idx,
-                    ty: NirTy::new(Ty::Int, self.mode),
-                });
-                self.local_values.insert(binding.clone(), carried_idx);
-                cont_nir_block.set_terminator(Instr::Branch { target: header_block });
-
-                // Loop exit converges to a merge (swapped into current) so
-                // post-loop code — including a trailing value the function
-                // returns — actually runs. The old `Return None` here
-                // discarded loop-carried results (e.g. an accumulator) and
-                // skipped everything after the loop.
-                let merge_block = self.module.new_block_id();
-                let mut exit_nir_block = crate::nir::module::Block::new(exit_block);
-                exit_nir_block.set_terminator(Instr::Branch { target: merge_block });
-
-                if let Some(nir_func) = self.module.functions.iter_mut().find(|f| f.name == self.current_func.clone().unwrap_or_default()) {
-                    nir_func.add_block(header_nir_block);
-                    nir_func.add_block(body_nir_block);
-                    nir_func.add_block(cont_nir_block);
-                    nir_func.add_block(exit_nir_block);
-                }
-
-                let merge = crate::nir::module::Block::new(merge_block);
-                self.split_current_block(nir_block, merge);
             }
             TypedStmtKind::Match { scrutinee, arms } => {
                 // Statement position discards the value (control flow + swap
                 // still happen inside).
                 let scrut_val = self.lower_expr(scrutinee, nir_block);
-                let _ = self.lower_match(scrut_val, arms, nir_block);
+                let _ = self.lower_match(scrut_val, &scrutinee.ty, arms, nir_block);
+            }
+            TypedStmtKind::Unsafe(body) => {
+                for stmt in body {
+                    self.lower_stmt(stmt, nir_block);
+                }
             }
             // `break [value]` — evaluate the value for side effects, discard
             // it (loops have no value channel), and jump to the loop exit.
@@ -1039,6 +1215,7 @@ impl LoweringContext {
     fn lower_match(
         &mut self,
         scrut_val: ValueId,
+        scrut_ty: &Ty,
         arms: &[TypedArm],
         nir_block: &mut crate::nir::module::Block,
     ) -> Option<ValueId> {
@@ -1066,7 +1243,7 @@ impl LoweringContext {
             // Arm body: bindings first (guards see them, as in the
             // interpreter), then an optional guard split, then statements.
             let mut body = crate::nir::module::Block::new(body_id);
-            self.bind_pattern(&arm.pattern, scrut_val, &mut body);
+            self.bind_pattern(&arm.pattern, scrut_val, scrut_ty, &mut body);
             let mut exec = if let Some(guard) = &arm.guard {
                 let rest_id = self.module.new_block_id();
                 let guard_val = self.lower_expr(guard, &mut body);
@@ -1149,23 +1326,54 @@ impl LoweringContext {
             }
             TypedPattern::Variant(name, subs) => {
                 match name.as_str() {
-                    // Single-payload prelude constructors: truthiness
-                    // discriminates Some/Ok from anything else.
+                    // Prelude result constructors use the same explicit
+                    // tag convention as user enums: Some/Err = 1, None/Ok = 0.
                     "Some" | "Ok" if subs.len() == 1 => {
+                        let tag = self.fresh_value();
+                        test.add_instr(Instr::EnumTag { dst: tag, src: scrut_val });
+                        let expected = self.fresh_value();
+                        let expected_tag = i64::from(name == "Some");
+                        test.add_instr(Instr::Const {
+                            dst: expected,
+                            value: ConstValue::Int(expected_tag as i128),
+                            ty: NirTy::new(Ty::Int, self.mode),
+                        });
+                        let matches = self.fresh_value();
+                        test.add_instr(Instr::ICmp {
+                            dst: matches,
+                            op: CmpOp::Eq,
+                            lhs: tag,
+                            rhs: expected,
+                        });
                         test.set_terminator(Instr::CondBranch {
-                            cond: scrut_val,
+                            cond: matches,
                             then_block: arm_id,
                             else_block: next_id,
                         });
                     }
-                    // Empty constructors: inverted truthiness. (`None`
-                    // ignores subpatterns entirely, matching the
-                    // interpreter.)
+                    // Empty constructors compare tags; None ignores any
+                    // subpatterns, matching the interpreter.
                     "None" | "Err" if subs.len() <= 1 => {
+                        let tag = self.fresh_value();
+                        test.add_instr(Instr::EnumTag { dst: tag, src: scrut_val });
+                        let expected = self.fresh_value();
+                        let expected_tag = i64::from(name == "Err");
+                        test.add_instr(Instr::Const {
+                            dst: expected,
+                            value: ConstValue::Int(expected_tag as i128),
+                            ty: NirTy::new(Ty::Int, self.mode),
+                        });
+                        let matches = self.fresh_value();
+                        test.add_instr(Instr::ICmp {
+                            dst: matches,
+                            op: CmpOp::Eq,
+                            lhs: tag,
+                            rhs: expected,
+                        });
                         test.set_terminator(Instr::CondBranch {
-                            cond: scrut_val,
-                            then_block: next_id,
-                            else_block: arm_id,
+                            cond: matches,
+                            then_block: arm_id,
+                            else_block: next_id,
                         });
                     }
                     _ if self.enum_variants.contains_key(name) => {
@@ -1211,6 +1419,7 @@ impl LoweringContext {
         &mut self,
         pattern: &TypedPattern,
         scrut_val: ValueId,
+        scrut_ty: &Ty,
         block: &mut crate::nir::module::Block,
     ) {
         match pattern {
@@ -1224,12 +1433,23 @@ impl LoweringContext {
                 let is_prelude_ctor = matches!(name.as_str(), "Some" | "Ok" | "Err");
                 if (is_prelude_ctor && subs.len() == 1) || self.enum_variants.contains_key(name) {
                     for (i, sub) in subs.iter().enumerate() {
+                        let payload_ty = match (scrut_ty, name.as_str()) {
+                            (Ty::Option(inner), "Some") => inner.as_ref().clone(),
+                            (Ty::Result(ok, _), "Ok") => ok.as_ref().clone(),
+                            (Ty::Result(_, err), "Err") => err.as_ref().clone(),
+                            _ => self
+                                .enum_payload_types
+                                .get(name)
+                                .and_then(|types| types.get(i))
+                                .cloned()
+                                .unwrap_or(Ty::Unknown),
+                        };
                         let payload = self.fresh_value();
                         block.add_instr(Instr::EnumPayload {
                             dst: payload,
                             src: scrut_val,
                             index: i as u32,
-                            ty: NirTy::new(Ty::Unknown, self.mode),
+                            ty: NirTy::new(payload_ty, self.mode),
                         });
                         self.bind_pattern_leaf(sub, payload, block);
                     }
@@ -1376,10 +1596,23 @@ impl LoweringContext {
             TypedExprKind::Ident(name) => {
                 if let Some(&val) = self.local_values.get(name) {
                     val
-                } else {
-                    let dst = ValueId(self.next_local_index);
-                    self.next_local_index += 1;
+                } else if let Some(tag) = self.enum_variants.get(name).map(|(_, tag)| *tag) {
+                    let tag_val = self.fresh_value();
+                    nir_block.add_instr(Instr::Const {
+                        dst: tag_val,
+                        value: ConstValue::Int(tag as i128),
+                        ty: NirTy::new(Ty::Int, self.mode),
+                    });
+                    let dst = self.fresh_value();
+                    nir_block.add_instr(Instr::EnumNew {
+                        dst,
+                        tag: tag_val,
+                        fields: Vec::new(),
+                        ty: NirTy::new(expr.ty.clone(), self.mode),
+                    });
                     dst
+                } else {
+                    self.fresh_value()
                 }
             }
             TypedExprKind::Call { callee, args } => {
@@ -1774,6 +2007,7 @@ impl LoweringContext {
                     dst,
                     src: obj_val,
                     index: idx_val,
+                    ty: NirTy::new(expr.ty.clone(), self.mode),
                 });
                 dst
             }
@@ -1873,7 +2107,7 @@ impl LoweringContext {
             // flow, e.g. empty arm list).
             TypedExprKind::MatchExpr { scrutinee, arms } => {
                 let scrut_val = self.lower_expr(scrutinee, nir_block);
-                match self.lower_match(scrut_val, arms, nir_block) {
+                match self.lower_match(scrut_val, &scrutinee.ty, arms, nir_block) {
                     Some(v) => v,
                     None => self.unit_value(nir_block),
                 }
@@ -1893,6 +2127,31 @@ impl LoweringContext {
                     dst,
                     tag: tag_dst,
                     fields: vec![],
+                    ty: NirTy::new(expr.ty.clone(), self.mode),
+                });
+                dst
+            }
+            TypedExprKind::EnumConstruct {
+                enum_name: _,
+                variant,
+                payloads,
+            } => {
+                let tag = self.enum_variants.get(variant).map(|(_, tag)| *tag).unwrap_or(0);
+                let tag_value = self.fresh_value();
+                nir_block.add_instr(Instr::Const {
+                    dst: tag_value,
+                    value: ConstValue::Int(tag as i128),
+                    ty: NirTy::new(Ty::Int, self.mode),
+                });
+                let fields = payloads
+                    .iter()
+                    .map(|payload| self.lower_expr(payload, nir_block))
+                    .collect();
+                let dst = self.fresh_value();
+                nir_block.add_instr(Instr::EnumNew {
+                    dst,
+                    tag: tag_value,
+                    fields,
                     ty: NirTy::new(expr.ty.clone(), self.mode),
                 });
                 dst

@@ -119,7 +119,12 @@ pub enum Instr {
     /// `%dst = list_len %src` — get list length
     ListLen { dst: ValueId, src: ValueId },
     /// `%dst = list_index %src, %index` — index into list
-    ListIndex { dst: ValueId, src: ValueId, index: ValueId },
+    ListIndex {
+        dst: ValueId,
+        src: ValueId,
+        index: ValueId,
+        ty: NirTy,
+    },
     /// `%dst = enum_tag %src` — get enum variant tag
     EnumTag { dst: ValueId, src: ValueId },
     /// `%dst = enum_payload %src[i]` — get enum payload field `i`
@@ -338,7 +343,7 @@ impl fmt::Display for Instr {
             Instr::FieldGet { dst, obj, field, ty } => write!(f, "{} = field_get {}, {} : {}", dst, obj, field, ty),
             Instr::FieldSet { dst, obj, field, val } => write!(f, "{} = field_set {}, {}, {}", dst, obj, field, val),
             Instr::ListLen { dst, src } => write!(f, "{} = list_len {}", dst, src),
-            Instr::ListIndex { dst, src, index } => write!(f, "{} = list_index {}, {}", dst, src, index),
+            Instr::ListIndex { dst, src, index, .. } => write!(f, "{} = list_index {}, {}", dst, src, index),
             Instr::EnumTag { dst, src } => write!(f, "{} = enum_tag {}", dst, src),
             Instr::EnumPayload { dst, src, index, ty } => write!(f, "{} = enum_payload {}[{}] : {}", dst, src, index, ty),
             Instr::EnumNew { dst, tag, fields, ty } => write!(f, "{} = enum_new {} [{}] : {}", dst, tag, fields.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(", "), ty),
