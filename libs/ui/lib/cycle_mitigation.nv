@@ -1,9 +1,9 @@
 //! ui/cycle_mitigation — the ownership invariant, checkable; and the
 //! structural diff between two trees.
 //! 
-//! Status: first-party library v0.1.0 (native tier). Pure `.nv`: no
-//! builtins beyond `print`/`println`/`assert`, so it runs on `run` today
-//! and stays portable to `run-vm`/`build` later.
+//! Status: first-party library v0.1.0. Tree validation and live diffing
+//! use interpreter-managed ARC builtins and are not yet portable to
+//! `run-vm`/`build`.
 //! 
 //! ## What this module is for
 //! 
@@ -399,14 +399,18 @@ export fn validate_tree(root: Widget) -> Result<Widget, String>:
     if root.depth != 0:
         Err("a root must be at depth 0, found {root.depth}")
     else:
-        match check_root(root):
-            Ok(_): Ok(root)
-            Err(problem): Err(problem)
+        check_root(root)
 
-/// INTERNAL — [`validate_tree`]'s walk: seed the worklist with the root
-/// and drain it, pushing each node's children as it goes.
+/// INTERNAL — [`validate_tree`]'s walk: check the root, seed the worklist
+/// with its children, then drain it iteratively.
 export fn check_root(root: Widget) -> Result<Widget, String>:
-    var todo: Option<Pending> = Some(Pending { node: root, next: None }); var bad = false
+    var todo: Option<Pending> = None
+    match check_one(root):
+        Ok(cs):
+            todo = schedule(todo, cs)
+        Err(why):
+            return Err(why)
+    var bad = false
     var problem = ""; var cont = true
     while cont:
         match todo:
