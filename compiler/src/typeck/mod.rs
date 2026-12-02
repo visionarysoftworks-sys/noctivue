@@ -182,6 +182,17 @@ impl<'s> TypeChecker<'s> {
         // surface here, because identity is all a diff needs.
         tc.fn_sigs
             .insert("arc_id_builtin".to_string(), (vec![arc()], Ty::Int));
+        // `([Arc<T>], [Arc<T>]) -> [Int]`: the positions whose heap
+        // identities differ, in one pass. The basis of the O(N)
+        // re-render walk; interpreter-only for now (VM/native refuse
+        // managed builtins they do not mirror, loudly).
+        tc.fn_sigs.insert(
+            "arc_identity_diff_builtin".to_string(),
+            (
+                vec![Ty::List(Box::new(arc())), Ty::List(Box::new(arc()))],
+                Ty::List(Box::new(Ty::Int)),
+            ),
+        );
         // `Arc<T> -> Weak<T>`: a non-owning observer that does not keep
         // the object alive.
         tc.fn_sigs
@@ -1824,6 +1835,9 @@ if let Some(hir_fn) = self.check_function(f, false, Mode::Native) {
             "arc_load_builtin" => Self::managed_payload(&arg_ty(0)),
             // `Arc<T> -> Int`: identity is not generic in the payload.
             "arc_id_builtin" => Ty::Int,
+            // `([Arc<T>], [Arc<T>]) -> [Int]`: literal positions, not
+            // payload-dependent, so the return type is fixed.
+            "arc_identity_diff_builtin" => Ty::List(Box::new(Ty::Int)),
             // `Arc<T> -> Weak<T>`
             "weak_create_builtin" => wrap("Weak", Self::managed_payload(&arg_ty(0))),
             // `Weak<T> -> Option<Arc<T>>`

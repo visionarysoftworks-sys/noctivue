@@ -1,0 +1,7 @@
+// @skip-test (module-graph fixture: stdlib resolution covered by modules::tests)
+// Imports a real stdlib module with no package root / manifest entry so the
+// loader must fall back to the toolchain stdlib root.
+import math::basic as math
+
+main():
+    println(math.abs(0 - 5))

@@ -1,0 +1,7 @@
+// @skip-test (module-graph fixture: stdlib shadowing covered by modules::tests)
+// The import path exists in both the project (./core/add.nv) and the stdlib;
+// the local copy must win.
+import core::add as add
+
+main():
+    println(add.shadow_marker())

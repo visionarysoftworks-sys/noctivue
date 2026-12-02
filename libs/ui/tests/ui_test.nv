@@ -117,12 +117,12 @@ fn test_dirty_count_over_several():
 
 // â”€â”€ the faÃ§ade and the per-frame report â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 fn test_frame_reports_a_clean_tree():
-    let root: Widget = arc_load_builtin(column([text("a"), text("b")]))
+    let root: Arc<Widget> = column([text("a"), text("b")])
     ok_string(frame(root, [count_cell(2)]), "a clean frame")
-    assert(node_count(root) == 3, "three nodes")
+    assert(node_count(arc_load_builtin(root)) == 3, "three nodes")
 
 fn test_frame_reports_dirty_cells():
-    let root: Widget = arc_load_builtin(column([text("a")])); let edited: [Cell] = [set_count(count_cell(1), 2)]
+    let root: Arc<Widget> = column([text("a")]); let edited: [Cell] = [set_count(count_cell(1), 2)]
     assert(dirty_count(edited) == 1, "one cell changed")
     ok_string(frame(root, edited), "a frame with a dirty cell")
 
@@ -130,11 +130,11 @@ fn test_frame_reports_dirty_cells():
 // exact report instead. That is stricter than a substring check, which is
 // the right trade for a function whose whole job is to produce one line.
 fn test_status_is_a_one_liner():
-    let line: String = status(arc_load_builtin(text("x")), [count_cell(1)])
+    let line: String = status(text("x"), [count_cell(1)])
     assert(line == "1 nodes, 0 dirty", "status wording: {line}")
 
 fn test_describe_tree_renders():
-    let drawing: String = ok_string(describe_tree(arc_load_builtin(column([text("a")]))), "describe_tree")
+    let drawing: String = ok_string(describe_tree(column([text("a")])), "describe_tree")
     assert(drawing == "Column\n  Text \"a\" align=0,5", "render shape: {drawing}")
 
 fn test_row_geometry():

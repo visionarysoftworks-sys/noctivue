@@ -24,8 +24,16 @@ addressed, via an explicitly tiered trust system rather than a single
 
 - `docs/ARCHITECTURE.md` — high-level overview and document index
 - `docs/EXECUTION_GUIDE.md` — how to actually build this, phase by phase
+- `docs/PROGRESS_SURVEY.md` — where implementation actually stands today, what's next
 - `docs/IMPLEMENTATION_PLAN.md` — the phased build order and exit criteria
 - `docs/SCAFFOLD.md` — the concrete repo layout to start from
+
+## Third-party registry
+
+Third-party (non-stdlib) packages will be published to the Noctivue registry
+at https://github.com/noctivue-language/registry. It is a planned publication
+target, not a live service yet: `noct publish --dry-run` validates locally and
+real publishing stays gated on signing/integrity (see `docs/TOOLCHAIN.md` §3).
 
 ## Full document list
 
@@ -51,7 +59,8 @@ docs/
 ├── DECISIONS.md              ADR log, status taxonomy, consistency review
 ├── SCAFFOLD.md               concrete starter repo layout
 ├── IMPLEMENTATION_PLAN.md    phased build order + exit criteria
-└── EXECUTION_GUIDE.md        care/precision guidance per phase, mega doc
+├── EXECUTION_GUIDE.md        care/precision guidance per phase, mega doc
+└── PROGRESS_SURVEY.md        implementation snapshot, remaining gates, next steps
 
 examples/
 └── dashboard.nv               ~100-line worked UI example

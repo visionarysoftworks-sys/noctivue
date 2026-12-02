@@ -1,0 +1,3 @@
+// Local stand-in for the stdlib's core::add, used to prove that a project's
+// own module shadows the toolchain stdlib (searched last).
+export fn shadow_marker() -> String: "shadowed"
