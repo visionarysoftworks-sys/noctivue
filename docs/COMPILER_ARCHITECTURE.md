@@ -103,14 +103,22 @@ intent and returns an artifact (format, target, bytes). `noct build`
 routes through the facade and defaults to automatic backend planning;
 `--backend cranelift|llvm` remains an explicit override.
 
-The initial LLVM adapter emits LLVM IR for scalar arithmetic, calls,
-strings/printing, and control flow, then invokes Clang to produce a native
-object. Clang/LLVM 15 or newer must be available on `PATH`; missing tools
-are reported explicitly, with no Cranelift fallback. Aggregate lowering
-and full Cranelift parity remain open. The planner checks module support
+The LLVM adapter emits LLVM IR for scalar arithmetic, calls,
+strings/printing, control flow, named structs, and tuple/list
+construction/indexing/length, enum tags and payloads, `Option`/`Result`
+constructors and extraction, and `??`, then invokes Clang to produce a native
+object.
+Clang/LLVM 15 or newer must be available on `PATH`; missing tools are
+reported explicitly, with no Cranelift fallback. A Clang-backed fixture
+exercises enum/`Option`/`Result` lowering against the interpreter, VM, and
+Cranelift. `EarlyReturn` (`?` propagation), broader runtime/ABI coverage, and
+full backend parity remain open. Hosted Linux CI passed the initial LLVM
+object/link and build/run checks. Clang 23.1.7 on Windows/MSVC passes native
+LLVM object emission, final linking, and aggregate execution. This validates
+the current Windows host target, not arbitrary cross-target triples. The planner checks module support
 and toolchain availability before applying intent: development favors
-Cranelift, while performance/production favors LLVM when it can compile
-the module. Use `--explain-backend` to see the resolved choice and reason.
+Cranelift, while performance/production favors LLVM when it can compile the
+module. Use `--explain-backend` to see the resolved choice and reason.
 See BACKEND_STRATEGY.md for the support matrix and completion gates.
 WASM is a planned M6 target (ROADMAP.md §6, ADR-014). NIR's mode-tagged
 design (NIR.md §2) remains backend-agnostic:

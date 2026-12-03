@@ -48,14 +48,22 @@ simulated by a hard-coded backend preference.
 | Scalars and arithmetic | Integer/float operations, comparisons, conversions, checked integer division/remainder | Integer/float operations, comparisons, conversions, checked integer division/remainder |
 | Calls and strings | Direct calls, strings, print, selected scalar host-I/O helpers | Direct calls, strings, print; broader runtime parity remains |
 | Control flow | Branch, conditional branch, return, leading Phi; `Switch` and `EarlyReturn` are unsupported | Branch, conditional branch, switch, return, Phi via predecessor-edge copies; `EarlyReturn` is unsupported |
-| Aggregates | Struct, tuple, list, enum, `Option`, and `Result` lowering for supported layouts | Not implemented yet; aggregate NIR is rejected explicitly |
+| Aggregates | Struct, tuple, and list are admitted by the current driver; enum, `Option`, and `Result` lowering exists but remains fenced by the driver | Named structs, tuple/list operations, enum tags/payloads, `Option`/`Result` constructors and extraction, `??` coalescing |
 | Native FFI | Direct extern calls are represented; ABI round-trip coverage and remaining ABI/runtime surface are still exit work | Direct calls can be represented in LLVM IR; ABI round-trip, linker, and parity coverage remain |
 | Memory and managed mode | Native aggregate memory is supported; explicit stack `Load`/`Store`, closures, and managed ARC instructions are not | Per-value stack slots are used internally; explicit NIR memory ops, closures, and managed ARC instructions are not |
 | Object/toolchain | In-process Cranelift object emission | LLVM IR plus external Clang object emission; Clang/LLVM must be installed |
 
 These are implementation snapshots, not the final support contract. In
 particular, "aggregate support" does not mean every aggregate layout or
-managed ownership mode is complete.
+managed ownership mode is complete. On 2026-12-03, Clang 23.1.7 on
+Windows/MSVC passed LLVM object emission, final linking, and aggregate
+execution with matching interpreter, VM, and Cranelift output. This verifies
+the current host target, not arbitrary Windows or cross-target triples.
+Enum, `Option`, and `Result` fixtures now execute with matching output across
+the interpreter, VM, Cranelift, and LLVM. Both native backends branch on the
+fallible value's tag rather than its non-null allocation pointer. LLVM and
+Cranelift `EarlyReturn` (`?` propagation) remain unsupported, so `?` parity is
+not claimed.
 
 ## Work required for backend completion
 
@@ -63,18 +71,21 @@ managed ownership mode is complete.
    the remaining NIR operations (`Switch`, `EarlyReturn`, indirect calls,
    explicit stack memory, and closures); verify aggregate layout and
    malformed-CFG handling. Keep unsupported cases named and explicit.
-2. **Bring LLVM to NIR parity.** Lower aggregates and their allocation/layout
-   rules, all required runtime helpers and traps, explicit memory operations,
-   and native FFI. Reject modes or instructions that have no sound native
-   representation.
+2. **Bring LLVM to NIR parity in slices.** Named structs and tuple/list
+   operations are implemented for supported layouts. Enum tags/payloads,
+   `Option`/`Result` constructors and extraction, and `??` are now covered.
+   `?` propagation (`EarlyReturn`), explicit memory operations, and native
+   FFI remain. Differential checks include Cranelift only where its current
+   driver admits the NIR; capability checks must continue rejecting the rest.
 3. **Make ABI behavior an exit gate.** Exercise C calls in both directions,
    including integer widths, floats, booleans/chars, symbol visibility,
    runtime imports, target triples, and final linking on supported platforms.
-4. **Prove semantic parity.** Run the same accepted fixtures through
-   interpreter, VM, Cranelift, and LLVM. Cover loops/phis, enums and
-   `Option`/`Result`, string behavior, traps, ownership failures, and FFI.
-   The test must compile and execute LLVM artifacts, not merely compare
-   generated text.
+4. **Prove semantic parity.** Run accepted fixtures through interpreter,
+   VM, Cranelift, and LLVM. Cover loops/phis, enums and `Option`/`Result`,
+   string behavior, traps, ownership failures, and FFI. Where a backend's
+   current capability gate rejects a fixture, record that boundary rather
+   than treating it as parity. Tests must execute LLVM artifacts, not merely
+   compare generated text.
 5. **Verify hosted toolchains.** CI installs Clang on Ubuntu to exercise LLVM
    object emission and end-to-end linking. Add a Windows LLVM/Clang CI leg
    before claiming Windows LLVM support; local absence of Clang is a

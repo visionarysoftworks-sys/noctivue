@@ -93,22 +93,44 @@ pub fn support_issue(module: &NirModule) -> Option<String> {
                 if !is_supported(instr) {
                     return Some(format!("`{instr}` in function `{}`", function.name));
                 }
-                if let Instr::ToString { from_ty, .. } = instr {
-                    if !matches!(
-                        from_ty,
-                        Ty::Int | Ty::UInt | Ty::Float | Ty::Bool | Ty::String
-                    ) {
-                        return Some(format!("ToString of `{from_ty}` in `{}`", function.name));
-                    }
-                }
             }
         }
         let types = match collect_value_types(function) {
             Ok(types) => types,
             Err(error) => return Some(format!("function `{}`: {}", function.name, error.message)),
         };
-        let emitter =
-            FunctionEmitter::new(function, &types, &function_names, function.name == "main");
+        for instr in function
+            .blocks
+            .iter()
+            .flat_map(|block| block.instrs.iter().chain(block.terminator.iter()))
+        {
+            if let Instr::ToString { src, from_ty, .. } = instr {
+                let inferred_ty = if matches!(from_ty, Ty::Unknown) {
+                    types.get(src).unwrap_or(from_ty)
+                } else {
+                    from_ty
+                };
+                if !matches!(
+                    inferred_ty,
+                    Ty::Int | Ty::UInt | Ty::Float | Ty::Bool | Ty::String
+                ) {
+                    return Some(format!(
+                        "ToString of `{inferred_ty}` in `{}`",
+                        function.name
+                    ));
+                }
+            }
+            if let Some(issue) = llvm_aggregate_issue(instr, &types, &module.struct_fields) {
+                return Some(format!("function `{}`: {issue}", function.name));
+            }
+        }
+        let emitter = FunctionEmitter::new(
+            function,
+            &types,
+            &module.struct_fields,
+            &function_names,
+            function.name == "main",
+        );
         if let Err(error) = emitter.validate_cfg() {
             return Some(format!("function `{}`: {}", function.name, error.message));
         }
@@ -128,6 +150,14 @@ fn compile_ir_to_object(ir: &str, options: &BackendOptions) -> Result<Vec<u8>, B
     let temp = TempDir::create()?;
     let input = temp.path.join("module.ll");
     let output = temp.path.join("module.o");
+    let target_triple = match &options.target {
+        TargetSpec::Host => target_lexicon::HOST,
+        TargetSpec::Triple(triple) => {
+            triple.parse::<target_lexicon::Triple>().map_err(|error| {
+                BackendError::new("llvm", format!("invalid target triple `{triple}`: {error}"))
+            })?
+        }
+    };
     std::fs::write(&input, ir)
         .map_err(|error| BackendError::new("llvm", format!("write temporary IR: {error}")))?;
 
@@ -139,12 +169,14 @@ fn compile_ir_to_object(ir: &str, options: &BackendOptions) -> Result<Vec<u8>, B
         .arg(&input)
         .arg("-o")
         .arg(&output)
-        .arg("-fPIC")
         .arg(match options.optimization {
             OptimizationLevel::Default | OptimizationLevel::Speed => "-O2",
             OptimizationLevel::None => "-O0",
             OptimizationLevel::SpeedAndSize => "-Os",
         });
+    if target_triple.environment != target_lexicon::Environment::Msvc {
+        command.arg("-fPIC");
+    }
     if let TargetSpec::Triple(triple) = &options.target {
         command.arg(format!("--target={triple}"));
     }
@@ -300,6 +332,7 @@ impl<'a> Emitter<'a> {
                 .unwrap_or("void");
             writeln!(self.output, "declare {ret} {}({params})", llvm_name(name)).unwrap();
         }
+        self.output.push_str("declare void @llvm.trap()\n");
         self.output.push('\n');
     }
 
@@ -380,7 +413,13 @@ impl<'a> Emitter<'a> {
         )
         .unwrap();
 
-        let mut body = FunctionEmitter::new(function, &value_types, &self.functions, is_entry);
+        let mut body = FunctionEmitter::new(
+            function,
+            &value_types,
+            &self.module.struct_fields,
+            &self.functions,
+            is_entry,
+        );
         body.emit()?;
         self.output.push_str(&body.output);
         self.output.push_str("}\n\n");
@@ -391,6 +430,7 @@ impl<'a> Emitter<'a> {
 struct FunctionEmitter<'a> {
     function: &'a NirFunction,
     types: &'a HashMap<ValueId, Ty>,
+    struct_fields: &'a HashMap<String, Vec<(String, Ty)>>,
     function_names: &'a HashMap<FuncId, String>,
     is_entry: bool,
     output: String,
@@ -402,6 +442,7 @@ impl<'a> FunctionEmitter<'a> {
     fn new(
         function: &'a NirFunction,
         types: &'a HashMap<ValueId, Ty>,
+        struct_fields: &'a HashMap<String, Vec<(String, Ty)>>,
         function_names: &'a HashMap<FuncId, String>,
         is_entry: bool,
     ) -> Self {
@@ -421,6 +462,7 @@ impl<'a> FunctionEmitter<'a> {
         Self {
             function,
             types,
+            struct_fields,
             function_names,
             is_entry,
             output: String::new(),
@@ -604,6 +646,13 @@ impl<'a> FunctionEmitter<'a> {
             Instr::ICmp { dst, op, lhs, rhs } => self.emit_icmp(*dst, *op, *lhs, *rhs),
             Instr::FCmp { dst, op, lhs, rhs } => self.emit_fcmp(*dst, *op, *lhs, *rhs),
             Instr::ToString { dst, src, from_ty } => {
+                let from_ty = if matches!(from_ty, Ty::Unknown) {
+                    self.types.get(src).ok_or_else(|| {
+                        llvm_error(format!("value {src} has no inferred type for ToString"))
+                    })?
+                } else {
+                    from_ty
+                };
                 if matches!(from_ty, Ty::String) {
                     let (ty, value) = self.load(*src)?;
                     self.store(*dst, &ty, &value);
@@ -630,6 +679,46 @@ impl<'a> FunctionEmitter<'a> {
                 args,
                 ret_ty,
             } => self.emit_call(*dst, *func, args, &ret_ty.inner),
+            Instr::StructNew {
+                dst,
+                fields,
+                field_names,
+                ty,
+            } => self.emit_struct_new(*dst, fields, field_names, &ty.inner),
+            Instr::EnumTag { dst, src } => self.emit_enum_tag(*dst, *src),
+            Instr::EnumPayload {
+                dst,
+                src,
+                index,
+                ty,
+            } => self.emit_enum_payload(*dst, *src, *index, &ty.inner),
+            Instr::EnumNew {
+                dst, tag, fields, ..
+            } => self.emit_enum_new(*dst, *tag, fields),
+            Instr::OptionNone { dst, ty } => self.emit_option_none(*dst, &ty.inner),
+            Instr::OptionSome { dst, val, ty } => self.emit_fallible_new(*dst, *val, &ty.inner, 1),
+            Instr::ResultOk { dst, val, ty } => self.emit_fallible_new(*dst, *val, &ty.inner, 0),
+            Instr::ResultErr { dst, val, ty } => self.emit_fallible_new(*dst, *val, &ty.inner, 1),
+            Instr::TryUnwrap { dst, src, ty } => self.emit_try_unwrap(*dst, *src, &ty.inner),
+            Instr::FieldGet {
+                dst,
+                obj,
+                field,
+                ty,
+            } => self.emit_field_get(*dst, *obj, field, &ty.inner),
+            Instr::FieldSet {
+                dst,
+                obj,
+                field,
+                val,
+            } => self.emit_field_set(*dst, *obj, field, *val),
+            Instr::ListLen { dst, src } => self.emit_list_len(*dst, *src),
+            Instr::ListIndex {
+                dst,
+                src,
+                index,
+                ty,
+            } => self.emit_list_index(*dst, *src, *index, &ty.inner),
             Instr::Print { val, newline } => {
                 let (_, value) = self.load(*val)?;
                 let helper = if *newline {
@@ -854,6 +943,548 @@ impl<'a> FunctionEmitter<'a> {
         Ok(())
     }
 
+    fn emit_struct_new(
+        &mut self,
+        dst: ValueId,
+        values: &[ValueId],
+        field_names: &[String],
+        ty: &Ty,
+    ) -> Result<(), BackendError> {
+        match ty {
+            Ty::Named(name, _) => {
+                let layout = self
+                    .struct_fields
+                    .get(name)
+                    .cloned()
+                    .ok_or_else(|| llvm_error(format!("missing layout for struct `{name}`")))?;
+                if values.len() != field_names.len() || values.len() != layout.len() {
+                    return Err(llvm_error(format!(
+                        "struct `{name}` construction has {} values and {} field names, expected {}",
+                        values.len(),
+                        field_names.len(),
+                        layout.len()
+                    )));
+                }
+                let names: HashSet<_> = field_names.iter().map(String::as_str).collect();
+                if names.len() != layout.len()
+                    || layout
+                        .iter()
+                        .any(|(name, _)| !names.contains(name.as_str()))
+                {
+                    return Err(llvm_error(format!(
+                        "struct `{name}` construction does not initialize each field exactly once"
+                    )));
+                }
+                let size = llvm_struct_size(&layout).unwrap_or(1);
+                let object = self.allocate(size);
+                let object_pointer = self.pointer(&object);
+                for (value, field_name) in values.iter().zip(field_names) {
+                    let (offset, field_ty, _) =
+                        llvm_struct_field(&layout, field_name).ok_or_else(|| {
+                            llvm_error(format!("struct `{name}` has no field `{field_name}`"))
+                        })?;
+                    let (value_ty, value) = self.load(*value)?;
+                    let expected_ty = llvm_ty(&field_ty)?;
+                    if value_ty != expected_ty {
+                        return Err(llvm_error(format!(
+                            "field `{field_name}` of `{name}` expects {expected_ty}, got {value_ty}"
+                        )));
+                    }
+                    self.store_at(&object_pointer, offset, &value_ty, &value);
+                }
+                self.store(dst, "i64", &object);
+            }
+            Ty::List(element_ty) => {
+                if !field_names.is_empty()
+                    || values
+                        .iter()
+                        .any(|value| self.types.get(value) != Some(element_ty.as_ref()))
+                {
+                    return Err(llvm_error(
+                        "invalid list construction shape or element type",
+                    ));
+                }
+                self.emit_indexed_aggregate(dst, values)?;
+            }
+            Ty::Tuple(element_tys) => {
+                if !field_names.is_empty()
+                    || values.len() != element_tys.len()
+                    || values
+                        .iter()
+                        .zip(element_tys)
+                        .any(|(value, element_ty)| self.types.get(value) != Some(element_ty))
+                {
+                    return Err(llvm_error(
+                        "invalid tuple construction shape or element type",
+                    ));
+                }
+                self.emit_indexed_aggregate(dst, values)?;
+            }
+            _ => {
+                return Err(llvm_error(format!(
+                    "StructNew does not support aggregate type `{ty}`"
+                )))
+            }
+        }
+        Ok(())
+    }
+
+    fn emit_indexed_aggregate(
+        &mut self,
+        dst: ValueId,
+        values: &[ValueId],
+    ) -> Result<(), BackendError> {
+        let size = ((values.len() + 1) * 8) as u64;
+        let object = self.allocate(size);
+        let pointer = self.pointer(&object);
+        self.store_at(&pointer, 0, "i64", &values.len().to_string());
+        for (index, value_id) in values.iter().enumerate() {
+            let value_ty = self
+                .types
+                .get(value_id)
+                .ok_or_else(|| llvm_error(format!("value {value_id} has no inferred type")))?;
+            let (_, value) = self.load(*value_id)?;
+            let packed = self.encode_i64(value_ty, &value)?;
+            self.store_at(&pointer, ((index + 1) * 8) as u64, "i64", &packed);
+        }
+        self.store(dst, "i64", &object);
+        Ok(())
+    }
+
+    fn emit_enum_tag(&mut self, dst: ValueId, source_id: ValueId) -> Result<(), BackendError> {
+        let (_, source) = self.load(source_id)?;
+        let pointer = self.pointer(&source);
+        let address = self.offset_pointer(&pointer, 0);
+        let tag = self.temp();
+        self.line(format!("  {tag} = load i64, ptr {address}"));
+        self.store(dst, "i64", &tag);
+        Ok(())
+    }
+
+    fn emit_enum_payload(
+        &mut self,
+        dst: ValueId,
+        source_id: ValueId,
+        index: u32,
+        result_ty: &Ty,
+    ) -> Result<(), BackendError> {
+        let (_, source) = self.load(source_id)?;
+        let pointer = self.pointer(&source);
+        let address = self.offset_pointer(&pointer, 8 + 8 * u64::from(index));
+        let packed = self.temp();
+        self.line(format!("  {packed} = load i64, ptr {address}"));
+        let value = self.decode_i64(result_ty, &packed)?;
+        self.store(dst, llvm_ty(result_ty)?, &value);
+        Ok(())
+    }
+
+    fn emit_enum_new(
+        &mut self,
+        dst: ValueId,
+        tag_id: ValueId,
+        fields: &[ValueId],
+    ) -> Result<(), BackendError> {
+        let size = (fields.len() as u64 + 1) * 8;
+        let object = self.allocate(size);
+        let pointer = self.pointer(&object);
+        let (_, tag) = self.load(tag_id)?;
+        self.store_at(&pointer, 0, "i64", &tag);
+        for (index, field) in fields.iter().enumerate() {
+            let ty = self
+                .types
+                .get(field)
+                .ok_or_else(|| llvm_error(format!("value {field} has no inferred type")))?;
+            let (_, value) = self.load(*field)?;
+            let packed = self.encode_i64(ty, &value)?;
+            self.store_at(&pointer, (index as u64 + 1) * 8, "i64", &packed);
+        }
+        self.store(dst, "i64", &object);
+        Ok(())
+    }
+
+    fn emit_option_none(&mut self, dst: ValueId, ty: &Ty) -> Result<(), BackendError> {
+        if !matches!(ty, Ty::Option(_)) {
+            return Err(llvm_error(format!(
+                "OptionNone requires Option type, got `{ty}`"
+            )));
+        }
+        let object = self.allocate(16);
+        self.store(dst, "i64", &object);
+        Ok(())
+    }
+
+    fn emit_fallible_new(
+        &mut self,
+        dst: ValueId,
+        value_id: ValueId,
+        ty: &Ty,
+        tag: i64,
+    ) -> Result<(), BackendError> {
+        let value_ty = match (ty, tag) {
+            (Ty::Option(inner), 1) => inner.as_ref(),
+            (Ty::Result(ok, _), 0) => ok.as_ref(),
+            (Ty::Result(_, err), 1) => err.as_ref(),
+            _ => {
+                return Err(llvm_error(format!(
+                    "invalid fallible value constructor for `{ty}`"
+                )))
+            }
+        };
+        if self.types.get(&value_id) != Some(value_ty) {
+            return Err(llvm_error(format!(
+                "fallible constructor payload does not match `{ty}`"
+            )));
+        }
+        let (_, value) = self.load(value_id)?;
+        let packed = self.encode_i64(value_ty, &value)?;
+        let object = self.allocate(16);
+        let pointer = self.pointer(&object);
+        self.store_at(&pointer, 0, "i64", &tag.to_string());
+        self.store_at(&pointer, 8, "i64", &packed);
+        self.store(dst, "i64", &object);
+        Ok(())
+    }
+
+    fn emit_try_unwrap(
+        &mut self,
+        dst: ValueId,
+        source_id: ValueId,
+        result_ty: &Ty,
+    ) -> Result<(), BackendError> {
+        let source_ty = self
+            .types
+            .get(&source_id)
+            .ok_or_else(|| llvm_error(format!("value {source_id} has no inferred type")))?;
+        let (payload_ty, expected_tag) = match source_ty {
+            Ty::Option(inner) => (inner.as_ref(), 1),
+            Ty::Result(ok, _) => (ok.as_ref(), 0),
+            _ => {
+                return Err(llvm_error(format!(
+                    "TryUnwrap requires Option or Result, got `{source_ty}`"
+                )))
+            }
+        };
+        let result_ty = if matches!(result_ty, Ty::Unknown) {
+            self.types.get(&dst).ok_or_else(|| {
+                llvm_error(format!("TryUnwrap destination {dst} has no inferred type"))
+            })?
+        } else {
+            result_ty
+        };
+        if !matches!(payload_ty, Ty::Unknown) && payload_ty != result_ty {
+            return Err(llvm_error(format!(
+                "TryUnwrap result type `{result_ty}` does not match `{source_ty}`"
+            )));
+        }
+        let (_, source) = self.load(source_id)?;
+        let pointer = self.pointer(&source);
+        let tag_address = self.offset_pointer(&pointer, 0);
+        let tag = self.temp();
+        self.line(format!("  {tag} = load i64, ptr {tag_address}"));
+        let valid = self.temp();
+        self.line(format!("  {valid} = icmp eq i64 {tag}, {expected_tag}"));
+        let branch = self.next_temp;
+        self.next_temp += 1;
+        self.line(format!(
+            "  br i1 {valid}, label %unwrap_ok_{branch}, label %unwrap_trap_{branch}"
+        ));
+        self.line(format!("unwrap_trap_{branch}:"));
+        self.line("  call void @llvm.trap()");
+        self.line("  unreachable");
+        self.line(format!("unwrap_ok_{branch}:"));
+        let payload_address = self.offset_pointer(&pointer, 8);
+        let packed = self.temp();
+        self.line(format!("  {packed} = load i64, ptr {payload_address}"));
+        let value = self.decode_i64(result_ty, &packed)?;
+        self.store(dst, llvm_ty(result_ty)?, &value);
+        Ok(())
+    }
+
+    fn emit_field_get(
+        &mut self,
+        dst: ValueId,
+        object_id: ValueId,
+        field: &str,
+        result_ty: &Ty,
+    ) -> Result<(), BackendError> {
+        let object_ty = self
+            .types
+            .get(&object_id)
+            .ok_or_else(|| llvm_error(format!("value {object_id} has no inferred type")))?;
+        let (_, object) = self.load(object_id)?;
+        match object_ty {
+            Ty::Named(name, _) => {
+                let layout = self
+                    .struct_fields
+                    .get(name)
+                    .cloned()
+                    .ok_or_else(|| llvm_error(format!("missing layout for struct `{name}`")))?;
+                let (offset, field_ty, _) = llvm_struct_field(&layout, field)
+                    .ok_or_else(|| llvm_error(format!("struct `{name}` has no field `{field}`")))?;
+                if &field_ty != result_ty {
+                    return Err(llvm_error(format!(
+                        "field `{field}` of `{name}` has type `{field_ty}`, not `{result_ty}`"
+                    )));
+                }
+                let pointer = self.pointer(&object);
+                let address = self.offset_pointer(&pointer, offset);
+                let llvm_ty = llvm_ty(result_ty)?;
+                let value = self.temp();
+                self.line(format!("  {value} = load {llvm_ty}, ptr {address}"));
+                self.store(dst, llvm_ty, &value);
+            }
+            Ty::Tuple(element_tys) => {
+                let index = field
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|i| *i < element_tys.len());
+                let Some(index) = index else {
+                    return Err(llvm_error(format!("tuple has no field `{field}`")));
+                };
+                if &element_tys[index] != result_ty {
+                    return Err(llvm_error(format!(
+                        "tuple field `{field}` has type `{}`, not `{result_ty}`",
+                        element_tys[index]
+                    )));
+                }
+                let pointer = self.pointer(&object);
+                let address = self.offset_pointer(&pointer, ((index + 1) * 8) as u64);
+                let packed = self.temp();
+                self.line(format!("  {packed} = load i64, ptr {address}"));
+                let value = self.decode_i64(result_ty, &packed)?;
+                let llvm_ty = llvm_ty(result_ty)?;
+                self.store(dst, llvm_ty, &value);
+            }
+            _ => {
+                return Err(llvm_error(format!(
+                    "FieldGet does not support `{object_ty}`"
+                )))
+            }
+        }
+        Ok(())
+    }
+
+    fn emit_list_len(&mut self, dst: ValueId, source_id: ValueId) -> Result<(), BackendError> {
+        let source_ty = self
+            .types
+            .get(&source_id)
+            .ok_or_else(|| llvm_error(format!("value {source_id} has no inferred type")))?;
+        let (_, source) = self.load(source_id)?;
+        let len = match source_ty {
+            Ty::Tuple(items) => items.len().to_string(),
+            Ty::List(_) => {
+                let pointer = self.pointer(&source);
+                let address = self.offset_pointer(&pointer, 0);
+                let len = self.temp();
+                self.line(format!("  {len} = load i64, ptr {address}"));
+                len
+            }
+            Ty::String => {
+                let pointer = self.pointer(&source);
+                let address = self.offset_pointer(&pointer, 8);
+                let len = self.temp();
+                self.line(format!("  {len} = load i64, ptr {address}"));
+                len
+            }
+            _ => {
+                return Err(llvm_error(format!(
+                    "ListLen does not support `{source_ty}`"
+                )))
+            }
+        };
+        self.store(dst, "i64", &len);
+        Ok(())
+    }
+
+    fn emit_list_index(
+        &mut self,
+        dst: ValueId,
+        source_id: ValueId,
+        index_id: ValueId,
+        result_ty: &Ty,
+    ) -> Result<(), BackendError> {
+        let source_ty = self
+            .types
+            .get(&source_id)
+            .ok_or_else(|| llvm_error(format!("value {source_id} has no inferred type")))?;
+        let element_ty = match source_ty {
+            Ty::List(element_ty) => element_ty.as_ref(),
+            Ty::Tuple(items) => {
+                if items.is_empty() || items.iter().any(|item| item != result_ty) {
+                    return Err(llvm_error("tuple index result type is not uniform"));
+                }
+                result_ty
+            }
+            _ => {
+                return Err(llvm_error(format!(
+                    "ListIndex does not support `{source_ty}`"
+                )))
+            }
+        };
+        if element_ty != result_ty {
+            return Err(llvm_error(format!(
+                "indexed value has type `{element_ty}`, not `{result_ty}`"
+            )));
+        }
+        let (_, source) = self.load(source_id)?;
+        let (_, index) = self.load(index_id)?;
+        let result = self.temp();
+        self.line(format!(
+            "  {result} = call i64 {}(i64 {source}, i64 {index})",
+            llvm_name("noctivue_rt_list_get")
+        ));
+        let value = self.decode_i64(result_ty, &result)?;
+        self.store(dst, llvm_ty(result_ty)?, &value);
+        Ok(())
+    }
+
+    fn encode_i64(&mut self, ty: &Ty, value: &str) -> Result<String, BackendError> {
+        match ty {
+            Ty::Float => {
+                let encoded = self.temp();
+                self.line(format!("  {encoded} = bitcast double {value} to i64"));
+                Ok(encoded)
+            }
+            Ty::Bool | Ty::Unit => {
+                let encoded = self.temp();
+                self.line(format!("  {encoded} = zext i8 {value} to i64"));
+                Ok(encoded)
+            }
+            Ty::Char => {
+                let encoded = self.temp();
+                self.line(format!("  {encoded} = zext i32 {value} to i64"));
+                Ok(encoded)
+            }
+            Ty::Int
+            | Ty::UInt
+            | Ty::String
+            | Ty::Named(_, _)
+            | Ty::List(_)
+            | Ty::Tuple(_)
+            | Ty::Option(_)
+            | Ty::Result(_, _) => Ok(value.to_string()),
+            _ => Err(llvm_error(format!(
+                "cannot pack aggregate element of type `{ty}`"
+            ))),
+        }
+    }
+
+    fn decode_i64(&mut self, ty: &Ty, packed: &str) -> Result<String, BackendError> {
+        match ty {
+            Ty::Float => {
+                let value = self.temp();
+                self.line(format!("  {value} = bitcast i64 {packed} to double"));
+                Ok(value)
+            }
+            Ty::Bool | Ty::Unit => {
+                let value = self.temp();
+                self.line(format!("  {value} = trunc i64 {packed} to i8"));
+                Ok(value)
+            }
+            Ty::Char => {
+                let value = self.temp();
+                self.line(format!("  {value} = trunc i64 {packed} to i32"));
+                Ok(value)
+            }
+            Ty::Int
+            | Ty::UInt
+            | Ty::String
+            | Ty::Named(_, _)
+            | Ty::List(_)
+            | Ty::Tuple(_)
+            | Ty::Option(_)
+            | Ty::Result(_, _) => Ok(packed.to_string()),
+            _ => Err(llvm_error(format!(
+                "cannot unpack aggregate element of type `{ty}`"
+            ))),
+        }
+    }
+
+    fn emit_field_set(
+        &mut self,
+        dst: ValueId,
+        object_id: ValueId,
+        field: &str,
+        replacement_id: ValueId,
+    ) -> Result<(), BackendError> {
+        let object_ty = self
+            .types
+            .get(&object_id)
+            .ok_or_else(|| llvm_error(format!("value {object_id} has no inferred type")))?;
+        let Ty::Named(name, _) = object_ty else {
+            return Err(llvm_error(format!(
+                "FieldSet requires a named struct, got `{object_ty}`"
+            )));
+        };
+        let layout = self
+            .struct_fields
+            .get(name)
+            .cloned()
+            .ok_or_else(|| llvm_error(format!("missing layout for struct `{name}`")))?;
+        if llvm_struct_field(&layout, field).is_none() {
+            return Err(llvm_error(format!(
+                "struct `{name}` has no field `{field}`"
+            )));
+        }
+        let size = llvm_struct_size(&layout).unwrap_or(1);
+        let (_, old_object) = self.load(object_id)?;
+        let old_pointer = self.pointer(&old_object);
+        let new_object = self.allocate(size);
+        let new_pointer = self.pointer(&new_object);
+        for (field_name, field_ty) in &layout {
+            let (offset, _, _) = llvm_struct_field(&layout, field_name)
+                .ok_or_else(|| llvm_error(format!("invalid layout for struct `{name}`")))?;
+            let llvm_ty = llvm_ty(field_ty)?;
+            let address = self.offset_pointer(&old_pointer, offset);
+            let value = if field_name == field {
+                let (replacement_ty, replacement) = self.load(replacement_id)?;
+                if replacement_ty != llvm_ty {
+                    return Err(llvm_error(format!(
+                        "field `{field}` of `{name}` expects {llvm_ty}, got {replacement_ty}"
+                    )));
+                }
+                replacement
+            } else {
+                let value = self.temp();
+                self.line(format!("  {value} = load {llvm_ty}, ptr {address}"));
+                value
+            };
+            self.store_at(&new_pointer, offset, llvm_ty, &value);
+        }
+        self.store(dst, "i64", &new_object);
+        Ok(())
+    }
+
+    fn allocate(&mut self, size: u64) -> String {
+        let result = self.temp();
+        self.line(format!(
+            "  {result} = call i64 {}(i64 {size})",
+            llvm_name("noctivue_rt_alloc")
+        ));
+        result
+    }
+
+    fn pointer(&mut self, integer_pointer: &str) -> String {
+        let pointer = self.temp();
+        self.line(format!(
+            "  {pointer} = inttoptr i64 {integer_pointer} to ptr"
+        ));
+        pointer
+    }
+
+    fn offset_pointer(&mut self, pointer: &str, offset: u64) -> String {
+        let address = self.temp();
+        self.line(format!(
+            "  {address} = getelementptr inbounds i8, ptr {pointer}, i64 {offset}"
+        ));
+        address
+    }
+
+    fn store_at(&mut self, pointer: &str, offset: u64, ty: &str, value: &str) {
+        let address = self.offset_pointer(pointer, offset);
+        self.line(format!("  store {ty} {value}, ptr {address}"));
+    }
+
     fn emit_terminator(&mut self, block: BlockId, instr: &Instr) -> Result<(), BackendError> {
         match instr {
             Instr::Branch { target } => {
@@ -866,7 +1497,38 @@ impl<'a> FunctionEmitter<'a> {
             } => {
                 let (_, value) = self.load(*cond)?;
                 let condition = self.temp();
-                self.line(format!("  {condition} = icmp ne i8 {value}, 0"));
+                match self.types.get(cond) {
+                    Some(Ty::Bool) => {
+                        self.line(format!("  {condition} = icmp ne i8 {value}, 0"));
+                    }
+                    Some(Ty::Int | Ty::UInt) => {
+                        self.line(format!("  {condition} = icmp ne i64 {value}, 0"));
+                    }
+                    Some(Ty::Option(_)) => {
+                        let pointer = self.pointer(&value);
+                        let address = self.offset_pointer(&pointer, 0);
+                        let tag = self.temp();
+                        self.line(format!("  {tag} = load i64, ptr {address}"));
+                        self.line(format!("  {condition} = icmp ne i64 {tag}, 0"));
+                    }
+                    Some(Ty::Result(_, _)) => {
+                        let pointer = self.pointer(&value);
+                        let address = self.offset_pointer(&pointer, 0);
+                        let tag = self.temp();
+                        self.line(format!("  {tag} = load i64, ptr {address}"));
+                        self.line(format!("  {condition} = icmp eq i64 {tag}, 0"));
+                    }
+                    Some(ty) => {
+                        return Err(llvm_error(format!(
+                            "CondBranch does not support condition type `{ty}`"
+                        )))
+                    }
+                    None => {
+                        return Err(llvm_error(format!(
+                            "CondBranch value {cond} has no inferred type"
+                        )))
+                    }
+                }
                 self.line(format!(
                     "  br i1 {condition}, label %{}, label %{}",
                     self.edge_target(block, *then_block),
@@ -1055,6 +1717,31 @@ fn collect_value_types(function: &NirFunction) -> Result<HashMap<ValueId, Ty>, B
                 Instr::Call { dst, ret_ty, .. } => {
                     types.insert(*dst, ret_ty.inner.clone());
                 }
+                Instr::StructNew { dst, ty, .. } | Instr::FieldGet { dst, ty, .. } => {
+                    types.insert(*dst, ty.inner.clone());
+                }
+                Instr::ListLen { dst, .. } => {
+                    types.insert(*dst, Ty::Int);
+                }
+                Instr::ListIndex { dst, ty, .. } => {
+                    types.insert(*dst, ty.inner.clone());
+                }
+                Instr::EnumTag { dst, .. } => {
+                    types.insert(*dst, Ty::Int);
+                }
+                Instr::EnumPayload { dst, ty, .. } => {
+                    types.insert(*dst, ty.inner.clone());
+                }
+                Instr::EnumNew { dst, ty, .. }
+                | Instr::OptionNone { dst, ty }
+                | Instr::OptionSome { dst, ty, .. }
+                | Instr::ResultOk { dst, ty, .. }
+                | Instr::ResultErr { dst, ty, .. } => {
+                    types.insert(*dst, ty.inner.clone());
+                }
+                Instr::TryUnwrap { dst, ty, .. } => {
+                    types.insert(*dst, ty.inner.clone());
+                }
                 Instr::Phi { dst, ty, .. } => {
                     if matches!(ty.inner, Ty::Unknown) {
                         if let Instr::Phi { incoming, .. } = instr {
@@ -1070,6 +1757,13 @@ fn collect_value_types(function: &NirFunction) -> Result<HashMap<ValueId, Ty>, B
                 Instr::Move { dst, src } => {
                     if !types.contains_key(dst) {
                         pending_moves.push((*dst, *src));
+                    }
+                }
+                Instr::FieldSet { dst, obj, .. } => {
+                    if let Some(ty) = types.get(obj).cloned() {
+                        types.insert(*dst, ty);
+                    } else {
+                        pending_moves.push((*dst, *obj));
                     }
                 }
                 _ => {}
@@ -1098,7 +1792,14 @@ fn collect_value_types(function: &NirFunction) -> Result<HashMap<ValueId, Ty>, B
                 }
             }
             if let Some(ty) = merged {
-                types.insert(*dst, ty);
+                types.insert(*dst, ty.clone());
+                for value in incoming {
+                    if let Some(previous) = types.get(value).cloned() {
+                        if let Some(refined) = merge_phi_types(&previous, &ty) {
+                            types.insert(*value, refined);
+                        }
+                    }
+                }
                 false
             } else {
                 true
@@ -1116,8 +1817,8 @@ fn collect_value_types(function: &NirFunction) -> Result<HashMap<ValueId, Ty>, B
             )));
         }
     }
-    for ty in types.values() {
-        llvm_ty(ty)?;
+    for (value, ty) in &types {
+        llvm_ty(ty).map_err(|error| llvm_error(format!("value {value}: {}", error.message)))?;
     }
     Ok(types)
 }
@@ -1138,6 +1839,19 @@ fn is_supported(instr: &Instr) -> bool {
             | Instr::FCmp { .. }
             | Instr::ToString { .. }
             | Instr::Call { .. }
+            | Instr::StructNew { .. }
+            | Instr::EnumTag { .. }
+            | Instr::EnumPayload { .. }
+            | Instr::EnumNew { .. }
+            | Instr::OptionNone { .. }
+            | Instr::OptionSome { .. }
+            | Instr::ResultOk { .. }
+            | Instr::ResultErr { .. }
+            | Instr::TryUnwrap { .. }
+            | Instr::FieldGet { .. }
+            | Instr::FieldSet { .. }
+            | Instr::ListLen { .. }
+            | Instr::ListIndex { .. }
             | Instr::Print { .. }
             | Instr::Phi { .. }
             | Instr::Branch { .. }
@@ -1146,6 +1860,327 @@ fn is_supported(instr: &Instr) -> bool {
             | Instr::Return { .. }
             | Instr::Unreachable
     )
+}
+
+fn llvm_aggregate_issue(
+    instr: &Instr,
+    types: &HashMap<ValueId, Ty>,
+    struct_fields: &HashMap<String, Vec<(String, Ty)>>,
+) -> Option<String> {
+    match instr {
+        Instr::CondBranch { cond, .. } => {
+            return match types.get(cond) {
+                Some(Ty::Bool | Ty::Int | Ty::UInt | Ty::Option(_) | Ty::Result(_, _)) => None,
+                Some(ty) => Some(format!("CondBranch does not support condition type `{ty}`")),
+                None => Some(format!("CondBranch value {cond} has no inferred type")),
+            };
+        }
+        Instr::EnumTag { src, .. } => {
+            return match types.get(src) {
+                Some(Ty::Named(_, _) | Ty::Option(_) | Ty::Result(_, _)) => None,
+                Some(ty) => Some(format!("EnumTag does not support `{ty}`")),
+                None => Some(format!("value {src} has no inferred type")),
+            };
+        }
+        Instr::EnumPayload { src, index, ty, .. } => {
+            let Some(source_ty) = types.get(src) else {
+                return Some(format!("value {src} has no inferred type"));
+            };
+            if matches!(source_ty, Ty::Option(_) | Ty::Result(_, _)) && *index != 0 {
+                return Some("Option/Result payload index must be zero".to_string());
+            }
+            if !matches!(
+                source_ty,
+                Ty::Named(_, _) | Ty::Option(_) | Ty::Result(_, _)
+            ) {
+                return Some(format!("EnumPayload does not support `{source_ty}`"));
+            }
+            match source_ty {
+                Ty::Option(inner) if inner.as_ref() != &ty.inner => {
+                    return Some("Option payload type does not match".to_string());
+                }
+                Ty::Result(ok, err) if ty.inner != **ok && ty.inner != **err => {
+                    return Some("Result payload type does not match either variant".to_string());
+                }
+                _ => {}
+            }
+            return llvm_ty(&ty.inner).err().map(|error| error.message);
+        }
+        Instr::EnumNew {
+            tag, fields, ty, ..
+        } => {
+            let Ty::Named(name, _) = &ty.inner else {
+                return Some(format!("EnumNew requires a named enum, got `{}`", ty.inner));
+            };
+            if struct_fields.contains_key(name) {
+                return Some(format!("EnumNew cannot construct struct `{name}`"));
+            }
+            if types.get(tag) != Some(&Ty::Int) {
+                return Some("EnumNew tag must be an Int".to_string());
+            }
+            for field in fields {
+                let Some(field_ty) = types.get(field) else {
+                    return Some(format!("value {field} has no inferred type"));
+                };
+                if let Err(error) = llvm_ty(field_ty) {
+                    return Some(error.message);
+                }
+            }
+            return None;
+        }
+        Instr::OptionNone { ty, .. } => {
+            return match &ty.inner {
+                Ty::Option(_) => None,
+                other => Some(format!("OptionNone requires Option type, got `{other}`")),
+            };
+        }
+        Instr::OptionSome { val, ty, .. } => {
+            return match &ty.inner {
+                Ty::Option(inner) if types.get(val) == Some(inner.as_ref()) => {
+                    llvm_ty(inner).err().map(|error| error.message)
+                }
+                Ty::Option(_) => Some("OptionSome payload type does not match".to_string()),
+                other => Some(format!("OptionSome requires Option type, got `{other}`")),
+            };
+        }
+        Instr::ResultOk { val, ty, .. } | Instr::ResultErr { val, ty, .. } => {
+            let Some((ok, err)) = (match &ty.inner {
+                Ty::Result(ok, err) => Some((ok.as_ref(), err.as_ref())),
+                _ => None,
+            }) else {
+                return Some(format!(
+                    "Result constructor requires Result type, got `{}`",
+                    ty.inner
+                ));
+            };
+            let payload_ty = if matches!(instr, Instr::ResultOk { .. }) {
+                ok
+            } else {
+                err
+            };
+            if types.get(val) != Some(payload_ty) {
+                return Some("Result constructor payload type does not match".to_string());
+            }
+            return llvm_ty(payload_ty).err().map(|error| error.message);
+        }
+        Instr::TryUnwrap { dst, src, ty } => {
+            let Some(source_ty) = types.get(src) else {
+                return Some(format!("value {src} has no inferred type"));
+            };
+            let payload_ty = match source_ty {
+                Ty::Option(inner) => inner.as_ref(),
+                Ty::Result(ok, _) => ok.as_ref(),
+                other => {
+                    return Some(format!(
+                        "TryUnwrap requires Option or Result, got `{other}`"
+                    ))
+                }
+            };
+            let result_ty = if matches!(ty.inner, Ty::Unknown) {
+                types.get(dst).unwrap_or(&ty.inner)
+            } else {
+                &ty.inner
+            };
+            if !matches!(payload_ty, Ty::Unknown) && payload_ty != result_ty {
+                return Some(format!(
+                    "TryUnwrap result type `{}` does not match `{source_ty}`",
+                    result_ty
+                ));
+            }
+            return llvm_ty(result_ty).err().map(|error| error.message);
+        }
+        _ => {}
+    }
+
+    let (name, field_name, expected_value) = match instr {
+        Instr::StructNew {
+            dst: _,
+            fields,
+            field_names,
+            ty,
+        } => match &ty.inner {
+            Ty::Named(name, _) => {
+                let Some(layout) = struct_fields.get(name) else {
+                    return Some(format!("missing layout for struct `{name}`"));
+                };
+                if fields.len() != field_names.len() || fields.len() != layout.len() {
+                    return Some(format!("invalid field count when constructing `{name}`"));
+                }
+                let names: HashSet<_> = field_names.iter().map(String::as_str).collect();
+                if names.len() != layout.len()
+                    || layout
+                        .iter()
+                        .any(|(name, _)| !names.contains(name.as_str()))
+                {
+                    return Some(format!(
+                        "struct `{name}` construction does not initialize each field exactly once"
+                    ));
+                }
+                for (_, field_ty) in layout {
+                    if let Err(error) = llvm_ty(field_ty) {
+                        return Some(error.message);
+                    }
+                }
+                for (value, field) in fields.iter().zip(field_names) {
+                    let Some((_, field_ty, _)) = llvm_struct_field(layout, field) else {
+                        return Some(format!("struct `{name}` has no field `{field}`"));
+                    };
+                    if types.get(value) != Some(&field_ty) {
+                        return Some(format!(
+                            "value type does not match field `{field}` of `{name}`"
+                        ));
+                    }
+                }
+                return None;
+            }
+            Ty::List(element_ty) => {
+                if !field_names.is_empty()
+                    || fields
+                        .iter()
+                        .any(|value| types.get(value) != Some(element_ty.as_ref()))
+                {
+                    return Some("invalid list construction shape or element type".to_string());
+                }
+                if let Err(error) = llvm_ty(element_ty) {
+                    return Some(error.message);
+                }
+                return None;
+            }
+            Ty::Tuple(element_tys) => {
+                if !field_names.is_empty()
+                    || fields.len() != element_tys.len()
+                    || fields
+                        .iter()
+                        .zip(element_tys)
+                        .any(|(value, ty)| types.get(value) != Some(ty))
+                {
+                    return Some("invalid tuple construction shape or element types".to_string());
+                }
+                for ty in element_tys {
+                    if let Err(error) = llvm_ty(ty) {
+                        return Some(error.message);
+                    }
+                }
+                return None;
+            }
+            other => {
+                return Some(format!(
+                    "StructNew does not support aggregate type `{other}`"
+                ))
+            }
+        },
+        Instr::FieldGet { obj, field, ty, .. } => match types.get(obj) {
+            Some(Ty::Named(name, _)) => (name, field, Some(&ty.inner)),
+            Some(Ty::Tuple(items)) => {
+                let Some(index) = field.parse::<usize>().ok().filter(|i| *i < items.len()) else {
+                    return Some(format!("tuple has no field `{field}`"));
+                };
+                if items[index] != ty.inner {
+                    return Some(format!("tuple field `{field}` has an incompatible type"));
+                }
+                return None;
+            }
+            _ => return Some("FieldGet requires a struct or tuple value".to_string()),
+        },
+        Instr::FieldSet {
+            obj, field, val, ..
+        } => {
+            let Some(Ty::Named(name, _)) = types.get(obj) else {
+                return Some("FieldSet requires a named struct value".to_string());
+            };
+            (name, field, types.get(val))
+        }
+        Instr::ListLen { src, .. } => {
+            return match types.get(src) {
+                Some(Ty::List(_) | Ty::Tuple(_) | Ty::String) => None,
+                Some(ty) => Some(format!("ListLen does not support `{ty}`")),
+                None => Some(format!("value {src} has no inferred type")),
+            }
+        }
+        Instr::ListIndex { src, ty, .. } => {
+            let Some(source_ty) = types.get(src) else {
+                return Some(format!("value {src} has no inferred type"));
+            };
+            let item_types = match source_ty {
+                Ty::List(item) => vec![item.as_ref()],
+                Ty::Tuple(items) if items.is_empty() => {
+                    return Some("cannot index an empty tuple".to_string())
+                }
+                Ty::Tuple(items) => items.iter().collect(),
+                other => return Some(format!("ListIndex does not support `{other}`")),
+            };
+            if item_types.iter().any(|item| *item != &ty.inner) {
+                return Some("ListIndex result type does not match its element type".to_string());
+            }
+            return None;
+        }
+        _ => return None,
+    };
+    let Some(layout) = struct_fields.get(name) else {
+        return Some(format!("missing layout for struct `{name}`"));
+    };
+    let Some((_, field_ty, _)) = llvm_struct_field(layout, field_name) else {
+        return Some(format!("struct `{name}` has no field `{field_name}`"));
+    };
+    if let Err(error) = llvm_ty(&field_ty) {
+        return Some(error.message);
+    }
+    if expected_value != Some(&field_ty) {
+        return Some(format!(
+            "field `{field_name}` of `{name}` has type `{field_ty}`, incompatible with the operation"
+        ));
+    }
+    None
+}
+
+fn llvm_struct_field(fields: &[(String, Ty)], wanted: &str) -> Option<(u64, Ty, u64)> {
+    let mut offset = 0;
+    let mut max_align = 1;
+    let mut result = None;
+    for (name, ty) in fields {
+        let (size, alignment) = llvm_native_field_layout(ty)?;
+        offset = align_to(offset, alignment);
+        if name == wanted {
+            result = Some((offset, ty.clone()));
+        }
+        offset += size;
+        max_align = max_align.max(alignment);
+    }
+    let total_size = align_to(offset.max(1), max_align);
+    result.map(|(offset, ty)| (offset, ty, total_size))
+}
+
+fn llvm_struct_size(fields: &[(String, Ty)]) -> Option<u64> {
+    let mut offset = 0;
+    let mut max_align = 1;
+    for (_, ty) in fields {
+        let (size, alignment) = llvm_native_field_layout(ty)?;
+        offset = align_to(offset, alignment);
+        offset += size;
+        max_align = max_align.max(alignment);
+    }
+    Some(align_to(offset.max(1), max_align))
+}
+
+fn llvm_native_field_layout(ty: &Ty) -> Option<(u64, u64)> {
+    match ty {
+        Ty::Bool | Ty::Unit => Some((1, 1)),
+        Ty::Char => Some((4, 4)),
+        Ty::Int
+        | Ty::UInt
+        | Ty::Float
+        | Ty::String
+        | Ty::Named(_, _)
+        | Ty::List(_)
+        | Ty::Tuple(_)
+        | Ty::Option(_)
+        | Ty::Result(_, _) => Some((8, 8)),
+        _ => None,
+    }
+}
+
+fn align_to(value: u64, alignment: u64) -> u64 {
+    (value + alignment - 1) & !(alignment - 1)
 }
 
 fn merge_phi_types(left: &Ty, right: &Ty) -> Option<Ty> {

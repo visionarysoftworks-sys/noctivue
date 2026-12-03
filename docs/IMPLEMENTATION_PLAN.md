@@ -570,9 +570,18 @@ developer using only public tooling.
    `46989211784` passed.
 6. **LLVM backend** — an initial adapter emits scalar/control-flow LLVM IR
    and native objects through Clang. Hosted CI run `46989211784` passed the
-   Clang-backed LLVM CLI build/run and object/link tests on Linux. Aggregate
-   and broader runtime/FFI coverage, Windows validation, and behavior parity
-   with Cranelift and the interpreter/VM remain.
+   Clang-backed LLVM CLI build/run and object/link tests on Linux. Named
+   struct construction, field reads, and immutable field updates now lower
+   through LLVM; tuple/list construction, indexing, and length are also
+   lowered. A CLI test compares aggregate output against the interpreter,
+   VM, and Cranelift, then adds LLVM when Clang is available; validation of
+   this expanded LLVM path passes locally with Clang 23.1.7 on Windows/MSVC,
+   including object emission, final linking, and execution. This does not
+   establish arbitrary cross-target support. LLVM now lowers enum tags and
+   payloads, `Option`/`Result` constructors and extraction,    and `??`; a Clang-backed fixture now matches interpreter, VM, and
+   Cranelift output for enums, `Option`, and `Result`. `EarlyReturn`
+   (`?` propagation), broader runtime/FFI coverage, and wider backend parity
+   remain.
 7. **WASM backend and web UI** — lower the same NIR to WASM, validate
    mode tagging without native pointers/syscalls, and render the widget
    tree through that target.
@@ -619,10 +628,17 @@ mode. The REPL re-executes session declarations per expression and does
 not yet keep locals across prompts. LLVM is selectable manually and by
 the new automatic planner; it currently covers scalar arithmetic, calls,
 strings/printing, and CFG/phi lowering; Clang object emission and the CLI
-build/run path now pass hosted CI. Aggregate and full behavior parity remain
-outstanding. The planner uses Cranelift for development by default and
-prefers LLVM for production or performance intents only when the module and
-toolchain are compatible.
+build/run path now pass hosted CI. Named struct construction, field reads,
+immutable field updates, and tuple/list construction/indexing/length now
+have LLVM lowering, with end-to-end output compared against the interpreter
+and VM, and against Cranelift for its accepted subset; Clang 23.1.7 on
+Windows/MSVC passes the Clang-gated object, link, and execution path. LLVM
+now lowers enum tags/payloads, `Option`/`Result` constructors and extraction,
+and `??`, verified across interpreter, VM, Cranelift, and LLVM. `?`
+propagation remains blocked by unsupported `EarlyReturn`; broader runtime
+and ABI parity remains open. The planner uses Cranelift for
+development by default and prefers LLVM for production or performance
+intents only when the module and toolchain are compatible.
 Cranelift control-flow/aggregate lowering, load-bearing borrow checking,
 source-level C FFI (including a C `strlen` round-trip), and reproducibility
 CI are recorded complete. Broader ABI coverage remains part of backend

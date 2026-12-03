@@ -250,16 +250,16 @@ mod tests {
     }
 
     #[test]
-    fn release_falls_back_when_llvm_does_not_cover_aggregates() {
+    fn release_selects_llvm_for_supported_fallible_aggregates() {
         let plan = plan_backend_with_availability(
             BackendKind::Auto,
             &aggregate_module(),
             &options(CompilationIntent::Production),
             true,
         )
-        .expect("Cranelift supports this aggregate");
-        assert_eq!(plan.backend, BackendKind::Cranelift);
-        assert!(plan.reason.contains("option_some"));
+        .expect("LLVM supports this aggregate");
+        assert_eq!(plan.backend, BackendKind::Llvm);
+        assert!(plan.reason.contains("LLVM"));
     }
 
     #[test]
