@@ -142,6 +142,8 @@ pub struct FunctionDecl {
     pub span: Span,
     /// ABI name for declarations imported from foreign code.
     pub extern_abi: Option<String>,
+    /// True for a definition explicitly exported through the C ABI.
+    pub is_c_abi_export: bool,
     /// True if this function was declared with `managed` prefix
     /// (UI-S0: managed mode / ARC runtime)
     pub is_managed: bool,

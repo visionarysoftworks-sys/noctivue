@@ -579,6 +579,7 @@ fn build_to_json(tname: &str, fields: &[(String, FieldKind)], span: &Span) -> Fu
         }),
         span: span.clone(),
         extern_abi: None,
+        is_c_abi_export: false,
         is_managed: false,
     }
 }
@@ -969,6 +970,7 @@ fn build_from_json(tname: &str, fields: &[(String, FieldKind)], span: &Span) -> 
         }),
         span: span.clone(),
         extern_abi: None,
+        is_c_abi_export: false,
         is_managed: false,
     }
 }

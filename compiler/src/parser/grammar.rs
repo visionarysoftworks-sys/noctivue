@@ -432,6 +432,7 @@ impl<'a> Parser<'a> {
             body,
             span: Span { start, end },
             extern_abi: None,
+            is_c_abi_export: false,
             is_managed: false,
         })
     }
@@ -462,6 +463,12 @@ impl<'a> Parser<'a> {
             );
             return None;
         }
+        let is_c_abi_export = if matches!(self.peek(), Token::Export) {
+            self.advance();
+            true
+        } else {
+            false
+        };
         self.expect(&Token::Fn)?;
         let name = self.parse_ident()?;
         let generic_params = self.parse_generic_params_opt();
@@ -476,18 +483,25 @@ impl<'a> Parser<'a> {
         } else {
             None
         };
+        let body = if is_c_abi_export {
+            self.parse_function_body()?
+        } else {
+            let end = self.current_span().start;
+            FunctionBody::Block(Block {
+                stmts: Vec::new(),
+                span: Span { start: end, end },
+            })
+        };
         let end = self.current_span().start;
         Some(FunctionDecl {
             name,
             generic_params,
             params,
             return_ty,
-            body: FunctionBody::Block(Block {
-                stmts: Vec::new(),
-                span: Span { start: end, end },
-            }),
+            body,
             span: Span { start, end },
-            extern_abi: Some(abi),
+            extern_abi: (!is_c_abi_export).then_some(abi),
+            is_c_abi_export,
             is_managed: false,
         })
     }
@@ -1250,6 +1264,7 @@ impl<'a> Parser<'a> {
                 body: FunctionBody::Block(body),
                 span: Span { start, end },
                 extern_abi: None,
+                is_c_abi_export: false,
                 is_managed: false,
             };
             return Some(Stmt::Function(func));
@@ -1345,6 +1360,7 @@ impl<'a> Parser<'a> {
             body: FunctionBody::Block(body),
             span: Span { start, end },
             extern_abi: None,
+            is_c_abi_export: false,
             is_managed: false,
         };
         Some(Stmt::Function(func))

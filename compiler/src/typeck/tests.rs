@@ -63,7 +63,11 @@ fn typeck_structs_basic_no_errors() {
 #[test]
 fn typeck_structs_basic_user_fields() {
     let (module, sink) = typecheck_fixture("tests/fixtures/structs/basic.nv");
-    assert!(!has_errors(&sink), "unexpected errors: {:?}", sink.diagnostics());
+    assert!(
+        !has_errors(&sink),
+        "unexpected errors: {:?}",
+        sink.diagnostics()
+    );
 
     let user = module.structs.iter().find(|s| s.name == "User");
     assert!(user.is_some(), "expected struct `User` in module");
@@ -81,11 +85,25 @@ fn typeck_structs_basic_user_fields() {
 #[test]
 fn typeck_structs_basic_point_fields() {
     let (module, sink) = typecheck_fixture("tests/fixtures/structs/basic.nv");
-    assert!(!has_errors(&sink), "unexpected errors: {:?}", sink.diagnostics());
+    assert!(
+        !has_errors(&sink),
+        "unexpected errors: {:?}",
+        sink.diagnostics()
+    );
 
-    let point = module.structs.iter().find(|s| s.name == "Point").expect("Point struct");
-    assert_eq!(point.fields.iter().find(|(n, _)| n == "x").unwrap().1, Ty::Float);
-    assert_eq!(point.fields.iter().find(|(n, _)| n == "y").unwrap().1, Ty::Float);
+    let point = module
+        .structs
+        .iter()
+        .find(|s| s.name == "Point")
+        .expect("Point struct");
+    assert_eq!(
+        point.fields.iter().find(|(n, _)| n == "x").unwrap().1,
+        Ty::Float
+    );
+    assert_eq!(
+        point.fields.iter().find(|(n, _)| n == "y").unwrap().1,
+        Ty::Float
+    );
 }
 
 // ─── functions/basic.nv ──────────────────────────────────────────────────────
@@ -98,15 +116,26 @@ fn typeck_functions_basic_no_errors() {
         "unexpected errors: {:?}",
         sink.diagnostics()
     );
-    assert!(!module.functions.is_empty(), "expected functions in HIR module");
+    assert!(
+        !module.functions.is_empty(),
+        "expected functions in HIR module"
+    );
 }
 
 #[test]
 fn typeck_functions_calculate_return_type() {
     let (module, sink) = typecheck_fixture("tests/fixtures/functions/basic.nv");
-    assert!(!has_errors(&sink), "unexpected errors: {:?}", sink.diagnostics());
+    assert!(
+        !has_errors(&sink),
+        "unexpected errors: {:?}",
+        sink.diagnostics()
+    );
 
-    let calc = module.functions.iter().find(|f| f.name == "calculate").expect("calculate fn");
+    let calc = module
+        .functions
+        .iter()
+        .find(|f| f.name == "calculate")
+        .expect("calculate fn");
     assert_eq!(calc.return_ty, Ty::Int);
     assert_eq!(calc.params, vec![("x".to_string(), Ty::Int)]);
 }
@@ -114,9 +143,17 @@ fn typeck_functions_calculate_return_type() {
 #[test]
 fn typeck_functions_add_return_type() {
     let (module, sink) = typecheck_fixture("tests/fixtures/functions/basic.nv");
-    assert!(!has_errors(&sink), "unexpected errors: {:?}", sink.diagnostics());
+    assert!(
+        !has_errors(&sink),
+        "unexpected errors: {:?}",
+        sink.diagnostics()
+    );
 
-    let add = module.functions.iter().find(|f| f.name == "add").expect("add fn");
+    let add = module
+        .functions
+        .iter()
+        .find(|f| f.name == "add")
+        .expect("add fn");
     assert_eq!(add.return_ty, Ty::Int);
     assert_eq!(add.params.len(), 2);
 }
@@ -124,9 +161,17 @@ fn typeck_functions_add_return_type() {
 #[test]
 fn typeck_functions_greet_string_return() {
     let (module, sink) = typecheck_fixture("tests/fixtures/functions/basic.nv");
-    assert!(!has_errors(&sink), "unexpected errors: {:?}", sink.diagnostics());
+    assert!(
+        !has_errors(&sink),
+        "unexpected errors: {:?}",
+        sink.diagnostics()
+    );
 
-    let greet = module.functions.iter().find(|f| f.name == "greet").expect("greet fn");
+    let greet = module
+        .functions
+        .iter()
+        .find(|f| f.name == "greet")
+        .expect("greet fn");
     assert_eq!(greet.return_ty, Ty::String);
 }
 
@@ -146,9 +191,17 @@ fn typeck_enums_match_basic_no_errors() {
 #[test]
 fn typeck_enums_match_direction_variants() {
     let (module, sink) = typecheck_fixture("tests/fixtures/enums_match/basic.nv");
-    assert!(!has_errors(&sink), "unexpected errors: {:?}", sink.diagnostics());
+    assert!(
+        !has_errors(&sink),
+        "unexpected errors: {:?}",
+        sink.diagnostics()
+    );
 
-    let dir = module.enums.iter().find(|e| e.name == "Direction").expect("Direction enum");
+    let dir = module
+        .enums
+        .iter()
+        .find(|e| e.name == "Direction")
+        .expect("Direction enum");
     let variant_names: Vec<&str> = dir.variants.iter().map(|(n, _)| n.as_str()).collect();
     assert!(variant_names.contains(&"North"));
     assert!(variant_names.contains(&"South"));
@@ -159,19 +212,39 @@ fn typeck_enums_match_direction_variants() {
 #[test]
 fn typeck_enums_match_shape_variants_have_fields() {
     let (module, sink) = typecheck_fixture("tests/fixtures/enums_match/basic.nv");
-    assert!(!has_errors(&sink), "unexpected errors: {:?}", sink.diagnostics());
+    assert!(
+        !has_errors(&sink),
+        "unexpected errors: {:?}",
+        sink.diagnostics()
+    );
 
-    let shape = module.enums.iter().find(|e| e.name == "Shape").expect("Shape enum");
-    let circle = shape.variants.iter().find(|(n, _)| n == "Circle").expect("Circle variant");
+    let shape = module
+        .enums
+        .iter()
+        .find(|e| e.name == "Shape")
+        .expect("Shape enum");
+    let circle = shape
+        .variants
+        .iter()
+        .find(|(n, _)| n == "Circle")
+        .expect("Circle variant");
     assert_eq!(circle.1, vec![Ty::Float]);
 }
 
 #[test]
 fn typeck_enums_area_function_return_type() {
     let (module, sink) = typecheck_fixture("tests/fixtures/enums_match/basic.nv");
-    assert!(!has_errors(&sink), "unexpected errors: {:?}", sink.diagnostics());
+    assert!(
+        !has_errors(&sink),
+        "unexpected errors: {:?}",
+        sink.diagnostics()
+    );
 
-    let area = module.functions.iter().find(|f| f.name == "area").expect("area fn");
+    let area = module
+        .functions
+        .iter()
+        .find(|f| f.name == "area")
+        .expect("area fn");
     assert_eq!(area.return_ty, Ty::Float);
 }
 
@@ -191,29 +264,58 @@ fn typeck_result_option_basic_no_errors() {
 #[test]
 fn typeck_find_user_returns_option_string() {
     let (module, sink) = typecheck_fixture("tests/fixtures/result_option/basic.nv");
-    assert!(!has_errors(&sink), "unexpected errors: {:?}", sink.diagnostics());
+    assert!(
+        !has_errors(&sink),
+        "unexpected errors: {:?}",
+        sink.diagnostics()
+    );
 
-    let f = module.functions.iter().find(|f| f.name == "find_user").expect("find_user");
+    let f = module
+        .functions
+        .iter()
+        .find(|f| f.name == "find_user")
+        .expect("find_user");
     assert_eq!(f.return_ty, Ty::Option(Box::new(Ty::String)));
 }
 
 #[test]
 fn typeck_parse_int_returns_result() {
     let (module, sink) = typecheck_fixture("tests/fixtures/result_option/basic.nv");
-    assert!(!has_errors(&sink), "unexpected errors: {:?}", sink.diagnostics());
+    assert!(
+        !has_errors(&sink),
+        "unexpected errors: {:?}",
+        sink.diagnostics()
+    );
 
-    let f = module.functions.iter().find(|f| f.name == "parse_int").expect("parse_int");
-    assert_eq!(f.return_ty, Ty::Result(Box::new(Ty::Int), Box::new(Ty::String)));
+    let f = module
+        .functions
+        .iter()
+        .find(|f| f.name == "parse_int")
+        .expect("parse_int");
+    assert_eq!(
+        f.return_ty,
+        Ty::Result(Box::new(Ty::Int), Box::new(Ty::String))
+    );
 }
 
 #[test]
 fn typeck_double_parsed_uses_try() {
     let (module, sink) = typecheck_fixture("tests/fixtures/result_option/basic.nv");
-    assert!(!has_errors(&sink), "unexpected errors: {:?}", sink.diagnostics());
+    assert!(
+        !has_errors(&sink),
+        "unexpected errors: {:?}",
+        sink.diagnostics()
+    );
 
-    let f =
-        module.functions.iter().find(|f| f.name == "double_parsed").expect("double_parsed");
-    assert_eq!(f.return_ty, Ty::Result(Box::new(Ty::Int), Box::new(Ty::String)));
+    let f = module
+        .functions
+        .iter()
+        .find(|f| f.name == "double_parsed")
+        .expect("double_parsed");
+    assert_eq!(
+        f.return_ty,
+        Ty::Result(Box::new(Ty::Int), Box::new(Ty::String))
+    );
 }
 
 // ─── E0200 — type mismatch ────────────────────────────────────────────────────
@@ -326,14 +428,17 @@ main():
 
 #[test]
 fn native_move_check_rejects_use_after_move() {
-    let src = "fn main():\n    let values = [42]\n    let moved = values\n    let first = values[0]\n";
+    let src =
+        "fn main():\n    let values = [42]\n    let moved = values\n    let first = values[0]\n";
     let mut sink = DiagnosticSink::new();
     let tokens = lexer::lex(src, &mut sink);
     let program = parse(&tokens, &mut sink);
     let program = resolve(program, &mut sink);
     let _module = typecheck(program, &mut sink);
     assert!(
-        sink.diagnostics().iter().any(|d| d.code.as_deref() == Some("E0310")),
+        sink.diagnostics()
+            .iter()
+            .any(|d| d.code.as_deref() == Some("E0310")),
         "native typecheck must report use-after-move: {:?}",
         sink.diagnostics()
     );
@@ -348,7 +453,10 @@ fn move_check_forks_if_arms_and_merges_moved_state() {
     let program = resolve(program, &mut sink);
     let _module = typecheck(program, &mut sink);
     assert!(
-        !sink.diagnostics().iter().any(|d| d.code.as_deref() == Some("E0310")),
+        !sink
+            .diagnostics()
+            .iter()
+            .any(|d| d.code.as_deref() == Some("E0310")),
         "exclusive branches must not leak move state: {:?}",
         sink.diagnostics()
     );
@@ -360,7 +468,9 @@ fn move_check_forks_if_arms_and_merges_moved_state() {
     let program = resolve(program, &mut sink);
     let _module = typecheck(program, &mut sink);
     assert!(
-        sink.diagnostics().iter().any(|d| d.code.as_deref() == Some("E0310")),
+        sink.diagnostics()
+            .iter()
+            .any(|d| d.code.as_deref() == Some("E0310")),
         "a move on one branch must invalidate later use: {:?}",
         sink.diagnostics()
     );
@@ -375,7 +485,10 @@ fn move_check_allows_reinitialization() {
     let program = resolve(program, &mut sink);
     let _module = typecheck(program, &mut sink);
     assert!(
-        !sink.diagnostics().iter().any(|d| d.code.as_deref() == Some("E0310")),
+        !sink
+            .diagnostics()
+            .iter()
+            .any(|d| d.code.as_deref() == Some("E0310")),
         "assigning a new value must restore a moved binding: {:?}",
         sink.diagnostics()
     );
@@ -390,7 +503,10 @@ fn move_check_copies_structs_with_only_copy_fields() {
     let program = resolve(program, &mut sink);
     let _module = typecheck(program, &mut sink);
     assert!(
-        !sink.diagnostics().iter().any(|d| d.code.as_deref() == Some("E0310")),
+        !sink
+            .diagnostics()
+            .iter()
+            .any(|d| d.code.as_deref() == Some("E0310")),
         "all-copy-field structs must be copy-eligible: {:?}",
         sink.diagnostics()
     );
@@ -398,14 +514,17 @@ fn move_check_copies_structs_with_only_copy_fields() {
 
 #[test]
 fn foreign_calls_require_unsafe_blocks() {
-    let src = "extern \"C\" fn foreign(value: Int) -> Int\nfn main():\n    let value = foreign(1)\n";
+    let src =
+        "extern \"C\" fn foreign(value: Int) -> Int\nfn main():\n    let value = foreign(1)\n";
     let mut sink = DiagnosticSink::new();
     let tokens = lexer::lex(src, &mut sink);
     let program = parse(&tokens, &mut sink);
     let program = resolve(program, &mut sink);
     let _module = typecheck(program, &mut sink);
     assert!(
-        sink.diagnostics().iter().any(|d| d.code.as_deref() == Some("E0206")),
+        sink.diagnostics()
+            .iter()
+            .any(|d| d.code.as_deref() == Some("E0206")),
         "foreign calls outside unsafe must be rejected: {:?}",
         sink.diagnostics()
     );
@@ -417,7 +536,10 @@ fn foreign_calls_require_unsafe_blocks() {
     let program = resolve(program, &mut sink);
     let _module = typecheck(program, &mut sink);
     assert!(
-        !sink.diagnostics().iter().any(|d| d.code.as_deref() == Some("E0206")),
+        !sink
+            .diagnostics()
+            .iter()
+            .any(|d| d.code.as_deref() == Some("E0206")),
         "foreign calls inside unsafe must be permitted: {:?}",
         sink.diagnostics()
     );
@@ -432,7 +554,9 @@ fn foreign_signatures_reject_aggregate_types() {
     let program = resolve(program, &mut sink);
     let _module = typecheck(program, &mut sink);
     assert!(
-        sink.diagnostics().iter().any(|d| d.code.as_deref() == Some("E0207")),
+        sink.diagnostics()
+            .iter()
+            .any(|d| d.code.as_deref() == Some("E0207")),
         "Noctivue aggregates must not cross the C ABI by value: {:?}",
         sink.diagnostics()
     );
@@ -447,8 +571,47 @@ fn foreign_signatures_reject_unimplemented_abis() {
     let program = resolve(program, &mut sink);
     let _module = typecheck(program, &mut sink);
     assert!(
-        sink.diagnostics().iter().any(|d| d.code.as_deref() == Some("E0101")),
+        sink.diagnostics()
+            .iter()
+            .any(|d| d.code.as_deref() == Some("E0101")),
         "non-C foreign ABIs must be rejected: {:?}",
+        sink.diagnostics()
+    );
+}
+
+#[test]
+fn exported_functions_are_preserved_and_reject_noctivue_strings() {
+    let src = "export fn module_api() -> String:\n    \"available to Noctivue modules\"\nextern \"C\" export fn add(a: Int, b: Int) -> Int:\n    a + b\nextern \"C\" export fn bad(value: String) -> String:\n    value\nextern \"C\" export fn narrow(value: Int32) -> Int32:\n    value\nfn main():\n    let answer = add(20, 22)\n";
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(src, &mut sink);
+    let program = parse(&tokens, &mut sink);
+    let program = resolve(program, &mut sink);
+    let module = typecheck(program, &mut sink);
+
+    let add = module
+        .functions
+        .iter()
+        .find(|function| function.name == "add")
+        .expect("exported function retained in HIR");
+    assert!(add.is_exported);
+    let module_api = module
+        .functions
+        .iter()
+        .find(|function| function.name == "module_api")
+        .expect("ordinary module export retained in HIR");
+    assert!(!module_api.is_exported);
+    let main = module
+        .functions
+        .iter()
+        .find(|function| function.name == "main")
+        .expect("main function");
+    assert!(!main.is_exported);
+    assert!(
+        sink.diagnostics().iter().any(|diagnostic| {
+            diagnostic.code.as_deref() == Some("E0207")
+                && diagnostic.message.contains("exported C ABI")
+        }),
+        "Noctivue strings and width aliases without distinct HIR types must not cross the C ABI: {:?}",
         sink.diagnostics()
     );
 }

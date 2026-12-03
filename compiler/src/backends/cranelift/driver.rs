@@ -247,6 +247,12 @@ pub fn compile_to_object_bytes(
                 Signature::new(call_conv),
                 Linkage::Export,
             )
+        } else if nir_func.is_exported {
+            (
+                nir_func.name.clone(),
+                signature_for(&nir_func.sig, call_conv),
+                Linkage::Export,
+            )
         } else {
             (
                 nir_func.name.clone(),
@@ -461,6 +467,22 @@ pub fn support_issue(module: &NirModule) -> Option<String> {
     }
 
     for function in &module.functions {
+        if function.is_exported
+            && (function.is_extern
+                || function.name == "main"
+                || function.sig.mode != crate::nir::types::Mode::Native
+                || function
+                    .sig
+                    .params
+                    .iter()
+                    .any(|ty| !super::super::is_c_abi_type(&ty.inner, false))
+                || !super::super::is_c_abi_type(&function.sig.ret.inner, true))
+        {
+            return Some(format!(
+                "function `{}` has an unsupported exported C ABI signature",
+                function.name
+            ));
+        }
         for ty in function
             .sig
             .params

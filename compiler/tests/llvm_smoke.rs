@@ -37,6 +37,20 @@ fn emits_scalar_calls_and_control_flow_as_llvm_ir() {
 }
 
 #[test]
+fn emits_exported_c_abi_functions_with_external_linkage() {
+    let module = lower(
+        "extern \"C\" export fn noctivue_add(a: Int, b: Int) -> Int:\n    a + b\nextern \"C\" export fn noctivue_float(value: Float) -> Float:\n    value\nextern \"C\" export fn noctivue_bool(value: Bool) -> Bool:\n    value\nextern \"C\" export fn noctivue_char(value: Char) -> Char:\n    value\nmain():\n    let answer = noctivue_add(40, 2)\n",
+    );
+    assert_eq!(compiler::backends::llvm::support_issue(&module), None);
+    let ir = emit_llvm_ir(&module, &BackendOptions::default()).expect("emit exported LLVM IR");
+    assert!(ir.contains("define i64 @noctivue_add(i64 %arg0, i64 %arg1)"));
+    assert!(ir.contains("define double @noctivue_float(double %arg0)"));
+    assert!(ir.contains("define i8 @noctivue_bool(i8 %arg0)"));
+    assert!(ir.contains("define i32 @noctivue_char(i32 %arg0)"));
+    assert!(!ir.contains("define internal i64 @noctivue_add"));
+}
+
+#[test]
 fn lowers_phi_values_through_predecessor_edges() {
     let module = lower(
         "main() -> Int:\n    var value = 1\n    if value > 0:\n        value = 42\n    else:\n        value = 13\n    value\n",
@@ -135,4 +149,30 @@ fn emits_a_native_object_when_clang_is_available() {
     assert_eq!(artifact.format, ArtifactFormat::NativeObject);
     assert!(!artifact.target.is_empty());
     assert!(!artifact.bytes.is_empty());
+}
+
+#[test]
+fn llvm_emits_cross_target_objects_for_x64_windows_and_aarch64_linux() {
+    if !clang_available() {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "CI must install Clang to validate cross-target LLVM object emission"
+        );
+        eprintln!("skipping LLVM cross-target smoke: clang is not installed");
+        return;
+    }
+
+    let module = lower(
+        "extern \"C\" export fn noctivue_add(a: Int, b: Int) -> Int:\n    a + b\nmain():\n    let answer = noctivue_add(40, 2)\n",
+    );
+    for triple in ["x86_64-pc-windows-msvc", "aarch64-unknown-linux-gnu"] {
+        let options = BackendOptions {
+            target: compiler::backends::TargetSpec::Triple(triple.to_string()),
+            ..BackendOptions::default()
+        };
+        let artifact =
+            backends::compile(BackendKind::Llvm, &module, &options).expect("emit target object");
+        assert_eq!(artifact.target, triple);
+        assert!(!artifact.bytes.is_empty());
+    }
 }

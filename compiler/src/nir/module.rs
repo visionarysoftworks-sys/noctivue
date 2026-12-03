@@ -46,11 +46,12 @@ pub struct NirFunction {
     /// Mapping from HIR function for debugging
     pub hir_name: String,
     pub is_extern: bool,
+    pub is_exported: bool,
 }
 
 impl NirFunction {
     pub fn new(id: FuncId, name: String, sig: FuncSig, hir_name: String, is_extern: bool) -> Self {
-        NirFunction { id, name, sig, blocks: Vec::new(), hir_name, is_extern }
+        NirFunction { id, name, sig, blocks: Vec::new(), hir_name, is_extern, is_exported: false }
     }
 
     pub fn add_block(&mut self, block: Block) {

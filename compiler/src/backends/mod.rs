@@ -1,5 +1,6 @@
 //! NIR code-generation contract shared by native and future target backends.
 
+use crate::hir::types::Ty;
 use crate::nir::module::NirModule;
 use std::fmt;
 
@@ -118,15 +119,95 @@ pub trait CodegenBackend {
     ) -> Result<BackendArtifact, BackendError>;
 }
 
+pub(crate) fn is_c_abi_type(ty: &Ty, allow_unit: bool) -> bool {
+    match ty {
+        Ty::Int | Ty::UInt | Ty::Float | Ty::Bool | Ty::Char => true,
+        Ty::Unit => allow_unit,
+        Ty::Named(name, args) if name == "Ptr" => args.len() == 1,
+        _ => false,
+    }
+}
+
 pub fn compile(
     backend: BackendKind,
     module: &NirModule,
     options: &BackendOptions,
 ) -> Result<BackendArtifact, BackendError> {
+    let target_triple = match &options.target {
+        TargetSpec::Host => target_lexicon::HOST.to_string(),
+        TargetSpec::Triple(triple) => triple.clone(),
+    };
+    if let Ok(triple) = target_triple.parse::<target_lexicon::Triple>() {
+        let architecture = triple.architecture.to_string();
+        let target_uses_64_bit_pointers = architecture.ends_with("64")
+            || matches!(architecture.as_str(), "s390x" | "sparc64");
+        let has_c_abi_pointer = module.functions.iter().any(|function| {
+            (function.is_extern || function.is_exported)
+                && (function
+                    .sig
+                    .params
+                    .iter()
+                    .any(|ty| is_c_abi_pointer(&ty.inner))
+                    || is_c_abi_pointer(&function.sig.ret.inner))
+        });
+        if has_c_abi_pointer && !target_uses_64_bit_pointers {
+            return Err(BackendError::new(
+                "backend",
+                format!(
+                    "C ABI pointer signatures require a 64-bit target; `{}` is not supported",
+                    triple
+                ),
+            ));
+        }
+    }
+
     let plan = planner::plan_backend(backend, module, options)?;
     match plan.backend {
         BackendKind::Auto => unreachable!("the planner always resolves Auto"),
         BackendKind::Cranelift => cranelift::driver::CraneliftBackend.compile(module, options),
         BackendKind::Llvm => llvm::LlvmBackend.compile(module, options),
+    }
+}
+
+fn is_c_abi_pointer(ty: &Ty) -> bool {
+    matches!(ty, Ty::Named(name, args) if name == "Ptr" && args.len() == 1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::nir::module::{NirFunction, NirModule};
+    use crate::nir::types::{FuncSig, Mode as NirMode, NirTy};
+
+    #[test]
+    fn rejects_c_abi_pointer_signatures_on_32_bit_targets() {
+        let mut module = NirModule::new();
+        let mut function = NirFunction::new(
+            module.new_func_id(),
+            "pointer_export".to_string(),
+            FuncSig::new(
+                vec![NirTy::native(Ty::Named(
+                    "Ptr".to_string(),
+                    vec![Ty::Char],
+                ))],
+                NirTy::native(Ty::Unit),
+                NirMode::Native,
+            ),
+            "pointer_export".to_string(),
+            false,
+        );
+        function.is_exported = true;
+        module.add_function(function);
+
+        let error = compile(
+            BackendKind::Cranelift,
+            &module,
+            &BackendOptions {
+                target: TargetSpec::Triple("i686-unknown-linux-gnu".to_string()),
+                ..BackendOptions::default()
+            },
+        )
+        .expect_err("a 32-bit target cannot use the current 64-bit pointer ABI");
+        assert!(error.message.contains("require a 64-bit target"));
     }
 }

@@ -289,6 +289,9 @@ impl ModuleGraph {
                 // Dependency: only keep exported/re-exported items
                 match item {
                     Item::Export(inner) => items.push(unwrap_export(*inner)),
+                    Item::Function(function) if function.is_c_abi_export => {
+                        items.push(Item::Function(function))
+                    }
                     Item::ReExport(import) => {
                         if let Some(base) = reexport_base {
                             if let Some(expanded) = self.expand_reexport(base, &import) {

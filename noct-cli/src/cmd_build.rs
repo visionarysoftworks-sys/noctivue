@@ -85,15 +85,21 @@ fn runtime_native_dir() -> PathBuf {
 }
 
 fn usage() {
-    eprintln!("usage: noct build <file.nv>... [-o <out.exe>] [--backend <auto|cranelift|llvm>] [--intent <name>] [--release] [--frozen] [--offline] [--index <dir>] [--emit-nir[=<path>]]");
+    eprintln!("usage: noct build <file.nv>... [-o <out.exe>] [--backend <auto|cranelift|llvm>] [--intent <name>] [--release] [--frozen] [--offline] [--index <dir>] [--emit-nir[=<path>]] [--emit-object[=<path>] [--target <triple>]]");
     eprintln!("  multiple files concatenate in order, entry point last (tank libraries first)");
-    eprintln!("  --frozen: fail if nestpkg.lock is missing or stale (reproducible builds; metadata-only)");
+    eprintln!(
+        "  --frozen: fail if nestpkg.lock is missing or stale (reproducible builds; metadata-only)"
+    );
     eprintln!("  --offline: never fetch; a dependency missing from the store is an error");
     eprintln!("  --index <dir>: fetch a locked dependency missing from the store while building");
-    eprintln!("  --backend <name>: select codegen (default: auto; explicit backends never fall back)");
+    eprintln!(
+        "  --backend <name>: select codegen (default: auto; explicit backends never fall back)"
+    );
     eprintln!("  --intent <name>: development, short-lived, performance, compute, production, low-latency, benchmark-selected, profile-guided, or jit");
     eprintln!("  --explain-backend: print the planner's backend choice and reason");
     eprintln!("  --emit-nir[=<path>]: write the NIR text dump (.nvir) and stop (no codegen/link)");
+    eprintln!("  --emit-object[=<path>]: write a native object and stop (no runtime link)");
+    eprintln!("  --target <triple>: select the object target; requires --emit-object");
 }
 
 /// Default dump location for a bare `--emit-nir`: the entry file's stem
@@ -115,6 +121,29 @@ fn default_nir_path(files: &[(String, usize)]) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."));
     out.push(format!("{stem}.nvir"));
     out
+}
+
+fn default_object_path(files: &[(String, usize)], target: Option<&str>) -> PathBuf {
+    let last = files
+        .last()
+        .map(|(path, _)| path.as_str())
+        .unwrap_or("module.nv");
+    let path = Path::new(last);
+    let stem = path
+        .file_stem()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "module".to_string());
+    let extension = if cfg!(windows) || target.is_some_and(|triple| triple.contains("windows")) {
+        "obj"
+    } else {
+        "o"
+    };
+    let mut output = path
+        .parent()
+        .map(|parent| parent.to_path_buf())
+        .unwrap_or_else(|| PathBuf::from("."));
+    output.push(format!("{stem}.{extension}"));
+    output
 }
 
 /// `(name, version)` from the manifest, for the dump header. A missing or
@@ -181,6 +210,8 @@ pub fn run(args: &[String]) -> i32 {
     let mut explain_backend = false;
     // `Some(None)` = bare `--emit-nir`; `Some(Some(path))` = explicit path.
     let mut emit_nir: Option<Option<String>> = None;
+    let mut emit_object: Option<Option<String>> = None;
+    let mut target: Option<String> = None;
     let mut it = args.iter().peekable();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -196,6 +227,14 @@ pub fn run(args: &[String]) -> i32 {
                 Some(v) => index = Some(PathBuf::from(v)),
                 None => {
                     eprintln!("noct build: --index needs a directory");
+                    usage();
+                    return 1;
+                }
+            },
+            "--target" => match it.next() {
+                Some(value) => target = Some(value.clone()),
+                None => {
+                    eprintln!("noct build: --target needs a triple");
                     usage();
                     return 1;
                 }
@@ -254,6 +293,10 @@ pub fn run(args: &[String]) -> i32 {
             other if other.starts_with("--emit-nir=") => {
                 emit_nir = Some(Some(other["--emit-nir=".len()..].to_string()))
             }
+            "--emit-object" => emit_object = Some(None),
+            other if other.starts_with("--emit-object=") => {
+                emit_object = Some(Some(other["--emit-object=".len()..].to_string()))
+            }
             // Canonical reproducible-builds flag. `--locked` is a hidden
             // alias (trivial in this hand-rolled parser; intentionally
             // absent from usage()).
@@ -274,6 +317,18 @@ pub fn run(args: &[String]) -> i32 {
     }
     if inputs.is_empty() {
         usage();
+        return 1;
+    }
+    if emit_nir.is_some() && emit_object.is_some() {
+        eprintln!("noct build: --emit-nir and --emit-object cannot be combined");
+        return 1;
+    }
+    if emit_object.is_some() && out.is_some() {
+        eprintln!("noct build: use --emit-object=<path> instead of -o with --emit-object");
+        return 1;
+    }
+    if target.is_some() && emit_object.is_none() {
+        eprintln!("noct build: --target requires --emit-object");
         return 1;
     }
     // The package gate. `--frozen` is metadata-only by contract, so it
@@ -359,7 +414,10 @@ pub fn run(args: &[String]) -> i32 {
     }
 
     let options = BackendOptions {
-        target: TargetSpec::Host,
+        target: target
+            .as_ref()
+            .map(|triple| TargetSpec::Triple(triple.clone()))
+            .unwrap_or(TargetSpec::Host),
         optimization: if release {
             OptimizationLevel::Speed
         } else {
@@ -386,6 +444,27 @@ pub fn run(args: &[String]) -> i32 {
         );
     }
 
+    if let Some(output) = emit_object {
+        let output_path = output
+            .map(PathBuf::from)
+            .unwrap_or_else(|| default_object_path(&files, target.as_deref()));
+        let artifact = match backends::compile(plan.backend, &nir_module, &options) {
+            Ok(artifact) => artifact,
+            Err(error) => {
+                eprintln!("noct build: object emission failed: {error}");
+                return 1;
+            }
+        };
+        if let Err(error) = std::fs::write(&output_path, artifact.bytes) {
+            eprintln!(
+                "noct build: cannot write object {}: {error}",
+                output_path.display()
+            );
+            return 1;
+        }
+        return 0;
+    }
+
     // ── 2. Staging dir + object emission ───────────────────────────────
     let id = COUNTER.fetch_add(1, Ordering::SeqCst);
     let staging = std::env::temp_dir().join(format!("noctivue-build-{}-{id}", std::process::id()));
@@ -409,7 +488,10 @@ pub fn run(args: &[String]) -> i32 {
         }
     };
     if artifact.format != ArtifactFormat::NativeObject {
-        eprintln!("noct build: {} returned a non-object artifact", plan.backend.as_str());
+        eprintln!(
+            "noct build: {} returned a non-object artifact",
+            plan.backend.as_str()
+        );
         let _ = std::fs::remove_dir_all(&staging);
         return 1;
     }
