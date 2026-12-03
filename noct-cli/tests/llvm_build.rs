@@ -255,6 +255,20 @@ extern "C" export fn noctivue_double_u8(value: UInt8) -> UInt8:
     value + value
 extern "C" export fn noctivue_double_f32(value: Float32) -> Float32:
     value + value
+extern "C" export fn noctivue_divide_i8_min(value: Int8) -> Int8:
+    value / -1
+extern "C" export fn noctivue_remainder_u8(value: UInt8) -> UInt8:
+    value % 10
+extern "C" export fn noctivue_remainder_i8(value: Int8) -> Int8:
+    value % 10
+extern "C" export fn noctivue_divide_u16(value: UInt16) -> UInt16:
+    value / 2
+extern "C" export fn noctivue_underflow_u8(value: UInt8) -> UInt8:
+    value - 1
+extern "C" export fn noctivue_less_i8(left: Int8, right: Int8) -> Bool:
+    left < right
+extern "C" export fn noctivue_remainder_f32(value: Float32) -> Float32:
+    value % 2.0
 
 main():
     unsafe:
@@ -316,6 +330,13 @@ extern "C" {
     fn noctivue_double_i8(value: i8) -> i8;
     fn noctivue_double_u8(value: u8) -> u8;
     fn noctivue_double_f32(value: f32) -> f32;
+    fn noctivue_divide_i8_min(value: i8) -> i8;
+    fn noctivue_remainder_u8(value: u8) -> u8;
+    fn noctivue_remainder_i8(value: i8) -> i8;
+    fn noctivue_divide_u16(value: u16) -> u16;
+    fn noctivue_underflow_u8(value: u8) -> u8;
+    fn noctivue_less_i8(left: i8, right: i8) -> bool;
+    fn noctivue_remainder_f32(value: f32) -> f32;
 }
 
 fn main() {
@@ -337,6 +358,14 @@ fn main() {
         assert_eq!(noctivue_double_i8(100), -56);
         assert_eq!(noctivue_double_u8(200), 144);
         assert_eq!(noctivue_double_f32(1.25), 2.5);
+        assert_eq!(noctivue_divide_i8_min(i8::MIN), i8::MIN);
+        assert_eq!(noctivue_remainder_u8(u8::MAX), 5);
+        assert_eq!(noctivue_remainder_i8(-27), -7);
+        assert_eq!(noctivue_divide_u16(u16::MAX), 32767);
+        assert_eq!(noctivue_underflow_u8(0), u8::MAX);
+        assert!(noctivue_less_i8(-1, 1));
+        assert!(!noctivue_less_i8(1, -1));
+        assert_eq!(noctivue_remainder_f32(5.75), 1.75);
     }
 }
 "#;
@@ -544,6 +573,110 @@ fn compares_native_and_vm_backends_for_aggregates() {
         assert!(run.status.success());
         assert_eq!(String::from_utf8_lossy(&run.stdout), "96");
     }
+    std::fs::remove_dir_all(dir).expect("remove fixture directory");
+}
+
+#[test]
+fn compares_fixed_width_aggregate_semantics_across_backends() {
+    let _build_lock = BUILD_LOCK.lock().expect("lock native build fixture");
+    let has_clang = clang_available();
+    assert!(
+        has_clang || std::env::var_os("CI").is_none(),
+        "CI must install Clang to validate LLVM fixed-width aggregate lowering"
+    );
+
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!(
+        "noctivue-fixed-width-aggregate-{}-{id}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).expect("create temp directory");
+    let source = dir.join("main.nv");
+    let llvm_executable = dir.join(format!("llvm-widths{}", std::env::consts::EXE_SUFFIX));
+    let cranelift_executable =
+        dir.join(format!("cranelift-widths{}", std::env::consts::EXE_SUFFIX));
+    std::fs::write(
+        &source,
+        r#"struct Widths:
+    signed: Int8
+    unsigned: UInt16
+    fraction: Float32
+
+fn identity(value: Widths) -> Widths:
+    value
+
+main():
+    var values = identity(Widths { signed: 120, unsigned: 65000, fraction: 1.25 })
+    values.signed = values.signed + 20
+    values.unsigned = values.unsigned + 1000
+    values.fraction = values.fraction + 0.5
+    print("{values.signed}|{values.unsigned}|{values.fraction}")
+"#,
+    )
+    .expect("write fixed-width aggregate fixture");
+
+    let source_path = source.to_string_lossy();
+    let interpreted = Command::new(PathBuf::from(env!("CARGO_BIN_EXE_noct")))
+        .arg("run")
+        .arg(source_path.as_ref())
+        .output()
+        .expect("run interpreter fixture");
+    let vm = Command::new(PathBuf::from(env!("CARGO_BIN_EXE_noct")))
+        .arg("run-vm")
+        .arg(source_path.as_ref())
+        .output()
+        .expect("run VM fixture");
+    assert!(
+        interpreted.status.success(),
+        "interpreter failed:\n{}",
+        String::from_utf8_lossy(&interpreted.stderr)
+    );
+    assert_eq!(interpreted.stdout, b"-116|464|1.75");
+    assert_eq!(vm.status.code(), interpreted.status.code());
+    assert_eq!(vm.stdout, interpreted.stdout);
+
+    let cranelift_build = Command::new(PathBuf::from(env!("CARGO_BIN_EXE_noct")))
+        .arg("build")
+        .arg(&source)
+        .arg("--backend")
+        .arg("cranelift")
+        .arg("-o")
+        .arg(&cranelift_executable)
+        .output()
+        .expect("build Cranelift fixed-width fixture");
+    assert!(
+        cranelift_build.status.success(),
+        "Cranelift build failed:\n{}",
+        String::from_utf8_lossy(&cranelift_build.stderr)
+    );
+    let cranelift_run = Command::new(&cranelift_executable)
+        .output()
+        .expect("run Cranelift fixed-width fixture");
+    assert_eq!(cranelift_run.status.code(), interpreted.status.code());
+    assert_eq!(cranelift_run.stdout, interpreted.stdout);
+
+    if has_clang {
+        let llvm_build = Command::new(PathBuf::from(env!("CARGO_BIN_EXE_noct")))
+            .arg("build")
+            .arg(&source)
+            .arg("--backend")
+            .arg("llvm")
+            .arg("-o")
+            .arg(&llvm_executable)
+            .output()
+            .expect("build LLVM fixed-width fixture");
+        assert!(
+            llvm_build.status.success(),
+            "LLVM build failed:\n{}",
+            String::from_utf8_lossy(&llvm_build.stderr)
+        );
+        let llvm_run = Command::new(&llvm_executable)
+            .output()
+            .expect("run LLVM fixed-width fixture");
+        assert_eq!(llvm_run.status.code(), interpreted.status.code());
+        assert_eq!(llvm_run.stdout, interpreted.stdout);
+    }
+
     std::fs::remove_dir_all(dir).expect("remove fixture directory");
 }
 
