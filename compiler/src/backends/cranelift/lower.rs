@@ -425,6 +425,14 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
 
         Instr::ToString { dst, src, from_ty } => {
             let s = ctx.get(builder, *src);
+            let from_ty = if matches!(from_ty, Ty::Unknown) {
+                let Some(inferred) = ctx.value_types.get(src) else {
+                    return false;
+                };
+                inferred
+            } else {
+                from_ty
+            };
             // Type-directed: each source type converts differently, and
             // the NIR records the type at lowering time (when it is known)
             // precisely so this backend doesn't have to rediscover it.
@@ -780,6 +788,14 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
             let Some(source_ty) = ctx.value_types.get(src) else {
                 return false;
             };
+            let payload_ty = if matches!(ty.inner, Ty::Unknown) {
+                let Some(inferred) = ctx.value_types.get(dst) else {
+                    return false;
+                };
+                inferred
+            } else {
+                &ty.inner
+            };
             let ptr = ctx.get(builder, *src);
             let tag = builder
                 .ins()
@@ -800,7 +816,7 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
             let bits = builder
                 .ins()
                 .load(clif_types::I64, MemFlagsData::new(), ptr, 8);
-            let Some(value) = load_from_i64(builder, bits, &ty.inner) else {
+            let Some(value) = load_from_i64(builder, bits, payload_ty) else {
                 return false;
             };
             ctx.set(builder, *dst, value);

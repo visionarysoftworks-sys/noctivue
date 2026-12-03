@@ -50,16 +50,70 @@ fn lowers_phi_values_through_predecessor_edges() {
 }
 
 #[test]
-fn rejects_unimplemented_aggregate_lowering_explicitly() {
+fn lowers_struct_construction_field_access_and_updates() {
     let module = lower(
-        "struct Point:\n    x: Int\n\nmain():\n    let point = Point { x: 42 }\n    print(\"{point.x}\")\n",
+        "struct Point:\n    x: Int\n    y: Int\n\nmain():\n    var point = Point { x: 1, y: 2 }\n    point.x = 40\n    print(\"{point.x + point.y}\")\n",
     );
-    let error = emit_llvm_ir(&module, &BackendOptions::default())
-        .expect_err("aggregate lowering should fail until implemented");
-    assert!(
-        error.to_string().contains("not yet supported"),
-        "unexpected aggregate diagnostic: {error}"
+    assert_eq!(compiler::backends::llvm::support_issue(&module), None);
+    let ir = emit_llvm_ir(&module, &BackendOptions::default()).expect("emit struct LLVM IR");
+    assert!(ir.contains("call i64 @noctivue_rt_alloc(i64 16)"));
+    assert!(ir.contains("inttoptr i64"));
+    assert!(ir.contains("getelementptr inbounds i8"));
+    assert!(ir.contains("store i64"));
+    assert!(ir.contains("load i64"));
+}
+
+#[test]
+fn lowers_tuple_list_indexing_and_lengths() {
+    let module = lower(
+        "main():\n    let pair = (40, 2)\n    let values = [pair[0], pair[1]]\n    let text = \"hi\"\n    print(\"{pair[0] + pair[1] + values.length + values[1] + text.length}\")\n    let floats = [1.5, 2.5]\n    if floats[0] < floats[1]:\n        print(\"float\")\n    let chars = ['a', 'b']\n    if chars[0] == 'a':\n        print(\"char\")\n",
     );
+    assert_eq!(compiler::backends::llvm::support_issue(&module), None);
+    let ir = emit_llvm_ir(&module, &BackendOptions::default()).expect("emit aggregate LLVM IR");
+    assert!(ir.contains("call i64 @noctivue_rt_alloc"));
+    assert!(ir.contains("call i64 @noctivue_rt_list_get"));
+    assert!(ir.contains("getelementptr inbounds i8"));
+    assert!(ir.contains("load i64"));
+    assert!(ir.contains("bitcast double"));
+    assert!(ir.contains("zext i32"));
+    assert!(ir.contains("trunc i64"));
+}
+
+#[test]
+fn lowers_enums_options_and_results() {
+    let module = lower(
+        "enum Shape:\n    Rectangle(Float, Int)\n    Empty\n\nfn rectangle() -> Shape:\n    Rectangle(2.5, 4)\n\nfn good() -> Result<Float, String>:\n    Ok(2.5)\n\nfn bad() -> Result<Float, String>:\n    Err(\"bad\")\n\nmain():\n    let shape = rectangle()\n    match shape:\n        Rectangle(radius, count): print(\"{radius}{count}\")\n        Empty: print(\"empty\")\n    let present = Some(1.5) ?? 0.5\n    let absent = None ?? 3.5\n    print(\"{present}{absent}\")\n    let good_result = good()\n    let bad_result = bad()\n    match good_result:\n        Ok(value): print(\"{value}\")\n        Err(message): print(message)\n    match bad_result:\n        Ok(value): print(\"{value}\")\n        Err(message): print(message)\n",
+    );
+    assert_eq!(compiler::backends::llvm::support_issue(&module), None);
+    let ir = emit_llvm_ir(&module, &BackendOptions::default()).expect("emit enum LLVM IR");
+    assert!(ir.contains("call i64 @noctivue_rt_alloc"));
+    assert!(ir.contains("icmp eq i64"));
+    assert!(ir.contains("call void @llvm.trap()"));
+    assert!(ir.contains("ret i64"));
+}
+
+#[test]
+fn keeps_question_mark_propagation_out_of_llvm_capability_claims() {
+    let module = lower(
+        "fn parse() -> Result<Int, String>:\n    Err(\"bad\")\n\nfn forward() -> Result<Int, String>:\n    let value = parse()?\n    Ok(value)\n\nmain():\n    let result = forward()\n",
+    );
+    let forward = module
+        .functions
+        .iter()
+        .find(|function| function.name == "forward")
+        .expect("forward function");
+    let payload_ty = forward
+        .blocks
+        .iter()
+        .flat_map(|block| &block.instrs)
+        .find_map(|instr| match instr {
+            compiler::nir::instr::Instr::EnumPayload { ty, .. } => Some(&ty.inner),
+            _ => None,
+        });
+    assert_eq!(payload_ty, Some(&compiler::hir::types::Ty::String));
+    assert!(compiler::backends::llvm::support_issue(&module)
+        .expect("EarlyReturn remains unsupported")
+        .contains("early_return"));
 }
 
 #[test]

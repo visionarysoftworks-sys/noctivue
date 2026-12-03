@@ -41,8 +41,8 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use cranelift_codegen::ir::{
-    types as clif_types, AbiParam, Block as ClifBlock, FuncRef, GlobalValue, InstBuilder,
-    Signature, UserFuncName,
+    condcodes::IntCC, types as clif_types, AbiParam, Block as ClifBlock, FuncRef, GlobalValue,
+    InstBuilder, MemFlagsData, Signature, UserFuncName,
 };
 use cranelift_codegen::isa::CallConv;
 use cranelift_codegen::settings::{self, Configurable};
@@ -494,6 +494,10 @@ pub fn support_issue(module: &NirModule) -> Option<String> {
         if function.blocks.is_empty() {
             return Some(format!("function `{}` has no blocks", function.name));
         }
+        let value_types = match collect_value_types(function, &function.name) {
+            Ok(types) => types,
+            Err(error) => return Some(error.to_string()),
+        };
         for (index, block) in function.blocks.iter().enumerate() {
             if index != 0 && !block.params.is_empty() {
                 return Some(format!(
@@ -505,10 +509,15 @@ pub fn support_issue(module: &NirModule) -> Option<String> {
                 if !is_supported(instr) {
                     return Some(format!("`{instr}` in function `{}`", function.name));
                 }
-                if let Instr::ToString { from_ty, .. } = instr {
-                    if !matches!(from_ty, Ty::Int | Ty::Float | Ty::Bool | Ty::String) {
+                if let Instr::ToString { src, from_ty, .. } = instr {
+                    let inferred_ty = if matches!(from_ty, Ty::Unknown) {
+                        value_types.get(src).unwrap_or(from_ty)
+                    } else {
+                        from_ty
+                    };
+                    if !matches!(inferred_ty, Ty::Int | Ty::Float | Ty::Bool | Ty::String) {
                         return Some(format!(
-                            "ToString of `{from_ty}` in function `{}`",
+                            "ToString of `{inferred_ty}` in function `{}`",
                             function.name
                         ));
                     }
@@ -674,8 +683,17 @@ fn collect_value_types(
                         types.insert(*dst, inferred);
                     }
                 }
-                Instr::TryUnwrap { dst, ty, .. } => {
-                    types.insert(*dst, ty.inner.clone());
+                Instr::TryUnwrap { dst, src, ty } => {
+                    let inferred = if matches!(ty.inner, Ty::Unknown) {
+                        match types.get(src) {
+                            Some(Ty::Option(inner)) => inner.as_ref().clone(),
+                            Some(Ty::Result(ok, _)) => ok.as_ref().clone(),
+                            _ => Ty::Unknown,
+                        }
+                    } else {
+                        ty.inner.clone()
+                    };
+                    types.insert(*dst, inferred);
                 }
                 Instr::ListIndex { dst, src, ty, .. } => {
                     if !matches!(ty.inner, Ty::Unknown) {
@@ -772,7 +790,14 @@ fn collect_value_types(
                 // None of the incoming values are typed yet — retry next pass.
                 return true;
             };
-            types.insert(*dst, merged_ty);
+            types.insert(*dst, merged_ty.clone());
+            for value in incoming_ids {
+                if let Some(previous) = types.get(value).cloned() {
+                    if let Some(refined) = merge_phi_types(&previous, &merged_ty) {
+                        types.insert(*value, refined);
+                    }
+                }
+            }
             false
         });
         if let Some(dst) = phi_type_conflict {
@@ -1117,6 +1142,27 @@ fn compile_function(
                     else_block,
                 }) => {
                     let cond_val = lower_ctx.get(&mut builder, *cond);
+                    let cond_val = match lower_ctx.value_types.get(cond) {
+                        Some(Ty::Option(_)) => {
+                            let tag = builder.ins().load(
+                                clif_types::I64,
+                                MemFlagsData::new(),
+                                cond_val,
+                                0,
+                            );
+                            builder.ins().icmp_imm_s(IntCC::NotEqual, tag, 0)
+                        }
+                        Some(Ty::Result(_, _)) => {
+                            let tag = builder.ins().load(
+                                clif_types::I64,
+                                MemFlagsData::new(),
+                                cond_val,
+                                0,
+                            );
+                            builder.ins().icmp_imm_s(IntCC::Equal, tag, 0)
+                        }
+                        _ => cond_val,
+                    };
                     // Both edges' copies are emitted before the branch.
                     // Each incoming VALUE is read here, on the current
                     // path, before either successor runs — so every value
