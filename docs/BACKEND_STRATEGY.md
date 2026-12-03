@@ -47,8 +47,8 @@ simulated by a hard-coded backend preference.
 | --- | --- | --- |
 | Scalars and arithmetic | Integer/float operations, comparisons, conversions, checked integer division/remainder | Integer/float operations, comparisons, conversions, checked integer division/remainder |
 | Calls and strings | Direct calls, strings, print, selected scalar host-I/O helpers | Direct calls, strings, print; broader runtime parity remains |
-| Control flow | Branch, conditional branch, return, leading Phi; `Switch` and `EarlyReturn` are unsupported | Branch, conditional branch, switch, return, Phi via predecessor-edge copies; `EarlyReturn` is unsupported |
-| Aggregates | Struct, tuple, and list are admitted by the current driver; enum, `Option`, and `Result` lowering exists but remains fenced by the driver | Named structs, tuple/list operations, enum tags/payloads, `Option`/`Result` constructors and extraction, `??` coalescing |
+| Control flow | Branch, conditional branch, return, `EarlyReturn`, leading Phi; `Switch` is unsupported | Branch, conditional branch, switch, return and `EarlyReturn`, Phi via predecessor-edge copies |
+| Aggregates | Struct, tuple, list, enum tags/payloads, `Option`/`Result`, and `??` on the current fixture subset | Named structs, tuple/list operations, enum tags/payloads, `Option`/`Result` constructors and extraction, `??` coalescing |
 | Native FFI | Direct extern calls are represented; ABI round-trip coverage and remaining ABI/runtime surface are still exit work | Direct calls can be represented in LLVM IR; ABI round-trip, linker, and parity coverage remain |
 | Memory and managed mode | Native aggregate memory is supported; explicit stack `Load`/`Store`, closures, and managed ARC instructions are not | Per-value stack slots are used internally; explicit NIR memory ops, closures, and managed ARC instructions are not |
 | Object/toolchain | In-process Cranelift object emission | LLVM IR plus external Clang object emission; Clang/LLVM must be installed |
@@ -59,23 +59,24 @@ managed ownership mode is complete. On 2026-12-03, Clang 23.1.7 on
 Windows/MSVC passed LLVM object emission, final linking, and aggregate
 execution with matching interpreter, VM, and Cranelift output. This verifies
 the current host target, not arbitrary Windows or cross-target triples.
-Enum, `Option`, and `Result` fixtures now execute with matching output across
-the interpreter, VM, Cranelift, and LLVM. Both native backends branch on the
-fallible value's tag rather than its non-null allocation pointer. LLVM and
-Cranelift `EarlyReturn` (`?` propagation) remain unsupported, so `?` parity is
-not claimed.
+Enum, `Option`, `Result`, and `?` propagation fixtures execute with matching
+output across the interpreter, VM, Cranelift, and LLVM. Both native backends
+branch on fallible-value tags rather than allocation pointers and lower
+`EarlyReturn` as a return from the current function. Broader runtime/ABI and
+cross-target parity remain open.
 
 ## Work required for backend completion
 
 1. **Finish Cranelift instruction coverage.** Implement or formally exclude
-   the remaining NIR operations (`Switch`, `EarlyReturn`, indirect calls,
+   the remaining NIR operations (`Switch`, indirect calls,
    explicit stack memory, and closures); verify aggregate layout and
    malformed-CFG handling. Keep unsupported cases named and explicit.
 2. **Bring LLVM to NIR parity in slices.** Named structs and tuple/list
    operations are implemented for supported layouts. Enum tags/payloads,
-   `Option`/`Result` constructors and extraction, and `??` are now covered.
-   `?` propagation (`EarlyReturn`), explicit memory operations, and native
-   FFI remain. Differential checks include Cranelift only where its current
+   `Option`/`Result` constructors and extraction, `??`, and `?` propagation
+   (`EarlyReturn`) are now covered for the current fixture subset. Explicit
+   memory operations and native FFI remain. Differential checks include
+   Cranelift only where its current
    driver admits the NIR; capability checks must continue rejecting the rest.
 3. **Make ABI behavior an exit gate.** Exercise C calls in both directions,
    including integer widths, floats, booleans/chars, symbol visibility,

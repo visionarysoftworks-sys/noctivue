@@ -435,7 +435,8 @@ fn is_supported(instr: &Instr) -> bool {
         | Instr::Branch { .. }
         | Instr::CondBranch { .. }
         | Instr::Unreachable
-        | Instr::Return { .. } => true,
+        | Instr::Return { .. }
+        | Instr::EarlyReturn { .. } => true,
         _ => false,
     }
 }
@@ -1108,12 +1109,13 @@ fn compile_function(
                 }
             }
 
-            // Terminator: Return (Step 1) or Branch/CondBranch/Unreachable
-            // (Step 2). `Switch` is deliberately still rejected — nothing
+            // Return and EarlyReturn share the function-return convention.
+            // Branch/CondBranch/Unreachable are handled structurally below.
+            // `Switch` is deliberately still rejected — nothing
             // in the frontend emits it today (NIR.md §4), and this backend
             // leaves it alone per the approved design.
             match &block.terminator {
-                Some(term @ Instr::Return { .. }) => {
+                Some(term @ (Instr::Return { .. } | Instr::EarlyReturn { .. })) => {
                     let handled = lower_instr(&mut builder, &mut lower_ctx, term);
                     if !handled {
                         return Err(CompileError::UnsupportedInstr {

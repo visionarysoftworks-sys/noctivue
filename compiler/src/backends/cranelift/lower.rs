@@ -255,6 +255,20 @@ fn load_from_i64(builder: &mut FunctionBuilder, bits: ClifValue, ty: &Ty) -> Opt
     Some(value)
 }
 
+fn lower_return(builder: &mut FunctionBuilder, ctx: &FuncLowerCtx, val: Option<ValueId>) {
+    if ctx.is_entry || ctx.ret_is_unit {
+        if let Some(value) = val {
+            ctx.get(builder, value);
+        }
+        builder.ins().return_(&[]);
+    } else if let Some(value) = val {
+        let return_value = ctx.get(builder, value);
+        builder.ins().return_(&[return_value]);
+    } else {
+        builder.ins().return_(&[]);
+    }
+}
+
 /// Lower one instruction from the straight-line category. Returns `false`
 /// if `instr` is outside this category (the driver reports that as
 /// `CompileError::UnsupportedInstr` naming the function and instruction).
@@ -888,35 +902,8 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
             call(builder, ctx.rt.http_server_shutdown, &[s]);
         }
 
-        Instr::Return { val } => {
-            // The native entry returns nothing by construction (driver's
-            // entry convention): validate the value's binding (so a
-            // dangling ValueId still fails loudly here) then drop it. A
-            // `None` in a non-Unit, non-entry function is malformed NIR —
-            // emitting bare `return_` lets the verifier reject it loudly
-            // rather than silently returning garbage.
-            if ctx.is_entry {
-                if let Some(v) = val {
-                    ctx.get(builder, *v);
-                }
-                builder.ins().return_(&[]);
-            } else if ctx.ret_is_unit {
-                if let Some(v) = val {
-                    ctx.get(builder, *v);
-                }
-                builder.ins().return_(&[]);
-            } else {
-                match val {
-                    Some(v) => {
-                        let rv = ctx.get(builder, *v);
-                        builder.ins().return_(&[rv]);
-                    }
-                    None => {
-                        builder.ins().return_(&[]);
-                    }
-                }
-            }
-        }
+        Instr::Return { val } => lower_return(builder, ctx, *val),
+        Instr::EarlyReturn { val } => lower_return(builder, ctx, Some(*val)),
 
         // Everything else belongs to a later step — including the
         // VM-only host-IO builtins and managed-mode operations:
@@ -949,7 +936,6 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
         | Instr::Switch { .. }
         | Instr::Phi { .. }
         | Instr::Unreachable
-        | Instr::EarlyReturn { .. }
         | Instr::ClosureNew { .. }
         | Instr::ClosureCall { .. }
         | Instr::CallIndirect { .. }

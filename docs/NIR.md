@@ -85,8 +85,9 @@ Notes and deliberate deviations from the v0.1 sketch:
 - Merges use explicit **`phi`** nodes (not phi-free block params):
   block `params` are populated on entry blocks and otherwise reserved.
 - `enum_payload` takes a field **index** (multi-payload variants).
-- `early_return` terminates `?`-propagation paths; it behaves like
-  `return` in the VM but marks propagation sites for later backends.
+- `early_return` terminates `?`-propagation paths and returns from the
+  current function, like `return`; it remains distinct in NIR to identify
+  propagation sites.
 - `print` exists because M0's `print`/`println` builtins lower directly
   (no stdlib to call into yet); the remaining builtins
   (`panic`/`assert`/`to_int`/…) are **not** representable yet — see §6.

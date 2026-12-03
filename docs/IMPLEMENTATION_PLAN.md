@@ -578,10 +578,10 @@ developer using only public tooling.
    this expanded LLVM path passes locally with Clang 23.1.7 on Windows/MSVC,
    including object emission, final linking, and execution. This does not
    establish arbitrary cross-target support. LLVM now lowers enum tags and
-   payloads, `Option`/`Result` constructors and extraction,    and `??`; a Clang-backed fixture now matches interpreter, VM, and
-   Cranelift output for enums, `Option`, and `Result`. `EarlyReturn`
-   (`?` propagation), broader runtime/FFI coverage, and wider backend parity
-   remain.
+   payloads, `Option`/`Result` constructors and extraction, `??`, and
+   `EarlyReturn` (`?` propagation); a Clang-backed fixture now matches
+   interpreter, VM, and Cranelift output for these cases. Broader
+   runtime/FFI coverage and wider backend parity remain.
 7. **WASM backend and web UI** — lower the same NIR to WASM, validate
    mode tagging without native pointers/syscalls, and render the widget
    tree through that target.
@@ -634,9 +634,9 @@ have LLVM lowering, with end-to-end output compared against the interpreter
 and VM, and against Cranelift for its accepted subset; Clang 23.1.7 on
 Windows/MSVC passes the Clang-gated object, link, and execution path. LLVM
 now lowers enum tags/payloads, `Option`/`Result` constructors and extraction,
-and `??`, verified across interpreter, VM, Cranelift, and LLVM. `?`
-propagation remains blocked by unsupported `EarlyReturn`; broader runtime
-and ABI parity remains open. The planner uses Cranelift for
+`??`, and `EarlyReturn` for `?` propagation, verified across interpreter,
+VM, Cranelift, and LLVM. Broader runtime and ABI parity remain open. The
+planner uses Cranelift for
 development by default and prefers LLVM for production or performance
 intents only when the module and toolchain are compatible.
 Cranelift control-flow/aggregate lowering, load-bearing borrow checking,

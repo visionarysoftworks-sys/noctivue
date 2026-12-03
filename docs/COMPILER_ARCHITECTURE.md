@@ -110,8 +110,8 @@ constructors and extraction, and `??`, then invokes Clang to produce a native
 object.
 Clang/LLVM 15 or newer must be available on `PATH`; missing tools are
 reported explicitly, with no Cranelift fallback. A Clang-backed fixture
-exercises enum/`Option`/`Result` lowering against the interpreter, VM, and
-Cranelift. `EarlyReturn` (`?` propagation), broader runtime/ABI coverage, and
+exercises enum/`Option`/`Result` lowering and `EarlyReturn` (`?` propagation)
+against the interpreter, VM, and Cranelift. Broader runtime/ABI coverage and
 full backend parity remain open. Hosted Linux CI passed the initial LLVM
 object/link and build/run checks. Clang 23.1.7 on Windows/MSVC passes native
 LLVM object emission, final linking, and aggregate execution. This validates
