@@ -1485,6 +1485,24 @@ impl<'a> FunctionEmitter<'a> {
         self.line(format!("  store {ty} {value}, ptr {address}"));
     }
 
+    fn emit_return(&mut self, val: Option<ValueId>) -> Result<(), BackendError> {
+        if self.is_entry || matches!(self.function.sig.ret.inner, Ty::Unit) {
+            if let Some(value) = val {
+                self.load(value)?;
+            }
+            self.line("  ret void");
+        } else if let Some(value) = val {
+            let (ty, value) = self.load(value)?;
+            self.line(format!("  ret {ty} {value}"));
+        } else {
+            return Err(llvm_error(format!(
+                "non-Unit function `{}` has a valueless return",
+                self.function.name
+            )));
+        }
+        Ok(())
+    }
+
     fn emit_terminator(&mut self, block: BlockId, instr: &Instr) -> Result<(), BackendError> {
         match instr {
             Instr::Branch { target } => {
@@ -1556,22 +1574,8 @@ impl<'a> FunctionEmitter<'a> {
                     self.edge_target(block, *default)
                 ));
             }
-            Instr::Return { val } => {
-                if self.is_entry || matches!(self.function.sig.ret.inner, Ty::Unit) {
-                    if let Some(value) = val {
-                        self.load(*value)?;
-                    }
-                    self.line("  ret void");
-                } else if let Some(value) = val {
-                    let (ty, value) = self.load(*value)?;
-                    self.line(format!("  ret {ty} {value}"));
-                } else {
-                    return Err(llvm_error(format!(
-                        "non-Unit function `{}` has a valueless return",
-                        self.function.name
-                    )));
-                }
-            }
+            Instr::Return { val } => self.emit_return(*val)?,
+            Instr::EarlyReturn { val } => self.emit_return(Some(*val))?,
             Instr::Unreachable => self.line("  unreachable"),
             _ => {
                 return Err(llvm_error(format!(
@@ -1858,6 +1862,7 @@ fn is_supported(instr: &Instr) -> bool {
             | Instr::CondBranch { .. }
             | Instr::Switch { .. }
             | Instr::Return { .. }
+            | Instr::EarlyReturn { .. }
             | Instr::Unreachable
     )
 }

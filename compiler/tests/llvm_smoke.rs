@@ -93,10 +93,11 @@ fn lowers_enums_options_and_results() {
 }
 
 #[test]
-fn keeps_question_mark_propagation_out_of_llvm_capability_claims() {
+fn lowers_question_mark_propagation() {
     let module = lower(
-        "fn parse() -> Result<Int, String>:\n    Err(\"bad\")\n\nfn forward() -> Result<Int, String>:\n    let value = parse()?\n    Ok(value)\n\nmain():\n    let result = forward()\n",
+        "fn parse() -> Result<Int, String>:\n    Err(\"bad\")\n\nfn forward() -> Result<Int, String>:\n    let value = parse()?\n    Ok(value)\n\nfn maybe() -> Option<Int>:\n    None\n\nfn forward_option() -> Option<Int>:\n    let value = maybe()?\n    Some(value)\n\nmain():\n    let result = forward()\n    let optional = forward_option()\n",
     );
+    assert_eq!(compiler::backends::llvm::support_issue(&module), None);
     let forward = module
         .functions
         .iter()
@@ -111,9 +112,8 @@ fn keeps_question_mark_propagation_out_of_llvm_capability_claims() {
             _ => None,
         });
     assert_eq!(payload_ty, Some(&compiler::hir::types::Ty::String));
-    assert!(compiler::backends::llvm::support_issue(&module)
-        .expect("EarlyReturn remains unsupported")
-        .contains("early_return"));
+    let ir = emit_llvm_ir(&module, &BackendOptions::default()).expect("emit EarlyReturn LLVM IR");
+    assert!(ir.contains("ret i64"));
 }
 
 #[test]

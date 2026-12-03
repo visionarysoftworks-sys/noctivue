@@ -193,6 +193,27 @@ mod tests {
             val: ValueId(0),
             ty: NirTy::native(Ty::Option(Box::new(Ty::Int))),
         });
+        let function_id = module.new_func_id();
+        let mut function = NirFunction::new(
+            function_id,
+            "forward".to_string(),
+            FuncSig::new(
+                vec![],
+                NirTy::native(Ty::Option(Box::new(Ty::Int))),
+                Mode::Native,
+            ),
+            "forward".to_string(),
+            false,
+        );
+        let block_id = module.new_block_id();
+        let mut block = Block::new(block_id);
+        block.add_instr(Instr::OptionNone {
+            dst: ValueId(0),
+            ty: NirTy::native(Ty::Option(Box::new(Ty::Int))),
+        });
+        block.set_terminator(Instr::EarlyReturn { val: ValueId(0) });
+        function.add_block(block);
+        module.add_function(function);
         module
     }
 
@@ -251,9 +272,12 @@ mod tests {
 
     #[test]
     fn release_selects_llvm_for_supported_fallible_aggregates() {
+        let module = aggregate_module();
+        assert_eq!(super::super::cranelift::driver::support_issue(&module), None);
+        assert_eq!(super::super::llvm::support_issue(&module), None);
         let plan = plan_backend_with_availability(
             BackendKind::Auto,
-            &aggregate_module(),
+            &module,
             &options(CompilationIntent::Production),
             true,
         )

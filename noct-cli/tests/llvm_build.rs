@@ -231,7 +231,68 @@ fn compares_native_and_vm_backends_for_enums_options_and_results() {
     let cranelift_executable = dir.join(format!("cranelift-enums{}", std::env::consts::EXE_SUFFIX));
     std::fs::write(
         &source,
-        "enum Shape:\n    Rectangle(Float, Int)\n    Empty\n\nfn rectangle() -> Shape:\n    Rectangle(2.5, 4)\n\nfn good() -> Result<Float, String>:\n    Ok(2.5)\n\nfn bad() -> Result<Float, String>:\n    Err(\"bad\")\n\nmain():\n    let shape = rectangle()\n    match shape:\n        Rectangle(radius, count): print(\"{radius}{count}\")\n        Empty: print(\"empty\")\n    let present = Some(1.5) ?? 0.5\n    let absent = None ?? 3.5\n    print(\"{present}{absent}\")\n    let good_result = good()\n    let bad_result = bad()\n    match good_result:\n        Ok(value): print(\"{value}\")\n        Err(message): print(message)\n    match bad_result:\n        Ok(value): print(\"{value}\")\n        Err(message): print(message)\n",
+        r#"enum Shape:
+    Rectangle(Float, Int)
+    Empty
+
+fn rectangle() -> Shape:
+    Rectangle(2.5, 4)
+
+fn good() -> Result<Float, String>:
+    Ok(2.5)
+
+fn bad() -> Result<Float, String>:
+    Err("bad")
+
+fn optional(value: Int) -> Option<Int>:
+    if value > 0:
+        Some(value)
+    else:
+        None
+
+fn optional_plus(value: Int) -> Option<Int>:
+    let unwrapped = optional(value)?
+    Some(unwrapped + 1)
+
+fn result(value: Int) -> Result<Int, String>:
+    if value > 0:
+        Ok(value)
+    else:
+        Err("bad")
+
+fn result_plus(value: Int) -> Result<Int, String>:
+    let unwrapped = result(value)?
+    Ok(unwrapped + 1)
+
+main():
+    let shape = rectangle()
+    match shape:
+        Rectangle(radius, count): print("{radius}{count}")
+        Empty: print("empty")
+    let present = Some(1.5) ?? 0.5
+    let absent = None ?? 3.5
+    print("{present}{absent}")
+    let good_result = good()
+    let bad_result = bad()
+    match good_result:
+        Ok(value): print("{value}")
+        Err(message): print(message)
+    match bad_result:
+        Ok(value): print("{value}")
+        Err(message): print(message)
+    match optional_plus(2):
+        Some(value): print("{value}")
+        None: print("none")
+    match optional_plus(0):
+        Some(value): print("{value}")
+        None: print("none")
+    match result_plus(2):
+        Ok(value): print("{value}")
+        Err(message): print(message)
+    match result_plus(0):
+        Ok(value): print("{value}")
+        Err(message): print(message)
+"#,
     )
     .expect("write fixture");
 
@@ -294,7 +355,7 @@ fn compares_native_and_vm_backends_for_enums_options_and_results() {
 
     assert_eq!(
         String::from_utf8_lossy(&interpreted.stdout),
-        "2.541.53.52.5bad"
+        "2.541.53.52.5bad3none3bad"
     );
     std::fs::remove_dir_all(dir).expect("remove fixture directory");
 }
