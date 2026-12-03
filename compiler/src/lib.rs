@@ -17,4 +17,5 @@ pub mod modules;
 pub mod nir;
 pub mod parser;
 pub mod resolver;
+pub mod sqlite;
 pub mod typeck;

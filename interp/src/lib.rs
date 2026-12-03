@@ -492,6 +492,7 @@ pub struct Interpreter {
 struct DbRegistry {
     next: u64,
     conns: HashMap<u64, rusqlite::Connection>,
+    write_locks: HashMap<u64, Arc<Mutex<()>>>,
 }
 
 impl Drop for Interpreter {
@@ -1692,20 +1693,17 @@ impl Interpreter {
                                     "cannot set busy timeout on `{path}`: {e}"
                                 )))
                             })?;
-                        // WAL journaling: readers never block on writers,
-                        // so concurrent handlers share the file without
-                        // serializing the whole load test through one
-                        // rollback-journal lock. (`:memory:` databases
-                        // report `memory` and are unaffected.)
-                        conn.execute_batch("PRAGMA journal_mode=WAL;").map_err(|e| {
-                            Box::new(Value::String(format!(
-                                "cannot set WAL mode on `{path}`: {e}"
-                            )))
-                        })?;
+                        let write_lock = compiler::sqlite::configure_connection(&conn, path)
+                            .map_err(|e| {
+                                Box::new(Value::String(format!(
+                                    "cannot set WAL mode on `{path}`: {e}"
+                                )))
+                            })?;
                         let mut registry = self.db.borrow_mut();
                         registry.next += 1;
                         let id = registry.next;
                         registry.conns.insert(id, conn);
+                        registry.write_locks.insert(id, write_lock);
                         track_up(&INTERP_DB_OPEN, &INTERP_DB_PEAK);
                         Ok(Box::new(Value::Int(id as i128)))
                     })();
@@ -1718,6 +1716,20 @@ impl Interpreter {
             "db_exec_builtin" => match (args.first(), args.get(1), args.get(2)) {
                 (Some(Value::Int(id)), Some(Value::String(sql)), Some(Value::String(params))) => {
                     let result = (|| {
+                        let write_lock = self
+                            .db
+                            .borrow()
+                            .write_locks
+                            .get(&(*id as u64))
+                            .cloned()
+                            .ok_or_else(|| {
+                                Box::new(Value::String(format!(
+                                    "unknown database handle `{id}` (was it closed?)"
+                                )))
+                            })?;
+                        let _write_guard = write_lock
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
                         let registry = self.db.borrow();
                         let conn = registry.conns.get(&(*id as u64)).ok_or_else(|| {
                             Box::new(Value::String(format!(
@@ -1780,7 +1792,17 @@ impl Interpreter {
             },
             "db_close_builtin" => match args.first() {
                 Some(Value::Int(id)) => {
-                    let removed = self.db.borrow_mut().conns.remove(&(*id as u64));
+                    let write_lock = self.db.borrow().write_locks.get(&(*id as u64)).cloned();
+                    let removed = if let Some(write_lock) = write_lock {
+                        let _write_guard = write_lock
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        let mut registry = self.db.borrow_mut();
+                        registry.write_locks.remove(&(*id as u64));
+                        registry.conns.remove(&(*id as u64))
+                    } else {
+                        None
+                    };
                     match removed {
                         Some(_) => {
                             INTERP_DB_OPEN.fetch_sub(1, Ordering::Relaxed);
