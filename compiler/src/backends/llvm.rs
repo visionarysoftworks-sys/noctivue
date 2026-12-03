@@ -622,7 +622,7 @@ impl<'a> FunctionEmitter<'a> {
 
     fn emit_instr(&mut self, instr: &Instr) -> Result<(), BackendError> {
         match instr {
-            Instr::Const { dst, value, .. } => self.emit_const(*dst, value),
+            Instr::Const { dst, value, ty } => self.emit_const(*dst, value, &ty.inner),
             Instr::Move { dst, src } => {
                 let (ty, value) = self.load(*src)?;
                 self.store(*dst, &ty, &value);
@@ -768,11 +768,30 @@ impl<'a> FunctionEmitter<'a> {
         }
     }
 
-    fn emit_const(&mut self, dst: ValueId, value: &ConstValue) -> Result<(), BackendError> {
+    fn emit_const(
+        &mut self,
+        dst: ValueId,
+        value: &ConstValue,
+        ty: &Ty,
+    ) -> Result<(), BackendError> {
         match value {
-            ConstValue::Int(value) => self.store(dst, "i64", &(*value as i64).to_string()),
+            ConstValue::Int(value) => {
+                let llvm_ty = if ty.is_integer() {
+                    llvm_ty(ty)?
+                } else {
+                    "i64"
+                };
+                self.store(dst, llvm_ty, &(*value as i64).to_string());
+            }
             ConstValue::Float(value) => {
-                self.store(dst, "double", &format!("0x{:016X}", value.to_bits()))
+                if matches!(ty, Ty::Float32) {
+                    let bits = (*value as f32).to_bits() as i32;
+                    let narrowed = self.temp();
+                    self.line(format!("  {narrowed} = bitcast i32 {bits} to float"));
+                    self.store(dst, "float", &narrowed);
+                } else {
+                    self.store(dst, "double", &format!("0x{:016X}", value.to_bits()));
+                }
             }
             ConstValue::Bool(value) => self.store(dst, "i8", if *value { "1" } else { "0" }),
             ConstValue::Char(value) => self.store(dst, "i32", &(*value as u32).to_string()),
@@ -1808,18 +1827,21 @@ fn collect_value_types(function: &NirFunction) -> Result<HashMap<ValueId, Ty>, B
         }
         for instr in block.instrs.iter().chain(block.terminator.iter()) {
             match instr {
-                Instr::Const { dst, value, .. } => {
-                    types.insert(
-                        *dst,
-                        match value {
-                            ConstValue::Int(_) => Ty::Int,
-                            ConstValue::Float(_) => Ty::Float,
-                            ConstValue::Bool(_) => Ty::Bool,
-                            ConstValue::Char(_) => Ty::Char,
-                            ConstValue::String(_) => Ty::String,
-                            ConstValue::Unit => Ty::Unit,
-                        },
-                    );
+                Instr::Const { dst, value, ty } => {
+                    let inferred = match value {
+                        ConstValue::Int(_) => Ty::Int,
+                        ConstValue::Float(_) => Ty::Float,
+                        ConstValue::Bool(_) => Ty::Bool,
+                        ConstValue::Char(_) => Ty::Char,
+                        ConstValue::String(_) => Ty::String,
+                        ConstValue::Unit => Ty::Unit,
+                    };
+                    let const_ty = match (value, &ty.inner) {
+                        (ConstValue::Int(_), ty) if ty.is_integer() => ty.clone(),
+                        (ConstValue::Float(_), ty) if ty.is_float() => ty.clone(),
+                        _ => inferred,
+                    };
+                    types.insert(*dst, const_ty);
                 }
                 Instr::Add { dst, ty, .. }
                 | Instr::Sub { dst, ty, .. }

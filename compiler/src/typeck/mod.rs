@@ -1885,21 +1885,30 @@ impl<'s> TypeChecker<'s> {
 
             // ── Struct literal: `User { id: 1, name: "Alice" }` ───────────────
             Expr::StructLit(sl) => {
-                let fields: Vec<(String, TypedExpr)> = sl
-                    .fields
-                    .iter()
-                    .filter_map(|field| match field {
-                        StructField::Named(name, val) => {
-                            Some((name.clone(), self.infer_expr(val, env)))
+                let expected_fields = match self.type_defs.get(sl.name.as_str()) {
+                    Some(TypeDef::Struct(fields)) => Some(fields.clone()),
+                    _ => None,
+                };
+                let mut fields = Vec::new();
+                for field in &sl.fields {
+                    match field {
+                        StructField::Named(name, value) => {
+                            let mut value = self.infer_expr(value, env);
+                            if let Some((_, expected)) = expected_fields
+                                .as_ref()
+                                .and_then(|fields| fields.iter().find(|(field, _)| field == name))
+                            {
+                                coerce_numeric_literal(&mut value, expected);
+                            }
+                            fields.push((name.clone(), value));
                         }
                         StructField::Spread(_) => {
                             // Spread in struct literal - type checking would need
                             // to verify the spread expression is a compatible struct
                             // For M0, we just skip spread in field list
-                            None
                         }
-                    })
-                    .collect();
+                    }
+                }
                 TypedExpr {
                     ty: Ty::Named(sl.name.clone(), vec![]),
                     kind: TypedExprKind::StructLit {
@@ -2282,17 +2291,11 @@ impl<'s> TypeChecker<'s> {
         let mut left = self.infer_expr(&bo.left, env);
         let mut right = self.infer_expr(&bo.right, env);
         if left.ty.is_integer() && right.ty.is_integer() {
-            if matches!(left.kind, TypedExprKind::IntLit(_)) {
-                coerce_numeric_literal(&mut left, &right.ty);
-            } else if matches!(right.kind, TypedExprKind::IntLit(_)) {
-                coerce_numeric_literal(&mut right, &left.ty);
-            }
+            coerce_numeric_literal(&mut left, &right.ty);
+            coerce_numeric_literal(&mut right, &left.ty);
         } else if left.ty.is_float() && right.ty.is_float() {
-            if matches!(left.kind, TypedExprKind::FloatLit(_)) {
-                coerce_numeric_literal(&mut left, &right.ty);
-            } else if matches!(right.kind, TypedExprKind::FloatLit(_)) {
-                coerce_numeric_literal(&mut right, &left.ty);
-            }
+            coerce_numeric_literal(&mut left, &right.ty);
+            coerce_numeric_literal(&mut right, &left.ty);
         }
 
         let result_ty = match &bo.op {

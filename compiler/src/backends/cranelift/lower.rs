@@ -330,16 +330,21 @@ fn lower_return(builder: &mut FunctionBuilder, ctx: &FuncLowerCtx, val: Option<V
 /// `CompileError::UnsupportedInstr` naming the function and instruction).
 pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr: &Instr) -> bool {
     match instr {
-        // NOTE: the declared `ty` is deliberately IGNORED here — the value
-        // is self-describing, and the frontend leaves some literal types
-        // as `Unknown` (observed: match-case literals), which a
-        // value↔type agreement assert tripped over. The VM does the same
-        // (it matches on the value, never the declared type), so
-        // value-derived codegen is parity-correct, not a shortcut. The
-        // declaration side (`collect_value_types`) mirrors this exactly.
-        Instr::Const { dst, value, .. } => {
+        Instr::Const { dst, value, ty } => {
+            let numeric_ty = match (value, &ty.inner) {
+                (ConstValue::Int(_), ty) if ty.is_integer() => ty.clone(),
+                (ConstValue::Float(_), ty) if ty.is_float() => ty.clone(),
+                _ => match value {
+                    ConstValue::Int(_) => Ty::Int,
+                    ConstValue::Float(_) => Ty::Float,
+                    _ => ty.inner.clone(),
+                },
+            };
             let v = match value {
-                ConstValue::Int(i) => builder.ins().iconst(clif_types::I64, *i as i64),
+                ConstValue::Int(i) => builder.ins().iconst(clif_type_for(&numeric_ty), *i as i64),
+                ConstValue::Float(f) if matches!(numeric_ty, Ty::Float32) => {
+                    builder.ins().f32const(*f as f32)
+                }
                 ConstValue::Float(f) => builder.ins().f64const(*f),
                 ConstValue::Bool(b) => builder.ins().iconst(clif_types::I8, *b as i64),
                 ConstValue::Unit => builder.ins().iconst(clif_types::I8, 0),

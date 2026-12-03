@@ -646,21 +646,21 @@ fn collect_value_types(
         }
         for instr in &block.instrs {
             match instr {
-                // Value-derived, mirroring lower_instr's Const arm: the
-                // declared ty is unreliable for literals (often Unknown),
-                // the value never lies, and the VM agrees.
-                Instr::Const { dst, value, .. } => {
-                    types.insert(
-                        *dst,
-                        match value {
-                            ConstValue::Int(_) => Ty::Int,
-                            ConstValue::Float(_) => Ty::Float,
-                            ConstValue::Bool(_) => Ty::Bool,
-                            ConstValue::Unit => Ty::Unit,
-                            ConstValue::String(_) => Ty::String,
-                            ConstValue::Char(_) => Ty::Char,
-                        },
-                    );
+                Instr::Const { dst, value, ty } => {
+                    let inferred = match value {
+                        ConstValue::Int(_) => Ty::Int,
+                        ConstValue::Float(_) => Ty::Float,
+                        ConstValue::Bool(_) => Ty::Bool,
+                        ConstValue::Unit => Ty::Unit,
+                        ConstValue::String(_) => Ty::String,
+                        ConstValue::Char(_) => Ty::Char,
+                    };
+                    let const_ty = match (value, &ty.inner) {
+                        (ConstValue::Int(_), ty) if ty.is_integer() => ty.clone(),
+                        (ConstValue::Float(_), ty) if ty.is_float() => ty.clone(),
+                        _ => inferred,
+                    };
+                    types.insert(*dst, const_ty);
                 }
                 Instr::Add { dst, ty, .. }
                 | Instr::Sub { dst, ty, .. }
