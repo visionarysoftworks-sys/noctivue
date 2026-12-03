@@ -80,11 +80,48 @@ fn is_c_abi_type(ty: &Ty, allow_unit: bool) -> bool {
     match ty {
         // Strings cross as opaque pointers to runtime headers, not as C
         // `char *`; callers must use the runtime's string interop helpers.
-        Ty::Int | Ty::UInt | Ty::Float | Ty::Bool | Ty::String => true,
+        Ty::Int | Ty::UInt | Ty::Float | Ty::Bool | Ty::Char | Ty::String => true,
         Ty::Unit => allow_unit,
         Ty::Named(name, args) if name == "Ptr" => args.len() == 1,
         _ => false,
     }
+}
+
+fn has_supported_c_abi_spelling(ty: &TypeExpr, allow_unit: bool, allow_string: bool) -> bool {
+    match ty {
+        TypeExpr::Named(name, args, _) if args.is_empty() => {
+            matches!(
+                name.as_str(),
+                "Int" | "Int64" | "UInt" | "UInt64" | "Float" | "Float64" | "Bool" | "Char"
+            ) || (allow_unit && matches!(name.as_str(), "Unit"))
+                || (allow_string && name == "String")
+        }
+        TypeExpr::Named(name, args, _) if name == "Ptr" => args.len() == 1,
+        _ => false,
+    }
+}
+
+fn is_export_c_abi_type(ty: &Ty, allow_unit: bool) -> bool {
+    match ty {
+        Ty::Int | Ty::UInt | Ty::Float | Ty::Bool | Ty::Char => true,
+        Ty::Unit => allow_unit,
+        Ty::Named(name, args) if name == "Ptr" => args.len() == 1,
+        _ => false,
+    }
+}
+
+fn unwrap_export_ref(mut item: &Item) -> &Item {
+    while let Item::Export(inner) = item {
+        item = inner;
+    }
+    item
+}
+
+fn unwrap_export(mut item: Item) -> Item {
+    while let Item::Export(inner) = item {
+        item = *inner;
+    }
+    item
 }
 
 impl<'s> TypeChecker<'s> {
@@ -184,10 +221,8 @@ impl<'s> TypeChecker<'s> {
         tc.fn_sigs
             .insert("heap_alloc_builtin".to_string(), (vec![Ty::Unknown], arc()));
         // `Arc<T> -> Arc<T>`: a new strong reference to the same object.
-        tc.fn_sigs.insert(
-            "arc_retain_builtin".to_string(),
-            (vec![arc()], arc()),
-        );
+        tc.fn_sigs
+            .insert("arc_retain_builtin".to_string(), (vec![arc()], arc()));
         // `Arc<T> -> ()`: drop one strong reference. Statement-shaped.
         tc.fn_sigs
             .insert("arc_release_builtin".to_string(), (vec![arc()], Ty::Unit));
@@ -228,11 +263,15 @@ impl<'s> TypeChecker<'s> {
         // affect the count. Traps on use-after-free (see
         // `unowned_load_builtin`), which is the deliberate difference
         // from `weak`.
-        tc.fn_sigs
-            .insert("unowned_create_builtin".to_string(), (vec![arc()], unowned()));
+        tc.fn_sigs.insert(
+            "unowned_create_builtin".to_string(),
+            (vec![arc()], unowned()),
+        );
         // `Unowned<T> -> T`: dereference, trapping if the object is gone.
-        tc.fn_sigs
-            .insert("unowned_load_builtin".to_string(), (vec![unowned()], Ty::Unknown));
+        tc.fn_sigs.insert(
+            "unowned_load_builtin".to_string(),
+            (vec![unowned()], Ty::Unknown),
+        );
         tc.fn_sigs
             .insert("run".to_string(), (vec![Ty::Unknown], Ty::Unit));
         tc.fn_sigs
@@ -260,9 +299,9 @@ impl<'s> TypeChecker<'s> {
                 Ty::Result(
                     Box::new(Ty::List(Box::new(Ty::Named(
                         "DirEntry".to_string(),
-                        Vec::new()
+                        Vec::new(),
                     )))),
-                    Box::new(Ty::String)
+                    Box::new(Ty::String),
                 ),
             ),
         );
@@ -343,13 +382,7 @@ impl<'s> TypeChecker<'s> {
         tc.fn_sigs.insert(
             "otel_export_span_builtin".to_string(),
             (
-                vec![
-                    Ty::String,
-                    Ty::String,
-                    Ty::Int,
-                    Ty::Int,
-                    Ty::String,
-                ],
+                vec![Ty::String, Ty::String, Ty::Int, Ty::Int, Ty::String],
                 Ty::Result(Box::new(Ty::String), Box::new(Ty::String)),
             ),
         );
@@ -581,7 +614,7 @@ impl<'s> TypeChecker<'s> {
 
         // Pass 2: collect all function signatures (needed for callee resolution).
         for item in &program.items {
-            match item {
+            match unwrap_export_ref(item) {
                 Item::Function(f) => {
                     let params: Vec<Ty> = f.params.iter().map(|p| self.lower_ty(&p.ty)).collect();
                     let ret = match &f.return_ty {
@@ -622,9 +655,19 @@ impl<'s> TypeChecker<'s> {
         // Pass 3: type-check each function body.
         let mut functions: Vec<Function> = Vec::new();
         for item in program.items {
+            let item = unwrap_export(item);
             if let Item::Function(f) = item {
-                let mode = if f.is_managed { Mode::Managed } else { Mode::Native };
-                if let Some(hir_fn) = self.check_function(f, false, mode) {
+                if f.is_c_abi_export {
+                    self.validate_exported_c_abi(&f);
+                }
+                let is_exported = f.is_c_abi_export;
+                let mode = if f.is_managed {
+                    Mode::Managed
+                } else {
+                    Mode::Native
+                };
+                if let Some(mut hir_fn) = self.check_function(f, false, mode) {
+                    hir_fn.is_exported = is_exported;
                     functions.push(hir_fn);
                 }
             } else if let Item::Task(t) = item {
@@ -638,6 +681,7 @@ impl<'s> TypeChecker<'s> {
                     body: FunctionBody::Block(t.body.clone()),
                     span: t.span.clone(),
                     extern_abi: None,
+                    is_c_abi_export: false,
                     is_managed: false,
                 };
                 if let Some(hir_fn) = self.check_function(f, true, Mode::Native) {
@@ -654,9 +698,10 @@ impl<'s> TypeChecker<'s> {
                         body: FunctionBody::Block(decl.body.clone()),
                         span: decl.span.clone(),
                         extern_abi: None,
+                        is_c_abi_export: false,
                         is_managed: decl.is_managed,
                     };
-if let Some(hir_fn) = self.check_function(f, false, Mode::Native) {
+                    if let Some(hir_fn) = self.check_function(f, false, Mode::Native) {
                         functions.push(hir_fn);
                     }
                 }
@@ -668,6 +713,64 @@ if let Some(hir_fn) = self.check_function(f, false, Mode::Native) {
             enums,
             traits,
             functions,
+        }
+    }
+
+    fn validate_exported_c_abi(&mut self, function: &FunctionDecl) {
+        if function.extern_abi.is_some() {
+            self.sink.emit(
+                Diagnostic::error("an imported C function cannot be re-exported as a definition")
+                    .with_span(function.span.clone(), "imported function")
+                    .with_code("E0207"),
+            );
+            return;
+        }
+        if function.is_managed || function.name == "main" {
+            self.sink.emit(
+                Diagnostic::error(
+                    "managed functions and `main` cannot be exported through the C ABI",
+                )
+                .with_span(function.span.clone(), "unsupported C ABI export")
+                .with_code("E0207"),
+            );
+        }
+        for param in &function.params {
+            let ty = self.lower_ty(&param.ty);
+            if !is_export_c_abi_type(&ty, false)
+                || !has_supported_c_abi_spelling(&param.ty, false, false)
+            {
+                self.sink.emit(
+                    Diagnostic::error(format!(
+                        "type `{ty}` is not supported in an exported C ABI parameter"
+                    ))
+                    .with_span(param.ty.span(), "unsupported C ABI parameter")
+                    .with_code("E0207"),
+                );
+            }
+        }
+        let return_ty = function
+            .return_ty
+            .as_ref()
+            .map(|ty| self.lower_ty(ty))
+            .unwrap_or(Ty::Unit);
+        if !is_export_c_abi_type(&return_ty, true)
+            || function
+                .return_ty
+                .as_ref()
+                .is_some_and(|ty| !has_supported_c_abi_spelling(ty, true, false))
+        {
+            let span = function
+                .return_ty
+                .as_ref()
+                .map(TypeExpr::span)
+                .unwrap_or(function.span.clone());
+            self.sink.emit(
+                Diagnostic::error(format!(
+                    "type `{return_ty}` is not supported as an exported C ABI return value"
+                ))
+                .with_span(span, "unsupported C ABI return type")
+                .with_code("E0207"),
+            );
         }
     }
 
@@ -847,7 +950,9 @@ if let Some(hir_fn) = self.check_function(f, false, Mode::Native) {
 
         if f.extern_abi.is_some() {
             for (param, (_, ty)) in f.params.iter().zip(&params) {
-                if !is_c_abi_type(ty, false) {
+                if !is_c_abi_type(ty, false)
+                    || !has_supported_c_abi_spelling(&param.ty, false, true)
+                {
                     self.sink.emit(
                         Diagnostic::error(format!(
                             "type `{ty}` is not supported in a C ABI parameter"
@@ -857,8 +962,16 @@ if let Some(hir_fn) = self.check_function(f, false, Mode::Native) {
                     );
                 }
             }
-            if !is_c_abi_type(&return_ty, true) {
-                let span = f.return_ty.as_ref().map(TypeExpr::span).unwrap_or(f.span.clone());
+            if !is_c_abi_type(&return_ty, true)
+                || f.return_ty
+                    .as_ref()
+                    .is_some_and(|ty| !has_supported_c_abi_spelling(ty, true, true))
+            {
+                let span = f
+                    .return_ty
+                    .as_ref()
+                    .map(TypeExpr::span)
+                    .unwrap_or(f.span.clone());
                 self.sink.emit(
                     Diagnostic::error(format!(
                         "type `{return_ty}` is not supported as a C ABI return value"
@@ -876,45 +989,45 @@ if let Some(hir_fn) = self.check_function(f, false, Mode::Native) {
             Vec::new()
         } else {
             match &f.body {
-            FunctionBody::Block(block) => {
-                let stmts = self.check_block(block, &mut env);
-                // Check that the last expression statement type-checks against
-                // the declared return type (implicit return at end of block).
-                if let Some(last) = stmts.last() {
-                    if let TypedStmtKind::Expr(_) = &last.kind {
-                        // Only check if the return type is not Unit — a plain
-                        // expression statement in a Unit function is fine.
-                        if return_ty != Ty::Unit && !last.ty.compatible_with(&return_ty) {
-                            self.emit_mismatch(
-                                &return_ty,
-                                &last.ty,
-                                &last.span,
-                                "implicit return value",
-                            );
+                FunctionBody::Block(block) => {
+                    let stmts = self.check_block(block, &mut env);
+                    // Check that the last expression statement type-checks against
+                    // the declared return type (implicit return at end of block).
+                    if let Some(last) = stmts.last() {
+                        if let TypedStmtKind::Expr(_) = &last.kind {
+                            // Only check if the return type is not Unit — a plain
+                            // expression statement in a Unit function is fine.
+                            if return_ty != Ty::Unit && !last.ty.compatible_with(&return_ty) {
+                                self.emit_mismatch(
+                                    &return_ty,
+                                    &last.ty,
+                                    &last.span,
+                                    "implicit return value",
+                                );
+                            }
                         }
                     }
+                    stmts
                 }
-                stmts
-            }
-            FunctionBody::Expr(expr) => {
-                // Single-expression body — treat as `return expr`.
-                let expr_span = expr.span();
-                let typed_expr = self.infer_expr(expr, &mut env);
-                // Check return type compatibility.
-                if !typed_expr.ty.compatible_with(&return_ty) {
-                    self.emit_mismatch(
-                        &return_ty,
-                        &typed_expr.ty,
-                        &expr_span,
-                        "single-expression body type",
-                    );
+                FunctionBody::Expr(expr) => {
+                    // Single-expression body — treat as `return expr`.
+                    let expr_span = expr.span();
+                    let typed_expr = self.infer_expr(expr, &mut env);
+                    // Check return type compatibility.
+                    if !typed_expr.ty.compatible_with(&return_ty) {
+                        self.emit_mismatch(
+                            &return_ty,
+                            &typed_expr.ty,
+                            &expr_span,
+                            "single-expression body type",
+                        );
+                    }
+                    vec![TypedStmt {
+                        ty: typed_expr.ty.clone(),
+                        kind: TypedStmtKind::Return(Some(typed_expr)),
+                        span: expr_span,
+                    }]
                 }
-                vec![TypedStmt {
-                    ty: typed_expr.ty.clone(),
-                    kind: TypedStmtKind::Return(Some(typed_expr)),
-                    span: expr_span,
-                }]
-            }
             }
         };
 
@@ -926,6 +1039,7 @@ if let Some(hir_fn) = self.check_function(f, false, Mode::Native) {
             mode,
             is_task,
             is_extern: f.extern_abi.is_some(),
+            is_exported: false,
         })
     }
 
@@ -1229,7 +1343,11 @@ if let Some(hir_fn) = self.check_function(f, false, Mode::Native) {
                 // restore the outer depth afterwards so a later `break` in
                 // the enclosing loop still validates.
                 let outer_depth = self.loop_depth;
-                let mode = if f.is_managed { Mode::Managed } else { Mode::Native };
+                let mode = if f.is_managed {
+                    Mode::Managed
+                } else {
+                    Mode::Native
+                };
                 self.check_function(f.clone(), false, mode);
                 self.loop_depth = outer_depth;
                 None // Local fn defs don't produce a statement in the parent body.
@@ -1250,6 +1368,7 @@ if let Some(hir_fn) = self.check_function(f, false, Mode::Native) {
                     body: FunctionBody::Block(t.body.clone()),
                     span: t.span.clone(),
                     extern_abi: None,
+                    is_c_abi_export: false,
                     is_managed: false,
                 };
                 let outer_depth = self.loop_depth;
@@ -1528,11 +1647,10 @@ if let Some(hir_fn) = self.check_function(f, false, Mode::Native) {
                 let elem_ty = match &obj.ty {
                     Ty::List(inner) => *inner.clone(),
                     Ty::Tuple(elements) => match &*ie.index {
-                        Expr::Literal(Literal::Int(i), _) => {
-                            usize::try_from(*i).ok()
-                                .and_then(|index| elements.get(index).cloned())
-                                .unwrap_or(Ty::Unknown)
-                        }
+                        Expr::Literal(Literal::Int(i), _) => usize::try_from(*i)
+                            .ok()
+                            .and_then(|index| elements.get(index).cloned())
+                            .unwrap_or(Ty::Unknown),
                         _ => Ty::Unknown,
                     },
                     Ty::Unknown | Ty::Error => Ty::Unknown,
@@ -1631,12 +1749,9 @@ if let Some(hir_fn) = self.check_function(f, false, Mode::Native) {
                 for (bound, label) in [(&start, "range start"), (&end, "range end")] {
                     if !matches!(bound.ty, Ty::Int | Ty::Unknown | Ty::Error) {
                         self.sink.emit(
-                            Diagnostic::error(format!(
-                                "{label} must be Int, found `{}`",
-                                bound.ty
-                            ))
-                            .with_span(bound.span.clone(), "expected Int")
-                            .with_code("E0200"),
+                            Diagnostic::error(format!("{label} must be Int, found `{}`", bound.ty))
+                                .with_span(bound.span.clone(), "expected Int")
+                                .with_code("E0200"),
                         );
                     }
                 }
@@ -1790,9 +1905,11 @@ if let Some(hir_fn) = self.check_function(f, false, Mode::Native) {
         if let Expr::Ident(name, _) = call.callee.as_ref() {
             if self.extern_functions.contains(name) && self.unsafe_depth == 0 {
                 self.sink.emit(
-                    Diagnostic::error(format!("call to foreign function `{name}` requires an unsafe block"))
-                        .with_span(call.span.clone(), "foreign call")
-                        .with_code("E0206"),
+                    Diagnostic::error(format!(
+                        "call to foreign function `{name}` requires an unsafe block"
+                    ))
+                    .with_span(call.span.clone(), "foreign call")
+                    .with_code("E0206"),
                 );
             }
         }
@@ -1855,8 +1972,7 @@ if let Some(hir_fn) = self.check_function(f, false, Mode::Native) {
         }
 
         if let Expr::Ident(name, _) = call.callee.as_ref() {
-            if let Some((enum_name, parameter_tys)) =
-                self.enum_payload_variants.get(name).cloned()
+            if let Some((enum_name, parameter_tys)) = self.enum_payload_variants.get(name).cloned()
             {
                 let payloads: Vec<TypedExpr> = call
                     .args
@@ -1931,44 +2047,44 @@ if let Some(hir_fn) = self.check_function(f, false, Mode::Native) {
         let ret_ty = match managed_ret {
             Some(ty) => ty,
             None => match &callee.ty {
-            Ty::Fn(param_tys, ret) => {
-                // Check argument count & types if signature is known.
-                if args.len() != param_tys.len() {
-                    // Argument count mismatch — emit but recover.
-                    eprintln!(
-                        "E0200: callee={:?}, expected {} args, found {}",
-                        call.callee,
-                        param_tys.len(),
-                        args.len()
-                    );
-                    self.sink.emit(
-                        Diagnostic::error(format!(
-                            "expected {} argument(s), found {}",
+                Ty::Fn(param_tys, ret) => {
+                    // Check argument count & types if signature is known.
+                    if args.len() != param_tys.len() {
+                        // Argument count mismatch — emit but recover.
+                        eprintln!(
+                            "E0200: callee={:?}, expected {} args, found {}",
+                            call.callee,
                             param_tys.len(),
                             args.len()
-                        ))
-                        .with_code("E0200"),
-                    );
-                } else {
-                    for (i, (arg, expected)) in args.iter().zip(param_tys.iter()).enumerate() {
-                        if !arg.ty.compatible_with(expected) {
-                            self.sink.emit(
-                                Diagnostic::error(format!(
-                                    "argument {} type mismatch: expected `{}`, found `{}`",
-                                    i + 1,
-                                    expected,
-                                    arg.ty
-                                ))
-                                .with_code("E0200"),
-                            );
+                        );
+                        self.sink.emit(
+                            Diagnostic::error(format!(
+                                "expected {} argument(s), found {}",
+                                param_tys.len(),
+                                args.len()
+                            ))
+                            .with_code("E0200"),
+                        );
+                    } else {
+                        for (i, (arg, expected)) in args.iter().zip(param_tys.iter()).enumerate() {
+                            if !arg.ty.compatible_with(expected) {
+                                self.sink.emit(
+                                    Diagnostic::error(format!(
+                                        "argument {} type mismatch: expected `{}`, found `{}`",
+                                        i + 1,
+                                        expected,
+                                        arg.ty
+                                    ))
+                                    .with_code("E0200"),
+                                );
+                            }
                         }
                     }
+                    *ret.clone()
                 }
-                *ret.clone()
-            }
-            Ty::Error => Ty::Error,
-            // Unknown callee type (e.g. stdlib, unresolved) — return Unknown.
-            _ => Ty::Unknown,
+                Ty::Error => Ty::Error,
+                // Unknown callee type (e.g. stdlib, unresolved) — return Unknown.
+                _ => Ty::Unknown,
             },
         };
 
@@ -1990,7 +2106,9 @@ if let Some(hir_fn) = self.check_function(f, false, Mode::Native) {
     /// rather than wrong.
     fn managed_payload(ty: &Ty) -> Ty {
         match ty {
-            Ty::Named(name, args) if args.len() == 1 && matches!(name.as_str(), "Arc" | "Weak" | "Unowned") => {
+            Ty::Named(name, args)
+                if args.len() == 1 && matches!(name.as_str(), "Arc" | "Weak" | "Unowned") =>
+            {
                 args[0].clone()
             }
             _ => Ty::Unknown,

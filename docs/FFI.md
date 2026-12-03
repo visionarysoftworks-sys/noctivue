@@ -29,13 +29,22 @@ programmer takes responsibility for upholding them.
 
 ```text
 Noctivue        C
-Int8/16/32/64   int8_t/16_t/32_t/64_t
-UInt8/16/32/64  uint8_t/16_t/32_t/64_t
-Float32/64      float / double
-Bool            (platform-defined; not guaranteed same layout as C _Bool)
-*const T        const T*
-*mut T          T*
+Int / Int64     int64_t
+UInt / UInt64   uint64_t
+Float / Float64 double
+Bool            _Bool (lowered as an 8-bit ABI value)
+Char            uint32_t
+Ptr<T>          T* (supported on 64-bit targets)
+Unit            void return
 ```
+
+The type checker currently normalizes integer and float width aliases to
+`Int`, `UInt`, and `Float`. Consequently, `Int8`/`Int16`/`Int32`,
+`UInt8`/`UInt16`/`UInt32`, and `Float32` are rejected in C ABI signatures;
+they must not be used to claim narrow-width interoperability until the
+language preserves those widths through HIR and NIR. The `Int64`,
+`UInt64`, and `Float64` spellings are accepted and use the same 64-bit
+representations as their unsuffixed forms.
 
 ## 4. Pointers
 
@@ -107,3 +116,23 @@ C++ library with a plain-function/simple-class surface (no templates)
 is called from Noctivue through a generated shim, round-tripping a
 non-trivial object without a memory-safety violation under a sanitizer
 run.
+
+## 10. Native C ABI Exports
+
+A definition declared `extern "C" export fn` is emitted by native backends
+as an externally visible C-callable symbol using the platform C calling
+convention. This is separate from ordinary `export fn` module visibility and
+from importing a foreign function with `extern "C" fn`.
+Exported functions may use the scalar and pointer types in §3; Noctivue
+strings, aggregates, generic wrappers, and managed-mode values are not
+exported by value. `main` remains the program entry point and is not an
+exportable library symbol.
+
+`noct build --emit-object[=<path>]` emits an object without linking the
+Noctivue runtime. `--target <triple>` may be combined with this mode to
+select an object target; cross-target object emission does not imply that
+the host linker or runtime can link and execute that object. The initial
+ABI verification covers 64-bit integer/floating values, booleans,
+32-bit characters, and pointers, with C calls in both directions. Narrow
+integer/float widths, 32-bit pointer targets, aggregate layout control,
+callbacks, and cross-target final linking remain open.

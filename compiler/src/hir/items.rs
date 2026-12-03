@@ -70,6 +70,8 @@ pub struct Function {
     pub is_task: bool,
     /// True for imported C-ABI declarations with no native body.
     pub is_extern: bool,
+    /// True for source-level exports that are visible as C ABI symbols.
+    pub is_exported: bool,
 }
 
 // ── Statements ────────────────────────────────────────────────────────────────

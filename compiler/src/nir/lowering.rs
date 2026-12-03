@@ -222,6 +222,11 @@ impl LoweringContext {
                 name.clone(),
                 is_extern,
             );
+            let mut nir_func = nir_func;
+            nir_func.is_exported = functions
+                .iter()
+                .find(|func| &func.name == name)
+                .is_some_and(|func| func.is_exported);
             self.module.add_function(nir_func);
         }
 

@@ -87,3 +87,20 @@ fn backend_options_configure_cranelift() {
     };
     compile_source_to_object("optimized", "fn main() -> Int:\n    42\n", &options);
 }
+
+#[test]
+fn cranelift_emits_native_objects_for_x64_windows_and_linux() {
+    let source = "extern \"C\" export fn noctivue_add(a: Int, b: Int) -> Int:\n    a + b\nmain():\n    let answer = noctivue_add(40, 2)\n";
+    for (name, triple) in [
+        ("cross_windows", "x86_64-pc-windows-msvc"),
+        ("cross_x64_linux", "x86_64-unknown-linux-gnu"),
+    ] {
+        let options = BackendOptions {
+            target: TargetSpec::Triple(triple.to_string()),
+            optimization: OptimizationLevel::Default,
+            intent: CompilationIntent::Development,
+        };
+        let object = compile_source_to_object(name, source, &options);
+        assert!(object.exists(), "Cranelift did not emit {triple} object");
+    }
+}

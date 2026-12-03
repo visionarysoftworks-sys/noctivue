@@ -129,6 +129,252 @@ fn llvm_backend_builds_and_runs_with_native_runtime() {
 }
 
 #[test]
+fn llvm_c_ffi_strlen_round_trip() {
+    let _build_lock = BUILD_LOCK.lock().expect("lock native build fixture");
+    if !clang_available() {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "CI must install Clang to validate LLVM C FFI"
+        );
+        eprintln!("skipping LLVM C FFI smoke: clang is not installed");
+        return;
+    }
+
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("noctivue-llvm-ffi-{}-{id}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("create temp directory");
+    let source = dir.join("main.nv");
+    let executable = dir.join(format!("llvm-ffi{}", std::env::consts::EXE_SUFFIX));
+    std::fs::write(
+        &source,
+        "extern \"C\" fn noctivue_rt_string_to_cstr(value: String) -> Ptr<Char>\nextern \"C\" fn strlen(value: Ptr<Char>) -> Int\n\nmain():\n    unsafe:\n        let cstr = noctivue_rt_string_to_cstr(\"native ffi\")\n        let length = strlen(cstr)\n        print(\"{length}\")\n",
+    )
+    .expect("write fixture");
+
+    let build = Command::new(PathBuf::from(env!("CARGO_BIN_EXE_noct")))
+        .arg("build")
+        .arg(&source)
+        .arg("--backend")
+        .arg("llvm")
+        .arg("-o")
+        .arg(&executable)
+        .output()
+        .expect("build LLVM C FFI fixture");
+    assert!(
+        build.status.success(),
+        "LLVM C FFI build failed:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+
+    let run = Command::new(&executable)
+        .output()
+        .expect("run LLVM C FFI fixture");
+    assert!(
+        run.status.success(),
+        "LLVM C FFI executable failed: {:?}; stderr: {}",
+        run.status.code(),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "10");
+    std::fs::remove_dir_all(dir).expect("remove fixture directory");
+}
+
+#[test]
+fn native_backends_round_trip_scalar_c_abi_in_both_directions() {
+    let _build_lock = BUILD_LOCK.lock().expect("lock native build fixture");
+    if !clang_available() {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "CI must install Clang to validate native C ABI round-trips"
+        );
+        eprintln!("skipping native C ABI round-trip: clang is not installed");
+        return;
+    }
+
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("noctivue-c-abi-{}-{id}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("create temp directory");
+    let source = dir.join("main.nv");
+    let c_source = dir.join("c_helper.c");
+    let c_object = dir.join(format!(
+        "c_helper{}",
+        if cfg!(windows) { ".obj" } else { ".o" }
+    ));
+    std::fs::write(
+        &source,
+        "extern \"C\" fn noctivue_abi_mix(number: Int, fraction: Float, flag: Bool) -> Int\nextern \"C\" export fn noctivue_add(left: Int, right: Int) -> Int:\n    left + right\nextern \"C\" export fn noctivue_float(value: Float) -> Float:\n    value\nextern \"C\" export fn noctivue_bool(value: Bool) -> Bool:\n    value\nextern \"C\" export fn noctivue_char(value: Char) -> Char:\n    value\nextern \"C\" export fn noctivue_ptr(value: Ptr<Char>) -> Ptr<Char>:\n    value\nmain():\n    unsafe:\n        let result = noctivue_abi_mix(40, 1.5, true)\n        print(\"{result}\")\n",
+    )
+    .expect("write Noctivue ABI fixture");
+    std::fs::write(
+        &c_source,
+        "#include <stdint.h>\nint64_t noctivue_abi_mix(int64_t number, double fraction, _Bool flag) { return number + (int64_t)fraction + flag; }\n",
+    )
+    .expect("write C ABI fixture");
+
+    let c_build = Command::new("clang")
+        .arg("-c")
+        .arg(&c_source)
+        .arg("-o")
+        .arg(&c_object)
+        .output()
+        .expect("compile C ABI fixture");
+    assert!(
+        c_build.status.success(),
+        "C ABI helper compilation failed:\n{}",
+        String::from_utf8_lossy(&c_build.stderr)
+    );
+
+    let runtime_native = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("runtime-native")
+        .canonicalize()
+        .expect("resolve runtime-native path");
+    let main_rs = r#"#[used]
+static ROOT_RUNTIME: unsafe extern "C" fn(*const u8) = runtime_native::noctivue_rt_print;
+
+extern "C" {
+    fn noctivue_main();
+    fn noctivue_add(left: i64, right: i64) -> i64;
+    fn noctivue_float(value: f64) -> f64;
+    fn noctivue_bool(value: bool) -> bool;
+    fn noctivue_char(value: u32) -> u32;
+    fn noctivue_ptr(value: *mut u8) -> *mut u8;
+}
+
+fn main() {
+    unsafe {
+        noctivue_main();
+        assert_eq!(noctivue_add(40, 2), 42);
+        assert_eq!(noctivue_float(1.25), 1.25);
+        assert!(noctivue_bool(true));
+        assert_eq!(noctivue_char(65), 65);
+        let pointer = 1usize as *mut u8;
+        assert_eq!(noctivue_ptr(pointer), pointer);
+    }
+}
+"#;
+
+    for backend in ["cranelift", "llvm"] {
+        let crate_dir = dir.join(backend);
+        std::fs::create_dir_all(crate_dir.join("src")).expect("create ABI caller crate");
+        let noct_object = crate_dir.join(if cfg!(windows) {
+            "noctivue.obj"
+        } else {
+            "noctivue.o"
+        });
+        std::fs::copy(&c_object, crate_dir.join(&c_object.file_name().unwrap()))
+            .expect("copy C helper object");
+        let output = Command::new(PathBuf::from(env!("CARGO_BIN_EXE_noct")))
+            .arg("build")
+            .arg(&source)
+            .arg("--backend")
+            .arg(backend)
+            .arg(format!("--emit-object={}", noct_object.display()))
+            .output()
+            .expect("emit Noctivue ABI object");
+        assert!(
+            output.status.success(),
+            "{backend} ABI object emission failed:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        std::fs::write(
+            crate_dir.join("Cargo.toml"),
+            format!(
+                "[package]\nname = \"abi_client_{backend}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nruntime-native = {{ path = {:?} }}\n",
+                runtime_native.to_string_lossy()
+            ),
+        )
+        .expect("write ABI caller manifest");
+        std::fs::write(crate_dir.join("build.rs"), r#"fn main() {
+    let root = std::env::var("CARGO_MANIFEST_DIR").unwrap();
+    println!("cargo:rustc-link-arg={}", std::path::Path::new(&root).join(if cfg!(windows) { "noctivue.obj" } else { "noctivue.o" }).display());
+    println!("cargo:rustc-link-arg={}", std::path::Path::new(&root).join(if cfg!(windows) { "c_helper.obj" } else { "c_helper.o" }).display());
+}
+"#).expect("write ABI caller build script");
+        std::fs::write(crate_dir.join("src").join("main.rs"), main_rs).expect("write ABI caller");
+
+        let caller = Command::new("cargo")
+            .arg("run")
+            .arg("--quiet")
+            .arg("--manifest-path")
+            .arg(crate_dir.join("Cargo.toml"))
+            .current_dir(&crate_dir)
+            .env(
+                "CARGO_TARGET_DIR",
+                std::env::temp_dir().join("noctivue-target-cache"),
+            )
+            .output()
+            .expect("build and run external ABI caller");
+        assert!(
+            caller.status.success(),
+            "{backend} external ABI caller failed:\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&caller.stdout),
+            String::from_utf8_lossy(&caller.stderr)
+        );
+        assert_eq!(String::from_utf8_lossy(&caller.stdout), "42");
+    }
+
+    std::fs::remove_dir_all(dir).expect("remove fixture directory");
+}
+
+#[test]
+fn cli_emits_explicit_cross_target_objects() {
+    let _build_lock = BUILD_LOCK.lock().expect("lock native build fixture");
+    if !clang_available() {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "CI must install Clang to validate cross-target object emission"
+        );
+        eprintln!("skipping CLI cross-target smoke: clang is not installed");
+        return;
+    }
+
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!(
+        "noctivue-target-objects-{}-{id}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).expect("create temp directory");
+    let source = dir.join("main.nv");
+    std::fs::write(
+        &source,
+        "extern \"C\" export fn noctivue_add(left: Int, right: Int) -> Int:\n    left + right\nmain():\n    let answer = noctivue_add(40, 2)\n",
+    )
+    .expect("write fixture");
+
+    for (backend, triple, extension) in [
+        ("cranelift", "x86_64-pc-windows-msvc", "obj"),
+        ("llvm", "aarch64-unknown-linux-gnu", "o"),
+    ] {
+        let object = dir.join(format!("{backend}.{extension}"));
+        let build = Command::new(PathBuf::from(env!("CARGO_BIN_EXE_noct")))
+            .arg("build")
+            .arg(&source)
+            .arg("--backend")
+            .arg(backend)
+            .arg("--target")
+            .arg(triple)
+            .arg(format!("--emit-object={}", object.display()))
+            .output()
+            .expect("emit target object");
+        assert!(
+            build.status.success(),
+            "{backend} failed to emit {triple} object:\n{}",
+            String::from_utf8_lossy(&build.stderr)
+        );
+        assert!(
+            std::fs::metadata(&object)
+                .expect("stat target object")
+                .len()
+                > 0,
+            "{backend} emitted an empty object for {triple}"
+        );
+    }
+
+    std::fs::remove_dir_all(dir).expect("remove fixture directory");
+}
+
+#[test]
 fn compares_native_and_vm_backends_for_aggregates() {
     let _build_lock = BUILD_LOCK.lock().expect("lock native build fixture");
     let has_clang = clang_available();

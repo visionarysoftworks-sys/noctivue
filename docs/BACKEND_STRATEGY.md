@@ -49,7 +49,7 @@ simulated by a hard-coded backend preference.
 | Calls and strings | Direct calls, strings, print, selected scalar host-I/O helpers | Direct calls, strings, print; broader runtime parity remains |
 | Control flow | Branch, conditional branch, return, `EarlyReturn`, leading Phi; `Switch` is unsupported | Branch, conditional branch, switch, return and `EarlyReturn`, Phi via predecessor-edge copies |
 | Aggregates | Struct, tuple, list, enum tags/payloads, `Option`/`Result`, and `??` on the current fixture subset | Named structs, tuple/list operations, enum tags/payloads, `Option`/`Result` constructors and extraction, `??` coalescing |
-| Native FFI | Direct extern calls are represented; ABI round-trip coverage and remaining ABI/runtime surface are still exit work | Direct calls can be represented in LLVM IR; ABI round-trip, linker, and parity coverage remain |
+| Native FFI | Imports and exported C-callable scalar/pointer functions; C-to-Noctivue and Noctivue-to-C round-trip fixtures | Imports and exported C-callable scalar/pointer functions; C-to-Noctivue and Noctivue-to-C round-trip fixtures |
 | Memory and managed mode | Native aggregate memory is supported; explicit stack `Load`/`Store`, closures, and managed ARC instructions are not | Per-value stack slots are used internally; explicit NIR memory ops, closures, and managed ARC instructions are not |
 | Object/toolchain | In-process Cranelift object emission | LLVM IR plus external Clang object emission; Clang/LLVM must be installed |
 
@@ -65,6 +65,17 @@ branch on fallible-value tags rather than allocation pointers and lower
 `EarlyReturn` as a return from the current function. Broader runtime/ABI and
 cross-target parity remain open.
 
+Native `extern "C" export fn` definitions preserve ABI visibility through
+HIR/NIR and emit externally visible C-callable symbols. Ordinary `export fn`
+continues to control module visibility. The initial ABI matrix exercises
+64-bit integers, `double`, `_Bool`, 32-bit characters, and pointers in both
+directions on the host. `noct build --emit-object[=<path>] --target <triple>`
+provides a link-free object path; Clang and Cranelift object emission is
+covered for x86_64 Windows, while LLVM also emits AArch64 Linux objects.
+`Int8`/`Int16`/`Int32`, `UInt8`/`UInt16`/`UInt32`, and `Float32` are rejected
+at the C boundary because the current HIR erases their widths. Cross-target
+final linking and 32-bit pointer ABIs remain unsupported.
+
 ## Work required for backend completion
 
 1. **Finish Cranelift instruction coverage.** Implement or formally exclude
@@ -78,9 +89,11 @@ cross-target parity remain open.
    memory operations and native FFI remain. Differential checks include
    Cranelift only where its current
    driver admits the NIR; capability checks must continue rejecting the rest.
-3. **Make ABI behavior an exit gate.** Exercise C calls in both directions,
-   including integer widths, floats, booleans/chars, symbol visibility,
-   runtime imports, target triples, and final linking on supported platforms.
+3. **Complete the ABI matrix.** The current scalar/pointer ABI round-trip,
+   exported symbol, and cross-target object-emission paths are implemented.
+   Still add true width-specific integer/float types, 32-bit pointer targets,
+   aggregate layout control, callbacks, and cross-target final linking before
+   treating ABI behavior as an exit gate.
 4. **Prove semantic parity.** Run accepted fixtures through interpreter,
    VM, Cranelift, and LLVM. Cover loops/phis, enums and `Option`/`Result`,
    string behavior, traps, ownership failures, and FFI. Where a backend's
