@@ -62,7 +62,7 @@ what the documentation still claims, and ends with a gated next-step list.
 | **M4** — Networked/data-backed apps | ✅ Landed (rescoped) | HTTP client/server, SQLite, JSON, config, log; blocking-thread executor + sync DB per the dated amendments, not the original async/Postgres wording |
 | **M5** — Production/enterprise hardening | ✅ Exit gates closed 2026-12-03 (owner-approved AI surrogate) | Hosted Docker deployment/telemetry and signed audit gates passed; clean-context onboarding surrogate created a D: project, changed/live-tested a route, and validated a fresh CI scaffold. No human second-team sign-off is claimed; resilience integration in the reference app remains follow-up work. |
 | **Phase 6.5** — Foundation reconciliation | ⚠ Mostly closed, docs stale | Import resolution, re-exports, managed-mode mirror and ARC ownership landed; `IMPLEMENTATION_PLAN.md` §9 still carries the older NO-GO verdict while §13 calls M6 unblocked |
-| **M6** — Multi-target + interop | ⚠ Started | Cranelift control-flow/aggregate work, native borrow checking, source-level C FFI, and reproducibility CI are recorded complete; the capability-aware planner is complete. LLVM lowers named structs, tuple/list operations, enum tags/payloads, `Option`/`Result`, `??`, and `?` propagation (`EarlyReturn`). Current fixtures match across interpreter, VM, Cranelift, and LLVM locally (Clang 23.1.7 on Windows/MSVC). Explicit `extern "C" export fn` definitions emit C-callable symbols; scalar/pointer C ABI calls are being expanded in both directions. Link-free target object output is added for explicit triples. Width-specific integer/float types, 32-bit pointer ABIs, cross-target final linking, WASM/web, freestanding profile, C++ shim, and multi-package workspace remain |
+| **M6** — Multi-target + interop | ⚠ Started | Cranelift control-flow/aggregate work, native borrow checking, source-level C FFI, and reproducibility CI are recorded complete; the capability-aware planner is complete. LLVM lowers named structs, tuple/list operations, enum tags/payloads, `Option`/`Result`, `??`, and `?` propagation (`EarlyReturn`). Current fixtures match across interpreter, VM, Cranelift, and LLVM locally (Clang 23.1.7 on Windows/MSVC). Explicit `extern "C" export fn` definitions emit C-callable symbols; scalar/pointer C ABI calls cover both directions, including `Int8/16/32`, `UInt8/16/32`, and `Float32`. Fixed-width types preserve their semantics across the interpreter, VM, both native backends, aggregates, and the host C ABI; hosted CI `47037469305` passed. Link-free target object output is available for explicit triples. Remaining ABI gaps include target-aware pointer widths, aggregate layout control, callbacks, and cross-target final linking; WASM/web, freestanding profile, C++ shim, and multi-package workspace also remain |
 | **M7** — Cross-ecosystem package interop | ❌ Not started | Five-tier model specified (ADR-015), no implementation |
 | **UI-S0** — ARC runtime prototype | ✅ | ARC runtime + managed builtins reachable from `.nv`, interpreter and VM |
 | **UI-S1** — Widget-tree prototype | ⚠ | `libs/ui` ownership, identity-diff, and re-render tests pass 4/4; `examples/ui_demo` runs end-to-end |
@@ -153,10 +153,14 @@ what the documentation still claims, and ends with a gated next-step list.
 9. **No native UI rendering backend.** `stdlib/gui/*.nv` are
    backend-neutral data contracts; nothing yet turns `WindowConfig` into an
    OS window or submits `DrawCommand`s to a surface (`GUI_FIRST.md`).
-10. **M6/M7 mostly not started.** REPL and script mode landed 2026-12-02
-    (`noct repl`, `noct run file.nv`); WASM/web target, freestanding embedded
-    profile, scoped C++ interop, multi-package workspaces and the
-    cross-ecosystem package tiers remain open.
+10. **M6 is active; broad target expansion remains.** The planner, native
+    ABI exports, LLVM parity slices, and fixed-width integer/float support
+    are landed; hosted CI `47037469305` passed. The next backend-foundation
+    gap is target-aware ABI layout, starting with pointer widths; WASM/web,
+    freestanding embedded profile, scoped C++ interop, and multi-package
+    workspaces remain open. M7's cross-ecosystem package tiers are not
+    started. REPL and script mode are already available through `noct repl`
+    and `noct run file.nv`.
 
 ## 5. What's next — recommended order before going deep on UI/libraries
 

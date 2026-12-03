@@ -73,8 +73,10 @@ directions on the host. `noct build --emit-object[=<path>] --target <triple>`
 provides a link-free object path; Clang and Cranelift object emission is
 covered for x86_64 Windows, while LLVM also emits AArch64 Linux objects.
 The host C ABI matrix also covers `Int8`/`Int16`/`Int32`,
-`UInt8`/`UInt16`/`UInt32`, and `Float32` in both directions. Cross-target
-final linking and 32-bit pointer ABIs remain unsupported.
+`UInt8`/`UInt16`/`UInt32`, and `Float32` in both directions. These widths
+preserve their semantics across the interpreter, VM, Cranelift, LLVM,
+aggregates, and the host C ABI. Cross-target final linking and 32-bit
+pointer ABIs remain unsupported.
 
 ## Work required for backend completion
 
@@ -90,8 +92,8 @@ final linking and 32-bit pointer ABIs remain unsupported.
    Cranelift only where its current
    driver admits the NIR; capability checks must continue rejecting the rest.
 3. **Complete the ABI matrix.** The current scalar/pointer ABI round-trip,
-   exported symbol, and cross-target object-emission paths are implemented.
-   Still add true width-specific integer/float types, 32-bit pointer targets,
+   exported symbol, cross-target object-emission, and host fixed-width
+   integer/float paths are implemented. Still add target-aware pointer widths,
    aggregate layout control, callbacks, and cross-target final linking before
    treating ABI behavior as an exit gate.
 4. **Prove semantic parity.** Run accepted fixtures through interpreter,

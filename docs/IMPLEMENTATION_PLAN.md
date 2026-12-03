@@ -646,6 +646,17 @@ parity. M5's onboarding gate is closed under the owner-authorized AI
 surrogate in §8; human sign-off is not claimed. WASM/web, freestanding
 builds, C++ interop, and multi-package workspaces remain outstanding.
 
+**Fixed-width ABI update:** commits `5315545` and `26ee090` add and complete
+`Int8`/`Int16`/`Int32`, `UInt8`/`UInt16`/`UInt32`, and `Float32` across
+typechecking, the interpreter, NIR VM, Cranelift, LLVM, aggregates, and the
+host C ABI. Hosted CI run `47037469305` passed the workspace suite,
+packaging/reproducibility checks, grammar check, and UI checks. The next
+backend-foundation slice is target-aware ABI layout: pointer-width-sensitive
+types and signatures, followed by aggregate layout, callbacks, and
+cross-target final linking. Current runtime value packing and pointer
+signatures assume 64-bit words, so this must be addressed before treating
+32-bit targets as supported.
+
 ## 11. Phase 8 — M7: Cross-Ecosystem Package Interop
 
 **Preconditions:** Phase 7/M6 exit criteria met — the WASM backend and

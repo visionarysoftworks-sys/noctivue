@@ -134,6 +134,7 @@ Noctivue runtime. `--target <triple>` may be combined with this mode to
 select an object target; cross-target object emission does not imply that
 the host linker or runtime can link and execute that object. The initial
 ABI verification covers 64-bit integer/floating values, booleans,
-32-bit characters, and pointers, with C calls in both directions. Narrow
-integer/float widths, 32-bit pointer targets, aggregate layout control,
-callbacks, and cross-target final linking remain open.
+32-bit characters, pointers, and `Int8`/`Int16`/`Int32`,
+`UInt8`/`UInt16`/`UInt32`, and `Float32`, with C calls in both directions.
+Target-aware pointer widths (including 32-bit targets), aggregate layout
+control, callbacks, and cross-target final linking remain open.
