@@ -830,8 +830,15 @@ pub fn nominal_name_of(ty: &crate::hir::types::Ty) -> Option<String> {
         Ty::Result(ok, _) => nominal_name_of(ok),
         Ty::Tuple(_) | Ty::Fn(_, _) | Ty::Unit | Ty::Unknown | Ty::Error => None,
         Ty::Int
+        | Ty::Int8
+        | Ty::Int16
+        | Ty::Int32
         | Ty::UInt
+        | Ty::UInt8
+        | Ty::UInt16
+        | Ty::UInt32
         | Ty::Float
+        | Ty::Float32
         | Ty::Bool
         | Ty::Char
         | Ty::String => None,

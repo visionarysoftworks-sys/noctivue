@@ -334,6 +334,31 @@ pub enum Value {
     Unowned(UnownedValue),
 }
 
+fn normalize_fixed_numeric(value: Value, ty: &hir::Ty) -> Value {
+    match (value, ty) {
+        (
+            Value::Int(value),
+            ty @ (hir::Ty::Int8
+            | hir::Ty::Int16
+            | hir::Ty::Int32
+            | hir::Ty::UInt8
+            | hir::Ty::UInt16
+            | hir::Ty::UInt32),
+        ) => {
+            let width = ty.integer_width().expect("fixed integer type has a width");
+            let modulus = 1i128 << width;
+            let wrapped = value.rem_euclid(modulus);
+            if ty.is_signed_integer() && wrapped >= modulus / 2 {
+                Value::Int(wrapped - modulus)
+            } else {
+                Value::Int(wrapped)
+            }
+        }
+        (Value::Float(value), hir::Ty::Float32) => Value::Float((value as f32) as f64),
+        (value, _) => value,
+    }
+}
+
 impl std::fmt::Display for Value {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -2989,8 +3014,8 @@ impl Interpreter {
     ) -> std::result::Result<Value, RuntimeError> {
         match &expr.kind {
             // ── Literals ──────────────────────────────────────────────────
-            TypedExprKind::IntLit(n) => Ok(Value::Int(*n)),
-            TypedExprKind::FloatLit(f) => Ok(Value::Float(*f)),
+            TypedExprKind::IntLit(n) => Ok(normalize_fixed_numeric(Value::Int(*n), &expr.ty)),
+            TypedExprKind::FloatLit(f) => Ok(normalize_fixed_numeric(Value::Float(*f), &expr.ty)),
             TypedExprKind::BoolLit(b) => Ok(Value::Bool(*b)),
             TypedExprKind::CharLit(c) => Ok(Value::Char(*c)),
             TypedExprKind::StringLit(s) => Ok(Value::String(s.clone())),
@@ -3082,8 +3107,8 @@ impl Interpreter {
                 let v = self.eval_expr(operand, scope, sink)?;
                 match op {
                     UnaryOp::Neg => match v {
-                        Value::Int(n) => Ok(Value::Int(-n)),
-                        Value::Float(f) => Ok(Value::Float(-f)),
+                        Value::Int(n) => Ok(normalize_fixed_numeric(Value::Int(-n), &expr.ty)),
+                        Value::Float(f) => Ok(normalize_fixed_numeric(Value::Float(-f), &expr.ty)),
                         _ => Err(RuntimeError::Panic(
                             "unary `-` requires Int or Float".to_string(),
                         )),
@@ -3330,26 +3355,50 @@ impl Interpreter {
         match op {
             // ── Arithmetic ────────────────────────────────────────────────
             BinOp::Add => match (lv, rv) {
-                (Value::Int(a), Value::Int(b)) => Ok(Value::Int(a + b)),
-                (Value::Float(a), Value::Float(b)) => Ok(Value::Float(a + b)),
-                (Value::Float(a), Value::Int(b)) => Ok(Value::Float(a + b as f64)),
-                (Value::Int(a), Value::Float(b)) => Ok(Value::Float(a as f64 + b)),
+                (Value::Int(a), Value::Int(b)) => {
+                    Ok(normalize_fixed_numeric(Value::Int(a.wrapping_add(b)), &left.ty))
+                }
+                (Value::Float(a), Value::Float(b)) => {
+                    Ok(normalize_fixed_numeric(Value::Float(a + b), &left.ty))
+                }
+                (Value::Float(a), Value::Int(b)) => {
+                    Ok(normalize_fixed_numeric(Value::Float(a + b as f64), &left.ty))
+                }
+                (Value::Int(a), Value::Float(b)) => {
+                    Ok(normalize_fixed_numeric(Value::Float(a as f64 + b), &left.ty))
+                }
                 (Value::String(a), Value::String(b)) => Ok(Value::String(a + &b)),
                 (Value::String(a), b) => Ok(Value::String(a + &format!("{b}"))),
                 _ => Err(RuntimeError::Panic("+: type mismatch".to_string())),
             },
             BinOp::Sub => match (lv, rv) {
-                (Value::Int(a), Value::Int(b)) => Ok(Value::Int(a - b)),
-                (Value::Float(a), Value::Float(b)) => Ok(Value::Float(a - b)),
-                (Value::Float(a), Value::Int(b)) => Ok(Value::Float(a - b as f64)),
-                (Value::Int(a), Value::Float(b)) => Ok(Value::Float(a as f64 - b)),
+                (Value::Int(a), Value::Int(b)) => {
+                    Ok(normalize_fixed_numeric(Value::Int(a.wrapping_sub(b)), &left.ty))
+                }
+                (Value::Float(a), Value::Float(b)) => {
+                    Ok(normalize_fixed_numeric(Value::Float(a - b), &left.ty))
+                }
+                (Value::Float(a), Value::Int(b)) => {
+                    Ok(normalize_fixed_numeric(Value::Float(a - b as f64), &left.ty))
+                }
+                (Value::Int(a), Value::Float(b)) => {
+                    Ok(normalize_fixed_numeric(Value::Float(a as f64 - b), &left.ty))
+                }
                 _ => Err(RuntimeError::Panic("-: type mismatch".to_string())),
             },
             BinOp::Mul => match (lv, rv) {
-                (Value::Int(a), Value::Int(b)) => Ok(Value::Int(a * b)),
-                (Value::Float(a), Value::Float(b)) => Ok(Value::Float(a * b)),
-                (Value::Float(a), Value::Int(b)) => Ok(Value::Float(a * b as f64)),
-                (Value::Int(a), Value::Float(b)) => Ok(Value::Float(a as f64 * b)),
+                (Value::Int(a), Value::Int(b)) => {
+                    Ok(normalize_fixed_numeric(Value::Int(a.wrapping_mul(b)), &left.ty))
+                }
+                (Value::Float(a), Value::Float(b)) => {
+                    Ok(normalize_fixed_numeric(Value::Float(a * b), &left.ty))
+                }
+                (Value::Float(a), Value::Int(b)) => {
+                    Ok(normalize_fixed_numeric(Value::Float(a * b as f64), &left.ty))
+                }
+                (Value::Int(a), Value::Float(b)) => {
+                    Ok(normalize_fixed_numeric(Value::Float(a as f64 * b), &left.ty))
+                }
                 _ => Err(RuntimeError::Panic("*: type mismatch".to_string())),
             },
             BinOp::Div => match (lv, rv) {
@@ -3357,12 +3406,18 @@ impl Interpreter {
                     if b == 0 {
                         Err(RuntimeError::Panic("division by zero".to_string()))
                     } else {
-                        Ok(Value::Int(a / b))
+                        Ok(normalize_fixed_numeric(Value::Int(a / b), &left.ty))
                     }
                 }
-                (Value::Float(a), Value::Float(b)) => Ok(Value::Float(a / b)),
-                (Value::Float(a), Value::Int(b)) => Ok(Value::Float(a / b as f64)),
-                (Value::Int(a), Value::Float(b)) => Ok(Value::Float(a as f64 / b)),
+                (Value::Float(a), Value::Float(b)) => {
+                    Ok(normalize_fixed_numeric(Value::Float(a / b), &left.ty))
+                }
+                (Value::Float(a), Value::Int(b)) => {
+                    Ok(normalize_fixed_numeric(Value::Float(a / b as f64), &left.ty))
+                }
+                (Value::Int(a), Value::Float(b)) => {
+                    Ok(normalize_fixed_numeric(Value::Float(a as f64 / b), &left.ty))
+                }
                 _ => Err(RuntimeError::Panic("/: type mismatch".to_string())),
             },
             BinOp::Rem => match (lv, rv) {
@@ -3370,10 +3425,12 @@ impl Interpreter {
                     if b == 0 {
                         Err(RuntimeError::Panic("remainder by zero".to_string()))
                     } else {
-                        Ok(Value::Int(a % b))
+                        Ok(normalize_fixed_numeric(Value::Int(a % b), &left.ty))
                     }
                 }
-                (Value::Float(a), Value::Float(b)) => Ok(Value::Float(a % b)),
+                (Value::Float(a), Value::Float(b)) => {
+                    Ok(normalize_fixed_numeric(Value::Float(a % b), &left.ty))
+                }
                 _ => Err(RuntimeError::Panic("%: type mismatch".to_string())),
             },
 
@@ -4413,6 +4470,48 @@ mod tests {
             !sink.has_errors(),
             "unexpected errors: {:#?}",
             sink.diagnostics()
+        );
+    }
+
+    #[test]
+    fn interp_fixed_width_arithmetic_wraps_and_rounds() {
+        let mut sink = DiagnosticSink::new();
+        let tokens = lexer::lex("fn main() -> Int8:\n    100 + 100\n", &mut sink);
+        let program = parse(&tokens, &mut sink);
+        let program = resolve(program, &mut sink);
+        let module = typecheck(program, &mut sink);
+        assert!(!sink.has_errors(), "diagnostics: {:#?}", sink.diagnostics());
+
+        let mut interp = Interpreter::new();
+        for function in &module.functions {
+            interp
+                .functions
+                .insert(function.name.clone(), function.clone());
+        }
+        let result = interp
+            .eval_function("main", &[], &mut sink)
+            .expect("interpret fixed-width result");
+        assert!(matches!(result, Value::Int(-56)), "result: {result:?}");
+
+        let mut sink = DiagnosticSink::new();
+        let tokens = lexer::lex("fn main() -> Float32:\n    16777216.0 + 1.0\n", &mut sink);
+        let program = parse(&tokens, &mut sink);
+        let program = resolve(program, &mut sink);
+        let module = typecheck(program, &mut sink);
+        assert!(!sink.has_errors(), "diagnostics: {:#?}", sink.diagnostics());
+
+        let mut interp = Interpreter::new();
+        for function in &module.functions {
+            interp
+                .functions
+                .insert(function.name.clone(), function.clone());
+        }
+        let result = interp
+            .eval_function("main", &[], &mut sink)
+            .expect("interpret Float32 result");
+        assert!(
+            matches!(result, Value::Float(value) if value == 16777216.0),
+            "result: {result:?}"
         );
     }
 

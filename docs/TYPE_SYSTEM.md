@@ -11,14 +11,18 @@ ordinary `null` — absence is represented with `Option<T>`.
 ## 2. Primitive Types
 
 ```text
-Int      platform-width signed integer (explicit-width Int8/16/32/64/128 available)
-UInt     platform-width unsigned integer (+ UInt8/16/32/64/128)
-Float    64-bit IEEE 754 (Float32 available explicitly)
+Int      64-bit signed integer (Int8/16/32 are distinct fixed-width types)
+UInt     64-bit unsigned integer (UInt8/16/32 are distinct fixed-width types)
+Float    64-bit IEEE 754 (Float32 is a distinct 32-bit type)
 Bool     true / false
 Char     Unicode scalar value
 String   UTF-8 text
 Unit     the empty/void type, written ()
 ```
+
+`Int64`, `UInt64`, and `Float64` are aliases for their unsuffixed forms.
+`Int128` and `UInt128` currently resolve to `Int` and `UInt`; they do not
+provide 128-bit storage.
 
 ## 3. Structs
 

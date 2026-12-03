@@ -27,8 +27,15 @@ impl std::fmt::Display for Mode {
 pub enum Ty {
     // ── Primitives ─────────────────────────────────────────────────────────
     Int,
+    Int8,
+    Int16,
+    Int32,
     UInt,
+    UInt8,
+    UInt16,
+    UInt32,
     Float,
+    Float32,
     Bool,
     Char,
     String,
@@ -63,6 +70,40 @@ pub enum Ty {
 }
 
 impl Ty {
+    pub fn is_signed_integer(&self) -> bool {
+        matches!(self, Ty::Int | Ty::Int8 | Ty::Int16 | Ty::Int32)
+    }
+
+    pub fn is_unsigned_integer(&self) -> bool {
+        matches!(self, Ty::UInt | Ty::UInt8 | Ty::UInt16 | Ty::UInt32)
+    }
+
+    pub fn is_integer(&self) -> bool {
+        self.is_signed_integer() || self.is_unsigned_integer()
+    }
+
+    pub fn is_float(&self) -> bool {
+        matches!(self, Ty::Float | Ty::Float32)
+    }
+
+    pub fn integer_width(&self) -> Option<u8> {
+        match self {
+            Ty::Int | Ty::UInt => Some(64),
+            Ty::Int8 | Ty::UInt8 => Some(8),
+            Ty::Int16 | Ty::UInt16 => Some(16),
+            Ty::Int32 | Ty::UInt32 => Some(32),
+            _ => None,
+        }
+    }
+
+    pub fn float_width(&self) -> Option<u8> {
+        match self {
+            Ty::Float32 => Some(32),
+            Ty::Float => Some(64),
+            _ => None,
+        }
+    }
+
     /// Returns `true` if this type is `Result<_, _>` or `Option<_>`, meaning
     /// the `?` operator may be applied to it.
     pub fn is_fallible(&self) -> bool {
@@ -124,8 +165,15 @@ impl std::fmt::Display for Ty {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Ty::Int => write!(f, "Int"),
+            Ty::Int8 => write!(f, "Int8"),
+            Ty::Int16 => write!(f, "Int16"),
+            Ty::Int32 => write!(f, "Int32"),
             Ty::UInt => write!(f, "UInt"),
+            Ty::UInt8 => write!(f, "UInt8"),
+            Ty::UInt16 => write!(f, "UInt16"),
+            Ty::UInt32 => write!(f, "UInt32"),
             Ty::Float => write!(f, "Float"),
+            Ty::Float32 => write!(f, "Float32"),
             Ty::Bool => write!(f, "Bool"),
             Ty::Char => write!(f, "Char"),
             Ty::String => write!(f, "String"),

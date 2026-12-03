@@ -72,8 +72,8 @@ continues to control module visibility. The initial ABI matrix exercises
 directions on the host. `noct build --emit-object[=<path>] --target <triple>`
 provides a link-free object path; Clang and Cranelift object emission is
 covered for x86_64 Windows, while LLVM also emits AArch64 Linux objects.
-`Int8`/`Int16`/`Int32`, `UInt8`/`UInt16`/`UInt32`, and `Float32` are rejected
-at the C boundary because the current HIR erases their widths. Cross-target
+The host C ABI matrix also covers `Int8`/`Int16`/`Int32`,
+`UInt8`/`UInt16`/`UInt32`, and `Float32` in both directions. Cross-target
 final linking and 32-bit pointer ABIs remain unsupported.
 
 ## Work required for backend completion

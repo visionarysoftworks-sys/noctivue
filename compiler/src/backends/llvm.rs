@@ -126,10 +126,10 @@ pub fn support_issue(module: &NirModule) -> Option<String> {
                 } else {
                     from_ty
                 };
-                if !matches!(
-                    inferred_ty,
-                    Ty::Int | Ty::UInt | Ty::Float | Ty::Bool | Ty::String
-                ) {
+                if !(inferred_ty.is_integer()
+                    || inferred_ty.is_float()
+                    || matches!(inferred_ty, Ty::Bool | Ty::String))
+                {
                     return Some(format!(
                         "ToString of `{inferred_ty}` in `{}`",
                         function.name
@@ -638,7 +638,7 @@ impl<'a> FunctionEmitter<'a> {
             Instr::Neg { dst, src, ty } => {
                 let (llvm_ty, src) = self.load(*src)?;
                 let temp = self.temp();
-                if matches!(ty.inner, Ty::Float) {
+                if ty.inner.is_float() {
                     self.line(format!("  {temp} = fneg {llvm_ty} {src}"));
                 } else {
                     self.line(format!("  {temp} = sub {llvm_ty} 0, {src}"));
@@ -674,16 +674,32 @@ impl<'a> FunctionEmitter<'a> {
                     self.store(*dst, &ty, &value);
                     return Ok(());
                 }
-                let (ty, value) = self.load(*src)?;
+                let (_, value) = self.load(*src)?;
                 let helper = match from_ty {
-                    Ty::Int | Ty::UInt => "noctivue_rt_str_from_int",
-                    Ty::Float => "noctivue_rt_str_from_float",
+                    numeric if numeric.is_integer() => "noctivue_rt_str_from_int",
+                    numeric if numeric.is_float() => "noctivue_rt_str_from_float",
                     Ty::Bool => "noctivue_rt_str_from_bool",
                     other => return Err(llvm_error(format!("ToString does not support {other}"))),
                 };
+                let value = if from_ty.is_integer() {
+                    self.extend_integer_to_i64(from_ty, &value)?
+                } else if matches!(from_ty, Ty::Float32) {
+                    let wide = self.temp();
+                    self.line(format!("  {wide} = fpext float {value} to double"));
+                    wide
+                } else {
+                    value
+                };
+                let helper_ty = if from_ty.is_float() {
+                    "double"
+                } else if matches!(from_ty, Ty::Bool) {
+                    "i8"
+                } else {
+                    "i64"
+                };
                 let temp = self.temp();
                 self.line(format!(
-                    "  {temp} = call i64 {}({ty} {value})",
+                    "  {temp} = call i64 {}({helper_ty} {value})",
                     llvm_name(helper)
                 ));
                 self.store(*dst, "i64", &temp);
@@ -790,7 +806,7 @@ impl<'a> FunctionEmitter<'a> {
         ty: &Ty,
         instr: &Instr,
     ) -> Result<(), BackendError> {
-        let (llvm_ty, lhs) = self.load(lhs)?;
+        let (ir_ty, lhs) = self.load(lhs)?;
         let (_, rhs) = self.load(rhs)?;
         if matches!(ty, Ty::String) && matches!(instr, Instr::Add { .. }) {
             let result = self.temp();
@@ -801,7 +817,7 @@ impl<'a> FunctionEmitter<'a> {
             self.store(dst, "i64", &result);
             return Ok(());
         }
-        let is_float = matches!(ty, Ty::Float);
+        let is_float = ty.is_float();
         let opcode = match instr {
             Instr::Add { .. } => {
                 if is_float {
@@ -828,39 +844,70 @@ impl<'a> FunctionEmitter<'a> {
                 if is_float {
                     "fdiv"
                 } else {
-                    let helper = if matches!(ty, Ty::UInt) {
+                    let helper = if ty.is_unsigned_integer() {
                         "noctivue_rt_checked_udiv"
                     } else {
                         "noctivue_rt_checked_sdiv"
                     };
+                    let lhs = self.extend_integer_to_i64(ty, &lhs)?;
+                    let rhs = self.extend_integer_to_i64(ty, &rhs)?;
                     let result = self.temp();
                     self.line(format!(
                         "  {result} = call i64 {}(i64 {lhs}, i64 {rhs})",
                         llvm_name(helper)
                     ));
-                    self.store(dst, "i64", &result);
+                    let result = self.truncate_integer_from_i64(ty, &result)?;
+                    self.store(dst, llvm_ty(ty)?, &result);
                     return Ok(());
                 }
             }
             Instr::Rem { .. } => {
-                let helper = match ty {
-                    Ty::Float => "noctivue_rt_frem",
-                    Ty::UInt => "noctivue_rt_checked_urem",
-                    _ => "noctivue_rt_checked_srem",
+                if ty.is_float() {
+                    let (helper_ty, lhs, rhs) = if matches!(ty, Ty::Float32) {
+                        let wide_lhs = self.temp();
+                        let wide_rhs = self.temp();
+                        self.line(format!("  {wide_lhs} = fpext float {lhs} to double"));
+                        self.line(format!("  {wide_rhs} = fpext float {rhs} to double"));
+                        ("double", wide_lhs, wide_rhs)
+                    } else {
+                        ("double", lhs, rhs)
+                    };
+                    let result = self.temp();
+                    self.line(format!(
+                        "  {result} = call double {}({helper_ty} {lhs}, {helper_ty} {rhs})",
+                        llvm_name("noctivue_rt_frem")
+                    ));
+                    let result = if matches!(ty, Ty::Float32) {
+                        let narrow = self.temp();
+                        self.line(format!("  {narrow} = fptrunc double {result} to float"));
+                        narrow
+                    } else {
+                        result
+                    };
+                    self.store(dst, llvm_ty(ty)?, &result);
+                    return Ok(());
+                }
+                let helper = if ty.is_unsigned_integer() {
+                    "noctivue_rt_checked_urem"
+                } else {
+                    "noctivue_rt_checked_srem"
                 };
+                let lhs = self.extend_integer_to_i64(ty, &lhs)?;
+                let rhs = self.extend_integer_to_i64(ty, &rhs)?;
                 let result = self.temp();
                 self.line(format!(
-                    "  {result} = call {llvm_ty} {}({llvm_ty} {lhs}, {llvm_ty} {rhs})",
+                    "  {result} = call i64 {}(i64 {lhs}, i64 {rhs})",
                     llvm_name(helper)
                 ));
-                self.store(dst, &llvm_ty, &result);
+                let result = self.truncate_integer_from_i64(ty, &result)?;
+                self.store(dst, llvm_ty(ty)?, &result);
                 return Ok(());
             }
             _ => unreachable!("emit_binary only handles binary arithmetic"),
         };
         let result = self.temp();
-        self.line(format!("  {result} = {opcode} {llvm_ty} {lhs}, {rhs}"));
-        self.store(dst, &llvm_ty, &result);
+        self.line(format!("  {result} = {opcode} {ir_ty} {lhs}, {rhs}"));
+        self.store(dst, &ir_ty, &result);
         Ok(())
     }
 
@@ -877,19 +924,17 @@ impl<'a> FunctionEmitter<'a> {
             .ok_or_else(|| llvm_error(format!("unknown type for {lhs}")))?;
         let (llvm_ty, lhs_value) = self.load(lhs)?;
         let (_, rhs_value) = self.load(rhs)?;
-        let predicate = match (source_ty, op) {
-            (Ty::UInt, CmpOp::Eq) => "eq",
-            (Ty::UInt, CmpOp::Ne) => "ne",
-            (Ty::UInt, CmpOp::Lt) => "ult",
-            (Ty::UInt, CmpOp::Le) => "ule",
-            (Ty::UInt, CmpOp::Gt) => "ugt",
-            (Ty::UInt, CmpOp::Ge) => "uge",
+        let predicate = match (source_ty.is_unsigned_integer(), op) {
             (_, CmpOp::Eq) => "eq",
             (_, CmpOp::Ne) => "ne",
-            (_, CmpOp::Lt) => "slt",
-            (_, CmpOp::Le) => "sle",
-            (_, CmpOp::Gt) => "sgt",
-            (_, CmpOp::Ge) => "sge",
+            (true, CmpOp::Lt) => "ult",
+            (true, CmpOp::Le) => "ule",
+            (true, CmpOp::Gt) => "ugt",
+            (true, CmpOp::Ge) => "uge",
+            (false, CmpOp::Lt) => "slt",
+            (false, CmpOp::Le) => "sle",
+            (false, CmpOp::Gt) => "sgt",
+            (false, CmpOp::Ge) => "sge",
         };
         let result = self.temp();
         self.line(format!(
@@ -1354,11 +1399,57 @@ impl<'a> FunctionEmitter<'a> {
         Ok(())
     }
 
+    fn extend_integer_to_i64(
+        &mut self,
+        ty: &Ty,
+        value: &str,
+    ) -> Result<String, BackendError> {
+        let width = ty
+            .integer_width()
+            .ok_or_else(|| llvm_error(format!("`{ty}` is not an integer type")))?;
+        if width == 64 {
+            return Ok(value.to_string());
+        }
+        let extended = self.temp();
+        let operation = if ty.is_signed_integer() {
+            "sext"
+        } else {
+            "zext"
+        };
+        self.line(format!(
+            "  {extended} = {operation} i{width} {value} to i64"
+        ));
+        Ok(extended)
+    }
+
+    fn truncate_integer_from_i64(
+        &mut self,
+        ty: &Ty,
+        value: &str,
+    ) -> Result<String, BackendError> {
+        let width = ty
+            .integer_width()
+            .ok_or_else(|| llvm_error(format!("`{ty}` is not an integer type")))?;
+        if width == 64 {
+            return Ok(value.to_string());
+        }
+        let narrowed = self.temp();
+        self.line(format!("  {narrowed} = trunc i64 {value} to i{width}"));
+        Ok(narrowed)
+    }
+
     fn encode_i64(&mut self, ty: &Ty, value: &str) -> Result<String, BackendError> {
         match ty {
             Ty::Float => {
                 let encoded = self.temp();
                 self.line(format!("  {encoded} = bitcast double {value} to i64"));
+                Ok(encoded)
+            }
+            Ty::Float32 => {
+                let wide = self.temp();
+                self.line(format!("  {wide} = fpext float {value} to double"));
+                let encoded = self.temp();
+                self.line(format!("  {encoded} = bitcast double {wide} to i64"));
                 Ok(encoded)
             }
             Ty::Bool | Ty::Unit => {
@@ -1370,6 +1461,9 @@ impl<'a> FunctionEmitter<'a> {
                 let encoded = self.temp();
                 self.line(format!("  {encoded} = zext i32 {value} to i64"));
                 Ok(encoded)
+            }
+            Ty::Int8 | Ty::UInt8 | Ty::Int16 | Ty::UInt16 | Ty::Int32 | Ty::UInt32 => {
+                self.extend_integer_to_i64(ty, value)
             }
             Ty::Int
             | Ty::UInt
@@ -1392,6 +1486,13 @@ impl<'a> FunctionEmitter<'a> {
                 self.line(format!("  {value} = bitcast i64 {packed} to double"));
                 Ok(value)
             }
+            Ty::Float32 => {
+                let wide = self.temp();
+                self.line(format!("  {wide} = bitcast i64 {packed} to double"));
+                let value = self.temp();
+                self.line(format!("  {value} = fptrunc double {wide} to float"));
+                Ok(value)
+            }
             Ty::Bool | Ty::Unit => {
                 let value = self.temp();
                 self.line(format!("  {value} = trunc i64 {packed} to i8"));
@@ -1401,6 +1502,9 @@ impl<'a> FunctionEmitter<'a> {
                 let value = self.temp();
                 self.line(format!("  {value} = trunc i64 {packed} to i32"));
                 Ok(value)
+            }
+            Ty::Int8 | Ty::UInt8 | Ty::Int16 | Ty::UInt16 | Ty::Int32 | Ty::UInt32 => {
+                self.truncate_integer_from_i64(ty, packed)
             }
             Ty::Int
             | Ty::UInt
@@ -1529,14 +1633,16 @@ impl<'a> FunctionEmitter<'a> {
                 then_block,
                 else_block,
             } => {
-                let (_, value) = self.load(*cond)?;
+                let (condition_ty, value) = self.load(*cond)?;
                 let condition = self.temp();
                 match self.types.get(cond) {
                     Some(Ty::Bool) => {
                         self.line(format!("  {condition} = icmp ne i8 {value}, 0"));
                     }
-                    Some(Ty::Int | Ty::UInt) => {
-                        self.line(format!("  {condition} = icmp ne i64 {value}, 0"));
+                    Some(ty) if ty.is_integer() => {
+                        self.line(format!(
+                            "  {condition} = icmp ne {condition_ty} {value}, 0"
+                        ));
                     }
                     Some(Ty::Option(_)) => {
                         let pointer = self.pointer(&value);
@@ -1891,7 +1997,8 @@ fn llvm_aggregate_issue(
     match instr {
         Instr::CondBranch { cond, .. } => {
             return match types.get(cond) {
-                Some(Ty::Bool | Ty::Int | Ty::UInt | Ty::Option(_) | Ty::Result(_, _)) => None,
+                Some(Ty::Bool | Ty::Option(_) | Ty::Result(_, _)) => None,
+                Some(ty) if ty.is_integer() => None,
                 Some(ty) => Some(format!("CondBranch does not support condition type `{ty}`")),
                 None => Some(format!("CondBranch value {cond} has no inferred type")),
             };
@@ -2186,6 +2293,9 @@ fn llvm_struct_size(fields: &[(String, Ty)]) -> Option<u64> {
 fn llvm_native_field_layout(ty: &Ty) -> Option<(u64, u64)> {
     match ty {
         Ty::Bool | Ty::Unit => Some((1, 1)),
+        Ty::Int8 | Ty::UInt8 => Some((1, 1)),
+        Ty::Int16 | Ty::UInt16 => Some((2, 2)),
+        Ty::Int32 | Ty::UInt32 | Ty::Float32 => Some((4, 4)),
         Ty::Char => Some((4, 4)),
         Ty::Int
         | Ty::UInt
@@ -2230,6 +2340,10 @@ fn merge_phi_types(left: &Ty, right: &Ty) -> Option<Ty> {
 
 fn llvm_ty(ty: &Ty) -> Result<&'static str, BackendError> {
     match ty {
+        Ty::Int8 | Ty::UInt8 => Ok("i8"),
+        Ty::Int16 | Ty::UInt16 => Ok("i16"),
+        Ty::Int32 | Ty::UInt32 | Ty::Char => Ok("i32"),
+        Ty::Float32 => Ok("float"),
         Ty::Int
         | Ty::UInt
         | Ty::String
@@ -2240,7 +2354,6 @@ fn llvm_ty(ty: &Ty) -> Result<&'static str, BackendError> {
         | Ty::Result(_, _) => Ok("i64"),
         Ty::Float => Ok("double"),
         Ty::Bool | Ty::Unit => Ok("i8"),
-        Ty::Char => Ok("i32"),
         Ty::Fn(_, _) | Ty::Unknown | Ty::Error => Err(llvm_error(format!(
             "cannot represent type `{ty}` in LLVM IR"
         ))),

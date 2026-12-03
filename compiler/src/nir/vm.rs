@@ -6,7 +6,7 @@
 use crate::http_wire::{self, WireError};
 use crate::nir::instr::{CmpOp, ConstValue, Instr};
 use crate::nir::module::NirModule;
-use crate::nir::types::{BlockId, FuncId, ValueId};
+use crate::nir::types::{BlockId, FuncId, NirTy, ValueId};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -36,6 +36,34 @@ pub enum VmValue {
     Arc(VmArcValue),
     Weak(VmWeakValue),
     Unowned(VmUnownedValue),
+}
+
+fn normalize_numeric(value: VmValue, ty: &NirTy) -> VmValue {
+    match (value, &ty.inner) {
+        (
+            VmValue::Int(value),
+            crate::hir::Ty::Int8
+            | crate::hir::Ty::Int16
+            | crate::hir::Ty::Int32
+            | crate::hir::Ty::UInt8
+            | crate::hir::Ty::UInt16
+            | crate::hir::Ty::UInt32,
+        ) => {
+            let width = ty
+                .inner
+                .integer_width()
+                .expect("fixed integer type has a width");
+            let modulus = 1i128 << width;
+            let wrapped = value.rem_euclid(modulus);
+            if ty.inner.is_signed_integer() && wrapped >= modulus / 2 {
+                VmValue::Int(wrapped - modulus)
+            } else {
+                VmValue::Int(wrapped)
+            }
+        }
+        (VmValue::Float(value), crate::hir::Ty::Float32) => VmValue::Float((value as f32) as f64),
+        (value, _) => value,
+    }
 }
 
 impl VmValue {
@@ -943,34 +971,34 @@ impl Vm {
 
     fn execute_instr(&mut self, instr: &Instr, frame: &mut CallFrame) -> Result<(), VmError> {
         match instr {
-            Instr::Add { dst, lhs, rhs, ty: _ } => {
+            Instr::Add { dst, lhs, rhs, ty } => {
                 let a = self.get_value(frame, *lhs)?;
                 let b = self.get_value(frame, *rhs)?;
-                let result = self.add_values(a, b)?;
+                let result = normalize_numeric(self.add_values(a, b)?, ty);
                 frame.locals[dst.0 as usize] = result;
             }
-            Instr::Sub { dst, lhs, rhs, ty: _ } => {
+            Instr::Sub { dst, lhs, rhs, ty } => {
                 let a = self.get_value(frame, *lhs)?;
                 let b = self.get_value(frame, *rhs)?;
-                let result = self.sub_values(a, b)?;
+                let result = normalize_numeric(self.sub_values(a, b)?, ty);
                 frame.locals[dst.0 as usize] = result;
             }
-            Instr::Mul { dst, lhs, rhs, ty: _ } => {
+            Instr::Mul { dst, lhs, rhs, ty } => {
                 let a = self.get_value(frame, *lhs)?;
                 let b = self.get_value(frame, *rhs)?;
-                let result = self.mul_values(a, b)?;
+                let result = normalize_numeric(self.mul_values(a, b)?, ty);
                 frame.locals[dst.0 as usize] = result;
             }
-            Instr::Div { dst, lhs, rhs, ty: _ } => {
+            Instr::Div { dst, lhs, rhs, ty } => {
                 let a = self.get_value(frame, *lhs)?;
                 let b = self.get_value(frame, *rhs)?;
-                let result = self.div_values(a, b)?;
+                let result = normalize_numeric(self.div_values(a, b)?, ty);
                 frame.locals[dst.0 as usize] = result;
             }
-            Instr::Rem { dst, lhs, rhs, ty: _ } => {
+            Instr::Rem { dst, lhs, rhs, ty } => {
                 let a = self.get_value(frame, *lhs)?;
                 let b = self.get_value(frame, *rhs)?;
-                let result = self.rem_values(a, b)?;
+                let result = normalize_numeric(self.rem_values(a, b)?, ty);
                 frame.locals[dst.0 as usize] = result;
             }
             Instr::ICmp { dst, op, lhs, rhs } => {
@@ -985,9 +1013,9 @@ impl Vm {
                 let result = self.fcmp_values(*op, a, b)?;
                 frame.locals[dst.0 as usize] = result;
             }
-            Instr::Neg { dst, src, ty: _ } => {
+            Instr::Neg { dst, src, ty } => {
                 let a = self.get_value(frame, *src)?;
-                let result = self.neg_value(a)?;
+                let result = normalize_numeric(self.neg_value(a)?, ty);
                 frame.locals[dst.0 as usize] = result;
             }
             Instr::Not { dst, src } => {
@@ -995,8 +1023,8 @@ impl Vm {
                 let result = self.not_value(a)?;
                 frame.locals[dst.0 as usize] = result;
             }
-            Instr::Const { dst, value, ty: _ } => {
-                frame.locals[dst.0 as usize] = self.const_to_value(value)?;
+            Instr::Const { dst, value, ty } => {
+                frame.locals[dst.0 as usize] = normalize_numeric(self.const_to_value(value)?, ty);
             }
             Instr::StackAlloc { dst, ty: _ } => {
                 let ptr = self.heap.len();

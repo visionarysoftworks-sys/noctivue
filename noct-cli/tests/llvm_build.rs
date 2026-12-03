@@ -202,12 +202,79 @@ fn native_backends_round_trip_scalar_c_abi_in_both_directions() {
     ));
     std::fs::write(
         &source,
-        "extern \"C\" fn noctivue_abi_mix(number: Int, fraction: Float, flag: Bool) -> Int\nextern \"C\" export fn noctivue_add(left: Int, right: Int) -> Int:\n    left + right\nextern \"C\" export fn noctivue_float(value: Float) -> Float:\n    value\nextern \"C\" export fn noctivue_bool(value: Bool) -> Bool:\n    value\nextern \"C\" export fn noctivue_char(value: Char) -> Char:\n    value\nextern \"C\" export fn noctivue_ptr(value: Ptr<Char>) -> Ptr<Char>:\n    value\nmain():\n    unsafe:\n        let result = noctivue_abi_mix(40, 1.5, true)\n        print(\"{result}\")\n",
+        r#"extern "C" fn noctivue_abi_mix(number: Int, fraction: Float, flag: Bool) -> Int
+extern "C" fn noctivue_abi_i8(value: Int8) -> Int8
+extern "C" fn noctivue_abi_i16(value: Int16) -> Int16
+extern "C" fn noctivue_abi_i32(value: Int32) -> Int32
+extern "C" fn noctivue_abi_u8(value: UInt8) -> UInt8
+extern "C" fn noctivue_abi_u16(value: UInt16) -> UInt16
+extern "C" fn noctivue_abi_u32(value: UInt32) -> UInt32
+extern "C" fn noctivue_abi_f32(value: Float32) -> Float32
+
+extern "C" export fn noctivue_add(left: Int, right: Int) -> Int:
+    left + right
+extern "C" export fn noctivue_float(value: Float) -> Float:
+    value
+extern "C" export fn noctivue_bool(value: Bool) -> Bool:
+    value
+extern "C" export fn noctivue_char(value: Char) -> Char:
+    value
+extern "C" export fn noctivue_ptr(value: Ptr<Char>) -> Ptr<Char>:
+    value
+extern "C" export fn noctivue_call_i8(value: Int8) -> Int8:
+    unsafe:
+        let result = noctivue_abi_i8(value)
+    result
+extern "C" export fn noctivue_call_i16(value: Int16) -> Int16:
+    unsafe:
+        let result = noctivue_abi_i16(value)
+    result
+extern "C" export fn noctivue_call_i32(value: Int32) -> Int32:
+    unsafe:
+        let result = noctivue_abi_i32(value)
+    result
+extern "C" export fn noctivue_call_u8(value: UInt8) -> UInt8:
+    unsafe:
+        let result = noctivue_abi_u8(value)
+    result
+extern "C" export fn noctivue_call_u16(value: UInt16) -> UInt16:
+    unsafe:
+        let result = noctivue_abi_u16(value)
+    result
+extern "C" export fn noctivue_call_u32(value: UInt32) -> UInt32:
+    unsafe:
+        let result = noctivue_abi_u32(value)
+    result
+extern "C" export fn noctivue_call_f32(value: Float32) -> Float32:
+    unsafe:
+        let result = noctivue_abi_f32(value)
+    result
+extern "C" export fn noctivue_double_i8(value: Int8) -> Int8:
+    value + value
+extern "C" export fn noctivue_double_u8(value: UInt8) -> UInt8:
+    value + value
+extern "C" export fn noctivue_double_f32(value: Float32) -> Float32:
+    value + value
+
+main():
+    unsafe:
+        let result = noctivue_abi_mix(40, 1.5, true)
+        print("{result}")
+"#,
     )
     .expect("write Noctivue ABI fixture");
     std::fs::write(
         &c_source,
-        "#include <stdint.h>\nint64_t noctivue_abi_mix(int64_t number, double fraction, _Bool flag) { return number + (int64_t)fraction + flag; }\n",
+        r#"#include <stdint.h>
+int64_t noctivue_abi_mix(int64_t number, double fraction, _Bool flag) { return number + (int64_t)fraction + flag; }
+int8_t noctivue_abi_i8(int8_t value) { return value; }
+int16_t noctivue_abi_i16(int16_t value) { return value; }
+int32_t noctivue_abi_i32(int32_t value) { return value; }
+uint8_t noctivue_abi_u8(uint8_t value) { return value; }
+uint16_t noctivue_abi_u16(uint16_t value) { return value; }
+uint32_t noctivue_abi_u32(uint32_t value) { return value; }
+float noctivue_abi_f32(float value) { return value; }
+"#,
     )
     .expect("write C ABI fixture");
 
@@ -239,6 +306,16 @@ extern "C" {
     fn noctivue_bool(value: bool) -> bool;
     fn noctivue_char(value: u32) -> u32;
     fn noctivue_ptr(value: *mut u8) -> *mut u8;
+    fn noctivue_call_i8(value: i8) -> i8;
+    fn noctivue_call_i16(value: i16) -> i16;
+    fn noctivue_call_i32(value: i32) -> i32;
+    fn noctivue_call_u8(value: u8) -> u8;
+    fn noctivue_call_u16(value: u16) -> u16;
+    fn noctivue_call_u32(value: u32) -> u32;
+    fn noctivue_call_f32(value: f32) -> f32;
+    fn noctivue_double_i8(value: i8) -> i8;
+    fn noctivue_double_u8(value: u8) -> u8;
+    fn noctivue_double_f32(value: f32) -> f32;
 }
 
 fn main() {
@@ -250,6 +327,16 @@ fn main() {
         assert_eq!(noctivue_char(65), 65);
         let pointer = 1usize as *mut u8;
         assert_eq!(noctivue_ptr(pointer), pointer);
+        assert_eq!(noctivue_call_i8(i8::MIN), i8::MIN);
+        assert_eq!(noctivue_call_i16(i16::MIN), i16::MIN);
+        assert_eq!(noctivue_call_i32(i32::MIN), i32::MIN);
+        assert_eq!(noctivue_call_u8(u8::MAX), u8::MAX);
+        assert_eq!(noctivue_call_u16(u16::MAX), u16::MAX);
+        assert_eq!(noctivue_call_u32(u32::MAX), u32::MAX);
+        assert_eq!(noctivue_call_f32(3.125), 3.125);
+        assert_eq!(noctivue_double_i8(100), -56);
+        assert_eq!(noctivue_double_u8(200), 144);
+        assert_eq!(noctivue_double_f32(1.25), 2.5);
     }
 }
 "#;

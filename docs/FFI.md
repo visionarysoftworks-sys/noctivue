@@ -32,19 +32,20 @@ Noctivue        C
 Int / Int64     int64_t
 UInt / UInt64   uint64_t
 Float / Float64 double
+Int8/16/32      int8_t / int16_t / int32_t
+UInt8/16/32     uint8_t / uint16_t / uint32_t
+Float32         float
 Bool            _Bool (lowered as an 8-bit ABI value)
 Char            uint32_t
 Ptr<T>          T* (supported on 64-bit targets)
 Unit            void return
 ```
 
-The type checker currently normalizes integer and float width aliases to
-`Int`, `UInt`, and `Float`. Consequently, `Int8`/`Int16`/`Int32`,
-`UInt8`/`UInt16`/`UInt32`, and `Float32` are rejected in C ABI signatures;
-they must not be used to claim narrow-width interoperability until the
-language preserves those widths through HIR and NIR. The `Int64`,
-`UInt64`, and `Float64` spellings are accepted and use the same 64-bit
-representations as their unsuffixed forms.
+`Int8`/`Int16`/`Int32`, `UInt8`/`UInt16`/`UInt32`, and `Float32` preserve
+their widths through HIR and are supported in C ABI signatures. Unsuffixed
+integer and float types, along with `Int64`, `UInt64`, and `Float64`, use
+64-bit representations. `Int128` and `UInt128` currently resolve to the
+unsuffixed integer types and are not accepted as C ABI spellings.
 
 ## 4. Pointers
 
