@@ -39,7 +39,7 @@ fn emits_scalar_calls_and_control_flow_as_llvm_ir() {
 #[test]
 fn emits_exported_c_abi_functions_with_external_linkage() {
     let module = lower(
-        "extern \"C\" export fn noctivue_add(a: Int, b: Int) -> Int:\n    a + b\nextern \"C\" export fn noctivue_float(value: Float) -> Float:\n    value\nextern \"C\" export fn noctivue_bool(value: Bool) -> Bool:\n    value\nextern \"C\" export fn noctivue_char(value: Char) -> Char:\n    value\nmain():\n    let answer = noctivue_add(40, 2)\n",
+        "extern \"C\" export fn noctivue_add(a: Int, b: Int) -> Int:\n    a + b\nextern \"C\" export fn noctivue_float(value: Float) -> Float:\n    value\nextern \"C\" export fn noctivue_bool(value: Bool) -> Bool:\n    value\nextern \"C\" export fn noctivue_char(value: Char) -> Char:\n    value\nextern \"C\" export fn noctivue_i8(value: Int8) -> Int8:\n    value\nextern \"C\" export fn noctivue_i16(value: Int16) -> Int16:\n    value\nextern \"C\" export fn noctivue_i32(value: Int32) -> Int32:\n    value\nextern \"C\" export fn noctivue_u8(value: UInt8) -> UInt8:\n    value\nextern \"C\" export fn noctivue_u16(value: UInt16) -> UInt16:\n    value\nextern \"C\" export fn noctivue_u32(value: UInt32) -> UInt32:\n    value\nextern \"C\" export fn noctivue_f32(value: Float32) -> Float32:\n    value\nmain():\n    let answer = noctivue_add(40, 2)\n",
     );
     assert_eq!(compiler::backends::llvm::support_issue(&module), None);
     let ir = emit_llvm_ir(&module, &BackendOptions::default()).expect("emit exported LLVM IR");
@@ -47,6 +47,13 @@ fn emits_exported_c_abi_functions_with_external_linkage() {
     assert!(ir.contains("define double @noctivue_float(double %arg0)"));
     assert!(ir.contains("define i8 @noctivue_bool(i8 %arg0)"));
     assert!(ir.contains("define i32 @noctivue_char(i32 %arg0)"));
+    assert!(ir.contains("define i8 @noctivue_i8(i8 %arg0)"));
+    assert!(ir.contains("define i16 @noctivue_i16(i16 %arg0)"));
+    assert!(ir.contains("define i32 @noctivue_i32(i32 %arg0)"));
+    assert!(ir.contains("define i8 @noctivue_u8(i8 %arg0)"));
+    assert!(ir.contains("define i16 @noctivue_u16(i16 %arg0)"));
+    assert!(ir.contains("define i32 @noctivue_u32(i32 %arg0)"));
+    assert!(ir.contains("define float @noctivue_f32(float %arg0)"));
     assert!(!ir.contains("define internal i64 @noctivue_add"));
 }
 

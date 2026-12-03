@@ -80,7 +80,19 @@ fn is_c_abi_type(ty: &Ty, allow_unit: bool) -> bool {
     match ty {
         // Strings cross as opaque pointers to runtime headers, not as C
         // `char *`; callers must use the runtime's string interop helpers.
-        Ty::Int | Ty::UInt | Ty::Float | Ty::Bool | Ty::Char | Ty::String => true,
+        Ty::Int
+        | Ty::Int8
+        | Ty::Int16
+        | Ty::Int32
+        | Ty::UInt
+        | Ty::UInt8
+        | Ty::UInt16
+        | Ty::UInt32
+        | Ty::Float
+        | Ty::Float32
+        | Ty::Bool
+        | Ty::Char
+        | Ty::String => true,
         Ty::Unit => allow_unit,
         Ty::Named(name, args) if name == "Ptr" => args.len() == 1,
         _ => false,
@@ -92,7 +104,21 @@ fn has_supported_c_abi_spelling(ty: &TypeExpr, allow_unit: bool, allow_string: b
         TypeExpr::Named(name, args, _) if args.is_empty() => {
             matches!(
                 name.as_str(),
-                "Int" | "Int64" | "UInt" | "UInt64" | "Float" | "Float64" | "Bool" | "Char"
+                "Int"
+                    | "Int8"
+                    | "Int16"
+                    | "Int32"
+                    | "Int64"
+                    | "UInt"
+                    | "UInt8"
+                    | "UInt16"
+                    | "UInt32"
+                    | "UInt64"
+                    | "Float"
+                    | "Float32"
+                    | "Float64"
+                    | "Bool"
+                    | "Char"
             ) || (allow_unit && matches!(name.as_str(), "Unit"))
                 || (allow_string && name == "String")
         }
@@ -103,7 +129,18 @@ fn has_supported_c_abi_spelling(ty: &TypeExpr, allow_unit: bool, allow_string: b
 
 fn is_export_c_abi_type(ty: &Ty, allow_unit: bool) -> bool {
     match ty {
-        Ty::Int | Ty::UInt | Ty::Float | Ty::Bool | Ty::Char => true,
+        Ty::Int
+        | Ty::Int8
+        | Ty::Int16
+        | Ty::Int32
+        | Ty::UInt
+        | Ty::UInt8
+        | Ty::UInt16
+        | Ty::UInt32
+        | Ty::Float
+        | Ty::Float32
+        | Ty::Bool
+        | Ty::Char => true,
         Ty::Unit => allow_unit,
         Ty::Named(name, args) if name == "Ptr" => args.len() == 1,
         _ => false,
@@ -122,6 +159,70 @@ fn unwrap_export(mut item: Item) -> Item {
         item = *inner;
     }
     item
+}
+
+fn coerce_numeric_literal(expr: &mut TypedExpr, expected: &Ty) {
+    match &mut expr.kind {
+        TypedExprKind::IntLit(value) => {
+            if let Some(width) = expected.integer_width() {
+                let fits = if expected.is_signed_integer() {
+                    let min = -(1i128 << (width - 1));
+                    let max = (1i128 << (width - 1)) - 1;
+                    (min..=max).contains(value)
+                } else {
+                    *value >= 0 && *value <= (1i128 << width) - 1
+                };
+                if fits {
+                    expr.ty = expected.clone();
+                }
+            }
+        }
+        TypedExprKind::FloatLit(_) if matches!(expected, Ty::Float32) => {
+            expr.ty = Ty::Float32;
+        }
+        TypedExprKind::UnaryOp {
+            op: crate::ast::UnaryOp::Neg,
+            operand,
+        } => {
+            if let TypedExprKind::IntLit(value) = &operand.kind {
+                if expected.is_signed_integer() {
+                    let min = -(1i128 << (expected.integer_width().unwrap() - 1));
+                    if value
+                        .checked_neg()
+                        .map_or(false, |negated| (min..=0).contains(&negated))
+                    {
+                        operand.ty = expected.clone();
+                        expr.ty = expected.clone();
+                    }
+                }
+            } else {
+                coerce_numeric_literal(operand, expected);
+                if operand.ty.compatible_with(expected) {
+                    expr.ty = expected.clone();
+                }
+            }
+        }
+        TypedExprKind::BinOp {
+            op,
+            left,
+            right,
+        } if matches!(
+            op,
+            crate::ast::BinOp::Add
+                | crate::ast::BinOp::Sub
+                | crate::ast::BinOp::Mul
+                | crate::ast::BinOp::Div
+                | crate::ast::BinOp::Rem
+        ) && (expected.is_integer() || expected.is_float()) =>
+        {
+            coerce_numeric_literal(left, expected);
+            coerce_numeric_literal(right, expected);
+            if left.ty.compatible_with(expected) && right.ty.compatible_with(expected) {
+                expr.ty = expected.clone();
+            }
+        }
+        _ => {}
+    }
 }
 
 impl<'s> TypeChecker<'s> {
@@ -886,9 +987,16 @@ impl<'s> TypeChecker<'s> {
             TypeExpr::Named(name, args, _) => {
                 let lowered_args: Vec<Ty> = args.iter().map(|a| self.lower_ty(a)).collect();
                 match name.as_str() {
-                    "Int" | "Int8" | "Int16" | "Int32" | "Int64" | "Int128" => Ty::Int,
-                    "UInt" | "UInt8" | "UInt16" | "UInt32" | "UInt64" | "UInt128" => Ty::UInt,
-                    "Float" | "Float32" | "Float64" => Ty::Float,
+                    "Int" | "Int64" | "Int128" => Ty::Int,
+                    "Int8" => Ty::Int8,
+                    "Int16" => Ty::Int16,
+                    "Int32" => Ty::Int32,
+                    "UInt" | "UInt64" | "UInt128" => Ty::UInt,
+                    "UInt8" => Ty::UInt8,
+                    "UInt16" => Ty::UInt16,
+                    "UInt32" => Ty::UInt32,
+                    "Float" | "Float64" => Ty::Float,
+                    "Float32" => Ty::Float32,
                     "Bool" => Ty::Bool,
                     "Char" => Ty::Char,
                     "String" => Ty::String,
@@ -990,11 +1098,13 @@ impl<'s> TypeChecker<'s> {
         } else {
             match &f.body {
                 FunctionBody::Block(block) => {
-                    let stmts = self.check_block(block, &mut env);
+                    let mut stmts = self.check_block(block, &mut env);
                     // Check that the last expression statement type-checks against
                     // the declared return type (implicit return at end of block).
-                    if let Some(last) = stmts.last() {
-                        if let TypedStmtKind::Expr(_) = &last.kind {
+                    if let Some(last) = stmts.last_mut() {
+                        if let TypedStmtKind::Expr(expr) = &mut last.kind {
+                            coerce_numeric_literal(expr, &return_ty);
+                            last.ty = expr.ty.clone();
                             // Only check if the return type is not Unit — a plain
                             // expression statement in a Unit function is fine.
                             if return_ty != Ty::Unit && !last.ty.compatible_with(&return_ty) {
@@ -1012,7 +1122,8 @@ impl<'s> TypeChecker<'s> {
                 FunctionBody::Expr(expr) => {
                     // Single-expression body — treat as `return expr`.
                     let expr_span = expr.span();
-                    let typed_expr = self.infer_expr(expr, &mut env);
+                    let mut typed_expr = self.infer_expr(expr, &mut env);
+                    coerce_numeric_literal(&mut typed_expr, &return_ty);
                     // Check return type compatibility.
                     if !typed_expr.ty.compatible_with(&return_ty) {
                         self.emit_mismatch(
@@ -1059,9 +1170,10 @@ impl<'s> TypeChecker<'s> {
         match stmt {
             // ── let ──────────────────────────────────────────────────────────
             Stmt::Let(ls) => {
-                let value_expr = self.infer_expr(&ls.value, env);
+                let mut value_expr = self.infer_expr(&ls.value, env);
                 let bind_ty = if let Some(ann) = &ls.ty {
                     let ann_ty = self.lower_ty(ann);
+                    coerce_numeric_literal(&mut value_expr, &ann_ty);
                     if !value_expr.ty.compatible_with(&ann_ty) {
                         self.emit_mismatch(&ann_ty, &value_expr.ty, &ls.span, "let binding");
                     }
@@ -1083,9 +1195,10 @@ impl<'s> TypeChecker<'s> {
 
             // ── var ──────────────────────────────────────────────────────────
             Stmt::Var(vs) => {
-                let value_expr = self.infer_expr(&vs.value, env);
+                let mut value_expr = self.infer_expr(&vs.value, env);
                 let bind_ty = if let Some(ann) = &vs.ty {
                     let ann_ty = self.lower_ty(ann);
+                    coerce_numeric_literal(&mut value_expr, &ann_ty);
                     if !value_expr.ty.compatible_with(&ann_ty) {
                         self.emit_mismatch(&ann_ty, &value_expr.ty, &vs.span, "var binding");
                     }
@@ -1139,7 +1252,10 @@ impl<'s> TypeChecker<'s> {
 
             // ── return ───────────────────────────────────────────────────────
             Stmt::Return(rs) => {
-                let typed_val = rs.value.as_ref().map(|e| self.infer_expr(e, env));
+                let mut typed_val = rs.value.as_ref().map(|e| self.infer_expr(e, env));
+                if let Some(value) = &mut typed_val {
+                    coerce_numeric_literal(value, &env.return_ty);
+                }
                 let ret_ty = typed_val.as_ref().map_or(Ty::Unit, |e| e.ty.clone());
 
                 if !ret_ty.compatible_with(&env.return_ty) {
@@ -1156,7 +1272,8 @@ impl<'s> TypeChecker<'s> {
             // ── assignment ───────────────────────────────────────────────────
             Stmt::Assign(as_) => {
                 let target = self.infer_expr(&as_.target, env);
-                let value = self.infer_expr(&as_.value, env);
+                let mut value = self.infer_expr(&as_.value, env);
+                coerce_numeric_literal(&mut value, &target.ty);
                 if !value.ty.compatible_with(&target.ty) {
                     self.emit_mismatch(&target.ty, &value.ty, &as_.span, "assignment");
                 }
@@ -1974,7 +2091,7 @@ impl<'s> TypeChecker<'s> {
         if let Expr::Ident(name, _) = call.callee.as_ref() {
             if let Some((enum_name, parameter_tys)) = self.enum_payload_variants.get(name).cloned()
             {
-                let payloads: Vec<TypedExpr> = call
+                let mut payloads: Vec<TypedExpr> = call
                     .args
                     .iter()
                     .map(|arg| self.infer_expr(&arg.value, env))
@@ -1991,8 +2108,9 @@ impl<'s> TypeChecker<'s> {
                     );
                 } else {
                     for (index, (payload, expected)) in
-                        payloads.iter().zip(&parameter_tys).enumerate()
+                        payloads.iter_mut().zip(&parameter_tys).enumerate()
                     {
+                        coerce_numeric_literal(payload, expected);
                         if !payload.ty.compatible_with(expected) {
                             self.sink.emit(
                                 Diagnostic::error(format!(
@@ -2021,7 +2139,7 @@ impl<'s> TypeChecker<'s> {
 
         // General call.
         let callee = self.infer_expr(&call.callee, env);
-        let args: Vec<TypedExpr> = call
+        let mut args: Vec<TypedExpr> = call
             .args
             .iter()
             .map(|a| self.infer_expr(&a.value, env))
@@ -2066,7 +2184,10 @@ impl<'s> TypeChecker<'s> {
                             .with_code("E0200"),
                         );
                     } else {
-                        for (i, (arg, expected)) in args.iter().zip(param_tys.iter()).enumerate() {
+                        for (i, (arg, expected)) in
+                            args.iter_mut().zip(param_tys.iter()).enumerate()
+                        {
+                            coerce_numeric_literal(arg, expected);
                             if !arg.ty.compatible_with(expected) {
                                 self.sink.emit(
                                     Diagnostic::error(format!(
@@ -2158,8 +2279,21 @@ impl<'s> TypeChecker<'s> {
     }
 
     fn infer_binop(&mut self, bo: &ast::BinOpExpr, env: &mut LocalEnv) -> TypedExpr {
-        let left = self.infer_expr(&bo.left, env);
-        let right = self.infer_expr(&bo.right, env);
+        let mut left = self.infer_expr(&bo.left, env);
+        let mut right = self.infer_expr(&bo.right, env);
+        if left.ty.is_integer() && right.ty.is_integer() {
+            if matches!(left.kind, TypedExprKind::IntLit(_)) {
+                coerce_numeric_literal(&mut left, &right.ty);
+            } else if matches!(right.kind, TypedExprKind::IntLit(_)) {
+                coerce_numeric_literal(&mut right, &left.ty);
+            }
+        } else if left.ty.is_float() && right.ty.is_float() {
+            if matches!(left.kind, TypedExprKind::FloatLit(_)) {
+                coerce_numeric_literal(&mut left, &right.ty);
+            } else if matches!(right.kind, TypedExprKind::FloatLit(_)) {
+                coerce_numeric_literal(&mut right, &left.ty);
+            }
+        }
 
         let result_ty = match &bo.op {
             // Arithmetic — result type = operand type (must be numeric).
@@ -2173,7 +2307,18 @@ impl<'s> TypeChecker<'s> {
                 } else {
                     // Numeric primitives
                     match &left.ty {
-                        Ty::Int | Ty::UInt | Ty::Float | Ty::Unknown | Ty::Error => left.ty.clone(),
+                        Ty::Int
+                        | Ty::Int8
+                        | Ty::Int16
+                        | Ty::Int32
+                        | Ty::UInt
+                        | Ty::UInt8
+                        | Ty::UInt16
+                        | Ty::UInt32
+                        | Ty::Float
+                        | Ty::Float32
+                        | Ty::Unknown
+                        | Ty::Error => left.ty.clone(),
                         _ => left.ty.clone(),
                     }
                 }
@@ -2184,7 +2329,18 @@ impl<'s> TypeChecker<'s> {
                 }
                 // Both numeric primitives → use left type.
                 match &left.ty {
-                    Ty::Int | Ty::UInt | Ty::Float | Ty::Unknown | Ty::Error => left.ty.clone(),
+                    Ty::Int
+                    | Ty::Int8
+                    | Ty::Int16
+                    | Ty::Int32
+                    | Ty::UInt
+                    | Ty::UInt8
+                    | Ty::UInt16
+                    | Ty::UInt32
+                    | Ty::Float
+                    | Ty::Float32
+                    | Ty::Unknown
+                    | Ty::Error => left.ty.clone(),
                     _ => {
                         // Non-numeric — emit but recover with left type.
                         left.ty.clone()
@@ -2276,7 +2432,19 @@ impl<'s> TypeChecker<'s> {
             // In M0 we have no stdlib type information, so treat any field /
             // method access on a primitive as returning Unknown rather than
             // emitting a false-positive E0204.
-            Ty::String | Ty::Int | Ty::UInt | Ty::Float | Ty::Bool | Ty::Char => Ty::Unknown,
+            Ty::String
+            | Ty::Int
+            | Ty::Int8
+            | Ty::Int16
+            | Ty::Int32
+            | Ty::UInt
+            | Ty::UInt8
+            | Ty::UInt16
+            | Ty::UInt32
+            | Ty::Float
+            | Ty::Float32
+            | Ty::Bool
+            | Ty::Char => Ty::Unknown,
             Ty::List(elem_ty) => {
                 let elem = *elem_ty.clone();
                 match field {

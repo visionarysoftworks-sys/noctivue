@@ -490,21 +490,21 @@ pub fn support_issue(module: &NirModule) -> Option<String> {
             .map(|ty| &ty.inner)
             .chain(std::iter::once(&function.sig.ret.inner))
         {
-            if !matches!(
-                ty,
-                Ty::Int
-                    | Ty::UInt
-                    | Ty::Float
-                    | Ty::Bool
-                    | Ty::Char
-                    | Ty::String
-                    | Ty::Unit
-                    | Ty::Named(_, _)
-                    | Ty::List(_)
-                    | Ty::Tuple(_)
-                    | Ty::Option(_)
-                    | Ty::Result(_, _)
-            ) {
+            if !(ty.is_integer()
+                || ty.is_float()
+                || matches!(
+                    ty,
+                    Ty::Bool
+                        | Ty::Char
+                        | Ty::String
+                        | Ty::Unit
+                        | Ty::Named(_, _)
+                        | Ty::List(_)
+                        | Ty::Tuple(_)
+                        | Ty::Option(_)
+                        | Ty::Result(_, _)
+                ))
+            {
                 return Some(format!(
                     "function `{}` uses unsupported type `{ty}`",
                     function.name
@@ -538,7 +538,10 @@ pub fn support_issue(module: &NirModule) -> Option<String> {
                     } else {
                         from_ty
                     };
-                    if !matches!(inferred_ty, Ty::Int | Ty::Float | Ty::Bool | Ty::String) {
+                    if !(inferred_ty.is_integer()
+                        || inferred_ty.is_float()
+                        || matches!(inferred_ty, Ty::Bool | Ty::String))
+                    {
                         return Some(format!(
                             "ToString of `{inferred_ty}` in function `{}`",
                             function.name

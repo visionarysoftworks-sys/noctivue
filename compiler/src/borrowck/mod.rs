@@ -48,7 +48,20 @@ pub fn check_module(module: &Module, sink: &mut DiagnosticSink) {
 fn is_copy_eligible(ty: &Ty, copy_structs: &HashSet<String>) -> bool {
     // Runtime strings are immutable headers; push/pop create fresh headers.
     match ty {
-        Ty::Int | Ty::UInt | Ty::Float | Ty::Bool | Ty::Char | Ty::Unit | Ty::String => true,
+        Ty::Int
+        | Ty::Int8
+        | Ty::Int16
+        | Ty::Int32
+        | Ty::UInt
+        | Ty::UInt8
+        | Ty::UInt16
+        | Ty::UInt32
+        | Ty::Float
+        | Ty::Float32
+        | Ty::Bool
+        | Ty::Char
+        | Ty::Unit
+        | Ty::String => true,
         Ty::Option(inner) => is_copy_eligible(inner, copy_structs),
         Ty::Result(ok, err) => {
             is_copy_eligible(ok, copy_structs) && is_copy_eligible(err, copy_structs)

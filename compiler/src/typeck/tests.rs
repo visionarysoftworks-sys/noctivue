@@ -581,7 +581,7 @@ fn foreign_signatures_reject_unimplemented_abis() {
 
 #[test]
 fn exported_functions_are_preserved_and_reject_noctivue_strings() {
-    let src = "export fn module_api() -> String:\n    \"available to Noctivue modules\"\nextern \"C\" export fn add(a: Int, b: Int) -> Int:\n    a + b\nextern \"C\" export fn bad(value: String) -> String:\n    value\nextern \"C\" export fn narrow(value: Int32) -> Int32:\n    value\nfn main():\n    let answer = add(20, 22)\n";
+    let src = "export fn module_api() -> String:\n    \"available to Noctivue modules\"\nextern \"C\" export fn add(a: Int, b: Int) -> Int:\n    a + b\nextern \"C\" export fn bad(value: String) -> String:\n    value\nextern \"C\" export fn signed8(value: Int8) -> Int8:\n    value\nextern \"C\" export fn unsigned16(value: UInt16) -> UInt16:\n    value\nextern \"C\" export fn signed32(value: Int32) -> Int32:\n    value\nextern \"C\" export fn float32(value: Float32) -> Float32:\n    value\nfn main():\n    let answer = add(20, 22)\n";
     let mut sink = DiagnosticSink::new();
     let tokens = lexer::lex(src, &mut sink);
     let program = parse(&tokens, &mut sink);
@@ -594,6 +594,21 @@ fn exported_functions_are_preserved_and_reject_noctivue_strings() {
         .find(|function| function.name == "add")
         .expect("exported function retained in HIR");
     assert!(add.is_exported);
+    for (name, ty) in [
+        ("signed8", Ty::Int8),
+        ("unsigned16", Ty::UInt16),
+        ("signed32", Ty::Int32),
+        ("float32", Ty::Float32),
+    ] {
+        let function = module
+            .functions
+            .iter()
+            .find(|function| function.name == name)
+            .unwrap_or_else(|| panic!("exported function `{name}` retained in HIR"));
+        assert!(function.is_exported);
+        assert_eq!(function.params, vec![("value".to_string(), ty.clone())]);
+        assert_eq!(function.return_ty, ty);
+    }
     let module_api = module
         .functions
         .iter()
@@ -611,7 +626,49 @@ fn exported_functions_are_preserved_and_reject_noctivue_strings() {
             diagnostic.code.as_deref() == Some("E0207")
                 && diagnostic.message.contains("exported C ABI")
         }),
-        "Noctivue strings and width aliases without distinct HIR types must not cross the C ABI: {:?}",
+        "Noctivue strings must not cross the C ABI: {:?}",
+        sink.diagnostics()
+    );
+}
+
+#[test]
+fn fixed_width_numeric_literals_are_contextually_typed_and_range_checked() {
+    let src = "fn narrow(value: Int8) -> Int8:\n    value\nfn main():\n    let lower: Int8 = -128\n    let sum: Int8 = 100 + 100\n    let fraction: Float32 = 1.5\n    let called = narrow(12)\n    let invalid: Int8 = 128\n";
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(src, &mut sink);
+    let program = parse(&tokens, &mut sink);
+    let program = resolve(program, &mut sink);
+    let module = typecheck(program, &mut sink);
+
+    let main = module
+        .functions
+        .iter()
+        .find(|function| function.name == "main")
+        .expect("main function");
+    let binding_type = |name: &str| {
+        main.body
+            .iter()
+            .find_map(|statement| match &statement.kind {
+                hir::items::TypedStmtKind::Let {
+                    name: binding,
+                    value,
+                    ..
+                } if binding == name => Some(value.ty.clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("binding `{name}` not found"))
+    };
+
+    assert_eq!(binding_type("lower"), Ty::Int8);
+    assert_eq!(binding_type("sum"), Ty::Int8);
+    assert_eq!(binding_type("fraction"), Ty::Float32);
+    assert_eq!(binding_type("called"), Ty::Int8);
+    assert!(
+        sink.diagnostics().iter().any(|diagnostic| {
+            diagnostic.code.as_deref() == Some("E0200")
+                && diagnostic.message.contains("expected `Int8`, found `Int`")
+        }),
+        "out-of-range literal should fail the Int8 assignment: {:?}",
         sink.diagnostics()
     );
 }

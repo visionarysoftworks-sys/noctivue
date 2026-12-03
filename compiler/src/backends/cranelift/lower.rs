@@ -35,8 +35,12 @@ use crate::nir::types::{FuncId as NirFuncId, ValueId};
 pub(crate) fn clif_type_for_opt(ty: &Ty) -> Option<ClifType> {
     match ty {
         Ty::Int | Ty::UInt | Ty::String => Some(clif_types::I64),
+        Ty::Int8 | Ty::UInt8 => Some(clif_types::I8),
+        Ty::Int16 | Ty::UInt16 => Some(clif_types::I16),
+        Ty::Int32 | Ty::UInt32 => Some(clif_types::I32),
         Ty::Char => Some(clif_types::I32),
         Ty::Float => Some(clif_types::F64),
+        Ty::Float32 => Some(clif_types::F32),
         Ty::Bool => Some(clif_types::I8),
         Ty::Unit => Some(clif_types::I8),
         Ty::Named(_, _) | Ty::List(_) | Ty::Tuple(_) | Ty::Option(_) | Ty::Result(_, _) => {
@@ -54,8 +58,12 @@ pub(crate) fn clif_type_for_opt(ty: &Ty) -> Option<ClifType> {
 pub(crate) fn clif_type_for(ty: &Ty) -> ClifType {
     match ty {
         Ty::Int | Ty::UInt | Ty::String => clif_types::I64,
+        Ty::Int8 | Ty::UInt8 => clif_types::I8,
+        Ty::Int16 | Ty::UInt16 => clif_types::I16,
+        Ty::Int32 | Ty::UInt32 => clif_types::I32,
         Ty::Char => clif_types::I32,
         Ty::Float => clif_types::F64,
+        Ty::Float32 => clif_types::F32,
         Ty::Bool => clif_types::I8,
         Ty::Unit => clif_types::I8, // Unit is represented but never read; matches VmValue::Unit's role as a real, defined value (see NIR.md §4.1 item 9's sibling concern for defined-not-uninitialized values).
         Ty::Named(_, _) | Ty::List(_) | Ty::Tuple(_) | Ty::Option(_) | Ty::Result(_, _) => {
@@ -196,6 +204,9 @@ fn call_one(builder: &mut FunctionBuilder, fref: FuncRef, args: &[ClifValue]) ->
 fn native_field_layout(ty: &Ty) -> Option<(u32, u32)> {
     match ty {
         Ty::Bool | Ty::Unit => Some((1, 1)),
+        Ty::Int8 | Ty::UInt8 => Some((1, 1)),
+        Ty::Int16 | Ty::UInt16 => Some((2, 2)),
+        Ty::Int32 | Ty::UInt32 | Ty::Float32 => Some((4, 4)),
         Ty::Char => Some((4, 4)),
         Ty::Int
         | Ty::UInt
@@ -235,7 +246,14 @@ fn store_as_i64(builder: &mut FunctionBuilder, value: ClifValue, ty: &Ty) -> Opt
         clif_types::F64 => builder
             .ins()
             .bitcast(clif_types::I64, MemFlagsData::new(), value),
+        clif_types::F32 => {
+            let wide = builder.ins().fpromote(clif_types::F64, value);
+            builder
+                .ins()
+                .bitcast(clif_types::I64, MemFlagsData::new(), wide)
+        }
         clif_types::I8 => builder.ins().uextend(clif_types::I64, value),
+        clif_types::I16 => builder.ins().uextend(clif_types::I64, value),
         clif_types::I32 => builder.ins().uextend(clif_types::I64, value),
         _ => return None,
     };
@@ -248,11 +266,49 @@ fn load_from_i64(builder: &mut FunctionBuilder, bits: ClifValue, ty: &Ty) -> Opt
         clif_types::F64 => builder
             .ins()
             .bitcast(clif_types::F64, MemFlagsData::new(), bits),
+        clif_types::F32 => {
+            let wide = builder
+                .ins()
+                .bitcast(clif_types::F64, MemFlagsData::new(), bits);
+            builder.ins().fdemote(clif_types::F32, wide)
+        }
         clif_types::I8 => builder.ins().ireduce(clif_types::I8, bits),
+        clif_types::I16 => builder.ins().ireduce(clif_types::I16, bits),
         clif_types::I32 => builder.ins().ireduce(clif_types::I32, bits),
         _ => return None,
     };
     Some(value)
+}
+
+fn checked_integer_binary(
+    builder: &mut FunctionBuilder,
+    function: FuncRef,
+    ty: &Ty,
+    lhs: ClifValue,
+    rhs: ClifValue,
+) -> ClifValue {
+    let width = ty.integer_width().expect("checked integer operation type");
+    let (lhs, rhs) = if width < 64 {
+        if ty.is_signed_integer() {
+            (
+                builder.ins().sextend(clif_types::I64, lhs),
+                builder.ins().sextend(clif_types::I64, rhs),
+            )
+        } else {
+            (
+                builder.ins().uextend(clif_types::I64, lhs),
+                builder.ins().uextend(clif_types::I64, rhs),
+            )
+        }
+    } else {
+        (lhs, rhs)
+    };
+    let result = call_one(builder, function, &[lhs, rhs]);
+    if width < 64 {
+        builder.ins().ireduce(clif_type_for(ty), result)
+    } else {
+        result
+    }
 }
 
 fn lower_return(builder: &mut FunctionBuilder, ctx: &FuncLowerCtx, val: Option<ValueId>) {
@@ -322,9 +378,9 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
         Instr::Add { dst, lhs, rhs, ty } => {
             let (l, r) = (ctx.get(builder, *lhs), ctx.get(builder, *rhs));
             let v = match &ty.inner {
-                Ty::Float => builder.ins().fadd(l, r),
                 Ty::String => call_one(builder, ctx.rt.str_concat, &[l, r]),
-                Ty::Int | Ty::UInt => builder.ins().iadd(l, r),
+                numeric if numeric.is_float() => builder.ins().fadd(l, r),
+                numeric if numeric.is_integer() => builder.ins().iadd(l, r),
                 other => unimplemented!(
                     "Add on {other:?}: typeck guarantees numeric-or-String operands; \
                      reaching here means a typeck bug, not a backend gap"
@@ -335,8 +391,8 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
         Instr::Sub { dst, lhs, rhs, ty } => {
             let (l, r) = (ctx.get(builder, *lhs), ctx.get(builder, *rhs));
             let v = match &ty.inner {
-                Ty::Float => builder.ins().fsub(l, r),
-                Ty::Int | Ty::UInt => builder.ins().isub(l, r),
+                numeric if numeric.is_float() => builder.ins().fsub(l, r),
+                numeric if numeric.is_integer() => builder.ins().isub(l, r),
                 other => unimplemented!(
                     "Sub on {other:?}: typeck guarantees numeric operands; \
                      reaching here means a typeck bug, not a backend gap"
@@ -347,8 +403,8 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
         Instr::Mul { dst, lhs, rhs, ty } => {
             let (l, r) = (ctx.get(builder, *lhs), ctx.get(builder, *rhs));
             let v = match &ty.inner {
-                Ty::Float => builder.ins().fmul(l, r),
-                Ty::Int | Ty::UInt => builder.ins().imul(l, r),
+                numeric if numeric.is_float() => builder.ins().fmul(l, r),
+                numeric if numeric.is_integer() => builder.ins().imul(l, r),
                 other => unimplemented!(
                     "Mul on {other:?}: typeck guarantees numeric operands; \
                      reaching here means a typeck bug, not a backend gap"
@@ -365,9 +421,21 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
             // runtime-native), so native div-by-zero is observable-identical
             // to the VM's DivisionByZero trap class.
             let v = match &ty.inner {
-                Ty::Float => builder.ins().fdiv(l, r),
-                Ty::Int => call_one(builder, ctx.rt.checked_sdiv, &[l, r]),
-                Ty::UInt => call_one(builder, ctx.rt.checked_udiv, &[l, r]),
+                numeric if numeric.is_float() => builder.ins().fdiv(l, r),
+                numeric if numeric.is_signed_integer() => checked_integer_binary(
+                    builder,
+                    ctx.rt.checked_sdiv,
+                    &ty.inner,
+                    l,
+                    r,
+                ),
+                numeric if numeric.is_unsigned_integer() => checked_integer_binary(
+                    builder,
+                    ctx.rt.checked_udiv,
+                    &ty.inner,
+                    l,
+                    r,
+                ),
                 other => unimplemented!(
                     "Div on {other:?}: typeck guarantees numeric operands; \
                      reaching here means a typeck bug, not a backend gap"
@@ -380,9 +448,30 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
             let v = match &ty.inner {
                 // No `frem` in Cranelift IR — runtime helper, never traps
                 // (matches the VM's float `%`, NaN/inf included).
-                Ty::Float => call_one(builder, ctx.rt.frem, &[l, r]),
-                Ty::Int => call_one(builder, ctx.rt.checked_srem, &[l, r]),
-                Ty::UInt => call_one(builder, ctx.rt.checked_urem, &[l, r]),
+                numeric if numeric.is_float() => {
+                    if matches!(numeric, Ty::Float32) {
+                        let l = builder.ins().fpromote(clif_types::F64, l);
+                        let r = builder.ins().fpromote(clif_types::F64, r);
+                        let result = call_one(builder, ctx.rt.frem, &[l, r]);
+                        builder.ins().fdemote(clif_types::F32, result)
+                    } else {
+                        call_one(builder, ctx.rt.frem, &[l, r])
+                    }
+                }
+                numeric if numeric.is_signed_integer() => checked_integer_binary(
+                    builder,
+                    ctx.rt.checked_srem,
+                    &ty.inner,
+                    l,
+                    r,
+                ),
+                numeric if numeric.is_unsigned_integer() => checked_integer_binary(
+                    builder,
+                    ctx.rt.checked_urem,
+                    &ty.inner,
+                    l,
+                    r,
+                ),
                 other => unimplemented!(
                     "Rem on {other:?}: typeck guarantees numeric operands; \
                      reaching here means a typeck bug, not a backend gap"
@@ -392,7 +481,7 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
         }
         Instr::Neg { dst, src, ty } => {
             let s = ctx.get(builder, *src);
-            let v = if matches!(ty.inner, Ty::Float) {
+            let v = if ty.inner.is_float() {
                 builder.ins().fneg(s)
             } else {
                 builder.ins().ineg(s)
@@ -410,10 +499,16 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
         }
         Instr::ICmp { dst, op, lhs, rhs } => {
             let (l, r) = (ctx.get(builder, *lhs), ctx.get(builder, *rhs));
+            let lhs_ty = ctx.value_types.get(lhs);
+            let is_unsigned = lhs_ty.is_some_and(Ty::is_unsigned_integer);
             use cranelift_codegen::ir::condcodes::IntCC;
             let cc = match op {
                 CmpOp::Eq => IntCC::Equal,
                 CmpOp::Ne => IntCC::NotEqual,
+                CmpOp::Lt if is_unsigned => IntCC::UnsignedLessThan,
+                CmpOp::Le if is_unsigned => IntCC::UnsignedLessThanOrEqual,
+                CmpOp::Gt if is_unsigned => IntCC::UnsignedGreaterThan,
+                CmpOp::Ge if is_unsigned => IntCC::UnsignedGreaterThanOrEqual,
                 CmpOp::Lt => IntCC::SignedLessThan,
                 CmpOp::Le => IntCC::SignedLessThanOrEqual,
                 CmpOp::Gt => IntCC::SignedGreaterThan,
@@ -451,8 +546,27 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
             // the NIR records the type at lowering time (when it is known)
             // precisely so this backend doesn't have to rediscover it.
             let v = match from_ty {
-                Ty::Int => call_one(builder, ctx.rt.str_from_int, &[s]),
-                Ty::Float => call_one(builder, ctx.rt.str_from_float, &[s]),
+                numeric if numeric.is_integer() => {
+                    let width = numeric.integer_width().unwrap_or(64);
+                    let s = if width < 64 {
+                        if numeric.is_signed_integer() {
+                            builder.ins().sextend(clif_types::I64, s)
+                        } else {
+                            builder.ins().uextend(clif_types::I64, s)
+                        }
+                    } else {
+                        s
+                    };
+                    call_one(builder, ctx.rt.str_from_int, &[s])
+                }
+                numeric if numeric.is_float() => {
+                    let s = if matches!(numeric, Ty::Float32) {
+                        builder.ins().fpromote(clif_types::F64, s)
+                    } else {
+                        s
+                    };
+                    call_one(builder, ctx.rt.str_from_float, &[s])
+                }
                 Ty::Bool => call_one(builder, ctx.rt.str_from_bool, &[s]),
                 // String-to-String is the identity (interpolation of an
                 // already-string part emits ToString per lowering.rs).

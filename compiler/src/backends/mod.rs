@@ -120,12 +120,11 @@ pub trait CodegenBackend {
 }
 
 pub(crate) fn is_c_abi_type(ty: &Ty, allow_unit: bool) -> bool {
-    match ty {
-        Ty::Int | Ty::UInt | Ty::Float | Ty::Bool | Ty::Char => true,
-        Ty::Unit => allow_unit,
-        Ty::Named(name, args) if name == "Ptr" => args.len() == 1,
-        _ => false,
-    }
+    ty.is_integer()
+        || ty.is_float()
+        || matches!(ty, Ty::Bool | Ty::Char)
+        || (allow_unit && matches!(ty, Ty::Unit))
+        || matches!(ty, Ty::Named(name, args) if name == "Ptr" && args.len() == 1)
 }
 
 pub fn compile(

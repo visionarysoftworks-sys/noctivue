@@ -84,6 +84,15 @@ main():
         );
     }
 
+    #[test]
+    fn fixed_width_integer_and_float_arithmetic_preserve_narrow_semantics() {
+        let integer = run_vm("main() -> Int8:\n    100 + 100\n");
+        assert_eq!(integer.result.as_deref(), Ok("-56"));
+
+        let float = run_vm("main() -> Float32:\n    16777216.0 + 1.0\n");
+        assert_eq!(float.result.as_deref(), Ok("16777216"));
+    }
+
     /// `??` with a None left side yields the right side's value.
     #[test]
     fn differential_repro_a_coalesce() {
