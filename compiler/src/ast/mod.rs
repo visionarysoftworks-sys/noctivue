@@ -181,6 +181,7 @@ pub struct StructDecl {
     pub name: String,
     pub generic_params: Vec<GenericParam>,
     pub fields: Vec<FieldDecl>,
+    pub repr_c: bool,
     pub span: Span,
 }
 
@@ -637,6 +638,8 @@ pub enum TypeExpr {
     Collection(Box<TypeExpr>, Span),
     /// Function type `(A, B) -> C`.
     Function(Vec<TypeExpr>, Box<TypeExpr>, Span),
+    /// C ABI function pointer type `extern "C" fn(A, B) -> C`.
+    CFunction(Vec<TypeExpr>, Box<TypeExpr>, Span),
 }
 
 impl TypeExpr {
@@ -646,6 +649,7 @@ impl TypeExpr {
             TypeExpr::Tuple(_, s) => s.clone(),
             TypeExpr::Collection(_, s) => s.clone(),
             TypeExpr::Function(_, _, s) => s.clone(),
+            TypeExpr::CFunction(_, _, s) => s.clone(),
         }
     }
 }
@@ -675,6 +679,10 @@ pub fn type_expr_to_string(ty: &TypeExpr) -> String {
                 param_strs.join(", "),
                 type_expr_to_string(ret)
             )
+        }
+        TypeExpr::CFunction(params, ret, _) => {
+            let param_strs: Vec<String> = params.iter().map(type_expr_to_string).collect();
+            format!("extern \"C\" fn({}) -> {}", param_strs.join(", "), type_expr_to_string(ret))
         }
     }
 }

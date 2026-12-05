@@ -71,6 +71,7 @@ pub enum Token {
     LParen, RParen,
     LBracket, RBracket,
     LBrace, RBrace,
+    Hash,
 
     // ── Comments ────────────────────────────────────────────────────────────
     /// `// …` line comment (usually skipped, kept for doc-comment extraction).

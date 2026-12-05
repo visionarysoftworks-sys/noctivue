@@ -257,6 +257,7 @@ fn bare_to_struct(decl: &BareDecl) -> StructDecl {
         name: decl.name.clone(),
         generic_params: Vec::new(),
         fields,
+        repr_c: false,
         span: decl.span.clone(),
     }
 }

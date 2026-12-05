@@ -748,6 +748,12 @@ fn collect_type_refs(ty: &TypeExpr, refs: &mut HashSet<String>) {
             }
             collect_type_refs(ret, refs);
         }
+        TypeExpr::CFunction(params, ret, _) => {
+            for param in params {
+                collect_type_refs(param, refs);
+            }
+            collect_type_refs(ret, refs);
+        }
     }
 }
 

@@ -71,7 +71,8 @@ use super::abi::{
     NOCTIVUE_RT_STR_FROM_PARTS, RUNTIME_IMPORTS,
 };
 use super::lower::{
-    clif_type_for, clif_type_for_opt, lower_instr, signature_for, FuncLowerCtx, RtRefs,
+    clif_type_for_opt_with_pointer, clif_type_for_with_pointer, lower_instr, signature_for,
+    FuncLowerCtx, RtRefs,
 };
 
 #[derive(Debug)]
@@ -192,12 +193,16 @@ pub fn compile_to_object_bytes(
             .set("opt_level", "speed_and_size")
             .map_err(|e| CompileError::Cranelift(e.to_string()))?,
     }
-    let isa_builder = cranelift_codegen::isa::lookup(target_triple)
-        .map_err(|e| CompileError::Cranelift(e.to_string()))?;
+    let isa_builder = cranelift_codegen::isa::lookup(target_triple.clone()).map_err(|e| {
+        CompileError::Cranelift(format!(
+            "target `{target_triple}` is not supported by Cranelift: {e}"
+        ))
+    })?;
     let isa = isa_builder
         .finish(settings::Flags::new(flag_builder))
         .map_err(|e| CompileError::Cranelift(e.to_string()))?;
     let call_conv = isa.default_call_conv();
+    let pointer_type = isa.pointer_type();
 
     let object_builder = ObjectBuilder::new(
         isa,
@@ -238,7 +243,7 @@ pub fn compile_to_object_bytes(
         let (sym, sig, linkage) = if nir_func.is_extern {
             (
                 nir_func.name.clone(),
-                signature_for(&nir_func.sig, call_conv),
+                signature_for(&nir_func.sig, call_conv, pointer_type),
                 Linkage::Import,
             )
         } else if is_entry {
@@ -250,13 +255,13 @@ pub fn compile_to_object_bytes(
         } else if nir_func.is_exported {
             (
                 nir_func.name.clone(),
-                signature_for(&nir_func.sig, call_conv),
+                signature_for(&nir_func.sig, call_conv, pointer_type),
                 Linkage::Export,
             )
         } else {
             (
                 nir_func.name.clone(),
-                signature_for(&nir_func.sig, call_conv),
+                signature_for(&nir_func.sig, call_conv, pointer_type),
                 Linkage::Local,
             )
         };
@@ -278,6 +283,7 @@ pub fn compile_to_object_bytes(
             nir_func,
             &clif_funcs,
             call_conv,
+            pointer_type,
             &rt_ids,
             &module.struct_fields,
         )?;
@@ -298,6 +304,9 @@ impl CodegenBackend for CraneliftBackend {
         module: &NirModule,
         options: &BackendOptions,
     ) -> Result<BackendArtifact, BackendError> {
+        if let Some(issue) = target_support_issue(module, options) {
+            return Err(BackendError::new("cranelift", issue));
+        }
         let target = match &options.target {
             TargetSpec::Host => target_lexicon::HOST.to_string(),
             TargetSpec::Triple(triple) => triple.clone(),
@@ -403,6 +412,7 @@ fn sanitize_symbol(s: &str) -> String {
 fn is_supported(instr: &Instr) -> bool {
     match instr {
         Instr::Const { .. }
+        | Instr::FuncRef { .. }
         | Instr::Move { .. }
         | Instr::Add { .. }
         | Instr::Sub { .. }
@@ -415,6 +425,7 @@ fn is_supported(instr: &Instr) -> bool {
         | Instr::FCmp { .. }
         | Instr::ToString { .. }
         | Instr::Call { .. }
+        | Instr::CallIndirect { .. }
         | Instr::StructNew { .. }
         | Instr::FieldGet { .. }
         | Instr::FieldSet { .. }
@@ -451,6 +462,19 @@ fn is_supported(instr: &Instr) -> bool {
 /// automatic planner before it chooses a backend; compilation remains the
 /// authority for detailed malformed-NIR diagnostics.
 pub fn support_issue(module: &NirModule) -> Option<String> {
+    for name in &module.repr_c_structs {
+        let Some(fields) = module.struct_fields.get(name) else {
+            return Some(format!("missing layout for repr(C) struct `{name}`"));
+        };
+        if let Some((field, ty)) = fields
+            .iter()
+            .find(|(_, ty)| !super::super::is_c_abi_type(ty, false))
+        {
+            return Some(format!(
+                "field `{field}` of repr(C) struct `{name}` has unsupported C layout type `{ty}`"
+            ));
+        }
+    }
     let main = module
         .functions
         .iter()
@@ -460,6 +484,7 @@ pub fn support_issue(module: &NirModule) -> Option<String> {
         Some(function) if function.is_extern => {
             return Some("`main` cannot be an imported C function".to_string())
         }
+
         Some(function) if !function.sig.params.is_empty() => {
             return Some("native `main` cannot have parameters".to_string())
         }
@@ -467,6 +492,32 @@ pub fn support_issue(module: &NirModule) -> Option<String> {
     }
 
     for function in &module.functions {
+        if function.is_extern
+            && (function
+                .sig
+                .params
+                .iter()
+                .any(|ty| !super::super::is_c_abi_import_type(&ty.inner, false))
+                || !super::super::is_c_abi_import_type(&function.sig.ret.inner, true))
+        {
+            return Some(format!(
+                "function `{}` has an unsupported C ABI signature",
+                function.name
+            ));
+        }
+        if function.is_exported
+            && (function
+                .sig
+                .params
+                .iter()
+                .any(|ty| !super::super::is_c_abi_type(&ty.inner, false))
+                || !super::super::is_c_abi_type(&function.sig.ret.inner, true))
+        {
+            return Some(format!(
+                "function `{}` has an unsupported C ABI signature; aggregate values must use `Ptr<T>`",
+                function.name
+            ));
+        }
         if function.is_exported
             && (function.is_extern
                 || function.name == "main"
@@ -552,6 +603,35 @@ pub fn support_issue(module: &NirModule) -> Option<String> {
         }
     }
     None
+}
+
+pub fn target_support_issue(module: &NirModule, options: &BackendOptions) -> Option<String> {
+    if !module.repr_c_structs.is_empty() {
+        match crate::backends::target_pointer_width(options) {
+            Ok(64) => {}
+            Ok(width) => {
+                return Some(format!(
+                    "Cranelift repr(C) layout currently supports 64-bit targets, not {width}-bit targets"
+                ))
+            }
+            Err(error) => return Some(error.message),
+        }
+    }
+    let target_triple = match &options.target {
+        TargetSpec::Host => target_lexicon::HOST,
+        TargetSpec::Triple(triple) => match triple.parse::<target_lexicon::Triple>() {
+            Ok(triple) => triple,
+            Err(error) => return Some(format!("invalid target triple: {error}")),
+        },
+    };
+    let isa_builder = match cranelift_codegen::isa::lookup(target_triple) {
+        Ok(builder) => builder,
+        Err(error) => return Some(error.to_string()),
+    };
+    isa_builder
+        .finish(settings::Flags::new(settings::builder()))
+        .err()
+        .map(|error| error.to_string())
 }
 
 /// Map every ValueId in the function to its static `Ty`, for
@@ -674,6 +754,12 @@ fn collect_value_types(
                     types.insert(*dst, Ty::Bool);
                 }
                 Instr::Call { dst, ret_ty, .. } => {
+                    types.insert(*dst, ret_ty.inner.clone());
+                }
+                Instr::FuncRef { dst, ty, .. } => {
+                    types.insert(*dst, ty.inner.clone());
+                }
+                Instr::CallIndirect { dst, ret_ty, .. } => {
                     types.insert(*dst, ret_ty.inner.clone());
                 }
                 Instr::ToString { dst, .. } => {
@@ -858,6 +944,7 @@ fn compile_function(
     nir_func: &crate::nir::module::NirFunction,
     clif_funcs: &HashMap<NirFuncId, ClifFuncId>,
     call_conv: CallConv,
+    pointer_type: cranelift_codegen::ir::Type,
     rt_ids: &RtIds,
     struct_fields: &HashMap<String, Vec<(String, Ty)>>,
 ) -> Result<(), CompileError> {
@@ -875,7 +962,7 @@ fn compile_function(
         }
         Signature::new(call_conv)
     } else {
-        signature_for(&nir_func.sig, call_conv)
+        signature_for(&nir_func.sig, call_conv, pointer_type)
     };
 
     let mut ctx = Context::new();
@@ -1010,7 +1097,7 @@ fn compile_function(
         sorted_ids.sort_by_key(|id| id.0);
         let mut vars: HashMap<ValueId, Variable> = HashMap::new();
         for id in sorted_ids {
-            if let Some(ct) = clif_type_for_opt(&value_types[&id]) {
+            if let Some(ct) = clif_type_for_opt_with_pointer(&value_types[&id], pointer_type) {
                 vars.insert(id, builder.declare_var(ct));
             }
         }
@@ -1068,6 +1155,7 @@ fn compile_function(
             value_types: value_types.clone(),
             struct_fields,
             rt,
+            pointer_type,
             ret_is_unit: matches!(nir_func.sig.ret.inner, Ty::Unit),
             is_entry,
         };
@@ -1254,7 +1342,9 @@ fn compile_function(
                     } else {
                         let dummy = match &nir_func.sig.ret.inner {
                             Ty::Float => builder.ins().f64const(0.0),
-                            other => builder.ins().iconst(clif_type_for(other), 0),
+                            other => builder
+                                .ins()
+                                .iconst(clif_type_for_with_pointer(other, pointer_type), 0),
                         };
                         builder.ins().return_(&[dummy]);
                     }

@@ -425,6 +425,7 @@ impl<'src, 'sink> Lexer<'src, 'sink> {
             }
             ',' => self.push(Token::Comma, start, self.pos),
             ';' => self.push(Token::Semi, start, self.pos),
+            '#' => self.push(Token::Hash, start, self.pos),
             '(' => {
                 self.paren_depth += 1;
                 self.push(Token::LParen, start, self.pos);

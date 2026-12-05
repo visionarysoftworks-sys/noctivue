@@ -88,7 +88,7 @@ fn bare_flag_writes_the_dump_beside_the_entry_file() {
         "dump must not be written to the CWD"
     );
     let text = std::fs::read_to_string(&dump).expect("read dump");
-    assert!(text.starts_with("nvir_version: 1\n"), "got:\n{text}");
+    assert!(text.starts_with("nvir_version: 2\n"), "got:\n{text}");
     // The instruction inventory from NIR.md §4, in its canonical Display
     // form: this is the whole point of the text-first choice.
     assert!(text.contains("= add %0, %1 : Int (native)"), "got:\n{text}");

@@ -547,7 +547,7 @@ fn foreign_calls_require_unsafe_blocks() {
 
 #[test]
 fn foreign_signatures_reject_aggregate_types() {
-    let src = "extern \"C\" fn foreign(value: [Int]) -> Int\nfn main():\n    unsafe:\n        let value = foreign([1])\n";
+    let src = "#[repr(C)]\nstruct CPair:\n    x: Int32\nextern \"C\" fn foreign(value: [Int]) -> Int\nextern \"C\" fn take_pair(value: CPair) -> Int\nextern \"C\" export fn return_pair() -> CPair:\n    CPair { x: 1 }\nfn main():\n    unsafe:\n        let value = foreign([1])\n";
     let mut sink = DiagnosticSink::new();
     let tokens = lexer::lex(src, &mut sink);
     let program = parse(&tokens, &mut sink);
@@ -558,6 +558,31 @@ fn foreign_signatures_reject_aggregate_types() {
             .iter()
             .any(|d| d.code.as_deref() == Some("E0207")),
         "Noctivue aggregates must not cross the C ABI by value: {:?}",
+        sink.diagnostics()
+    );
+    assert!(
+        sink.diagnostics()
+            .iter()
+            .any(|d| d.message.contains("aggregate values must") && d.message.contains("Ptr<T>")),
+        "C structs must be explicitly passed by pointer: {:?}",
+        sink.diagnostics()
+    );
+}
+
+#[test]
+fn repr_c_structs_reject_fields_without_a_supported_c_layout() {
+    let src = "#[repr(C)]\nstruct InvalidC:\n    text: String\nfn main():\n    return\n";
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(src, &mut sink);
+    let program = parse(&tokens, &mut sink);
+    let program = resolve(program, &mut sink);
+    let _module = typecheck(program, &mut sink);
+    assert!(
+        sink.diagnostics().iter().any(|diagnostic| {
+            diagnostic.code.as_deref() == Some("E0207")
+                && diagnostic.message.contains("unsupported C layout type `String`")
+        }),
+        "repr(C) must reject fields with non-C representations: {:?}",
         sink.diagnostics()
     );
 }

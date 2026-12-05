@@ -253,6 +253,34 @@ impl<'a> Parser<'a> {
 
     fn parse_top_decl(&mut self) -> Option<Item> {
         match self.peek() {
+            Token::Hash => {
+                self.advance();
+                self.expect(&Token::LBracket)?;
+                let attribute = self.parse_ident()?;
+                self.expect(&Token::LParen)?;
+                let argument = self.parse_ident()?;
+                self.expect(&Token::RParen)?;
+                self.expect(&Token::RBracket)?;
+                if attribute != "repr" || argument != "C" {
+                    self.sink.emit(
+                        Diagnostic::error("only `#[repr(C)]` is supported on struct declarations")
+                            .with_span(self.current_span(), "unsupported attribute")
+                            .with_code("E0101"),
+                    );
+                    return None;
+                }
+                self.skip_newlines();
+                let mut item = self.parse_top_decl()?;
+                if !mark_repr_c(&mut item) {
+                    self.sink.emit(
+                        Diagnostic::error("`#[repr(C)]` can only be applied to a struct")
+                            .with_span(self.current_span(), "not a struct declaration")
+                            .with_code("E0101"),
+                    );
+                    return None;
+                }
+                Some(item)
+            }
             Token::Export => {
                 let export_span = self.current_span();
                 self.advance();
@@ -518,6 +546,7 @@ impl<'a> Parser<'a> {
             name,
             generic_params,
             fields,
+            repr_c: false,
             span: Span { start, end },
         })
     }
@@ -2463,6 +2492,44 @@ impl<'a> Parser<'a> {
     pub fn parse_type_expr(&mut self) -> Option<TypeExpr> {
         let start = self.current_span().start;
         match self.peek().clone() {
+            Token::Extern => {
+                self.advance();
+                match self.peek() {
+                    Token::StringLit(abi) if abi == "C" => {
+                        self.advance();
+                    }
+                    _ => {
+                        self.sink.emit(
+                            Diagnostic::error("C function pointer types require `extern \"C\"`")
+                                .with_span(self.current_span(), "expected `\"C\"`")
+                                .with_code("E0101"),
+                        );
+                        return None;
+                    }
+                }
+                self.expect(&Token::Fn)?;
+                self.expect(&Token::LParen)?;
+                let mut params = Vec::new();
+                loop {
+                    self.skip_newlines();
+                    if matches!(self.peek(), Token::RParen | Token::Eof) {
+                        break;
+                    }
+                    params.push(self.parse_type_expr()?);
+                    if !self.eat(&Token::Comma) {
+                        break;
+                    }
+                }
+                self.expect(&Token::RParen)?;
+                self.expect(&Token::Arrow)?;
+                let ret = self.parse_type_expr()?;
+                let end = self.current_span().start;
+                Some(TypeExpr::CFunction(
+                    params,
+                    Box::new(ret),
+                    Span { start, end },
+                ))
+            }
             Token::LBracket => {
                 // `[T]` — collection type
                 self.advance();
@@ -2607,6 +2674,17 @@ impl<'a> Parser<'a> {
                 }
             }
         }
+    }
+}
+
+fn mark_repr_c(item: &mut Item) -> bool {
+    match item {
+        Item::Struct(struct_decl) => {
+            struct_decl.repr_c = true;
+            true
+        }
+        Item::Export(inner) => mark_repr_c(inner),
+        _ => false,
     }
 }
 

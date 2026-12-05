@@ -42,6 +42,9 @@ impl LoweringContext {
             nir_module
                 .struct_fields
                 .insert(s.name.clone(), s.fields.clone());
+            if s.repr_c {
+                nir_module.repr_c_structs.insert(s.name.clone());
+            }
         }
         for e in &module.enums {
             nir_module.add_type_def(e.name.clone(), Ty::Named(e.name.clone(), vec![]));
@@ -1736,6 +1739,26 @@ impl LoweringContext {
             TypedExprKind::Ident(name) => {
                 if let Some(&val) = self.local_values.get(name) {
                     val
+                } else if matches!(
+                    &expr.ty,
+                    Ty::Named(c_fn, args) if c_fn == "CFunction" && args.len() == 1
+                ) {
+                    if let Some(func) = self
+                        .func_infos
+                        .iter()
+                        .find(|(func_name, _, _)| func_name == name)
+                        .map(|(_, func, _)| *func)
+                    {
+                        let dst = self.fresh_value();
+                        nir_block.add_instr(Instr::FuncRef {
+                            dst,
+                            func,
+                            ty: NirTy::new(expr.ty.clone(), self.mode),
+                        });
+                        dst
+                    } else {
+                        self.fresh_value()
+                    }
                 } else if let Some(tag) = self.enum_variants.get(name).map(|(_, tag)| *tag) {
                     let tag_val = self.fresh_value();
                     nir_block.add_instr(Instr::Const {
@@ -1760,6 +1783,23 @@ impl LoweringContext {
                     args.iter().map(|a| self.lower_expr(a, nir_block)).collect();
                 let dst = ValueId(self.next_local_index);
                 self.next_local_index += 1;
+
+                if let TypedExprKind::Ident(name) = &callee.kind {
+                    if matches!(
+                        &callee.ty,
+                        Ty::Named(c_fn, args) if c_fn == "CFunction" && args.len() == 1
+                    ) {
+                        if let Some(func_ptr) = self.local_values.get(name).copied() {
+                            nir_block.add_instr(Instr::CallIndirect {
+                                dst,
+                                func_ptr,
+                                args: arg_vals,
+                                ret_ty: NirTy::new(expr.ty.clone(), self.mode),
+                            });
+                            return dst;
+                        }
+                    }
+                }
 
                 if let TypedExprKind::Ident(name) = &callee.kind {
                     if name == "print" || name == "println" {

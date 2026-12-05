@@ -337,5 +337,9 @@ pub(crate) fn type_expr_str(ty: &compiler::ast::TypeExpr) -> String {
             let param_strs: Vec<String> = params.iter().map(type_expr_str).collect();
             format!("({}) -> {}", param_strs.join(", "), type_expr_str(ret))
         }
+        compiler::ast::TypeExpr::CFunction(params, ret, _) => {
+            let param_strs: Vec<String> = params.iter().map(type_expr_str).collect();
+            format!("extern \"C\" fn({}) -> {}", param_strs.join(", "), type_expr_str(ret))
+        }
     }
 }

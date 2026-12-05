@@ -134,6 +134,8 @@ pub enum Instr {
     EnumNew { dst: ValueId, tag: ValueId, fields: Vec<ValueId>, ty: NirTy },
 
     // ── Calls ───────────────────────────────────────────────────────────────
+    /// `%dst = func_ref @func` — address of an explicitly C-ABI function.
+    FuncRef { dst: ValueId, func: FuncId, ty: NirTy },
     /// `%dst = call @func(args...)` — direct call
     Call { dst: ValueId, func: FuncId, args: Vec<ValueId>, ret_ty: NirTy },
     /// `%dst = call_indirect %func_ptr(args...)` — indirect call
@@ -347,6 +349,7 @@ impl fmt::Display for Instr {
             Instr::EnumTag { dst, src } => write!(f, "{} = enum_tag {}", dst, src),
             Instr::EnumPayload { dst, src, index, ty } => write!(f, "{} = enum_payload {}[{}] : {}", dst, src, index, ty),
             Instr::EnumNew { dst, tag, fields, ty } => write!(f, "{} = enum_new {} [{}] : {}", dst, tag, fields.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(", "), ty),
+            Instr::FuncRef { dst, func, ty } => write!(f, "{} = func_ref {} : {}", dst, func, ty),
             Instr::Call { dst, func, args, ret_ty } => write!(f, "{} = call {}({}) : {}", dst, func, args.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(", "), ret_ty),
             Instr::CallIndirect { dst, func_ptr, args, ret_ty } => write!(f, "{} = call_indirect {}({}) : {}", dst, func_ptr, args.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(", "), ret_ty),
             Instr::Print { val, newline } => {
