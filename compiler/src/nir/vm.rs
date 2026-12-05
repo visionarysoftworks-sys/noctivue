@@ -1026,6 +1026,9 @@ impl Vm {
             Instr::Const { dst, value, ty } => {
                 frame.locals[dst.0 as usize] = normalize_numeric(self.const_to_value(value)?, ty);
             }
+            Instr::FuncRef { dst, func, .. } => {
+                frame.locals[dst.0 as usize] = VmValue::Function(*func);
+            }
             Instr::StackAlloc { dst, ty: _ } => {
                 let ptr = self.heap.len();
                 self.heap.push(VmValue::Unit);

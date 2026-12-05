@@ -63,7 +63,7 @@ Memory (managed)           heap_alloc, arc_retain, arc_release, weak_load
 Aggregate                  struct_new, field_get, field_set,
                            list_len, list_index,
                            enum_tag, enum_payload (indexed), enum_new
-Calls                      call, call_indirect,
+Calls                      call, func_ref, call_indirect,
                            closure_new, closure_call
 I/O                        print
 Control flow (terminators) branch, cond_branch, switch, return,
@@ -232,10 +232,11 @@ the existing canonical textual form (`Instr`'s `Display`, the §4
 inventory's single source of truth) under a module header:
 
 ```text
-nvir_version: 1
+nvir_version: 2
 package: <name> <version>          (or `-` with no manifest)
 imports: <the joined source set, in order>
 types: <struct/enum definitions, sorted by name>
+repr_c_structs: <optional, sorted names of structs with C representation>
 functions:
     @func0 add(Int (native), Int (native)) -> Int (native):
         block0(%0: Int (native), %1: Int (native)):

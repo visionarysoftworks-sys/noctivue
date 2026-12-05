@@ -36,6 +36,7 @@ pub struct Struct {
     pub name: String,
     /// `(field_name, field_type)` pairs in declaration order.
     pub fields: Vec<(String, Ty)>,
+    pub repr_c: bool,
 }
 
 #[derive(Debug, Clone)]

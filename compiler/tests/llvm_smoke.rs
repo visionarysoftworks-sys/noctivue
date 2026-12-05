@@ -17,7 +17,11 @@ fn lower(source: &str) -> compiler::nir::module::NirModule {
     let program = parser::parse(&tokens, &mut sink);
     let program = resolver::resolve(program, &mut sink);
     let module = typeck::typecheck(program, &mut sink);
-    assert!(!sink.has_errors(), "LLVM smoke fixture failed to typecheck");
+    assert!(
+        !sink.has_errors(),
+        "LLVM smoke fixture failed to typecheck: {:?}",
+        sink.diagnostics()
+    );
     compiler::nir::lowering::lower(module)
 }
 
@@ -55,6 +59,63 @@ fn emits_exported_c_abi_functions_with_external_linkage() {
     assert!(ir.contains("define i32 @noctivue_u32(i32 %arg0)"));
     assert!(ir.contains("define float @noctivue_f32(float %arg0)"));
     assert!(!ir.contains("define internal i64 @noctivue_add"));
+}
+
+#[test]
+fn llvm_uses_target_pointer_type_for_c_abi_signatures() {
+    let module = lower(
+        "extern \"C\" export fn noctivue_ptr(value: Ptr<Char>) -> Ptr<Char>:\n    value\nmain():\n    return\n",
+    );
+    let options = BackendOptions {
+        target: compiler::backends::TargetSpec::Triple("i686-unknown-linux-gnu".to_string()),
+        ..BackendOptions::default()
+    };
+    let ir = emit_llvm_ir(&module, &options).expect("emit 32-bit pointer LLVM IR");
+    assert!(ir.contains("target triple = \"i686-unknown-linux-gnu\""));
+    assert!(ir.contains("define ptr @noctivue_ptr(ptr %arg0)"));
+    if clang_available() {
+        let artifact = backends::compile(BackendKind::Llvm, &module, &options)
+            .expect("emit 32-bit pointer LLVM object");
+        assert_eq!(artifact.target, "i686-unknown-linux-gnu");
+        assert!(!artifact.bytes.is_empty());
+    }
+}
+
+#[test]
+fn lowers_explicit_c_callbacks_to_function_pointers_and_indirect_calls() {
+    let module = lower(
+        "extern \"C\" export fn increment(value: Int) -> Int:\n    value + 1\n\nmain():\n    let callback: extern \"C\" fn(Int) -> Int = increment\n    let answer = callback(41)\n",
+    );
+    let ir = emit_llvm_ir(&module, &BackendOptions::default()).expect("emit callback LLVM IR");
+    assert!(ir.contains("store ptr @increment"));
+    assert!(ir.contains("call i64 %t"));
+    if clang_available() {
+        let artifact = backends::compile(BackendKind::Llvm, &module, &BackendOptions::default())
+            .expect("emit callback LLVM object");
+        assert!(!artifact.bytes.is_empty());
+    }
+}
+
+#[test]
+fn repr_c_struct_pointer_fields_use_target_pointer_layout() {
+    let module = lower(
+        "#[repr(C)]\nstruct PointerPair:\n    tag: Int32\n    value: Ptr<Char>\n\nfn make_pair(tag: Int32, value: Ptr<Char>) -> PointerPair:\n    PointerPair { tag: tag, value: value }\n\nmain():\n    return\n",
+    );
+    assert!(module.repr_c_structs.contains("PointerPair"));
+
+    let options = BackendOptions {
+        target: compiler::backends::TargetSpec::Triple("i686-unknown-linux-gnu".to_string()),
+        ..BackendOptions::default()
+    };
+    let ir = emit_llvm_ir(&module, &options).expect("emit target-aware repr(C) layout");
+    assert!(ir.contains("%noctivue_repr_c_PointerPair = type { i32, ptr }"));
+    assert!(ir.contains("getelementptr inbounds %noctivue_repr_c_PointerPair"));
+    if clang_available() {
+        let artifact = backends::compile(BackendKind::Llvm, &module, &options)
+            .expect("emit i686 repr(C) struct object");
+        assert_eq!(artifact.target, "i686-unknown-linux-gnu");
+        assert!(!artifact.bytes.is_empty());
+    }
 }
 
 #[test]

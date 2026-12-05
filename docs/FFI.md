@@ -72,13 +72,14 @@ functions are Deferred to stdlib design.
 
 ## 7. Callbacks, Structs, Strings
 
-- **Callbacks:** a Noctivue `fn` with a C-ABI-compatible signature may be
-  passed as a C function pointer inside `unsafe`; closures that capture
-  environment are **not** directly C-ABI compatible without an explicit
+- **Callbacks:** explicit `extern "C" fn(...) -> ...` function-pointer
+  types and non-capturing C-ABI function values are supported. Capturing
+  closures are **not** directly C-ABI compatible without an explicit
   trampoline (mechanism Deferred).
-- **Structs:** `#[repr(C)]`-equivalent layout control for structs
-  crossing the FFI boundary is required but the exact annotation syntax
-  is **Open**.
+- **Structs:** `#[repr(C)]` is the supported annotation. Scalar and raw
+  pointer fields use target-aware C alignment and offsets. Passing or
+  returning structs by value across the C ABI remains unsupported; the
+  native aggregate classification rules are backend- and target-specific.
 - **Strings:** Noctivue `String` (UTF-8, not necessarily null-terminated)
   is not directly a C string; boundary conversion functions
   (`String` ↔ `*const Char` null-terminated) are part of the stdlib FFI

@@ -1397,6 +1397,10 @@ fn print_type(ty: &TypeExpr) -> String {
             let parts: Vec<String> = params.iter().map(print_type).collect();
             format!("({}) -> {}", parts.join(", "), print_type(ret))
         }
+        TypeExpr::CFunction(params, ret, _) => {
+            let parts: Vec<String> = params.iter().map(print_type).collect();
+            format!("extern \"C\" fn({}) -> {}", parts.join(", "), print_type(ret))
+        }
     }
 }
 
@@ -1708,6 +1712,11 @@ fn ast_eq_type(a: &TypeExpr, b: &TypeExpr) -> bool {
         }
         (TypeExpr::Collection(x, _), TypeExpr::Collection(y, _)) => ast_eq_type(x, y),
         (TypeExpr::Function(xp, xr, _), TypeExpr::Function(yp, yr, _)) => {
+            xp.len() == yp.len()
+                && xp.iter().zip(yp).all(|(s, t)| ast_eq_type(s, t))
+                && ast_eq_type(xr, yr)
+        }
+        (TypeExpr::CFunction(xp, xr, _), TypeExpr::CFunction(yp, yr, _)) => {
             xp.len() == yp.len()
                 && xp.iter().zip(yp).all(|(s, t)| ast_eq_type(s, t))
                 && ast_eq_type(xr, yr)

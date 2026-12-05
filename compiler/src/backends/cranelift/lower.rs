@@ -27,12 +27,8 @@ use crate::hir::types::Ty;
 use crate::nir::instr::{CmpOp, ConstValue, Instr};
 use crate::nir::types::{FuncId as NirFuncId, ValueId};
 
-/// Fallible twin of `clif_type_for`: `None` for types with no native
-/// representation yet (aggregates, closures — Step 3+). The driver skips
-/// declaring those ids; any later touch panics honestly via
-/// `FuncLowerCtx::get`/`set` (construction ops fail cleanly first in
-/// practice, so the panic is a last-resort guard, not a normal path).
-pub(crate) fn clif_type_for_opt(ty: &Ty) -> Option<ClifType> {
+/// Fallible native value mapping using the target's ABI pointer type.
+pub(crate) fn clif_type_for_opt_with_pointer(ty: &Ty, pointer_type: ClifType) -> Option<ClifType> {
     match ty {
         Ty::Int | Ty::UInt | Ty::String => Some(clif_types::I64),
         Ty::Int8 | Ty::UInt8 => Some(clif_types::I8),
@@ -43,6 +39,12 @@ pub(crate) fn clif_type_for_opt(ty: &Ty) -> Option<ClifType> {
         Ty::Float32 => Some(clif_types::F32),
         Ty::Bool => Some(clif_types::I8),
         Ty::Unit => Some(clif_types::I8),
+        Ty::Named(name, args)
+            if (name == "Ptr" && args.len() == 1)
+                || (name == "CFunction" && matches!(args.as_slice(), [Ty::Fn(_, _)])) =>
+        {
+            Some(pointer_type)
+        }
         Ty::Named(_, _) | Ty::List(_) | Ty::Tuple(_) | Ty::Option(_) | Ty::Result(_, _) => {
             Some(clif_types::I64)
         }
@@ -56,6 +58,10 @@ pub(crate) fn clif_type_for_opt(ty: &Ty) -> Option<ClifType> {
 /// Other aggregate/pointer types are out of scope for Step 1 and panic
 /// if reached — Step 2 extends this once StackAlloc/Load/Store exist.
 pub(crate) fn clif_type_for(ty: &Ty) -> ClifType {
+    clif_type_for_with_pointer(ty, clif_types::I64)
+}
+
+pub(crate) fn clif_type_for_with_pointer(ty: &Ty, pointer_type: ClifType) -> ClifType {
     match ty {
         Ty::Int | Ty::UInt | Ty::String => clif_types::I64,
         Ty::Int8 | Ty::UInt8 => clif_types::I8,
@@ -66,6 +72,12 @@ pub(crate) fn clif_type_for(ty: &Ty) -> ClifType {
         Ty::Float32 => clif_types::F32,
         Ty::Bool => clif_types::I8,
         Ty::Unit => clif_types::I8, // Unit is represented but never read; matches VmValue::Unit's role as a real, defined value (see NIR.md §4.1 item 9's sibling concern for defined-not-uninitialized values).
+        Ty::Named(name, args)
+            if (name == "Ptr" && args.len() == 1)
+                || (name == "CFunction" && matches!(args.as_slice(), [Ty::Fn(_, _)])) =>
+        {
+            pointer_type
+        }
         Ty::Named(_, _) | Ty::List(_) | Ty::Tuple(_) | Ty::Option(_) | Ty::Result(_, _) => {
             clif_types::I64
         }
@@ -139,6 +151,7 @@ pub struct FuncLowerCtx<'a> {
     pub value_types: HashMap<ValueId, Ty>,
     pub struct_fields: &'a HashMap<String, Vec<(String, Ty)>>,
     pub rt: RtRefs,
+    pub pointer_type: ClifType,
     /// True when the enclosing NIR function returns `Unit` (its Cranelift
     /// signature therefore declares no return value — see
     /// `signature_for`). NIR still carries `Return { val: Some(unit) }`
@@ -201,7 +214,7 @@ fn call_one(builder: &mut FunctionBuilder, fref: FuncRef, args: &[ClifValue]) ->
     )
 }
 
-fn native_field_layout(ty: &Ty) -> Option<(u32, u32)> {
+fn native_field_layout(ty: &Ty, pointer_type: ClifType) -> Option<(u32, u32)> {
     match ty {
         Ty::Bool | Ty::Unit => Some((1, 1)),
         Ty::Int8 | Ty::UInt8 => Some((1, 1)),
@@ -212,9 +225,16 @@ fn native_field_layout(ty: &Ty) -> Option<(u32, u32)> {
         | Ty::UInt
         | Ty::Float
         | Ty::String
-        | Ty::Named(_, _)
         | Ty::List(_)
         | Ty::Tuple(_) => Some((8, 8)),
+        Ty::Named(name, args)
+            if (name == "Ptr" && args.len() == 1)
+                || (name == "CFunction" && matches!(args.as_slice(), [Ty::Fn(_, _)])) =>
+        {
+            let size = pointer_type.bytes();
+            Some((size, size))
+        }
+        Ty::Named(_, _) => Some((8, 8)),
         _ => None,
     }
 }
@@ -223,12 +243,16 @@ fn align_to(value: u32, alignment: u32) -> u32 {
     (value + alignment - 1) & !(alignment - 1)
 }
 
-fn struct_field_offset(fields: &[(String, Ty)], wanted: &str) -> Option<(u32, Ty, u32)> {
+fn struct_field_offset(
+    fields: &[(String, Ty)],
+    wanted: &str,
+    pointer_type: ClifType,
+) -> Option<(u32, Ty, u32)> {
     let mut offset = 0;
     let mut max_align = 1;
     let mut result = None;
     for (name, ty) in fields {
-        let (size, alignment) = native_field_layout(ty)?;
+        let (size, alignment) = native_field_layout(ty, pointer_type)?;
         offset = align_to(offset, alignment);
         if name == wanted {
             result = Some((offset, ty.clone()));
@@ -240,8 +264,13 @@ fn struct_field_offset(fields: &[(String, Ty)], wanted: &str) -> Option<(u32, Ty
     result.map(|(offset, ty)| (offset, ty, total_size))
 }
 
-fn store_as_i64(builder: &mut FunctionBuilder, value: ClifValue, ty: &Ty) -> Option<ClifValue> {
-    let bits = match clif_type_for_opt(ty)? {
+fn store_as_i64(
+    builder: &mut FunctionBuilder,
+    value: ClifValue,
+    ty: &Ty,
+    pointer_type: ClifType,
+) -> Option<ClifValue> {
+    let bits = match clif_type_for_opt_with_pointer(ty, pointer_type)? {
         clif_types::I64 => value,
         clif_types::F64 => builder
             .ins()
@@ -260,8 +289,13 @@ fn store_as_i64(builder: &mut FunctionBuilder, value: ClifValue, ty: &Ty) -> Opt
     Some(bits)
 }
 
-fn load_from_i64(builder: &mut FunctionBuilder, bits: ClifValue, ty: &Ty) -> Option<ClifValue> {
-    let value = match clif_type_for_opt(ty)? {
+fn load_from_i64(
+    builder: &mut FunctionBuilder,
+    bits: ClifValue,
+    ty: &Ty,
+    pointer_type: ClifType,
+) -> Option<ClifValue> {
+    let value = match clif_type_for_opt_with_pointer(ty, pointer_type)? {
         clif_types::I64 => bits,
         clif_types::F64 => builder
             .ins()
@@ -341,7 +375,10 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
                 },
             };
             let v = match value {
-                ConstValue::Int(i) => builder.ins().iconst(clif_type_for(&numeric_ty), *i as i64),
+                ConstValue::Int(i) => builder.ins().iconst(
+                    clif_type_for_with_pointer(&numeric_ty, ctx.pointer_type),
+                    *i as i64,
+                ),
                 ConstValue::Float(f) if matches!(numeric_ty, Ty::Float32) => {
                     builder.ins().f32const(*f as f32)
                 }
@@ -367,6 +404,13 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
                 }
             };
             ctx.set(builder, *dst, v);
+        }
+        Instr::FuncRef { dst, func, .. } => {
+            let Some(fref) = ctx.funcrefs.get(func).copied() else {
+                return false;
+            };
+            let value = builder.ins().func_addr(ctx.pointer_type, fref);
+            ctx.set(builder, *dst, value);
         }
 
         // Slot overwrite, no instruction emitted: `Move { dst, src }`
@@ -611,6 +655,53 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
             };
             ctx.set(builder, *dst, v);
         }
+        Instr::CallIndirect {
+            dst,
+            func_ptr,
+            args,
+            ret_ty,
+        } => {
+            let Some(Ty::Named(name, c_fn_args)) = ctx.value_types.get(func_ptr) else {
+                return false;
+            };
+            let [Ty::Fn(params, result)] = c_fn_args.as_slice() else {
+                return false;
+            };
+            if name != "CFunction" || params.len() != args.len() || **result != ret_ty.inner {
+                return false;
+            }
+            let mut signature = Signature::new(builder.func.signature.call_conv);
+            for param_ty in params {
+                let Some(param) = clif_type_for_opt_with_pointer(param_ty, ctx.pointer_type) else {
+                    return false;
+                };
+                signature.params.push(AbiParam::new(param));
+            }
+            if !matches!(result.as_ref(), Ty::Unit) {
+                let Some(result_ty) =
+                    clif_type_for_opt_with_pointer(result, ctx.pointer_type)
+                else {
+                    return false;
+                };
+                signature.returns.push(AbiParam::new(result_ty));
+            }
+            let signature = builder.import_signature(signature);
+            let callee = ctx.get(builder, *func_ptr);
+            let arg_vals: Vec<_> = args.iter().map(|arg| ctx.get(builder, *arg)).collect();
+            let call = builder
+                .ins()
+                .call_indirect(signature, callee, &arg_vals);
+            let results = builder.inst_results(call);
+            let value = if matches!(result.as_ref(), Ty::Unit) {
+                builder.ins().iconst(clif_types::I8, 0)
+            } else {
+                let Some(value) = results.first().copied() else {
+                    return false;
+                };
+                value
+            };
+            ctx.set(builder, *dst, value);
+        }
 
         Instr::StructNew {
             dst,
@@ -627,18 +718,20 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
                 }
                 let Some((_, _, size)) = layout
                     .last()
-                    .and_then(|(field, _)| struct_field_offset(layout, field))
+                    .and_then(|(field, _)| struct_field_offset(layout, field, ctx.pointer_type))
                 else {
                     return false;
                 };
                 let size_val = builder.ins().iconst(clif_types::I64, size as i64);
                 let ptr = call_one(builder, ctx.rt.alloc, &[size_val]);
                 for (value, field_name) in fields.iter().zip(field_names) {
-                    let Some((offset, field_ty, _)) = struct_field_offset(layout, field_name)
+                    let Some((offset, field_ty, _)) =
+                        struct_field_offset(layout, field_name, ctx.pointer_type)
                     else {
                         return false;
                     };
-                    let Some(_) = clif_type_for_opt(&field_ty) else {
+                    let Some(_) = clif_type_for_opt_with_pointer(&field_ty, ctx.pointer_type)
+                    else {
                         return false;
                     };
                     let value = ctx.get(builder, *value);
@@ -663,7 +756,8 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
                 builder.ins().store(MemFlagsData::new(), len, ptr, 0);
                 for (index, value) in fields.iter().enumerate() {
                     let value = ctx.get(builder, *value);
-                    let Some(bits) = store_as_i64(builder, value, element_ty) else {
+                    let Some(bits) = store_as_i64(builder, value, element_ty, ctx.pointer_type)
+                    else {
                         return false;
                     };
                     builder
@@ -683,7 +777,8 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
                 builder.ins().store(MemFlagsData::new(), len, ptr, 0);
                 for (index, (value, element_ty)) in fields.iter().zip(element_tys).enumerate() {
                     let value = ctx.get(builder, *value);
-                    let Some(bits) = store_as_i64(builder, value, element_ty) else {
+                    let Some(bits) = store_as_i64(builder, value, element_ty, ctx.pointer_type)
+                    else {
                         return false;
                     };
                     builder
@@ -710,10 +805,13 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
                     let Some(layout) = ctx.struct_fields.get(name) else {
                         return false;
                     };
-                    let Some((offset, field_ty, _)) = struct_field_offset(layout, field) else {
+                    let Some((offset, field_ty, _)) =
+                        struct_field_offset(layout, field, ctx.pointer_type)
+                    else {
                         return false;
                     };
-                    let Some(clif_ty) = clif_type_for_opt(&field_ty) else {
+                    let Some(clif_ty) = clif_type_for_opt_with_pointer(&field_ty, ctx.pointer_type)
+                    else {
                         return false;
                     };
                     let value =
@@ -736,7 +834,8 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
                         ptr,
                         ((index + 1) * 8) as i32,
                     );
-                    let Some(value) = load_from_i64(builder, bits, &ty.inner) else {
+                    let Some(value) = load_from_i64(builder, bits, &ty.inner, ctx.pointer_type)
+                    else {
                         return false;
                     };
                     ctx.set(builder, *dst, value);
@@ -759,7 +858,7 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
             };
             let Some((_, _, size)) = layout
                 .last()
-                .and_then(|(f, _)| struct_field_offset(layout, f))
+                .and_then(|(f, _)| struct_field_offset(layout, f, ctx.pointer_type))
             else {
                 return false;
             };
@@ -770,13 +869,14 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
             let size_val = builder.ins().iconst(clif_types::I64, size as i64);
             let new_ptr = call_one(builder, ctx.rt.alloc, &[size_val]);
             for (name, field_ty) in layout {
-                let Some((offset, _, _)) = struct_field_offset(layout, name) else {
+                let Some((offset, _, _)) = struct_field_offset(layout, name, ctx.pointer_type) else {
                     return false;
                 };
                 let value = if name == field {
                     ctx.get(builder, *val)
                 } else {
-                    let Some(clif_ty) = clif_type_for_opt(field_ty) else {
+                    let Some(clif_ty) = clif_type_for_opt_with_pointer(field_ty, ctx.pointer_type)
+                    else {
                         return false;
                     };
                     builder
@@ -823,7 +923,7 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
             let list = ctx.get(builder, *src);
             let index = ctx.get(builder, *index);
             let bits = call(builder, ctx.rt.list_get, &[list, index])[0];
-            let Some(value) = load_from_i64(builder, bits, &ty.inner) else {
+            let Some(value) = load_from_i64(builder, bits, &ty.inner, ctx.pointer_type) else {
                 return false;
             };
             ctx.set(builder, *dst, value);
@@ -859,7 +959,7 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
                 ptr,
                 (8 + 8 * *index) as i32,
             );
-            let Some(value) = load_from_i64(builder, bits, &payload_ty) else {
+            let Some(value) = load_from_i64(builder, bits, &payload_ty, ctx.pointer_type) else {
                 return false;
             };
             ctx.set(builder, *dst, value);
@@ -878,7 +978,7 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
                     return false;
                 };
                 let value = ctx.get(builder, *value);
-                let Some(bits) = store_as_i64(builder, value, value_ty) else {
+                let Some(bits) = store_as_i64(builder, value, value_ty, ctx.pointer_type) else {
                     return false;
                 };
                 builder
@@ -901,7 +1001,7 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
                 return false;
             };
             let value = ctx.get(builder, *val);
-            let Some(bits) = store_as_i64(builder, value, value_ty) else {
+            let Some(bits) = store_as_i64(builder, value, value_ty, ctx.pointer_type) else {
                 return false;
             };
             let size = builder.ins().iconst(clif_types::I64, 16);
@@ -949,7 +1049,7 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
             let bits = builder
                 .ins()
                 .load(clif_types::I64, MemFlagsData::new(), ptr, 8);
-            let Some(value) = load_from_i64(builder, bits, payload_ty) else {
+            let Some(value) = load_from_i64(builder, bits, payload_ty, ctx.pointer_type) else {
                 return false;
             };
             ctx.set(builder, *dst, value);
@@ -1057,7 +1157,6 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
         | Instr::Unreachable
         | Instr::ClosureNew { .. }
         | Instr::ClosureCall { .. }
-        | Instr::CallIndirect { .. }
         | Instr::HeapAlloc { .. }
         | Instr::ArcRetain { .. }
         | Instr::ArcRelease { .. }
@@ -1078,13 +1177,45 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
 /// extends this once aggregates can appear in signatures). `Unit`
 /// returns declare no result; callers and callees agree by construction
 /// because both go through this function.
-pub fn signature_for(sig: &crate::nir::types::FuncSig, call_conv: CallConv) -> Signature {
+pub fn signature_for(
+    sig: &crate::nir::types::FuncSig,
+    call_conv: CallConv,
+    pointer_type: ClifType,
+) -> Signature {
     let mut s = Signature::new(call_conv);
     for p in &sig.params {
-        s.params.push(AbiParam::new(clif_type_for(&p.inner)));
+        s.params.push(AbiParam::new(clif_type_for_with_pointer(
+            &p.inner,
+            pointer_type,
+        )));
     }
     if !matches!(sig.ret.inner, Ty::Unit) {
-        s.returns.push(AbiParam::new(clif_type_for(&sig.ret.inner)));
+        s.returns.push(AbiParam::new(clif_type_for_with_pointer(
+            &sig.ret.inner,
+            pointer_type,
+        )));
     }
     s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::nir::types::{FuncSig, Mode, NirTy};
+
+    #[test]
+    fn c_abi_pointer_signature_uses_target_pointer_type() {
+        let pointer = Ty::Named("Ptr".to_string(), vec![Ty::Char]);
+        let signature = signature_for(
+            &FuncSig::new(
+                vec![NirTy::native(pointer.clone())],
+                NirTy::native(pointer),
+                Mode::Native,
+            ),
+            CallConv::Fast,
+            clif_types::I32,
+        );
+        assert_eq!(signature.params[0].value_type, clif_types::I32);
+        assert_eq!(signature.returns[0].value_type, clif_types::I32);
+    }
 }

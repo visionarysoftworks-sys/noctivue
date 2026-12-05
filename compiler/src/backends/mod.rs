@@ -120,11 +120,51 @@ pub trait CodegenBackend {
 }
 
 pub(crate) fn is_c_abi_type(ty: &Ty, allow_unit: bool) -> bool {
-    ty.is_integer()
-        || ty.is_float()
-        || matches!(ty, Ty::Bool | Ty::Char)
-        || (allow_unit && matches!(ty, Ty::Unit))
-        || matches!(ty, Ty::Named(name, args) if name == "Ptr" && args.len() == 1)
+    match ty {
+        ty if ty.is_integer() || ty.is_float() => true,
+        Ty::Bool | Ty::Char => true,
+        Ty::Unit => allow_unit,
+        Ty::Named(name, args) if name == "Ptr" => args.len() == 1,
+        Ty::Named(name, args) if name == "CFunction" && args.len() == 1 => {
+            matches!(&args[0], Ty::Fn(params, ret)
+                if params.iter().all(|param| is_c_abi_type(param, false))
+                    && is_c_abi_type(ret, true))
+        }
+        _ => false,
+    }
+}
+
+pub(crate) fn is_c_abi_import_type(ty: &Ty, allow_unit: bool) -> bool {
+    matches!(ty, Ty::String) || is_c_abi_type(ty, allow_unit)
+}
+
+pub(crate) fn target_pointer_width(options: &BackendOptions) -> Result<u8, BackendError> {
+    let target_triple = match &options.target {
+        TargetSpec::Host => target_lexicon::HOST.to_string(),
+        TargetSpec::Triple(triple) => triple.clone(),
+    };
+    let triple = target_triple
+        .parse::<target_lexicon::Triple>()
+        .map_err(|error| {
+            BackendError::new(
+                "backend",
+                format!("invalid target triple `{target_triple}`: {error}"),
+            )
+        })?;
+    let width = triple.pointer_width().map_err(|_| {
+        BackendError::new(
+            "backend",
+            format!("target `{triple}` does not have a supported pointer width"),
+        )
+    })?;
+    let bits = width.bits();
+    if !matches!(bits, 32 | 64) {
+        return Err(BackendError::new(
+            "backend",
+            format!("C ABI pointers require a 32-bit or 64-bit target; `{triple}` uses {bits}-bit pointers"),
+        ));
+    }
+    Ok(bits)
 }
 
 pub fn compile(
@@ -132,32 +172,17 @@ pub fn compile(
     module: &NirModule,
     options: &BackendOptions,
 ) -> Result<BackendArtifact, BackendError> {
-    let target_triple = match &options.target {
-        TargetSpec::Host => target_lexicon::HOST.to_string(),
-        TargetSpec::Triple(triple) => triple.clone(),
-    };
-    if let Ok(triple) = target_triple.parse::<target_lexicon::Triple>() {
-        let architecture = triple.architecture.to_string();
-        let target_uses_64_bit_pointers = architecture.ends_with("64")
-            || matches!(architecture.as_str(), "s390x" | "sparc64");
-        let has_c_abi_pointer = module.functions.iter().any(|function| {
-            (function.is_extern || function.is_exported)
-                && (function
-                    .sig
-                    .params
-                    .iter()
-                    .any(|ty| is_c_abi_pointer(&ty.inner))
-                    || is_c_abi_pointer(&function.sig.ret.inner))
-        });
-        if has_c_abi_pointer && !target_uses_64_bit_pointers {
-            return Err(BackendError::new(
-                "backend",
-                format!(
-                    "C ABI pointer signatures require a 64-bit target; `{}` is not supported",
-                    triple
-                ),
-            ));
-        }
+    let has_c_abi_pointer = module.functions.iter().any(|function| {
+        (function.is_extern || function.is_exported)
+            && (function
+                .sig
+                .params
+                .iter()
+                .any(|ty| is_c_abi_pointer(&ty.inner))
+                || is_c_abi_pointer(&function.sig.ret.inner))
+    });
+    if has_c_abi_pointer {
+        target_pointer_width(options)?;
     }
 
     let plan = planner::plan_backend(backend, module, options)?;
@@ -179,7 +204,27 @@ mod tests {
     use crate::nir::types::{FuncSig, Mode as NirMode, NirTy};
 
     #[test]
-    fn rejects_c_abi_pointer_signatures_on_32_bit_targets() {
+    fn resolves_abi_pointer_width_from_target_triple() {
+        assert_eq!(
+            target_pointer_width(&BackendOptions {
+                target: TargetSpec::Triple("i686-unknown-linux-gnu".to_string()),
+                ..BackendOptions::default()
+            })
+            .expect("32-bit target has a supported pointer width"),
+            32
+        );
+        assert_eq!(
+            target_pointer_width(&BackendOptions {
+                target: TargetSpec::Triple("x86_64-unknown-linux-gnu".to_string()),
+                ..BackendOptions::default()
+            })
+            .expect("64-bit target has a supported pointer width"),
+            64
+        );
+    }
+
+    #[test]
+    fn rejects_unsupported_16_bit_c_abi_pointer_targets() {
         let mut module = NirModule::new();
         let mut function = NirFunction::new(
             module.new_func_id(),
@@ -202,11 +247,11 @@ mod tests {
             BackendKind::Cranelift,
             &module,
             &BackendOptions {
-                target: TargetSpec::Triple("i686-unknown-linux-gnu".to_string()),
+                target: TargetSpec::Triple("avr-unknown-unknown".to_string()),
                 ..BackendOptions::default()
             },
         )
-        .expect_err("a 32-bit target cannot use the current 64-bit pointer ABI");
-        assert!(error.message.contains("require a 64-bit target"));
+        .expect_err("16-bit targets cannot use the C pointer ABI");
+        assert!(error.message.contains("32-bit or 64-bit target"));
     }
 }

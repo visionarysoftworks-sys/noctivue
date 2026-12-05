@@ -19,7 +19,8 @@ pub fn plan_backend(
         ));
     }
 
-    let cranelift_issue = super::cranelift::driver::support_issue(module);
+    let cranelift_issue = super::cranelift::driver::support_issue(module)
+        .or_else(|| super::cranelift::driver::target_support_issue(module, options));
     let wants_llvm = matches!(
         options.intent,
         CompilationIntent::PerformanceCritical

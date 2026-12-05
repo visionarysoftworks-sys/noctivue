@@ -3,7 +3,7 @@
 use crate::hir::types::Ty;
 use crate::nir::instr::Instr;
 use crate::nir::types::{BlockId, FuncId, FuncSig, NirTy, ValueId};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// A basic block in NIR — sequence of instructions terminated by a terminator.
 #[derive(Debug, Clone)]
@@ -73,6 +73,7 @@ pub struct NirModule {
     pub functions: Vec<NirFunction>,
     pub type_defs: HashMap<String, Ty>, // struct/enum definitions
     pub struct_fields: HashMap<String, Vec<(String, Ty)>>,
+    pub repr_c_structs: HashSet<String>,
     pub func_by_name: HashMap<String, FuncId>,
     pub next_func_id: u32,
     pub next_block_id: u32,
@@ -85,6 +86,7 @@ impl NirModule {
             functions: Vec::new(),
             type_defs: HashMap::new(),
             struct_fields: HashMap::new(),
+            repr_c_structs: HashSet::new(),
             func_by_name: HashMap::new(),
             next_func_id: 0,
             next_block_id: 0,
@@ -174,7 +176,7 @@ pub struct NirText {
 
 /// `nvir_version` of the text format. Bump on any incompatible change to
 /// the header or body shape.
-pub const NVIR_VERSION: u32 = 1;
+pub const NVIR_VERSION: u32 = 2;
 
 /// Render `module` as canonical `.nvir` text.
 ///
@@ -207,6 +209,14 @@ pub fn to_nir_text(module: &NirModule, meta: &NirText) -> Result<String, String>
         out.push_str("types:\n");
         for (name, ty) in types {
             out.push_str(&format!("    {name}: {ty}\n"));
+        }
+    }
+    if !module.repr_c_structs.is_empty() {
+        out.push_str("repr_c_structs:\n");
+        let mut structs: Vec<_> = module.repr_c_structs.iter().collect();
+        structs.sort();
+        for name in structs {
+            out.push_str(&format!("    {name}\n"));
         }
     }
 
@@ -304,7 +314,7 @@ mod nir_text_tests {
         };
         let text = to_nir_text(&module, &meta).expect("dump must render");
         let expected = "\
-nvir_version: 1
+nvir_version: 2
 package: myapp 0.1.0
 imports:
     lib/main.nv
@@ -329,6 +339,14 @@ functions:
         let text = to_nir_text(&sample_module(), &NirText::default()).expect("dump must render");
         assert!(text.contains("package: -\n"), "got:\n{text}");
         assert!(text.contains("imports:\ntypes:\n"), "empty sections stay present:\n{text}");
+    }
+
+    #[test]
+    fn dump_preserves_c_struct_representation_metadata() {
+        let mut module = sample_module();
+        module.repr_c_structs.insert("Zeta".to_string());
+        let text = to_nir_text(&module, &NirText::default()).expect("dump must render");
+        assert!(text.contains("repr_c_structs:\n    Zeta\n"));
     }
 
     #[test]

@@ -76,7 +76,9 @@ fn classify(ty: &TypeExpr) -> FieldKind {
         },
         TypeExpr::Collection(inner, _) => FieldKind::List(Box::new(classify(inner))),
         TypeExpr::Tuple(_, _) => FieldKind::Unsupported("tuple".to_string()),
-        TypeExpr::Function(_, _, _) => FieldKind::Unsupported("function type".to_string()),
+        TypeExpr::Function(_, _, _) | TypeExpr::CFunction(_, _, _) => {
+            FieldKind::Unsupported("function type".to_string())
+        }
     }
 }
 

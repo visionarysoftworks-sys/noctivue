@@ -203,6 +203,8 @@ fn native_backends_round_trip_scalar_c_abi_in_both_directions() {
     std::fs::write(
         &source,
         r#"extern "C" fn noctivue_abi_mix(number: Int, fraction: Float, flag: Bool) -> Int
+extern "C" fn noctivue_abi_apply(callback: extern "C" fn(Int) -> Int, value: Int) -> Int
+extern "C" fn noctivue_abi_check_pair() -> Int
 extern "C" fn noctivue_abi_i8(value: Int8) -> Int8
 extern "C" fn noctivue_abi_i16(value: Int16) -> Int16
 extern "C" fn noctivue_abi_i32(value: Int32) -> Int32
@@ -221,6 +223,18 @@ extern "C" export fn noctivue_char(value: Char) -> Char:
     value
 extern "C" export fn noctivue_ptr(value: Ptr<Char>) -> Ptr<Char>:
     value
+#[repr(C)]
+struct PointerPair:
+    tag: Int32
+    value: Ptr<Char>
+extern "C" export fn noctivue_increment(value: Int) -> Int:
+    value + 1
+extern "C" export fn noctivue_passthrough_pair(value: Ptr<PointerPair>) -> Ptr<PointerPair>:
+    value
+extern "C" export fn noctivue_callback_round_trip(value: Int) -> Int:
+    unsafe:
+        let result = noctivue_abi_apply(noctivue_increment, value)
+    result
 extern "C" export fn noctivue_call_i8(value: Int8) -> Int8:
     unsafe:
         let result = noctivue_abi_i8(value)
@@ -273,14 +287,25 @@ extern "C" export fn noctivue_remainder_f32(value: Float32) -> Float32:
 main():
     unsafe:
         let result = noctivue_abi_mix(40, 1.5, true)
-        print("{result}")
+        let callback_result = noctivue_abi_apply(noctivue_increment, 41)
+        let pair_result = noctivue_abi_check_pair()
+        print("{result}:{callback_result}:{pair_result}")
 "#,
     )
     .expect("write Noctivue ABI fixture");
     std::fs::write(
         &c_source,
         r#"#include <stdint.h>
+typedef struct { int32_t tag; char *value; } PointerPair;
+extern PointerPair *noctivue_passthrough_pair(PointerPair *value);
 int64_t noctivue_abi_mix(int64_t number, double fraction, _Bool flag) { return number + (int64_t)fraction + flag; }
+int64_t noctivue_abi_apply(int64_t (*callback)(int64_t), int64_t value) { return callback(value); }
+int64_t noctivue_abi_check_pair(void) {
+    char text[] = "pair";
+    PointerPair pair = { 41, text };
+    PointerPair *result = noctivue_passthrough_pair(&pair);
+    return result == &pair && result->tag == 41 && result->value == text ? 42 : 0;
+}
 int8_t noctivue_abi_i8(int8_t value) { return value; }
 int16_t noctivue_abi_i16(int16_t value) { return value; }
 int32_t noctivue_abi_i32(int32_t value) { return value; }
@@ -315,6 +340,9 @@ static ROOT_RUNTIME: unsafe extern "C" fn(*const u8) = runtime_native::noctivue_
 
 extern "C" {
     fn noctivue_main();
+    fn noctivue_increment(value: i64) -> i64;
+    fn noctivue_callback_round_trip(value: i64) -> i64;
+    fn noctivue_passthrough_pair(value: *mut PointerPair) -> *mut PointerPair;
     fn noctivue_add(left: i64, right: i64) -> i64;
     fn noctivue_float(value: f64) -> f64;
     fn noctivue_bool(value: bool) -> bool;
@@ -339,9 +367,20 @@ extern "C" {
     fn noctivue_remainder_f32(value: f32) -> f32;
 }
 
+#[repr(C)]
+struct PointerPair {
+    tag: i32,
+    value: *mut u8,
+}
+
 fn main() {
     unsafe {
         noctivue_main();
+        assert_eq!(noctivue_increment(41), 42);
+        assert_eq!(noctivue_callback_round_trip(41), 42);
+        let mut pair = PointerPair { tag: 41, value: 1usize as *mut u8 };
+        let pair_pointer = &mut pair as *mut PointerPair;
+        assert_eq!(noctivue_passthrough_pair(pair_pointer), pair_pointer);
         assert_eq!(noctivue_add(40, 2), 42);
         assert_eq!(noctivue_float(1.25), 1.25);
         assert!(noctivue_bool(true));
@@ -427,7 +466,7 @@ fn main() {
             String::from_utf8_lossy(&caller.stdout),
             String::from_utf8_lossy(&caller.stderr)
         );
-        assert_eq!(String::from_utf8_lossy(&caller.stdout), "42");
+        assert_eq!(String::from_utf8_lossy(&caller.stdout), "42:42:42");
     }
 
     std::fs::remove_dir_all(dir).expect("remove fixture directory");

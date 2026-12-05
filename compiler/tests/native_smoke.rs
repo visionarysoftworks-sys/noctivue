@@ -79,6 +79,64 @@ fn int_division_and_int_return() {
 }
 
 #[test]
+fn c_callback_function_pointer_lowers_to_cranelift_object() {
+    compile_source_to_object(
+        "c-callback",
+        "extern \"C\" export fn increment(value: Int) -> Int:\n    value + 1\n\nmain():\n    let callback: extern \"C\" fn(Int) -> Int = increment\n    let answer = callback(41)\n",
+        &BackendOptions::default(),
+    );
+}
+
+#[test]
+fn repr_c_struct_pointer_fields_lower_to_cranelift_object() {
+    compile_source_to_object(
+        "repr-c-struct",
+        "#[repr(C)]\nstruct PointerPair:\n    tag: Int32\n    value: Ptr<Char>\n\nfn make_pair(tag: Int32, value: Ptr<Char>) -> PointerPair:\n    PointerPair { tag: tag, value: value }\n\nmain():\n    return\n",
+        &BackendOptions::default(),
+    );
+}
+
+#[test]
+fn cranelift_target_capability_is_explicit_and_auto_falls_back_to_llvm() {
+    let source = "main():\n    return\n";
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(source, &mut sink);
+    let program = parser::parse(&tokens, &mut sink);
+    let program = resolver::resolve(program, &mut sink);
+    let module = typeck::typecheck(program, &mut sink);
+    assert!(!sink.has_errors(), "fixture failed to typecheck");
+    let module = compiler::nir::lowering::lower(module);
+    let options = BackendOptions {
+        target: TargetSpec::Triple("i686-unknown-linux-gnu".to_string()),
+        ..BackendOptions::default()
+    };
+
+    if let Some(issue) =
+        compiler::backends::cranelift::driver::target_support_issue(&module, &options)
+    {
+        let error = backends::compile(BackendKind::Cranelift, &module, &options)
+            .expect_err("explicit Cranelift request must report unsupported targets");
+        assert!(
+            error.message.contains(&issue),
+            "expected target capability reason `{issue}`, got `{}`",
+            error.message
+        );
+        if compiler::backends::llvm::clang_available() {
+            let plan = compiler::backends::planner::plan_backend(
+                BackendKind::Auto,
+                &module,
+                &options,
+            )
+            .expect("Auto should select the compatible LLVM backend");
+            assert_eq!(plan.backend, BackendKind::Llvm);
+        }
+    } else {
+        backends::compile(BackendKind::Cranelift, &module, &options)
+            .expect("supported Cranelift target should compile");
+    }
+}
+
+#[test]
 fn backend_options_configure_cranelift() {
     let options = BackendOptions {
         target: TargetSpec::Host,
@@ -103,4 +161,15 @@ fn cranelift_emits_native_objects_for_x64_windows_and_linux() {
         let object = compile_source_to_object(name, source, &options);
         assert!(object.exists(), "Cranelift did not emit {triple} object");
     }
+}
+
+#[test]
+fn cranelift_uses_target_pointer_width_for_c_abi_signatures() {
+    let source = "extern \"C\" export fn noctivue_ptr(value: Ptr<Char>) -> Ptr<Char>:\n    value\nmain():\n    return\n";
+    let options = BackendOptions {
+        target: TargetSpec::Triple("x86_64-unknown-linux-gnu".to_string()),
+        ..BackendOptions::default()
+    };
+    let object = compile_source_to_object("pointer_x64", source, &options);
+    assert!(object.exists(), "Cranelift did not emit pointer object");
 }

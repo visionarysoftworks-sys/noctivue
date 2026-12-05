@@ -47,10 +47,23 @@ impl CodegenBackend for LlvmBackend {
 /// The function is public to make IR inspection and validation possible
 /// without requiring Clang to be installed.
 pub fn emit_llvm_ir(module: &NirModule, options: &BackendOptions) -> Result<String, BackendError> {
-    Emitter::new(module, options).emit()
+    Emitter::new(module, options)?.emit()
 }
 
 pub fn support_issue(module: &NirModule) -> Option<String> {
+    for name in &module.repr_c_structs {
+        let Some(fields) = module.struct_fields.get(name) else {
+            return Some(format!("missing layout for repr(C) struct `{name}`"));
+        };
+        if let Some((field, ty)) = fields
+            .iter()
+            .find(|(_, ty)| !super::is_c_abi_type(ty, false))
+        {
+            return Some(format!(
+                "field `{field}` of repr(C) struct `{name}` has unsupported C layout type `{ty}`"
+            ));
+        }
+    }
     let main = module
         .functions
         .iter()
@@ -68,6 +81,32 @@ pub fn support_issue(module: &NirModule) -> Option<String> {
 
     let function_names = HashMap::new();
     for function in &module.functions {
+        if function.is_extern
+            && (function
+                .sig
+                .params
+                .iter()
+                .any(|ty| !super::is_c_abi_import_type(&ty.inner, false))
+                || !super::is_c_abi_import_type(&function.sig.ret.inner, true))
+        {
+            return Some(format!(
+                "function `{}` has an unsupported C ABI signature",
+                function.name
+            ));
+        }
+        if function.is_exported
+            && (function
+                .sig
+                .params
+                .iter()
+                .any(|ty| !super::is_c_abi_type(&ty.inner, false))
+                || !super::is_c_abi_type(&function.sig.ret.inner, true))
+        {
+            return Some(format!(
+                "function `{}` has an unsupported C ABI signature; aggregate values must use `Ptr<T>`",
+                function.name
+            ));
+        }
         if function.is_exported
             && (function.is_extern
                 || function.name == "main"
@@ -144,8 +183,10 @@ pub fn support_issue(module: &NirModule) -> Option<String> {
             function,
             &types,
             &module.struct_fields,
+            &module.repr_c_structs,
             &function_names,
             function.name == "main",
+            8,
         );
         if let Err(error) = emitter.validate_cfg() {
             return Some(format!("function `{}`: {}", function.name, error.message));
@@ -248,11 +289,12 @@ struct Emitter<'a> {
     module: &'a NirModule,
     options: &'a BackendOptions,
     functions: HashMap<FuncId, String>,
+    pointer_size: u64,
     output: String,
 }
 
 impl<'a> Emitter<'a> {
-    fn new(module: &'a NirModule, options: &'a BackendOptions) -> Self {
+    fn new(module: &'a NirModule, options: &'a BackendOptions) -> Result<Self, BackendError> {
         let functions = module
             .functions
             .iter()
@@ -265,12 +307,13 @@ impl<'a> Emitter<'a> {
                 (function.id, llvm_name(&symbol))
             })
             .collect();
-        Self {
+        Ok(Self {
             module,
             options,
             functions,
+            pointer_size: u64::from(super::target_pointer_width(options)? / 8),
             output: String::new(),
-        }
+        })
     }
 
     fn emit(mut self) -> Result<String, BackendError> {
@@ -297,12 +340,40 @@ impl<'a> Emitter<'a> {
             writeln!(self.output, "target triple = \"{}\"\n", llvm_string(triple)).unwrap();
         }
 
+        self.emit_repr_c_type_declarations()?;
         self.emit_string_globals();
         self.emit_runtime_declarations();
         for function in &self.module.functions {
             self.emit_function(function)?;
         }
         Ok(self.output)
+    }
+
+    fn emit_repr_c_type_declarations(&mut self) -> Result<(), BackendError> {
+        let mut names: Vec<_> = self.module.repr_c_structs.iter().collect();
+        names.sort();
+        for name in names {
+            let fields = self
+                .module
+                .struct_fields
+                .get(name)
+                .ok_or_else(|| llvm_error(format!("missing layout for repr(C) struct `{name}`")))?;
+            let field_types = fields
+                .iter()
+                .map(|(_, ty)| llvm_ty(ty))
+                .collect::<Result<Vec<_>, _>>()?
+                .join(", ");
+            writeln!(
+                self.output,
+                "{} = type {{ {field_types} }}",
+                llvm_repr_c_type_name(name)
+            )
+            .unwrap();
+        }
+        if !self.module.repr_c_structs.is_empty() {
+            self.output.push('\n');
+        }
+        Ok(())
     }
 
     fn emit_string_globals(&mut self) {
@@ -433,8 +504,10 @@ impl<'a> Emitter<'a> {
             function,
             &value_types,
             &self.module.struct_fields,
+            &self.module.repr_c_structs,
             &self.functions,
             is_entry,
+            self.pointer_size,
         );
         body.emit()?;
         self.output.push_str(&body.output);
@@ -447,8 +520,10 @@ struct FunctionEmitter<'a> {
     function: &'a NirFunction,
     types: &'a HashMap<ValueId, Ty>,
     struct_fields: &'a HashMap<String, Vec<(String, Ty)>>,
+    repr_c_structs: &'a HashSet<String>,
     function_names: &'a HashMap<FuncId, String>,
     is_entry: bool,
+    pointer_size: u64,
     output: String,
     next_temp: u32,
     phi_blocks: HashSet<BlockId>,
@@ -459,8 +534,10 @@ impl<'a> FunctionEmitter<'a> {
         function: &'a NirFunction,
         types: &'a HashMap<ValueId, Ty>,
         struct_fields: &'a HashMap<String, Vec<(String, Ty)>>,
+        repr_c_structs: &'a HashSet<String>,
         function_names: &'a HashMap<FuncId, String>,
         is_entry: bool,
+        pointer_size: u64,
     ) -> Self {
         let phi_blocks = function
             .blocks
@@ -479,8 +556,10 @@ impl<'a> FunctionEmitter<'a> {
             function,
             types,
             struct_fields,
+            repr_c_structs,
             function_names,
             is_entry,
+            pointer_size,
             output: String::new(),
             next_temp: 0,
             phi_blocks,
@@ -623,6 +702,14 @@ impl<'a> FunctionEmitter<'a> {
     fn emit_instr(&mut self, instr: &Instr) -> Result<(), BackendError> {
         match instr {
             Instr::Const { dst, value, ty } => self.emit_const(*dst, value, &ty.inner),
+            Instr::FuncRef { dst, func, .. } => {
+                let target = self
+                    .function_names
+                    .get(func)
+                    .ok_or_else(|| llvm_error(format!("function reference has unknown function {func}")))?;
+                self.store(*dst, "ptr", target);
+                Ok(())
+            }
             Instr::Move { dst, src } => {
                 let (ty, value) = self.load(*src)?;
                 self.store(*dst, &ty, &value);
@@ -711,6 +798,12 @@ impl<'a> FunctionEmitter<'a> {
                 args,
                 ret_ty,
             } => self.emit_call(*dst, *func, args, &ret_ty.inner),
+            Instr::CallIndirect {
+                dst,
+                func_ptr,
+                args,
+                ret_ty,
+            } => self.emit_indirect_call(*dst, *func_ptr, args, &ret_ty.inner),
             Instr::StructNew {
                 dst,
                 fields,
@@ -1023,6 +1116,34 @@ impl<'a> FunctionEmitter<'a> {
         Ok(())
     }
 
+    fn emit_indirect_call(
+        &mut self,
+        dst: ValueId,
+        func_ptr: ValueId,
+        args: &[ValueId],
+        ret_ty: &Ty,
+    ) -> Result<(), BackendError> {
+        let (_, target) = self.load(func_ptr)?;
+        let mut args_ir = Vec::with_capacity(args.len());
+        for arg in args {
+            let (ty, value) = self.load(*arg)?;
+            args_ir.push(format!("{ty} {value}"));
+        }
+        if matches!(ret_ty, Ty::Unit) {
+            self.line(format!("  call void {target}({})", args_ir.join(", ")));
+            self.store(dst, "i8", "0");
+        } else {
+            let ty = llvm_ty(ret_ty)?;
+            let result = self.temp();
+            self.line(format!(
+                "  {result} = call {ty} {target}({})",
+                args_ir.join(", ")
+            ));
+            self.store(dst, &ty, &result);
+        }
+        Ok(())
+    }
+
     fn emit_struct_new(
         &mut self,
         dst: ValueId,
@@ -1055,12 +1176,20 @@ impl<'a> FunctionEmitter<'a> {
                         "struct `{name}` construction does not initialize each field exactly once"
                     )));
                 }
-                let size = llvm_struct_size(&layout).unwrap_or(1);
-                let object = self.allocate(size);
+                let object = if self.repr_c_structs.contains(name) {
+                    let size = self.repr_c_struct_size(name);
+                    self.allocate_dynamic(&size)
+                } else {
+                    let size = llvm_struct_size(&layout, self.pointer_size).unwrap_or(1);
+                    self.allocate(size)
+                };
                 let object_pointer = self.pointer(&object);
                 for (value, field_name) in values.iter().zip(field_names) {
-                    let (offset, field_ty, _) =
-                        llvm_struct_field(&layout, field_name).ok_or_else(|| {
+                    let field_ty = layout
+                        .iter()
+                        .find(|(name, _)| name == field_name)
+                        .map(|(_, ty)| ty)
+                        .ok_or_else(|| {
                             llvm_error(format!("struct `{name}` has no field `{field_name}`"))
                         })?;
                     let (value_ty, value) = self.load(*value)?;
@@ -1070,7 +1199,13 @@ impl<'a> FunctionEmitter<'a> {
                             "field `{field_name}` of `{name}` expects {expected_ty}, got {value_ty}"
                         )));
                     }
-                    self.store_at(&object_pointer, offset, &value_ty, &value);
+                    let address = self.struct_field_address(
+                        name,
+                        &layout,
+                        field_name,
+                        &object_pointer,
+                    )?;
+                    self.line(format!("  store {value_ty} {value}, ptr {address}"));
                 }
                 self.store(dst, "i64", &object);
             }
@@ -1299,7 +1434,10 @@ impl<'a> FunctionEmitter<'a> {
                     .get(name)
                     .cloned()
                     .ok_or_else(|| llvm_error(format!("missing layout for struct `{name}`")))?;
-                let (offset, field_ty, _) = llvm_struct_field(&layout, field)
+                let field_ty = layout
+                    .iter()
+                    .find(|(field_name, _)| field_name == field)
+                    .map(|(_, ty)| ty.clone())
                     .ok_or_else(|| llvm_error(format!("struct `{name}` has no field `{field}`")))?;
                 if &field_ty != result_ty {
                     return Err(llvm_error(format!(
@@ -1307,7 +1445,8 @@ impl<'a> FunctionEmitter<'a> {
                     )));
                 }
                 let pointer = self.pointer(&object);
-                let address = self.offset_pointer(&pointer, offset);
+                let address =
+                    self.struct_field_address(name, &layout, field, &pointer)?;
                 let llvm_ty = llvm_ty(result_ty)?;
                 let value = self.temp();
                 self.line(format!("  {value} = load {llvm_ty}, ptr {address}"));
@@ -1560,21 +1699,25 @@ impl<'a> FunctionEmitter<'a> {
             .get(name)
             .cloned()
             .ok_or_else(|| llvm_error(format!("missing layout for struct `{name}`")))?;
-        if llvm_struct_field(&layout, field).is_none() {
+        if llvm_struct_field(&layout, field, self.pointer_size).is_none() {
             return Err(llvm_error(format!(
                 "struct `{name}` has no field `{field}`"
             )));
         }
-        let size = llvm_struct_size(&layout).unwrap_or(1);
         let (_, old_object) = self.load(object_id)?;
         let old_pointer = self.pointer(&old_object);
-        let new_object = self.allocate(size);
+        let new_object = if self.repr_c_structs.contains(name) {
+            let size = self.repr_c_struct_size(name);
+            self.allocate_dynamic(&size)
+        } else {
+            let size = llvm_struct_size(&layout, self.pointer_size).unwrap_or(1);
+            self.allocate(size)
+        };
         let new_pointer = self.pointer(&new_object);
         for (field_name, field_ty) in &layout {
-            let (offset, _, _) = llvm_struct_field(&layout, field_name)
-                .ok_or_else(|| llvm_error(format!("invalid layout for struct `{name}`")))?;
             let llvm_ty = llvm_ty(field_ty)?;
-            let address = self.offset_pointer(&old_pointer, offset);
+            let address =
+                self.struct_field_address(name, &layout, field_name, &old_pointer)?;
             let value = if field_name == field {
                 let (replacement_ty, replacement) = self.load(replacement_id)?;
                 if replacement_ty != llvm_ty {
@@ -1588,19 +1731,61 @@ impl<'a> FunctionEmitter<'a> {
                 self.line(format!("  {value} = load {llvm_ty}, ptr {address}"));
                 value
             };
-            self.store_at(&new_pointer, offset, llvm_ty, &value);
+            let new_address =
+                self.struct_field_address(name, &layout, field_name, &new_pointer)?;
+            self.line(format!("  store {llvm_ty} {value}, ptr {new_address}"));
         }
         self.store(dst, "i64", &new_object);
         Ok(())
     }
 
     fn allocate(&mut self, size: u64) -> String {
+        self.allocate_dynamic(&size.to_string())
+    }
+
+    fn allocate_dynamic(&mut self, size: &str) -> String {
         let result = self.temp();
         self.line(format!(
             "  {result} = call i64 {}(i64 {size})",
             llvm_name("noctivue_rt_alloc")
         ));
         result
+    }
+
+    fn repr_c_struct_size(&mut self, name: &str) -> String {
+        let end = self.temp();
+        self.line(format!(
+            "  {end} = getelementptr {}, ptr null, i32 1",
+            llvm_repr_c_type_name(name)
+        ));
+        let size = self.temp();
+        self.line(format!("  {size} = ptrtoint ptr {end} to i64"));
+        size
+    }
+
+    fn struct_field_address(
+        &mut self,
+        name: &str,
+        layout: &[(String, Ty)],
+        field: &str,
+        object_pointer: &str,
+    ) -> Result<String, BackendError> {
+        if self.repr_c_structs.contains(name) {
+            let index = layout
+                .iter()
+                .position(|(field_name, _)| field_name == field)
+                .ok_or_else(|| llvm_error(format!("struct `{name}` has no field `{field}`")))?;
+            let address = self.temp();
+            self.line(format!(
+                "  {address} = getelementptr inbounds {}, ptr {object_pointer}, i32 0, i32 {index}",
+                llvm_repr_c_type_name(name)
+            ));
+            return Ok(address);
+        }
+
+        let (offset, _, _) = llvm_struct_field(layout, field, self.pointer_size)
+            .ok_or_else(|| llvm_error(format!("struct `{name}` has no field `{field}`")))?;
+        Ok(self.offset_pointer(object_pointer, offset))
     }
 
     fn pointer(&mut self, integer_pointer: &str) -> String {
@@ -1865,6 +2050,12 @@ fn collect_value_types(function: &NirFunction) -> Result<HashMap<ValueId, Ty>, B
                 Instr::Call { dst, ret_ty, .. } => {
                     types.insert(*dst, ret_ty.inner.clone());
                 }
+                Instr::FuncRef { dst, ty, .. } => {
+                    types.insert(*dst, ty.inner.clone());
+                }
+                Instr::CallIndirect { dst, ret_ty, .. } => {
+                    types.insert(*dst, ret_ty.inner.clone());
+                }
                 Instr::StructNew { dst, ty, .. } | Instr::FieldGet { dst, ty, .. } => {
                     types.insert(*dst, ty.inner.clone());
                 }
@@ -1987,6 +2178,8 @@ fn is_supported(instr: &Instr) -> bool {
             | Instr::FCmp { .. }
             | Instr::ToString { .. }
             | Instr::Call { .. }
+            | Instr::FuncRef { .. }
+            | Instr::CallIndirect { .. }
             | Instr::StructNew { .. }
             | Instr::EnumTag { .. }
             | Instr::EnumPayload { .. }
@@ -2172,7 +2365,7 @@ fn llvm_aggregate_issue(
                     }
                 }
                 for (value, field) in fields.iter().zip(field_names) {
-                    let Some((_, field_ty, _)) = llvm_struct_field(layout, field) else {
+                    let Some((_, field_ty, _)) = llvm_struct_field(layout, field, 8) else {
                         return Some(format!("struct `{name}` has no field `{field}`"));
                     };
                     if types.get(value) != Some(&field_ty) {
@@ -2269,7 +2462,7 @@ fn llvm_aggregate_issue(
     let Some(layout) = struct_fields.get(name) else {
         return Some(format!("missing layout for struct `{name}`"));
     };
-    let Some((_, field_ty, _)) = llvm_struct_field(layout, field_name) else {
+    let Some((_, field_ty, _)) = llvm_struct_field(layout, field_name, 8) else {
         return Some(format!("struct `{name}` has no field `{field_name}`"));
     };
     if let Err(error) = llvm_ty(&field_ty) {
@@ -2283,12 +2476,16 @@ fn llvm_aggregate_issue(
     None
 }
 
-fn llvm_struct_field(fields: &[(String, Ty)], wanted: &str) -> Option<(u64, Ty, u64)> {
+fn llvm_struct_field(
+    fields: &[(String, Ty)],
+    wanted: &str,
+    pointer_size: u64,
+) -> Option<(u64, Ty, u64)> {
     let mut offset = 0;
     let mut max_align = 1;
     let mut result = None;
     for (name, ty) in fields {
-        let (size, alignment) = llvm_native_field_layout(ty)?;
+        let (size, alignment) = llvm_native_field_layout(ty, pointer_size)?;
         offset = align_to(offset, alignment);
         if name == wanted {
             result = Some((offset, ty.clone()));
@@ -2300,11 +2497,11 @@ fn llvm_struct_field(fields: &[(String, Ty)], wanted: &str) -> Option<(u64, Ty, 
     result.map(|(offset, ty)| (offset, ty, total_size))
 }
 
-fn llvm_struct_size(fields: &[(String, Ty)]) -> Option<u64> {
+fn llvm_struct_size(fields: &[(String, Ty)], pointer_size: u64) -> Option<u64> {
     let mut offset = 0;
     let mut max_align = 1;
     for (_, ty) in fields {
-        let (size, alignment) = llvm_native_field_layout(ty)?;
+        let (size, alignment) = llvm_native_field_layout(ty, pointer_size)?;
         offset = align_to(offset, alignment);
         offset += size;
         max_align = max_align.max(alignment);
@@ -2312,13 +2509,19 @@ fn llvm_struct_size(fields: &[(String, Ty)]) -> Option<u64> {
     Some(align_to(offset.max(1), max_align))
 }
 
-fn llvm_native_field_layout(ty: &Ty) -> Option<(u64, u64)> {
+fn llvm_native_field_layout(ty: &Ty, pointer_size: u64) -> Option<(u64, u64)> {
     match ty {
         Ty::Bool | Ty::Unit => Some((1, 1)),
         Ty::Int8 | Ty::UInt8 => Some((1, 1)),
         Ty::Int16 | Ty::UInt16 => Some((2, 2)),
         Ty::Int32 | Ty::UInt32 | Ty::Float32 => Some((4, 4)),
         Ty::Char => Some((4, 4)),
+        Ty::Named(name, args)
+            if (name == "Ptr" && args.len() == 1)
+                || (name == "CFunction" && matches!(args.as_slice(), [Ty::Fn(_, _)])) =>
+        {
+            Some((pointer_size, pointer_size))
+        }
         Ty::Int
         | Ty::UInt
         | Ty::Float
@@ -2369,11 +2572,17 @@ fn llvm_ty(ty: &Ty) -> Result<&'static str, BackendError> {
         Ty::Int
         | Ty::UInt
         | Ty::String
-        | Ty::Named(_, _)
         | Ty::List(_)
         | Ty::Tuple(_)
         | Ty::Option(_)
         | Ty::Result(_, _) => Ok("i64"),
+        Ty::Named(name, args)
+            if (name == "Ptr" && args.len() == 1)
+                || (name == "CFunction" && matches!(args.as_slice(), [Ty::Fn(_, _)])) =>
+        {
+            Ok("ptr")
+        }
+        Ty::Named(_, _) => Ok("i64"),
         Ty::Float => Ok("double"),
         Ty::Bool | Ty::Unit => Ok("i8"),
         Ty::Fn(_, _) | Ty::Unknown | Ty::Error => Err(llvm_error(format!(
@@ -2435,6 +2644,10 @@ fn llvm_name(name: &str) -> String {
             .collect::<String>();
         format!("@\"{escaped}\"")
     }
+}
+
+fn llvm_repr_c_type_name(name: &str) -> String {
+    llvm_name(&format!("noctivue_repr_c_{name}")).replacen('@', "%", 1)
 }
 
 fn llvm_string(value: &str) -> String {

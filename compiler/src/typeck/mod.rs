@@ -62,6 +62,7 @@ struct TypeChecker<'s> {
     /// Maps payload-bearing enum variant names to their constructor signatures.
     enum_payload_variants: HashMap<String, (String, Vec<Ty>)>,
     extern_functions: HashSet<String>,
+    c_abi_functions: HashSet<String>,
     unsafe_depth: usize,
     /// Loop-nesting depth, for validating `break`/`continue`. Reset on
     /// every function entry (a `break` inside a nested `fn` does not see
@@ -95,6 +96,11 @@ fn is_c_abi_type(ty: &Ty, allow_unit: bool) -> bool {
         | Ty::String => true,
         Ty::Unit => allow_unit,
         Ty::Named(name, args) if name == "Ptr" => args.len() == 1,
+        Ty::Named(name, args) if name == "CFunction" && args.len() == 1 => {
+            matches!(&args[0], Ty::Fn(params, ret)
+                if params.iter().all(|param| is_c_abi_type(param, false))
+                    && is_c_abi_type(ret, true))
+        }
         _ => false,
     }
 }
@@ -123,6 +129,12 @@ fn has_supported_c_abi_spelling(ty: &TypeExpr, allow_unit: bool, allow_string: b
                 || (allow_string && name == "String")
         }
         TypeExpr::Named(name, args, _) if name == "Ptr" => args.len() == 1,
+        TypeExpr::CFunction(params, ret, _) => {
+            params
+                .iter()
+                .all(|param| has_supported_c_abi_spelling(param, false, false))
+                && has_supported_c_abi_spelling(ret, true, false)
+        }
         _ => false,
     }
 }
@@ -143,7 +155,23 @@ fn is_export_c_abi_type(ty: &Ty, allow_unit: bool) -> bool {
         | Ty::Char => true,
         Ty::Unit => allow_unit,
         Ty::Named(name, args) if name == "Ptr" => args.len() == 1,
+        Ty::Named(name, args) if name == "CFunction" && args.len() == 1 => {
+            matches!(&args[0], Ty::Fn(params, ret)
+                if params.iter().all(|param| is_export_c_abi_type(param, false))
+                    && is_export_c_abi_type(ret, true))
+        }
         _ => false,
+    }
+}
+
+fn callable_signature(ty: &Ty) -> Option<(&[Ty], &Ty)> {
+    match ty {
+        Ty::Fn(params, ret) => Some((params, ret)),
+        Ty::Named(name, args) if name == "CFunction" && args.len() == 1 => match &args[0] {
+            Ty::Fn(params, ret) => Some((params, ret)),
+            _ => None,
+        },
+        _ => None,
     }
 }
 
@@ -235,6 +263,7 @@ impl<'s> TypeChecker<'s> {
             enum_variants: HashMap::new(),
             enum_payload_variants: HashMap::new(),
             extern_functions: HashSet::new(),
+            c_abi_functions: HashSet::new(),
             unsafe_depth: 0,
             loop_depth: 0,
         };
@@ -657,6 +686,22 @@ impl<'s> TypeChecker<'s> {
             match item {
                 Item::Struct(s) => {
                     let hir_struct = self.lower_struct(s);
+                    if s.repr_c {
+                        for (source_field, (field_name, field_ty)) in
+                            s.fields.iter().zip(&hir_struct.fields)
+                        {
+                            if !is_export_c_abi_type(field_ty, false) {
+                                self.sink.emit(
+                                    Diagnostic::error(format!(
+                                        "field `{field_name}` of `#[repr(C)]` struct `{}` has unsupported C layout type `{field_ty}`; use fixed-width scalars, `Ptr<T>`, or an explicit C function pointer",
+                                        hir_struct.name
+                                    ))
+                                    .with_span(source_field.ty.span(), "unsupported C field type")
+                                    .with_code("E0207"),
+                                );
+                            }
+                        }
+                    }
                     self.type_defs.insert(
                         hir_struct.name.clone(),
                         TypeDef::Struct(hir_struct.fields.clone()),
@@ -725,6 +770,9 @@ impl<'s> TypeChecker<'s> {
                     self.fn_sigs.insert(f.name.clone(), (params, ret));
                     if f.extern_abi.is_some() {
                         self.extern_functions.insert(f.name.clone());
+                    }
+                    if f.extern_abi.is_some() || f.is_c_abi_export {
+                        self.c_abi_functions.insert(f.name.clone());
                     }
                 }
                 Item::Task(t) => {
@@ -842,7 +890,7 @@ impl<'s> TypeChecker<'s> {
             {
                 self.sink.emit(
                     Diagnostic::error(format!(
-                        "type `{ty}` is not supported in an exported C ABI parameter"
+                        "type `{ty}` is not supported in an exported C ABI parameter; aggregate values must be passed through `Ptr<T>`"
                     ))
                     .with_span(param.ty.span(), "unsupported C ABI parameter")
                     .with_code("E0207"),
@@ -867,7 +915,7 @@ impl<'s> TypeChecker<'s> {
                 .unwrap_or(function.span.clone());
             self.sink.emit(
                 Diagnostic::error(format!(
-                    "type `{return_ty}` is not supported as an exported C ABI return value"
+                    "type `{return_ty}` is not supported as an exported C ABI return value; aggregate values must be returned through `Ptr<T>`"
                 ))
                 .with_span(span, "unsupported C ABI return type")
                 .with_code("E0207"),
@@ -886,6 +934,7 @@ impl<'s> TypeChecker<'s> {
         Struct {
             name: s.name.clone(),
             fields,
+            repr_c: s.repr_c,
         }
     }
 
@@ -1022,6 +1071,14 @@ impl<'s> TypeChecker<'s> {
                 let param_tys: Vec<Ty> = params.iter().map(|p| self.lower_ty(p)).collect();
                 Ty::Fn(param_tys, Box::new(self.lower_ty(ret)))
             }
+            TypeExpr::CFunction(params, ret, _) => {
+                let param_tys: Vec<Ty> = params.iter().map(|p| self.lower_ty(p)).collect();
+                let ret_ty = self.lower_ty(ret);
+                Ty::Named(
+                    "CFunction".to_string(),
+                    vec![Ty::Fn(param_tys, Box::new(ret_ty))],
+                )
+            }
         }
     }
 
@@ -1063,7 +1120,7 @@ impl<'s> TypeChecker<'s> {
                 {
                     self.sink.emit(
                         Diagnostic::error(format!(
-                            "type `{ty}` is not supported in a C ABI parameter"
+                            "type `{ty}` is not supported in a C ABI parameter; aggregate values must be passed through `Ptr<T>`"
                         ))
                         .with_span(param.ty.span(), "unsupported C ABI parameter")
                         .with_code("E0207"),
@@ -1082,7 +1139,7 @@ impl<'s> TypeChecker<'s> {
                     .unwrap_or(f.span.clone());
                 self.sink.emit(
                     Diagnostic::error(format!(
-                        "type `{return_ty}` is not supported as a C ABI return value"
+                        "type `{return_ty}` is not supported as a C ABI return value; aggregate values must be returned through `Ptr<T>`"
                     ))
                     .with_span(span, "unsupported C ABI return type")
                     .with_code("E0207"),
@@ -1710,8 +1767,14 @@ impl<'s> TypeChecker<'s> {
                         span: span.clone(),
                     }
                 } else if let Some((params, ret)) = self.fn_sigs.get(name).cloned() {
+                    let signature = Ty::Fn(params, Box::new(ret));
+                    let ty = if self.c_abi_functions.contains(name) {
+                        Ty::Named("CFunction".to_string(), vec![signature])
+                    } else {
+                        signature
+                    };
                     TypedExpr {
-                        ty: Ty::Fn(params, Box::new(ret)),
+                        ty,
                         kind: TypedExprKind::Ident(name.clone()),
                         span: span.clone(),
                     }
@@ -2173,8 +2236,8 @@ impl<'s> TypeChecker<'s> {
 
         let ret_ty = match managed_ret {
             Some(ty) => ty,
-            None => match &callee.ty {
-                Ty::Fn(param_tys, ret) => {
+            None => {
+                if let Some((param_tys, ret)) = callable_signature(&callee.ty) {
                     // Check argument count & types if signature is known.
                     if args.len() != param_tys.len() {
                         // Argument count mismatch — emit but recover.
@@ -2210,12 +2273,13 @@ impl<'s> TypeChecker<'s> {
                             }
                         }
                     }
-                    *ret.clone()
+                    ret.clone()
+                } else if matches!(callee.ty, Ty::Error) {
+                    Ty::Error
+                } else {
+                    Ty::Unknown
                 }
-                Ty::Error => Ty::Error,
-                // Unknown callee type (e.g. stdlib, unresolved) — return Unknown.
-                _ => Ty::Unknown,
-            },
+            }
         };
 
         TypedExpr {
