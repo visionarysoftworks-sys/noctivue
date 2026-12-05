@@ -89,7 +89,10 @@ fn sleep_zero_returns_unit_value() {
 fn sleep_negative_traps_loudly() {
     let out = run_vm_value("fn main():\n    sleep_builtin(0 - 1)\n");
     let err = out.expect_err("negative sleep must trap");
-    assert!(err.contains("non-negative"), "trap must name the contract: {err}");
+    assert!(
+        err.contains("non-negative"),
+        "trap must name the contract: {err}"
+    );
 }
 
 #[test]
@@ -154,7 +157,10 @@ fn fs_list_dir_rejects_missing_and_non_directory() {
     let file = dir.join("case.txt");
     std::fs::write(&file, b"x").expect("seed file");
     let lit = nv_string_literal(&file.to_string_lossy().replace('\\', "/"));
-    let missing = nv_string_literal(&format!("{}-absent", file.to_string_lossy().replace('\\', "/")));
+    let missing = nv_string_literal(&format!(
+        "{}-absent",
+        file.to_string_lossy().replace('\\', "/")
+    ));
     let source = format!(
         "fn main():\n    match fs_list_dir_builtin({lit}):\n        Ok(_):\n            \"file-listed\"\n        Err(_):\n            match fs_list_dir_builtin({missing}):\n                Ok(_):\n                    \"missing-listed\"\n                Err(_):\n                    \"listing-rejected\"\n"
     );
@@ -245,7 +251,10 @@ fn dotenv_load_counts_and_process_wins() {
     assert_eq!(std::env::var(&var_b).as_deref(), Ok("preset"));
     unsafe { std::env::remove_var(&var_a) };
     unsafe { std::env::remove_var(&var_b) };
-    let lit_missing = nv_string_literal(&format!("{}-absent", env_path.to_string_lossy().replace('\\', "\\\\")));
+    let lit_missing = nv_string_literal(&format!(
+        "{}-absent",
+        env_path.to_string_lossy().replace('\\', "\\\\")
+    ));
     let source = format!(
         "fn main():\n    match dotenv_load_builtin({lit_missing}):\n        Ok(_): \"unexpected-ok\"\n        Err(_): \"is-err\"\n"
     );
@@ -295,7 +304,10 @@ fn db_error_shapes_are_results() {
     // Double close: the second close names the handle.
     let source = "fn main():\n    match db_open_builtin(\":memory:\"):\n        Ok(id):\n            match db_close_builtin(id):\n                Ok(_):\n                    match db_close_builtin(id):\n                        Ok(_): \"unexpected-ok\"\n                        Err(e): e\n                Err(e): \"first-close-failed\"\n        Err(e): \"open-failed\"\n";
     let out = run_vm_value(source).expect("must be a value, not a trap");
-    assert!(out.contains("unknown database handle"), "double close: {out}");
+    assert!(
+        out.contains("unknown database handle"),
+        "double close: {out}"
+    );
 }
 
 #[test]

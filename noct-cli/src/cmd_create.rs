@@ -16,10 +16,9 @@
 //! ├── nestpkg.nvpm      (canonical `serialize_manifest` output)
 //! ├── .gitignore        (toolchain state, build output, `*.nv.env` secrets)
 //! ├── lib/
-//! │   └── main.nv       (valid, immediately runnable)
+//! │   └── main.nv       (default project entry point)
 //! ├── tests/
-//! │   └── main_test.nv  (assert-based smoke, runnable via `run`;
-//! !                      project-aware `test` discovery is future)
+//! │   └── main_test.nv  (assert-based smoke discovered by `noct test`)
 //! ├── docs/
 //! │   └── overview.md
 //! └── README.md
@@ -139,7 +138,7 @@ pub fn run(args: &[String]) -> i32 {
     match scaffold(name, &root, template_ci) {
         Ok(files) => {
             println!("created  {} ({} files)", root.display(), files);
-            println!("run it:  noct run {}/lib/main.nv", root.display());
+            println!("run it from the project root: noct run");
             0
         }
         Err(message) => {
@@ -273,6 +272,7 @@ fn gitignore_source() -> String {
     out.push_str("*.exe\n");
     out.push_str("*.nvc\n");
     out.push_str("*.nvir\n");
+    out.push_str("*.wasm\n");
     out.push('\n');
     out.push_str("# Secrets: `*.nv.env` files hold local credentials. `noct run`\n");
     out.push_str("# auto-loads them (process env always wins), so they belong in\n");
@@ -288,7 +288,7 @@ fn docs_source(name: &str) -> String {
 
 fn readme_source(name: &str) -> String {
     format!(
-        "# {name}\n\nCreated with `noct create`.\n\nRun and check it from this directory:\n\n    noct run lib/main.nv\n    noct test\n    noct fmt --check lib/main.nv tests/main_test.nv\n    noct lint lib/main.nv\n    noct build lib/main.nv\n"
+        "# {name}\n\nCreated with `noct create`.\n\nRun and check it from this directory:\n\n    noct run\n    noct test\n    noct fmt --check lib/main.nv tests/main_test.nv\n    noct lint\n    noct build\n"
     )
 }
 
@@ -314,15 +314,15 @@ jobs:
       - name: Format gate
         run: cargo run --locked --manifest-path .noctivue-toolchain/Cargo.toml -p noct-cli -- fmt --check lib/main.nv tests/main_test.nv
       - name: Lint gate
-        run: cargo run --locked --manifest-path .noctivue-toolchain/Cargo.toml -p noct-cli -- lint lib/main.nv
+        run: cargo run --locked --manifest-path .noctivue-toolchain/Cargo.toml -p noct-cli -- lint
       - name: Test package
         run: cargo run --locked --manifest-path .noctivue-toolchain/Cargo.toml -p noct-cli -- test
       - name: Build native application
         run: |
           mkdir -p .noct
-          cargo run --locked --manifest-path .noctivue-toolchain/Cargo.toml -p noct-cli -- build lib/main.nv --out .noct/ci-smoke
+          cargo run --locked --manifest-path .noctivue-toolchain/Cargo.toml -p noct-cli -- build --out .noct/ci-smoke
       - name: Run application
-        run: cargo run --locked --manifest-path .noctivue-toolchain/Cargo.toml -p noct-cli -- run lib/main.nv
+        run: cargo run --locked --manifest-path .noctivue-toolchain/Cargo.toml -p noct-cli -- run
 "#
     .to_string()
 }

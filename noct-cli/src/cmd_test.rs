@@ -116,7 +116,11 @@ fn run_project_mode(filter: Option<&str>, gate: &crate::registry::Gate) -> i32 {
     }
 
     println!("\n{pass} passed, {fail} failed, {skip} skipped");
-    if fail > 0 { 1 } else { 0 }
+    if fail > 0 {
+        1
+    } else {
+        0
+    }
 }
 
 /// One test file through the real `run` pipeline, with the gate's
@@ -186,7 +190,11 @@ fn run_workspace_mode(filter: Option<&str>) -> i32 {
     }
 
     println!("\n{pass} passed, {fail} failed, {skip} skipped");
-    if fail > 0 { 1 } else { 0 }
+    if fail > 0 {
+        1
+    } else {
+        0
+    }
 }
 
 // ── Fixture runner ────────────────────────────────────────────────────────────
@@ -205,7 +213,9 @@ fn run_fixture(path: &Path) -> TestResult {
     };
 
     // Check if this fixture should skip type checking (resolver-only test)
-    let skip_typecheck = source.lines().any(|line| line.trim().starts_with("// @skip-typecheck"));
+    let skip_typecheck = source
+        .lines()
+        .any(|line| line.trim().starts_with("// @skip-typecheck"));
 
     let mut sink = DiagnosticSink::new();
     let tokens = compiler::lexer::lex(&source, &mut sink);
@@ -220,9 +230,10 @@ fn run_fixture(path: &Path) -> TestResult {
 
     if is_cycle_fixture {
         // Must produce at least one E0010
-        let has_e0010 = sink.diagnostics().iter().any(|d| {
-            d.code.as_deref() == Some("E0010")
-        });
+        let has_e0010 = sink
+            .diagnostics()
+            .iter()
+            .any(|d| d.code.as_deref() == Some("E0010"));
         if has_e0010 {
             TestResult::Pass
         } else {
@@ -256,10 +267,7 @@ fn run_fixture(path: &Path) -> TestResult {
 /// Returns true if the fixture is expected to produce an E0010 cycle error.
 fn is_expected_cycle_fixture(path: &Path) -> bool {
     // Matches paths like: .../ambiguous_decls/cycle_*.nv
-    let file_name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("");
+    let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
     let in_ambiguous_decls = path
         .parent()
         .and_then(|p| p.file_name())

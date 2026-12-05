@@ -183,7 +183,10 @@ pub fn trace_line(label: &str) -> Option<String> {
 /// tree's content on every check. The honest escape hatch for anyone who
 /// wants the security check without the stat-walk shortcut.
 pub fn full_reverify_requested() -> bool {
-    matches!(std::env::var("NOCT_STORE_REVERIFY").as_deref(), Ok("1") | Ok("true"))
+    matches!(
+        std::env::var("NOCT_STORE_REVERIFY").as_deref(),
+        Ok("1") | Ok("true")
+    )
 }
 
 // ── Store root ───────────────────────────────────────────────────────────────
@@ -250,7 +253,12 @@ fn platform_root() -> Option<PathBuf> {
         }
     }
     let home = std::env::var("HOME").ok().filter(|h| !h.is_empty())?;
-    Some(PathBuf::from(home).join(".local").join("share").join("noctivue"))
+    Some(
+        PathBuf::from(home)
+            .join(".local")
+            .join("share")
+            .join("noctivue"),
+    )
 }
 
 // ── Hash keys ────────────────────────────────────────────────────────────────
@@ -261,7 +269,10 @@ fn platform_root() -> Option<PathBuf> {
 /// directory name from a malformed hash is how path traversal gets in.
 pub fn content_hex(content: &str) -> Option<&str> {
     let hex = content.strip_prefix("sha256:")?;
-    if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    if hex.len() != 64
+        || !hex
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
     {
         return None;
     }
@@ -413,18 +424,16 @@ impl Store {
             .map_err(|e| format!("cannot create {}: {e}", trees.display()))?;
         let temp = self.temp_sibling(&trees, "unpack");
         let _ = fs::remove_dir_all(&temp);
-        fs::create_dir_all(&temp)
-            .map_err(|e| format!("cannot create {}: {e}", temp.display()))?;
-        let entries = unpack(archive)
-            .map_err(|e| format!("cannot unpack `{}`: {e}", locked.name))?;
+        fs::create_dir_all(&temp).map_err(|e| format!("cannot create {}: {e}", temp.display()))?;
+        let entries =
+            unpack(archive).map_err(|e| format!("cannot unpack `{}`: {e}", locked.name))?;
         for (rel, bytes) in &entries {
             let target = temp.join(rel);
             if let Some(parent) = target.parent() {
                 fs::create_dir_all(parent)
                     .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
             }
-            fs::write(&target, bytes)
-                .map_err(|e| format!("cannot unpack {rel}: {e}"))?;
+            fs::write(&target, bytes).map_err(|e| format!("cannot unpack {rel}: {e}"))?;
         }
         let (files, content, fingerprint) = walk_hashes(&temp)?;
         TREE_HASHES.fetch_add(1, Ordering::Relaxed);
@@ -446,9 +455,8 @@ impl Store {
                 placed = false;
             } else {
                 clear_readonly_tree(&dest)?;
-                fs::remove_dir_all(&dest).map_err(|e| {
-                    format!("cannot replace {}: {e}", dest.display())
-                })?;
+                fs::remove_dir_all(&dest)
+                    .map_err(|e| format!("cannot replace {}: {e}", dest.display()))?;
                 self.place(&temp, &dest)?;
             }
         } else {
@@ -530,8 +538,7 @@ impl Store {
     /// The tree's stored path, for callers that need to name it in a
     /// message.
     pub fn tree_path_for(&self, locked: &LockedPackage) -> Option<PathBuf> {
-        content_hex(locked.content.as_deref().unwrap_or_default())
-            .map(|hex| self.tree_path(hex))
+        content_hex(locked.content.as_deref().unwrap_or_default()).map(|hex| self.tree_path(hex))
     }
 
     /// Verify one locked package's tree against the store's record.
@@ -947,8 +954,7 @@ pub(crate) fn mark_tree_readonly(root: &Path) -> Result<(), String> {
 }
 
 fn mark_tree_readonly_inner(dir: &Path, dirs: &mut Vec<PathBuf>) -> Result<(), String> {
-    let entries =
-        fs::read_dir(dir).map_err(|e| format!("cannot read {}: {e}", dir.display()))?;
+    let entries = fs::read_dir(dir).map_err(|e| format!("cannot read {}: {e}", dir.display()))?;
     for entry in entries {
         let entry = entry.map_err(|e| format!("cannot read an entry of {}: {e}", dir.display()))?;
         let path = entry.path();
@@ -985,8 +991,7 @@ pub(crate) fn clear_readonly_tree(root: &Path) -> Result<(), String> {
 }
 
 fn clear_readonly_inner(dir: &Path, dirs: &mut Vec<PathBuf>) -> Result<(), String> {
-    let entries =
-        fs::read_dir(dir).map_err(|e| format!("cannot read {}: {e}", dir.display()))?;
+    let entries = fs::read_dir(dir).map_err(|e| format!("cannot read {}: {e}", dir.display()))?;
     for entry in entries {
         let entry = entry.map_err(|e| format!("cannot read an entry of {}: {e}", dir.display()))?;
         let path = entry.path();
@@ -1015,10 +1020,7 @@ fn write_atomic(dest: &Path, bytes: &[u8]) -> Result<(), String> {
     let parent = dest.parent().unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(parent).map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
     let n = TEMP_COUNTER.fetch_add(1, Ordering::SeqCst);
-    let temp = parent.join(format!(
-        ".tmp-write-{}-{n}",
-        std::process::id()
-    ));
+    let temp = parent.join(format!(".tmp-write-{}-{n}", std::process::id()));
     fs::write(&temp, bytes).map_err(|e| format!("cannot write {}: {e}", temp.display()))?;
     match fs::rename(&temp, dest) {
         Ok(()) => Ok(()),
@@ -1030,11 +1032,7 @@ fn write_atomic(dest: &Path, bytes: &[u8]) -> Result<(), String> {
 }
 
 fn hex_of(bytes: impl AsRef<[u8]>) -> String {
-    bytes
-        .as_ref()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    bytes.as_ref().iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// `a/b/c` rather than `a\\b\\c`: store paths appear in messages that
@@ -1082,7 +1080,10 @@ mod tests {
 
     #[test]
     fn content_hex_only_accepts_a_real_sha256() {
-        assert_eq!(content_hex(&format!("sha256:{}", "a".repeat(64))), Some("a".repeat(64).as_str()));
+        assert_eq!(
+            content_hex(&format!("sha256:{}", "a".repeat(64))),
+            Some("a".repeat(64).as_str())
+        );
         assert!(content_hex("sha256:short").is_none());
         assert!(content_hex(&format!("sha256:{}", "A".repeat(64))).is_none());
         assert!(content_hex(&"a".repeat(64)).is_none());
@@ -1104,16 +1105,15 @@ mod tests {
         let hex = content_hex(&hash).unwrap().to_string();
         assert!(store.archive_path(&hex).is_file());
         let tree = store.tree_path(&hex);
-        assert_eq!(
-            fs::read_to_string(tree.join("lib/main.nv")).unwrap(),
-            "hi"
-        );
+        assert_eq!(fs::read_to_string(tree.join("lib/main.nv")).unwrap(), "hi");
         assert_eq!(store.state(&pkg), StoreState::Ready);
 
         // Read-only placement: the file's write bit is gone. A
         // deterrent, not a boundary (see the module docs) — but the
         // check is the hash, and this is the cheap half of it.
-        let perms = fs::metadata(tree.join("lib/main.nv")).unwrap().permissions();
+        let perms = fs::metadata(tree.join("lib/main.nv"))
+            .unwrap()
+            .permissions();
         assert!(perms.readonly(), "extracted files must land read-only");
 
         // No temp siblings survive a successful placement.
@@ -1128,8 +1128,8 @@ mod tests {
         // A re-put of identical content is a no-op: the verified tree
         // stays, the temp is discarded, and the record keeps describing
         // the tree that is actually in place.
-        let record_before = fs::read_to_string(store.record_path(content_hex(&hash).unwrap()))
-            .expect("record");
+        let record_before =
+            fs::read_to_string(store.record_path(content_hex(&hash).unwrap())).expect("record");
         store.put(&pkg, &bytes).unwrap();
         assert_eq!(store.state(&pkg), StoreState::Ready);
         assert_eq!(
@@ -1216,7 +1216,9 @@ mod tests {
         fs::remove_dir_all(store.tree_path(&hex)).unwrap();
         match store.state(&pkg) {
             StoreState::Ready => panic!("no tree — must not be Ready"),
-            StoreState::NeedsFetch(why) => assert!(why.contains("extracted tree is missing"), "{why}"),
+            StoreState::NeedsFetch(why) => {
+                assert!(why.contains("extracted tree is missing"), "{why}")
+            }
         }
         store.put(&pkg, &bytes).unwrap();
 
@@ -1250,7 +1252,10 @@ mod tests {
             store.verify_tree(&pkg).unwrap();
         }
         let c = counters();
-        assert_eq!(c.archive_hashes, 0, "archives never re-hashed at verify time");
+        assert_eq!(
+            c.archive_hashes, 0,
+            "archives never re-hashed at verify time"
+        );
         assert_eq!(c.tree_hashes, 0, "warm checks must not re-read the tree");
         assert!(c.fingerprint_checks + c.memo_hits >= 5, "{c:?}");
         let _ = fs::remove_dir_all(&dir);

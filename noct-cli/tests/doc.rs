@@ -6,7 +6,7 @@
 //! two consumers with hover). Harness mirrors `fmt.rs`.
 
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -19,12 +19,19 @@ fn noct_bin() -> PathBuf {
 const CASE_TIMEOUT_SECS: u64 = 10;
 
 fn run_cli(args: &[&str]) -> Output {
-    let child = Command::new(noct_bin())
+    run_cli_from(args, None)
+}
+
+fn run_cli_from(args: &[&str], current_dir: Option<&Path>) -> Output {
+    let mut command = Command::new(noct_bin());
+    command
         .args(args)
         .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .expect("failed to spawn noct binary");
+        .stderr(std::process::Stdio::piped());
+    if let Some(current_dir) = current_dir {
+        command.current_dir(current_dir);
+    }
+    let child = command.spawn().expect("failed to spawn noct binary");
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let _ = tx.send(child.wait_with_output());
@@ -108,14 +115,21 @@ fn doc_output_flag_persists_stdout_bytes() {
 }
 
 #[test]
-fn doc_requires_input() {
-    let out = run_cli(&["doc"]);
-    assert_eq!(out.status.code(), Some(1));
-    assert!(
-        String::from_utf8_lossy(&out.stderr).contains("input file required"),
-        "got:\n{}",
+fn doc_defaults_to_main_nv_when_input_is_omitted() {
+    let path = write_case("main", SRC);
+    let out = run_cli_from(&["doc"], path.parent());
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr:\n{}",
         String::from_utf8_lossy(&out.stderr)
     );
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("Adds two numbers."),
+        "got:\n{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    cleanup(&path);
 }
 
 // ── Hover-card sections (TOOLCHAIN.md §6.1) ──────────────────────────────────
@@ -144,7 +158,10 @@ fn doc_renders_signature_type_location_and_docs() {
         "enum Direction:",
         "const APP_NAME: String",
     ] {
-        assert!(stdout.contains(sig), "missing signature {sig:?}, got:\n{stdout}");
+        assert!(
+            stdout.contains(sig),
+            "missing signature {sig:?}, got:\n{stdout}"
+        );
     }
     // Type line: functions only.
     assert!(
@@ -158,7 +175,9 @@ fn doc_renders_signature_type_location_and_docs() {
     );
     // Declared-in: one per item (fn + struct + enum + const).
     assert_eq!(
-        stdout.matches(&format!("Declared in {file_label}.")).count(),
+        stdout
+            .matches(&format!("Declared in {file_label}."))
+            .count(),
         4,
         "every card must carry its location, got:\n{stdout}"
     );
@@ -169,7 +188,10 @@ fn doc_renders_signature_type_location_and_docs() {
         "A direction.",
         "The app name.",
     ] {
-        assert!(stdout.contains(docs), "missing docs {docs:?}, got:\n{stdout}");
+        assert!(
+            stdout.contains(docs),
+            "missing docs {docs:?}, got:\n{stdout}"
+        );
     }
     cleanup(&path);
 }
@@ -191,14 +213,22 @@ fn doc_renders_exported_items() {
         String::from_utf8_lossy(&out.stderr)
     );
     let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(stdout.contains("## Function: `pub_helper`"), "got:\n{stdout}");
-    assert!(stdout.contains("fn pub_helper(x: Int) -> Int"), "got:\n{stdout}");
+    assert!(
+        stdout.contains("## Function: `pub_helper`"),
+        "got:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("fn pub_helper(x: Int) -> Int"),
+        "got:\n{stdout}"
+    );
     assert!(stdout.contains("Public helper."), "got:\n{stdout}");
     assert!(stdout.contains("## Struct: `Exported`"), "got:\n{stdout}");
     assert!(stdout.contains("Exported point."), "got:\n{stdout}");
     let file_label = path.file_name().unwrap().to_string_lossy().to_string();
     assert_eq!(
-        stdout.matches(&format!("Declared in {file_label}.")).count(),
+        stdout
+            .matches(&format!("Declared in {file_label}."))
+            .count(),
         2,
         "got:\n{stdout}"
     );

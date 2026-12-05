@@ -115,13 +115,14 @@ use cranelift_codegen::ir::Type as ClifType;
 /// the driver's `RtIds` / lowerer's `RtRefs` structs — the compiler
 /// rejects a mismatch (no silent drift between declaration and use).
 ///
-/// LINK RULE (2026-09-17): every row here MUST have a matching
+/// HOSTED LINK RULE (2026-09-17): every row here MUST have a matching
 /// `#[no_mangle]` definition in `runtime-native`, whether or not any
-/// lowering currently calls it — the object file carries all declared
+/// lowering currently calls it — hosted objects carry all declared
 /// imports as undefined symbols and MSVC link fails the whole binary
 /// when even one is missing (observed: deleting `string_eq`/`char_eq`
-/// broke every native test). Add and remove rows only together with
-/// their runtime definitions, never one side alone.
+/// broke every native test). The freestanding profile declares none of
+/// these imports. Add and remove rows only together with their runtime
+/// definitions, never one side alone.
 pub const RUNTIME_IMPORTS: &[(&str, &[ClifType], &[ClifType])] = &[
     (NOCTIVUE_RT_PRINT, &[clif_types::I64], &[]),
     (NOCTIVUE_RT_ALLOC, &[clif_types::I64], &[clif_types::I64]),

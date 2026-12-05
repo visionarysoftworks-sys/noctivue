@@ -43,15 +43,15 @@ simulated by a hard-coded backend preference.
 
 ## Current implementation boundary
 
-| Area | Cranelift | LLVM |
-| --- | --- | --- |
-| Scalars and arithmetic | Integer/float operations, comparisons, conversions, checked integer division/remainder | Integer/float operations, comparisons, conversions, checked integer division/remainder |
-| Calls and strings | Direct calls, strings, print, selected scalar host-I/O helpers | Direct calls, strings, print; broader runtime parity remains |
-| Control flow | Branch, conditional branch, return, `EarlyReturn`, leading Phi; `Switch` is unsupported | Branch, conditional branch, switch, return and `EarlyReturn`, Phi via predecessor-edge copies |
-| Aggregates | Struct, tuple, list, enum tags/payloads, `Option`/`Result`, and `??` on the current fixture subset | Named structs, tuple/list operations, enum tags/payloads, `Option`/`Result` constructors and extraction, `??` coalescing |
-| Native FFI | Imports and exported C-callable scalar/pointer functions; C-to-Noctivue and Noctivue-to-C round-trip fixtures | Imports and exported C-callable scalar/pointer functions; C-to-Noctivue and Noctivue-to-C round-trip fixtures |
-| Memory and managed mode | Native aggregate memory is supported; explicit stack `Load`/`Store`, closures, and managed ARC instructions are not | Per-value stack slots are used internally; explicit NIR memory ops, closures, and managed ARC instructions are not |
-| Object/toolchain | In-process Cranelift object emission | LLVM IR plus external Clang object emission; Clang/LLVM must be installed |
+| Area | Cranelift | LLVM | WASM |
+| --- | --- | --- | --- |
+| Scalars and arithmetic | Integer/float operations, comparisons, conversions, checked integer division/remainder | Integer/float operations, comparisons, conversions, checked integer division/remainder | Numeric constants/arithmetic/comparisons; fixed-width integer normalization |
+| Calls and strings | Direct calls, strings, print, selected scalar host-I/O helpers | Direct calls, strings, print on the tested subset; broader runtime parity is not claimed | Direct calls, strings, and print through the provisional host-import ABI |
+| Control flow | Branch, conditional branch, return, `EarlyReturn`, leading Phi; `Switch` is unsupported | Branch, conditional branch, switch, return and `EarlyReturn`, Phi via predecessor-edge copies | Branch, conditional branch, switch, return, `EarlyReturn`, Phi via a local-based block dispatcher |
+| Aggregates | Struct, tuple, list, enum tags/payloads, `Option`/`Result`, and `??` on the current fixture subset | Named structs, tuple/list operations, enum tags/payloads, `Option`/`Result` constructors and extraction, `??` coalescing | Structs, tuples, lists, and enum/`Option`/`Result` values through linear-memory handles on the supported subset |
+| Native FFI / host imports | Imports and exported C-callable scalar/pointer functions; both call directions tested | Imports and exported C-callable scalar/pointer functions; both call directions tested | Provisional `noctivue.host`, memory, string, and I/O imports; `main` and supported scalar source exports are module exports |
+| Memory and managed mode | Native aggregate memory is supported; explicit stack `Load`/`Store`, closures, and managed ARC instructions are not | Per-value stack slots are used internally; explicit NIR memory ops, closures, and managed ARC instructions are not | Exported linear memory, UTF-8 string descriptors, and host-allocated aggregate storage; pointers, managed ARC, and explicit NIR memory ops are rejected |
+| Artifact/toolchain | In-process Cranelift object emission | LLVM IR plus external Clang object emission; Clang/LLVM must be installed | Self-contained `wasm32` module via `wasm-encoder`; Node validates/executes tests |
 
 These are implementation snapshots, not the final support contract. In
 particular, "aggregate support" does not mean every aggregate layout or
@@ -63,7 +63,7 @@ Enum, `Option`, `Result`, and `?` propagation fixtures execute with matching
 output across the interpreter, VM, Cranelift, and LLVM. Both native backends
 branch on fallible-value tags rather than allocation pointers and lower
 `EarlyReturn` as a return from the current function. Broader runtime/ABI and
-cross-target parity remain open.
+cross-target parity are not claimed.
 
 Native `extern "C" export fn` definitions preserve ABI visibility through
 HIR/NIR and emit externally visible C-callable symbols. Ordinary `export fn`
@@ -75,37 +75,59 @@ covered for x86_64 Windows, while LLVM also emits AArch64 Linux objects.
 The host C ABI matrix also covers `Int8`/`Int16`/`Int32`,
 `UInt8`/`UInt16`/`UInt32`, and `Float32` in both directions. These widths
 preserve their semantics across the interpreter, VM, Cranelift, LLVM,
-aggregates, and the host C ABI. Cross-target final linking and 32-bit
-pointer ABIs remain unsupported.
+aggregates, and the host C ABI. The bounded native ABI v1 and its target
+layout are implemented. The M6 supported matrix does not include
+aggregate-by-value C ABI signatures or cross-target final linking; both are
+explicitly deferred beyond M6, rather than outstanding M6 closure gates.
+
+### Bare-metal profile v1
+
+The separate `--freestanding` object profile currently accepts only
+`x86_64-unknown-none` and emits an ELF relocatable object. It skips runtime
+import declarations entirely and uses a NIR allowlist for scalar
+`Int`/`Bool`/`Unit`, internal calls, local variables, and control flow.
+Hosted services, division/remainder traps, strings, managed values,
+aggregates, and external functions are rejected. The consumer provides
+startup code and calls `noctivue_main`; this profile neither links nor
+supplies startup/runtime services. It is not a general no-std native
+executable or a claim of support for other embedded targets.
 
 ## Work required for backend completion
 
-1. **Finish Cranelift instruction coverage.** Implement or formally exclude
-   the remaining NIR operations (`Switch`, indirect calls,
-   explicit stack memory, and closures); verify aggregate layout and
-   malformed-CFG handling. Keep unsupported cases named and explicit.
-2. **Bring LLVM to NIR parity in slices.** Named structs and tuple/list
+The broader parity work below is not a list of M6 closure blockers. M6
+completion is bounded by the exit criteria in `IMPLEMENTATION_PLAN.md` §10;
+unsupported operations remain explicitly rejected.
+
+1. **Cranelift supported subset.** The current M6 supported subset is
+   implemented and differentially tested. `Switch`, explicit stack memory,
+   and closures remain unsupported and are deferred beyond M6; capability
+   checks must continue to reject them clearly.
+2. **LLVM parity scope.** Named structs and tuple/list
    operations are implemented for supported layouts. Enum tags/payloads,
    `Option`/`Result` constructors and extraction, `??`, and `?` propagation
    (`EarlyReturn`) are now covered for the current fixture subset. Explicit
-   memory operations and native FFI remain. Differential checks include
+   memory operations and broader native FFI parity are not claimed.
+   Aggregate-by-value C ABI signatures and cross-target final linking are
+   deferred from M6 and are not closure blockers. Differential checks include
    Cranelift only where its current
    driver admits the NIR; capability checks must continue rejecting the rest.
-3. **Complete the ABI matrix.** The current scalar/pointer ABI round-trip,
-   exported symbol, cross-target object-emission, and host fixed-width
-   integer/float paths are implemented. Still add target-aware pointer widths,
-   aggregate layout control, callbacks, and cross-target final linking before
-   treating ABI behavior as an exit gate.
-4. **Prove semantic parity.** Run accepted fixtures through interpreter,
-   VM, Cranelift, and LLVM. Cover loops/phis, enums and `Option`/`Result`,
+3. **Maintain the native ABI contract.** The bounded scalar/pointer,
+   callback, target-aware layout, and repr(C)-by-pointer matrix is implemented.
+   Keep unsupported aggregate-by-value and layout cases explicitly rejected;
+   aggregate-by-value signatures and cross-target final linking are deferred
+   from M6.
+4. **Prove semantic parity.** Run accepted native fixtures through interpreter,
+   VM, Cranelift, and LLVM; execute supported numeric/control-flow WASM
+   fixtures in a WASM runtime. Cover loops/phis, enums and `Option`/`Result`,
    string behavior, traps, ownership failures, and FFI. Where a backend's
    current capability gate rejects a fixture, record that boundary rather
    than treating it as parity. Tests must execute LLVM artifacts, not merely
    compare generated text.
 5. **Verify hosted toolchains.** CI installs Clang on Ubuntu to exercise LLVM
-   object emission and end-to-end linking. Add a Windows LLVM/Clang CI leg
-   before claiming Windows LLVM support; local absence of Clang is a
-   toolchain limitation, not a reason to weaken the gate.
+   object emission and end-to-end linking, and Node to validate/execute WASM.
+   Add a Windows LLVM/Clang CI leg before claiming Windows LLVM support;
+   local absence of Clang is a toolchain limitation, not a reason to weaken
+   the gate.
 6. **Keep the planner honest.** Each backend publishes a support check that
    agrees with its lowerer. Automatic selection may fall back only when the
    preferred backend lacks a required capability/toolchain; explicit

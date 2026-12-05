@@ -274,7 +274,10 @@ mod tests {
     #[test]
     fn release_selects_llvm_for_supported_fallible_aggregates() {
         let module = aggregate_module();
-        assert_eq!(super::super::cranelift::driver::support_issue(&module), None);
+        assert_eq!(
+            super::super::cranelift::driver::support_issue(&module),
+            None
+        );
         assert_eq!(super::super::llvm::support_issue(&module), None);
         let plan = plan_backend_with_availability(
             BackendKind::Auto,

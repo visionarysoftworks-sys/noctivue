@@ -90,36 +90,66 @@ pub(crate) fn clif_type_for_with_pointer(ty: &Ty, pointer_type: ClifType) -> Cli
     }
 }
 
-/// Pre-declared per-function references to every runtime import, in the
-/// same order as `abi::RUNTIME_IMPORTS`. Plain data (all `FuncRef`s are
-/// `Copy`): the driver builds one of these per function, this file only
-/// reads it.
+/// Pre-declared per-function references to hosted runtime imports.
+/// Freestanding compilation leaves these absent; its NIR gate ensures no
+/// runtime-dependent instruction can reach the lowerer.
 #[derive(Debug, Clone, Copy)]
 pub struct RtRefs {
-    pub alloc: FuncRef,
-    pub list_get: FuncRef,
-    pub print: FuncRef,
-    pub panic: FuncRef,
-    pub str_from_parts: FuncRef,
-    pub str_from_int: FuncRef,
-    pub str_from_float: FuncRef,
-    pub str_from_bool: FuncRef,
-    pub str_concat: FuncRef,
-    pub sleep_ms: FuncRef,
-    pub fs_exists: FuncRef,
-    pub io_write: FuncRef,
-    pub io_writeln: FuncRef,
-    pub env_set: FuncRef,
-    pub log_emit: FuncRef,
-    pub http_server_register: FuncRef,
-    pub http_server_shutdown: FuncRef,
-    pub checked_sdiv: FuncRef,
-    pub checked_udiv: FuncRef,
-    pub checked_srem: FuncRef,
-    pub checked_urem: FuncRef,
-    pub frem: FuncRef,
-    pub dashboard_echo: FuncRef,
-    pub dashboard_arith: FuncRef,
+    pub alloc: Option<FuncRef>,
+    pub list_get: Option<FuncRef>,
+    pub print: Option<FuncRef>,
+    pub panic: Option<FuncRef>,
+    pub str_from_parts: Option<FuncRef>,
+    pub str_from_int: Option<FuncRef>,
+    pub str_from_float: Option<FuncRef>,
+    pub str_from_bool: Option<FuncRef>,
+    pub str_concat: Option<FuncRef>,
+    pub sleep_ms: Option<FuncRef>,
+    pub fs_exists: Option<FuncRef>,
+    pub io_write: Option<FuncRef>,
+    pub io_writeln: Option<FuncRef>,
+    pub env_set: Option<FuncRef>,
+    pub log_emit: Option<FuncRef>,
+    pub http_server_register: Option<FuncRef>,
+    pub http_server_shutdown: Option<FuncRef>,
+    pub checked_sdiv: Option<FuncRef>,
+    pub checked_udiv: Option<FuncRef>,
+    pub checked_srem: Option<FuncRef>,
+    pub checked_urem: Option<FuncRef>,
+    pub frem: Option<FuncRef>,
+    pub dashboard_echo: Option<FuncRef>,
+    pub dashboard_arith: Option<FuncRef>,
+}
+
+impl Default for RtRefs {
+    fn default() -> Self {
+        Self {
+            alloc: None,
+            list_get: None,
+            print: None,
+            panic: None,
+            str_from_parts: None,
+            str_from_int: None,
+            str_from_float: None,
+            str_from_bool: None,
+            str_concat: None,
+            sleep_ms: None,
+            fs_exists: None,
+            io_write: None,
+            io_writeln: None,
+            env_set: None,
+            log_emit: None,
+            http_server_register: None,
+            http_server_shutdown: None,
+            checked_sdiv: None,
+            checked_udiv: None,
+            checked_srem: None,
+            checked_urem: None,
+            frem: None,
+            dashboard_echo: None,
+            dashboard_arith: None,
+        }
+    }
 }
 
 /// Per-function lowering context: NIR ValueId -> Cranelift `Variable`,
@@ -200,13 +230,18 @@ impl<'a> FuncLowerCtx<'a> {
 }
 
 /// Emit `call fref(args)` and collect its results.
-fn call(builder: &mut FunctionBuilder, fref: FuncRef, args: &[ClifValue]) -> Vec<ClifValue> {
+fn call(
+    builder: &mut FunctionBuilder,
+    fref: Option<FuncRef>,
+    args: &[ClifValue],
+) -> Vec<ClifValue> {
+    let fref = fref.expect("runtime-dependent instruction passed freestanding validation");
     let inst = builder.ins().call(fref, args);
     builder.inst_results(inst).to_vec()
 }
 
 /// Emit `call fref(args)` requiring exactly one result.
-fn call_one(builder: &mut FunctionBuilder, fref: FuncRef, args: &[ClifValue]) -> ClifValue {
+fn call_one(builder: &mut FunctionBuilder, fref: Option<FuncRef>, args: &[ClifValue]) -> ClifValue {
     let results = call(builder, fref, args);
     *results.first().expect(
         "runtime helper declared with exactly one return in abi::RUNTIME_IMPORTS \
@@ -221,12 +256,7 @@ fn native_field_layout(ty: &Ty, pointer_type: ClifType) -> Option<(u32, u32)> {
         Ty::Int16 | Ty::UInt16 => Some((2, 2)),
         Ty::Int32 | Ty::UInt32 | Ty::Float32 => Some((4, 4)),
         Ty::Char => Some((4, 4)),
-        Ty::Int
-        | Ty::UInt
-        | Ty::Float
-        | Ty::String
-        | Ty::List(_)
-        | Ty::Tuple(_) => Some((8, 8)),
+        Ty::Int | Ty::UInt | Ty::Float | Ty::String | Ty::List(_) | Ty::Tuple(_) => Some((8, 8)),
         Ty::Named(name, args)
             if (name == "Ptr" && args.len() == 1)
                 || (name == "CFunction" && matches!(args.as_slice(), [Ty::Fn(_, _)])) =>
@@ -316,7 +346,7 @@ fn load_from_i64(
 
 fn checked_integer_binary(
     builder: &mut FunctionBuilder,
-    function: FuncRef,
+    function: Option<FuncRef>,
     ty: &Ty,
     lhs: ClifValue,
     rhs: ClifValue,
@@ -471,20 +501,12 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
             // to the VM's DivisionByZero trap class.
             let v = match &ty.inner {
                 numeric if numeric.is_float() => builder.ins().fdiv(l, r),
-                numeric if numeric.is_signed_integer() => checked_integer_binary(
-                    builder,
-                    ctx.rt.checked_sdiv,
-                    &ty.inner,
-                    l,
-                    r,
-                ),
-                numeric if numeric.is_unsigned_integer() => checked_integer_binary(
-                    builder,
-                    ctx.rt.checked_udiv,
-                    &ty.inner,
-                    l,
-                    r,
-                ),
+                numeric if numeric.is_signed_integer() => {
+                    checked_integer_binary(builder, ctx.rt.checked_sdiv, &ty.inner, l, r)
+                }
+                numeric if numeric.is_unsigned_integer() => {
+                    checked_integer_binary(builder, ctx.rt.checked_udiv, &ty.inner, l, r)
+                }
                 other => unimplemented!(
                     "Div on {other:?}: typeck guarantees numeric operands; \
                      reaching here means a typeck bug, not a backend gap"
@@ -507,20 +529,12 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
                         call_one(builder, ctx.rt.frem, &[l, r])
                     }
                 }
-                numeric if numeric.is_signed_integer() => checked_integer_binary(
-                    builder,
-                    ctx.rt.checked_srem,
-                    &ty.inner,
-                    l,
-                    r,
-                ),
-                numeric if numeric.is_unsigned_integer() => checked_integer_binary(
-                    builder,
-                    ctx.rt.checked_urem,
-                    &ty.inner,
-                    l,
-                    r,
-                ),
+                numeric if numeric.is_signed_integer() => {
+                    checked_integer_binary(builder, ctx.rt.checked_srem, &ty.inner, l, r)
+                }
+                numeric if numeric.is_unsigned_integer() => {
+                    checked_integer_binary(builder, ctx.rt.checked_urem, &ty.inner, l, r)
+                }
                 other => unimplemented!(
                     "Rem on {other:?}: typeck guarantees numeric operands; \
                      reaching here means a typeck bug, not a backend gap"
@@ -639,7 +653,7 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
                 )
             });
             let arg_vals: Vec<ClifValue> = args.iter().map(|a| ctx.get(builder, *a)).collect();
-            let results = call(builder, fref, &arg_vals);
+            let results = call(builder, Some(fref), &arg_vals);
             // Unit-returning callees declare no Cranelift return (see
             // `signature_for`), so there is no SSA value to bind — dst gets
             // the same dummy Unit representation `Const Unit` uses. The VM
@@ -678,8 +692,7 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
                 signature.params.push(AbiParam::new(param));
             }
             if !matches!(result.as_ref(), Ty::Unit) {
-                let Some(result_ty) =
-                    clif_type_for_opt_with_pointer(result, ctx.pointer_type)
+                let Some(result_ty) = clif_type_for_opt_with_pointer(result, ctx.pointer_type)
                 else {
                     return false;
                 };
@@ -688,9 +701,7 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
             let signature = builder.import_signature(signature);
             let callee = ctx.get(builder, *func_ptr);
             let arg_vals: Vec<_> = args.iter().map(|arg| ctx.get(builder, *arg)).collect();
-            let call = builder
-                .ins()
-                .call_indirect(signature, callee, &arg_vals);
+            let call = builder.ins().call_indirect(signature, callee, &arg_vals);
             let results = builder.inst_results(call);
             let value = if matches!(result.as_ref(), Ty::Unit) {
                 builder.ins().iconst(clif_types::I8, 0)
@@ -869,7 +880,8 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
             let size_val = builder.ins().iconst(clif_types::I64, size as i64);
             let new_ptr = call_one(builder, ctx.rt.alloc, &[size_val]);
             for (name, field_ty) in layout {
-                let Some((offset, _, _)) = struct_field_offset(layout, name, ctx.pointer_type) else {
+                let Some((offset, _, _)) = struct_field_offset(layout, name, ctx.pointer_type)
+                else {
                     return false;
                 };
                 let value = if name == field {

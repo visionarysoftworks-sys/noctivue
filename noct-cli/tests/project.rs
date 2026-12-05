@@ -156,9 +156,18 @@ fn project_test_fail_skip_and_filter() {
     let out = run_cli_in(&shop, &["test"]);
     assert_eq!(out.status.code(), Some(1));
     let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(stdout.contains("FAIL") && stdout.contains("broken_test"), "got:\n{stdout}");
-    assert!(stdout.contains("SKIP") && stdout.contains("skipped_test"), "got:\n{stdout}");
-    assert!(stdout.contains("1 passed, 1 failed, 1 skipped"), "got:\n{stdout}");
+    assert!(
+        stdout.contains("FAIL") && stdout.contains("broken_test"),
+        "got:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("SKIP") && stdout.contains("skipped_test"),
+        "got:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("1 passed, 1 failed, 1 skipped"),
+        "got:\n{stdout}"
+    );
 
     // Filter to the passing smoke only: green again.
     let out = run_cli_in(&shop, &["test", "main_test"]);
@@ -208,12 +217,18 @@ fn build_frozen_missing_lock_fails() {
     let out = run_build_in(&shop, &["build", "lib/main.nv", "--frozen"]);
     assert_eq!(out.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("missing"), "must say missing, got:\n{stderr}");
+    assert!(
+        stderr.contains("missing"),
+        "must say missing, got:\n{stderr}"
+    );
     assert!(
         stderr.contains("nestpkg.lock"),
         "must name the lockfile, got:\n{stderr}"
     );
-    assert!(stderr.contains("--frozen"), "must cite --frozen, got:\n{stderr}");
+    assert!(
+        stderr.contains("--frozen"),
+        "must cite --frozen, got:\n{stderr}"
+    );
 
     // Hidden alias `--locked` enforces identically (fast-fail, no cargo).
     let out = run_build_in(&shop, &["build", "lib/main.nv", "--locked"]);
@@ -233,7 +248,10 @@ fn build_frozen_stale_lock_fails() {
     let out = run_build_in(&shop, &["build", "lib/main.nv", "--frozen"]);
     assert_eq!(out.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("sibling"), "must name the package, got:\n{stderr}");
+    assert!(
+        stderr.contains("sibling"),
+        "must name the package, got:\n{stderr}"
+    );
     assert!(
         stderr.contains("does not satisfy") || stderr.contains("not current"),
         "must cite the version violation, got:\n{stderr}"
@@ -262,7 +280,10 @@ fn build_without_frozen_still_refuses_a_stale_lock() {
         String::from_utf8_lossy(&out.stderr)
     );
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("sibling"), "must name the package, got:\n{stderr}");
+    assert!(
+        stderr.contains("sibling"),
+        "must name the package, got:\n{stderr}"
+    );
     assert!(
         stderr.contains("noct add"),
         "a stale lock is re-resolved, never fetched:\n{stderr}"

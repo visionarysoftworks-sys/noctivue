@@ -580,7 +580,9 @@ fn repr_c_structs_reject_fields_without_a_supported_c_layout() {
     assert!(
         sink.diagnostics().iter().any(|diagnostic| {
             diagnostic.code.as_deref() == Some("E0207")
-                && diagnostic.message.contains("unsupported C layout type `String`")
+                && diagnostic
+                    .message
+                    .contains("unsupported C layout type `String`")
         }),
         "repr(C) must reject fields with non-C representations: {:?}",
         sink.diagnostics()

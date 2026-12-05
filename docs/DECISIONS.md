@@ -1290,8 +1290,17 @@ Confirmed — that remains the highest-risk open question for Phase 1.
   parent/child ownership discipline rather than a general language
   default — avoids the null-like footgun of (a) while not burdening all
   managed-mode code with (c)'s verbosity.
-- *Status:* Open — explicitly tracked as the primary UI-S0/UI-S1 research
-  question (ROADMAP.md).
+- *Original status:* Open — tracked as the primary UI-S0/UI-S1 research
+  question (ROADMAP.md); see the dated prototype amendment below.
+
+**Amendment (2026-12-05):** The bounded `libs/ui` prototype selects an
+immutable bottom-up widget graph with state cells outside the graph. The
+actual widget nodes have strong child edges and no parent back-reference;
+the separate flat-arena fixture demonstrates `Unowned` semantics without
+being presented as the widget tree. Constructor/depth/shape and ownership
+tests, a 1,000-node identity-diff measurement, and an executable dashboard
+dogfood close UI-M1 for continued rendering work. This does not claim
+general managed-graph cycle prevention or production UI readiness.
 
 ---
 

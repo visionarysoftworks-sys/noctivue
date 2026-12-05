@@ -77,6 +77,8 @@ use super::lower::{
 
 #[derive(Debug)]
 pub enum CompileError {
+    /// The bare-metal object profile accepts only an explicit scalar subset.
+    FreestandingUnsupported(String),
     /// A function body contains an instruction outside Step 1's category
     /// (control flow, aggregates, managed-mode). Names the function and
     /// the instruction's `Display` form so the operator can tell exactly
@@ -100,6 +102,9 @@ pub enum CompileError {
 impl std::fmt::Display for CompileError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            CompileError::FreestandingUnsupported(reason) => {
+                write!(f, "freestanding object profile does not support {reason}")
+            }
             CompileError::UnsupportedInstr { function, instr } => write!(
                 f,
                 "native backend does not yet lower `{instr}` (in function `{function}`) — \
@@ -169,18 +174,54 @@ pub fn compile_to_object_bytes(
     module: &NirModule,
     options: &BackendOptions,
 ) -> Result<Vec<u8>, CompileError> {
+    compile_object_bytes(module, options, false)
+}
+
+/// Compile the conservative bare-metal subset for x86_64-unknown-none.
+/// The returned relocatable object has no Noctivue runtime imports; the
+/// consumer supplies startup and any platform-specific entry handling.
+pub fn compile_to_freestanding_object_bytes(
+    module: &NirModule,
+    options: &BackendOptions,
+) -> Result<Vec<u8>, CompileError> {
+    const SUPPORTED_TARGET: &str = "x86_64-unknown-none";
+    let target = match &options.target {
+        TargetSpec::Triple(target) => target,
+        TargetSpec::Host => {
+            return Err(CompileError::FreestandingUnsupported(format!(
+                "an explicit `--target {SUPPORTED_TARGET}`"
+            )))
+        }
+    };
+    if target != SUPPORTED_TARGET {
+        return Err(CompileError::FreestandingUnsupported(format!(
+            "target `{target}`; the only supported target is `{SUPPORTED_TARGET}`"
+        )));
+    }
+    validate_freestanding_module(module)?;
+    compile_object_bytes(module, options, true)
+}
+
+fn compile_object_bytes(
+    module: &NirModule,
+    options: &BackendOptions,
+    freestanding: bool,
+) -> Result<Vec<u8>, CompileError> {
     // The default target is the host; explicit triples flow through the
     // shared backend options for cross-target object generation.
     let mut flag_builder = settings::builder();
     flag_builder
         .set("is_pic", "true")
         .map_err(|e| CompileError::Cranelift(e.to_string()))?;
-    let target_triple = match &options.target {
+    let mut target_triple = match &options.target {
         TargetSpec::Host => target_lexicon::HOST,
         TargetSpec::Triple(triple) => triple.parse().map_err(|error| {
             CompileError::Cranelift(format!("invalid target triple `{triple}`: {error}"))
         })?,
     };
+    if freestanding {
+        target_triple.binary_format = target_lexicon::BinaryFormat::Elf;
+    }
     match options.optimization {
         OptimizationLevel::Default => {}
         OptimizationLevel::None => flag_builder
@@ -212,9 +253,13 @@ pub fn compile_to_object_bytes(
     .map_err(|e| CompileError::Cranelift(e.to_string()))?;
     let mut obj_module = ObjectModule::new(object_builder);
 
-    // Declare the extern-"C" runtime symbols once, up front, from the
-    // single source of truth (`abi::RUNTIME_IMPORTS`).
-    let rt_ids = declare_runtime_imports(&mut obj_module, call_conv)?;
+    // Hosted objects retain the shared runtime ABI; bare-metal objects
+    // deliberately declare no runtime imports.
+    let rt_ids = if freestanding {
+        None
+    } else {
+        Some(declare_runtime_imports(&mut obj_module, call_conv)?)
+    };
 
     // The interpreter reports a missing `main` at runtime (E1000);
     // native rejects it at compile time instead — louder, not divergent
@@ -284,7 +329,7 @@ pub fn compile_to_object_bytes(
             &clif_funcs,
             call_conv,
             pointer_type,
-            &rt_ids,
+            rt_ids.as_ref(),
             &module.struct_fields,
         )?;
     }
@@ -294,6 +339,123 @@ pub fn compile_to_object_bytes(
         .emit()
         .map_err(|e| CompileError::Cranelift(e.to_string()))?;
     Ok(bytes)
+}
+
+fn validate_freestanding_module(module: &NirModule) -> Result<(), CompileError> {
+    let unsupported = |reason: String| CompileError::FreestandingUnsupported(reason);
+    if !module.type_defs.is_empty()
+        || !module.struct_fields.is_empty()
+        || !module.repr_c_structs.is_empty()
+    {
+        return Err(unsupported("aggregate or user-defined types".to_string()));
+    }
+
+    let scalar_type = |ty: &Ty| matches!(ty, Ty::Int | Ty::Bool | Ty::Unit);
+    if module.functions.is_empty()
+        || !module
+            .functions
+            .iter()
+            .any(|function| function.name == "main")
+    {
+        return Err(unsupported("a module without `main`".to_string()));
+    }
+    for function in &module.functions {
+        if function.is_extern {
+            return Err(unsupported(format!(
+                "external function `{}`",
+                function.name
+            )));
+        }
+        if function.sig.mode != crate::nir::types::Mode::Native
+            || function
+                .sig
+                .params
+                .iter()
+                .any(|ty| ty.mode != crate::nir::types::Mode::Native || !scalar_type(&ty.inner))
+            || function.sig.ret.mode != crate::nir::types::Mode::Native
+            || !scalar_type(&function.sig.ret.inner)
+        {
+            return Err(unsupported(format!(
+                "non-scalar or managed signature for `{}`",
+                function.name
+            )));
+        }
+        if function.name == "main"
+            && (!function.sig.params.is_empty() || function.sig.ret.inner != Ty::Unit)
+        {
+            return Err(unsupported(
+                "`main` must have signature `main() -> Unit`".to_string(),
+            ));
+        }
+
+        let value_types = collect_value_types(function, &function.name)?;
+        let value_is_scalar =
+            |value: &ValueId| value_types.get(value).is_some_and(|ty| scalar_type(ty));
+        for block in &function.blocks {
+            for instruction in block.instrs.iter().chain(block.terminator.iter()) {
+                let accepted = match instruction {
+                    Instr::Const { value, ty, .. } => {
+                        ty.mode == crate::nir::types::Mode::Native
+                            && scalar_type(&ty.inner)
+                            && matches!(
+                                (value, &ty.inner),
+                                (ConstValue::Int(_), Ty::Int)
+                                    | (ConstValue::Bool(_), Ty::Bool)
+                                    | (ConstValue::Unit, Ty::Unit)
+                            )
+                    }
+                    Instr::Add { ty, .. }
+                    | Instr::Sub { ty, .. }
+                    | Instr::Mul { ty, .. }
+                    | Instr::Neg { ty, .. } => {
+                        ty.mode == crate::nir::types::Mode::Native && ty.inner == Ty::Int
+                    }
+                    Instr::ICmp { lhs, rhs, .. } => {
+                        value_is_scalar(lhs)
+                            && value_types.get(lhs) == value_types.get(rhs)
+                            && value_is_scalar(rhs)
+                    }
+                    Instr::Not { src, .. } => {
+                        value_types.get(src).is_some_and(|ty| ty == &Ty::Bool)
+                    }
+                    Instr::Move { src, .. } => value_is_scalar(src),
+                    Instr::StackAlloc { ty, .. } | Instr::Load { ty, .. } => {
+                        ty.mode == crate::nir::types::Mode::Native && scalar_type(&ty.inner)
+                    }
+                    Instr::Store { val, .. } => value_is_scalar(val),
+                    Instr::Phi { incoming, ty, .. } => {
+                        ty.mode == crate::nir::types::Mode::Native
+                            && scalar_type(&ty.inner)
+                            && incoming.iter().all(|(value, _)| value_is_scalar(value))
+                    }
+                    Instr::Branch { .. } => true,
+                    Instr::CondBranch { cond, .. } => {
+                        value_types.get(cond).is_some_and(|ty| ty == &Ty::Bool)
+                    }
+                    Instr::Return { val } => val.map_or(true, |value| {
+                        value_types.get(&value) == Some(&function.sig.ret.inner)
+                    }),
+                    Instr::Call {
+                        func, args, ret_ty, ..
+                    } => module.get_function_by_id(*func).is_some_and(|callee| {
+                        !callee.is_extern
+                            && ret_ty.mode == crate::nir::types::Mode::Native
+                            && scalar_type(&ret_ty.inner)
+                            && args.len() == callee.sig.params.len()
+                            && args.iter().all(value_is_scalar)
+                    }),
+                    _ => false,
+                };
+                if !accepted {
+                    return Err(unsupported(format!(
+                        "instruction `{instruction}` in function `{}`",
+                        function.name
+                    )));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 pub struct CraneliftBackend;
@@ -945,7 +1107,7 @@ fn compile_function(
     clif_funcs: &HashMap<NirFuncId, ClifFuncId>,
     call_conv: CallConv,
     pointer_type: cranelift_codegen::ir::Type,
-    rt_ids: &RtIds,
+    rt_ids: Option<&RtIds>,
     struct_fields: &HashMap<String, Vec<(String, Ty)>>,
 ) -> Result<(), CompileError> {
     let clif_id = *clif_funcs.get(&nir_func.id).expect("declared in pass 1");
@@ -1054,33 +1216,49 @@ fn compile_function(
         let fref = obj_module.declare_func_in_func(*clif_id, &mut ctx.func);
         funcrefs.insert(*nir_id, fref);
     }
-    let rt = RtRefs {
-        print: obj_module.declare_func_in_func(rt_ids.print, &mut ctx.func),
-        panic: obj_module.declare_func_in_func(rt_ids.panic, &mut ctx.func),
-        str_from_parts: obj_module.declare_func_in_func(rt_ids.str_from_parts, &mut ctx.func),
-        str_from_int: obj_module.declare_func_in_func(rt_ids.str_from_int, &mut ctx.func),
-        str_from_float: obj_module.declare_func_in_func(rt_ids.str_from_float, &mut ctx.func),
-        str_from_bool: obj_module.declare_func_in_func(rt_ids.str_from_bool, &mut ctx.func),
-        str_concat: obj_module.declare_func_in_func(rt_ids.str_concat, &mut ctx.func),
-        sleep_ms: obj_module.declare_func_in_func(rt_ids.sleep_ms, &mut ctx.func),
-        fs_exists: obj_module.declare_func_in_func(rt_ids.fs_exists, &mut ctx.func),
-        io_write: obj_module.declare_func_in_func(rt_ids.io_write, &mut ctx.func),
-        io_writeln: obj_module.declare_func_in_func(rt_ids.io_writeln, &mut ctx.func),
-        env_set: obj_module.declare_func_in_func(rt_ids.env_set, &mut ctx.func),
-        log_emit: obj_module.declare_func_in_func(rt_ids.log_emit, &mut ctx.func),
-        http_server_register: obj_module
-            .declare_func_in_func(rt_ids.http_server_register, &mut ctx.func),
-        http_server_shutdown: obj_module
-            .declare_func_in_func(rt_ids.http_server_shutdown, &mut ctx.func),
-        checked_sdiv: obj_module.declare_func_in_func(rt_ids.checked_sdiv, &mut ctx.func),
-        checked_udiv: obj_module.declare_func_in_func(rt_ids.checked_udiv, &mut ctx.func),
-        checked_srem: obj_module.declare_func_in_func(rt_ids.checked_srem, &mut ctx.func),
-        checked_urem: obj_module.declare_func_in_func(rt_ids.checked_urem, &mut ctx.func),
-        frem: obj_module.declare_func_in_func(rt_ids.frem, &mut ctx.func),
-        alloc: obj_module.declare_func_in_func(rt_ids.alloc, &mut ctx.func),
-        list_get: obj_module.declare_func_in_func(rt_ids.list_get, &mut ctx.func),
-        dashboard_echo: obj_module.declare_func_in_func(rt_ids.dashboard_echo, &mut ctx.func),
-        dashboard_arith: obj_module.declare_func_in_func(rt_ids.dashboard_arith, &mut ctx.func),
+    let rt = if let Some(rt_ids) = rt_ids {
+        RtRefs {
+            print: Some(obj_module.declare_func_in_func(rt_ids.print, &mut ctx.func)),
+            panic: Some(obj_module.declare_func_in_func(rt_ids.panic, &mut ctx.func)),
+            str_from_parts: Some(
+                obj_module.declare_func_in_func(rt_ids.str_from_parts, &mut ctx.func),
+            ),
+            str_from_int: Some(obj_module.declare_func_in_func(rt_ids.str_from_int, &mut ctx.func)),
+            str_from_float: Some(
+                obj_module.declare_func_in_func(rt_ids.str_from_float, &mut ctx.func),
+            ),
+            str_from_bool: Some(
+                obj_module.declare_func_in_func(rt_ids.str_from_bool, &mut ctx.func),
+            ),
+            str_concat: Some(obj_module.declare_func_in_func(rt_ids.str_concat, &mut ctx.func)),
+            sleep_ms: Some(obj_module.declare_func_in_func(rt_ids.sleep_ms, &mut ctx.func)),
+            fs_exists: Some(obj_module.declare_func_in_func(rt_ids.fs_exists, &mut ctx.func)),
+            io_write: Some(obj_module.declare_func_in_func(rt_ids.io_write, &mut ctx.func)),
+            io_writeln: Some(obj_module.declare_func_in_func(rt_ids.io_writeln, &mut ctx.func)),
+            env_set: Some(obj_module.declare_func_in_func(rt_ids.env_set, &mut ctx.func)),
+            log_emit: Some(obj_module.declare_func_in_func(rt_ids.log_emit, &mut ctx.func)),
+            http_server_register: Some(
+                obj_module.declare_func_in_func(rt_ids.http_server_register, &mut ctx.func),
+            ),
+            http_server_shutdown: Some(
+                obj_module.declare_func_in_func(rt_ids.http_server_shutdown, &mut ctx.func),
+            ),
+            checked_sdiv: Some(obj_module.declare_func_in_func(rt_ids.checked_sdiv, &mut ctx.func)),
+            checked_udiv: Some(obj_module.declare_func_in_func(rt_ids.checked_udiv, &mut ctx.func)),
+            checked_srem: Some(obj_module.declare_func_in_func(rt_ids.checked_srem, &mut ctx.func)),
+            checked_urem: Some(obj_module.declare_func_in_func(rt_ids.checked_urem, &mut ctx.func)),
+            frem: Some(obj_module.declare_func_in_func(rt_ids.frem, &mut ctx.func)),
+            alloc: Some(obj_module.declare_func_in_func(rt_ids.alloc, &mut ctx.func)),
+            list_get: Some(obj_module.declare_func_in_func(rt_ids.list_get, &mut ctx.func)),
+            dashboard_echo: Some(
+                obj_module.declare_func_in_func(rt_ids.dashboard_echo, &mut ctx.func),
+            ),
+            dashboard_arith: Some(
+                obj_module.declare_func_in_func(rt_ids.dashboard_arith, &mut ctx.func),
+            ),
+        }
+    } else {
+        RtRefs::default()
     };
 
     {
@@ -1318,7 +1496,13 @@ fn compile_function(
                     let len = builder
                         .ins()
                         .iconst(clif_types::I64, unreachable_msg.len() as i64);
-                    let call_inst = builder.ins().call(lower_ctx.rt.str_from_parts, &[ptr, len]);
+                    let call_inst = builder.ins().call(
+                        lower_ctx
+                            .rt
+                            .str_from_parts
+                            .expect("unreachable uses the hosted runtime"),
+                        &[ptr, len],
+                    );
                     let msg = builder.inst_results(call_inst)[0];
                     // 1 == NOCTIVUE_TRAP_EXIT_CODE (all traps exit 1 per
                     // the non-negotiables). If runtime-native exports this
@@ -1326,7 +1510,13 @@ fn compile_function(
                     // of this literal — verify before merging, don't let
                     // the two drift.
                     let exit_code = builder.ins().iconst(clif_types::I32, 1);
-                    builder.ins().call(lower_ctx.rt.panic, &[msg, exit_code]);
+                    builder.ins().call(
+                        lower_ctx
+                            .rt
+                            .panic
+                            .expect("unreachable uses the hosted runtime"),
+                        &[msg, exit_code],
+                    );
                     // `noctivue_rt_panic` exits the process at runtime and
                     // never actually reaches here, but its Cranelift-level
                     // signature (abi.rs's RUNTIME_IMPORTS row) declares

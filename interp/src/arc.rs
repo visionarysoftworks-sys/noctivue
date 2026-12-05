@@ -74,9 +74,47 @@ pub struct HeapRegistry {
     pub objects: HashMap<HeapId, StdArc<HeapObject>>,
 }
 
+pub(crate) struct HeapRegistrySnapshot {
+    objects: HashMap<HeapId, StdArc<HeapObject>>,
+    states: Vec<(StdArc<HeapObject>, Value, u64, u64)>,
+}
+
 impl HeapRegistry {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub(crate) fn snapshot(&self) -> HeapRegistrySnapshot {
+        let objects = self.objects.clone();
+        let states = objects
+            .values()
+            .map(|object| {
+                let value = object
+                    .value
+                    .read()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone();
+                (
+                    object.clone(),
+                    value,
+                    object.strong_count(),
+                    object.weak_count(),
+                )
+            })
+            .collect();
+        HeapRegistrySnapshot { objects, states }
+    }
+
+    pub(crate) fn restore(&mut self, snapshot: HeapRegistrySnapshot) {
+        for (object, value, strong_count, weak_count) in snapshot.states {
+            *object
+                .value
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = value;
+            object.strong_count.store(strong_count, Ordering::Relaxed);
+            object.weak_count.store(weak_count, Ordering::Relaxed);
+        }
+        self.objects = snapshot.objects;
     }
 
     /// Allocate a new managed object on the heap.
@@ -95,14 +133,17 @@ impl HeapRegistry {
 
     /// Retain (increment strong count) for an Arc clone.
     pub fn retain(&self, id: HeapId) -> Result<(), String> {
-        self.objects.get(&id)
+        self.objects
+            .get(&id)
             .map(|obj| obj.increment_strong())
             .ok_or_else(|| format!("Arc retain: heap object {} not found", id.0))
     }
 
     /// Release (decrement strong count). If count reaches 0, deallocate.
     pub fn release(&mut self, id: HeapId) -> Result<(), String> {
-        let should_drop = self.objects.get(&id)
+        let should_drop = self
+            .objects
+            .get(&id)
             .map(|obj| obj.decrement_strong() == 0)
             .ok_or_else(|| format!("Arc release: heap object {} not found", id.0))?;
 
@@ -119,7 +160,8 @@ impl HeapRegistry {
 
     /// Create a weak reference to the object.
     pub fn weak(&self, id: HeapId) -> Result<WeakValue, String> {
-        self.objects.get(&id)
+        self.objects
+            .get(&id)
             .map(|obj| {
                 obj.increment_weak();
                 WeakValue::new(StdArc::downgrade(obj), id)
@@ -203,9 +245,17 @@ pub enum ManagedError {
 impl std::fmt::Display for ManagedError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            ManagedError::DanglingReference(id) => write!(f, "Dangling Arc reference to heap object {}", id.0),
-            ManagedError::ExpiredWeakReference(id) => write!(f, "Expired weak reference to heap object {}", id.0),
-            ManagedError::UnownedTrap(id) => write!(f, "Unowned reference trap: heap object {} has been deallocated", id.0),
+            ManagedError::DanglingReference(id) => {
+                write!(f, "Dangling Arc reference to heap object {}", id.0)
+            }
+            ManagedError::ExpiredWeakReference(id) => {
+                write!(f, "Expired weak reference to heap object {}", id.0)
+            }
+            ManagedError::UnownedTrap(id) => write!(
+                f,
+                "Unowned reference trap: heap object {} has been deallocated",
+                id.0
+            ),
         }
     }
 }
@@ -220,14 +270,14 @@ mod tests {
     fn test_arc_basic() {
         let mut registry = HeapRegistry::new();
         let id = registry.alloc(Value::Int(42));
-        
+
         // Retain (clone)
         registry.retain(id).unwrap();
-        
+
         // Release twice (original + clone)
         registry.release(id).unwrap(); // Count goes to 1
         registry.release(id).unwrap(); // Count goes to 0, object dropped
-        
+
         // Object should be gone
         assert!(registry.get(id).is_none());
     }
@@ -236,9 +286,9 @@ mod tests {
     fn test_weak_upgrade() {
         let mut registry = HeapRegistry::new();
         let id = registry.alloc(Value::String("hello".to_string()));
-        
+
         let weak = registry.weak(id).unwrap();
-        
+
         // Upgrade should work while strong count > 0
         // (This test will need adjustment once WeakValue is properly implemented)
     }

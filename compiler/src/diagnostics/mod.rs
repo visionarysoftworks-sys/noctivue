@@ -88,7 +88,10 @@ impl Diagnostic {
     }
 
     pub fn with_span(mut self, span: Span, label: impl Into<String>) -> Self {
-        self.labels.push(Label { span, message: label.into() });
+        self.labels.push(Label {
+            span,
+            message: label.into(),
+        });
         self
     }
 
@@ -96,7 +99,10 @@ impl Diagnostic {
     /// the primary "value used here"). Serialized as an additional entry
     /// in the diagnostic's `labels` array.
     pub fn with_secondary_span(mut self, span: Span, label: impl Into<String>) -> Self {
-        self.labels.push(Label { span, message: label.into() });
+        self.labels.push(Label {
+            span,
+            message: label.into(),
+        });
         self
     }
 

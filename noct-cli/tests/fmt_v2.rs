@@ -112,20 +112,31 @@ fn fmt_v2_corpus_passes_all_gates() {
         std::fs::copy(path, &tmp).expect("copy corpus file");
         let s = tmp.to_string_lossy().to_string();
         let out = run_cli(&["fmt", "--v2", &s]);
-        let short = path.strip_prefix(&root).unwrap_or(path).display().to_string();
+        let short = path
+            .strip_prefix(&root)
+            .unwrap_or(path)
+            .display()
+            .to_string();
         match out.status.code() {
             Some(0) => {}
             Some(1) => {
                 let stderr = String::from_utf8_lossy(&out.stderr);
                 if !stderr.contains("parse error") {
-                    failures.push(format!("{short}: unexpected refusal: {}", stderr.lines().next().unwrap_or("").trim()));
+                    failures.push(format!(
+                        "{short}: unexpected refusal: {}",
+                        stderr.lines().next().unwrap_or("").trim()
+                    ));
                 }
             }
             other => failures.push(format!("{short}: exit {other:?}")),
         }
         let _ = std::fs::remove_file(&tmp);
     }
-    assert!(failures.is_empty(), "v2 gate failures:\n{}", failures.join("\n"));
+    assert!(
+        failures.is_empty(),
+        "v2 gate failures:\n{}",
+        failures.join("\n")
+    );
 }
 
 fn collect_nv(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -151,7 +162,10 @@ fn fmt_v2_refuses_tabs_and_inline_block_comments() {
     let out = run_cli(&["fmt", "--v2", &s]);
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&out.stderr).contains("tab"));
-    assert_eq!(std::fs::read(&path).unwrap(), b"main():\n\tprintln(\"hi\")\n".to_vec());
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        b"main():\n\tprintln(\"hi\")\n".to_vec()
+    );
     cleanup(&path);
 
     // Inline block comments inside code lines: refused (only own-line
@@ -172,7 +186,10 @@ fn fmt_v2_refuses_tabs_and_inline_block_comments() {
 fn fmt_v2_check_and_semicolons() {
     // `;`-joined statements expand to one per line (D3) unless the
     // density heuristic rejoins them (tiny, uncommented, fits).
-    let out = fmt_v2_ok("semis", b"main():\n    let a = 1; let b = 2\n    println(a + b)\n");
+    let out = fmt_v2_ok(
+        "semis",
+        b"main():\n    let a = 1; let b = 2\n    println(a + b)\n",
+    );
     assert_eq!(
         out,
         b"main():\n    let a = 1; let b = 2; println(a + b)\n".to_vec()
@@ -200,7 +217,10 @@ fn fmt_v2_check_and_semicolons() {
         "got:\n{}",
         String::from_utf8_lossy(&out.stdout)
     );
-    assert_eq!(std::fs::read(&path).unwrap(), b"main():   \n    println(\"hi\")\n".to_vec());
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        b"main():   \n    println(\"hi\")\n".to_vec()
+    );
     cleanup(&path);
 }
 
@@ -225,10 +245,13 @@ fn fmt_default_is_idempotent_over_corpus() {
     let mut checked = 0usize;
     let mut skipped = 0usize;
     for path in &files {
-        let short = path.strip_prefix(&root).unwrap_or(path).display().to_string();
+        let short = path
+            .strip_prefix(&root)
+            .unwrap_or(path)
+            .display()
+            .to_string();
         let id = COUNTER.fetch_add(1, Ordering::SeqCst);
-        let tmp =
-            std::env::temp_dir().join(format!("noctivue-fmtdef-{}-{id}", std::process::id()));
+        let tmp = std::env::temp_dir().join(format!("noctivue-fmtdef-{}-{id}", std::process::id()));
         if std::fs::copy(path, &tmp).is_err() {
             failures.push(format!("{short}: cannot stage temp copy"));
             continue;
@@ -298,7 +321,10 @@ fn fmt_default_is_idempotent_over_corpus() {
         }
         let _ = std::fs::remove_file(&tmp);
     }
-    assert!(checked > 0, "idempotency sweep checked nothing (all skipped?)");
+    assert!(
+        checked > 0,
+        "idempotency sweep checked nothing (all skipped?)"
+    );
     assert!(
         failures.is_empty(),
         "default-mode idempotency failures (checked {checked}, skipped {skipped}):\n{}",

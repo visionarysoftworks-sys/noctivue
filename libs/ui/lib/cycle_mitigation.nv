@@ -139,6 +139,7 @@ export struct Diff:
 /// validated.
 export struct Pending:
     node: Widget
+    parent_depth: Int
     next: Option<Pending>
 
 /// INTERNAL — a fresh mutation, chained to `rest`. Every mutation in
@@ -342,22 +343,18 @@ export fn uids_unique(cs: [Arc<Widget>]) -> Bool:
 /// INTERNAL — one node's own shape and depth, given that it is the child
 /// of a node at `parent_depth`.
 /// 
-/// The three failures it can report, in the order it looks for them:
-/// a child's `uid` that is not unique among its siblings; a child whose
-/// stamped `depth` is not `parent_depth + 1`; and a kind whose arity its
-/// own node violates. On success it hands back the node's children, so
-/// the caller can push them without touching the node again.
+/// Checks the node's stamped depth and arity. The caller separately
+/// checks the returned child list's sibling uids before scheduling it.
+/// On success it hands back the node's children, so the caller can push
+/// them without touching the node again.
 export fn check_child(w: Widget, parent_depth: Int) -> Result<[Arc<Widget>], String>:
     let cs: [Arc<Widget>] = w.children
-    if uids_unique(cs) == false:
-        Err("sibling uids are not unique under a {widget.kind_of(w)}")
+    if w.depth != parent_depth + 1:
+        Err("{widget.kind_of(w)} at depth {w.depth}, expected {parent_depth + 1}")
     else:
-        if w.depth != parent_depth + 1:
-            Err("{widget.kind_of(w)} at depth {w.depth}, expected {parent_depth + 1}")
-        else:
-            match check_shape(w, cs):
-                Ok(_): Ok(cs)
-                Err(problem): Err(problem)
+        match check_shape(w, cs):
+            Ok(_): Ok(cs)
+            Err(problem): Err(problem)
 
 /// INTERNAL — a node's arity against its kind. Split out of
 /// [`check_child`] so the depth and uid checks and the shape check read
@@ -379,10 +376,10 @@ export fn check_shape(w: Widget, cs: [Arc<Widget>]) -> Result<Widget, String>:
 
 /// INTERNAL — push every child of `w` onto a worklist, so each is
 /// checked with `w`'s depth as its parent depth.
-export fn schedule(todo: Option<Pending>, cs: [Arc<Widget>]) -> Option<Pending>:
+export fn schedule(todo: Option<Pending>, cs: [Arc<Widget>], parent_depth: Int) -> Option<Pending>:
     var out = todo; var i = 0
     while i < cs.length:
-        let c: Widget = arc_load_builtin(cs[i]); out = Some(Pending { node: c, next: out }); i = i + 1
+        let c: Widget = arc_load_builtin(cs[i]); out = Some(Pending { node: c, parent_depth: parent_depth, next: out }); i = i + 1
     out
 
 /// The whole-tree check. `Ok(root)` when the tree is well formed, and
@@ -407,7 +404,9 @@ export fn check_root(root: Widget) -> Result<Widget, String>:
     var todo: Option<Pending> = None
     match check_one(root):
         Ok(cs):
-            todo = schedule(todo, cs)
+            if uids_unique(cs) == false:
+                return Err("sibling uids are not unique under a {widget.kind_of(root)}")
+            todo = schedule(todo, cs, root.depth)
         Err(why):
             return Err(why)
     var bad = false
@@ -416,9 +415,14 @@ export fn check_root(root: Widget) -> Result<Widget, String>:
         match todo:
             Some(p):
                 todo = p.next
-                match check_one(p.node):
+                match check_child(p.node, p.parent_depth):
                     Ok(cs):
-                        todo = schedule(todo, cs)
+                        if uids_unique(cs) == false:
+                            bad = true
+                            problem = "sibling uids are not unique under a {widget.kind_of(p.node)}"
+                            cont = false
+                        else:
+                            todo = schedule(todo, cs, p.node.depth)
                     Err(why):
                         bad = true; problem = why; cont = false
             None:

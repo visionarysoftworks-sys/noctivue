@@ -48,8 +48,8 @@ what the documentation still claims, and ends with a gated next-step list.
   closed, including the owner-approved AI onboarding surrogate; human
   second-team sign-off was not available. ADR-024 Wave-2 items remain open,
   and the third-party registry is a designated target rather than a live
-  service. UI-M1 gate (c) re-render performance was closed in this session
-  (13 ms at 1,000 nodes, ≤16 ms budget).
+  service. The UI-M1 bounded-prototype gate closed in this session (5 ms
+  for one changed leaf in a 1,000-node optimized run, ≤16 ms budget).
 
 ## 2. Milestone status at this snapshot
 
@@ -62,12 +62,12 @@ what the documentation still claims, and ends with a gated next-step list.
 | **M4** — Networked/data-backed apps | ✅ Landed (rescoped) | HTTP client/server, SQLite, JSON, config, log; blocking-thread executor + sync DB per the dated amendments, not the original async/Postgres wording |
 | **M5** — Production/enterprise hardening | ✅ Exit gates closed 2026-12-03 (owner-approved AI surrogate) | Hosted Docker deployment/telemetry and signed audit gates passed; clean-context onboarding surrogate created a D: project, changed/live-tested a route, and validated a fresh CI scaffold. No human second-team sign-off is claimed; resilience integration in the reference app remains follow-up work. |
 | **Phase 6.5** — Foundation reconciliation | ⚠ Mostly closed, docs stale | Import resolution, re-exports, managed-mode mirror and ARC ownership landed; `IMPLEMENTATION_PLAN.md` §9 still carries the older NO-GO verdict while §13 calls M6 unblocked |
-| **M6** — Multi-target + interop | ⚠ Started | Cranelift control-flow/aggregate work, native borrow checking, source-level C FFI, and reproducibility CI are recorded complete; the capability-aware planner is complete. LLVM lowers named structs, tuple/list operations, enum tags/payloads, `Option`/`Result`, `??`, and `?` propagation (`EarlyReturn`). Current fixtures match across interpreter, VM, Cranelift, and LLVM locally (Clang 23.1.7 on Windows/MSVC). Explicit `extern "C" export fn` definitions emit C-callable symbols; scalar/pointer C ABI calls cover both directions, including `Int8/16/32`, `UInt8/16/32`, and `Float32`. Fixed-width types preserve their semantics across the interpreter, VM, both native backends, aggregates, and the host C ABI; hosted CI `47037469305` passed. Link-free target object output is available for explicit triples. Remaining ABI gaps include target-aware pointer widths, aggregate layout control, callbacks, and cross-target final linking; WASM/web, freestanding profile, C++ shim, and multi-package workspace also remain |
+| **M6** — Multi-target + interop | ⚠ Local work complete; hosted gate pending | Native control-flow/aggregate lowering, borrow checking, source-level C FFI, and capability-aware planning are implemented. LLVM covers the current tested slice: named structs, tuple/list operations, enum tags/payloads, `Option`/`Result`, `??`, and `?` propagation (`EarlyReturn`). Aggregate-by-value C ABI signatures and cross-target final linking are explicitly deferred, not M6 closure gates. The bounded native C ABI v1 includes target-aware layout, scalar/pointer calls, callbacks, fixed-width integers/floats, and explicit rejection of unsupported by-value layouts. REPL persistence, scoped workspace support, and the freestanding v1 object profile are complete. WASM has a provisional host-import ABI, linear memory, string and aggregate representations, and local executable Node parity against the interpreter and NIR VM; this does not claim a stabilized cross-runtime ABI or a renderer for `libs/ui`. The C++ shim and local round-trip are implemented, but the Linux ASan hosted-CI gate is pending. Latest hosted CI `47506362537` ran on `ebcde9f` before the current WASM, C++ shim, and workflow changes; a passing post-`ebcde9f` run is required before M6 is marked complete. |
 | **M7** — Cross-ecosystem package interop | ❌ Not started | Five-tier model specified (ADR-015), no implementation |
 | **UI-S0** — ARC runtime prototype | ✅ | ARC runtime + managed builtins reachable from `.nv`, interpreter and VM |
-| **UI-S1** — Widget-tree prototype | ⚠ | `libs/ui` ownership, identity-diff, and re-render tests pass 4/4; `examples/ui_demo` runs end-to-end |
-| **UI-M1** — Promotion to production | ⚠ | Gate (a) PASS, (b) PASS at half the bar, (c) PASS at ≤16 ms budget, (d) PASS as baseline: `libs/ui` tests 4/4 and `examples/ui_demo` run end-to-end with import-aware package resolution |
-| **UI-M2** — Enterprise UI | ❌ | No rendering targets committed; no window/surface backend |
+| **UI-S1** — Widget-tree prototype | ✅ | Validator, ownership, identity-diff, and re-render suites pass; `examples/ui_demo` dogfoods a 57-node dashboard |
+| **UI-M1** — Promotion of bounded prototype | ✅ Gate closed 2026-12-05 | ARC/lifetime evidence, immutable cycle-safe widget graph, 5 ms optimized 1,000-node one-change diff, and executable dashboard dogfood; not a production-readiness claim |
+| **UI-M2** — Enterprise UI | ❌ | No rendering targets committed; no window/surface backend. Accessibility, design tokens/themes, state/API design, and native desktop/mobile renderer prototypes can progress independently; a WASM renderer for `libs/ui` depends on managed-WASM support or an explicit bridge and a stabilized host/runtime boundary. |
 
 ## 3. What is actually in the tree
 
@@ -98,14 +98,15 @@ what the documentation still claims, and ends with a gated next-step list.
 
 ## 4. Known gaps and risks
 
-1. **UI-M1 gate (c) — re-render performance (closed 2026-12-02).** Final
-   `noct test` in `libs/ui`: N0 (identical frames, same `Arc`) **0 ms**,
-   N1 (one leaf changed at 1,000 nodes) **13 ms** with exactly 1 mutation,
-   against a ≤16 ms budget. The fix was a one-pass
-   `arc_identity_diff_builtin` scan replacing `xs[i]` walks that copied
-   the list on every access (previous run: 729–1,526 ms). A frame where
-   *every* leaf changes still costs O(N) loads, and gate (d) (dogfooding
-   ergonomics) remains unassessed.
+1. **UI-M1 gate — closed for the bounded prototype (2026-12-05).** The
+   optimized run reports N0 (identical frame) at 0 ms and N1 (one leaf
+   changed at 1,000 nodes) at 5 ms with exactly one mutation, under the
+   ≤16 ms budget. `stamp_depth` now preserves already-correct immutable
+   node identities, so the one-pass `arc_identity_diff_builtin` can prune
+   the 999 shared children. A separate tree validator test covers sibling
+   UID collisions, malformed shapes/depths, re-parenting, and shared DAG
+   nodes. The dashboard dogfood closes the ergonomics criterion for
+   continued prototype work; UI-M1 is not a production-readiness claim.
 2. **One UI test was stale (fixed 2026-12-02).** `libs/ui/tests/ui_test.nv`
    used `Widget` where `frame`/`status`/`describe_tree` now take
    `Arc<Widget>`; the four call sites were corrected and all four `.nv`
@@ -153,14 +154,17 @@ what the documentation still claims, and ends with a gated next-step list.
 9. **No native UI rendering backend.** `stdlib/gui/*.nv` are
    backend-neutral data contracts; nothing yet turns `WindowConfig` into an
    OS window or submits `DrawCommand`s to a surface (`GUI_FIRST.md`).
-10. **M6 is active; broad target expansion remains.** The planner, native
-    ABI exports, LLVM parity slices, and fixed-width integer/float support
-    are landed; hosted CI `47037469305` passed. The next backend-foundation
-    gap is target-aware ABI layout, starting with pointer widths; WASM/web,
-    freestanding embedded profile, scoped C++ interop, and multi-package
-    workspaces remain open. M7's cross-ecosystem package tiers are not
-    started. REPL and script mode are already available through `noct repl`
-    and `noct run file.nv`.
+10. **M6 is active; hosted closure gate pending.** The native ABI v1 and
+    target-aware layout are implemented; hosted CI `47037469305` passed for
+    the previous native slice. Current WASM backend capabilities and remaining
+    limitations are recorded in `WASM.md`; its host ABI is still a bounded
+    runtime contract, not WASI or a UI renderer. UI-M1 is closed for the
+    bounded prototype; the browser smoke test uses scalar exports and JS DOM
+    glue, not `libs/ui`. REPL persistence, scoped workspace support, and the
+    freestanding v1 object profile are complete. The C++ shim's Linux ASan
+    hosted evidence remains pending. Aggregate-by-value C ABI signatures and
+    cross-target final linking are explicitly deferred from M6. M7's package
+    tiers are not started.
 
 ## 5. What's next — recommended order before going deep on UI/libraries
 

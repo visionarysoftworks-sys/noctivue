@@ -60,8 +60,11 @@ fn run_cli_in(dir: &Path, args: &[&str]) -> Output {
 
 fn scratch_dir(name: &str) -> PathBuf {
     let id = COUNTER.fetch_add(1, Ordering::SeqCst);
-    let dir =
-        std::env::temp_dir().join(format!("noctivue-parity-{}-{}-{id}", std::process::id(), name));
+    let dir = std::env::temp_dir().join(format!(
+        "noctivue-parity-{}-{}-{id}",
+        std::process::id(),
+        name
+    ));
     std::fs::create_dir_all(&dir).expect("scratch dir");
     dir
 }
@@ -92,7 +95,8 @@ fn check_parity(name: &str, source: &str) -> (Output, Output) {
         String::from_utf8_lossy(&run_vm.stderr),
     );
     assert_eq!(
-        run.stdout, run_vm.stdout,
+        run.stdout,
+        run_vm.stdout,
         "[{name}] stdout differs:\n  run:\n{}\n  run-vm:\n{}",
         String::from_utf8_lossy(&run.stdout),
         String::from_utf8_lossy(&run_vm.stdout),
@@ -131,11 +135,22 @@ fn parity_sleep_ok() {
 
 #[test]
 fn parity_sleep_negative_traps_identically() {
-    let (run, run_vm) = check_parity("sleep_neg", "fn main():\n    sleep_builtin(0 - 1)\n    print(\"unreached\")\n");
+    let (run, run_vm) = check_parity(
+        "sleep_neg",
+        "fn main():\n    sleep_builtin(0 - 1)\n    print(\"unreached\")\n",
+    );
     assert_eq!(run.status.code(), Some(1));
     assert!(run.stdout.is_empty() && run_vm.stdout.is_empty());
-    assert!(stderr(&run).contains("non-negative"), "run: {}", stderr(&run));
-    assert!(stderr(&run_vm).contains("non-negative"), "run-vm: {}", stderr(&run_vm));
+    assert!(
+        stderr(&run).contains("non-negative"),
+        "run: {}",
+        stderr(&run)
+    );
+    assert!(
+        stderr(&run_vm).contains("non-negative"),
+        "run-vm: {}",
+        stderr(&run_vm)
+    );
 }
 
 // ── (d) fs ────────────────────────────────────────────────────────────
@@ -151,7 +166,10 @@ fn parity_fs_write_read_roundtrip() {
     let (run, _) = check_parity("fs_rw", &source);
     assert_eq!(run.status.code(), Some(0));
     assert_eq!(stdout(&run), "hello-hostio");
-    assert_eq!(std::fs::read_to_string(&file).expect("written file"), "hello-hostio");
+    assert_eq!(
+        std::fs::read_to_string(&file).expect("written file"),
+        "hello-hostio"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -265,8 +283,11 @@ fn parity_dotenv_load() {
     // B is preset in NEITHER backend (children start clean): assert the
     // count (2 fresh sets; the malformed line warns and skips) and both
     // values through `env_get`.
-    std::fs::write(&file, format!("# c\n\n{var_a} = hello\n{var_b}=world\nmalformed line\n"))
-        .expect("seed dotenv");
+    std::fs::write(
+        &file,
+        format!("# c\n\n{var_a} = hello\n{var_b}=world\nmalformed line\n"),
+    )
+    .expect("seed dotenv");
     let lit = file.to_string_lossy().replace('\\', "\\\\");
     let source = format!(
         "fn main():\n    match dotenv_load_builtin(\"{lit}\"):\n        Ok(n): print(\"{{n}}-\")\n        Err(e): print(\"err\")\n    match env_get_builtin(\"{var_a}\"):\n        Some(v): print(\"{{v}}-\")\n        None: print(\"missing-\")\n    match env_get_builtin(\"{var_b}\"):\n        Some(v): print(\"{{v}}\")\n        None: print(\"missing\")\n"
@@ -398,7 +419,11 @@ fn parity_http_refusals() {
         "tls refusal names http: {}",
         stdout(&run)
     );
-    assert!(stdout(&run).contains("connection failed"), "refused port: {}", stdout(&run));
+    assert!(
+        stdout(&run).contains("connection failed"),
+        "refused port: {}",
+        stdout(&run)
+    );
 }
 
 // ── (b) http server lifecycle + cross-backend round trips ─────────────
@@ -504,7 +529,11 @@ fn parity_http_interp_server_serves_vm_client() {
 fn parity_task_refused_on_vm() {
     // Deliberately NOT `check_parity` (exits differ BY DESIGN here).
     let dir = scratch_dir("task_vm_refusal");
-    let path = write_source(&dir, "task_vm_refusal", "task w():\n    1\nfn main():\n    await w()\n");
+    let path = write_source(
+        &dir,
+        "task_vm_refusal",
+        "task w():\n    1\nfn main():\n    await w()\n",
+    );
     let path_str = path.to_string_lossy().to_string();
     let run = run_cli_in(&dir, &["run", &path_str]);
     let run_vm = run_cli_in(&dir, &["run-vm", &path_str]);

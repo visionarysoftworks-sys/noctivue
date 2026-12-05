@@ -131,7 +131,9 @@ fn explicit_enum_keyword() {
 
 #[test]
 fn enum_with_payload() {
-    let prog = parse_clean("enum Shape:\n    Circle(radius: Float)\n    Rectangle(width: Float, height: Float)\n");
+    let prog = parse_clean(
+        "enum Shape:\n    Circle(radius: Float)\n    Rectangle(width: Float, height: Float)\n",
+    );
     assert!(matches!(prog.items[0], Item::Enum(_)));
     if let Item::Enum(e) = &prog.items[0] {
         assert_eq!(e.variants.len(), 2);
@@ -168,11 +170,25 @@ fn import_with_alias() {
     assert_eq!(prog.imports[0].alias, Some("io".into()));
 }
 
+#[test]
+fn import_builtin_package() {
+    let prog = parse_clean("import @ui\n");
+    assert_eq!(prog.imports[0].path, vec!["@ui"]);
+    assert_eq!(prog.imports[0].alias, None);
+}
+
+#[test]
+fn import_builtin_package_module() {
+    let prog = parse_clean("import @ui::widget\n");
+    assert_eq!(prog.imports[0].path, vec!["@ui", "widget"]);
+}
+
 // ─── 4. Statements inside blocks ────────────────────────────────────────────
 
 #[test]
 fn let_stmt_in_function() {
-    let prog = parse_clean("fn greet(name: String) -> String:\n    let msg = \"Hello!\"\n    msg\n");
+    let prog =
+        parse_clean("fn greet(name: String) -> String:\n    let msg = \"Hello!\"\n    msg\n");
     if let Item::Function(f) = &prog.items[0] {
         if let FunctionBody::Block(b) = &f.body {
             assert!(matches!(&b.stmts[0], Stmt::Let(_)));
@@ -224,9 +240,7 @@ fn for_stmt() {
 
 #[test]
 fn match_stmt() {
-    let prog = parse_clean(
-        "fn f(x: Int) -> Int:\n    match x:\n        0: 1\n        _: x\n",
-    );
+    let prog = parse_clean("fn f(x: Int) -> Int:\n    match x:\n        0: 1\n        _: x\n");
     if let Item::Function(f) = &prog.items[0] {
         if let FunctionBody::Block(b) = &f.body {
             assert!(matches!(&b.stmts[0], Stmt::Match(_)));
@@ -346,9 +360,18 @@ fn ambiguous_cycle_fixtures_parse_without_errors() {
     // The classification cycle is a resolver-level error, not a parse-level error.
     // All three cycle fixtures must parse cleanly (producing BareDecls).
     for (name, src) in [
-        ("cycle_self", include_str!("../../../tests/fixtures/ambiguous_decls/cycle_self.nv")),
-        ("cycle_direct", include_str!("../../../tests/fixtures/ambiguous_decls/cycle_direct.nv")),
-        ("cycle_indirect", include_str!("../../../tests/fixtures/ambiguous_decls/cycle_indirect.nv")),
+        (
+            "cycle_self",
+            include_str!("../../../tests/fixtures/ambiguous_decls/cycle_self.nv"),
+        ),
+        (
+            "cycle_direct",
+            include_str!("../../../tests/fixtures/ambiguous_decls/cycle_direct.nv"),
+        ),
+        (
+            "cycle_indirect",
+            include_str!("../../../tests/fixtures/ambiguous_decls/cycle_indirect.nv"),
+        ),
     ] {
         let (prog, sink) = parse_with_errors(src);
         assert!(
@@ -361,7 +384,6 @@ fn ambiguous_cycle_fixtures_parse_without_errors() {
     }
 }
 
-
 // ─── 8. Targeted: inline if-else ────────────────────────────────────────────
 
 #[test]
@@ -370,7 +392,6 @@ fn inline_if_else_single_line() {
     let prog = parse_clean(src);
     assert_eq!(item_count(&prog), 1);
 }
-
 
 #[test]
 fn minimal_if_else() {
@@ -381,7 +402,6 @@ fn minimal_if_else() {
     let _ = prog;
 }
 
-
 #[test]
 fn if_else_call_condition() {
     let src = "fn f(s: String) -> String:\n    if s.starts_with(\"+\"): \"up\" else: \"down\"\n";
@@ -389,7 +409,6 @@ fn if_else_call_condition() {
     assert!(!sink.has_errors(), "errors: {:?}", sink.diagnostics());
     let _ = prog;
 }
-
 
 #[test]
 fn parse_dashboard_nonui_fixture() {
@@ -438,5 +457,3 @@ fn nested_list_field_vs_list_value() {
     let prog = parse_clean("fn main():\n    matrix: [[1, 2]]\n");
     assert_eq!(item_count(&prog), 1);
 }
-
-

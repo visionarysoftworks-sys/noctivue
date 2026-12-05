@@ -31,13 +31,46 @@ noct lint       run the official linter
 noct doc        generate documentation from doc comments
 noct publish    publish to the package registry
 noct repl       interactive evaluation on the interpreter (M6; :help inside)
+noct cxx-shim   generate a C-ABI wrapper from explicit C++ bindings (M6)
 ```
 
 Script mode needs no command and no scaffolding: `noct run file.nv` executes
 a single file directly, which is the M6 "one-off script" criterion already
-satisfied by the M0 CLI. The REPL's persistent session scope (locals across
-prompts) is M6 follow-up work; today, top-level declarations entered as
-colon blocks persist and are re-executed for each expression.
+satisfied by the M0 CLI. The REPL retains declarations and `let`/`var`
+bindings across prompts; each prompt executes only its new entry body.
+Retained declaration source is re-typechecked to provide compiler context,
+but prior declaration bodies are not run again. Runtime failures leave
+session bindings and declarations unchanged; compile failures happen before
+the interpreter runs. Redeclaring a function updates the session definition.
+`:clear` discards declarations, bindings, and interpreter state.
+Rollback applies to interpreter-managed session state; external effects
+already performed (such as printed output or filesystem, network, and SQL
+writes) cannot be undone.
+
+At a generated project root, `noct run` and other single-source commands
+default to `lib/main.nv`; an explicit file path overrides that entry point.
+Outside a project, `noct run` retains the single-file `main.nv` default.
+`noct test` continues to discover `tests/**/*.nv`, and `noct fmt` with no
+file arguments remains a stdin formatter for piping.
+
+### 2.2 Bare-metal object profile (limited v1)
+
+`noct build <file.nv> --emit-object --freestanding
+--target x86_64-unknown-none` emits an ELF relocatable object using
+Cranelift. It does not link an executable or supply startup code; the
+consumer must provide the platform entry/startup path and call the exported
+`noctivue_main` symbol. The profile does not link `runtime-native` and
+declares no Noctivue runtime imports.
+
+The accepted subset is deliberately conservative: native-mode `Int`,
+`Bool`, and `Unit`; integer add/subtract/multiply/negation; scalar
+comparisons; internal function calls; local variables; and control flow
+including branches and loops. Managed values, aggregates, strings, external
+functions, division/remainder, traps, I/O, allocation, and other
+runtime-dependent operations are rejected with a build error. This profile
+is object emission only and currently supports only the target shown above;
+it does not claim general embedded-target support or guarantee that arbitrary
+Noctivue programs are freestanding.
 
 AI-facing extensions to this surface are specified separately in
 AI_TOOLING.md (`--json` flags on diagnostics/ast/etc.), since these are a
@@ -51,6 +84,66 @@ project with `noct create hello_world`. Add `--template ci` to generate
 a GitHub Actions workflow for the standalone package. That workflow checks
 out the Noctivue toolchain and runs `noct fmt`, `noct lint`, `noct test`,
 and `noct run`; a generated package is not itself a Cargo workspace.
+
+### Multi-package workspaces
+
+A workspace uses a virtual root manifest named `nestpkg.workspace`; each
+listed member retains its own `nestpkg.nvpm`. Member paths are explicit,
+relative directories (no globs or parent-directory traversal):
+
+```text
+workspace:
+    members:
+        - apps/server
+        - libs/shared
+    dependencies:
+        serde: 1.2.0
+        ui:
+            version: =0.3.0
+            path: libs/ui
+```
+
+The root has no `nestpkg.nvpm`; one `nestpkg.lock` at the root covers all
+members. Members may inherit root dependency entries without repeating
+versions:
+
+```text
+dependencies:
+    serde:
+        workspace: true
+    ui:
+        workspace: true
+```
+
+This uses the existing indented manifest syntax; `workspace: true` must be
+the only member-local field for that dependency. Workspace path dependencies
+are written relative to the workspace root and expanded relative to each
+member. A dependency name must use one source and trust tier across the
+workspace; registry requirements are resolved together, and conflicting
+requirements fail instead of producing a partial lock.
+
+At the root, `noct build` builds every member in dependency-first order;
+`--workspace` makes that intent explicit, `--exclude <name>` omits members,
+and `--package <name>` builds just one. `noct test` runs members in the same
+topological order (including path-based dev dependencies), with the same
+selection flags. `noct run` still requires `--package <name>` because only
+one entry point can run; a missing or invalid name lists available members.
+`noct add --package <name> ...` selects the member whose manifest is updated.
+From a member directory, `build`, `run`, `test`, and `add` remain
+member-scoped and use the shared root lockfile. `noct check` validates all
+workspace manifests, path dependencies, and lock consistency in metadata-only
+mode; it never fetches packages or reads the package store. A standalone
+package continues to use its existing local manifest and lockfile.
+
+### 2.3 Experimental C++ shim (M6)
+
+`noct cxx-shim bindings.json --out-dir generated` validates the
+version-1 JSON binding description and emits a C++ wrapper plus matching
+Noctivue `extern "C"` declarations. Compile the generated C++ source with
+the named library and include the generated `.nv` declarations in the
+Noctivue build input. This is explicit source generation, not automatic
+header parsing or C++ toolchain/linker discovery. See FFI.md §9 for the
+schema, scalar boundary, exception-status contract, and current M6 gate.
 
 **Amendment 2026-09-26 (additive note, nothing above rewritten).** The
 `noct get` / `noct clean` lines above describe the pre-store behaviour
@@ -92,7 +185,16 @@ dated amendment at the end of §3.
   registry — `--index <dir>` is what enables fetching today (see the
   2026-09-26 amendment at the end of this section). `stdlib/` and `libs/`
   in this repository are in-tree foundation/example packages, not registry
-  publications.
+  publications. In an installed SDK, the stdlib root is
+  `<sdk>/lib/noctivue/stdlib` (beside `bin/noct` via `../lib/noctivue/stdlib`);
+  built-in package barrels are installed at
+  `stdlib/packages/<name>/lib/main.nv`. Source-checkout builds resolve
+  packages from `libs/<name>/lib/` as a development fallback. `import @ui`
+  selects that built-in namespace directly and never requires a manifest
+  dependency; the package's `main.nv` is its public API barrel. A separate
+  SDK-owned catalog of supported built-in packages is planned, but does not
+  exist yet; its scope and open design questions are recorded in
+  MODULES.md §4.
 - **Dependency trust tier (M7, ADR-015):** every dependency entry
   declares one of `native` / `c-shim` / `cxx-shim` / `wasm-component` /
   `foreign-runtime`. This is required, not inferred, so `noct audit`

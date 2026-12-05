@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Arc as StdArc, RwLock, Weak as StdWeak, LazyLock, Mutex};
+use std::sync::{Arc, Arc as StdArc, LazyLock, Mutex, RwLock, Weak as StdWeak};
 
 #[derive(Debug, Clone)]
 pub enum VmValue {
@@ -22,15 +22,29 @@ pub enum VmValue {
     Char(char),
     String(String),
     Unit,
-    Struct { name: String, fields: HashMap<String, VmValue> },
-    Enum { variant: String, tag: u32, fields: Vec<VmValue> },
+    Struct {
+        name: String,
+        fields: HashMap<String, VmValue>,
+    },
+    Enum {
+        variant: String,
+        tag: u32,
+        fields: Vec<VmValue>,
+    },
     List(Vec<VmValue>),
     Option(Option<Box<VmValue>>),
     Result(Result<Box<VmValue>, Box<VmValue>>),
     Function(FuncId),
-    Closure { func: FuncId, captured: Vec<VmValue> },
+    Closure {
+        func: FuncId,
+        captured: Vec<VmValue>,
+    },
     Tuple(Vec<VmValue>),
-    Range { start: Box<VmValue>, end: Box<VmValue>, inclusive: bool },
+    Range {
+        start: Box<VmValue>,
+        end: Box<VmValue>,
+        inclusive: bool,
+    },
     Pointer(usize),
     // UI-S0: Managed mode (ARC) values
     Arc(VmArcValue),
@@ -123,12 +137,17 @@ impl std::fmt::Display for VmValue {
             VmValue::String(s) => write!(f, "{}", s),
             VmValue::Unit => write!(f, "()"),
             VmValue::Struct { name, fields } => {
-                let field_strs: Vec<String> = fields.iter()
+                let field_strs: Vec<String> = fields
+                    .iter()
                     .map(|(k, v)| format!("{}: {}", k, v))
                     .collect();
                 write!(f, "{} {{ {} }}", name, field_strs.join(", "))
             }
-            VmValue::Enum { variant, tag: _, fields } => {
+            VmValue::Enum {
+                variant,
+                tag: _,
+                fields,
+            } => {
                 if fields.is_empty() {
                     write!(f, "{}", variant)
                 } else {
@@ -150,7 +169,11 @@ impl std::fmt::Display for VmValue {
                 let elem_strs: Vec<String> = elems.iter().map(|v| v.to_string()).collect();
                 write!(f, "({})", elem_strs.join(", "))
             }
-            VmValue::Range { start, end, inclusive } => {
+            VmValue::Range {
+                start,
+                end,
+                inclusive,
+            } => {
                 let end_str = if *inclusive { "=" } else { "" };
                 write!(f, "{}..{}{}", start, end_str, end)
             }
@@ -249,14 +272,17 @@ impl VmHeapRegistry {
 
     /// Retain (increment strong count) for an Arc clone.
     pub fn retain(&self, id: VmHeapId) -> Result<(), String> {
-        self.objects.get(&id)
+        self.objects
+            .get(&id)
             .map(|obj| obj.increment_strong())
             .ok_or_else(|| format!("Arc retain: heap object {} not found", id.0))
     }
 
     /// Release (decrement strong count). If count reaches 0, deallocate.
     pub fn release(&mut self, id: VmHeapId) -> Result<(), String> {
-        let should_drop = self.objects.get(&id)
+        let should_drop = self
+            .objects
+            .get(&id)
             .map(|obj| obj.decrement_strong() == 0)
             .ok_or_else(|| format!("Arc release: heap object {} not found", id.0))?;
 
@@ -268,7 +294,8 @@ impl VmHeapRegistry {
 
     /// Create a weak reference to the object.
     pub fn weak(&self, id: VmHeapId) -> Result<VmWeakValue, String> {
-        self.objects.get(&id)
+        self.objects
+            .get(&id)
             .map(|obj| {
                 obj.increment_weak();
                 VmWeakValue::new(StdArc::downgrade(obj), id)
@@ -285,10 +312,7 @@ impl VmHeapRegistry {
         if self.objects.contains_key(&id) {
             Ok(VmUnownedValue::new(id))
         } else {
-            Err(format!(
-                "Unowned creation: heap object {} not found",
-                id.0
-            ))
+            Err(format!("Unowned creation: heap object {} not found", id.0))
         }
     }
 }
@@ -321,7 +345,9 @@ impl VmWeakValue {
     /// Attempt to upgrade to a strong reference.
     /// Returns `None` if the object has been deallocated.
     pub fn upgrade(&self) -> Option<VmArcValue> {
-        self.weak_ref.upgrade().map(|_| VmArcValue::new(self.heap_id))
+        self.weak_ref
+            .upgrade()
+            .map(|_| VmArcValue::new(self.heap_id))
     }
 }
 
@@ -418,8 +444,7 @@ struct VmDbRegistry {
 
 /// Process-wide monotonic epoch (arbitrary — durations between reads
 /// are the contract, never wall-clock interpretation).
-static VM_TIME_EPOCH: LazyLock<std::time::Instant> =
-    LazyLock::new(std::time::Instant::now);
+static VM_TIME_EPOCH: LazyLock<std::time::Instant> = LazyLock::new(std::time::Instant::now);
 
 /// Millis since `VM_TIME_EPOCH` (u64 range, fits `Int`).
 fn vm_mono_ms() -> i128 {
@@ -477,8 +502,7 @@ fn vm_list_dir_entries(path: &str) -> Result<VmValue, String> {
     for entry in std::fs::read_dir(path)
         .map_err(|error| format!("cannot list directory `{path}`: {error}"))?
     {
-        let entry = entry
-            .map_err(|error| format!("cannot list directory `{path}`: {error}"))?;
+        let entry = entry.map_err(|error| format!("cannot list directory `{path}`: {error}"))?;
         let name = entry
             .file_name()
             .into_string()
@@ -823,8 +847,8 @@ fn vm_parse_json_params(text: &str) -> Result<Vec<rusqlite::types::Value>, Strin
 /// `KEY`/`VALUE` trimmed; the process environment always wins).
 /// Returns the number of variables set, or the read failure.
 fn vm_dotenv_load_file(path: &str) -> Result<i128, String> {
-    let contents =
-        std::fs::read_to_string(path).map_err(|e| format!("cannot read dotenv file `{path}`: {e}"))?;
+    let contents = std::fs::read_to_string(path)
+        .map_err(|e| format!("cannot read dotenv file `{path}`: {e}"))?;
     let mut loaded = 0i128;
     for (index, raw) in contents.lines().enumerate() {
         let line = raw.trim();
@@ -896,7 +920,9 @@ impl Vm {
     }
 
     pub fn run(&mut self) -> Result<VmValue, VmError> {
-        let main_id = self.module.get_function("main")
+        let main_id = self
+            .module
+            .get_function("main")
             .map(|f| f.id)
             .ok_or(VmError::NoMainFunction)?;
         self.call(main_id, vec![])
@@ -906,12 +932,17 @@ impl Vm {
         self.call_with_return_dst(func_id, args, None)
     }
 
-    fn call_with_return_dst(&mut self, func_id: FuncId, args: Vec<VmValue>, return_dst: Option<ValueId>) -> Result<VmValue, VmError> {
-        let func = self.module.get_function_by_id(func_id)
+    fn call_with_return_dst(
+        &mut self,
+        func_id: FuncId,
+        args: Vec<VmValue>,
+        return_dst: Option<ValueId>,
+    ) -> Result<VmValue, VmError> {
+        let func = self
+            .module
+            .get_function_by_id(func_id)
             .ok_or(VmError::FunctionNotFound(func_id))?;
-        let entry_block = func.entry_block()
-            .ok_or(VmError::NoEntryBlock(func_id))?
-            .id;
+        let entry_block = func.entry_block().ok_or(VmError::NoEntryBlock(func_id))?.id;
 
         let mut locals = vec![VmValue::Unit; 1000];
         for (i, arg) in args.into_iter().enumerate() {
@@ -1113,12 +1144,16 @@ impl Vm {
                         arc.heap_id.0
                     )));
                 };
-                let value = obj.value.read().map_err(|_| {
-                    VmError::ManagedPanic(format!(
-                        "arc_load: heap object {} is poisoned",
-                        arc.heap_id.0
-                    ))
-                })?.clone();
+                let value = obj
+                    .value
+                    .read()
+                    .map_err(|_| {
+                        VmError::ManagedPanic(format!(
+                            "arc_load: heap object {} is poisoned",
+                            arc.heap_id.0
+                        ))
+                    })?
+                    .clone();
                 frame.locals[dst.0 as usize] = value;
             }
             Instr::ArcId { dst, src } => {
@@ -1195,16 +1230,26 @@ impl Vm {
                         unowned.heap_id.0
                     )));
                 };
-                let value = obj.value.read().map_err(|_| {
-                    VmError::ManagedPanic(format!(
-                        "unowned_load: heap object {} is poisoned",
-                        unowned.heap_id.0
-                    ))
-                })?.clone();
+                let value = obj
+                    .value
+                    .read()
+                    .map_err(|_| {
+                        VmError::ManagedPanic(format!(
+                            "unowned_load: heap object {} is poisoned",
+                            unowned.heap_id.0
+                        ))
+                    })?
+                    .clone();
                 frame.locals[dst.0 as usize] = value;
             }
-            Instr::StructNew { dst, fields, field_names, ty } => {
-                let field_values: Vec<VmValue> = fields.iter()
+            Instr::StructNew {
+                dst,
+                fields,
+                field_names,
+                ty,
+            } => {
+                let field_values: Vec<VmValue> = fields
+                    .iter()
                     .map(|f| self.get_value(frame, *f))
                     .collect::<Result<Vec<_>, _>>()?;
                 // Lowering reuses StructNew for list/tuple literals (empty
@@ -1234,12 +1279,20 @@ impl Vm {
                                 }
                             }
                         }
-                        VmValue::Struct { name, fields: fields_map }
+                        VmValue::Struct {
+                            name,
+                            fields: fields_map,
+                        }
                     }
                 };
                 frame.locals[dst.0 as usize] = value;
             }
-            Instr::FieldGet { dst, obj, field, ty: _ } => {
+            Instr::FieldGet {
+                dst,
+                obj,
+                field,
+                ty: _,
+            } => {
                 let obj_val = self.get_value(frame, *obj)?;
                 let result = if let VmValue::Struct { fields, .. } = obj_val {
                     fields.get(field).cloned().unwrap_or(VmValue::Unit)
@@ -1248,13 +1301,21 @@ impl Vm {
                 };
                 frame.locals[dst.0 as usize] = result;
             }
-            Instr::FieldSet { dst, obj, field, val } => {
+            Instr::FieldSet {
+                dst,
+                obj,
+                field,
+                val,
+            } => {
                 let obj_val = self.get_value(frame, *obj)?;
                 let val_val = self.get_value(frame, *val)?;
                 let result = if let VmValue::Struct { name, fields } = obj_val {
                     let mut new_fields = fields.clone();
                     new_fields.insert(field.clone(), val_val);
-                    VmValue::Struct { name, fields: new_fields }
+                    VmValue::Struct {
+                        name,
+                        fields: new_fields,
+                    }
                 } else {
                     obj_val
                 };
@@ -1270,16 +1331,20 @@ impl Vm {
                 };
                 frame.locals[dst.0 as usize] = VmValue::Int(len);
             }
-            Instr::ListIndex { dst, src, index, .. } => {
+            Instr::ListIndex {
+                dst, src, index, ..
+            } => {
                 let src_val = self.get_value(frame, *src)?;
                 let idx_val = self.get_value(frame, *index)?;
                 let result = match (src_val, idx_val) {
                     (VmValue::List(v), VmValue::Int(i)) => {
                         v.get(i as usize).cloned().unwrap_or(VmValue::Unit)
                     }
-                    (VmValue::String(s), VmValue::Int(i)) => {
-                        s.chars().nth(i as usize).map(VmValue::Char).unwrap_or(VmValue::Unit)
-                    }
+                    (VmValue::String(s), VmValue::Int(i)) => s
+                        .chars()
+                        .nth(i as usize)
+                        .map(VmValue::Char)
+                        .unwrap_or(VmValue::Unit),
                     (VmValue::Tuple(v), VmValue::Int(i)) => {
                         v.get(i as usize).cloned().unwrap_or(VmValue::Unit)
                     }
@@ -1297,16 +1362,22 @@ impl Vm {
                 };
                 frame.locals[dst.0 as usize] = VmValue::Int(tag as i128);
             }
-            Instr::EnumPayload { dst, src, index, ty: _ } => {
+            Instr::EnumPayload {
+                dst,
+                src,
+                index,
+                ty: _,
+            } => {
                 let src_val = self.get_value(frame, *src)?;
                 // Option/Result payloads extract just like enum-variant
                 // payloads (used by `?`-on-Err lowering to forward the
                 // original error value). Previously these fell through to
                 // Unit, silently dropping payloads.
                 let payload = match src_val {
-                    VmValue::Enum { fields, .. } => {
-                        fields.get(*index as usize).cloned().unwrap_or(VmValue::Unit)
-                    }
+                    VmValue::Enum { fields, .. } => fields
+                        .get(*index as usize)
+                        .cloned()
+                        .unwrap_or(VmValue::Unit),
                     VmValue::Option(Some(v)) => *v,
                     VmValue::Option(None) => VmValue::Unit,
                     VmValue::Result(Ok(v)) => *v,
@@ -1315,26 +1386,52 @@ impl Vm {
                 };
                 frame.locals[dst.0 as usize] = payload;
             }
-            Instr::EnumNew { dst, tag, fields, ty: _ } => {
+            Instr::EnumNew {
+                dst,
+                tag,
+                fields,
+                ty: _,
+            } => {
                 let tag_val = self.get_value(frame, *tag)?;
-                let tag = if let VmValue::Int(i) = tag_val { i as u32 } else { 0 };
-                let field_vals: Vec<VmValue> = fields.iter()
+                let tag = if let VmValue::Int(i) = tag_val {
+                    i as u32
+                } else {
+                    0
+                };
+                let field_vals: Vec<VmValue> = fields
+                    .iter()
                     .map(|f| self.get_value(frame, *f))
                     .collect::<Result<Vec<_>, _>>()?;
-                frame.locals[dst.0 as usize] = VmValue::Enum { variant: String::new(), tag, fields: field_vals };
+                frame.locals[dst.0 as usize] = VmValue::Enum {
+                    variant: String::new(),
+                    tag,
+                    fields: field_vals,
+                };
             }
-            Instr::Call { dst, func, args, ret_ty: _ } => {
-                let arg_vals: Vec<VmValue> = args.iter()
+            Instr::Call {
+                dst,
+                func,
+                args,
+                ret_ty: _,
+            } => {
+                let arg_vals: Vec<VmValue> = args
+                    .iter()
                     .map(|v| self.get_value(frame, *v))
                     .collect::<Result<Vec<_>, _>>()?;
                 // Call with return_dst so callee writes directly to our dst
                 let result = self.call_with_return_dst(*func, arg_vals, Some(*dst))?;
                 frame.locals[dst.0 as usize] = result;
             }
-            Instr::CallIndirect { dst, func_ptr, args, ret_ty: _ } => {
+            Instr::CallIndirect {
+                dst,
+                func_ptr,
+                args,
+                ret_ty: _,
+            } => {
                 let ptr = self.get_value(frame, *func_ptr)?;
                 if let VmValue::Function(fid) = ptr {
-                    let arg_vals: Vec<VmValue> = args.iter()
+                    let arg_vals: Vec<VmValue> = args
+                        .iter()
                         .map(|v| self.get_value(frame, *v))
                         .collect::<Result<Vec<_>, _>>()?;
                     let result = self.call_with_return_dst(fid, arg_vals, Some(*dst))?;
@@ -1372,8 +1469,7 @@ impl Vm {
                     }
                     _ => {
                         return Err(VmError::TypeMismatch(
-                            "sleep_builtin requires a non-negative Int (milliseconds)"
-                                .to_string(),
+                            "sleep_builtin requires a non-negative Int (milliseconds)".to_string(),
                         ));
                     }
                 }
@@ -1423,7 +1519,12 @@ impl Vm {
                     }
                 }
             }
-            Instr::HttpServerRegister { server, method, path, handler } => {
+            Instr::HttpServerRegister {
+                server,
+                method,
+                path,
+                handler,
+            } => {
                 let s = self.get_value(frame, *server)?;
                 let m = self.get_value(frame, *method)?;
                 let p = self.get_value(frame, *path)?;
@@ -1435,8 +1536,7 @@ impl Vm {
                     VmValue::String(handler),
                 ) = (s, m, p, h)
                 {
-                    let mut reg =
-                        VM_SERVER_REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
+                    let mut reg = VM_SERVER_REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
                     if let Some(state) = reg.get_mut(&(id as u64)) {
                         state.routes.push(VmHttpRoute {
                             method,
@@ -1449,15 +1549,20 @@ impl Vm {
             Instr::HttpServerShutdown { server } => {
                 let s = self.get_value(frame, *server)?;
                 if let VmValue::Int(id) = s {
-                    let mut reg =
-                        VM_SERVER_REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
+                    let mut reg = VM_SERVER_REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
                     if let Some(state) = reg.get(&(id as u64)) {
                         state.shutdown.store(true, Ordering::Relaxed);
                     }
                     reg.remove(&(id as u64));
                 }
             }
-            Instr::HttpSend { dst, method, url, headers, body } => {
+            Instr::HttpSend {
+                dst,
+                method,
+                url,
+                headers,
+                body,
+            } => {
                 let m = self.get_value(frame, *method)?;
                 let u = self.get_value(frame, *url)?;
                 let h = self.get_value(frame, *headers)?;
@@ -1469,9 +1574,9 @@ impl Vm {
                         VmValue::List(headers),
                         VmValue::String(body),
                     ) => self.vm_http_send(&method, &url, &headers, &body),
-                    _ => Err(
-                        "http_send: expected (method, url, headers, body) Strings".to_string(),
-                    ),
+                    _ => {
+                        Err("http_send: expected (method, url, headers, body) Strings".to_string())
+                    }
                 };
                 frame.locals[dst.0 as usize] = match result {
                     Ok(body) => vm_ok(VmValue::String(body)),
@@ -1486,8 +1591,7 @@ impl Vm {
                         match TcpListener::bind(&addr) {
                             Ok(listener) => {
                                 listener.set_nonblocking(true).ok();
-                                let handle =
-                                    VM_SERVER_COUNTER.fetch_add(1, Ordering::Relaxed);
+                                let handle = VM_SERVER_COUNTER.fetch_add(1, Ordering::Relaxed);
                                 let shutdown = Arc::new(AtomicBool::new(false));
                                 VM_SERVER_REGISTRY
                                     .lock()
@@ -1557,7 +1661,12 @@ impl Vm {
                 };
                 frame.locals[dst.0 as usize] = VmValue::Result(result);
             }
-            Instr::DbExec { dst, handle, sql, params } => {
+            Instr::DbExec {
+                dst,
+                handle,
+                sql,
+                params,
+            } => {
                 let h = self.get_value(frame, *handle)?;
                 let s = self.get_value(frame, *sql)?;
                 let p = self.get_value(frame, *params)?;
@@ -1587,11 +1696,10 @@ impl Vm {
                             .map_err(|e| Box::new(VmValue::String(e)))?;
                         let changed = conn
                             .execute(&sql, rusqlite::params_from_iter(values))
-                            .map_err(|e| {
-                                Box::new(VmValue::String(format!("exec failed: {e}")))
-                            })?;
+                            .map_err(|e| Box::new(VmValue::String(format!("exec failed: {e}"))))?;
                         Ok(Box::new(VmValue::Int(changed as i128)))
-                    })(),
+                    })(
+                    ),
                     _ => Err(Box::new(VmValue::String(
                         "db_exec_builtin: expected handle Int, sql String, params JSON String"
                             .to_string(),
@@ -1599,7 +1707,12 @@ impl Vm {
                 };
                 frame.locals[dst.0 as usize] = VmValue::Result(result);
             }
-            Instr::DbQuery { dst, handle, sql, params } => {
+            Instr::DbQuery {
+                dst,
+                handle,
+                sql,
+                params,
+            } => {
                 let h = self.get_value(frame, *handle)?;
                 let s = self.get_value(frame, *sql)?;
                 let p = self.get_value(frame, *params)?;
@@ -1626,9 +1739,7 @@ impl Vm {
                                 }
                                 Ok(format!("[{}]", cells.join(", ")))
                             })
-                            .map_err(|e| {
-                                Box::new(VmValue::String(format!("query failed: {e}")))
-                            })?;
+                            .map_err(|e| Box::new(VmValue::String(format!("query failed: {e}"))))?;
                         let mut out = Vec::new();
                         for row in rows {
                             out.push(VmValue::String(row.map_err(|e| {
@@ -1636,7 +1747,8 @@ impl Vm {
                             })?));
                         }
                         Ok(Box::new(VmValue::List(out)))
-                    })(),
+                    })(
+                    ),
                     _ => Err(Box::new(VmValue::String(
                         "db_query_builtin: expected handle Int, sql String, params JSON String"
                             .to_string(),
@@ -1764,7 +1876,11 @@ impl Vm {
                 };
                 frame.locals[dst.0 as usize] = VmValue::Result(result);
             }
-            Instr::FsWrite { dst, path, contents } => {
+            Instr::FsWrite {
+                dst,
+                path,
+                contents,
+            } => {
                 let p = self.get_value(frame, *path)?;
                 let c = self.get_value(frame, *contents)?;
                 let result = match (p, c) {
@@ -1815,9 +1931,9 @@ impl Vm {
             Instr::EnvGet { dst, name } => {
                 let n = self.get_value(frame, *name)?;
                 let value = match n {
-                    VmValue::String(n) => std::env::var(&n)
-                        .ok()
-                        .map(|v| Box::new(VmValue::String(v))),
+                    VmValue::String(n) => {
+                        std::env::var(&n).ok().map(|v| Box::new(VmValue::String(v)))
+                    }
                     _ => None,
                 };
                 frame.locals[dst.0 as usize] = VmValue::Option(value);
@@ -1870,9 +1986,17 @@ impl Vm {
                 };
                 frame.locals[dst.0 as usize] = VmValue::Result(result);
             }
-            Instr::CondBranch { cond, then_block, else_block } => {
+            Instr::CondBranch {
+                cond,
+                then_block,
+                else_block,
+            } => {
                 let cond_val = self.get_value(frame, *cond)?;
-                let target = if cond_val.is_truthy() { *then_block } else { *else_block };
+                let target = if cond_val.is_truthy() {
+                    *then_block
+                } else {
+                    *else_block
+                };
                 frame.block = target;
                 frame.pc = 0;
             }
@@ -1904,7 +2028,10 @@ impl Vm {
                         return Err(VmError::ResultUnwrapErr(e));
                     }
                     other => {
-                        return Err(VmError::TypeMismatch(format!("expected Option/Result, got {:?}", other)));
+                        return Err(VmError::TypeMismatch(format!(
+                            "expected Option/Result, got {:?}",
+                            other
+                        )));
                     }
                 };
                 frame.locals[dst.0 as usize] = result;
@@ -1921,7 +2048,11 @@ impl Vm {
                 let s = format!("{}", v);
                 frame.locals[dst.0 as usize] = VmValue::String(s);
             }
-            Instr::Phi { dst, incoming, ty: _ } => {
+            Instr::Phi {
+                dst,
+                incoming,
+                ty: _,
+            } => {
                 // Contract: a Phi only exists at a merge point that by construction
                 // has been reached via some predecessor recorded in `prev_block`,
                 // and every predecessor that can reach this Phi must have a
@@ -1935,23 +2066,39 @@ impl Vm {
                 // `TryUnwrap`'s existing discipline.
                 let prev = frame.prev_block.ok_or_else(|| {
                     VmError::MalformedCfg(format!(
-                        "phi {} reached with no predecessor block recorded", dst
+                        "phi {} reached with no predecessor block recorded",
+                        dst
                     ))
                 })?;
                 let (val, _) = incoming.iter().find(|(_, b)| *b == prev).ok_or_else(|| {
                     VmError::MalformedCfg(format!(
-                        "phi {} has no incoming entry for predecessor {}", dst, prev
+                        "phi {} has no incoming entry for predecessor {}",
+                        dst, prev
                     ))
                 })?;
                 frame.locals[dst.0 as usize] = self.get_value(frame, *val)?;
             }
-            Instr::ClosureNew { dst, func, captured, ty: _ } => {
-                let cap_vals: Vec<VmValue> = captured.iter()
+            Instr::ClosureNew {
+                dst,
+                func,
+                captured,
+                ty: _,
+            } => {
+                let cap_vals: Vec<VmValue> = captured
+                    .iter()
                     .map(|c| self.get_value(frame, *c))
                     .collect::<Result<Vec<_>, _>>()?;
-                frame.locals[dst.0 as usize] = VmValue::Closure { func: *func, captured: cap_vals };
+                frame.locals[dst.0 as usize] = VmValue::Closure {
+                    func: *func,
+                    captured: cap_vals,
+                };
             }
-            Instr::ClosureCall { dst, closure, args, ret_ty: _ } => {
+            Instr::ClosureCall {
+                dst,
+                closure,
+                args,
+                ret_ty: _,
+            } => {
                 let closure_val = self.get_value(frame, *closure)?;
                 if let VmValue::Closure { func, captured } = closure_val {
                     let mut full_args = captured.clone();
@@ -1971,7 +2118,9 @@ impl Vm {
                 frame.pc = 0;
             }
             Instr::Switch { .. } => {
-                return Err(VmError::UnimplementedTerminator("Switch used as instruction, not terminator".to_string()));
+                return Err(VmError::UnimplementedTerminator(
+                    "Switch used as instruction, not terminator".to_string(),
+                ));
             }
             Instr::Return { .. } => {}
             Instr::EarlyReturn { .. } => {
@@ -1981,7 +2130,11 @@ impl Vm {
         Ok(())
     }
 
-    fn execute_terminator(&mut self, term: &Instr, frame: &mut CallFrame) -> Result<ControlFlow, VmError> {
+    fn execute_terminator(
+        &mut self,
+        term: &Instr,
+        frame: &mut CallFrame,
+    ) -> Result<ControlFlow, VmError> {
         match term {
             Instr::Return { val } => {
                 let result = if let Some(v) = val {
@@ -2018,19 +2171,36 @@ impl Vm {
                 frame.pc = 0;
                 Ok(ControlFlow::Continue)
             }
-            Instr::CondBranch { cond, then_block, else_block } => {
+            Instr::CondBranch {
+                cond,
+                then_block,
+                else_block,
+            } => {
                 let cond_val = self.get_value(frame, *cond)?;
-                let target = if cond_val.is_truthy() { *then_block } else { *else_block };
+                let target = if cond_val.is_truthy() {
+                    *then_block
+                } else {
+                    *else_block
+                };
                 let prev = frame.block;
                 frame.block = target;
                 frame.prev_block = Some(prev);
                 frame.pc = 0;
                 Ok(ControlFlow::Continue)
             }
-            Instr::Switch { val, cases, default } => {
+            Instr::Switch {
+                val,
+                cases,
+                default,
+            } => {
                 let val_val = self.get_value(frame, *val)?;
-                let tag = if let VmValue::Int(i) = val_val { i as u32 } else { 0 };
-                let target = cases.iter()
+                let tag = if let VmValue::Int(i) = val_val {
+                    i as u32
+                } else {
+                    0
+                };
+                let target = cases
+                    .iter()
                     .find(|(t, _)| *t == tag)
                     .map(|(_, b)| *b)
                     .unwrap_or(*default);
@@ -2040,9 +2210,7 @@ impl Vm {
                 frame.pc = 0;
                 Ok(ControlFlow::Continue)
             }
-            Instr::Unreachable => {
-                Err(VmError::Unreachable)
-            }
+            Instr::Unreachable => Err(VmError::Unreachable),
             _ => Err(VmError::UnimplementedTerminator(format!("{:?}", term))),
         }
     }
@@ -2084,7 +2252,9 @@ impl Vm {
     fn div_values(&self, a: VmValue, b: VmValue) -> Result<VmValue, VmError> {
         match (a, b) {
             (VmValue::Int(a), VmValue::Int(b)) => {
-                if b == 0 { return Err(VmError::DivisionByZero); }
+                if b == 0 {
+                    return Err(VmError::DivisionByZero);
+                }
                 Ok(VmValue::Int(a / b))
             }
             (VmValue::Float(a), VmValue::Float(b)) => Ok(VmValue::Float(a / b)),
@@ -2111,9 +2281,15 @@ impl Vm {
             (CmpOp::Eq, x, y) => Self::values_equal(&x, &y),
             (CmpOp::Ne, x, y) => !Self::values_equal(&x, &y),
             (CmpOp::Lt, x, y) => Self::value_cmp(&x, &y)? == std::cmp::Ordering::Less,
-            (CmpOp::Le, x, y) => matches!(Self::value_cmp(&x, &y)?, std::cmp::Ordering::Less | std::cmp::Ordering::Equal),
+            (CmpOp::Le, x, y) => matches!(
+                Self::value_cmp(&x, &y)?,
+                std::cmp::Ordering::Less | std::cmp::Ordering::Equal
+            ),
             (CmpOp::Gt, x, y) => Self::value_cmp(&x, &y)? == std::cmp::Ordering::Greater,
-            (CmpOp::Ge, x, y) => matches!(Self::value_cmp(&x, &y)?, std::cmp::Ordering::Greater | std::cmp::Ordering::Equal),
+            (CmpOp::Ge, x, y) => matches!(
+                Self::value_cmp(&x, &y)?,
+                std::cmp::Ordering::Greater | std::cmp::Ordering::Equal
+            ),
         };
         Ok(VmValue::Bool(result))
     }
@@ -2126,8 +2302,24 @@ impl Vm {
             (VmValue::Char(x), VmValue::Char(y)) => x == y,
             (VmValue::String(x), VmValue::String(y)) => x == y,
             (VmValue::Unit, VmValue::Unit) => true,
-            (VmValue::Enum { variant: va, fields: fa, .. }, VmValue::Enum { variant: vb, fields: fb, .. }) => {
-                va == vb && fa.len() == fb.len() && fa.iter().zip(fb.iter()).all(|(x, y)| Self::values_equal(x, y))
+            (
+                VmValue::Enum {
+                    variant: va,
+                    fields: fa,
+                    ..
+                },
+                VmValue::Enum {
+                    variant: vb,
+                    fields: fb,
+                    ..
+                },
+            ) => {
+                va == vb
+                    && fa.len() == fb.len()
+                    && fa
+                        .iter()
+                        .zip(fb.iter())
+                        .all(|(x, y)| Self::values_equal(x, y))
             }
             (VmValue::Option(x), VmValue::Option(y)) => match (x, y) {
                 (None, None) => true,
@@ -2135,7 +2327,10 @@ impl Vm {
                 _ => false,
             },
             (VmValue::List(x), VmValue::List(y)) => {
-                x.len() == y.len() && x.iter().zip(y.iter()).all(|(x, y)| Self::values_equal(x, y))
+                x.len() == y.len()
+                    && x.iter()
+                        .zip(y.iter())
+                        .all(|(x, y)| Self::values_equal(x, y))
             }
             // NOTE: mirrors the interpreter, which has no Result arm either
             // (Result == Result is always false there too).
@@ -2146,18 +2341,20 @@ impl Vm {
     fn value_cmp(a: &VmValue, b: &VmValue) -> Result<std::cmp::Ordering, VmError> {
         match (a, b) {
             (VmValue::Int(x), VmValue::Int(y)) => Ok(x.cmp(y)),
-            (VmValue::Float(x), VmValue::Float(y)) => {
-                x.partial_cmp(y).ok_or_else(|| VmError::TypeMismatch("comparison of NaN".to_string()))
-            }
-            (VmValue::Float(x), VmValue::Int(y)) => {
-                (*x).partial_cmp(&(*y as f64)).ok_or_else(|| VmError::TypeMismatch("comparison of NaN".to_string()))
-            }
-            (VmValue::Int(x), VmValue::Float(y)) => {
-                (*x as f64).partial_cmp(y).ok_or_else(|| VmError::TypeMismatch("comparison of NaN".to_string()))
-            }
+            (VmValue::Float(x), VmValue::Float(y)) => x
+                .partial_cmp(y)
+                .ok_or_else(|| VmError::TypeMismatch("comparison of NaN".to_string())),
+            (VmValue::Float(x), VmValue::Int(y)) => (*x)
+                .partial_cmp(&(*y as f64))
+                .ok_or_else(|| VmError::TypeMismatch("comparison of NaN".to_string())),
+            (VmValue::Int(x), VmValue::Float(y)) => (*x as f64)
+                .partial_cmp(y)
+                .ok_or_else(|| VmError::TypeMismatch("comparison of NaN".to_string())),
             (VmValue::Char(x), VmValue::Char(y)) => Ok(x.cmp(y)),
             (VmValue::String(x), VmValue::String(y)) => Ok(x.cmp(y)),
-            _ => Err(VmError::TypeMismatch("values are not comparable".to_string())),
+            _ => Err(VmError::TypeMismatch(
+                "values are not comparable".to_string(),
+            )),
         }
     }
 
@@ -2220,7 +2417,11 @@ impl Vm {
                 }
             }
         }
-        if !body.is_empty() && !pairs.iter().any(|(k, _)| k.eq_ignore_ascii_case("content-type")) {
+        if !body.is_empty()
+            && !pairs
+                .iter()
+                .any(|(k, _)| k.eq_ignore_ascii_case("content-type"))
+        {
             pairs.push(("Content-Type".to_string(), "text/plain".to_string()));
         }
         let mut req =
@@ -2278,9 +2479,7 @@ impl Vm {
                     // inherit the nonblocking listener).
                     let _ = conn.set_nonblocking(false);
                     let routes = {
-                        let reg = VM_SERVER_REGISTRY
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner());
+                        let reg = VM_SERVER_REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
                         match reg.get(&handle) {
                             Some(state) => state.routes.clone(),
                             None => break,

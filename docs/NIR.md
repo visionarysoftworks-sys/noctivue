@@ -15,9 +15,8 @@ NIR is:
   optimizing compilation and directly consumable by Cranelift.
 - **Typed** — every value carries its Noctivue type (or a lowered
   representation of it), not erased to untyped bytes this early.
-- **Suitable for both a native backend and a VM** — one representation
-  feeds Cranelift/LLVM lowering *and* (if a bytecode VM is used for
-  faster iteration, per ROADMAP.md M1) a bytecode emitter.
+- **Suitable for multiple backends** — one representation feeds Cranelift,
+  LLVM, the bytecode VM, and the bounded WASM backend (WASM.md).
 - **Mode-aware without being mode-forked** (see §2, DECISIONS.md
   Issue 6).
 

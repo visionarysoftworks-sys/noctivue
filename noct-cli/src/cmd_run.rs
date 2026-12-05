@@ -4,7 +4,7 @@
 //!
 //! Usage:
 //!   noct run [files...] [--offline] [--frozen] [--index <dir>]
-//!   noct run                       # runs main.nv in the current package
+//!   noct run                       # runs lib/main.nv in a project
 //!   noct run lib/main.nv           # loads local imports automatically
 //!
 //! The package gate (lock + store) runs first, and can be narrowed with
@@ -27,10 +27,24 @@ use compiler::diagnostics::DiagnosticSink;
 /// in-tree `.noct/packages/` is no longer searched at all — in-tree
 /// holds only build outputs now.
 pub(crate) fn read_module_graph(paths: &[&str]) -> Result<compiler::modules::ModuleGraph, String> {
-    let roots = paths.iter().map(|p| Path::new(p).to_path_buf()).collect::<Vec<_>>();
+    let roots = paths
+        .iter()
+        .map(|p| Path::new(p).to_path_buf())
+        .collect::<Vec<_>>();
     let mut package_roots = vec![crate::store::Store::open().resolution_root()];
     package_roots.extend(path_dependency_roots()?);
     compiler::modules::ModuleGraph::load_with(&roots, &package_roots)
+}
+
+/// Entry file convention for a `noct create` project. A package manifest
+/// marks the project root; without one, retain the legacy single-file
+/// `main.nv` default.
+pub(crate) fn default_entry_file() -> &'static str {
+    if Path::new("nestpkg.nvpm").is_file() && Path::new("lib/main.nv").is_file() {
+        "lib/main.nv"
+    } else {
+        "main.nv"
+    }
 }
 
 /// Directories of the project's `path:` dependencies, for the resolver.
@@ -55,7 +69,7 @@ fn path_dependency_roots() -> Result<Vec<std::path::PathBuf>, String> {
         // No manifest: single-file use, no package context.
         return Ok(Vec::new());
     };
-    let manifest = crate::manifest::parse_manifest(&text)
+    let manifest = crate::workspace::parse_member_manifest(Path::new("."), &text)
         .map_err(|e| format!("invalid manifest: {e}"))?;
     let base = std::path::absolute(manifest_path)
         .ok()
@@ -63,7 +77,11 @@ fn path_dependency_roots() -> Result<Vec<std::path::PathBuf>, String> {
         .unwrap_or_else(|| std::path::PathBuf::from("."));
 
     let mut roots: Vec<std::path::PathBuf> = Vec::new();
-    for dep in manifest.dependencies.iter().chain(&manifest.dev_dependencies) {
+    for dep in manifest
+        .dependencies
+        .iter()
+        .chain(&manifest.dev_dependencies)
+    {
         let crate::manifest::Source::Path(rel) = &dep.source else {
             continue;
         };
@@ -151,9 +169,9 @@ pub fn run(args: &[String]) -> i32 {
     // malformed lines warn. Runs before everything so `config_or` /
     // `env_get` see file values during interpretation.
     autoload_dotenv_files();
-    // 1. Resolve file paths (all non-flag args, or "main.nv" in cwd)
+    // 1. Resolve file paths (all non-flag args, or the project entry file)
     let paths = if files.is_empty() {
-        vec!["main.nv"]
+        vec![default_entry_file()]
     } else {
         files
     };

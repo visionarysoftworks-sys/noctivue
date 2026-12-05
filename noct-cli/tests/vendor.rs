@@ -57,8 +57,8 @@ fn stored_tree(dir: &Path, name: &str, version: &str) -> PathBuf {
     let point = store_of(dir)
         .join("points")
         .join(format!("{name}-{version}.point"));
-    let relative = std::fs::read_to_string(&point)
-        .unwrap_or_else(|e| panic!("read {}: {e}", point.display()));
+    let relative =
+        std::fs::read_to_string(&point).unwrap_or_else(|e| panic!("read {}: {e}", point.display()));
     store_of(dir).join(relative.trim())
 }
 
@@ -67,12 +67,11 @@ fn stored_tree(dir: &Path, name: &str, version: &str) -> PathBuf {
 fn evict(dir: &Path, name: &str, version: &str) {
     let store = store_of(dir);
     let tree = stored_tree(dir, name, version);
-    let hex = tree
-        .file_name()
-        .unwrap()
-        .to_string_lossy()
-        .into_owned();
-    for stale in [tree.clone(), store.join("archives").join(format!("{hex}.pkg"))] {
+    let hex = tree.file_name().unwrap().to_string_lossy().into_owned();
+    for stale in [
+        tree.clone(),
+        store.join("archives").join(format!("{hex}.pkg")),
+    ] {
         make_writable_recursive(&stale);
         if stale.is_dir() {
             std::fs::remove_dir_all(&stale).unwrap();
@@ -81,12 +80,7 @@ fn evict(dir: &Path, name: &str, version: &str) {
         }
     }
     std::fs::remove_file(store.join("index").join(format!("{hex}.record"))).ok();
-    std::fs::remove_file(
-        store
-            .join("points")
-            .join(format!("{name}-{version}.point")),
-    )
-    .ok();
+    std::fs::remove_file(store.join("points").join(format!("{name}-{version}.point"))).ok();
 }
 
 /// Clear read-only flags the store placed (they are a deterrent, not a
@@ -137,7 +131,12 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 /// (name, version, &[(dep-name, req, tier)], &[(path, content)]).
-type Pkg<'a> = (&'a str, &'a str, &'a [(&'a str, &'a str, &'a str)], &'a [(&'a str, &'a str)]);
+type Pkg<'a> = (
+    &'a str,
+    &'a str,
+    &'a [(&'a str, &'a str, &'a str)],
+    &'a [(&'a str, &'a str)],
+);
 
 /// Build a signed file index; returns its root.
 fn build_index(base: &Path, pkgs: &[Pkg]) -> PathBuf {
@@ -145,7 +144,11 @@ fn build_index(base: &Path, pkgs: &[Pkg]) -> PathBuf {
     let sk = SigningKey::from_bytes(&SEED);
     let pubkey = hex(&sk.verifying_key().to_bytes());
     std::fs::create_dir_all(root.join("_keys")).unwrap();
-    std::fs::write(root.join("_keys").join(format!("{KEY_ID}.pub")), format!("{pubkey}\n")).unwrap();
+    std::fs::write(
+        root.join("_keys").join(format!("{KEY_ID}.pub")),
+        format!("{pubkey}\n"),
+    )
+    .unwrap();
     for (name, version, deps, files) in pkgs {
         let vdir = root.join(name).join(version);
         std::fs::create_dir_all(&vdir).unwrap();
@@ -156,8 +159,14 @@ fn build_index(base: &Path, pkgs: &[Pkg]) -> PathBuf {
                 if *tier == "native" {
                     manifest.push_str(&format!("    {dname}: {req}\n"));
                 } else {
-                    let opt = if *tier == "foreign-runtime" { "\n        opt_in: true" } else { "" };
-                    manifest.push_str(&format!("    {dname}:\n        version: {req}\n        tier: {tier}{opt}\n"));
+                    let opt = if *tier == "foreign-runtime" {
+                        "\n        opt_in: true"
+                    } else {
+                        ""
+                    };
+                    manifest.push_str(&format!(
+                        "    {dname}:\n        version: {req}\n        tier: {tier}{opt}\n"
+                    ));
                 }
             }
         }
@@ -181,7 +190,11 @@ fn build_index(base: &Path, pkgs: &[Pkg]) -> PathBuf {
 }
 
 fn write_app(dir: &Path) {
-    std::fs::write(dir.join("nestpkg.nvpm"), "package:\n    name: myapp\n    version: 0.1.0\n").unwrap();
+    std::fs::write(
+        dir.join("nestpkg.nvpm"),
+        "package:\n    name: myapp\n    version: 0.1.0\n",
+    )
+    .unwrap();
 }
 
 // ── Cases ───────────────────────────────────────────────────────────────────
@@ -194,16 +207,31 @@ fn vendor_copies_registry_closure_from_the_store() {
         &[
             ("leaf", "1.0.0", &[], &[("lib.nv", "a")]),
             ("leaf", "1.4.0", &[], &[("lib/main.nv", "hi")]),
-            ("mid", "0.5.0", &[("leaf", "1.0.0", "native")], &[("lib.nv", "m")]),
+            (
+                "mid",
+                "0.5.0",
+                &[("leaf", "1.0.0", "native")],
+                &[("lib.nv", "m")],
+            ),
         ],
     );
     write_app(&dir);
     let idx = root.to_string_lossy().to_string();
     let out = run_cli_in_keys(&dir, &keys, &["add", "mid", "--index", &idx]);
-    assert_eq!(out.status.code(), Some(0), "stderr:\n{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 
     let out = run_cli_in_keys(&dir, &keys, &["vendor"]);
-    assert_eq!(out.status.code(), Some(0), "stderr:\n{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let stdout = String::from_utf8_lossy(&out.stdout);
     // Full closure: direct + transitive, highest satisfying leaf.
     assert!(stdout.contains("vendored mid 0.5.0"), "got:\n{stdout}");
@@ -230,7 +258,11 @@ fn vendor_copies_registry_closure_from_the_store() {
 #[test]
 fn vendor_custom_dir_and_path_dep() {
     let (base, dir, keys) = scratch();
-    std::fs::write(dir.join("nestpkg.nvpm"), "package:\n    name: myapp\n    version: 0.1.0\n").unwrap();
+    std::fs::write(
+        dir.join("nestpkg.nvpm"),
+        "package:\n    name: myapp\n    version: 0.1.0\n",
+    )
+    .unwrap();
     std::fs::create_dir_all(dir.join("sibling")).unwrap();
     std::fs::write(
         dir.join("sibling").join("nestpkg.nvpm"),
@@ -246,15 +278,26 @@ fn vendor_custom_dir_and_path_dep() {
     );
 
     let out = run_cli_in_keys(&dir, &keys, &["vendor", "--dir", "third_party"]);
-    assert_eq!(out.status.code(), Some(0), "stderr:\n{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("vendored sibling 0.3.5"), "got:\n{stdout}");
-    assert!(stdout.contains("third_party"), "must name the override dir, got:\n{stdout}");
+    assert!(
+        stdout.contains("third_party"),
+        "must name the override dir, got:\n{stdout}"
+    );
     assert_eq!(
         std::fs::read_to_string(dir.join("third_party/sibling-0.3.5/lib.nv")).unwrap(),
         "sib"
     );
-    assert!(!dir.join("vendor").exists(), "default dir must stay untouched");
+    assert!(
+        !dir.join("vendor").exists(),
+        "default dir must stay untouched"
+    );
     cleanup(&base);
 }
 
@@ -277,7 +320,10 @@ fn vendor_missing_bytes_is_loud() {
     assert_eq!(out.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("no local bytes"), "got:\n{stderr}");
-    assert!(stderr.contains("leaf@1.4.0"), "must name the package, got:\n{stderr}");
+    assert!(
+        stderr.contains("leaf@1.4.0"),
+        "must name the package, got:\n{stderr}"
+    );
     cleanup(&base);
 }
 
@@ -311,11 +357,11 @@ fn vendor_never_vendors_bytes_the_lock_does_not_name() {
         String::from_utf8_lossy(&out.stderr)
     );
     let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(stdout.contains("not usable"), "must announce the repair:\n{stdout}");
     assert!(
-        stdout.contains("vendored leaf 1.4.0"),
-        "got:\n{stdout}"
+        stdout.contains("not usable"),
+        "must announce the repair:\n{stdout}"
     );
+    assert!(stdout.contains("vendored leaf 1.4.0"), "got:\n{stdout}");
     assert_eq!(
         std::fs::read_to_string(dir.join("vendor/leaf-1.4.0/lib.nv")).unwrap(),
         "hi",
@@ -348,7 +394,10 @@ fn vendor_never_vendors_bytes_the_lock_does_not_name() {
     assert_eq!(out.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("hash mismatch"), "got:\n{stderr}");
-    assert!(stderr.contains("leaf@1.4.0"), "must name the package, got:\n{stderr}");
+    assert!(
+        stderr.contains("leaf@1.4.0"),
+        "must name the package, got:\n{stderr}"
+    );
     assert!(
         !dir.join("vendor/leaf-1.4.0/lib.nv").exists(),
         "tampered bytes must never land in vendor/"

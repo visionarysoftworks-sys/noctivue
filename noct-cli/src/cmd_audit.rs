@@ -71,8 +71,15 @@ pub fn run(args: &[String]) -> i32 {
         }
     }
 
-    let lock_path = Path::new("nestpkg.lock");
-    let lock_text = match fs::read_to_string(lock_path) {
+    let lock_path = match crate::workspace::shared_lock_path(Path::new(".")) {
+        Ok(Some(path)) => path,
+        Ok(None) => Path::new("nestpkg.lock").to_path_buf(),
+        Err(error) => {
+            eprintln!("noct audit: {error}");
+            return 1;
+        }
+    };
+    let lock_text = match fs::read_to_string(&lock_path) {
         Ok(t) => t,
         Err(_) => {
             eprintln!("noct audit: no nestpkg.lock in current directory (run `noct add` first)");
@@ -140,7 +147,10 @@ pub fn run(args: &[String]) -> i32 {
         let (signed_by, status) = if is_path {
             ("-".to_string(), "local")
         } else {
-            (pkg.signed_by.clone().unwrap_or_else(|| "-".to_string()), "signed")
+            (
+                pkg.signed_by.clone().unwrap_or_else(|| "-".to_string()),
+                "signed",
+            )
         };
 
         let vulns = db.as_ref().map(|db| {
@@ -172,17 +182,18 @@ pub fn run(args: &[String]) -> i32 {
                 Some(key) => {
                     if let Some(trusted) = &trusted {
                         if !trusted.contains(key) {
-                            violations.push(format!(
-                                "{}: signed by untrusted key `{key}`",
-                                pkg.name
-                            ));
+                            violations
+                                .push(format!("{}: signed by untrusted key `{key}`", pkg.name));
                         }
                     }
                 }
             }
             match &pkg.content {
                 Some(hash) if hash.starts_with("sha256:") => {}
-                _ => violations.push(format!("{}: fetched package has no sha256 content hash", pkg.name)),
+                _ => violations.push(format!(
+                    "{}: fetched package has no sha256 content hash",
+                    pkg.name
+                )),
             }
         }
     }

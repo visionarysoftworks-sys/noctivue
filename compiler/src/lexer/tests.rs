@@ -14,7 +14,11 @@ fn tokens(src: &str) -> (Vec<Token>, DiagnosticSink) {
 
 fn clean(src: &str) -> Vec<Token> {
     let (toks, sink) = tokens(src);
-    assert!(!sink.has_errors(), "unexpected errors: {:?}", sink.diagnostics());
+    assert!(
+        !sink.has_errors(),
+        "unexpected errors: {:?}",
+        sink.diagnostics()
+    );
     toks
 }
 
@@ -29,7 +33,12 @@ fn has_error(src: &str, code: &str) -> bool {
 fn meaningful(src: &str) -> Vec<Token> {
     clean(src)
         .into_iter()
-        .filter(|t| !matches!(t, Token::Newline | Token::Indent | Token::Dedent | Token::Eof))
+        .filter(|t| {
+            !matches!(
+                t,
+                Token::Newline | Token::Indent | Token::Dedent | Token::Eof
+            )
+        })
         .collect()
 }
 
@@ -53,14 +62,35 @@ fn non_latin_ident() {
 }
 
 #[test]
+fn builtin_import_marker() {
+    assert_eq!(
+        meaningful("import @ui"),
+        vec![Token::Import, Token::At, Token::Ident("ui".into())]
+    );
+}
+
+#[test]
 fn all_core_keywords() {
     use Token::*;
     let pairs: &[(&str, Token)] = &[
-        ("as", As), ("async", Async), ("await", Await), ("break", Break),
-        ("const", Const), ("continue", Continue), ("else", Else),
-        ("export", Export), ("for", For), ("if", If), ("import", Import),
-        ("in", In), ("let", Let), ("loop", Loop), ("match", Match),
-        ("return", Return), ("var", Var), ("while", While),
+        ("as", As),
+        ("async", Async),
+        ("await", Await),
+        ("break", Break),
+        ("const", Const),
+        ("continue", Continue),
+        ("else", Else),
+        ("export", Export),
+        ("for", For),
+        ("if", If),
+        ("import", Import),
+        ("in", In),
+        ("let", Let),
+        ("loop", Loop),
+        ("match", Match),
+        ("return", Return),
+        ("var", Var),
+        ("while", While),
     ];
     for (src, expected) in pairs {
         assert_eq!(meaningful(src), vec![expected.clone()], "keyword `{src}`");
@@ -77,8 +107,13 @@ fn bool_literals_from_keywords() {
 fn type_system_keywords() {
     use Token::*;
     let pairs: &[(&str, Token)] = &[
-        ("enum", Enum), ("fn", Fn), ("impl", Impl), ("struct", Struct),
-        ("trait", Trait), ("type", Type), ("unsafe", Unsafe),
+        ("enum", Enum),
+        ("fn", Fn),
+        ("impl", Impl),
+        ("struct", Struct),
+        ("trait", Trait),
+        ("type", Type),
+        ("unsafe", Unsafe),
     ];
     for (src, expected) in pairs {
         assert_eq!(meaningful(src), vec![expected.clone()], "keyword `{src}`");
@@ -89,8 +124,12 @@ fn type_system_keywords() {
 fn memory_keywords() {
     use Token::*;
     let pairs: &[(&str, Token)] = &[
-        ("owned", Owned), ("borrow", Borrow), ("managed", Managed),
-        ("weak", Weak), ("unowned", Unowned), ("task", Task),
+        ("owned", Owned),
+        ("borrow", Borrow),
+        ("managed", Managed),
+        ("weak", Weak),
+        ("unowned", Unowned),
+        ("task", Task),
     ];
     for (src, expected) in pairs {
         assert_eq!(meaningful(src), vec![expected.clone()], "keyword `{src}`");
@@ -152,31 +191,46 @@ fn char_newline_escape() {
 
 #[test]
 fn char_unicode_escape() {
-    assert_eq!(meaningful("'\\u{1F600}'"), vec![Token::CharLit('\u{1F600}')]);
+    assert_eq!(
+        meaningful("'\\u{1F600}'"),
+        vec![Token::CharLit('\u{1F600}')]
+    );
 }
 
 // ─── 5. String literals ─────────────────────────────────────────────────────
 
 #[test]
 fn plain_string() {
-    assert_eq!(meaningful("\"hello\""), vec![Token::StringLit("hello".into())]);
+    assert_eq!(
+        meaningful("\"hello\""),
+        vec![Token::StringLit("hello".into())]
+    );
 }
 
 #[test]
 fn string_escape() {
-    assert_eq!(meaningful("\"a\\nb\""), vec![Token::StringLit("a\nb".into())]);
+    assert_eq!(
+        meaningful("\"a\\nb\""),
+        vec![Token::StringLit("a\nb".into())]
+    );
 }
 
 #[test]
 fn string_escaped_brace() {
     // \{ and \} produce literal braces, not interpolation
-    assert_eq!(meaningful("\"a\\{b\\}\""), vec![Token::StringLit("a{b}".into())]);
+    assert_eq!(
+        meaningful("\"a\\{b\\}\""),
+        vec![Token::StringLit("a{b}".into())]
+    );
 }
 
 #[test]
 fn multiline_string() {
     let src = "\"\"\"hello\nworld\"\"\"";
-    assert_eq!(meaningful(src), vec![Token::StringLit("hello\nworld".into())]);
+    assert_eq!(
+        meaningful(src),
+        vec![Token::StringLit("hello\nworld".into())]
+    );
 }
 
 // ─── 6. String interpolation ────────────────────────────────────────────────
@@ -244,25 +298,33 @@ fn nested_interpolation_with_string() {
 #[test]
 fn line_comment() {
     let toks = clean("// hello");
-    assert!(toks.iter().any(|t| matches!(t, Token::LineComment(s) if s.contains("hello"))));
+    assert!(toks
+        .iter()
+        .any(|t| matches!(t, Token::LineComment(s) if s.contains("hello"))));
 }
 
 #[test]
 fn doc_comment() {
     let toks = clean("/// docs");
-    assert!(toks.iter().any(|t| matches!(t, Token::DocComment(s) if s.contains("docs"))));
+    assert!(toks
+        .iter()
+        .any(|t| matches!(t, Token::DocComment(s) if s.contains("docs"))));
 }
 
 #[test]
 fn mod_doc_comment() {
     let toks = clean("//! module docs");
-    assert!(toks.iter().any(|t| matches!(t, Token::ModDocComment(s) if s.contains("module docs"))));
+    assert!(toks
+        .iter()
+        .any(|t| matches!(t, Token::ModDocComment(s) if s.contains("module docs"))));
 }
 
 #[test]
 fn block_comment() {
     let toks = clean("/* block */");
-    assert!(toks.iter().any(|t| matches!(t, Token::BlockComment(s) if s.contains("block"))));
+    assert!(toks
+        .iter()
+        .any(|t| matches!(t, Token::BlockComment(s) if s.contains("block"))));
 }
 
 // ─── 8. Operators & punctuation ─────────────────────────────────────────────
@@ -313,8 +375,13 @@ fn indent_dedent_basic() {
         .filter(|t| {
             matches!(
                 t,
-                Token::Indent | Token::Dedent | Token::Newline | Token::Eof
-                    | Token::If | Token::Ident(_) | Token::Colon
+                Token::Indent
+                    | Token::Dedent
+                    | Token::Newline
+                    | Token::Eof
+                    | Token::If
+                    | Token::Ident(_)
+                    | Token::Colon
             )
         })
         .collect();
@@ -377,11 +444,13 @@ fn tab_mixing_is_error() {
 fn mismatched_dedent_is_error() {
     // Dedent to a level that doesn't match any enclosing level → E0003.
     let src = "if x:\n    if y:\n        z\n  w"; // 2-space dedent, not 0 or 4
-    assert!(has_error(src, "E0003"), "expected E0003 for mismatched dedent");
+    assert!(
+        has_error(src, "E0003"),
+        "expected E0003 for mismatched dedent"
+    );
 }
 
 #[test]
 fn unrecognised_character_is_error() {
-    // `@` is not a valid Noctivue character.
-    assert!(has_error("@", "E0001"), "expected E0001 for `@`");
+    assert!(has_error("`", "E0001"), "expected E0001 for backtick");
 }

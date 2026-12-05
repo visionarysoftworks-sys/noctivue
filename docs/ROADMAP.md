@@ -80,8 +80,8 @@ IMPLEMENTATION_PLAN.md Phase 6.
 ```text
 UI-S0  ARC runtime prototype        — can start once Phase 1/M0 lands
 UI-S1  Widget-tree prototype        — after UI-S0 validates ARC viability
-UI-M1  Promotion to production      — only if all UI_SPEC.md §4 gate
-                                       criteria pass
+UI-M1  Promotion of bounded prototype — gate passed 2026-12-05; not a
+                                        production-readiness claim
 UI-M2  Enterprise/production UI     — accessibility, theming, app-scale
                                        state management, and per-platform
                                        packaging (desktop/mobile/web);
@@ -90,7 +90,8 @@ UI-M2  Enterprise/production UI     — accessibility, theming, app-scale
 
 This track runs alongside M0–M3 and does not block them. UI-M1's gate
 criteria (UI_SPEC.md §4) are unchanged by this amendment — promotion is
-still conditional on the research actually working, not on a calendar.
+conditional on evidence, not on a calendar. The bounded prototype gate is
+now closed; UI-M2 and production renderers remain future work.
 What changes: reaching "standard/enterprise-grade full-stack app"
 capability is a stated goal of the M4/M5 window, not an open-ended
 maybe. If UI-S0/UI-S1 fail their gates on that timeline, the fallback
@@ -153,15 +154,15 @@ that it's implemented yet.
 | Rapid scripting/glue (Python) | `noct run` on a single file already works from M0; M6 adds a real REPL and script-mode ergonomics (no mandatory ceremony for one-off scripts) | M0 (existing), M6 |
 | Enterprise backends at scale (Java/Kotlin-adjacent) | Production hardening (M5) + workspace/multi-package project support | M5, M6 |
 | UI/mobile (Flutter) | Widget-tree model, promoted to production and per-platform (desktop/mobile) packaging | ADR-005, UI-M1/UI-M2 |
-| Web (TypeScript/JS) | WASM compilation target as a third NIR backend alongside Cranelift/LLVM; UI-M2's "web" packaging target targets it | M6, Phase 7 below; COMPILER_ARCHITECTURE.md §5 |
+| Web (TypeScript/JS) | Bounded numeric/control-flow WASM backend exists; host services, broader parity, browser packaging, and UI rendering remain M6 work | M6, Phase 7 below; WASM.md |
 | Ecosystem breadth (PyPI/npm/Maven/crates.io) | Tiered package interop — native/C-shim/C++-shim carry full trust; WASM-component interop reuses the M6 backend; a foreign-runtime bridge tier covers what's left, at explicitly lower trust and different cost, not translation into `.nv` | M7, ADR-015, IMPLEMENTATION_PLAN.md Phase 8 |
 
 ### M6 — Multi-Target Compilation & Interop Expansion
 Closes the remaining gaps between "Noctivue can build enterprise
 backends and UI apps" (M4/M5, UI-M1/UI-M2) and "Noctivue is a credible
 one-language alternative to C++/Python/Rust/Java/JS across the domains
-those languages own." Concretely: a WASM backend (web target, and a
-path to the same widget-tree UI running in a browser), a scoped C++
+those languages own." Concretely: broader WASM parity and host services
+(with a path to the same widget-tree UI running in a browser), a scoped C++
 interop tier (separate from the Confirmed C-ABI FFI tier, since C++
 has no stable ABI to target), a real REPL/script-mode for Python-style
 rapid iteration, a freestanding/no-managed-runtime native profile for

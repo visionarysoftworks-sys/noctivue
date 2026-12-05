@@ -94,7 +94,7 @@ pub fn run(args: &[String]) -> i32 {
         }
     };
 
-    if let Err(e) = crate::manifest::parse_manifest(&manifest_content) {
+    if let Err(e) = crate::workspace::parse_member_manifest(Path::new("."), &manifest_content) {
         eprintln!("noct add: invalid manifest: {}", e);
         return 1;
     }
@@ -124,10 +124,20 @@ pub fn run(args: &[String]) -> i32 {
     match source_path {
         Some(p) => {
             if index_dir.is_some() || rotate_key {
-                eprintln!("noct add: --index/--rotate-key are registry-mode flags (not with --path)");
+                eprintln!(
+                    "noct add: --index/--rotate-key are registry-mode flags (not with --path)"
+                );
                 return 1;
             }
-            add_path(&manifest_content, manifest_path, &package_name, explicit_req.as_deref(), dep_tier, opt_in, &p)
+            add_path(
+                &manifest_content,
+                manifest_path,
+                &package_name,
+                explicit_req.as_deref(),
+                dep_tier,
+                opt_in,
+                &p,
+            )
         }
         None => {
             if index_dir.is_none() {
@@ -232,7 +242,8 @@ fn add_path(
     };
 
     // Upsert into manifest text (preserves formatting, idempotent).
-    let updated_manifest = match crate::manifest::upsert_dependency_text(
+    let updated_manifest = match crate::workspace::upsert_member_dependency_text(
+        Path::new("."),
         manifest_content,
         "dependencies",
         &dep,
@@ -244,6 +255,39 @@ fn add_path(
         }
     };
 
+    let updated_parsed =
+        match crate::workspace::parse_member_manifest(Path::new("."), &updated_manifest) {
+            Ok(manifest) => manifest,
+            Err(error) => {
+                eprintln!("noct add: updated manifest is invalid: {error}");
+                return 1;
+            }
+        };
+    let workspace_manifest = match crate::workspace::package_context(
+        Path::new("."),
+        Some((manifest_path, &updated_parsed)),
+    ) {
+        Ok(Some((manifest, _))) => Some(manifest),
+        Ok(None) => None,
+        Err(error) => {
+            eprintln!("noct add: {error}");
+            return 1;
+        }
+    };
+    let workspace_paths = match workspace_manifest.as_ref() {
+        Some(manifest) => {
+            match crate::workspace::workspace_path_lock_entries(Path::new("."), manifest) {
+                Ok(Some(entries)) => Some(entries),
+                Ok(None) => None,
+                Err(error) => {
+                    eprintln!("noct add: {error}");
+                    return 1;
+                }
+            }
+        }
+        None => None,
+    };
+
     // Write manifest.
     if let Err(e) = fs::write(manifest_path, &updated_manifest) {
         eprintln!("noct add: cannot write {}: {}", manifest_path.display(), e);
@@ -252,8 +296,15 @@ fn add_path(
 
     // Build or update lockfile (path entry regenerated; anything else
     // rides through untouched).
-    let lock_path = Path::new("nestpkg.lock");
-    let mut lockfile = match fs::read_to_string(lock_path) {
+    let lock_path = match crate::workspace::shared_lock_path(Path::new(".")) {
+        Ok(Some(path)) => path,
+        Ok(None) => PathBuf::from("nestpkg.lock"),
+        Err(error) => {
+            eprintln!("noct add: {error}");
+            return 1;
+        }
+    };
+    let mut lockfile = match fs::read_to_string(&lock_path) {
         Ok(content) => match crate::manifest::parse_lockfile(&content) {
             Ok(lock) => lock,
             Err(_) => crate::manifest::Lockfile {
@@ -267,22 +318,26 @@ fn add_path(
         },
     };
 
-    // Remove existing entry for this package (idempotent update).
-    lockfile.packages.retain(|p| p.name != package_name);
-
-    // Add the new locked package.
-    lockfile.packages.push(crate::manifest::LockedPackage {
-        name: package_name.to_string(),
-        version: sibling_version,
-        source: crate::manifest::Source::Path(source_path.to_string()),
-        content: None,
-        tier: dep_tier,
-        signed_by: None,
-        experimental: false,
-    });
+    if let Some(entries) = workspace_paths {
+        lockfile
+            .packages
+            .retain(|package| !matches!(package.source, crate::manifest::Source::Path(_)));
+        lockfile.packages.extend(entries);
+    } else {
+        lockfile.packages.retain(|p| p.name != package_name);
+        lockfile.packages.push(crate::manifest::LockedPackage {
+            name: package_name.to_string(),
+            version: sibling_version,
+            source: crate::manifest::Source::Path(source_path.to_string()),
+            content: None,
+            tier: dep_tier,
+            signed_by: None,
+            experimental: false,
+        });
+    }
 
     let lock_text = crate::manifest::serialize_lockfile(&lockfile);
-    if let Err(e) = fs::write(lock_path, &lock_text) {
+    if let Err(e) = fs::write(&lock_path, &lock_text) {
         eprintln!("noct add: cannot write {}: {}", lock_path.display(), e);
         return 1;
     }
@@ -339,13 +394,14 @@ fn add_registry(
     };
 
     // Resolve the closure with the request applied (in memory first).
-    let mut manifest = match crate::manifest::parse_manifest(manifest_content) {
-        Ok(m) => m,
-        Err(e) => {
-            eprintln!("noct add: invalid manifest: {e}");
-            return 1;
-        }
-    };
+    let mut manifest =
+        match crate::workspace::parse_member_manifest(Path::new("."), manifest_content) {
+            Ok(m) => m,
+            Err(e) => {
+                eprintln!("noct add: invalid manifest: {e}");
+                return 1;
+            }
+        };
     manifest.dependencies.retain(|d| d.name != package_name);
     manifest.dependencies.push(Dependency {
         name: package_name.to_string(),
@@ -354,13 +410,30 @@ fn add_registry(
         opt_in,
         source: Source::Registry,
     });
-    let resolved = match crate::registry::resolve(&manifest, &index) {
+    let resolution_manifest =
+        match crate::workspace::package_context(Path::new("."), Some((manifest_path, &manifest))) {
+            Ok(Some((aggregate, _))) => aggregate,
+            Ok(None) => manifest.clone(),
+            Err(error) => {
+                eprintln!("noct add: {error}");
+                return 1;
+            }
+        };
+    let resolved = match crate::registry::resolve(&resolution_manifest, &index) {
         Ok(entries) => entries,
         Err(e) => {
             eprintln!("noct add: {e}");
             return 1;
         }
     };
+    let workspace_paths =
+        match crate::workspace::workspace_path_lock_entries(Path::new("."), &resolution_manifest) {
+            Ok(paths) => paths,
+            Err(error) => {
+                eprintln!("noct add: {error}");
+                return 1;
+            }
+        };
 
     // Fetch + verify everything BEFORE writing anything. The store is
     // global and shared, so a project that already has a verified copy
@@ -382,14 +455,18 @@ fn add_registry(
         opt_in,
         source: Source::Registry,
     };
-    let updated_manifest =
-        match crate::manifest::upsert_dependency_text(manifest_content, "dependencies", &rendered) {
-            Ok(text) => text,
-            Err(e) => {
-                eprintln!("noct add: failed to update manifest: {e}");
-                return 1;
-            }
-        };
+    let updated_manifest = match crate::workspace::upsert_member_dependency_text(
+        Path::new("."),
+        manifest_content,
+        "dependencies",
+        &rendered,
+    ) {
+        Ok(text) => text,
+        Err(e) => {
+            eprintln!("noct add: failed to update manifest: {e}");
+            return 1;
+        }
+    };
     if let Err(e) = fs::write(manifest_path, &updated_manifest) {
         eprintln!("noct add: cannot write {}: {e}", manifest_path.display());
         return 1;
@@ -397,7 +474,15 @@ fn add_registry(
 
     // Merge: resolved registry entries + still-required path entries,
     // canonical (name-sorted) order.
-    let mut lockfile = match fs::read_to_string(Path::new("nestpkg.lock"))
+    let lock_path = match crate::workspace::shared_lock_path(Path::new(".")) {
+        Ok(Some(path)) => path,
+        Ok(None) => PathBuf::from("nestpkg.lock"),
+        Err(error) => {
+            eprintln!("noct add: {error}");
+            return 1;
+        }
+    };
+    let mut lockfile = match fs::read_to_string(&lock_path)
         .ok()
         .and_then(|text| crate::manifest::parse_lockfile(&text).ok())
     {
@@ -407,17 +492,25 @@ fn add_registry(
             packages: Vec::new(),
         },
     };
-    let required_paths: Vec<String> = manifest
-        .dependencies
-        .iter()
-        .filter_map(|d| match &d.source {
-            Source::Path(_) => Some(d.name.clone()),
-            _ => None,
-        })
-        .collect();
-    lockfile.packages.retain(|p| {
-        matches!(p.source, Source::Path(_)) && required_paths.contains(&p.name)
-    });
+    if let Some(paths) = workspace_paths {
+        lockfile
+            .packages
+            .retain(|package| !matches!(package.source, Source::Path(_)));
+        lockfile.packages.extend(paths);
+    } else {
+        let required_paths: Vec<String> = resolution_manifest
+            .dependencies
+            .iter()
+            .chain(&resolution_manifest.dev_dependencies)
+            .filter_map(|dependency| match &dependency.source {
+                Source::Path(_) => Some(dependency.name.clone()),
+                _ => None,
+            })
+            .collect();
+        lockfile.packages.retain(|package| {
+            matches!(package.source, Source::Path(_)) && required_paths.contains(&package.name)
+        });
+    }
     lockfile.packages.extend(resolved.iter().cloned());
     lockfile.packages.sort_by(|a, b| a.name.cmp(&b.name));
     for pkg in lockfile.packages.iter_mut() {
@@ -425,11 +518,8 @@ fn add_registry(
             pkg.experimental = true;
         }
     }
-    if let Err(e) = fs::write(
-        Path::new("nestpkg.lock"),
-        &crate::manifest::serialize_lockfile(&lockfile),
-    ) {
-        eprintln!("noct add: cannot write nestpkg.lock: {e}");
+    if let Err(e) = fs::write(&lock_path, &crate::manifest::serialize_lockfile(&lockfile)) {
+        eprintln!("noct add: cannot write {}: {e}", lock_path.display());
         return 1;
     }
 

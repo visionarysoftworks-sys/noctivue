@@ -11,10 +11,11 @@ pub fn run(args: &[String]) -> i32 {
         .filter(|a| !a.starts_with('-'))
         .map(|s| s.as_str())
         .collect();
-    if paths.is_empty() {
-        eprintln!("usage: noct run-vm <file.nv>...");
-        return 1;
-    }
+    let paths = if paths.is_empty() {
+        vec![crate::cmd_run::default_entry_file()]
+    } else {
+        paths
+    };
 
     let graph = match crate::cmd_run::read_module_graph(&paths) {
         Ok(t) => t,

@@ -5,10 +5,10 @@
 //!
 //! What this proves, step by step: a widget goes onto the managed heap,
 //! a child is allocated with a live back-reference to its parent, the
-//! back-reference resolves to the parent through the real `unowned` chain
-//! (not a cached copy), a `Weak` observer reports the parent while it is
-//! alive, and the dangling case is the VM's/interpreter's loud trap
-//! rather than a silent default. One function per section and bind-then-
+//! back-reference resolves through the real `unowned` chain (not a cached
+//! copy), a `Weak` observer reports a live parent and stops reporting it
+//! after release, and the unowned back-reference does not keep the parent
+//! alive. One function per section and bind-then-
 //! assert throughout, because a flat `main` this long overflows the tree-
 //! walking interpreter's stack and a call inside a call inside an
 //! `assert` does too.
@@ -54,6 +54,16 @@ fn t_releasing_everything_starves_the_weak() -> String:
         Some(a): "weak-some"
         None: "weak-none"
 
+fn t_child_backref_does_not_retain_parent() -> String:
+    let r = node_new(text("R"))
+    let observer = node_observe(r)
+    let child = node_child(r, text("K"))
+    arc_release_builtin(r)
+    let opt = weak_load_builtin(observer)
+    match opt:
+        Some(_): "parent-retained"
+        None: "parent-released"
+
 fn t_column_of_nodes_stays_addressable() -> String:
     let r = node_new(text("R"))
     let k1 = node_child(r, text("K1"))
@@ -77,6 +87,9 @@ main():
     let d = t_releasing_everything_starves_the_weak()
     assert(d == "weak-none", "expected")
     println(d)
-    let e = t_column_of_nodes_stays_addressable()
-    assert(e == "arena-ok", "expected")
+    let e = t_child_backref_does_not_retain_parent()
+    assert(e == "parent-released", "unowned links must not retain parents")
     println(e)
+    let f = t_column_of_nodes_stays_addressable()
+    assert(f == "arena-ok", "expected")
+    println(f)

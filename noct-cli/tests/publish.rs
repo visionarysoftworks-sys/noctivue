@@ -161,8 +161,12 @@ fn test_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-type TestPkg<'a> =
-    (&'a str, &'a str, &'a [(&'a str, &'a str, &'a str)], &'a [(&'a str, &'a str)]);
+type TestPkg<'a> = (
+    &'a str,
+    &'a str,
+    &'a [(&'a str, &'a str, &'a str)],
+    &'a [(&'a str, &'a str)],
+);
 
 fn build_test_index(base: &Path, pkgs: &[TestPkg]) -> PathBuf {
     use ed25519_dalek::{Signer, SigningKey};
@@ -255,10 +259,16 @@ fn assert_valid_json(text: &str) {
             }
             loop {
                 self.ws();
-                assert!(self.i < self.b.len() && self.b[self.i] == b'"', "object key must be a string");
+                assert!(
+                    self.i < self.b.len() && self.b[self.i] == b'"',
+                    "object key must be a string"
+                );
                 self.string();
                 self.ws();
-                assert!(self.i < self.b.len() && self.b[self.i] == b':', "object needs `:`");
+                assert!(
+                    self.i < self.b.len() && self.b[self.i] == b':',
+                    "object needs `:`"
+                );
                 self.i += 1;
                 self.value();
                 self.ws();
@@ -327,7 +337,11 @@ fn assert_valid_json(text: &str) {
             panic!("unterminated JSON string");
         }
         fn lit(&mut self, s: &str) {
-            assert!(self.b[self.i..].starts_with(s.as_bytes()), "bad JSON literal near offset {}", self.i);
+            assert!(
+                self.b[self.i..].starts_with(s.as_bytes()),
+                "bad JSON literal near offset {}",
+                self.i
+            );
             self.i += s.len();
         }
         fn number(&mut self) {
@@ -356,7 +370,10 @@ fn assert_valid_json(text: &str) {
             assert!(self.i > start, "bad JSON number");
         }
     }
-    let mut p = P { b: text.as_bytes(), i: 0 };
+    let mut p = P {
+        b: text.as_bytes(),
+        i: 0,
+    };
     p.value();
     p.ws();
     assert!(p.i == p.b.len(), "trailing content after JSON value");
@@ -544,12 +561,18 @@ fn publish_dry_run_publishes_nothing_byte_identical() {
     let after_manifest = std::fs::read(dir.join("nestpkg.nvpm")).expect("re-read manifest");
     let after_lock = std::fs::read(dir.join("nestpkg.lock")).expect("re-read lock");
     assert_eq!(before_index, after_index, "dry-run mutated the index");
-    assert_eq!(before_store, after_store, "dry-run mutated the content store");
+    assert_eq!(
+        before_store, after_store,
+        "dry-run mutated the content store"
+    );
     assert!(
         !dir.join(".noct").exists(),
         "a dry-run must not create in-tree dependency data"
     );
-    assert_eq!(before_manifest, after_manifest, "dry-run mutated the manifest");
+    assert_eq!(
+        before_manifest, after_manifest,
+        "dry-run mutated the manifest"
+    );
     assert_eq!(before_lock, after_lock, "dry-run mutated the lockfile");
     cleanup(&base);
 }
@@ -569,8 +592,14 @@ fn publish_dry_run_refuses_unsigned_non_native_tier() {
         String::from_utf8_lossy(&out.stdout)
     );
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("unsigned"), "must say unsigned, got:\n{stderr}");
-    assert!(stderr.contains("c-shim"), "must name the tier, got:\n{stderr}");
+    assert!(
+        stderr.contains("unsigned"),
+        "must say unsigned, got:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("c-shim"),
+        "must name the tier, got:\n{stderr}"
+    );
     assert!(
         stderr.contains("NOCT_SIGNING_KEY"),
         "must say how to sign, got:\n{stderr}"
@@ -628,7 +657,10 @@ fn publish_dry_run_refuses_unsigned_non_native_tier() {
     assert_eq!(out.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("invalid tier"), "got:\n{stderr}");
-    assert!(!stderr.contains("panicked"), "must not panic, got:\n{stderr}");
+    assert!(
+        !stderr.contains("panicked"),
+        "must not panic, got:\n{stderr}"
+    );
     cleanup(&dir);
 }
 
@@ -660,12 +692,30 @@ fn publish_sbom_contains_root_and_path_dep_with_correct_hashes() {
     assert!(sbom_path.is_file(), "SBOM file must be written");
     let text = std::fs::read_to_string(&sbom_path).expect("read sbom");
     assert_valid_json(&text);
-    assert!(text.contains("\"root\""), "SBOM must have root, got:\n{text}");
-    assert!(text.contains("\"packages\""), "SBOM must have packages, got:\n{text}");
-    assert!(text.contains("\"myapp\""), "SBOM must name the root, got:\n{text}");
-    assert!(text.contains("\"0.1.0\""), "SBOM must version the root, got:\n{text}");
-    assert!(text.contains("\"sibling\""), "SBOM must list the path dep, got:\n{text}");
-    assert!(text.contains("\"0.3.5\""), "SBOM must version the path dep, got:\n{text}");
+    assert!(
+        text.contains("\"root\""),
+        "SBOM must have root, got:\n{text}"
+    );
+    assert!(
+        text.contains("\"packages\""),
+        "SBOM must have packages, got:\n{text}"
+    );
+    assert!(
+        text.contains("\"myapp\""),
+        "SBOM must name the root, got:\n{text}"
+    );
+    assert!(
+        text.contains("\"0.1.0\""),
+        "SBOM must version the root, got:\n{text}"
+    );
+    assert!(
+        text.contains("\"sibling\""),
+        "SBOM must list the path dep, got:\n{text}"
+    );
+    assert!(
+        text.contains("\"0.3.5\""),
+        "SBOM must version the path dep, got:\n{text}"
+    );
 
     // Root hash correctness: with no *.nv sources the tarball is exactly
     // pack([("nestpkg.nvpm", manifest-bytes)]); recompute and compare to
@@ -705,7 +755,10 @@ fn publish_sbom_contains_root_and_path_dep_with_correct_hashes() {
     assert!(dir.join("sbom2.json").is_file());
     let text2 = std::fs::read_to_string(dir.join("sbom2.json")).expect("read sbom2");
     assert_valid_json(&text2);
-    assert!(text2.contains(&expected), "second SBOM must carry the same root hash");
+    assert!(
+        text2.contains(&expected),
+        "second SBOM must carry the same root hash"
+    );
     cleanup(&dir);
 }
 
@@ -758,7 +811,11 @@ fn path_only_project_runs_without_a_lockfile() {
     )
     .expect("rewrite manifest");
     let out = run_cli_in(&app, &["run", "lib/main.nv"]);
-    assert_eq!(out.status.code(), Some(1), "a registry dep must still need a lock");
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "a registry dep must still need a lock"
+    );
     assert!(
         String::from_utf8_lossy(&out.stderr).contains("lockfile missing"),
         "got:\n{}",

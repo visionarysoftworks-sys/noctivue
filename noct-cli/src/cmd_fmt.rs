@@ -162,9 +162,7 @@ fn format_any(source: &str, v1_mode: bool) -> Result<String, FmtRefusal> {
     if v1_mode {
         return format_source(source);
     }
-    crate::fmt_v2::format_v2(source).map_err(|e| FmtRefusal {
-        message: e.message,
-    })
+    crate::fmt_v2::format_v2(source).map_err(|e| FmtRefusal { message: e.message })
 }
 fn guard_format(original: &str, formatted: &str) -> Result<(), FmtRefusal> {
     let twice = format_source(formatted).map_err(|refusal| FmtRefusal {

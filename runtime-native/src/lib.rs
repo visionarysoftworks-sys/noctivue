@@ -47,8 +47,7 @@ unsafe fn alloc_str(bytes: &[u8]) -> *mut u8 {
     let buf = if bytes.is_empty() {
         std::ptr::null()
     } else {
-        let layout =
-            Layout::from_size_align(bytes.len(), 1).expect("string buffer layout");
+        let layout = Layout::from_size_align(bytes.len(), 1).expect("string buffer layout");
         let dst = alloc(layout);
         std::ptr::copy_nonoverlapping(bytes.as_ptr(), dst, bytes.len());
         dst as *const u8
@@ -354,9 +353,8 @@ pub unsafe extern "C" fn noctivue_rt_strlen(ptr: *const u8) -> i64 {
 pub extern "C" fn noctivue_rt_sleep_ms(ms: i64) {
     if ms < 0 {
         unsafe {
-            let msg = alloc_str(
-                "sleep_builtin requires a non-negative Int (milliseconds)".as_bytes(),
-            );
+            let msg =
+                alloc_str("sleep_builtin requires a non-negative Int (milliseconds)".as_bytes());
             noctivue_rt_panic(msg, NOCTIVUE_TRAP_EXIT_CODE);
         }
     }
@@ -528,12 +526,20 @@ pub extern "C" fn noctivue_dashboard_arith(a: i64, b: i64) -> i64 {
 /// see NOCTIVUE_RT_STRING_EQ / NOCTIVUE_RT_CHAR_EQ.)
 #[no_mangle]
 pub extern "C" fn noctivue_rt_string_eq(a: i64, b: i64) -> i64 {
-    if a == b { 1 } else { 0 }
+    if a == b {
+        1
+    } else {
+        0
+    }
 }
 
 #[no_mangle]
 pub extern "C" fn noctivue_rt_char_eq(a: i64, b: i64) -> i64 {
-    if a == b { 1 } else { 0 }
+    if a == b {
+        1
+    } else {
+        0
+    }
 }
 
 /// `noctivue_rt_char_gt(a: I64, b: I64) -> I8` — char greater-than.
@@ -616,8 +622,7 @@ pub extern "C" fn noctivue_rt_http_server_start(_port: i64) -> i64 {
 
 /// `noctivue_rt_http_server_serve(server: I64)` — blocks running the server event loop.
 #[no_mangle]
-pub extern "C" fn noctivue_rt_http_server_serve(_server: i64) {
-}
+pub extern "C" fn noctivue_rt_http_server_serve(_server: i64) {}
 
 #[cfg(test)]
 mod tests {

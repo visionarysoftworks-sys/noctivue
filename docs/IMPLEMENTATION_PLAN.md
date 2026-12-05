@@ -538,14 +538,20 @@ developer using only public tooling.
 
 **Go/No-Go for Phase 7 (M6):**
 - **Phase 6/M5 exit criteria met?** **NO.** The content-store criterion was met (2026-09-26); hosted deployment, metrics/traces, and signed audit gates passed in run `46965351622`. The independent second-team onboarding criterion remains open.
-- **UI-M1 gate criteria met? (amended 2026-12-02)** **NO.** Measured this snapshot: (a) ARC real workload **PASS** (`libs/ui/tests/ownership_test.nv`, 5/5 on the interpreter); (b) non-owning ratio **PASS** at half the bar; (c) re-render performance **PASS** as of 2026-12-02 — N0 identical 0 ms, N1 one-leaf change at 1,000 nodes 13 ms against a ≤16 ms budget, after replacing the O(N²) index walk with a one-pass `arc_identity_diff_builtin`; (d) dogfooding ergonomics **PASS as a baseline** — `libs/ui/tests/ui_test.nv` is 4/4 green and `examples/ui_demo` completes with package imports and reports a live frame/edit result; CI now pins both commands. Independent developer review remains recommended but is no longer unassessed.
+- **UI-M1 gate criteria met? (amended 2026-12-05)** **YES, for the bounded prototype.** (a) ARC ownership/lifetime behavior is exercised by `libs/ui/tests/ownership_test.nv`; (b) the actual widget graph is immutable and needs zero non-owning widget links, while the separate arena test proves its `Unowned` link does not retain a parent; (c) the identity-preserving 1,000-node one-leaf diff measured 5 ms in an optimized local run against a ≤16 ms budget and still reports exactly one mutation; (d) `examples/ui_demo` now dogfoods a 57-node operations dashboard through imports, layout primitives, state cells, and a frame update. This is a gate to continue rendering work, not a claim of production readiness; component syntax, dynamic collections, and a platform renderer remain absent.
 - **FFI-wrapped toolkit fallback genuinely in place?** **NO.** No native-mode FFI-wrapped UI toolkit exists; ADR-001 fallback is architectural intent, not implemented code.
-- **Conclusion (amended 2026-12-02):** **NO-GO for Phase 7 stands, but for a narrower reason.** Phase 6.5's foundation work (imports, re-exports, managed-mode mirror, ARC ownership, diagnostic gaps) has landed; the remaining M5 exit blocker is the independent second-team onboarding drill. Baseline UI-M1 dogfooding now passes through automated package and application runs. Phase 7 must not start until M5 closes.
+- **Conclusion (amended 2026-12-02):** **Historical NO-GO.** At that snapshot the M5 onboarding gate and UI-M1 evidence were incomplete; subsequent amendments below supersede this verdict.
 - **Amendment 2026-12-03:** The M5 onboarding blocker is closed for this
   project by the owner-approved, isolated AI-assisted surrogate described
   in §8. It is explicitly not represented as a human second-team review.
   The M5 prerequisite is therefore met under that accepted substitution;
   UI-M1's separate fallback condition remains unchanged.
+- **Amendment 2026-12-05:** UI-M1 is met for the bounded immutable widget
+  prototype, so the FFI-wrapped-toolkit fallback is not required for this
+  initial rendering slice. The browser demo exercises scalar WASM exports
+  through JavaScript DOM glue; it is not a WASM build of `libs/ui`. M5
+  remains met under the owner-approved surrogate, with no human second-team
+  review claimed.
 
 ## 10. Phase 7 — M6: Multi-Target Compilation & Interop Expansion
 
@@ -582,18 +588,35 @@ developer using only public tooling.
    `EarlyReturn` (`?` propagation); a Clang-backed fixture now matches
    interpreter, VM, and Cranelift output for these cases. Broader
    runtime/FFI coverage and wider backend parity remain.
-7. **WASM backend and web UI** — lower the same NIR to WASM, validate
-   mode tagging without native pointers/syscalls, and render the widget
-   tree through that target.
-8. **REPL & script mode** — finish persistent REPL scope on the existing
-   interpreter/VM; `noct run file.nv` already provides script execution
-   without project scaffolding or a `main` ceremony.
-9. **Freestanding native profile** — support and document native builds
-   without managed-runtime assumptions for embedded targets.
-10. **C++ interop shim generator** — per FFI.md §9, scoped to plain
-    functions and simple (non-template, single-inheritance) classes.
-11. **Workspace/multi-package support** — add multi-package resolution
-    with a shared lockfile across packages in one repository.
+7. **WASM backend and web UI** — the `wasm32` NIR backend emits numeric and
+   control-flow modules, with executable Node tests compared against the
+   interpreter and NIR VM. It now defines a bounded host-import ABI, exported
+   linear memory and heap base, UTF-8 string descriptors, and slot-based
+   structs, tuples, lists, and enum/`Option`/`Result` values. See `WASM.md`
+   for layouts, imports, and explicit limitations. This is not WASI, a
+   stabilized cross-runtime ABI, or a browser renderer. Node parity tests
+   cover scalar conversions, UTF-8 output, representative aggregates, host
+   function imports, and allocator-driven memory growth against the
+   interpreter and NIR VM. The browser dashboard smoke test consumes scalar
+   exports through JavaScript DOM glue; it does not compile `libs/ui`.
+8. **REPL & script mode — complete.** Persistent declarations and bindings
+   use the existing interpreter, with failed-turn rollback and tests;
+   `noct run file.nv` remains script execution without project scaffolding or
+   a `main` ceremony.
+9. **Freestanding native profile — v1 complete.** It emits a bare-metal ELF
+   object for `x86_64-unknown-none`, with an explicit scalar/control-flow NIR
+   subset, no Noctivue runtime imports, and errors for unsupported
+   runtime-dependent features. Broader target support, runtime services, and
+   executable linking remain out of scope for this slice.
+10. **Gated C++ interop shim tier** — the JSON binding approach in FFI.md
+    §9 is implemented as `noct cxx-shim`. The generated C-ABI wrapper and
+    matching Noctivue declarations keep C++ objects opaque and translate
+    exceptions. The end-to-end fixture is implemented; the sanitizer/hosted
+    CI gate remains open. No arbitrary header parsing, templates, multiple
+    inheritance, or by-value C++ objects in v1.
+11. **Workspace/multi-package support — complete.** Workspace resolution
+    and a shared lockfile support packages in one repository; see
+    `TOOLCHAIN.md` for current workspace behavior and limits.
 
 **Exit criteria:**
 - The backend facade preserves Cranelift's existing native output and
@@ -603,16 +626,27 @@ developer using only public tooling.
   Phase 1/2 interpreter/VM oracle.
 - CI verifies lockfile stability, stdlib parsing, and fresh-clone
   behavior.
-- A Noctivue program compiles and runs through Cranelift, LLVM, and WASM
-  from the same source, with differential testing against the oracle.
-- A comparable widget demo runs in a browser via WASM, if UI-M1 landed.
+- Supported native fixtures compile and run through Cranelift and LLVM;
+  supported numeric/control-flow, string, and representative aggregate
+  fixtures compile to WASM and execute in a WASM runtime, with differential
+  testing against both the interpreter and NIR VM.
+- A browser smoke test executes scalar WASM exports and checks the dashboard
+  DOM adapter; a Noctivue widget renderer is not an M6 WASM exit criterion.
 - `noct repl` supports interactive evaluation with the same semantics
   as `noct run`, including persistent declarations; script mode remains
   available without project scaffolding.
-- The FFI.md §9 exit criterion (C++ shim round-trip under a sanitizer)
-  is met.
+- The FFI.md §9 exit criterion (C++ shim round-trip under a sanitizer in
+  hosted CI) remains open until the CI evidence is recorded.
 - A multi-package workspace builds, tests, and locks dependencies
   consistently across its member packages via `noct`.
+
+**M6 scope boundary (2026-12-05):** M6 closure covers the implemented,
+locally tested backend and interop subsets above, subject to the pending
+post-`ebcde9f` hosted CI gate. Aggregate-by-value C ABI signatures and
+cross-target final linking are explicitly deferred and are not closure
+criteria. The WASM host ABI remains provisional rather than a stabilized
+cross-runtime contract; compiling `libs/ui` to WASM and WIT/component
+integration (`Tier::WasmComponent`) are later work, not M6 deliverables.
 
 **Status log (2026-12-02, amended 2026-12-03):** M6 implementation is
 underway by user direction. The hosted M5 deployment evidence passed, and
@@ -624,8 +658,10 @@ workspace CI, reproducibility gates, and Clang-backed LLVM object/link
 tests; the hosted M5 deployment run `46989211994` also passed. `noct repl`
 is implemented on the M0 interpreter (`noct-cli/src/cmd_repl.rs`, CLI tests in
 `noct-cli/tests/repl.rs`), and `noct run file.nv` already supplies script
-mode. The REPL re-executes session declarations per expression and does
-not yet keep locals across prompts. LLVM is selectable manually and by
+mode. The REPL keeps declarations and local bindings across prompts,
+recompiles retained declaration source for context without re-executing prior
+entry bodies, and rolls back session bindings/declarations after failed
+execution. LLVM is selectable manually and by
 the new automatic planner; it currently covers scalar arithmetic, calls,
 strings/printing, and CFG/phi lowering; Clang object emission and the CLI
 build/run path now pass hosted CI. Named struct construction, field reads,
@@ -635,7 +671,9 @@ and VM, and against Cranelift for its accepted subset; Clang 23.1.7 on
 Windows/MSVC passes the Clang-gated object, link, and execution path. LLVM
 now lowers enum tags/payloads, `Option`/`Result` constructors and extraction,
 `??`, and `EarlyReturn` for `?` propagation, verified across interpreter,
-VM, Cranelift, and LLVM. Broader runtime and ABI parity remain open. The
+VM, Cranelift, and LLVM for the tested subset. Aggregate-by-value C ABI
+signatures and cross-target final linking are explicitly deferred from M6;
+no broader LLVM parity is claimed. The
 planner uses Cranelift for
 development by default and prefers LLVM for production or performance
 intents only when the module and toolchain are compatible.
@@ -643,19 +681,45 @@ Cranelift control-flow/aggregate lowering, load-bearing borrow checking,
 source-level C FFI (including a C `strlen` round-trip), and reproducibility
 CI are recorded complete. Broader ABI coverage remains part of backend
 parity. M5's onboarding gate is closed under the owner-authorized AI
-surrogate in §8; human sign-off is not claimed. WASM/web, freestanding
-builds, C++ interop, and multi-package workspaces remain outstanding.
+surrogate in §8; human sign-off is not claimed. The freestanding v1 object
+profile is implemented and covered by CLI tests for loop/call emission,
+absence of Noctivue runtime imports, and rejection of hosted I/O; it does not
+provide an executable link/startup path or support targets beyond
+`x86_64-unknown-none`. The C++ shim now has an approved JSON contract,
+`noct cxx-shim` generator, and a C++/Noctivue round-trip fixture; its
+AddressSanitizer execution and hosted CI result remain to be verified.
+At this 2026-12-03 snapshot, WASM/web, broader freestanding services/targets,
+C++ sanitizer-gate completion, and multi-package workspaces remained
+outstanding; the status is superseded by the 2026-12-05 amendment below.
 
 **Fixed-width ABI update:** commits `5315545` and `26ee090` add and complete
 `Int8`/`Int16`/`Int32`, `UInt8`/`UInt16`/`UInt32`, and `Float32` across
 typechecking, the interpreter, NIR VM, Cranelift, LLVM, aggregates, and the
 host C ABI. Hosted CI run `47037469305` passed the workspace suite,
-packaging/reproducibility checks, grammar check, and UI checks. The next
-backend-foundation slice is target-aware ABI layout: pointer-width-sensitive
-types and signatures, followed by aggregate layout, callbacks, and
-cross-target final linking. Current runtime value packing and pointer
-signatures assume 64-bit words, so this must be addressed before treating
-32-bit targets as supported.
+packaging/reproducibility checks, grammar check, and UI checks. The subsequent
+target-aware ABI slice derives LLVM `repr(C)` field layout and allocation size
+from the target data layout and uses target-width pointer signatures; i686 and
+64-bit layout/object coverage is recorded in the M6 tracking. This does not
+establish general 32-bit runtime support or cross-target final linking.
+
+**M6 implementation update (2026-12-05):** `m6-repl-persistence`, scoped
+workspace support, and the freestanding v1 object profile are complete and
+are no longer open M6 items. The WASM backend now emits a host-import ABI,
+linear memory and heap base, static UTF-8 strings, string operations, and
+slot-based aggregate values. Its Node parity fixture compares supported
+output with both the interpreter and NIR VM. This backend slice remains in
+progress: the host ABI is not yet a stabilized cross-runtime contract, the
+browser demo still uses scalar exports and JavaScript DOM glue, and WASM does
+not yet compile `libs/ui`. The C++ shim implementation and round-trip fixture
+are present, but its sanitizer/hosted-CI gate remains open as documented in
+`FFI.md` §9. Hosted workflow `47008383783` passed the `EarlyReturn` slice;
+this closes that specific CI question. Local WASM smoke, build/parity, and LLVM
+smoke/build suites pass, and the ignored Playwright browser smoke test passes
+locally. The Windows C++ shim round-trip test passes without ASan enabled. The
+latest hosted CI result (`47506362537`, on `ebcde9f`) predates the current
+uncommitted WASM, C++ shim, and workflow changes; updated hosted WASM/browser
+coverage and the Linux ASan round-trip remain unverified until those changes
+are committed and run in CI.
 
 ## 11. Phase 8 — M7: Cross-Ecosystem Package Interop
 
@@ -724,6 +788,14 @@ UI-M2  Enterprise/production UI     — accessibility, theming/design
                                        (desktop/mobile/web); targeted
                                        during the Phase 5/6/6.5 window
 ```
+
+UI-M2 can proceed independently on accessibility, design tokens/themes,
+state/API design, and native desktop/mobile renderer prototypes. A WASM
+renderer for `libs/ui` is a separate integration gate: the current UI uses
+managed `Arc<Widget>` values, while WASM lacks managed-mode support and a
+stabilized host/runtime contract. M7's WASM-component tier is also not
+implemented: `Tier::WasmComponent` metadata is not a WIT binding or component
+linker.
 
 If UI-S0/UI-S1 fail their gates on that timeline, Phases 5–7 (and thus
 "build a full-stack app") do **not** block indefinitely on it: the

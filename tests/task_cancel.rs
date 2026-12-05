@@ -133,8 +133,7 @@ fn scratch(name: &str) -> PathBuf {
 }
 
 fn read(path: &PathBuf) -> String {
-    std::fs::read_to_string(path)
-        .unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()))
+    std::fs::read_to_string(path).unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()))
 }
 
 /// A Windows path as a Noctivue string literal (`\` is not an escape in
@@ -262,7 +261,11 @@ fn cancel_of_an_unknown_handle_fails_loudly() {
         "fn main():\n    task_cancel_builtin(999)\n",
         "cancel_unknown_handle",
     );
-    run_fails(&module, "cancel_unknown_handle", "cancel of unknown task handle 999");
+    run_fails(
+        &module,
+        "cancel_unknown_handle",
+        "cancel of unknown task handle 999",
+    );
 }
 
 /// Sibling isolation: cancelling one task leaves the other's value
@@ -316,7 +319,11 @@ fn main():
 "#,
         "drain_reports_cancellation",
     );
-    run_fails(&module, "drain_reports_cancellation", "background task 1 cancelled");
+    run_fails(
+        &module,
+        "drain_reports_cancellation",
+        "background task 1 cancelled",
+    );
 }
 
 // ── Typeck ───────────────────────────────────────────────────────────────────
@@ -328,13 +335,17 @@ fn main():
 fn typeck_pins_the_handle_in_unit_out_signature() {
     let errors = typecheck_only("fn main():\n    task_cancel_builtin(\"nope\")\n");
     assert!(
-        errors.iter().any(|e| e.contains("E0200") && e.contains("expected `Int`")),
+        errors
+            .iter()
+            .any(|e| e.contains("E0200") && e.contains("expected `Int`")),
         "expected a compile-time type error, got {errors:?}"
     );
 
     let errors = typecheck_only("fn main():\n    task_cancel_builtin()\n");
     assert!(
-        errors.iter().any(|e| e.contains("E0200") && e.contains("1 argument(s)")),
+        errors
+            .iter()
+            .any(|e| e.contains("E0200") && e.contains("1 argument(s)")),
         "expected a compile-time arity error, got {errors:?}"
     );
 }
@@ -378,10 +389,7 @@ fn main():
 /// shape itself is pinned.
 #[test]
 fn lowering_emits_a_task_cancel_instruction() {
-    let module = check(
-        "fn main():\n    task_cancel_builtin(1)\n",
-        "lowering shape",
-    );
+    let module = check("fn main():\n    task_cancel_builtin(1)\n", "lowering shape");
     let nir = compiler::nir::lowering::LoweringContext::new(module).lower_module();
     let found = nir.functions.iter().any(|f| {
         f.blocks.iter().any(|b| {
@@ -403,10 +411,7 @@ fn lowering_emits_a_task_cancel_instruction() {
 /// here would report a cancellation that never happened.
 #[test]
 fn vm_refuses_cancel_loudly_with_the_shared_refusal_core() {
-    let module = check(
-        "fn main():\n    task_cancel_builtin(1)\n",
-        "vm refusal",
-    );
+    let module = check("fn main():\n    task_cancel_builtin(1)\n", "vm refusal");
     let interp_errors = {
         let (exit, errors) = run(&module);
         assert_ne!(exit, 0, "interpreter must refuse an unspawned handle");
@@ -418,10 +423,7 @@ fn vm_refuses_cancel_loudly_with_the_shared_refusal_core() {
         "interpreter refusal must name the handle: {interp_errors:?}"
     );
 
-    let module = check(
-        "fn main():\n    task_cancel_builtin(1)\n",
-        "vm refusal",
-    );
+    let module = check("fn main():\n    task_cancel_builtin(1)\n", "vm refusal");
     let vm = run_vm(module);
     assert!(vm.is_err(), "VM must refuse, got {vm:?}");
     let err = vm.unwrap_err();
@@ -442,17 +444,11 @@ fn vm_refuses_cancel_loudly_with_the_shared_refusal_core() {
 /// …`, the same split `noct-cli/tests/parity_hostio.rs` pins).
 #[test]
 fn both_backends_refuse_the_same_way() {
-    let module = check(
-        "fn main():\n    task_cancel_builtin(1)\n",
-        "both refuse",
-    );
+    let module = check("fn main():\n    task_cancel_builtin(1)\n", "both refuse");
     let (exit, errors) = run(&module);
     assert_eq!(exit, 1, "interpreter exit: {errors:?}");
 
-    let module = check(
-        "fn main():\n    task_cancel_builtin(1)\n",
-        "both refuse",
-    );
+    let module = check("fn main():\n    task_cancel_builtin(1)\n", "both refuse");
     let vm = run_vm(module);
     let vm_err = match vm {
         Ok(v) => panic!("VM must fail where the interpreter fails, got {v}"),

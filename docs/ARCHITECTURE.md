@@ -126,8 +126,9 @@ AST. Full grammar: [SYNTAX.md](./SYNTAX.md).
 
 Flutter-style widget tree, built as an ordinary package on public
 compiler/language APIs — not privileged compiler magic. UI state
-management and ARC-cycle mitigation are **Open** design problems tracked
-through a gated research spike (UI-S0 → UI-S1 → UI-M1). See
+management and ARC-cycle mitigation were evaluated through UI-S0 → UI-S1;
+the bounded immutable widget prototype passed UI-M1 on 2026-12-05. This
+does not claim production UI readiness. See
 [UI_SPEC.md](./UI_SPEC.md).
 
 ## 9. Toolchain

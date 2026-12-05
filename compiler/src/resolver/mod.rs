@@ -18,10 +18,10 @@ mod tests;
 
 use std::collections::HashMap;
 
-use crate::ast::{BareDecl, Item, Program, TraitDecl, ImplBlock, TypeExpr};
+use crate::ast::{BareDecl, ImplBlock, Item, Program, TraitDecl, TypeExpr};
 use crate::diagnostics::{Diagnostic, DiagnosticSink};
 
-use classify::{classify, ClassificationStatus, Classification};
+use classify::{classify, Classification, ClassificationStatus};
 
 /// Run name resolution and declaration classification over an unresolved [`Program`].
 ///
@@ -47,8 +47,12 @@ pub fn resolve(program: Program, sink: &mut DiagnosticSink) -> Program {
     let mut impls: Vec<&ImplBlock> = Vec::new();
     for item in &program.items {
         match item {
-            Item::Trait(t) => { traits.insert(t.name.clone(), t); }
-            Item::Impl(i) => { impls.push(i); }
+            Item::Trait(t) => {
+                traits.insert(t.name.clone(), t);
+            }
+            Item::Impl(i) => {
+                impls.push(i);
+            }
             _ => {}
         }
     }
@@ -60,7 +64,10 @@ pub fn resolve(program: Program, sink: &mut DiagnosticSink) -> Program {
                 if let Some(trait_decl) = traits.get(trait_name) {
                     // Verify all trait methods are implemented
                     for trait_method in &trait_decl.members {
-                        let found = impl_block.methods.iter().any(|m| m.name == trait_method.name);
+                        let found = impl_block
+                            .methods
+                            .iter()
+                            .any(|m| m.name == trait_method.name);
                         if !found {
                             sink.emit(
                                 Diagnostic::error(format!(

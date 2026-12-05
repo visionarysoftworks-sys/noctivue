@@ -168,7 +168,8 @@ the example program in `examples/dashboard.nv`.
 (* ===== Top level ===== *)
 program        = { import_decl } , { top_decl } ;
 
-import_decl    = "import" , path , [ "as" , identifier ] , newline ;
+import_decl    = "import" , import_path , [ "as" , identifier ] , newline ;
+import_path    = path | "@" , identifier , { "::" , identifier } ;
 export_decl    = "export" , top_decl ;
 path           = identifier , { "::" , identifier } ;
 

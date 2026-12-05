@@ -9,7 +9,7 @@
 //! two consumers.
 //!
 //! Usage:
-//!   noct doc <file.nv> [--output <out.md>] [--open]
+//!   noct doc [file.nv] [--output <out.md>] [--open]
 
 use std::fs;
 
@@ -46,11 +46,7 @@ pub fn run(args: &[String]) -> i32 {
 
     let input = match input_file {
         Some(f) => f,
-        None => {
-            eprintln!("noct doc: input file required");
-            eprintln!("usage: noct doc <file.nv> [--output <out.md>] [--open]");
-            return 1;
-        }
+        None => crate::cmd_run::default_entry_file().to_string(),
     };
 
     let source = match fs::read_to_string(&input) {
@@ -286,10 +282,7 @@ pub fn run(args: &[String]) -> i32 {
 /// Basename of the input path (both separators — hover's `Declared in`
 /// shows the file label, never the full path).
 fn file_label_of(path: &str) -> String {
-    path.rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(path)
-        .to_string()
+    path.rsplit(['/', '\\']).next().unwrap_or(path).to_string()
 }
 
 /// `Type: ...` line for a function, mirroring hover's `fn_type_of`

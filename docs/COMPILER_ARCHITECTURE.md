@@ -121,15 +121,17 @@ availability before applying intent: development favors
 Cranelift, while performance/production favors LLVM when it can compile the
 module. Use `--explain-backend` to see the resolved choice and reason.
 See BACKEND_STRATEGY.md for the support matrix and completion gates.
-WASM is a planned M6 target (ROADMAP.md §6, ADR-014). NIR's mode-tagged
-design (NIR.md §2) remains backend-agnostic:
+The initial M6 WASM backend emits a numeric/control-flow module for the
+`wasm32` target; its intentionally bounded support contract is in WASM.md.
+It rejects native pointers, managed mode, and host I/O rather than using
+native syscalls. NIR's mode-tagged design (NIR.md §2) remains backend-agnostic:
 
 ```text
 NIR
  └── backend contract
       ├── Cranelift → native object (implemented; fast-compile choice)
       ├── LLVM      → native object via LLVM IR + Clang (partial)
-      └── WASM      → web target (planned)
+      └── WASM      → wasm32 module (numeric/control-flow slice)
 ```
 
 ## 6. Diagnostics

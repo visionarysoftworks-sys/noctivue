@@ -64,8 +64,8 @@ fn stored_tree(dir: &Path, name: &str, version: &str) -> PathBuf {
     let point = store_of(dir)
         .join("points")
         .join(format!("{name}-{version}.point"));
-    let relative = std::fs::read_to_string(&point)
-        .unwrap_or_else(|e| panic!("read {}: {e}", point.display()));
+    let relative =
+        std::fs::read_to_string(&point).unwrap_or_else(|e| panic!("read {}: {e}", point.display()));
     store_of(dir).join(relative.trim())
 }
 
@@ -247,7 +247,11 @@ fn make_writable(file: &Path) {
     let mut perms = std::fs::metadata(file)
         .unwrap_or_else(|e| panic!("stat {}: {e}", file.display()))
         .permissions();
-    assert!(perms.readonly(), "{} should have landed read-only", file.display());
+    assert!(
+        perms.readonly(),
+        "{} should have landed read-only",
+        file.display()
+    );
     perms.set_readonly(false);
     std::fs::set_permissions(file, perms)
         .unwrap_or_else(|e| panic!("clear read-only on {}: {e}", file.display()));
@@ -285,7 +289,10 @@ fn get_fetches_the_whole_closure_from_a_clean_machine() {
     );
     // The bytes are GLOBAL now: two halves in the store, keyed by the
     // lock's content hash, and nothing at all in the project tree.
-    assert_eq!(read(&stored_tree(&dir, "leaf", "1.4.0"), "lib/main.nv"), "hi");
+    assert_eq!(
+        read(&stored_tree(&dir, "leaf", "1.4.0"), "lib/main.nv"),
+        "hi"
+    );
     assert_eq!(read(&stored_tree(&dir, "mid", "0.5.0"), "lib.nv"), "m");
     assert_eq!(store_entry_count(&dir, "archives"), 2);
     assert_eq!(store_entry_count(&dir, "trees"), 2);
@@ -347,7 +354,10 @@ fn get_second_run_verifies_without_refetching() {
             .path(),
     )
     .unwrap();
-    assert_eq!(archive_after, archive_before, "archive bytes must be untouched");
+    assert_eq!(
+        archive_after, archive_before,
+        "archive bytes must be untouched"
+    );
 
     // No --index at all: a fully verified closure re-runs offline.
     let out = run_cli_in_keys(&dir, &keys, &["get"]);
@@ -452,7 +462,10 @@ fn get_refetches_a_tampered_store_tree_loudly() {
     assert!(stdout.contains("mid 0.5.0 verified"), "got:\n{stdout}");
     // The tampered bytes are gone: the tree is replaced by the verified
     // one from the archive, never patched in place.
-    assert_eq!(read(&stored_tree(&dir, "leaf", "1.4.0"), "lib/main.nv"), "hi");
+    assert_eq!(
+        read(&stored_tree(&dir, "leaf", "1.4.0"), "lib/main.nv"),
+        "hi"
+    );
     cleanup(&base);
 }
 
@@ -479,7 +492,10 @@ fn get_fails_loudly_when_the_index_bytes_break_the_lock() {
     );
     // No half-written replacement: the rejected bytes never became a
     // verified tree.
-    assert_eq!(read(&stored_tree(&dir, "leaf", "1.4.0"), "lib/main.nv"), "evil");
+    assert_eq!(
+        read(&stored_tree(&dir, "leaf", "1.4.0"), "lib/main.nv"),
+        "evil"
+    );
     cleanup(&base);
 }
 

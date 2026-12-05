@@ -1,75 +1,67 @@
-//! UI Demo — Task Manager
+//! UI Demo — Operations Dashboard
 //!
-//! Demonstrates both import styles the `ui` package supports, because an
-//! application will want both:
+//! Demonstrates both import styles supported by the `ui` package and
+//! dogfoods its current tree, state-cell, and frame APIs with a dashboard
+//! layout built only from the package's executable primitives.
 //!
-//! ```text
-//! import ui                     # every module, flat — one line
-//! import ui::widget             # one module, qualified — `widget.text(..)`
-//! import ui::state::Cell        # one type
-//! ```
-//!
-//! The bulk form is the ergonomic default; the narrower forms stay
-//! available for a file that only needs one or two things, and they are
-//! what keeps a ten-package file from needing a hundred import lines.
-//!
-//! Run it from this directory (the `ui` dependency is a `path:` dep, so the
-//! toolchain hands `../../libs` to the resolver as a package root):
-//!
-//! ```text
-//! noct run lib/main.nv
-//! ```
+//! Run from this directory: `noct run lib/main.nv`.
 
 import ui
 import ui::widget
 import ui::state::Cell
 
-/// The title bar. One child, so `container`/`padded` is the whole shape.
-managed fn header() -> Arc<Widget>:
-    container(padded(text("Task Manager"), no_edges()))
+managed fn metric(label: String, value: String, change: String) -> Arc<Widget>:
+    container(padded(column([text(label), text(value), text(change)]), no_edges()))
 
-/// The tasks themselves. A fixed literal: this language has no way to build
-/// a list at run time, which the library's own docs call out.
-managed fn task_list() -> Arc<Widget>:
-    column(
-    [
-    text("1. Learn Noctivue"),
-    text("2. Publish ui to the registry"),
-    text("3. Retire the command-line stdlib listing"),
-],
-)
+managed fn summary() -> Arc<Widget>:
+    row([
+        metric("Revenue", "$128,430", "+12.8% vs prior period"),
+        metric("Active users", "8,294", "+6.2% vs prior period"),
+        metric("Conversion", "4.82%", "+0.4% vs prior period"),
+        metric("Orders", "1,392", "-2.1% vs prior period"),
+    ])
 
-/// The filter bar. Three sibling buttons, reached through the module
-/// qualifier rather than flat, to show the second style.
-managed fn filter_bar() -> Arc<Widget>:
-    widget.row([widget.button("All"), widget.button("Active"), widget.button("Completed")])
+managed fn traffic() -> Arc<Widget>:
+    container(padded(column([
+        text("Traffic sources"),
+        row([text("Direct 42%"), text("Search 31%")]),
+        row([text("Referral 17%"), text("Social 10%")]),
+    ]), no_edges()))
 
-managed fn footer(total: Int) -> Arc<Widget>:
-    container(padded(row([text("{total} tasks total"), filter_bar()]), no_edges()))
+managed fn activity() -> Arc<Widget>:
+    container(padded(column([
+        text("Recent activity"),
+        text("09:42  Order #1842 completed  $240.00"),
+        text("09:37  New account  acme@example.com"),
+        text("09:21  Refund issued  Order #1831"),
+        text("09:05  Subscription renewed  Northwind"),
+    ]), no_edges()))
 
-/// The whole tree, top to bottom.
 managed fn build() -> Arc<Widget>:
-    column(
-    [
-    header(),
-    container(padded(task_list(), no_edges())),
-    footer(3),
-    center(text("built with the Noctivue ui package")),
-],
-)
+    column([
+        container(padded(row([
+            column([text("Northstar Analytics"), text("Overview / Last 30 days")]),
+            widget.row([widget.button("Today"), widget.button("30 days"), widget.button("90 days")]),
+        ]), no_edges())),
+        summary(),
+        row([traffic(), activity()]),
+        center(text("All systems operational")),
+    ])
 
-/// One frame: draw the tree, report the cells, then show what an edit does.
 fn main():
-    let root: Arc<Widget> = build(); let filter: Cell = text_cell("all"); let total: Cell = count_cell(3)
-    let cells: [Cell] = [filter, total]; println("--- tree ---")
+    let root: Arc<Widget> = build()
+    let period: Cell = text_cell("30 days")
+    let alerts: Cell = count_cell(0)
+    let cells: [Cell] = [period, alerts]
+    println("--- dashboard ---")
     match describe_tree(root):
         Ok(drawing): println(drawing)
-        Err(problem): println("malformed tree: {problem}")
-    println("--- cells ---"); println(status(root, cells)); println("--- frame ---")
+        Err(problem): println("malformed dashboard: {problem}")
+    println("--- initial frame ---")
     match frame(root, cells):
         Ok(report): println(report)
-        Err(problem): println("cannot draw: {problem}")
-    // An edit bumps a cell's version, so the next frame knows to rebuild.
-    let edited: Cell = set_count(cells[1], 4)
-    let after: [Cell] = [cells[0], edited]; println("--- after adding a task ---")
-    println(status(root, after)); println("filter still clean: {!is_dirty(cells[0])}")
+        Err(problem): println("cannot draw dashboard: {problem}")
+    let updated_alerts: Cell = set_count(cells[1], 1)
+    let updated: [Cell] = [cells[0], updated_alerts]
+    println("--- after one alert ---")
+    println(status(root, updated))

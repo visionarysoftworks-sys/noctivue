@@ -68,7 +68,8 @@ struct Scratch {
 impl Scratch {
     fn new(tag: &str) -> Scratch {
         let id = COUNTER.fetch_add(1, Ordering::SeqCst);
-        let base = std::env::temp_dir().join(format!("noctivue-store-{tag}-{}-{id}", std::process::id()));
+        let base =
+            std::env::temp_dir().join(format!("noctivue-store-{tag}-{}-{id}", std::process::id()));
         let dir = base.join("work");
         let other = base.join("work2");
         let keys = base.join("keys");
@@ -254,8 +255,8 @@ fn tarball(files: &[(&str, &str)]) -> Vec<u8> {
 /// the same path the module resolver walks.
 fn stored_tree(store: &Path, name: &str, version: &str) -> PathBuf {
     let point = store.join("points").join(format!("{name}-{version}.point"));
-    let relative = std::fs::read_to_string(&point)
-        .unwrap_or_else(|e| panic!("read {}: {e}", point.display()));
+    let relative =
+        std::fs::read_to_string(&point).unwrap_or_else(|e| panic!("read {}: {e}", point.display()));
     store.join(relative.trim())
 }
 
@@ -322,7 +323,9 @@ fn two_projects_share_one_store_and_both_build_offline() {
     // One fetch, in the first project.
     s.add(&s.dir, "leaf");
     let store_entries = |store: &Path, sub: &str| -> usize {
-        std::fs::read_dir(store.join(sub)).map(|d| d.count()).unwrap_or(0)
+        std::fs::read_dir(store.join(sub))
+            .map(|d| d.count())
+            .unwrap_or(0)
     };
     assert_eq!(store_entries(&s.store, "archives"), 1);
     assert_eq!(store_entries(&s.store, "trees"), 1);
@@ -333,7 +336,12 @@ fn two_projects_share_one_store_and_both_build_offline() {
     // hash, so `get` verifies it and downloads nothing at all.
     std::fs::copy(s.dir.join("nestpkg.lock"), s.other.join("nestpkg.lock")).unwrap();
     let out = s.run_in(&s.other, None, &["get"]);
-    assert_eq!(out.status.code(), Some(0), "stderr:\n{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     assert!(
         String::from_utf8_lossy(&out.stdout).contains("leaf 1.4.0 verified"),
         "the second project must verify against the shared store, not refetch:\n{}",
@@ -459,7 +467,12 @@ fn a_hand_edited_extracted_tree_must_not_compile() {
 
     // Sanity: untampered, it runs.
     let out = s.run_in(&s.dir, None, &["run", "main.nv"]);
-    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 
     // The tamper: one file, one line, the read-only flag cleared first
     // (read-only is a deterrent, not a boundary — so the boundary has to
@@ -494,11 +507,17 @@ fn a_hand_edited_extracted_tree_must_not_compile() {
     // `noct get` repairs it loudly, from the verified archive, rather
     // than patching bytes in place.
     let out = s.run_in(&s.dir, None, &["get", "--index", &s.index_arg()]);
-    assert_eq!(out.status.code(), Some(0), "stderr:\n{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("local copy rejected"), "got:\n{stdout}");
     assert_eq!(
-        std::fs::read_to_string(stored_tree(&s.store, "leaf", "1.4.0").join("lib/main.nv")).unwrap(),
+        std::fs::read_to_string(stored_tree(&s.store, "leaf", "1.4.0").join("lib/main.nv"))
+            .unwrap(),
         GOOD_LEAF
     );
     s.cleanup();
@@ -519,14 +538,21 @@ fn auto_fetch_fills_a_missing_dependency_and_the_build_then_succeeds() {
     let out = s.run_in(&s.dir, None, &["build", "main.nv"]);
     assert_eq!(out.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("noct get"), "must point at `get`:\n{stderr}");
+    assert!(
+        stderr.contains("noct get"),
+        "must point at `get`:\n{stderr}"
+    );
     assert!(
         !stderr.contains("noct add"),
         "a missing store entry is not a lock problem:\n{stderr}"
     );
 
     // With --index: fetched on the spot, and the fetch is VISIBLE.
-    let out = s.run_in(&s.dir, None, &["build", "main.nv", "--index", &s.index_arg()]);
+    let out = s.run_in(
+        &s.dir,
+        None,
+        &["build", "main.nv", "--index", &s.index_arg()],
+    );
     assert_eq!(
         out.status.code(),
         Some(0),
@@ -539,9 +565,16 @@ fn auto_fetch_fills_a_missing_dependency_and_the_build_then_succeeds() {
         "the auto-fetch must be announced, with what and why:\n{stderr}"
     );
     // Same path, same verification: the tree is present and usable.
-    assert!(stored_tree(&s.store, "leaf", "1.4.0").join("lib/main.nv").is_file());
+    assert!(stored_tree(&s.store, "leaf", "1.4.0")
+        .join("lib/main.nv")
+        .is_file());
     let out = s.run_in(&s.dir, None, &["run", "main.nv"]);
-    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     assert!(String::from_utf8_lossy(&out.stdout).contains("store"));
     s.cleanup();
 }
@@ -554,7 +587,10 @@ fn signed_dependency_passes_build_and_required_audit() {
     s.add(&s.dir, "leaf");
 
     let lock = std::fs::read_to_string(s.dir.join("nestpkg.lock")).unwrap();
-    assert!(lock.contains(&format!("signed_by: {KEY_ID}")), "got:\n{lock}");
+    assert!(
+        lock.contains(&format!("signed_by: {KEY_ID}")),
+        "got:\n{lock}"
+    );
 
     let build = s.run_in(&s.dir, None, &["build", "main.nv"]);
     assert_eq!(
@@ -615,7 +651,10 @@ fn offline_and_frozen_both_refuse_to_fetch() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("--offline"), "got:\n{stderr}");
     assert!(!stderr.contains("auto-fetching"), "got:\n{stderr}");
-    assert!(!s.store.exists(), "--offline must not have fetched anything");
+    assert!(
+        !s.store.exists(),
+        "--offline must not have fetched anything"
+    );
 
     // `--frozen` is metadata-only: it does not consult the store at all,
     // so it cannot fetch, and a store-less project fails on the missing
@@ -627,7 +666,10 @@ fn offline_and_frozen_both_refuse_to_fetch() {
     );
     assert_eq!(out.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(!stderr.contains("auto-fetching"), "--frozen fetched:\n{stderr}");
+    assert!(
+        !stderr.contains("auto-fetching"),
+        "--frozen fetched:\n{stderr}"
+    );
     assert!(
         !stderr.contains("not current"),
         "--frozen must not fail the store gate at all:\n{stderr}"
@@ -664,7 +706,11 @@ fn offline_and_frozen_both_refuse_to_fetch() {
     );
     // ...while a normal build does catch it, with no flags at all.
     let out = s.run_in(&s.dir, None, &["build", "main.nv"]);
-    assert_eq!(out.status.code(), Some(1), "a plain build must catch the edit");
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "a plain build must catch the edit"
+    );
     assert!(String::from_utf8_lossy(&out.stderr).contains("extracted tree hash mismatch"));
     s.cleanup();
 }
@@ -686,10 +732,17 @@ fn a_stale_lock_still_errors_without_fetching() {
     )
     .unwrap();
 
-    let out = s.run_in(&s.dir, None, &["build", "main.nv", "--index", &s.index_arg()]);
+    let out = s.run_in(
+        &s.dir,
+        None,
+        &["build", "main.nv", "--index", &s.index_arg()],
+    );
     assert_eq!(out.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("noct add"), "a stale lock points at add:\n{stderr}");
+    assert!(
+        stderr.contains("noct add"),
+        "a stale lock points at add:\n{stderr}"
+    );
     assert!(
         !stderr.contains("auto-fetching"),
         "a stale lock must never trigger a fetch:\n{stderr}"
@@ -717,7 +770,11 @@ fn a_legacy_in_tree_project_refetches_and_never_trusts_the_old_tree() {
     std::fs::create_dir_all(s.dir.join(".noct/cache")).unwrap();
     std::fs::create_dir_all(s.dir.join(".noct/packages/leaf-1.4.0/lib")).unwrap();
     std::fs::write(s.dir.join(".noct/cache/leaf-1.4.0.pkg"), b"legacy-bytes").unwrap();
-    std::fs::write(s.dir.join(".noct/packages/leaf-1.4.0/lib/main.nv"), LEGACY_LEAF).unwrap();
+    std::fs::write(
+        s.dir.join(".noct/packages/leaf-1.4.0/lib/main.nv"),
+        LEGACY_LEAF,
+    )
+    .unwrap();
     // And remove the store, so the build has to find its bytes somewhere.
     s.remove_store();
 
@@ -726,7 +783,10 @@ fn a_legacy_in_tree_project_refetches_and_never_trusts_the_old_tree() {
     let out = s.run_in(&s.dir, None, &["run", "main.nv"]);
     assert_eq!(out.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("noct get"), "must say how to fix it:\n{stderr}");
+    assert!(
+        stderr.contains("noct get"),
+        "must say how to fix it:\n{stderr}"
+    );
     assert!(
         !String::from_utf8_lossy(&out.stdout).contains("legacy"),
         "the legacy tree must not run"
@@ -742,12 +802,23 @@ fn a_legacy_in_tree_project_refetches_and_never_trusts_the_old_tree() {
         String::from_utf8_lossy(&out.stderr)
     );
     let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(stdout.contains("store"), "the verified tree is what runs:\n{stdout}");
-    assert!(!stdout.contains("legacy"), "the legacy tree must not run:\n{stdout}");
+    assert!(
+        stdout.contains("store"),
+        "the verified tree is what runs:\n{stdout}"
+    );
+    assert!(
+        !stdout.contains("legacy"),
+        "the legacy tree must not run:\n{stdout}"
+    );
 
     // 3. `noct clean` reclaims the legacy pair as well.
     let out = s.run_in(&s.dir, None, &["clean"]);
-    assert_eq!(out.status.code(), Some(0), "stderr:\n{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     assert!(!s.dir.join(".noct/packages").exists());
     assert!(!s.dir.join(".noct/cache").exists());
     assert!(s.dir.join(".noct").is_dir(), ".noct/ itself survives");
@@ -764,12 +835,13 @@ fn noct_store_redirects_the_store() {
 
     let elsewhere = s.base.join("elsewhere");
     let idx = s.index_arg();
-    let out = s.run_in(
-        &s.dir,
-        Some(&elsewhere),
-        &["add", "leaf", "--index", &idx],
+    let out = s.run_in(&s.dir, Some(&elsewhere), &["add", "leaf", "--index", &idx]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&out.stderr)
     );
-    assert_eq!(out.status.code(), Some(0), "stderr:\n{}", String::from_utf8_lossy(&out.stderr));
     assert!(
         elsewhere.join("archives").is_dir(),
         "$NOCT_STORE must receive the bytes"
@@ -780,7 +852,12 @@ fn noct_store_redirects_the_store() {
     );
     // And the build follows the override.
     let out = s.run_in(&s.dir, Some(&elsewhere), &["run", "main.nv"]);
-    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     // Without it, the same project is a clean machine again.
     let out = s.run_in(&s.dir, None, &["run", "main.nv"]);
     assert_eq!(out.status.code(), Some(1));
@@ -795,14 +872,24 @@ fn clean_reclaims_the_store_and_preserves_the_escape_hatch() {
     s.add(&s.dir, "leaf");
     // The committed offline escape hatch, and build outputs in-tree.
     let out = s.run_in(&s.dir, None, &["vendor"]);
-    assert_eq!(out.status.code(), Some(0), "stderr:\n{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     std::fs::create_dir_all(s.dir.join(".noct/build")).unwrap();
     std::fs::write(s.dir.join(".noct/build/app.bin"), b"\x00\x01").unwrap();
     let manifest = std::fs::read(s.dir.join("nestpkg.nvpm")).unwrap();
     let lock = std::fs::read(s.dir.join("nestpkg.lock")).unwrap();
 
     let out = s.run_in(&s.dir, None, &["clean"]);
-    assert_eq!(out.status.code(), Some(0), "stderr:\n{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let stdout = String::from_utf8_lossy(&out.stdout);
     for sub in ["archives", "trees", "index", "points"] {
         assert!(
@@ -821,12 +908,19 @@ fn clean_reclaims_the_store_and_preserves_the_escape_hatch() {
     assert_eq!(std::fs::read(s.dir.join("nestpkg.nvpm")).unwrap(), manifest);
     assert_eq!(std::fs::read(s.dir.join("nestpkg.lock")).unwrap(), lock);
     assert!(s.dir.join("main.nv").is_file());
-    assert_eq!(std::fs::read(s.dir.join(".noct/build/app.bin")).unwrap(), b"\x00\x01");
+    assert_eq!(
+        std::fs::read(s.dir.join(".noct/build/app.bin")).unwrap(),
+        b"\x00\x01"
+    );
     assert!(s.dir.join(".noct").is_dir());
 
     // And the store is genuinely gone: the project needs a fetch again,
     // while `vendor/` still builds offline with no index at all.
     let out = s.run_in(&s.dir, None, &["run", "main.nv"]);
-    assert_eq!(out.status.code(), Some(1), "the store was not really reclaimed");
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "the store was not really reclaimed"
+    );
     s.cleanup();
 }

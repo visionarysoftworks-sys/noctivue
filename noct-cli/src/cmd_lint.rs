@@ -61,14 +61,14 @@
 /// Usage:
 ///   noct lint [file.nv ...] [--json] [--fix] [--style|--include-style]
 ///   noct lint --help
-
 use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
 use compiler::analysis::doc_comment_for;
 use compiler::ast::{
-    Block, Expr, FunctionBody, FunctionDecl, ImportDecl, Item, MatchStmt, Pattern, Program, Stmt, TypeExpr,
+    Block, Expr, FunctionBody, FunctionDecl, ImportDecl, Item, MatchStmt, Pattern, Program, Stmt,
+    TypeExpr,
 };
 
 pub fn run(args: &[String]) -> i32 {
@@ -106,19 +106,25 @@ pub fn run(args: &[String]) -> i32 {
     }
 
     if files.is_empty() {
-        // Lint all .nv files in current directory.
-        let entries = match std::fs::read_dir(".") {
-            Ok(e) => e,
-            Err(e) => {
-                eprintln!("noct lint: cannot read directory: {e}");
-                return 1;
-            }
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) == Some("nv") {
-                if let Some(file) = path.to_str() {
-                    files.push(file.to_string());
+        if std::path::Path::new("nestpkg.nvpm").is_file()
+            && std::path::Path::new("lib/main.nv").is_file()
+        {
+            files.push("lib/main.nv".to_string());
+        } else {
+            // Preserve the single-directory convenience outside generated projects.
+            let entries = match std::fs::read_dir(".") {
+                Ok(e) => e,
+                Err(e) => {
+                    eprintln!("noct lint: cannot read directory: {e}");
+                    return 1;
+                }
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().and_then(|e| e.to_str()) == Some("nv") {
+                    if let Some(file) = path.to_str() {
+                        files.push(file.to_string());
+                    }
                 }
             }
         }
@@ -245,7 +251,12 @@ fn lint_file(path: &str, source: &str, include_style: bool) -> Vec<Warning> {
     let mut out = Vec::new();
     let variants = collect_variant_names(&program);
     check_program(&program, &variants, source, &mut out);
-    check_unused_imports(&program, source, &graph_import_exports(path, &program), &mut out);
+    check_unused_imports(
+        &program,
+        source,
+        &graph_import_exports(path, &program),
+        &mut out,
+    );
     if include_style {
         check_missing_docs(&program, source, &mut out);
         check_import_style(&program, source, &mut out);
@@ -579,7 +590,7 @@ fn collect_item_refs(item: &Item, refs: &mut HashSet<String>) {
         Item::Export(inner) => collect_item_refs(inner, refs),
         Item::ExportAll(_) => {}
         Item::ExportAllExcept(_) => {}
-        Item::ReExport(_) => {}, // ReExport wraps ImportDecl, not an Item
+        Item::ReExport(_) => {} // ReExport wraps ImportDecl, not an Item
     }
 }
 
@@ -800,7 +811,13 @@ fn check_missing_docs(program: &Program, source: &str, out: &mut Vec<Warning>) {
             Item::Enum(e) => {
                 check_doc(source, out, "enum", &e.name, e.span.start);
                 for variant in &e.variants {
-                    check_doc(source, out, "enum variant", &variant.name, variant.span.start);
+                    check_doc(
+                        source,
+                        out,
+                        "enum variant",
+                        &variant.name,
+                        variant.span.start,
+                    );
                 }
             }
             Item::Trait(t) => {
@@ -913,7 +930,12 @@ fn check_stmt_error_convention(stmt: &Stmt, source: &str, out: &mut Vec<Warning>
     }
 }
 
-fn check_type_for_adhoc_error(ty: &TypeExpr, source: &str, out: &mut Vec<Warning>, span_start: usize) {
+fn check_type_for_adhoc_error(
+    ty: &TypeExpr,
+    source: &str,
+    out: &mut Vec<Warning>,
+    span_start: usize,
+) {
     // Check for Result<T, E> where E is not String and not ErrorInfo
     if let TypeExpr::Named(name, args, _) = ty {
         if name == "Result" && args.len() == 2 {

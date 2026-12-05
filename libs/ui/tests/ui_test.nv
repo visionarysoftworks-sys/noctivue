@@ -73,16 +73,69 @@ fn test_button():
     assert(label_of(b) == "Go", "button label round-trips")
 
 // â”€â”€ the private-item and cycle guarantees â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-// TODO: the negative ownership cases below are NOT written yet, and the two
-// obvious guesses are both wrong — `validate_tree` accepts two leaves that
-// share uid 7, so "duplicate uid" is not by itself a violation. The real
-// rules live in `lib/cycle_mitigation.nv` (`check_child`, `check_shape`,
-// `lone`, `tail_is_empty`, `graft`); the negatives have to be written
-// against those, not against an intuition about graphs. Until then this file
-// proves the positive half only, which is the weaker but honest state.
+// The ownership validator must refuse malformed shapes, sibling identity
+// collisions, and a depth stamp that does not agree with the parent edge.
 fn test_distinct_uid_is_accepted():
     let c: Widget = arc_load_builtin(row([with_uid(text("a"), 1), with_uid(text("b"), 2)]))
     expect_tree_ok(validate_tree(c), "distinct uids")
+
+fn test_duplicate_sibling_uids_are_refused():
+    let c: Widget = arc_load_builtin(row([with_uid(text("a"), 7), with_uid(text("b"), 7)]))
+    expect_tree_err(validate_tree(c), "duplicate sibling uids")
+
+fn test_leaf_with_children_is_refused():
+    let malformed: Widget = arc_load_builtin(make_node(Text, [text("unexpected")], "leaf", true, no_edges(), align_start(), 0))
+    expect_tree_err(validate_tree(malformed), "leaf with children")
+
+fn test_invalid_child_depth_is_refused():
+    let child: Arc<Widget> = heap_alloc_builtin(Widget {
+        kind: Text, children: [], text: "child", enabled: true,
+        padding: no_edges(), alignment: align_start(), uid: 0,
+        depth: 0, on_pressed: no_press(), version: 1,
+    })
+    let malformed: Widget = Widget {
+        kind: Column, children: [child], text: "", enabled: true,
+        padding: no_edges(), alignment: align_center(), uid: 0,
+        depth: 0, on_pressed: no_press(), version: 1,
+    }
+    expect_tree_err(validate_tree(malformed), "child with the wrong depth")
+
+fn test_invalid_root_depth_is_refused():
+    let malformed: Widget = Widget {
+        kind: Text, children: [], text: "root", enabled: true,
+        padding: no_edges(), alignment: align_start(), uid: 0,
+        depth: 1, on_pressed: no_press(), version: 1,
+    }
+    expect_tree_err(validate_tree(malformed), "root with a nonzero depth")
+
+fn test_constructors_stamp_nested_depths():
+    let root: Widget = arc_load_builtin(column([column([text("deep")])]))
+    let child: Widget = arc_load_builtin(root.children[0])
+    let grandchild: Widget = arc_load_builtin(child.children[0])
+    assert(root.depth == 0, "root depth is zero")
+    assert(child.depth == 1, "child depth is one")
+    assert(grandchild.depth == 2, "grandchild depth is two")
+    expect_tree_ok(validate_tree(root), "nested constructor tree")
+
+fn test_with_children_restamps_a_reparented_subtree():
+    let empty: Arc<Widget> = column([])
+    let subtree: Arc<Widget> = column([text("deep")])
+    let attached: Widget = arc_load_builtin(with_children(empty, [subtree]))
+    let child: Widget = arc_load_builtin(attached.children[0])
+    let grandchild: Widget = arc_load_builtin(child.children[0])
+    assert(child.depth == 1, "reparented child depth is one")
+    assert(grandchild.depth == 2, "reparented grandchild depth is two")
+    expect_tree_ok(validate_tree(attached), "reparented subtree")
+
+fn test_shared_children_remain_a_valid_dag():
+    let base: Arc<Widget> = column([text("shared")])
+    let shared: Arc<Widget> = arc_load_builtin(base).children[0]
+    let root: Widget = arc_load_builtin(column([shared, shared]))
+    assert(
+        arc_id_builtin(root.children[0]) == arc_id_builtin(root.children[1]),
+        "same-depth immutable children should preserve identity",
+    )
+    expect_tree_ok(validate_tree(root), "shared child DAG")
 
 // â”€â”€ state cells â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 fn test_fresh_cells_are_clean():
@@ -146,7 +199,12 @@ fn test_row_geometry():
 
 main():
     test_leaf_shapes(); test_composites(); test_wrappers(); test_button()
-    test_distinct_uid_is_accepted(); test_fresh_cells_are_clean(); test_an_edit_marks_dirty()
+    test_distinct_uid_is_accepted(); test_duplicate_sibling_uids_are_refused()
+    test_leaf_with_children_is_refused(); test_invalid_child_depth_is_refused()
+    test_invalid_root_depth_is_refused(); test_constructors_stamp_nested_depths()
+    test_with_children_restamps_a_reparented_subtree()
+    test_shared_children_remain_a_valid_dag()
+    test_fresh_cells_are_clean(); test_an_edit_marks_dirty()
     test_ack_clears_and_is_idempotent(); test_setting_the_same_value_is_not_a_change()
     test_dirty_count_over_several(); test_frame_reports_a_clean_tree()
     test_frame_reports_dirty_cells(); test_status_is_a_one_liner(); test_describe_tree_renders()

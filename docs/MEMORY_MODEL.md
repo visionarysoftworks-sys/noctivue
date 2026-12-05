@@ -85,24 +85,22 @@ reference to a parent that is guaranteed to outlive it structurally).
 It trades tracing-GC pauses for cycle-awareness as the primary residual
 burden on the developer.
 
-## 4. UI State & Cycle Mitigation — Open Problem
+## 4. UI State & Cycle Mitigation — Prototype Decision
 
-This is explicitly **not** solved yet. Candidate directions
-(elaborated in UI_SPEC.md §3, cross-referenced from DECISIONS.md Issue 4):
+The `libs/ui` prototype keeps state in explicit cells outside its
+immutable widget graph. Parents strongly own children; widgets have no
+parent back-reference, so the widget tree itself cannot form a
+parent/child ARC cycle. Constructors and `with_children` return new
+nodes, and `validate_tree` checks shape, sibling IDs, and depth stamps.
+This closes the UI-M1 cycle gate for the prototype, not the general
+managed-mode cycle problem.
 
-1. Weak-by-default closure capture in UI contexts — rejected as a
-   general default (reintroduces null-like failure at a distance); see
-   DECISIONS.md Issue 4.
-2. A dedicated, value-oriented view-state model (state lives outside the
-   widget graph; widgets read it, they don't own it) — reduces cycle
-   surface area structurally rather than through reference discipline.
-3. Widget-tree-runtime-enforced ownership: parent strongly owns child,
-   child holds `unowned` parent pointer, enforced by the framework
-   rather than by a general language rule. **Currently the leading
-   candidate**, tracked for validation in the UI-S0/UI-S1 research spike
-   (ROADMAP.md).
-4. Fully explicit `weak`/`unowned` everywhere, no framework-provided
-   default.
+The separate `libs/ui/lib/ownership.nv` arena is an ownership semantics
+fixture: it demonstrates one `Unowned` parent link per non-root and tests
+that it does not retain the parent. It is not the actual widget tree.
+Weak-by-default closure capture remains rejected; general managed graphs
+still require explicit cycle-aware design.
+
 
 ## 5. Native-Mode Lifetime Annotation Syntax — Open
 

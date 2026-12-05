@@ -74,7 +74,12 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 /// (name, version, &[(dep-name, req, tier)], &[(path, content)]).
-type Pkg<'a> = (&'a str, &'a str, &'a [(&'a str, &'a str, &'a str)], &'a [(&'a str, &'a str)]);
+type Pkg<'a> = (
+    &'a str,
+    &'a str,
+    &'a [(&'a str, &'a str, &'a str)],
+    &'a [(&'a str, &'a str)],
+);
 
 /// Build a signed file index; returns its root.
 fn build_index(base: &Path, pkgs: &[Pkg]) -> PathBuf {
@@ -82,7 +87,11 @@ fn build_index(base: &Path, pkgs: &[Pkg]) -> PathBuf {
     let sk = SigningKey::from_bytes(&SEED);
     let pubkey = hex(&sk.verifying_key().to_bytes());
     std::fs::create_dir_all(root.join("_keys")).unwrap();
-    std::fs::write(root.join("_keys").join(format!("{KEY_ID}.pub")), format!("{pubkey}\n")).unwrap();
+    std::fs::write(
+        root.join("_keys").join(format!("{KEY_ID}.pub")),
+        format!("{pubkey}\n"),
+    )
+    .unwrap();
     for (name, version, deps, files) in pkgs {
         let vdir = root.join(name).join(version);
         std::fs::create_dir_all(&vdir).unwrap();
@@ -93,8 +102,14 @@ fn build_index(base: &Path, pkgs: &[Pkg]) -> PathBuf {
                 if *tier == "native" {
                     manifest.push_str(&format!("    {dname}: {req}\n"));
                 } else {
-                    let opt = if *tier == "foreign-runtime" { "\n        opt_in: true" } else { "" };
-                    manifest.push_str(&format!("    {dname}:\n        version: {req}\n        tier: {tier}{opt}\n"));
+                    let opt = if *tier == "foreign-runtime" {
+                        "\n        opt_in: true"
+                    } else {
+                        ""
+                    };
+                    manifest.push_str(&format!(
+                        "    {dname}:\n        version: {req}\n        tier: {tier}{opt}\n"
+                    ));
                 }
             }
         }
@@ -118,7 +133,11 @@ fn build_index(base: &Path, pkgs: &[Pkg]) -> PathBuf {
 }
 
 fn write_app(dir: &Path) {
-    std::fs::write(dir.join("nestpkg.nvpm"), "package:\n    name: myapp\n    version: 0.1.0\n").unwrap();
+    std::fs::write(
+        dir.join("nestpkg.nvpm"),
+        "package:\n    name: myapp\n    version: 0.1.0\n",
+    )
+    .unwrap();
 }
 
 // ── Cases ───────────────────────────────────────────────────────────────────
@@ -139,17 +158,30 @@ fn outdated_reports_newer_major_but_exits_zero() {
     // Caret `1.0.0` locks the highest satisfying 1.x (1.4.0); 2.0.0 is
     // available but out of range.
     let out = run_cli_in_keys(&dir, &keys, &["add", "leaf@1.0.0", "--index", &idx]);
-    assert_eq!(out.status.code(), Some(0), "stderr:\n{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 
     let out = run_cli_in_keys(&dir, &keys, &["outdated", "--index", &idx]);
     // Informational: exit 0 even though an update exists.
-    assert_eq!(out.status.code(), Some(0), "stderr:\n{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("name"), "header missing, got:\n{stdout}");
     assert!(stdout.contains("current"), "header missing, got:\n{stdout}");
     assert!(stdout.contains("latest"), "header missing, got:\n{stdout}");
     assert!(stdout.contains("leaf"), "got:\n{stdout}");
-    assert!(stdout.contains("1.4.0"), "current + latest-satisfying, got:\n{stdout}");
+    assert!(
+        stdout.contains("1.4.0"),
+        "current + latest-satisfying, got:\n{stdout}"
+    );
     assert!(stdout.contains("2.0.0"), "latest-available, got:\n{stdout}");
     cleanup(&base);
 }
@@ -181,12 +213,20 @@ fn outdated_up_to_date_row_and_path_row() {
     );
 
     let out = run_cli_in_keys(&dir, &keys, &["outdated", "--index", &idx]);
-    assert_eq!(out.status.code(), Some(0), "stderr:\n{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("leaf"), "got:\n{stdout}");
     assert!(stdout.contains("1.4.0"), "got:\n{stdout}");
     assert!(stdout.contains("sibling"), "got:\n{stdout}");
-    assert!(stdout.contains("local"), "path rows are local, got:\n{stdout}");
+    assert!(
+        stdout.contains("local"),
+        "path rows are local, got:\n{stdout}"
+    );
     cleanup(&base);
 }
 

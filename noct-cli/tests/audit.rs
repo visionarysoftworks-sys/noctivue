@@ -67,7 +67,9 @@ fn audit_shows_path_row_as_local() {
     std::fs::write(dir.join("nestpkg.nvpm"), APP_MANIFEST).unwrap();
     std::fs::write(dir.join("sibling").join("nestpkg.nvpm"), SIBLING_MANIFEST).unwrap();
     assert_eq!(
-        run_cli_in(&dir, &["add", "sibling", "--path", "sibling"]).status.code(),
+        run_cli_in(&dir, &["add", "sibling", "--path", "sibling"])
+            .status
+            .code(),
         Some(0)
     );
     let out = run_cli_in(&dir, &["audit"]);
@@ -76,7 +78,10 @@ fn audit_shows_path_row_as_local() {
     assert!(stdout.contains("sibling"), "got:\n{stdout}");
     assert!(stdout.contains("0.3.5"), "got:\n{stdout}");
     assert!(stdout.contains("native"), "got:\n{stdout}");
-    assert!(stdout.contains("local"), "path rows are local, got:\n{stdout}");
+    assert!(
+        stdout.contains("local"),
+        "path rows are local, got:\n{stdout}"
+    );
     assert!(stdout.contains("no vuln database"), "got:\n{stdout}");
     cleanup(&base);
 }
@@ -102,7 +107,9 @@ fn setup_sibling_project(dir: &Path) {
     std::fs::write(dir.join("nestpkg.nvpm"), APP_MANIFEST).unwrap();
     std::fs::write(dir.join("sibling").join("nestpkg.nvpm"), SIBLING_MANIFEST).unwrap();
     assert_eq!(
-        run_cli_in(&dir, &["add", "sibling", "--path", "sibling"]).status.code(),
+        run_cli_in(&dir, &["add", "sibling", "--path", "sibling"])
+            .status
+            .code(),
         Some(0)
     );
 }
@@ -214,7 +221,12 @@ fn audit_require_signed_accepts_local_path_rows() {
     let (base, dir) = scratch(false);
     setup_sibling_project(&dir);
     let out = run_cli_in(&dir, &["audit", "--require-signed"]);
-    assert_eq!(out.status.code(), Some(0), "stderr:\n{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     cleanup(&base);
 }
 
@@ -222,8 +234,16 @@ fn audit_require_signed_accepts_local_path_rows() {
 fn audit_require_signed_accepts_a_trusted_key() {
     let (base, dir) = scratch(false);
     let keys = signed_project(&dir, "# project keys\nkey:trusted\n");
-    let out = run_cli_in(&dir, &["audit", "--require-signed", "--trusted-keys", &keys]);
-    assert_eq!(out.status.code(), Some(0), "stderr:\n{}", String::from_utf8_lossy(&out.stderr));
+    let out = run_cli_in(
+        &dir,
+        &["audit", "--require-signed", "--trusted-keys", &keys],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     assert!(String::from_utf8_lossy(&out.stdout).contains("key:trusted"));
     cleanup(&base);
 }
@@ -232,11 +252,16 @@ fn audit_require_signed_accepts_a_trusted_key() {
 fn audit_require_signed_refuses_an_untrusted_key() {
     let (base, dir) = scratch(false);
     let keys = signed_project(&dir, "key:someone-else\n");
-    let out = run_cli_in(&dir, &["audit", "--require-signed", "--trusted-keys", &keys]);
+    let out = run_cli_in(
+        &dir,
+        &["audit", "--require-signed", "--trusted-keys", &keys],
+    );
     assert_eq!(out.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("untrusted key `key:trusted`"), "got:\n{stderr}");
+    assert!(
+        stderr.contains("untrusted key `key:trusted`"),
+        "got:\n{stderr}"
+    );
     assert!(stderr.contains("refusing"), "got:\n{stderr}");
     cleanup(&base);
 }
-

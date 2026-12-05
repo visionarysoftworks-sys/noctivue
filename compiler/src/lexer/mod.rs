@@ -120,7 +120,10 @@ impl<'src, 'sink> Lexer<'src, 'sink> {
     }
 
     fn push(&mut self, tok: Token, start: usize, end: usize) {
-        self.tokens.push(Spanned { node: tok, span: Span { start, end } });
+        self.tokens.push(Spanned {
+            node: tok,
+            span: Span { start, end },
+        });
     }
 
     /// Push a `Token::Newline` with the indent level encoded in `span.end`.
@@ -130,7 +133,10 @@ impl<'src, 'sink> Lexer<'src, 'sink> {
     fn push_newline(&mut self, newline_byte_offset: usize, indent_level: usize) {
         self.tokens.push(Spanned {
             node: Token::Newline,
-            span: Span { start: newline_byte_offset, end: indent_level },
+            span: Span {
+                start: newline_byte_offset,
+                end: indent_level,
+            },
         });
     }
 
@@ -224,14 +230,18 @@ impl<'src, 'sink> Lexer<'src, 'sink> {
                     }
                     continue;
                 }
-                b'/' if i + 1 < src.len() && (src.as_bytes()[i + 1] == b'/' || src.as_bytes()[i + 1] == b'*') => {
+                b'/' if i + 1 < src.len()
+                    && (src.as_bytes()[i + 1] == b'/' || src.as_bytes()[i + 1] == b'*') =>
+                {
                     // Comment-only line — skip to end of line and continue.
                     let is_block = src.as_bytes()[i + 1] == b'*';
                     if is_block {
                         // Skip block comment
                         i += 2;
                         loop {
-                            if i + 1 >= src.len() { break; }
+                            if i + 1 >= src.len() {
+                                break;
+                            }
                             if src.as_bytes()[i] == b'*' && src.as_bytes()[i + 1] == b'/' {
                                 i += 2;
                                 break;
@@ -426,6 +436,7 @@ impl<'src, 'sink> Lexer<'src, 'sink> {
             ',' => self.push(Token::Comma, start, self.pos),
             ';' => self.push(Token::Semi, start, self.pos),
             '#' => self.push(Token::Hash, start, self.pos),
+            '@' => self.push(Token::At, start, self.pos),
             '(' => {
                 self.paren_depth += 1;
                 self.push(Token::LParen, start, self.pos);
@@ -543,10 +554,7 @@ impl<'src, 'sink> Lexer<'src, 'sink> {
     fn scan_multiline_string(&mut self, start: usize) {
         let mut text = String::new();
         loop {
-            if self.peek() == Some('"')
-                && self.peek2() == Some('"')
-                && self.peek3() == Some('"')
-            {
+            if self.peek() == Some('"') && self.peek2() == Some('"') && self.peek3() == Some('"') {
                 self.advance();
                 self.advance();
                 self.advance();
@@ -556,7 +564,13 @@ impl<'src, 'sink> Lexer<'src, 'sink> {
                 None => {
                     self.sink.emit(
                         Diagnostic::error("unterminated multiline string literal")
-                            .with_span(Span { start, end: self.pos }, "starts here")
+                            .with_span(
+                                Span {
+                                    start,
+                                    end: self.pos,
+                                },
+                                "starts here",
+                            )
                             .with_code("E0001"),
                     );
                     break;
@@ -584,7 +598,13 @@ impl<'src, 'sink> Lexer<'src, 'sink> {
                 None | Some('\n') => {
                     self.sink.emit(
                         Diagnostic::error("unterminated string literal")
-                            .with_span(Span { start, end: self.pos }, "starts here")
+                            .with_span(
+                                Span {
+                                    start,
+                                    end: self.pos,
+                                },
+                                "starts here",
+                            )
                             .with_code("E0001"),
                     );
                     self.push(Token::StringLit(text), start, self.pos);
@@ -598,8 +618,14 @@ impl<'src, 'sink> Lexer<'src, 'sink> {
                 Some('\\') => {
                     self.advance();
                     match self.peek() {
-                        Some('{') => { self.advance(); text.push('{'); }
-                        Some('}') => { self.advance(); text.push('}'); }
+                        Some('{') => {
+                            self.advance();
+                            text.push('{');
+                        }
+                        Some('}') => {
+                            self.advance();
+                            text.push('}');
+                        }
                         _ => {
                             if let Some(c) = self.scan_escape(start) {
                                 text.push(c);
@@ -633,7 +659,10 @@ impl<'src, 'sink> Lexer<'src, 'sink> {
                     self.sink.emit(
                         Diagnostic::error("unterminated interpolated string literal")
                             .with_span(
-                                Span { start: close_start, end: self.pos },
+                                Span {
+                                    start: close_start,
+                                    end: self.pos,
+                                },
                                 "starts here",
                             )
                             .with_code("E0001"),
@@ -649,8 +678,14 @@ impl<'src, 'sink> Lexer<'src, 'sink> {
                 Some('\\') => {
                     self.advance();
                     match self.peek() {
-                        Some('{') => { self.advance(); text.push('{'); }
-                        Some('}') => { self.advance(); text.push('}'); }
+                        Some('{') => {
+                            self.advance();
+                            text.push('{');
+                        }
+                        Some('}') => {
+                            self.advance();
+                            text.push('}');
+                        }
                         _ => {
                             if let Some(c) = self.scan_escape(close_start) {
                                 text.push(c);
@@ -677,19 +712,25 @@ impl<'src, 'sink> Lexer<'src, 'sink> {
     fn scan_escape(&mut self, ctx_start: usize) -> Option<char> {
         let esc_start = self.pos;
         match self.advance() {
-            Some('n')  => Some('\n'),
-            Some('t')  => Some('\t'),
-            Some('r')  => Some('\r'),
+            Some('n') => Some('\n'),
+            Some('t') => Some('\t'),
+            Some('r') => Some('\r'),
             Some('\\') => Some('\\'),
             Some('\'') => Some('\''),
-            Some('"')  => Some('"'),
-            Some('0')  => Some('\0'),
-            Some('u')  => {
+            Some('"') => Some('"'),
+            Some('0') => Some('\0'),
+            Some('u') => {
                 if !self.eat('{') {
                     let end = self.pos;
                     self.sink.emit(
                         Diagnostic::error("expected `{` after `\\u` in Unicode escape")
-                            .with_span(Span { start: esc_start, end }, "here")
+                            .with_span(
+                                Span {
+                                    start: esc_start,
+                                    end,
+                                },
+                                "here",
+                            )
                             .with_code("E0001"),
                     );
                     return None;
@@ -703,7 +744,13 @@ impl<'src, 'sink> Lexer<'src, 'sink> {
                     let end = self.pos;
                     self.sink.emit(
                         Diagnostic::error("expected `}` to close Unicode escape")
-                            .with_span(Span { start: esc_start, end }, "here")
+                            .with_span(
+                                Span {
+                                    start: esc_start,
+                                    end,
+                                },
+                                "here",
+                            )
                             .with_code("E0001"),
                     );
                     return None;
@@ -714,11 +761,15 @@ impl<'src, 'sink> Lexer<'src, 'sink> {
                     None => {
                         let end = self.pos;
                         self.sink.emit(
-                            Diagnostic::error(format!(
-                                "invalid Unicode codepoint `\\u{{{hex}}}`"
-                            ))
-                            .with_span(Span { start: esc_start, end }, "here")
-                            .with_code("E0001"),
+                            Diagnostic::error(format!("invalid Unicode codepoint `\\u{{{hex}}}`"))
+                                .with_span(
+                                    Span {
+                                        start: esc_start,
+                                        end,
+                                    },
+                                    "here",
+                                )
+                                .with_code("E0001"),
                         );
                         None
                     }
@@ -728,7 +779,13 @@ impl<'src, 'sink> Lexer<'src, 'sink> {
                 let end = self.pos;
                 self.sink.emit(
                     Diagnostic::error(format!("unknown escape sequence `\\{c}`"))
-                        .with_span(Span { start: ctx_start, end }, "here")
+                        .with_span(
+                            Span {
+                                start: ctx_start,
+                                end,
+                            },
+                            "here",
+                        )
                         .with_code("E0001"),
                 );
                 None
@@ -737,7 +794,13 @@ impl<'src, 'sink> Lexer<'src, 'sink> {
                 let end = self.pos;
                 self.sink.emit(
                     Diagnostic::error("unexpected end of file in escape sequence")
-                        .with_span(Span { start: ctx_start, end }, "here")
+                        .with_span(
+                            Span {
+                                start: ctx_start,
+                                end,
+                            },
+                            "here",
+                        )
                         .with_code("E0001"),
                 );
                 None
@@ -754,7 +817,13 @@ impl<'src, 'sink> Lexer<'src, 'sink> {
             None => {
                 self.sink.emit(
                     Diagnostic::error("unterminated character literal")
-                        .with_span(Span { start, end: self.pos }, "here")
+                        .with_span(
+                            Span {
+                                start,
+                                end: self.pos,
+                            },
+                            "here",
+                        )
                         .with_code("E0001"),
                 );
                 return;
@@ -763,7 +832,13 @@ impl<'src, 'sink> Lexer<'src, 'sink> {
                 self.advance();
                 self.sink.emit(
                     Diagnostic::error("empty character literal")
-                        .with_span(Span { start, end: self.pos }, "here")
+                        .with_span(
+                            Span {
+                                start,
+                                end: self.pos,
+                            },
+                            "here",
+                        )
                         .with_code("E0001"),
                 );
                 return;
@@ -815,9 +890,7 @@ impl<'src, 'sink> Lexer<'src, 'sink> {
                 }
                 Some('o') | Some('O') => {
                     self.advance();
-                    return self.scan_int_radix(start, 8, |c| {
-                        matches!(c, '0'..='7' | '_')
-                    });
+                    return self.scan_int_radix(start, 8, |c| matches!(c, '0'..='7' | '_'));
                 }
                 Some('b') | Some('B') => {
                     self.advance();
@@ -828,7 +901,11 @@ impl<'src, 'sink> Lexer<'src, 'sink> {
         }
 
         // Consume remaining decimal digits and underscores.
-        while self.peek().map(|c| c.is_ascii_digit() || c == '_').unwrap_or(false) {
+        while self
+            .peek()
+            .map(|c| c.is_ascii_digit() || c == '_')
+            .unwrap_or(false)
+        {
             self.advance();
         }
 
@@ -882,7 +959,11 @@ impl<'src, 'sink> Lexer<'src, 'sink> {
     fn scan_float_tail(&mut self, start: usize) {
         if self.peek() == Some('.') && self.peek2().map(|c| c.is_ascii_digit()).unwrap_or(false) {
             self.advance(); // '.'
-            while self.peek().map(|c| c.is_ascii_digit() || c == '_').unwrap_or(false) {
+            while self
+                .peek()
+                .map(|c| c.is_ascii_digit() || c == '_')
+                .unwrap_or(false)
+            {
                 self.advance();
             }
         }
@@ -891,7 +972,11 @@ impl<'src, 'sink> Lexer<'src, 'sink> {
             if matches!(self.peek(), Some('+') | Some('-')) {
                 self.advance();
             }
-            while self.peek().map(|c| c.is_ascii_digit() || c == '_').unwrap_or(false) {
+            while self
+                .peek()
+                .map(|c| c.is_ascii_digit() || c == '_')
+                .unwrap_or(false)
+            {
                 self.advance();
             }
         }
@@ -943,60 +1028,60 @@ fn is_ident_continue(c: char) -> bool {
 fn keyword_or_ident(s: &str) -> Token {
     match s {
         // §7.1 Core keywords — `true`/`false` produce BoolLit, not keyword tokens
-        "as"       => Token::As,
-        "async"    => Token::Async,
-        "await"    => Token::Await,
-        "break"    => Token::Break,
-        "const"    => Token::Const,
+        "as" => Token::As,
+        "async" => Token::Async,
+        "await" => Token::Await,
+        "break" => Token::Break,
+        "const" => Token::Const,
         "continue" => Token::Continue,
-        "else"     => Token::Else,
-        "export"   => Token::Export,
-        "false"    => Token::BoolLit(false),
-        "for"      => Token::For,
-        "if"       => Token::If,
-        "import"   => Token::Import,
-        "in"       => Token::In,
-        "let"      => Token::Let,
-        "loop"     => Token::Loop,
-        "match"    => Token::Match,
-        "mod"      => Token::Mod,
-        "return"   => Token::Return,
-        "true"     => Token::BoolLit(true),
-        "use"      => Token::Use,
-        "var"      => Token::Var,
-        "while"    => Token::While,
+        "else" => Token::Else,
+        "export" => Token::Export,
+        "false" => Token::BoolLit(false),
+        "for" => Token::For,
+        "if" => Token::If,
+        "import" => Token::Import,
+        "in" => Token::In,
+        "let" => Token::Let,
+        "loop" => Token::Loop,
+        "match" => Token::Match,
+        "mod" => Token::Mod,
+        "return" => Token::Return,
+        "true" => Token::BoolLit(true),
+        "use" => Token::Use,
+        "var" => Token::Var,
+        "while" => Token::While,
 
         // §7.2 Type/system keywords
         "derive" => Token::Derive,
-        "enum"   => Token::Enum,
-        "fn"     => Token::Fn,
-        "impl"   => Token::Impl,
+        "enum" => Token::Enum,
+        "fn" => Token::Fn,
+        "impl" => Token::Impl,
         "struct" => Token::Struct,
-        "trait"  => Token::Trait,
-        "type"   => Token::Type,
+        "trait" => Token::Trait,
+        "type" => Token::Type,
         "unsafe" => Token::Unsafe,
 
         // §7.3 Memory/concurrency keywords
-        "owned"   => Token::Owned,
-        "borrow"  => Token::Borrow,
+        "owned" => Token::Owned,
+        "borrow" => Token::Borrow,
         "managed" => Token::Managed,
-        "weak"    => Token::Weak,
+        "weak" => Token::Weak,
         "unowned" => Token::Unowned,
-        "task"    => Token::Task,
+        "task" => Token::Task,
 
         // §7.4 Reserved-for-future-use keywords
-        "actor"    => Token::Actor,
-        "defer"    => Token::Defer,
-        "extern"   => Token::Extern,
-        "macro"    => Token::Macro,
-        "native"   => Token::Native,
+        "actor" => Token::Actor,
+        "defer" => Token::Defer,
+        "extern" => Token::Extern,
+        "macro" => Token::Macro,
+        "native" => Token::Native,
         "operator" => Token::Operator,
         "protocol" => Token::Protocol,
-        "reflect"  => Token::Reflect,
-        "spawn"    => Token::Spawn,
-        "static"   => Token::Static,
-        "where"    => Token::Where,
-        "yield"    => Token::Yield,
+        "reflect" => Token::Reflect,
+        "spawn" => Token::Spawn,
+        "static" => Token::Static,
+        "where" => Token::Where,
+        "yield" => Token::Yield,
 
         _ => Token::Ident(s.to_string()),
     }

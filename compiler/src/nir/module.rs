@@ -16,7 +16,12 @@ pub struct Block {
 
 impl Block {
     pub fn new(id: BlockId) -> Self {
-        Block { id, params: Vec::new(), instrs: Vec::new(), terminator: None }
+        Block {
+            id,
+            params: Vec::new(),
+            instrs: Vec::new(),
+            terminator: None,
+        }
     }
 
     pub fn add_instr(&mut self, instr: Instr) {
@@ -51,7 +56,15 @@ pub struct NirFunction {
 
 impl NirFunction {
     pub fn new(id: FuncId, name: String, sig: FuncSig, hir_name: String, is_extern: bool) -> Self {
-        NirFunction { id, name, sig, blocks: Vec::new(), hir_name, is_extern, is_exported: false }
+        NirFunction {
+            id,
+            name,
+            sig,
+            blocks: Vec::new(),
+            hir_name,
+            is_extern,
+            is_exported: false,
+        }
     }
 
     pub fn add_block(&mut self, block: Block) {
@@ -124,7 +137,9 @@ impl NirModule {
     }
 
     pub fn get_function(&self, name: &str) -> Option<&NirFunction> {
-        self.func_by_name.get(name).and_then(|id| self.functions.iter().find(|f| f.id == *id))
+        self.func_by_name
+            .get(name)
+            .and_then(|id| self.functions.iter().find(|f| f.id == *id))
     }
 
     pub fn get_function_mut(&mut self, name: &str) -> Option<&mut NirFunction> {
@@ -298,7 +313,11 @@ mod nir_text_tests {
         let entry = m.new_block_id();
         let dst = m.new_value_id();
         let mut block = Block::new(entry);
-        block.add_instr(Instr::Const { dst, value: ConstValue::Int(42), ty: int_ty() });
+        block.add_instr(Instr::Const {
+            dst,
+            value: ConstValue::Int(42),
+            ty: int_ty(),
+        });
         block.set_terminator(Instr::Return { val: Some(dst) });
         func.add_block(block);
         m.add_function(func);
@@ -338,7 +357,10 @@ functions:
     fn manifest_less_build_renders_a_dash_not_a_guess() {
         let text = to_nir_text(&sample_module(), &NirText::default()).expect("dump must render");
         assert!(text.contains("package: -\n"), "got:\n{text}");
-        assert!(text.contains("imports:\ntypes:\n"), "empty sections stay present:\n{text}");
+        assert!(
+            text.contains("imports:\ntypes:\n"),
+            "empty sections stay present:\n{text}"
+        );
     }
 
     #[test]
@@ -355,7 +377,13 @@ functions:
         module.functions[0].blocks[0].terminator = None;
         let err = to_nir_text(&module, &NirText::default())
             .expect_err("an unterminated block must not dump");
-        assert!(err.contains("no terminator"), "error should name the cause: {err}");
-        assert!(err.contains("answer"), "error should name the function: {err}");
+        assert!(
+            err.contains("no terminator"),
+            "error should name the cause: {err}"
+        );
+        assert!(
+            err.contains("answer"),
+            "error should name the function: {err}"
+        );
     }
 }

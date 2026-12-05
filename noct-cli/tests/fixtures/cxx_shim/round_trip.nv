@@ -1,0 +1,28 @@
+extern "C" export fn noctivue_cxx_round_trip() -> Int:
+    unsafe:
+        let item = noct_cxx_sample_Record_create(20)
+        let create_error = noct_cxx_sample_last_error()
+        let combined = noct_cxx_sample_combine(20, 22)
+        let combine_error = noct_cxx_sample_last_error()
+        let add_status = noct_cxx_sample_Record_add(item, 1)
+        let value = noct_cxx_sample_Record_value(item)
+        let value_error = noct_cxx_sample_last_error()
+        let thrown_value = noct_cxx_sample_Record_fail(item)
+        let thrown_error = noct_cxx_sample_last_error()
+        noct_cxx_sample_Record_destroy(item)
+    if create_error != 0:
+        return -1
+    if combine_error != 0:
+        return -5
+    if combined != 42:
+        return -6
+    if add_status != 0:
+        return -2
+    if value_error != 0:
+        return -3
+    if thrown_error != 1:
+        return -4
+    value
+
+main():
+    return

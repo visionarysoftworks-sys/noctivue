@@ -19,13 +19,20 @@ fn noct_bin() -> PathBuf {
 const CASE_TIMEOUT_SECS: u64 = 10;
 
 fn run_cli_in(dir: &Path, args: &[&str]) -> Output {
-    let child = Command::new(noct_bin())
+    run_cli_with_stdlib(dir, args, None)
+}
+
+fn run_cli_with_stdlib(dir: &Path, args: &[&str], stdlib: Option<&Path>) -> Output {
+    let mut command = Command::new(noct_bin());
+    command
         .args(args)
         .current_dir(dir)
         .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .expect("failed to spawn noct binary");
+        .stderr(std::process::Stdio::piped());
+    if let Some(stdlib) = stdlib {
+        command.env("NOCT_STDLIB", stdlib);
+    }
+    let child = command.spawn().expect("failed to spawn noct binary");
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let _ = tx.send(child.wait_with_output());
@@ -49,6 +56,26 @@ fn scratch_dir() -> PathBuf {
 
 fn cleanup(dir: &PathBuf) {
     let _ = std::fs::remove_dir_all(dir);
+}
+
+fn copy_dir_all(source: &Path, destination: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(destination)?;
+    for entry in std::fs::read_dir(source)? {
+        let entry = entry?;
+        let path = entry.path();
+        let target = destination.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir_all(&path, &target)?;
+        } else if entry.file_type()?.is_file() {
+            std::fs::copy(path, target)?;
+        } else {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("unsupported package entry `{}`", path.display()),
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn read(dir: &Path, rel: &str) -> String {
@@ -86,7 +113,7 @@ fn create_generates_canonical_tree_byte_exact() {
     );
     assert_eq!(
         read(&dir, "hello_world/README.md"),
-        "# hello_world\n\nCreated with `noct create`.\n\nRun and check it from this directory:\n\n    noct run lib/main.nv\n    noct test\n    noct fmt --check lib/main.nv tests/main_test.nv\n    noct lint lib/main.nv\n    noct build lib/main.nv\n"
+        "# hello_world\n\nCreated with `noct create`.\n\nRun and check it from this directory:\n\n    noct run\n    noct test\n    noct fmt --check lib/main.nv tests/main_test.nv\n    noct lint\n    noct build\n"
     );
     assert_eq!(
         read(&dir, "hello_world/.gitignore"),
@@ -100,6 +127,7 @@ fn create_generates_canonical_tree_byte_exact() {
          *.exe\n\
          *.nvc\n\
          *.nvir\n\
+         *.wasm\n\
          \n\
          # Secrets: `*.nv.env` files hold local credentials. `noct run`\n\
          # auto-loads them (process env always wins), so they belong in\n\
@@ -134,7 +162,7 @@ fn scaffolded_gitignore_keeps_the_lockfile_and_vendor_tracked() {
         .map(str::trim)
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
         .collect();
-    for expected in [".noct/", "*.exe", "*.nvc", "*.nvir", "*.nv.env"] {
+    for expected in [".noct/", "*.exe", "*.nvc", "*.nvir", "*.wasm", "*.nv.env"] {
         assert!(
             patterns.contains(&expected),
             "`.gitignore` must ignore `{expected}`, got:\n{ignore}"
@@ -168,6 +196,73 @@ fn create_output_runs_and_tests_pass() {
         String::from_utf8_lossy(&out.stdout),
         "Hello from demo_app!\n"
     );
+    let out = run_cli_in(&dir.join("demo_app"), &["run"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "default project entry failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "Hello from demo_app!\n"
+    );
+    let out = run_cli_in(&dir.join("demo_app"), &["run-vm"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "default VM project entry failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "Hello from demo_app!\n"
+    );
+    for command in ["ast", "diagnostics"] {
+        let out = run_cli_in(&dir.join("demo_app"), &[command]);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "default `{command}` failed:\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            String::from_utf8_lossy(&out.stdout).contains("lib/main.nv"),
+            "default `{command}` did not inspect the project entry: {}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+    }
+    let out = run_cli_in(&dir.join("demo_app"), &["lint"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "default project lint failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let out = run_cli_in(&dir.join("demo_app"), &["doc"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "default project documentation failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    std::fs::write(
+        dir.join("demo_app/lib/main.nv"),
+        "extern \"C\" export fn value() -> Int:\n    42\n\nmain():\n    return\n",
+    )
+    .expect("write wasm entry");
+    let out = run_cli_in(&dir.join("demo_app"), &["build", "--emit-wasm"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "default project build failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        dir.join("demo_app/lib/main.wasm").is_file(),
+        "build without a source path must emit beside lib/main.nv"
+    );
     // Smoke test passes (exit 0 proves its asserts).
     let out = run_cli_in(&dir, &["run", "demo_app/tests/main_test.nv"]);
     assert_eq!(
@@ -198,6 +293,57 @@ fn create_output_runs_and_tests_pass() {
 }
 
 #[test]
+fn built_in_ui_import_needs_no_manifest_dependency() {
+    let dir = scratch_dir();
+    assert_eq!(
+        run_cli_in(&dir, &["create", "ui_app"]).status.code(),
+        Some(0)
+    );
+    let project = dir.join("ui_app");
+    let sdk_stdlib = dir.join("sdk").join("lib").join("noctivue").join("stdlib");
+    let package_lib = sdk_stdlib.join("packages").join("ui").join("lib");
+    let source_lib = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("workspace root")
+        .join("libs")
+        .join("ui")
+        .join("lib");
+    copy_dir_all(&source_lib, &package_lib).expect("stage UI package in SDK layout");
+    let barrel = package_lib.join("main.nv");
+    let mut staged_barrel = std::fs::read_to_string(&barrel).expect("read staged UI barrel");
+    staged_barrel.push_str("\nexport fn sdk_layout_marker() -> Int:\n    73\n");
+    std::fs::write(&barrel, staged_barrel).expect("mark the staged SDK copy");
+
+    let source = "import @ui\n\nmanaged fn build_ui() -> Arc<Widget>:\n    column([text(\"built-in UI\")])\n\nmain():\n    let root = build_ui()\n    let cells: [Cell] = [count_cell(2)]\n    match frame(root, cells):\n        Ok(report): println(report)\n        Err(problem): println(problem)\n    println(\"sdk:{sdk_layout_marker()}\")\n";
+    std::fs::write(project.join("lib/main.nv"), source).expect("write project entry");
+
+    let before_manifest =
+        std::fs::read_to_string(project.join("nestpkg.nvpm")).expect("read manifest");
+    let out = run_cli_with_stdlib(&project, &["run"], Some(&sdk_stdlib));
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "built-in import failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("frame: 2 nodes, up to date"),
+        "unexpected output:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("sdk:73"),
+        "did not use the staged SDK package:\n{stdout}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(project.join("nestpkg.nvpm")).expect("reread manifest"),
+        before_manifest,
+        "built-in imports must not add package dependencies"
+    );
+    cleanup(&dir);
+}
+
+#[test]
 fn create_template_ci_adds_a_real_ci_workflow() {
     let dir = scratch_dir();
     assert_eq!(
@@ -213,9 +359,8 @@ fn create_template_ci_adds_a_real_ci_workflow() {
     assert!(text.contains("path: .noctivue-toolchain"));
     assert!(text
         .contains("--locked --manifest-path .noctivue-toolchain/Cargo.toml -p noct-cli -- test"));
-    assert!(text.contains("-- build lib/main.nv --out .noct/ci-smoke"));
-    assert!(text.contains("-- run lib/main.nv"));
-    assert!(text.contains("-- run lib/main.nv"));
+    assert!(text.contains("-- build --out .noct/ci-smoke"));
+    assert!(text.contains("-- run\n"));
     assert!(!text.contains("cargo build --workspace"));
     assert!(!text.contains("cargo test --workspace"));
     cleanup(&dir);

@@ -454,12 +454,7 @@ fn encode_elem(cx: &Cx, elem: Expr, kind: &FieldKind) -> Expr {
 /// Statements encoding a list value: loop into a bracketed,
 /// comma-separated accumulator, then append the `"key":<arr>` pair
 /// to `out`. Used for direct list fields and `Some` payloads alike.
-fn emit_list_encode(
-    cx: &mut Cx,
-    access: Expr,
-    elem: &FieldKind,
-    key: Expr,
-) -> Vec<Stmt> {
+fn emit_list_encode(cx: &mut Cx, access: Expr, elem: &FieldKind, key: Expr) -> Vec<Stmt> {
     let arr = cx.fresh("arr");
     let flag = cx.fresh("first");
     let x = cx.fresh("x");
@@ -469,7 +464,10 @@ fn emit_list_encode(
             vec![cx.assign(&flag, cx.lit_bool(false))],
             vec![cx.assign(&arr, cx.add(cx.ident(&arr), cx.lit_str(",")))],
         ),
-        cx.assign(&arr, cx.add(cx.ident(&arr), encode_elem(cx, cx.ident(&x), elem))),
+        cx.assign(
+            &arr,
+            cx.add(cx.ident(&arr), encode_elem(cx, cx.ident(&x), elem)),
+        ),
     ];
     vec![
         cx.var(arr.clone(), None, cx.lit_str("[")),
@@ -558,7 +556,10 @@ fn build_to_json(tname: &str, fields: &[(String, FieldKind)], span: &Span) -> Fu
             _ => {
                 stmts.push(cx.assign(
                     "out",
-                    cx.add(cx.ident("out"), cx.add(key, encode_value(&cx, access, kind))),
+                    cx.add(
+                        cx.ident("out"),
+                        cx.add(key, encode_value(&cx, access, kind)),
+                    ),
                 ));
             }
         }
@@ -574,7 +575,11 @@ fn build_to_json(tname: &str, fields: &[(String, FieldKind)], span: &Span) -> Fu
             default: None,
             span: span.clone(),
         }],
-        return_ty: Some(TypeExpr::Named("String".to_string(), Vec::new(), span.clone())),
+        return_ty: Some(TypeExpr::Named(
+            "String".to_string(),
+            Vec::new(),
+            span.clone(),
+        )),
         body: FunctionBody::Block(Block {
             stmts,
             span: span.clone(),
@@ -741,10 +746,7 @@ fn decode_list_body(
             stmts.push(cx.while_loop(
                 cx.lt(cx.ident(&i), cx.ident(&n)),
                 vec![cx.match_result(
-                    cx.call(
-                        "doc_get_index_builtin",
-                        vec![cx.ident(arr), cx.ident(&i)],
-                    ),
+                    cx.call("doc_get_index_builtin", vec![cx.ident(arr), cx.ident(&i)]),
                     &t,
                     while_body,
                     Some(&e),
@@ -980,7 +982,11 @@ fn build_from_json(tname: &str, fields: &[(String, FieldKind)], span: &Span) -> 
 fn marker_impl(trait_name: &str, target: &str, span: &Span) -> Item {
     Item::Impl(ImplBlock {
         ty: TypeExpr::Named(target.to_string(), Vec::new(), span.clone()),
-        for_trait: Some(TypeExpr::Named(trait_name.to_string(), Vec::new(), span.clone())),
+        for_trait: Some(TypeExpr::Named(
+            trait_name.to_string(),
+            Vec::new(),
+            span.clone(),
+        )),
         methods: Vec::new(),
         span: span.clone(),
     })
@@ -1089,7 +1095,11 @@ pub fn expand_derives(program: Program, sink: &mut DiagnosticSink) -> Program {
                 struct_names.insert(s.name.clone());
                 structs.insert(
                     s.name.clone(),
-                    (s.fields.clone(), s.span.clone(), !s.generic_params.is_empty()),
+                    (
+                        s.fields.clone(),
+                        s.span.clone(),
+                        !s.generic_params.is_empty(),
+                    ),
                 );
             }
             Item::Enum(e) => {
@@ -1143,12 +1153,9 @@ pub fn expand_derives(program: Program, sink: &mut DiagnosticSink) -> Program {
                     format!("unknown type `{}`", d.target)
                 };
                 sink.emit(
-                    Diagnostic::error(format!(
-                        "cannot derive {}: {hint}",
-                        d.trait_name
-                    ))
-                    .with_span(d.span.clone(), "here")
-                    .with_code("E0322"),
+                    Diagnostic::error(format!("cannot derive {}: {hint}", d.trait_name))
+                        .with_span(d.span.clone(), "here")
+                        .with_code("E0322"),
                 );
                 continue;
             }
@@ -1228,7 +1235,16 @@ pub fn expand_derives(program: Program, sink: &mut DiagnosticSink) -> Program {
         };
         let mut ok = true;
         for (fname, kind) in &v.fields {
-            if !check_kind(kind, &v.target, fname, &v.trait_name, dir_set, &struct_names, sink, &v.span) {
+            if !check_kind(
+                kind,
+                &v.target,
+                fname,
+                &v.trait_name,
+                dir_set,
+                &struct_names,
+                sink,
+                &v.span,
+            ) {
                 ok = false;
             }
         }
@@ -1285,7 +1301,9 @@ pub fn expand_derives(program: Program, sink: &mut DiagnosticSink) -> Program {
         if v.trait_name == SERIALIZE {
             items.push(Item::Function(build_to_json(&v.target, &v.fields, &v.span)));
         } else {
-            items.push(Item::Function(build_from_json(&v.target, &v.fields, &v.span)));
+            items.push(Item::Function(build_from_json(
+                &v.target, &v.fields, &v.span,
+            )));
         }
         items.push(marker_impl(&v.trait_name, &v.target, &v.span));
     }

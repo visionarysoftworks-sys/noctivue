@@ -27,11 +27,15 @@ This is implemented and tested.
 import http
 import json::Parser
 import mypackage::utils as utils
+import @ui
 ```
 
 - `import path` brings a module into scope under its own name.
 - `import path::Item` brings a specific item into scope.
 - `as` renames the imported binding.
+- `import @name` imports a built-in SDK package's `lib/main.nv` entry point.
+  Built-in packages are available without `nestpkg.nvpm` dependencies;
+  their entry point must re-export the public API the package intends to expose.
 
 ## 3. Export
 
@@ -59,6 +63,37 @@ the import edge. Registry and Git fetching remain package-manager work. The
 designated home for third-party packages is the Noctivue registry at
 https://github.com/noctivue-language/registry (see TOOLCHAIN.md §3 for its
 signing/integrity preconditions and the current local-index behaviour).
+
+The SDK standard-library root is `<sdk>/lib/noctivue/stdlib` (relative to
+the `bin/` directory containing `noct`); `NOCT_STDLIB` overrides that root
+for development and hermetic builds. Its `packages/<name>/lib/main.nv`
+directory is the installation location for built-in packages. For example,
+`import @ui` resolves to
+`<stdlib>/packages/ui/lib/main.nv`, loads its import graph, and brings its
+exported entry-point surface into scope. During a source checkout, the
+resolver uses the repository's `libs/<name>/lib/` package trees when no
+installed package exists, so the checked-in library is exercised directly
+without copying it into `stdlib/`.
+
+The `@` namespace is reserved: `@name` never falls back to a project,
+vendor, or registry package. Use ordinary imports for those dependencies.
+
+### Built-in package catalog (planned)
+
+The `@` prefix selects the SDK's built-in package namespace; it does not
+itself provide a catalog or make an arbitrary package part of the supported
+stdlib. Today, built-in resolution maps `@name` to the corresponding package
+directory under `stdlib/packages/` (or to `libs/<name>/lib/` in a source
+checkout). There is not yet a separate catalog or allowlist.
+
+Catalog development is a separate SDK task. The catalog should explicitly
+record the supported built-in package names and their public entry points,
+be shipped beside the stdlib, and be consulted by package resolution or SDK
+validation. It must remain distinct from `nestpkg.nvpm`: importing `@name`
+must not add a project dependency or invoke third-party package resolution.
+The catalog's filename, schema, version policy, and behavior for packages
+missing from an installation remain to be designed; the directory layout
+above is the current resolution contract, not a catalog format.
 
 Directory modules: when `a/b.nv` does not exist, `import a::b` falls
 back to `a/b/<last>.nv` then `a/b/mod.nv` (exact files always win),

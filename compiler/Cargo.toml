@@ -24,6 +24,7 @@ cranelift-frontend = "0.135.1"
 cranelift-module = "0.135.1"
 cranelift-object = "0.135.1"
 target-lexicon = "0.13"
+wasm-encoder = "0.264.0"
 
 [[bin]]
 name = "gen_syntax_highlighting"

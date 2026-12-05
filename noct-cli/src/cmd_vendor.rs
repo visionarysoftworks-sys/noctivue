@@ -36,13 +36,17 @@ pub fn run(args: &[String]) -> i32 {
         if a == "--dir" {
             i += 1;
             if i >= args.len() {
-                eprintln!("noct vendor: --dir requires a value (usage: noct vendor [--dir <path>])");
+                eprintln!(
+                    "noct vendor: --dir requires a value (usage: noct vendor [--dir <path>])"
+                );
                 return 1;
             }
             dir = PathBuf::from(&args[i]);
         } else if let Some(p) = a.strip_prefix("--dir=") {
             if p.is_empty() {
-                eprintln!("noct vendor: --dir requires a value (usage: noct vendor [--dir <path>])");
+                eprintln!(
+                    "noct vendor: --dir requires a value (usage: noct vendor [--dir <path>])"
+                );
                 return 1;
             }
             dir = PathBuf::from(p);
@@ -56,7 +60,15 @@ pub fn run(args: &[String]) -> i32 {
         i += 1;
     }
 
-    let lock_text = match fs::read_to_string(Path::new("nestpkg.lock")) {
+    let lock_path = match crate::workspace::shared_lock_path(Path::new(".")) {
+        Ok(Some(path)) => path,
+        Ok(None) => PathBuf::from("nestpkg.lock"),
+        Err(error) => {
+            eprintln!("noct vendor: {error}");
+            return 1;
+        }
+    };
+    let lock_text = match fs::read_to_string(&lock_path) {
         Ok(t) => t,
         Err(_) => {
             eprintln!("noct vendor: no nestpkg.lock in current directory (run `noct add` first)");
@@ -86,7 +98,20 @@ pub fn run(args: &[String]) -> i32 {
     for pkg in &lock.packages {
         let dest = dir.join(format!("{}-{}", pkg.name, pkg.version));
         let (result, notice) = match &pkg.source {
-            Source::Path(p) => (vendor_path(&pkg.name, Path::new(p), &dest), None),
+            Source::Path(p) => {
+                let source = match crate::workspace::resolve_path_dependency(
+                    Path::new("."),
+                    &pkg.name,
+                    p,
+                ) {
+                    Ok(path) => path,
+                    Err(error) => {
+                        eprintln!("noct vendor: {error}");
+                        return 1;
+                    }
+                };
+                (vendor_path(&pkg.name, &source, &dest), None)
+            }
             Source::Registry => match vendor_registry(pkg, &store, &dest) {
                 Ok(notice) => (Ok(()), notice),
                 Err(e) => (Err(e), None),
@@ -181,8 +206,7 @@ fn vendor_path(name: &str, source: &Path, dest: &Path) -> Result<(), String> {
 /// clearing it first so re-runs are byte-identical.
 fn write_entries(entries: &[(String, Vec<u8>)], dest: &Path) -> Result<(), String> {
     if dest.exists() {
-        fs::remove_dir_all(dest)
-            .map_err(|e| format!("cannot clear {}: {e}", dest.display()))?;
+        fs::remove_dir_all(dest).map_err(|e| format!("cannot clear {}: {e}", dest.display()))?;
     }
     fs::create_dir_all(dest).map_err(|e| format!("cannot create {}: {e}", dest.display()))?;
     for (rel, bytes) in entries {
@@ -202,14 +226,12 @@ fn copy_tree(src: &Path, dest: &Path) -> Result<(), String> {
         return Err(format!("source directory {} not found", src.display()));
     }
     if dest.exists() {
-        fs::remove_dir_all(dest)
-            .map_err(|e| format!("cannot clear {}: {e}", dest.display()))?;
+        fs::remove_dir_all(dest).map_err(|e| format!("cannot clear {}: {e}", dest.display()))?;
     }
     let mut stack = vec![(src.to_path_buf(), dest.to_path_buf())];
     while let Some((s, d)) = stack.pop() {
         fs::create_dir_all(&d).map_err(|e| format!("cannot create {}: {e}", d.display()))?;
-        let entries =
-            fs::read_dir(&s).map_err(|e| format!("cannot read {}: {e}", s.display()))?;
+        let entries = fs::read_dir(&s).map_err(|e| format!("cannot read {}: {e}", s.display()))?;
         for entry in entries {
             let entry = entry.map_err(|e| format!("cannot read dir entry: {e}"))?;
             let (child_src, child_dst) = (entry.path(), d.join(entry.file_name()));

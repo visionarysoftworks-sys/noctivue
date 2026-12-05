@@ -284,14 +284,15 @@ fn check_expr(
             // has no explicit reference syntax yet, and functions cannot
             // mutate caller-owned values through their parameters.
         }
-        TypedExprKind::BinOp { left, right, .. }
-        | TypedExprKind::Coalesce { left, right } => {
+        TypedExprKind::BinOp { left, right, .. } | TypedExprKind::Coalesce { left, right } => {
             check_expr(left, bindings, copy_structs, sink);
             check_expr(right, bindings, copy_structs, sink);
         }
         TypedExprKind::UnaryOp { operand, .. }
         | TypedExprKind::Try(operand)
-        | TypedExprKind::Member { object: operand, .. }
+        | TypedExprKind::Member {
+            object: operand, ..
+        }
         | TypedExprKind::Spread(operand) => check_expr(operand, bindings, copy_structs, sink),
         TypedExprKind::Some(inner) | TypedExprKind::Ok(inner) | TypedExprKind::Err(inner) => {
             check_expr(inner, bindings, copy_structs, sink)

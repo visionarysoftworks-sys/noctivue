@@ -230,18 +230,15 @@ fn coerce_numeric_literal(expr: &mut TypedExpr, expected: &Ty) {
                 }
             }
         }
-        TypedExprKind::BinOp {
-            op,
-            left,
-            right,
-        } if matches!(
-            op,
-            crate::ast::BinOp::Add
-                | crate::ast::BinOp::Sub
-                | crate::ast::BinOp::Mul
-                | crate::ast::BinOp::Div
-                | crate::ast::BinOp::Rem
-        ) && (expected.is_integer() || expected.is_float()) =>
+        TypedExprKind::BinOp { op, left, right }
+            if matches!(
+                op,
+                crate::ast::BinOp::Add
+                    | crate::ast::BinOp::Sub
+                    | crate::ast::BinOp::Mul
+                    | crate::ast::BinOp::Div
+                    | crate::ast::BinOp::Rem
+            ) && (expected.is_integer() || expected.is_float()) =>
         {
             coerce_numeric_literal(left, expected);
             coerce_numeric_literal(right, expected);
