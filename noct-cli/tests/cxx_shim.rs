@@ -213,7 +213,7 @@ fn cxx_shim_generates_bindings_and_round_trips_under_asan() {
     }
     if cfg!(target_os = "linux") {
         println!("cargo:rustc-link-arg=-fsanitize=address");
-        println!("cargo:rustc-link-lib=dylib=stdc++");
+        println!("cargo:rustc-link-arg=-lstdc++");
     }
 }
 "#,
