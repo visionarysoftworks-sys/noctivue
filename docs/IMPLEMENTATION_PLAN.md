@@ -611,9 +611,9 @@ developer using only public tooling.
 10. **Gated C++ interop shim tier** — the JSON binding approach in FFI.md
     §9 is implemented as `noct cxx-shim`. The generated C-ABI wrapper and
     matching Noctivue declarations keep C++ objects opaque and translate
-    exceptions. The end-to-end fixture is implemented; the sanitizer/hosted
-    CI gate remains open. No arbitrary header parsing, templates, multiple
-    inheritance, or by-value C++ objects in v1.
+    exceptions. The end-to-end fixture passed its Linux ASan hosted-CI gate
+    in run `47547611965` on `d379557`. No arbitrary header parsing, templates,
+    multiple inheritance, or by-value C++ objects are supported in v1.
 11. **Workspace/multi-package support — complete.** Workspace resolution
     and a shared lockfile support packages in one repository; see
     `TOOLCHAIN.md` for current workspace behavior and limits.
@@ -636,17 +636,17 @@ developer using only public tooling.
   as `noct run`, including persistent declarations; script mode remains
   available without project scaffolding.
 - The FFI.md §9 exit criterion (C++ shim round-trip under a sanitizer in
-  hosted CI) remains open until the CI evidence is recorded.
+  hosted CI) passed in run `47547611965` on `d379557`.
 - A multi-package workspace builds, tests, and locks dependencies
   consistently across its member packages via `noct`.
 
-**M6 scope boundary (2026-12-05):** M6 closure covers the implemented,
-locally tested backend and interop subsets above, subject to the pending
-post-`ebcde9f` hosted CI gate. Aggregate-by-value C ABI signatures and
-cross-target final linking are explicitly deferred and are not closure
-criteria. The WASM host ABI remains provisional rather than a stabilized
-cross-runtime contract; compiling `libs/ui` to WASM and WIT/component
-integration (`Tier::WasmComponent`) are later work, not M6 deliverables.
+**M6 scope boundary (2026-12-05):** The implemented and tested M6 subsets
+passed hosted CI run `47547611965` on `d379557`. Aggregate-by-value C ABI
+signatures and cross-target final linking are explicitly deferred and are
+not closure criteria. The WASM host ABI remains provisional rather than a
+stabilized cross-runtime contract; compiling `libs/ui` to WASM and
+WIT/component integration (`Tier::WasmComponent`) are later work, not M6
+deliverables.
 
 **Status log (2026-12-02, amended 2026-12-03):** M6 implementation is
 underway by user direction. The hosted M5 deployment evidence passed, and
@@ -707,22 +707,15 @@ workspace support, and the freestanding v1 object profile are complete and
 are no longer open M6 items. The WASM backend now emits a host-import ABI,
 linear memory and heap base, static UTF-8 strings, string operations, and
 slot-based aggregate values. Its Node parity fixture compares supported
-output with both the interpreter and NIR VM. This backend slice remains in
-progress: the host ABI is not yet a stabilized cross-runtime contract, the
-browser demo still uses scalar exports and JavaScript DOM glue, and WASM does
-not yet compile `libs/ui`. The C++ shim implementation and round-trip fixture
-are present, but its sanitizer/hosted-CI gate remains open as documented in
-`FFI.md` §9. Hosted workflow `47008383783` passed the `EarlyReturn` slice;
-this closes that specific CI question. Local WASM smoke, build/parity, and LLVM
-smoke/build suites pass, and the ignored Playwright browser smoke test passes
-locally. The Windows C++ shim round-trip test passes without ASan enabled. The
-latest hosted CI result (`47506362537`, on `ebcde9f`) predates the current
-M6 additions. Hosted run `47547149995` on `58db45d` passed the WASM compiler
-smoke tests but failed the Linux C++ shim ASan test at final linking because
-`-lstdc++` was ordered before the C++ objects. The follow-up fixes that
-link-order issue; a new hosted run is required. Since `cargo test --workspace`
-failed, the later WASM build/parity and Playwright workflow steps did not run
-in that hosted attempt; their local suites pass.
+output with both the interpreter and NIR VM. Hosted CI run `47547611965` on
+`d379557` passed `cargo test --workspace`, including the Linux C++ shim ASan
+round-trip, the WASM compiler and CLI parity suites, and the separately
+configured Playwright browser smoke test. An earlier run (`47547149995` on
+`58db45d`) exposed a C++ runtime link-order failure; `d379557` corrected it.
+This closes M6's scoped hosted gates. The WASM host ABI remains provisional,
+the browser demo still uses scalar exports and JavaScript DOM glue, and WASM
+does not compile `libs/ui`; these are explicitly later work, not M6 exit
+criteria.
 
 ## 11. Phase 8 — M7: Cross-Ecosystem Package Interop
 

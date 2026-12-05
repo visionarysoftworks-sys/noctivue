@@ -94,8 +94,9 @@ concern (TOOLCHAIN.md), not a language-level construct.
 
 C++ has no stable, portable ABI the way C does, so "C++ interop" is a
 different problem from §1–8, not a variation on it — there is no single
-type-mapping table to write. **Status: Experimental; sanitizer gate
-pending.** This generated-source tier is not a general C++ ABI guarantee.
+type-mapping table to write. **Status: Experimental; M6 Linux ASan gate
+passed in hosted CI run `47547611965` on `d379557`.** This generated-source
+tier is not a general C++ ABI guarantee.
 
 ### Approved v1 binding contract
 
@@ -171,8 +172,7 @@ round-trip on that host but is not sanitizer evidence. Hosted CI run
 `47547149995` on `58db45d` reached the Linux ASan test but failed at final
 linking: `-lstdc++` preceded the C++ objects and was discarded under
 `--as-needed`. The test harness now emits the C++ runtime link argument after
-the objects; this fix requires a new hosted run and does not yet close the
-sanitizer gate.
+the objects; the follow-up run `47547611965` passed the Linux ASan test.
 
 **Explicitly out of scope for the first cut:** C++ templates/generics,
 multiple inheritance, overloaded/operator APIs, and C++ objects passed
@@ -187,9 +187,9 @@ called from Noctivue through a generated shim, round-tripping a
 non-trivial object without a memory-safety violation under AddressSanitizer.
 The test also verifies exception/status handling and deterministic
 destruction. The generated-shim implementation is in place; the gate
-remains Experimental until the sanitizer integration passes CI on a commit
-containing the corrected test and workflow changes. It does not add general
-C++ ABI compatibility to the core language.
+passed in hosted CI run `47547611965` on `d379557`. The bounded tier remains
+Experimental and does not add general C++ ABI compatibility to the core
+language.
 
 ## 10. Native C ABI Exports
 

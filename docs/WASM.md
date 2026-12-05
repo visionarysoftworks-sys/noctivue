@@ -115,6 +115,9 @@ tests validate the documented imports and layouts in the Node harness; they do
 not yet establish behavior across independent hosts or cover every interaction
 between imports, strings, and aggregates. Node is a test/runtime host
 dependency; the compiler itself uses `wasm-encoder`.
+Hosted CI run `47547611965` on `d379557` passed the compiler smoke tests,
+Node build/parity suite, and browser smoke test. The browser test exercises
+the scalar-export DOM adapter, not `libs/ui`.
 
 `examples/wasm_ui_demo` builds a dashboard module from numeric scalar exports
 and loads it in Chromium. A small JavaScript adapter turns those values into
