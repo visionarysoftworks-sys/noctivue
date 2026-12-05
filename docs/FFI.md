@@ -167,9 +167,12 @@ link/run check.
 
 The current Windows worktree has also passed `cargo test -p noct-cli --test
 cxx_shim` without `NOCT_CXX_SHIM_ASAN=1`; this confirms the generated-shim
-round-trip on that host but is not sanitizer evidence. The latest hosted CI
-result predates the current uncommitted shim test and workflow changes, so the
-Linux ASan gate remains open until those changes run successfully in hosted CI.
+round-trip on that host but is not sanitizer evidence. Hosted CI run
+`47547149995` on `58db45d` reached the Linux ASan test but failed at final
+linking: `-lstdc++` preceded the C++ objects and was discarded under
+`--as-needed`. The test harness now emits the C++ runtime link argument after
+the objects; this fix requires a new hosted run and does not yet close the
+sanitizer gate.
 
 **Explicitly out of scope for the first cut:** C++ templates/generics,
 multiple inheritance, overloaded/operator APIs, and C++ objects passed
@@ -185,8 +188,8 @@ non-trivial object without a memory-safety violation under AddressSanitizer.
 The test also verifies exception/status handling and deterministic
 destruction. The generated-shim implementation is in place; the gate
 remains Experimental until the sanitizer integration passes CI on a commit
-containing the current test and workflow changes. It does not add general C++
-ABI compatibility to the core language.
+containing the corrected test and workflow changes. It does not add general
+C++ ABI compatibility to the core language.
 
 ## 10. Native C ABI Exports
 

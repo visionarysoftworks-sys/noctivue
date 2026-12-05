@@ -717,9 +717,12 @@ this closes that specific CI question. Local WASM smoke, build/parity, and LLVM
 smoke/build suites pass, and the ignored Playwright browser smoke test passes
 locally. The Windows C++ shim round-trip test passes without ASan enabled. The
 latest hosted CI result (`47506362537`, on `ebcde9f`) predates the current
-uncommitted WASM, C++ shim, and workflow changes; updated hosted WASM/browser
-coverage and the Linux ASan round-trip remain unverified until those changes
-are committed and run in CI.
+M6 additions. Hosted run `47547149995` on `58db45d` passed the WASM compiler
+smoke tests but failed the Linux C++ shim ASan test at final linking because
+`-lstdc++` was ordered before the C++ objects. The follow-up fixes that
+link-order issue; a new hosted run is required. Since `cargo test --workspace`
+failed, the later WASM build/parity and Playwright workflow steps did not run
+in that hosted attempt; their local suites pass.
 
 ## 11. Phase 8 — M7: Cross-Ecosystem Package Interop
 
