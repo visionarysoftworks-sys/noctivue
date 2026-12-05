@@ -41,7 +41,8 @@ fn run_cli_in(dir: &Path, args: &[&str]) -> Output {
 
 fn scratch() -> PathBuf {
     let id = COUNTER.fetch_add(1, Ordering::SeqCst);
-    let dir = std::env::temp_dir().join(format!("noctivue-completions-{}-{id}", std::process::id()));
+    let dir =
+        std::env::temp_dir().join(format!("noctivue-completions-{}-{id}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
@@ -98,10 +99,7 @@ fn completions_each_shell_lists_commands_and_files() {
                 "{shell} stub over-claims flag completion `{flag}`, got:\n{stdout}"
             );
         }
-        assert!(
-            !stdout.trim().is_empty(),
-            "{shell} stub must not be empty"
-        );
+        assert!(!stdout.trim().is_empty(), "{shell} stub must not be empty");
     }
     cleanup(&dir);
 }
@@ -113,9 +111,18 @@ fn completions_rejects_unknown_shell() {
     assert_eq!(out.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("unsupported shell"), "got:\n{stderr}");
-    assert!(stderr.contains("csh"), "must echo the bad name, got:\n{stderr}");
-    assert!(stderr.contains("bash"), "must list supported shells, got:\n{stderr}");
-    assert!(out.stdout.is_empty(), "usage errors go to stderr, not stdout");
+    assert!(
+        stderr.contains("csh"),
+        "must echo the bad name, got:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("bash"),
+        "must list supported shells, got:\n{stderr}"
+    );
+    assert!(
+        out.stdout.is_empty(),
+        "usage errors go to stderr, not stdout"
+    );
     cleanup(&dir);
 }
 

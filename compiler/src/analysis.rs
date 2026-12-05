@@ -266,14 +266,12 @@ pub fn diagnostic_to_lsp(
             diag.labels
                 .iter()
                 .skip(1)
-                .map(|label| {
-                    lsp_types::DiagnosticRelatedInformation {
-                        location: lsp_types::Location {
-                            uri: uri.clone(),
-                            range: span_to_range(source, &label.span),
-                        },
-                        message: label.message.clone(),
-                    }
+                .map(|label| lsp_types::DiagnosticRelatedInformation {
+                    location: lsp_types::Location {
+                        uri: uri.clone(),
+                        range: span_to_range(source, &label.span),
+                    },
+                    message: label.message.clone(),
                 })
                 .collect(),
         )
@@ -312,7 +310,10 @@ fn byte_offset_to_position(source: &str, offset: usize) -> BytePosition {
             line_start = i + 1;
         }
     }
-    let character: usize = source[line_start..offset].chars().map(|c| c.len_utf16()).sum();
+    let character: usize = source[line_start..offset]
+        .chars()
+        .map(|c| c.len_utf16())
+        .sum();
     BytePosition { line, character }
 }
 
@@ -392,10 +393,8 @@ pub fn collect_definitions(resolved: &Program) -> Vec<Definition> {
             // declared (and collected) in this program, so counting them
             // would double every public symbol in go-to-definition and
             // completions.
-            Item::Export(_)
-            | Item::ReExport(_)
-            | Item::ExportAll(_)
-            | Item::ExportAllExcept(_) => {}
+            Item::Export(_) | Item::ReExport(_) | Item::ExportAll(_) | Item::ExportAllExcept(_) => {
+            }
             Item::Impl(_) => {}
         }
     }
@@ -737,9 +736,7 @@ pub fn find_type_at(
                 }
             }
             crate::hir::items::TypedExprKind::Spread(inner) => in_expr(inner, offset, best),
-            crate::hir::items::TypedExprKind::Closure { body, .. } => {
-                in_expr(body, offset, best)
-            }
+            crate::hir::items::TypedExprKind::Closure { body, .. } => in_expr(body, offset, best),
             crate::hir::items::TypedExprKind::Some(inner)
             | crate::hir::items::TypedExprKind::Ok(inner)
             | crate::hir::items::TypedExprKind::Err(inner) => in_expr(inner, offset, best),
@@ -869,9 +866,7 @@ pub fn find_trait_context(
                     }
                 }
                 // Cursor elsewhere inside the trait block on a member name.
-                if span_contains(&t.span, offset)
-                    && t.members.iter().any(|m| m.name == ident)
-                {
+                if span_contains(&t.span, offset) && t.members.iter().any(|m| m.name == ident) {
                     return Some((t.name.clone(), Some(ident.to_string())));
                 }
             }
@@ -1012,11 +1007,7 @@ pub fn hover_cross_file_at(
 
 /// The LSP range of the identifier under the cursor: its byte span in the
 /// CURRENT file, so the editor underlines the use, not the definition.
-fn identifier_range_at(
-    source: &str,
-    offset: usize,
-    ident: &str,
-) -> Option<lsp_types::Range> {
+fn identifier_range_at(source: &str, offset: usize, ident: &str) -> Option<lsp_types::Range> {
     let start = source[..offset.min(source.len())]
         .rfind(|c: char| !(c.is_alphanumeric() || c == '_'))
         .map(|i| i + 1)
@@ -1042,9 +1033,10 @@ pub fn find_cross_file_target(
     ident: &str,
     package_roots: &[PathBuf],
 ) -> Option<(PathBuf, Option<String>)> {
-    let graph =
-        ModuleGraph::load_with(&[current_path.to_path_buf()], package_roots).ok()?;
-    let canonical = current_path.canonicalize().unwrap_or_else(|_| current_path.to_path_buf());
+    let graph = ModuleGraph::load_with(&[current_path.to_path_buf()], package_roots).ok()?;
+    let canonical = current_path
+        .canonicalize()
+        .unwrap_or_else(|_| current_path.to_path_buf());
     let importer = graph.files.iter().find(|f| f.path == canonical)?;
     // 1. Import decl bound to this ident.
     for import in &program.imports {
@@ -1069,14 +1061,15 @@ pub fn find_cross_file_target(
         if graph.exported_names(&f.path).iter().any(|n| n == ident) {
             // Prefer real project files over stdlib for hover noise;
             // goto still jumps when stdlib is the only provider.
-            let is_stdlib = std_root
-                .as_ref()
-                .is_some_and(|r| f.path.starts_with(r));
+            let is_stdlib = std_root.as_ref().is_some_and(|r| f.path.starts_with(r));
             providers.push((f.path.clone(), is_stdlib));
         }
     }
     providers.sort_by_key(|(_, std)| *std);
-    providers.into_iter().next().map(|(p, _)| (p, Some(ident.to_string())))
+    providers
+        .into_iter()
+        .next()
+        .map(|(p, _)| (p, Some(ident.to_string())))
 }
 
 /// Find the definition for the identifier under the cursor
@@ -1221,19 +1214,18 @@ fn find_struct_field_decl<'a>(
 }
 
 /// Bare-variant lookup across all enums: `(enum_name, variant)`.
-fn find_variant_definition(
-    resolved: &Program,
-    source: &str,
-    ident: &str,
-) -> Option<Definition> {
+fn find_variant_definition(resolved: &Program, source: &str, ident: &str) -> Option<Definition> {
     for item in &resolved.items {
         if let Item::Enum(e) = item {
             if let Some(v) = e.variants.iter().find(|v| v.name == ident) {
                 let payload = if v.fields.is_empty() {
                     String::new()
                 } else {
-                    let parts: Vec<String> =
-                        v.fields.iter().map(crate::ast::type_expr_to_string).collect();
+                    let parts: Vec<String> = v
+                        .fields
+                        .iter()
+                        .map(crate::ast::type_expr_to_string)
+                        .collect();
                     format!("({})", parts.join(", "))
                 };
                 return Some(Definition {
@@ -1563,7 +1555,10 @@ fn find_hir_member_at(
         if field.is_empty() || member_span.end < field.len() {
             return None;
         }
-        let start = member_span.end.saturating_sub(field.len()).min(source.len());
+        let start = member_span
+            .end
+            .saturating_sub(field.len())
+            .min(source.len());
         if source.get(start..start + field.len()) == Some(field) {
             Some(start)
         } else {
@@ -1586,9 +1581,16 @@ fn find_hir_member_at(
             if field == ident {
                 if let Some(fs) = field_start(source, &expr.span, field) {
                     if offset >= fs {
-                        let deeper = best.as_ref().is_none_or(|(_, _, _, s)| expr.span.start >= *s);
+                        let deeper = best
+                            .as_ref()
+                            .is_none_or(|(_, _, _, s)| expr.span.start >= *s);
                         if deeper {
-                            *best = Some((object.ty.clone(), field.clone(), expr.span.clone(), expr.span.start));
+                            *best = Some((
+                                object.ty.clone(),
+                                field.clone(),
+                                expr.span.clone(),
+                                expr.span.start,
+                            ));
                         }
                     }
                 }
@@ -1994,11 +1996,7 @@ fn find_in_block(
     }
 }
 
-fn find_in_pattern(
-    pat: &crate::ast::Pattern,
-    _source: &str,
-    ident: &str,
-) -> Option<Definition> {
+fn find_in_pattern(pat: &crate::ast::Pattern, _source: &str, ident: &str) -> Option<Definition> {
     use crate::ast::Pattern;
     match pat {
         Pattern::Ident(name, span) if name == ident => Some(Definition {
@@ -2007,9 +2005,9 @@ fn find_in_pattern(
             span: span.clone(),
             detail: format!("binding {name}"),
         }),
-        Pattern::Variant(_, subs, _) => subs
-            .iter()
-            .find_map(|p| find_in_pattern(p, _source, ident)),
+        Pattern::Variant(_, subs, _) => {
+            subs.iter().find_map(|p| find_in_pattern(p, _source, ident))
+        }
         _ => None,
     }
 }
@@ -2162,10 +2160,7 @@ fn hover_for_definition(
     let (signature, ty) = match def.kind {
         DefinitionKind::Field => {
             // `detail` is `field Parent.name: Type`.
-            let ty = def
-                .detail
-                .split_once(": ")
-                .map(|(_, t)| t.to_string());
+            let ty = def.detail.split_once(": ").map(|(_, t)| t.to_string());
             (def.detail.clone(), ty)
         }
         DefinitionKind::Variant => (def.detail.clone(), None),
@@ -2790,11 +2785,7 @@ fn find_param_annotation_in_block(block: &crate::ast::Block, ident: &str) -> Opt
 /// statement span (HIR spans thread from the same AST spans).
 fn local_annotation(resolved: &Program, def: &Definition, ident: &str) -> Option<String> {
     use crate::ast::{FunctionBody, Item, Stmt};
-    fn in_block(
-        block: &crate::ast::Block,
-        def_start: usize,
-        ident: &str,
-    ) -> Option<String> {
+    fn in_block(block: &crate::ast::Block, def_start: usize, ident: &str) -> Option<String> {
         for stmt in &block.stmts {
             let span = stmt_span_of(stmt);
             if def_start < span.start || def_start >= span.end {
@@ -2803,16 +2794,10 @@ fn local_annotation(resolved: &Program, def: &Definition, ident: &str) -> Option
             }
             match stmt {
                 Stmt::Let(s) if s.name == ident && span_contains(&span, def_start) => {
-                    return s
-                        .ty
-                        .as_ref()
-                        .map(crate::ast::type_expr_to_string);
+                    return s.ty.as_ref().map(crate::ast::type_expr_to_string);
                 }
                 Stmt::Var(s) if s.name == ident && span_contains(&span, def_start) => {
-                    return s
-                        .ty
-                        .as_ref()
-                        .map(crate::ast::type_expr_to_string);
+                    return s.ty.as_ref().map(crate::ast::type_expr_to_string);
                 }
                 _ => {}
             }
@@ -3262,8 +3247,11 @@ mod tests {
         let app = base.join("app");
         std::fs::create_dir_all(app.join("lib")).expect("create app lib");
 
-        std::fs::write(dep_lib.join("main.nv"), "export fn helper() -> Int:\n    7\n")
-            .expect("write dep");
+        std::fs::write(
+            dep_lib.join("main.nv"),
+            "export fn helper() -> Int:\n    7\n",
+        )
+        .expect("write dep");
         std::fs::write(
             app.join("nestpkg.nvpm"),
             "package:\n    name: app\n    version: 0.1.0\n\ndependencies:\n    dep:\n        version: =0.1.0\n        path: ../libs/dep\n",
@@ -3272,10 +3260,7 @@ mod tests {
         let main_path = app.join("lib").join("main.nv");
         let source = "import dep\n\nmain():\n    let n: Int = helper()\n    print(\"{n}\")\n";
         std::fs::write(&main_path, source).expect("write main");
-        let uri = format!(
-            "file:///{}",
-            main_path.to_string_lossy().replace('\\', "/")
-        );
+        let uri = format!("file:///{}", main_path.to_string_lossy().replace('\\', "/"));
 
         let error_codes = |result: &AnalysisResult| -> Vec<String> {
             result
@@ -3545,7 +3530,11 @@ mod tests {
         let src = "enum Direction:\n    North\n    South\n\nmain():\n    print(North)\n";
         let def = goto_needle(src, "North", 1).expect("goto on North use");
         assert_eq!(def.kind, DefinitionKind::Variant);
-        assert!(def.detail.contains("Direction::North"), "got: {}", def.detail);
+        assert!(
+            def.detail.contains("Direction::North"),
+            "got: {}",
+            def.detail
+        );
     }
 
     #[test]
@@ -3579,10 +3568,7 @@ mod tests {
     fn nominal_name_unwraps_wrappers_not_primitives() {
         use crate::hir::types::Ty;
         assert_eq!(
-            nominal_name_of(&Ty::Option(Box::new(Ty::Named(
-                "User".into(),
-                vec![]
-            )))),
+            nominal_name_of(&Ty::Option(Box::new(Ty::Named("User".into(), vec![])))),
             Some("User".to_string())
         );
         assert_eq!(nominal_name_of(&Ty::String), None);
@@ -3597,8 +3583,12 @@ mod tests {
         let prefix = &STRUCT_DEMO[..off];
         let line = prefix.bytes().filter(|b| *b == b'\n').count() as u32;
         let character = prefix.rsplit('\n').next().unwrap_or("").len() as u32;
-        let ty = find_type_at(&a.typed, STRUCT_DEMO, lsp_types::Position::new(line, character))
-            .expect("type at user use");
+        let ty = find_type_at(
+            &a.typed,
+            STRUCT_DEMO,
+            lsp_types::Position::new(line, character),
+        )
+        .expect("type at user use");
         assert_eq!(nominal_name_of(&ty), Some("User".to_string()));
     }
 
@@ -3614,7 +3604,11 @@ mod tests {
         std::fs::create_dir_all(&dep_lib).expect("dep lib");
         let app = base.join("app");
         std::fs::create_dir_all(app.join("lib")).expect("app lib");
-        std::fs::write(dep_lib.join("main.nv"), "export fn helper() -> Int:\n    7\n").expect("dep");
+        std::fs::write(
+            dep_lib.join("main.nv"),
+            "export fn helper() -> Int:\n    7\n",
+        )
+        .expect("dep");
         std::fs::write(
             app.join("nestpkg.nvpm"),
             "package:\n    name: app\n    version: 0.1.0\n\ndependencies:\n    dep:\n        version: =0.1.0\n        path: ../libs/dep\n",
@@ -3708,10 +3702,7 @@ mod tests {
         let main_path = app.join("lib").join("main.nv");
         let source = "import dep\n\nmain():\n    let n: Int = helper()\n    print(\"{n}\")\n";
         std::fs::write(&main_path, source).expect("write main");
-        let uri = format!(
-            "file:///{}",
-            main_path.to_string_lossy().replace('\\', "/")
-        );
+        let uri = format!("file:///{}", main_path.to_string_lossy().replace('\\', "/"));
 
         let a = analyze_file_with_roots(&uri, source, &[libs.clone()]);
         // Line 3 (0-based), inside `helper`.

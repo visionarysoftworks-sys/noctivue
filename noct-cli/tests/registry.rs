@@ -58,8 +58,8 @@ fn stored_tree(dir: &Path, name: &str, version: &str) -> PathBuf {
     let point = store_of(dir)
         .join("points")
         .join(format!("{name}-{version}.point"));
-    let relative = std::fs::read_to_string(&point)
-        .unwrap_or_else(|e| panic!("read {}: {e}", point.display()));
+    let relative =
+        std::fs::read_to_string(&point).unwrap_or_else(|e| panic!("read {}: {e}", point.display()));
     store_of(dir).join(relative.trim())
 }
 
@@ -110,7 +110,12 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 /// (name, version, &[(dep-name, req, tier)], &[(path, content)]).
-type Pkg<'a> = (&'a str, &'a str, &'a [(&'a str, &'a str, &'a str)], &'a [(&'a str, &'a str)]);
+type Pkg<'a> = (
+    &'a str,
+    &'a str,
+    &'a [(&'a str, &'a str, &'a str)],
+    &'a [(&'a str, &'a str)],
+);
 
 /// Build a signed file index; returns its root.
 fn build_index(base: &Path, pkgs: &[Pkg]) -> PathBuf {
@@ -118,7 +123,11 @@ fn build_index(base: &Path, pkgs: &[Pkg]) -> PathBuf {
     let sk = SigningKey::from_bytes(&SEED);
     let pubkey = hex(&sk.verifying_key().to_bytes());
     std::fs::create_dir_all(root.join("_keys")).unwrap();
-    std::fs::write(root.join("_keys").join(format!("{KEY_ID}.pub")), format!("{pubkey}\n")).unwrap();
+    std::fs::write(
+        root.join("_keys").join(format!("{KEY_ID}.pub")),
+        format!("{pubkey}\n"),
+    )
+    .unwrap();
     for (name, version, deps, files) in pkgs {
         let vdir = root.join(name).join(version);
         std::fs::create_dir_all(&vdir).unwrap();
@@ -129,8 +138,14 @@ fn build_index(base: &Path, pkgs: &[Pkg]) -> PathBuf {
                 if *tier == "native" {
                     manifest.push_str(&format!("    {dname}: {req}\n"));
                 } else {
-                    let opt = if *tier == "foreign-runtime" { "\n        opt_in: true" } else { "" };
-                    manifest.push_str(&format!("    {dname}:\n        version: {req}\n        tier: {tier}{opt}\n"));
+                    let opt = if *tier == "foreign-runtime" {
+                        "\n        opt_in: true"
+                    } else {
+                        ""
+                    };
+                    manifest.push_str(&format!(
+                        "    {dname}:\n        version: {req}\n        tier: {tier}{opt}\n"
+                    ));
                 }
             }
         }
@@ -154,7 +169,11 @@ fn build_index(base: &Path, pkgs: &[Pkg]) -> PathBuf {
 }
 
 fn write_app(dir: &Path) {
-    std::fs::write(dir.join("nestpkg.nvpm"), "package:\n    name: myapp\n    version: 0.1.0\n").unwrap();
+    std::fs::write(
+        dir.join("nestpkg.nvpm"),
+        "package:\n    name: myapp\n    version: 0.1.0\n",
+    )
+    .unwrap();
 }
 
 fn index_arg(root: &Path) -> String {
@@ -166,16 +185,21 @@ fn index_arg(root: &Path) -> String {
 #[test]
 fn registry_add_resolves_locks_fetches() {
     let (base, dir, keys) = scratch();
-    let root = build_index(
-        &base,
-        &[("leaf", "1.4.0", &[], &[("lib/main.nv", "hi")])],
-    );
+    let root = build_index(&base, &[("leaf", "1.4.0", &[], &[("lib/main.nv", "hi")])]);
     write_app(&dir);
     let idx = index_arg(&root);
     let out = run_cli_in_keys(&dir, &keys, &["add", "leaf", "--index", &idx]);
-    assert_eq!(out.status.code(), Some(0), "stderr:\n{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(stdout.contains("new publisher key key:4242"), "TOFU must print, got:\n{stdout}");
+    assert!(
+        stdout.contains("new publisher key key:4242"),
+        "TOFU must print, got:\n{stdout}"
+    );
     let manifest = std::fs::read_to_string(dir.join("nestpkg.nvpm")).unwrap();
     assert!(manifest.contains("leaf:"), "got:\n{manifest}");
     let lock = std::fs::read_to_string(dir.join("nestpkg.lock")).unwrap();
@@ -192,14 +216,16 @@ fn registry_add_resolves_locks_fetches() {
     assert!(store.join("archives").is_dir(), "archive half must be kept");
     assert!(store.join("trees").is_dir(), "tree half must be kept");
     assert!(
-        store.join("index").join(format!(
-            "{}.record",
-            stored_tree(&dir, "leaf", "1.4.0")
-                .file_name()
-                .unwrap()
-                .to_string_lossy()
-        ))
-        .is_file(),
+        store
+            .join("index")
+            .join(format!(
+                "{}.record",
+                stored_tree(&dir, "leaf", "1.4.0")
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+            ))
+            .is_file(),
         "the store must record the tree hash it verified"
     );
     // Idempotent re-run: TOFU silent the second time.
@@ -217,15 +243,28 @@ fn registry_add_walks_transitives_and_picks_highest() {
         &[
             ("leaf", "1.0.0", &[], &[("lib.nv", "a")]),
             ("leaf", "1.4.0", &[], &[("lib.nv", "b")]),
-            ("mid", "0.5.0", &[("leaf", "1.0.0", "native")], &[("lib.nv", "m")]),
+            (
+                "mid",
+                "0.5.0",
+                &[("leaf", "1.0.0", "native")],
+                &[("lib.nv", "m")],
+            ),
         ],
     );
     write_app(&dir);
     let idx = index_arg(&root);
     let out = run_cli_in_keys(&dir, &keys, &["add", "mid", "--index", &idx]);
-    assert_eq!(out.status.code(), Some(0), "stderr:\n{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let lock = std::fs::read_to_string(dir.join("nestpkg.lock")).unwrap();
-    assert!(lock.contains("version: 1.4.0"), "highest satisfying leaf, got:\n{lock}");
+    assert!(
+        lock.contains("version: 1.4.0"),
+        "highest satisfying leaf, got:\n{lock}"
+    );
     assert!(lock.contains("version: 0.5.0"), "got:\n{lock}");
     cleanup(&base);
 }
@@ -242,7 +281,10 @@ fn registry_add_fails_closed_on_tamper() {
     assert_eq!(out.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("signature mismatch"), "got:\n{stderr}");
-    assert!(!dir.join("nestpkg.lock").exists(), "failed add writes nothing");
+    assert!(
+        !dir.join("nestpkg.lock").exists(),
+        "failed add writes nothing"
+    );
 
     // Corrupt tarball (hash mismatch).
     let (base, dir, keys) = scratch();
@@ -263,7 +305,12 @@ fn registry_add_rotation_needs_flag() {
     let root = build_index(&base, &[("leaf", "1.4.0", &[], &[("lib.nv", "hi")])]);
     write_app(&dir);
     let idx = index_arg(&root);
-    assert_eq!(run_cli_in_keys(&dir, &keys, &["add", "leaf", "--index", &idx]).status.code(), Some(0));
+    assert_eq!(
+        run_cli_in_keys(&dir, &keys, &["add", "leaf", "--index", &idx])
+            .status
+            .code(),
+        Some(0)
+    );
     // Attacker swaps the stored key: fail closed, cite --rotate-key.
     std::fs::write(keys.join(KEY_ID), "ab".repeat(32) + "\n").unwrap();
     std::fs::remove_file(dir.join("nestpkg.lock")).unwrap();
@@ -271,8 +318,17 @@ fn registry_add_rotation_needs_flag() {
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&out.stderr).contains("--rotate-key"));
     // Explicit rotation re-records and succeeds.
-    let out = run_cli_in_keys(&dir, &keys, &["add", "leaf", "--index", &idx, "--rotate-key"]);
-    assert_eq!(out.status.code(), Some(0), "stderr:\n{}", String::from_utf8_lossy(&out.stderr));
+    let out = run_cli_in_keys(
+        &dir,
+        &keys,
+        &["add", "leaf", "--index", &idx, "--rotate-key"],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     cleanup(&base);
 }
 
@@ -283,7 +339,12 @@ fn registry_add_rejects_transitive_foreign_runtime() {
         &base,
         &[
             ("py_model", "1.0.0", &[], &[("lib.nv", "p")]),
-            ("warez", "1.0.0", &[("py_model", "1.0.0", "foreign-runtime")], &[("lib.nv", "w")]),
+            (
+                "warez",
+                "1.0.0",
+                &[("py_model", "1.0.0", "foreign-runtime")],
+                &[("lib.nv", "w")],
+            ),
         ],
     );
     write_app(&dir);
@@ -292,7 +353,10 @@ fn registry_add_rejects_transitive_foreign_runtime() {
     assert_eq!(out.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("foreign-runtime"), "got:\n{stderr}");
-    assert!(stderr.contains("warez"), "must name the chain, got:\n{stderr}");
+    assert!(
+        stderr.contains("warez"),
+        "must name the chain, got:\n{stderr}"
+    );
     assert!(!dir.join("nestpkg.lock").exists());
     cleanup(&base);
 }

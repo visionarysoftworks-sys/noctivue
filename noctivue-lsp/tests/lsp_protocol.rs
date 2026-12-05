@@ -118,7 +118,10 @@ fn diagnostics_carry_versions_and_hover_sees_latest_change() {
         for _ in 0..20 {
             let msg = conn.recv();
             if msg.get("method") == Some(&serde_json::json!("textDocument/publishDiagnostics")) {
-                return msg.get("params").cloned().unwrap_or(serde_json::Value::Null);
+                return msg
+                    .get("params")
+                    .cloned()
+                    .unwrap_or(serde_json::Value::Null);
             }
         }
         panic!("no publishDiagnostics received");
@@ -130,7 +133,11 @@ fn diagnostics_carry_versions_and_hover_sees_latest_change() {
             .to_string(),
     );
     let diag1 = next_diagnostics(&mut conn);
-    assert_eq!(diag1.get("version"), Some(&serde_json::json!(1)), "open version: {diag1}");
+    assert_eq!(
+        diag1.get("version"),
+        Some(&serde_json::json!(1)),
+        "open version: {diag1}"
+    );
 
     // Rename `add` → `add2` everywhere (version 2); hover must follow.
     let src2 = SRC.replace("add", "add2");
@@ -139,7 +146,11 @@ fn diagnostics_carry_versions_and_hover_sees_latest_change() {
             .to_string(),
     );
     let diag2 = next_diagnostics(&mut conn);
-    assert_eq!(diag2.get("version"), Some(&serde_json::json!(2)), "change version: {diag2}");
+    assert_eq!(
+        diag2.get("version"),
+        Some(&serde_json::json!(2)),
+        "change version: {diag2}"
+    );
 
     conn.send(
         &serde_json::json!({"jsonrpc":"2.0","id":2,"method":"textDocument/hover","params":{"textDocument":{"uri":URI},"position":{"line":5,"character":12}}})
@@ -148,7 +159,10 @@ fn diagnostics_carry_versions_and_hover_sees_latest_change() {
     let hover = conn.recv_response(2);
     let text = serde_json::to_string(hover.get("result").unwrap_or(&serde_json::Value::Null))
         .expect("serialize result");
-    assert!(text.contains("fn add2(a: Int, b: Int) -> Int"), "stale hover: {text}");
+    assert!(
+        text.contains("fn add2(a: Int, b: Int) -> Int"),
+        "stale hover: {text}"
+    );
     let _ = child.kill();
 }
 
@@ -173,16 +187,17 @@ fn spawn_server() -> (std::process::Child, Conn) {
 /// `path:` dep jumps to the dep's `lib/main.nv`, not to null.
 #[test]
 fn definition_over_stdio_jumps_to_path_dep() {
-    let base = std::env::temp_dir().join(format!(
-        "noct-lsp-xfile-{}",
-        std::process::id()
-    ));
+    let base = std::env::temp_dir().join(format!("noct-lsp-xfile-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let dep_lib = base.join("libs").join("dep").join("lib");
     std::fs::create_dir_all(&dep_lib).expect("dep lib");
     let app_lib = base.join("app").join("lib");
     std::fs::create_dir_all(&app_lib).expect("app lib");
-    std::fs::write(dep_lib.join("main.nv"), "export fn helper() -> Int:\n    7\n").expect("dep");
+    std::fs::write(
+        dep_lib.join("main.nv"),
+        "export fn helper() -> Int:\n    7\n",
+    )
+    .expect("dep");
     std::fs::write(
         base.join("app").join("nestpkg.nvpm"),
         "package:\n    name: app\n    version: 0.1.0\n\ndependencies:\n    dep:\n        version: =0.1.0\n        path: ../libs/dep\n",
@@ -198,10 +213,20 @@ fn definition_over_stdio_jumps_to_path_dep() {
     let init = conn.recv_response(1);
     assert!(init.get("error").is_none(), "initialize failed: {init}");
     // New capabilities must be advertised (TS parity).
-    let caps = init.get("result").and_then(|r| r.get("capabilities")).cloned().unwrap_or_default();
+    let caps = init
+        .get("result")
+        .and_then(|r| r.get("capabilities"))
+        .cloned()
+        .unwrap_or_default();
     let caps = serde_json::to_string(&caps).unwrap_or_default();
-    assert!(caps.contains("typeDefinitionProvider"), "missing typeDefinition: {caps}");
-    assert!(caps.contains("implementationProvider"), "missing implementation: {caps}");
+    assert!(
+        caps.contains("typeDefinitionProvider"),
+        "missing typeDefinition: {caps}"
+    );
+    assert!(
+        caps.contains("implementationProvider"),
+        "missing implementation: {caps}"
+    );
 
     conn.send(r#"{"jsonrpc":"2.0","method":"initialized","params":{}}"#);
     conn.send(
@@ -214,7 +239,10 @@ fn definition_over_stdio_jumps_to_path_dep() {
             .to_string(),
     );
     let def = conn.recv_response(2);
-    let result = def.get("result").cloned().unwrap_or(serde_json::Value::Null);
+    let result = def
+        .get("result")
+        .cloned()
+        .unwrap_or(serde_json::Value::Null);
     let text = serde_json::to_string(&result).unwrap_or_default();
     assert!(
         text.contains("dep") && text.contains("main.nv"),

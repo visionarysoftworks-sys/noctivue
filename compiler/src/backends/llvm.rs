@@ -353,11 +353,10 @@ impl<'a> Emitter<'a> {
         let mut names: Vec<_> = self.module.repr_c_structs.iter().collect();
         names.sort();
         for name in names {
-            let fields = self
-                .module
-                .struct_fields
-                .get(name)
-                .ok_or_else(|| llvm_error(format!("missing layout for repr(C) struct `{name}`")))?;
+            let fields =
+                self.module.struct_fields.get(name).ok_or_else(|| {
+                    llvm_error(format!("missing layout for repr(C) struct `{name}`"))
+                })?;
             let field_types = fields
                 .iter()
                 .map(|(_, ty)| llvm_ty(ty))
@@ -703,10 +702,9 @@ impl<'a> FunctionEmitter<'a> {
         match instr {
             Instr::Const { dst, value, ty } => self.emit_const(*dst, value, &ty.inner),
             Instr::FuncRef { dst, func, .. } => {
-                let target = self
-                    .function_names
-                    .get(func)
-                    .ok_or_else(|| llvm_error(format!("function reference has unknown function {func}")))?;
+                let target = self.function_names.get(func).ok_or_else(|| {
+                    llvm_error(format!("function reference has unknown function {func}"))
+                })?;
                 self.store(*dst, "ptr", target);
                 Ok(())
             }
@@ -869,11 +867,7 @@ impl<'a> FunctionEmitter<'a> {
     ) -> Result<(), BackendError> {
         match value {
             ConstValue::Int(value) => {
-                let llvm_ty = if ty.is_integer() {
-                    llvm_ty(ty)?
-                } else {
-                    "i64"
-                };
+                let llvm_ty = if ty.is_integer() { llvm_ty(ty)? } else { "i64" };
                 self.store(dst, llvm_ty, &(*value as i64).to_string());
             }
             ConstValue::Float(value) => {
@@ -1199,12 +1193,8 @@ impl<'a> FunctionEmitter<'a> {
                             "field `{field_name}` of `{name}` expects {expected_ty}, got {value_ty}"
                         )));
                     }
-                    let address = self.struct_field_address(
-                        name,
-                        &layout,
-                        field_name,
-                        &object_pointer,
-                    )?;
+                    let address =
+                        self.struct_field_address(name, &layout, field_name, &object_pointer)?;
                     self.line(format!("  store {value_ty} {value}, ptr {address}"));
                 }
                 self.store(dst, "i64", &object);
@@ -1445,8 +1435,7 @@ impl<'a> FunctionEmitter<'a> {
                     )));
                 }
                 let pointer = self.pointer(&object);
-                let address =
-                    self.struct_field_address(name, &layout, field, &pointer)?;
+                let address = self.struct_field_address(name, &layout, field, &pointer)?;
                 let llvm_ty = llvm_ty(result_ty)?;
                 let value = self.temp();
                 self.line(format!("  {value} = load {llvm_ty}, ptr {address}"));
@@ -1557,11 +1546,7 @@ impl<'a> FunctionEmitter<'a> {
         Ok(())
     }
 
-    fn extend_integer_to_i64(
-        &mut self,
-        ty: &Ty,
-        value: &str,
-    ) -> Result<String, BackendError> {
+    fn extend_integer_to_i64(&mut self, ty: &Ty, value: &str) -> Result<String, BackendError> {
         let width = ty
             .integer_width()
             .ok_or_else(|| llvm_error(format!("`{ty}` is not an integer type")))?;
@@ -1580,11 +1565,7 @@ impl<'a> FunctionEmitter<'a> {
         Ok(extended)
     }
 
-    fn truncate_integer_from_i64(
-        &mut self,
-        ty: &Ty,
-        value: &str,
-    ) -> Result<String, BackendError> {
+    fn truncate_integer_from_i64(&mut self, ty: &Ty, value: &str) -> Result<String, BackendError> {
         let width = ty
             .integer_width()
             .ok_or_else(|| llvm_error(format!("`{ty}` is not an integer type")))?;
@@ -1716,8 +1697,7 @@ impl<'a> FunctionEmitter<'a> {
         let new_pointer = self.pointer(&new_object);
         for (field_name, field_ty) in &layout {
             let llvm_ty = llvm_ty(field_ty)?;
-            let address =
-                self.struct_field_address(name, &layout, field_name, &old_pointer)?;
+            let address = self.struct_field_address(name, &layout, field_name, &old_pointer)?;
             let value = if field_name == field {
                 let (replacement_ty, replacement) = self.load(replacement_id)?;
                 if replacement_ty != llvm_ty {
@@ -1731,8 +1711,7 @@ impl<'a> FunctionEmitter<'a> {
                 self.line(format!("  {value} = load {llvm_ty}, ptr {address}"));
                 value
             };
-            let new_address =
-                self.struct_field_address(name, &layout, field_name, &new_pointer)?;
+            let new_address = self.struct_field_address(name, &layout, field_name, &new_pointer)?;
             self.line(format!("  store {llvm_ty} {value}, ptr {new_address}"));
         }
         self.store(dst, "i64", &new_object);
@@ -1844,9 +1823,7 @@ impl<'a> FunctionEmitter<'a> {
                         self.line(format!("  {condition} = icmp ne i8 {value}, 0"));
                     }
                     Some(ty) if ty.is_integer() => {
-                        self.line(format!(
-                            "  {condition} = icmp ne {condition_ty} {value}, 0"
-                        ));
+                        self.line(format!("  {condition} = icmp ne {condition_ty} {value}, 0"));
                     }
                     Some(Ty::Option(_)) => {
                         let pointer = self.pointer(&value);

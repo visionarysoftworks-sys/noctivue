@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Northstar Analytics — WASM demo</title>
+  <style>
+    :root { color-scheme: light; font: 16px/1.5 system-ui, sans-serif; color: #172033; background: #f3f6fb; }
+    body { margin: 0; }
+    main { max-width: 960px; margin: 0 auto; padding: 2rem; }
+    header, .metrics, .lower { display: flex; gap: 1rem; justify-content: space-between; }
+    header { align-items: center; margin-bottom: 1.5rem; }
+    h1 { margin: 0; font-size: 1.5rem; }
+    h2 { margin: 0 0 .75rem; font-size: 1rem; }
+    .muted { color: #64748b; }
+    .metrics { display: grid; grid-template-columns: repeat(4, 1fr); margin-bottom: 1rem; }
+    .card { flex: 1; padding: 1rem; border: 1px solid #dce3ee; border-radius: .75rem; background: white; }
+    .value { display: block; margin: .25rem 0; font-size: 1.6rem; font-weight: 650; }
+    .lower { align-items: stretch; }
+    button { padding: .6rem .9rem; border: 0; border-radius: .5rem; color: white; background: #3156a4; cursor: pointer; }
+    #service-status[data-healthy="true"] { color: #167447; }
+    @media (max-width: 700px) { .metrics { grid-template-columns: repeat(2, 1fr); } .lower, header { flex-direction: column; align-items: stretch; } }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <h1>Northstar Analytics</h1>
+        <div class="muted">Overview · Last 30 days</div>
+      </div>
+      <button id="refresh" type="button">Refresh snapshot</button>
+    </header>
+    <section class="metrics" aria-label="Key metrics">
+      <article class="card"><span class="muted">Revenue</span><strong class="value" id="revenue">Loading…</strong><span>+12.8% vs prior period</span></article>
+      <article class="card"><span class="muted">Active users</span><strong class="value" id="active-users">Loading…</strong><span>+6.2% vs prior period</span></article>
+      <article class="card"><span class="muted">Conversion</span><strong class="value" id="conversion">Loading…</strong><span>+0.4% vs prior period</span></article>
+      <article class="card"><span class="muted">Orders</span><strong class="value" id="orders">Loading…</strong><span>-2.1% vs prior period</span></article>
+    </section>
+    <section class="lower">
+      <article class="card">
+        <h2>Recent activity</h2>
+        <div>09:42 · Order #1842 completed · $240.00</div>
+        <div>09:37 · New account · acme@example.com</div>
+        <div>09:21 · Refund issued · Order #1831</div>
+      </article>
+      <article class="card">
+        <h2>Service health</h2>
+        <div id="service-status">Loading WASM…</div>
+        <div class="muted" id="wasm-status">Loading WASM module…</div>
+      </article>
+    </section>
+  </main>
+  <script type="module">
+    const format = (value) => Number(value).toLocaleString("en-US");
+    try {
+      const { instance } = await WebAssembly.instantiateStreaming(fetch("/dashboard.wasm"));
+      const wasm = instance.exports;
+      document.querySelector("#revenue").textContent = `$${format(wasm.dashboard_revenue())}`;
+      document.querySelector("#active-users").textContent = format(wasm.dashboard_active_users());
+      document.querySelector("#conversion").textContent = `${(Number(wasm.dashboard_conversion_basis_points()) / 100).toFixed(2)}%`;
+      document.querySelector("#orders").textContent = format(wasm.dashboard_orders());
+      const healthy = wasm.dashboard_healthy() === 1;
+      const service = document.querySelector("#service-status");
+      service.dataset.healthy = String(healthy);
+      service.textContent = healthy ? "All systems operational" : "Service attention required";
+      document.querySelector("#wasm-status").textContent = "WASM module ready";
+      document.documentElement.dataset.ready = "true";
+    } catch (error) {
+      document.querySelector("#wasm-status").textContent = `WASM load failed: ${error}`;
+      document.documentElement.dataset.ready = "error";
+      throw error;
+    }
+
+    let snapshots = 0;
+    document.querySelector("#refresh").addEventListener("click", () => {
+      snapshots += 1;
+      document.querySelector("#wasm-status").textContent = `WASM module ready · ${snapshots} refreshes`;
+    });
+  </script>
+</body>
+</html>

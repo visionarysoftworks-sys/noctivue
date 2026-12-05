@@ -108,11 +108,19 @@ pub fn run(args: &[String]) -> i32 {
         }
     }
 
-    let lock_text = match fs::read_to_string(Path::new("nestpkg.lock")) {
+    let lock_path = match crate::workspace::shared_lock_path(Path::new(".")) {
+        Ok(Some(path)) => path,
+        Ok(None) => PathBuf::from("nestpkg.lock"),
+        Err(error) => {
+            eprintln!("noct get: {error}");
+            return 1;
+        }
+    };
+    let lock_text = match fs::read_to_string(&lock_path) {
         Ok(t) => t,
         Err(_) => {
             eprintln!(
-                "noct get: no nestpkg.lock in current directory (run `noct add` to establish one — `get` never resolves, it only fetches what the lock already says)"
+                "noct get: no nestpkg.lock found (run `noct add` to establish one — `get` never resolves, it only fetches what the lock already says)"
             );
             return 1;
         }
@@ -121,7 +129,8 @@ pub fn run(args: &[String]) -> i32 {
         Ok(l) => l,
         Err(e) => {
             eprintln!(
-                "noct get: invalid lockfile nestpkg.lock: {e} (run `noct add` to re-establish it)"
+                "noct get: invalid lockfile {}: {e} (run `noct add` to re-establish it)",
+                lock_path.display()
             );
             return 1;
         }
@@ -171,7 +180,15 @@ pub fn run(args: &[String]) -> i32 {
     let mut tally = Tally::default();
 
     for (pkg, source_path) in &paths {
-        let full = Path::new(source_path.as_str());
+        let full =
+            match crate::workspace::resolve_path_dependency(Path::new("."), &pkg.name, source_path)
+            {
+                Ok(path) => path,
+                Err(error) => {
+                    problems.push(error);
+                    continue;
+                }
+            };
         if full.is_dir() {
             tally.skipped += 1;
             println!(
@@ -196,9 +213,7 @@ pub fn run(args: &[String]) -> i32 {
                 // A local copy that EXISTS and failed verification is a
                 // repair, and repairs are announced: the user just
                 // learned their store is not what the lock says.
-                let on_disk = store
-                    .tree_path_for(pkg)
-                    .is_some_and(|tree| tree.exists())
+                let on_disk = store.tree_path_for(pkg).is_some_and(|tree| tree.exists())
                     || store::content_hex(pkg.content.as_deref().unwrap_or_default())
                         .is_some_and(|hex| store.archive_path(hex).exists());
                 if on_disk {

@@ -619,7 +619,11 @@ fn print_item(item: &Item, level: usize, cx: &mut Cx, suffix: &str) -> Vec<Strin
         }
         Item::ReExport(import) => {
             let path = import.path.join("::");
-            let alias = import.alias.as_deref().map(|a| format!(" as {a}")).unwrap_or_default();
+            let alias = import
+                .alias
+                .as_deref()
+                .map(|a| format!(" as {a}"))
+                .unwrap_or_default();
             vec![indent_lines(&format!("export import {path}{alias}"), level)]
         }
         Item::ExportAll(_) => {
@@ -1399,7 +1403,11 @@ fn print_type(ty: &TypeExpr) -> String {
         }
         TypeExpr::CFunction(params, ret, _) => {
             let parts: Vec<String> = params.iter().map(print_type).collect();
-            format!("extern \"C\" fn({}) -> {}", parts.join(", "), print_type(ret))
+            format!(
+                "extern \"C\" fn({}) -> {}",
+                parts.join(", "),
+                print_type(ret)
+            )
         }
     }
 }
@@ -1479,11 +1487,11 @@ fn ast_eq_item(a: &Item, b: &Item) -> bool {
         }
         (Item::Function(x), Item::Function(y)) => ast_eq_function(x, y),
         (Item::Task(x), Item::Task(y)) => {
-            x.name == y.name && ast_eq_params(&x.params, &y.params) && ast_eq_block(&x.body, &y.body)
+            x.name == y.name
+                && ast_eq_params(&x.params, &y.params)
+                && ast_eq_block(&x.body, &y.body)
         }
-        (Item::Derive(x), Item::Derive(y)) => {
-            x.trait_name == y.trait_name && x.target == y.target
-        }
+        (Item::Derive(x), Item::Derive(y)) => x.trait_name == y.trait_name && x.target == y.target,
         (Item::Task(x), Item::Task(y)) => {
             x.name == y.name
                 && ast_eq_params(&x.params, &y.params)
@@ -1537,13 +1545,9 @@ fn ast_eq_item(a: &Item, b: &Item) -> bool {
                 && x.items.len() == y.items.len()
                 && x.items.iter().zip(&y.items).all(|(m, n)| ast_eq_stmt(m, n))
         }
-        (Item::ReExport(x), Item::ReExport(y)) => {
-            x.path == y.path && x.alias == y.alias
-        }
+        (Item::ReExport(x), Item::ReExport(y)) => x.path == y.path && x.alias == y.alias,
         (Item::ExportAll(_), Item::ExportAll(_)) => true,
-        (Item::ExportAllExcept(x), Item::ExportAllExcept(y)) => {
-            x.excluded == y.excluded
-        }
+        (Item::ExportAllExcept(x), Item::ExportAllExcept(y)) => x.excluded == y.excluded,
         (Item::Export(x), Item::Export(y)) => ast_eq_item(x, y),
         _ => false,
     }

@@ -214,7 +214,12 @@ impl<'a> Parser<'a> {
         let start = self.current_span().start;
         self.expect(&Token::Import)?;
 
-        let mut path = vec![self.parse_ident()?];
+        let mut path = if *self.peek() == Token::At {
+            self.advance();
+            vec![format!("@{}", self.parse_ident()?)]
+        } else {
+            vec![self.parse_ident()?]
+        };
         while *self.peek() == Token::ColonColon {
             self.advance();
             path.push(self.parse_ident()?);
@@ -485,9 +490,11 @@ impl<'a> Parser<'a> {
         };
         if abi != "C" {
             self.sink.emit(
-                Diagnostic::error(format!("unsupported foreign ABI `{abi}`; only `C` is supported"))
-                    .with_span(self.current_span(), "unsupported ABI")
-                    .with_code("E0101"),
+                Diagnostic::error(format!(
+                    "unsupported foreign ABI `{abi}`; only `C` is supported"
+                ))
+                .with_span(self.current_span(), "unsupported ABI")
+                .with_code("E0101"),
             );
             return None;
         }
@@ -1205,11 +1212,9 @@ impl<'a> Parser<'a> {
             Token::Derive => {
                 let span = self.current_span();
                 self.sink.emit(
-                    Diagnostic::error(
-                        "`derive` is only allowed at the top level of a file",
-                    )
-                    .with_span(span, "here")
-                    .with_code("E0100"),
+                    Diagnostic::error("`derive` is only allowed at the top level of a file")
+                        .with_span(span, "here")
+                        .with_code("E0100"),
                 );
                 None
             }

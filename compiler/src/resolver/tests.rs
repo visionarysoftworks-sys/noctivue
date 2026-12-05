@@ -93,9 +93,17 @@ fn has_e0010(sink: &DiagnosticSink) -> bool {
 #[test]
 fn resolver_struct_minimal_classified_as_struct() {
     let (prog, sink) = resolve_fixture("tests/fixtures/ambiguous_decls/struct_minimal.nv");
-    assert!(!sink.has_errors(), "unexpected errors: {:?}", sink.diagnostics());
+    assert!(
+        !sink.has_errors(),
+        "unexpected errors: {:?}",
+        sink.diagnostics()
+    );
     assert_eq!(prog.items.len(), 1);
-    assert!(is_struct(&prog.items[0]), "expected Item::Struct, got {:?}", prog.items[0]);
+    assert!(
+        is_struct(&prog.items[0]),
+        "expected Item::Struct, got {:?}",
+        prog.items[0]
+    );
     assert_eq!(item_name(&prog.items[0]), "Item");
 }
 
@@ -104,9 +112,17 @@ fn resolver_struct_minimal_classified_as_struct() {
 #[test]
 fn resolver_function_minimal_classified_as_function() {
     let (prog, sink) = resolve_fixture("tests/fixtures/ambiguous_decls/function_minimal.nv");
-    assert!(!sink.has_errors(), "unexpected errors: {:?}", sink.diagnostics());
+    assert!(
+        !sink.has_errors(),
+        "unexpected errors: {:?}",
+        sink.diagnostics()
+    );
     assert_eq!(prog.items.len(), 1);
-    assert!(is_function(&prog.items[0]), "expected Item::Function, got {:?}", prog.items[0]);
+    assert!(
+        is_function(&prog.items[0]),
+        "expected Item::Function, got {:?}",
+        prog.items[0]
+    );
     assert_eq!(item_name(&prog.items[0]), "identity");
 }
 
@@ -114,9 +130,12 @@ fn resolver_function_minimal_classified_as_function() {
 
 #[test]
 fn resolver_function_no_return_type_all_classified_as_function() {
-    let (prog, sink) =
-        resolve_fixture("tests/fixtures/ambiguous_decls/function_no_return_type.nv");
-    assert!(!sink.has_errors(), "unexpected errors: {:?}", sink.diagnostics());
+    let (prog, sink) = resolve_fixture("tests/fixtures/ambiguous_decls/function_no_return_type.nv");
+    assert!(
+        !sink.has_errors(),
+        "unexpected errors: {:?}",
+        sink.diagnostics()
+    );
 
     let expected = ["make_greeting", "early_return", "accumulate", "double"];
     assert_eq!(
@@ -141,9 +160,17 @@ fn resolver_function_no_return_type_all_classified_as_function() {
 #[test]
 fn resolver_empty_body_classified_as_struct() {
     let (prog, sink) = resolve_fixture("tests/fixtures/ambiguous_decls/empty_body.nv");
-    assert!(!sink.has_errors(), "unexpected errors: {:?}", sink.diagnostics());
+    assert!(
+        !sink.has_errors(),
+        "unexpected errors: {:?}",
+        sink.diagnostics()
+    );
     assert_eq!(prog.items.len(), 1);
-    assert!(is_struct(&prog.items[0]), "expected Item::Struct, got {:?}", prog.items[0]);
+    assert!(
+        is_struct(&prog.items[0]),
+        "expected Item::Struct, got {:?}",
+        prog.items[0]
+    );
     assert_eq!(item_name(&prog.items[0]), "Empty");
 }
 
@@ -202,9 +229,12 @@ fn resolver_cycle_indirect_emits_e0010() {
 
 #[test]
 fn resolver_component_vs_function() {
-    let (prog, sink) =
-        resolve_fixture("tests/fixtures/ambiguous_decls/component_vs_function.nv");
-    assert!(!sink.has_errors(), "unexpected errors: {:?}", sink.diagnostics());
+    let (prog, sink) = resolve_fixture("tests/fixtures/ambiguous_decls/component_vs_function.nv");
+    assert!(
+        !sink.has_errors(),
+        "unexpected errors: {:?}",
+        sink.diagnostics()
+    );
 
     // loading_screen: return type present → function
     let loading = find_item(&prog.items, "loading_screen");
@@ -215,7 +245,10 @@ fn resolver_component_vs_function() {
 
     // Screen: all fields → struct
     let screen = find_item(&prog.items, "Screen");
-    assert!(is_struct(screen), "`Screen` should be Struct, got {screen:?}");
+    assert!(
+        is_struct(screen),
+        "`Screen` should be Struct, got {screen:?}"
+    );
 
     // Splash: body is a call to a function → component (BareDecl kept)
     let splash = find_item(&prog.items, "Splash");
@@ -230,7 +263,11 @@ fn resolver_component_vs_function() {
 #[test]
 fn resolver_structs_basic_all_struct() {
     let (prog, sink) = resolve_fixture("tests/fixtures/structs/basic.nv");
-    assert!(!sink.has_errors(), "unexpected errors: {:?}", sink.diagnostics());
+    assert!(
+        !sink.has_errors(),
+        "unexpected errors: {:?}",
+        sink.diagnostics()
+    );
 
     for item in &prog.items {
         // explicit `struct` items are already Struct at parse time;
@@ -252,7 +289,11 @@ fn resolver_structs_basic_all_struct() {
 #[test]
 fn resolver_functions_basic_all_function() {
     let (prog, sink) = resolve_fixture("tests/fixtures/functions/basic.nv");
-    assert!(!sink.has_errors(), "unexpected errors: {:?}", sink.diagnostics());
+    assert!(
+        !sink.has_errors(),
+        "unexpected errors: {:?}",
+        sink.diagnostics()
+    );
 
     for item in &prog.items {
         assert!(

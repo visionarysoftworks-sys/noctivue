@@ -88,13 +88,15 @@ fn check_paths(name: &str, path: &std::path::Path, owned: bool) {
         String::from_utf8_lossy(&run_vm.stderr),
     );
     assert_eq!(
-        run.stdout, run_vm.stdout,
+        run.stdout,
+        run_vm.stdout,
         "[{name}] stdout differs:\n  run:\n{}\n  run-vm:\n{}",
         String::from_utf8_lossy(&run.stdout),
         String::from_utf8_lossy(&run_vm.stdout),
     );
     assert_eq!(
-        run.stderr, run_vm.stderr,
+        run.stderr,
+        run_vm.stderr,
         "[{name}] stderr differs:\n  run:\n{}\n  run-vm:\n{}",
         String::from_utf8_lossy(&run.stderr),
         String::from_utf8_lossy(&run_vm.stderr),
@@ -143,13 +145,15 @@ fn check_sources_multi(
         String::from_utf8_lossy(&run_vm.stderr),
     );
     assert_eq!(
-        run.stdout, run_vm.stdout,
+        run.stdout,
+        run_vm.stdout,
         "[{name}] stdout differs:\n  run:\n{}\n  run-vm:\n{}",
         String::from_utf8_lossy(&run.stdout),
         String::from_utf8_lossy(&run_vm.stdout),
     );
     assert_eq!(
-        run.stderr, run_vm.stderr,
+        run.stderr,
+        run_vm.stderr,
         "[{name}] stderr differs:\n  run:\n{}\n  run-vm:\n{}",
         String::from_utf8_lossy(&run.stderr),
         String::from_utf8_lossy(&run_vm.stderr),

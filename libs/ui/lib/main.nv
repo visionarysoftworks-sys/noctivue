@@ -5,17 +5,19 @@
 //! 
 //! ## How an application imports this package
 //! 
-//! Three levels are available, and they compose — pick per file:
+//! In an SDK installation, three levels are available, and they compose —
+//! pick per file:
 //! 
 //! ```text
-//! import ui                     # everything, flat (this module's `export *`)
-//! import ui::widget             # one module, qualified: `widget.text(..)`
-//! import ui::widget::render     # one item
+//! import @ui                    # everything, flat (this module's `export *`)
+//! import @ui::widget            # one module, qualified: `widget.text(..)`
+//! import @ui::widget::render    # one item
 //! ```
 //! 
-//! `import ui` is the one-line form and reaches all of `widget`, `state`,
-//! and `cycle_mitigation` through the `export *` below. The narrower forms
-//! are not deprecated: a file that uses two things should say so, and a file
+//! `@` selects the SDK's built-in package namespace, so `import @ui` needs
+//! no manifest dependency. It reaches all of `widget`, `state`, and
+//! `cycle_mitigation` through the `export *` below. The narrower forms are
+//! not deprecated: a file that uses two things should say so, and a file
 //! that imports ten packages should not need a hundred import lines.
 //! 
 //! **The trade-off of the flat form** is that the linker is flat, so a

@@ -75,7 +75,12 @@ impl<'sink> IndentPass<'sink> {
         self.tokens
             .get(self.pos)
             .map(|t| t.span.clone())
-            .or_else(|| self.tokens.last().map(|t| Span { start: t.span.end, end: t.span.end }))
+            .or_else(|| {
+                self.tokens.last().map(|t| Span {
+                    start: t.span.end,
+                    end: t.span.end,
+                })
+            })
             .unwrap_or(Span { start: 0, end: 0 })
     }
 
@@ -113,7 +118,10 @@ impl<'sink> IndentPass<'sink> {
                     match indent_info {
                         LookAheadResult::Eof => {
                             // Emit the Newline first, then close all blocks.
-                            self.out.push(Spanned { node: Token::Newline, span: newline_span });
+                            self.out.push(Spanned {
+                                node: Token::Newline,
+                                span: newline_span,
+                            });
                             let close_span = self.dummy_span();
                             self.emit_dedents_to(0, close_span);
                             // Eof will be emitted below when we encounter it.
@@ -121,9 +129,16 @@ impl<'sink> IndentPass<'sink> {
                         LookAheadResult::BraceBlock => {
                             // The next token is inside a brace block; newline
                             // terminates the current statement but no indent change.
-                            self.out.push(Spanned { node: Token::Newline, span: newline_span });
+                            self.out.push(Spanned {
+                                node: Token::Newline,
+                                span: newline_span,
+                            });
                         }
-                        LookAheadResult::IndentLevel { level, span, has_tab } => {
+                        LookAheadResult::IndentLevel {
+                            level,
+                            span,
+                            has_tab,
+                        } => {
                             if has_tab {
                                 self.sink.emit(
                                     Diagnostic::error(
@@ -133,7 +148,10 @@ impl<'sink> IndentPass<'sink> {
                                     .with_code("E0002"),
                                 );
                                 // Still emit the Newline; recover by treating as same level.
-                                self.out.push(Spanned { node: Token::Newline, span: newline_span });
+                                self.out.push(Spanned {
+                                    node: Token::Newline,
+                                    span: newline_span,
+                                });
                             } else {
                                 let top = *self.stack.last().unwrap();
                                 if level > top {
@@ -330,7 +348,12 @@ impl<'sink> IndentPass<'sink> {
                     | Token::BlockComment(_) => {
                         i += 1;
                         // Skip the Newline that follows this comment line (if any)
-                        if self.tokens.get(i).map(|t| t.node == Token::Newline).unwrap_or(false) {
+                        if self
+                            .tokens
+                            .get(i)
+                            .map(|t| t.node == Token::Newline)
+                            .unwrap_or(false)
+                        {
                             i += 1;
                         }
                     }
@@ -370,8 +393,11 @@ impl<'sink> IndentPass<'sink> {
                                 .unwrap_or(0)
                         };
                         let span = t.span.clone();
-                        let (real_indent, has_tab) =
-                            if indent == usize::MAX { (0, true) } else { (indent, false) };
+                        let (real_indent, has_tab) = if indent == usize::MAX {
+                            (0, true)
+                        } else {
+                            (indent, false)
+                        };
                         return LookAheadResult::IndentLevel {
                             level: real_indent,
                             span,

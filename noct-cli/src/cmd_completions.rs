@@ -41,7 +41,9 @@ pub fn run(args: &[String]) -> i32 {
         "powershell" => print!("{POWERSHELL_STUB}"),
         "elvish" => print!("{ELVISH_STUB}"),
         other => {
-            eprintln!("noct completions: unsupported shell `{other}` (usage: noct completions <shell>)");
+            eprintln!(
+                "noct completions: unsupported shell `{other}` (usage: noct completions <shell>)"
+            );
             eprintln!("supported shells: {SUPPORTED}");
             return 1;
         }

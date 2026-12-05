@@ -1,8 +1,9 @@
 //! `noct build` — compile a .nv program to a native binary (Phase 3).
 //!
 //! Usage:
-//!   noct build <file.nv> [-o <out.exe>] [--release] [--frozen]
-//!   noct build <file.nv> --emit-nir[=<path>]
+//!   noct build [file.nv] [-o <out.exe>] [--release] [--frozen]
+//!   noct build [file.nv] --emit-nir[=<path>]
+//!   noct build [file.nv] --emit-wasm[=<path>]
 //!
 //! ## `--emit-nir`: the IR dump leaf
 //!
@@ -85,7 +86,7 @@ fn runtime_native_dir() -> PathBuf {
 }
 
 fn usage() {
-    eprintln!("usage: noct build <file.nv>... [-o <out.exe>] [--backend <auto|cranelift|llvm>] [--intent <name>] [--release] [--frozen] [--offline] [--index <dir>] [--emit-nir[=<path>]] [--emit-object[=<path>] [--target <triple>]]");
+    eprintln!("usage: noct build [file.nv...] [-o <out.exe>] [--backend <auto|cranelift|llvm|wasm>] [--intent <name>] [--release] [--frozen] [--offline] [--index <dir>] [--emit-nir[=<path>]] [--emit-object[=<path>] [--target <triple>] [--freestanding]] [--emit-wasm[=<path>] [--target wasm32-unknown-unknown]]");
     eprintln!("  multiple files concatenate in order, entry point last (tank libraries first)");
     eprintln!(
         "  --frozen: fail if nestpkg.lock is missing or stale (reproducible builds; metadata-only)"
@@ -99,7 +100,9 @@ fn usage() {
     eprintln!("  --explain-backend: print the planner's backend choice and reason");
     eprintln!("  --emit-nir[=<path>]: write the NIR text dump (.nvir) and stop (no codegen/link)");
     eprintln!("  --emit-object[=<path>]: write a native object and stop (no runtime link)");
-    eprintln!("  --target <triple>: select the object target; requires --emit-object");
+    eprintln!("  --freestanding: bare-metal object only (requires x86_64-unknown-none)");
+    eprintln!("  --target <triple>: select the native object or WASM target");
+    eprintln!("  --emit-wasm[=<path>]: emit a WebAssembly module (selects the WASM backend)");
 }
 
 /// Default dump location for a bare `--emit-nir`: the entry file's stem
@@ -146,13 +149,31 @@ fn default_object_path(files: &[(String, usize)], target: Option<&str>) -> PathB
     output
 }
 
+fn default_wasm_path(files: &[(String, usize)]) -> PathBuf {
+    let last = files
+        .last()
+        .map(|(path, _)| path.as_str())
+        .unwrap_or("module.nv");
+    let path = Path::new(last);
+    let stem = path
+        .file_stem()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "module".to_string());
+    let mut output = path
+        .parent()
+        .map(|parent| parent.to_path_buf())
+        .unwrap_or_else(|| PathBuf::from("."));
+    output.push(format!("{stem}.wasm"));
+    output
+}
+
 /// `(name, version)` from the manifest, for the dump header. A missing or
 /// invalid manifest yields `None` (rendered as `-`): a dump is a debugging
 /// artifact, so a broken manifest must not block emitting one — the build
 /// gates that already run before this point.
 fn manifest_package() -> Option<(String, String)> {
     let text = std::fs::read_to_string("nestpkg.nvpm").ok()?;
-    let manifest = crate::manifest::parse_manifest(&text).ok()?;
+    let manifest = crate::workspace::parse_member_manifest(Path::new("."), &text).ok()?;
     Some((manifest.package.name, manifest.package.version.to_string()))
 }
 
@@ -164,21 +185,29 @@ fn check_frozen() -> Result<(), String> {
     // declares no dependencies (nothing to freeze). Pure
     // manifest-vs-lock check only (no cache I/O): cache staleness is
     // `require_package_current`'s job, not `--frozen`'s.
-    let manifest_text = match std::fs::read_to_string("nestpkg.nvpm") {
-        Ok(t) => t,
-        Err(_) => return Ok(()),
+    let workspace_context = crate::workspace::package_context(Path::new("."), None)?;
+    let (manifest, lock_path) = match workspace_context {
+        Some(context) => context,
+        None => {
+            let manifest_text = match std::fs::read_to_string("nestpkg.nvpm") {
+                Ok(t) => t,
+                Err(_) => return Ok(()),
+            };
+            let manifest = crate::manifest::parse_manifest(&manifest_text)
+                .map_err(|e| format!("--frozen: invalid manifest: {e}"))?;
+            (manifest, PathBuf::from("nestpkg.lock"))
+        }
     };
-    let manifest = crate::manifest::parse_manifest(&manifest_text)
-        .map_err(|e| format!("--frozen: invalid manifest: {e}"))?;
     let needs_lock = !manifest.dependencies.is_empty() || !manifest.dev_dependencies.is_empty();
-    let lock_text = match std::fs::read_to_string("nestpkg.lock") {
+    let lock_text = match std::fs::read_to_string(&lock_path) {
         Ok(t) => t,
         Err(_) => {
             if needs_lock {
-                return Err(
-                    "--frozen: lockfile missing (nestpkg.lock not found; run `noct add` to establish it)"
-                        .to_string(),
-                );
+                return Err(format!(
+                    "--frozen: lockfile missing ({} not found; run `noct add` to establish it)",
+                    lock_path.display()
+                )
+                .to_string());
             }
             return Ok(());
         }
@@ -211,6 +240,8 @@ pub fn run(args: &[String]) -> i32 {
     // `Some(None)` = bare `--emit-nir`; `Some(Some(path))` = explicit path.
     let mut emit_nir: Option<Option<String>> = None;
     let mut emit_object: Option<Option<String>> = None;
+    let mut emit_wasm: Option<Option<String>> = None;
+    let mut freestanding = false;
     let mut target: Option<String> = None;
     let mut it = args.iter().peekable();
     while let Some(a) = it.next() {
@@ -243,6 +274,7 @@ pub fn run(args: &[String]) -> i32 {
                 Some("auto") => backend = BackendKind::Auto,
                 Some("cranelift") => backend = BackendKind::Cranelift,
                 Some("llvm") => backend = BackendKind::Llvm,
+                Some("wasm") => backend = BackendKind::Wasm,
                 Some(value) => {
                     eprintln!("noct build: unsupported backend `{value}`");
                     usage();
@@ -279,6 +311,7 @@ pub fn run(args: &[String]) -> i32 {
             }
             "--explain-backend" => explain_backend = true,
             "--release" => release = true,
+            "--freestanding" => freestanding = true,
             // Auto-fetch on a store miss is opt-OUT, not opt-in: the
             // lock still decides WHAT is fetched, and `--frozen` /
             // `--offline` take it away again.
@@ -296,6 +329,10 @@ pub fn run(args: &[String]) -> i32 {
             "--emit-object" => emit_object = Some(None),
             other if other.starts_with("--emit-object=") => {
                 emit_object = Some(Some(other["--emit-object=".len()..].to_string()))
+            }
+            "--emit-wasm" => emit_wasm = Some(None),
+            other if other.starts_with("--emit-wasm=") => {
+                emit_wasm = Some(Some(other["--emit-wasm=".len()..].to_string()))
             }
             // Canonical reproducible-builds flag. `--locked` is a hidden
             // alias (trivial in this hand-rolled parser; intentionally
@@ -316,20 +353,57 @@ pub fn run(args: &[String]) -> i32 {
         }
     }
     if inputs.is_empty() {
-        usage();
+        let entry = crate::cmd_run::default_entry_file();
+        if Path::new(entry).is_file() {
+            inputs.push(entry);
+        } else {
+            usage();
+            return 1;
+        }
+    }
+    if emit_nir.is_some() && (emit_object.is_some() || emit_wasm.is_some()) {
+        eprintln!("noct build: --emit-nir cannot be combined with object or WASM emission");
         return 1;
     }
-    if emit_nir.is_some() && emit_object.is_some() {
-        eprintln!("noct build: --emit-nir and --emit-object cannot be combined");
+    if emit_object.is_some() && emit_wasm.is_some() {
+        eprintln!("noct build: --emit-object and --emit-wasm cannot be combined");
         return 1;
     }
-    if emit_object.is_some() && out.is_some() {
-        eprintln!("noct build: use --emit-object=<path> instead of -o with --emit-object");
+    if (emit_object.is_some() || emit_wasm.is_some()) && out.is_some() {
+        eprintln!("noct build: use the artifact emission flag's path instead of -o");
         return 1;
     }
-    if target.is_some() && emit_object.is_none() {
-        eprintln!("noct build: --target requires --emit-object");
+    if target.is_some() && emit_object.is_none() && emit_wasm.is_none() {
+        eprintln!("noct build: --target requires --emit-object or --emit-wasm");
         return 1;
+    }
+    if emit_wasm.is_some() {
+        if matches!(backend, BackendKind::Auto) {
+            backend = BackendKind::Wasm;
+        } else if !matches!(backend, BackendKind::Wasm) {
+            eprintln!("noct build: --emit-wasm requires --backend wasm");
+            return 1;
+        }
+    } else if matches!(backend, BackendKind::Wasm) {
+        eprintln!("noct build: --backend wasm requires --emit-wasm");
+        return 1;
+    }
+    if freestanding {
+        if emit_object.is_none() {
+            eprintln!("noct build: --freestanding requires --emit-object");
+            return 1;
+        }
+        if target.as_deref() != Some("x86_64-unknown-none") {
+            eprintln!(
+                "noct build: --freestanding currently requires `--target x86_64-unknown-none`"
+            );
+            return 1;
+        }
+        if !matches!(backend, BackendKind::Auto | BackendKind::Cranelift) {
+            eprintln!("noct build: --freestanding currently requires the Cranelift backend");
+            return 1;
+        }
+        backend = BackendKind::Cranelift;
     }
     // The package gate. `--frozen` is metadata-only by contract, so it
     // runs the lock check and stops; otherwise the store is checked,
@@ -448,13 +522,37 @@ pub fn run(args: &[String]) -> i32 {
         let output_path = output
             .map(PathBuf::from)
             .unwrap_or_else(|| default_object_path(&files, target.as_deref()));
-        let artifact = match backends::compile(plan.backend, &nir_module, &options) {
-            Ok(artifact) => artifact,
-            Err(error) => {
-                eprintln!("noct build: object emission failed: {error}");
-                return 1;
+        let artifact = if freestanding {
+            match compiler::backends::cranelift::driver::compile_to_freestanding_object_bytes(
+                &nir_module,
+                &options,
+            ) {
+                Ok(bytes) => compiler::backends::BackendArtifact {
+                    format: ArtifactFormat::NativeObject,
+                    target: "x86_64-unknown-none".to_string(),
+                    bytes,
+                },
+                Err(error) => {
+                    eprintln!("noct build: object emission failed: {error}");
+                    return 1;
+                }
+            }
+        } else {
+            match backends::compile(plan.backend, &nir_module, &options) {
+                Ok(artifact) => artifact,
+                Err(error) => {
+                    eprintln!("noct build: object emission failed: {error}");
+                    return 1;
+                }
             }
         };
+        if artifact.format != ArtifactFormat::NativeObject {
+            eprintln!(
+                "noct build: {} returned a non-object artifact",
+                plan.backend.as_str()
+            );
+            return 1;
+        }
         if let Err(error) = std::fs::write(&output_path, artifact.bytes) {
             eprintln!(
                 "noct build: cannot write object {}: {error}",
@@ -462,6 +560,35 @@ pub fn run(args: &[String]) -> i32 {
             );
             return 1;
         }
+        return 0;
+    }
+
+    if let Some(output) = emit_wasm {
+        let output_path = output
+            .map(PathBuf::from)
+            .unwrap_or_else(|| default_wasm_path(&files));
+        let artifact = match backends::compile(plan.backend, &nir_module, &options) {
+            Ok(artifact) => artifact,
+            Err(error) => {
+                eprintln!("noct build: WASM emission failed: {error}");
+                return 1;
+            }
+        };
+        if artifact.format != ArtifactFormat::WasmModule {
+            eprintln!(
+                "noct build: {} returned a non-WASM artifact",
+                plan.backend.as_str()
+            );
+            return 1;
+        }
+        if let Err(error) = std::fs::write(&output_path, artifact.bytes) {
+            eprintln!(
+                "noct build: cannot write WASM module {}: {error}",
+                output_path.display()
+            );
+            return 1;
+        }
+        println!("wrote {}", output_path.display());
         return 0;
     }
 

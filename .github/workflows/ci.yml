@@ -19,10 +19,10 @@ jobs:
       - name: Install Rust (stable)
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Install Clang for LLVM backend
+      - name: Install Clang and ASan runtime
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang
+          sudo apt-get install -y clang libclang-rt-dev
 
       - name: Install Node (for theme audit)
         uses: actions/setup-node@v4
@@ -42,6 +42,8 @@ jobs:
           cargo test -p compiler --test stdlib_parse
           cargo test -p noct-cli --test differential
           cargo test -p noct-cli --test create
+          cargo test -p compiler --test wasm_smoke
+          cargo test -p noct-cli --test wasm_build
 
       # (b) Grammar drift gate — the TextMate grammar is generated from
       # compiler tokens, never hand-edited. Regenerate and fail if the
@@ -69,3 +71,11 @@ jobs:
       - name: UI demo
         working-directory: examples/ui_demo
         run: cargo run --manifest-path ../../Cargo.toml -p noct-cli -- run lib/main.nv
+
+      - name: Install browser demo dependencies
+        run: |
+          npm ci --prefix examples/wasm_ui_demo
+          npm exec --prefix examples/wasm_ui_demo -- playwright install --with-deps chromium
+
+      - name: WASM browser UI demo
+        run: cargo test -p noct-cli --test wasm_browser_demo -- --ignored

@@ -1,6 +1,7 @@
 # Rust build artifacts
 /target/
 **/target/
+**/node_modules/
 
 # Cargo lock files — keep the workspace lockfile, ignore sub-crate ones
 # (workspace root Cargo.lock is kept)

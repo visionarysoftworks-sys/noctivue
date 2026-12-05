@@ -194,10 +194,40 @@ export fn max_child_version(kids: [Arc<Widget>]) -> Int:
         i = i + 1
     best
 
+/// Stamp a subtree at `level`, reusing nodes already correctly stamped.
+/// Constructors use this when attaching immutable nodes under a parent.
+export managed fn stamp_depth(w: Arc<Widget>, level: Int) -> Arc<Widget>:
+    let old = arc_load_builtin(w)
+    let kids: [Arc<Widget>] = []
+    var changed = false
+    for child in old.children:
+        let stamped = stamp_depth(child, level + 1)
+        if arc_id_builtin(child) != arc_id_builtin(stamped):
+            changed = true
+        kids = list_append_builtin(kids, stamped)
+    if old.depth == level && changed == false:
+        w
+    else:
+        heap_alloc_builtin(Widget {
+        kind: old.kind,
+        children: kids,
+        text: old.text,
+        enabled: old.enabled,
+        padding: old.padding,
+        alignment: old.alignment,
+        uid: old.uid,
+        depth: level,
+        on_pressed: old.on_pressed,
+        version: 1 + max_child_version(kids),
+    })
+
 export managed fn make_node(k: WidgetKind, kids: [Arc<Widget>], body: String, on: Bool, insets: EdgeInsets, at: Alignment, level: Int) -> Arc<Widget>:
+    let stamped: [Arc<Widget>] = []
+    for child in kids:
+        stamped = list_append_builtin(stamped, stamp_depth(child, level + 1))
     heap_alloc_builtin(Widget {
     kind: k,
-    children: kids,
+    children: stamped,
     text: body,
     enabled: on,
     padding: insets,
@@ -476,12 +506,14 @@ export managed fn with_uid(w: Arc<Widget>, id: Int) -> Arc<Widget>:
     let old = arc_load_builtin(w)
     rebuild(old, old.kind, old.children, old.text, old.enabled, old.padding, old.alignment, id, old.depth, old.on_pressed)
 
-/// `w` with its children replaced. Not stamped with a depth: a
-/// re-parented child keeps the depth its own parent chain implies, and
-/// `validate_tree` re-derives every depth anyway.
+/// `w` with its children replaced. Re-stamps each attached subtree from
+/// this node's depth so re-parenting preserves the depth invariant.
 export managed fn with_children(w: Arc<Widget>, cs: [Arc<Widget>]) -> Arc<Widget>:
     let old = arc_load_builtin(w)
-    rebuild(old, old.kind, cs, old.text, old.enabled, old.padding, old.alignment, old.uid, old.depth, old.on_pressed)
+    let stamped: [Arc<Widget>] = []
+    for child in cs:
+        stamped = list_append_builtin(stamped, stamp_depth(child, old.depth + 1))
+    rebuild(old, old.kind, stamped, old.text, old.enabled, old.padding, old.alignment, old.uid, old.depth, old.on_pressed)
 
 // ── firing ──────────────────────────────────────────────────────────────────
 /// Fire `w`'s action if it has one, and report whether it fired.

@@ -1,29 +1,25 @@
 //! Generate TextMate grammar (.tmLanguage.json) from compiler's token definitions.
 //! Run with: `cargo run --bin gen_syntax_highlighting`
 
-use std::fs;
 use serde::Serialize;
+use std::fs;
 
 fn main() {
     // Keywords from lexer/mod.rs: keyword_or_ident()
     let core_keywords = [
-        "as", "async", "await", "break", "const", "continue",
-        "else", "export", "for", "if", "import",
-        "in", "let", "loop", "match", "mod", "return",
-        "use", "var", "while",
+        "as", "async", "await", "break", "const", "continue", "else", "export", "for", "if",
+        "import", "in", "let", "loop", "match", "mod", "return", "use", "var", "while",
     ];
 
     let type_keywords = [
         "derive", "enum", "fn", "impl", "struct", "trait", "type", "unsafe",
     ];
 
-    let memory_keywords = [
-        "owned", "borrow", "managed", "weak", "unowned", "task",
-    ];
+    let memory_keywords = ["owned", "borrow", "managed", "weak", "unowned", "task"];
 
     let reserved_keywords = [
-        "actor", "defer", "extern", "macro", "native", "operator",
-        "protocol", "reflect", "spawn", "static", "where", "yield",
+        "actor", "defer", "extern", "macro", "native", "operator", "protocol", "reflect", "spawn",
+        "static", "where", "yield",
     ];
 
     let literals = ["true", "false"];
@@ -33,29 +29,26 @@ fn main() {
     // prefixes — TextMate tries patterns in order at each position, so `->`
     // would otherwise tokenize as `-` + `>` and `==` as `=` + `=`.
     let operators = [
-        "==", "!=", "<=", ">=", "&&", "||",
-        "+=", "-=", "*=", "/=", "%=",
-        "..=", "..",
-        "??", "->", "::",
-        "+", "-", "*", "/", "%",
-        "<", ">", "!",
-        "=",
-        "?", ".",
-        ":", ",", ";",
-        "(", ")",
-        "[", "]",
-        "{", "}",
+        "==", "!=", "<=", ">=", "&&", "||", "+=", "-=", "*=", "/=", "%=", "..=", "..", "??", "->",
+        "::", "+", "-", "*", "/", "%", "<", ">", "!", "=", "?", ".", ":", ",", ";", "(", ")", "[",
+        "]", "{", "}",
     ];
 
     let mut patterns: Vec<Pattern> = Vec::new();
 
     // 1. Comments
-    patterns.push(Pattern::simple("comment.line.double-slash.noctivue", r"//.*$"));
+    patterns.push(Pattern::simple(
+        "comment.line.double-slash.noctivue",
+        r"//.*$",
+    ));
     patterns.push(Pattern::complex(
         "comment.block.noctivue",
         r"/\*",
         r"\*/",
-        vec![Pattern::simple("comment.block.noctivue", r"[^*]*\*+([^/*][^*]*\*+)*")],
+        vec![Pattern::simple(
+            "comment.block.noctivue",
+            r"[^*]*\*+([^/*][^*]*\*+)*",
+        )],
     ));
     patterns.push(Pattern::simple("comment.documentation.noctivue", r"///.*$"));
 
@@ -82,33 +75,61 @@ fn main() {
     ));
 
     // 3. Character literals
-    patterns.push(Pattern::simple("string.quoted.single.noctivue", r"'([^'\\]|\\.)*'"));
+    patterns.push(Pattern::simple(
+        "string.quoted.single.noctivue",
+        r"'([^'\\]|\\.)*'",
+    ));
 
     // 4. Numbers
-    patterns.push(Pattern::simple("constant.numeric.float.noctivue", r"\b\d+\.\d+([eE][+-]?\d+)?\b"));
-    patterns.push(Pattern::simple("constant.numeric.integer.noctivue", r"\b(0x[0-9a-fA-F_]+|0b[01_]+|0o[0-7_]+|\d[\d_]*)\b"));
+    patterns.push(Pattern::simple(
+        "constant.numeric.float.noctivue",
+        r"\b\d+\.\d+([eE][+-]?\d+)?\b",
+    ));
+    patterns.push(Pattern::simple(
+        "constant.numeric.integer.noctivue",
+        r"\b(0x[0-9a-fA-F_]+|0b[01_]+|0o[0-7_]+|\d[\d_]*)\b",
+    ));
 
     // 5. Keywords
     for kw in &core_keywords {
-        patterns.push(Pattern::simple("keyword.control.noctivue", format!(r"\b{}\b", regex::escape(kw))));
+        patterns.push(Pattern::simple(
+            "keyword.control.noctivue",
+            format!(r"\b{}\b", regex::escape(kw)),
+        ));
     }
     for kw in &type_keywords {
-        patterns.push(Pattern::simple("keyword.other.noctivue", format!(r"\b{}\b", regex::escape(kw))));
+        patterns.push(Pattern::simple(
+            "keyword.other.noctivue",
+            format!(r"\b{}\b", regex::escape(kw)),
+        ));
     }
     for kw in &memory_keywords {
-        patterns.push(Pattern::simple("keyword.other.memory.noctivue", format!(r"\b{}\b", regex::escape(kw))));
+        patterns.push(Pattern::simple(
+            "keyword.other.memory.noctivue",
+            format!(r"\b{}\b", regex::escape(kw)),
+        ));
     }
     for kw in &reserved_keywords {
-        patterns.push(Pattern::simple("keyword.other.reserved.noctivue", format!(r"\b{}\b", regex::escape(kw))));
+        patterns.push(Pattern::simple(
+            "keyword.other.reserved.noctivue",
+            format!(r"\b{}\b", regex::escape(kw)),
+        ));
     }
     for kw in &literals {
-        patterns.push(Pattern::simple("constant.language.noctivue", format!(r"\b{}\b", regex::escape(kw))));
+        patterns.push(Pattern::simple(
+            "constant.language.noctivue",
+            format!(r"\b{}\b", regex::escape(kw)),
+        ));
     }
 
     // 6. Operators
     for op in &operators {
         let escaped = regex::escape(op);
-        let scope = if ["+", "-", "*", "/", "%", "==", "!=", "<", "<=", ">", ">=", "&&", "||", "!"].contains(op) {
+        let scope = if [
+            "+", "-", "*", "/", "%", "==", "!=", "<", "<=", ">", ">=", "&&", "||", "!",
+        ]
+        .contains(op)
+        {
             "keyword.operator.arithmetic.noctivue"
         } else if ["=", "+=", "-=", "*=", "/=", "%="].contains(op) {
             "keyword.operator.assignment.noctivue"
@@ -131,9 +152,18 @@ fn main() {
     // 7. Identifiers (types start with uppercase, functions/variables lowercase).
     // NOTE: the function-call pattern comes first so `name(` tokenizes as a
     // function, not a plain variable — TextMate uses the first match in order.
-    patterns.push(Pattern::simple("entity.name.function.noctivue", r"\b[a-z_][a-zA-Z0-9_]*\b(?=\()"));
-    patterns.push(Pattern::simple("entity.name.type.noctivue", r"\b[A-Z][a-zA-Z0-9_]*\b"));
-    patterns.push(Pattern::simple("variable.other.noctivue", r"\b[a-z_][a-zA-Z0-9_]*\b"));
+    patterns.push(Pattern::simple(
+        "entity.name.function.noctivue",
+        r"\b[a-z_][a-zA-Z0-9_]*\b(?=\()",
+    ));
+    patterns.push(Pattern::simple(
+        "entity.name.type.noctivue",
+        r"\b[A-Z][a-zA-Z0-9_]*\b",
+    ));
+    patterns.push(Pattern::simple(
+        "variable.other.noctivue",
+        r"\b[a-z_][a-zA-Z0-9_]*\b",
+    ));
 
     // Build the grammar
     let grammar = Grammar {
@@ -150,8 +180,7 @@ fn main() {
     // Write into the workspace's VS Code extension (editors/vscode), resolved
     // from this crate's manifest dir so it works on any machine/checkout.
     let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let output_path =
-        manifest_dir.join("../editors/vscode/syntaxes/noctivue.tmLanguage.json");
+    let output_path = manifest_dir.join("../editors/vscode/syntaxes/noctivue.tmLanguage.json");
     // Ensure parent directory exists
     if let Some(parent) = output_path.parent() {
         fs::create_dir_all(parent).expect("create syntaxes dir");
@@ -178,10 +207,23 @@ enum Pattern {
 
 impl Pattern {
     fn simple(name: impl Into<String>, match_: impl Into<String>) -> Self {
-        Pattern::Simple(SimplePattern { name: name.into(), r#match: match_.into() })
+        Pattern::Simple(SimplePattern {
+            name: name.into(),
+            r#match: match_.into(),
+        })
     }
-    fn complex(name: impl Into<String>, begin: impl Into<String>, end: impl Into<String>, patterns: Vec<Pattern>) -> Self {
-        Pattern::Complex(ComplexPattern { name: name.into(), begin: begin.into(), end: end.into(), patterns })
+    fn complex(
+        name: impl Into<String>,
+        begin: impl Into<String>,
+        end: impl Into<String>,
+        patterns: Vec<Pattern>,
+    ) -> Self {
+        Pattern::Complex(ComplexPattern {
+            name: name.into(),
+            begin: begin.into(),
+            end: end.into(),
+            patterns,
+        })
     }
 }
 

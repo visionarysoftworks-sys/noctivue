@@ -19,33 +19,38 @@
 //! | `noct vendor`         | 4     | offline copy of the lock closure |
 //! | `noct get`            | 4+6a  | fetch the locked closure into the store |
 //! | `noct clean`          | 4+6a  | reclaim the store + legacy in-tree dirs |
+//! | `noct cxx-shim`       | 7     | generate a C ABI shim from JSON bindings |
 //! | `noct outdated`       | 4     | index comparison, informational |
 //! | `noct completions`    | 4     | shell stub (commands + files) |
 
 mod advisory;
+mod cmd_add;
 mod cmd_ast;
+mod cmd_audit;
 mod cmd_build;
+mod cmd_check;
+mod cmd_clean;
+mod cmd_completions;
 mod cmd_create;
+mod cmd_cxx_shim;
 mod cmd_diagnostics;
 mod cmd_doc;
 mod cmd_fmt;
+mod cmd_get;
 mod cmd_lint;
-mod cmd_add;
-mod cmd_audit;
-mod cmd_completions;
 mod cmd_outdated;
 mod cmd_publish;
 mod cmd_repl;
-mod cmd_vendor;
-mod cmd_get;
-mod cmd_clean;
 mod cmd_run;
 mod cmd_run_vm;
 mod cmd_test;
+mod cmd_vendor;
+mod cxx_shim;
 mod fmt_v2;
 mod manifest;
 mod registry;
 mod store;
+mod workspace;
 
 use std::process;
 
@@ -53,25 +58,35 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
 
     let exit_code = match args.get(1).map(String::as_str) {
-        Some("run")         => cmd_run::run(&args[2..]),
-        Some("test")        => cmd_test::run(&args[2..]),
-        Some("ast")         => cmd_ast::run(&args[2..]),
+        Some("run") => {
+            workspace::dispatch("run", &args[2..]).unwrap_or_else(|| cmd_run::run(&args[2..]))
+        }
+        Some("test") => {
+            workspace::dispatch("test", &args[2..]).unwrap_or_else(|| cmd_test::run(&args[2..]))
+        }
+        Some("ast") => cmd_ast::run(&args[2..]),
         Some("diagnostics") => cmd_diagnostics::run(&args[2..]),
-        Some("build")       => cmd_build::run(&args[2..]),
-        Some("create")      => cmd_create::run(&args[2..]),
-        Some("fmt")         => cmd_fmt::run(&args[2..]),
-        Some("lint")        => cmd_lint::run(&args[2..]),
-        Some("add")         => cmd_add::run(&args[2..]),
-        Some("audit")       => cmd_audit::run(&args[2..]),
-        Some("publish")     => cmd_publish::run(&args[2..]),
-        Some("doc")         => cmd_doc::run(&args[2..]),
-        Some("vendor")      => cmd_vendor::run(&args[2..]),
-        Some("get")         => cmd_get::run(&args[2..]),
-        Some("clean")       => cmd_clean::run(&args[2..]),
-        Some("outdated")    => cmd_outdated::run(&args[2..]),
+        Some("build") => {
+            workspace::dispatch("build", &args[2..]).unwrap_or_else(|| cmd_build::run(&args[2..]))
+        }
+        Some("check") => cmd_check::run(&args[2..]),
+        Some("cxx-shim") => cmd_cxx_shim::run(&args[2..]),
+        Some("create") => cmd_create::run(&args[2..]),
+        Some("fmt") => cmd_fmt::run(&args[2..]),
+        Some("lint") => cmd_lint::run(&args[2..]),
+        Some("add") => {
+            workspace::dispatch("add", &args[2..]).unwrap_or_else(|| cmd_add::run(&args[2..]))
+        }
+        Some("audit") => cmd_audit::run(&args[2..]),
+        Some("publish") => cmd_publish::run(&args[2..]),
+        Some("doc") => cmd_doc::run(&args[2..]),
+        Some("vendor") => cmd_vendor::run(&args[2..]),
+        Some("get") => cmd_get::run(&args[2..]),
+        Some("clean") => cmd_clean::run(&args[2..]),
+        Some("outdated") => cmd_outdated::run(&args[2..]),
         Some("completions") => cmd_completions::run(&args[2..]),
-        Some("run-vm")      => cmd_run_vm::run(&args[2..]),
-        Some("repl")        => cmd_repl::run(&args[2..]),
+        Some("run-vm") => cmd_run_vm::run(&args[2..]),
+        Some("repl") => cmd_repl::run(&args[2..]),
         Some("--version") | Some("-V") => {
             println!("noct {}", env!("CARGO_PKG_VERSION"));
             0
@@ -98,12 +113,14 @@ USAGE:
     noct <command> [options]
 
 COMMANDS:
-    run          [Phase 1] Build and execute a .nv program (tree-walking interpreter)
-    run-vm       [Phase 2] Build and execute a .nv program via NIR bytecode VM
+    run          [Phase 1] Run a .nv file (defaults to project lib/main.nv)
+    run-vm       [Phase 2] Run via NIR VM (defaults to project lib/main.nv)
     test         [Phase 1] Run the test suite
     ast          [Phase 1] Dump the AST as JSON (noct ast --json)
     diagnostics  [Phase 1] Dump compiler diagnostics as JSON
     build        [Phase 3] Compile to a native binary (--emit-nir: write the .nvir IR dump)
+    check        [Phase 6] Validate manifest and lockfile metadata without fetching
+    cxx-shim     [Phase 7] Generate a C-ABI wrapper from a C++ binding JSON file
     create       [Phase 4] Scaffold a new project
     fmt          [Phase 4] Run the official formatter
     lint         [Phase 4] Run the official linter
@@ -116,7 +133,7 @@ COMMANDS:
     clean        [Phase 4] Reclaim the content store (and legacy in-tree dirs)
     outdated     [Phase 4] Show newer indexed versions (informational)
     completions  [Phase 4] Print a shell completion stub
-    repl         [Phase 7] Interactive evaluation (noct repl; :help inside)
+    repl         [Phase 7] Persistent interactive evaluation (noct repl; :help inside)
 
 OPTIONS:
     -h, --help     Print this help message
@@ -124,7 +141,9 @@ OPTIONS:
 
     Run `noct build --help` for build-specific flags (--release, --frozen,
     --offline, --index, --emit-nir[=<path>]). `noct run` and `noct test`
-    take --frozen, --offline and --index too.
+    take --frozen, --offline and --index too. At a workspace root, build
+    and test process all members by default; `--exclude <name>` filters
+    members, `--package <name>` selects one, and run requires `--package`.
 ",
         version = env!("CARGO_PKG_VERSION")
     );

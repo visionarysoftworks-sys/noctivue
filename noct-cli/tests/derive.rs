@@ -102,7 +102,8 @@ fn run_derive_roundtrip_cli() {
     let src = dir.join("derive_run.nv");
     std::fs::write(
         &src,
-        libs() + SHAPE
+        libs()
+            + SHAPE
             + r#"fn main():
     let u = User { name: "Ada", age: 36 }
     match doc_parse(to_json_User(u)):

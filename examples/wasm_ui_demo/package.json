@@ -1,0 +1,10 @@
+{
+  "name": "noctivue-wasm-ui-demo",
+  "private": true,
+  "scripts": {
+    "test:browser": "node tests/browser.cjs"
+  },
+  "devDependencies": {
+    "playwright": "1.65.2"
+  }
+}

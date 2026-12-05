@@ -80,8 +80,7 @@ fn decode_hex(text: &str) -> Result<Vec<u8>, String> {
     (0..text.len())
         .step_by(2)
         .map(|i| {
-            u8::from_str_radix(&text[i..i + 2], 16)
-                .map_err(|_| format!("bad hex at byte {i}"))
+            u8::from_str_radix(&text[i..i + 2], 16).map_err(|_| format!("bad hex at byte {i}"))
         })
         .collect()
 }
@@ -127,13 +126,19 @@ pub fn verify_signature(pubkey_hex: &str, payload: &str, sig_hex: &str) -> Resul
 #[allow(dead_code)]
 pub fn sign_bytes(signing_key: &[u8; 32], payload: &str) -> [u8; 64] {
     use ed25519_dalek::{Signer, SigningKey};
-    SigningKey::from_bytes(signing_key).sign(payload.as_bytes()).to_bytes()
+    SigningKey::from_bytes(signing_key)
+        .sign(payload.as_bytes())
+        .to_bytes()
 }
 
 #[allow(dead_code)]
 pub fn pubkey_hex(signing_key: &[u8; 32]) -> String {
     use ed25519_dalek::SigningKey;
-    encode_hex(&SigningKey::from_bytes(signing_key).verifying_key().to_bytes())
+    encode_hex(
+        &SigningKey::from_bytes(signing_key)
+            .verifying_key()
+            .to_bytes(),
+    )
 }
 
 // ── Local key store (TOFU paper trail) ──────────────────────────────────────
@@ -161,11 +166,16 @@ pub fn key_dir() -> PathBuf {
         }
     }
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-    PathBuf::from(home).join(".config").join("noct").join("keys")
+    PathBuf::from(home)
+        .join(".config")
+        .join("noct")
+        .join("keys")
 }
 
 fn load_key_in(dir: &Path, key_id: &str) -> Option<String> {
-    fs::read_to_string(dir.join(key_id)).ok().map(|s| s.trim().to_string())
+    fs::read_to_string(dir.join(key_id))
+        .ok()
+        .map(|s| s.trim().to_string())
 }
 
 fn store_key_in(dir: &Path, key_id: &str, pubkey_hex: &str) -> Result<(), String> {
@@ -281,8 +291,7 @@ impl FileIndex {
 impl Registry for FileIndex {
     fn versions(&self, name: &str) -> Result<Vec<SemVer>, String> {
         let dir = self.root.join(name);
-        let entries = fs::read_dir(&dir)
-            .map_err(|_| format!("index: unknown package `{name}`"))?;
+        let entries = fs::read_dir(&dir).map_err(|_| format!("index: unknown package `{name}`"))?;
         let mut out = Vec::new();
         for entry in entries.flatten() {
             if !entry.path().is_dir() {
@@ -308,9 +317,9 @@ impl Registry for FileIndex {
         if !dir.is_dir() {
             return Err(format!("index: unknown version `{name}@{version}`"));
         }
-        let manifest_text = self.read_file(&dir.join("manifest.nvpm")).map_err(|e| {
-            format!("index: {name}@{version}: {e}")
-        })?;
+        let manifest_text = self
+            .read_file(&dir.join("manifest.nvpm"))
+            .map_err(|e| format!("index: {name}@{version}: {e}"))?;
         let manifest = manifest::parse_manifest(&manifest_text)
             .map_err(|e| format!("index: {name}@{version}: bad manifest: {e}"))?;
         if manifest.package.name != name {
@@ -358,12 +367,18 @@ impl Registry for FileIndex {
 pub fn resolve(manifest: &Manifest, index: &dyn Registry) -> Result<Vec<LockedPackage>, String> {
     // Accumulated requirements per package: (req, tier, chain).
     let mut reqs: BTreeMap<String, Vec<(VersionReq, Tier, Vec<String>)>> = BTreeMap::new();
-    for dep in manifest.dependencies.iter().chain(manifest.dev_dependencies.iter()) {
+    for dep in manifest
+        .dependencies
+        .iter()
+        .chain(manifest.dev_dependencies.iter())
+    {
         match &dep.source {
             Source::Registry => {
-                reqs.entry(dep.name.clone())
-                    .or_default()
-                    .push((dep.req, dep.tier, vec![manifest.package.name.clone()]));
+                reqs.entry(dep.name.clone()).or_default().push((
+                    dep.req,
+                    dep.tier,
+                    vec![manifest.package.name.clone()],
+                ));
             }
             Source::Path(_) => {}
             Source::Git { url, .. } => {
@@ -387,8 +402,7 @@ pub fn resolve(manifest: &Manifest, index: &dyn Registry) -> Result<Vec<LockedPa
             // pushes new requirements while we still read these.
             let list: Vec<(VersionReq, Tier, Vec<String>)> = reqs[name].clone();
             let candidates = index.versions(name).map_err(|_| {
-                let chains: Vec<String> =
-                    list.iter().map(|(_, _, c)| c.join(" → ")).collect();
+                let chains: Vec<String> = list.iter().map(|(_, _, c)| c.join(" → ")).collect();
                 format!(
                     "cannot resolve `{name}`: unknown package (required by {})",
                     chains.join(", ")
@@ -397,7 +411,10 @@ pub fn resolve(manifest: &Manifest, index: &dyn Registry) -> Result<Vec<LockedPa
             let best = candidates
                 .iter()
                 .rev()
-                .find(|v| list.iter().all(|(r, _, _)| manifest::req_satisfied(*r, **v)))
+                .find(|v| {
+                    list.iter()
+                        .all(|(r, _, _)| manifest::req_satisfied(*r, **v))
+                })
                 .copied();
             let best = match best {
                 Some(v) => v,
@@ -416,7 +433,9 @@ pub fn resolve(manifest: &Manifest, index: &dyn Registry) -> Result<Vec<LockedPa
             // never inferred — disagreement is a conflict, not a vote).
             let tier = list[0].1;
             if list.iter().any(|(_, t, _)| *t != tier) {
-                return Err(format!("cannot resolve `{name}`: requirers disagree on tier"));
+                return Err(format!(
+                    "cannot resolve `{name}`: requirers disagree on tier"
+                ));
             }
             if locked.get(name) != Some(&best) {
                 locked.insert(name.clone(), best);
@@ -428,7 +447,12 @@ pub fn resolve(manifest: &Manifest, index: &dyn Registry) -> Result<Vec<LockedPa
             // published manifest naming a path dep is nonsense.
             let entry = index.entry(name, best)?;
             let chain_base = list[0].2.clone();
-            for dep in entry.manifest.dependencies.iter().chain(entry.manifest.dev_dependencies.iter()) {
+            for dep in entry
+                .manifest
+                .dependencies
+                .iter()
+                .chain(entry.manifest.dev_dependencies.iter())
+            {
                 let mut chain = chain_base.clone();
                 chain.push(name.clone());
                 match &dep.source {
@@ -560,9 +584,10 @@ pub fn fetch_locked(
     rotate_key: bool,
 ) -> Result<(), String> {
     let entry = index.entry(&locked.name, locked.version)?;
-    let expected = locked.content.as_deref().ok_or_else(|| {
-        format!("lock entry `{}` has no content hash", locked.name)
-    })?;
+    let expected = locked
+        .content
+        .as_deref()
+        .ok_or_else(|| format!("lock entry `{}` has no content hash", locked.name))?;
     if entry.content_hash != expected {
         return Err(format!(
             "index moved under us: `{}` lock hash {expected} != index hash {}",
@@ -577,9 +602,10 @@ pub fn fetch_locked(
             locked.name, locked.version
         ));
     }
-    let key_id = locked.signed_by.as_deref().ok_or_else(|| {
-        format!("lock entry `{}` has no signed_by", locked.name)
-    })?;
+    let key_id = locked
+        .signed_by
+        .as_deref()
+        .ok_or_else(|| format!("lock entry `{}` has no signed_by", locked.name))?;
     if entry.key_id != key_id {
         return Err(format!(
             "key-id moved under us: `{}` lock says {key_id}, index says {}",
@@ -590,7 +616,10 @@ pub fn fetch_locked(
     match load_key_in(keys, key_id) {
         Some(stored) if stored == entry.pubkey_hex => {}
         Some(_) if rotate_key => {
-            println!("rotated publisher key {key_id} for `{}` (re-recorded)", locked.name);
+            println!(
+                "rotated publisher key {key_id} for `{}` (re-recorded)",
+                locked.name
+            );
             store_key_in(keys, key_id, &entry.pubkey_hex)?;
         }
         Some(_) => {
@@ -680,7 +709,10 @@ pub fn check_store_current(lock: &Lockfile, store: &Store, verify: bool) -> Vec<
             continue;
         }
         if let StoreState::NeedsFetch(why) = store.state(pkg) {
-            problems.push(format!("`{}@{}` is not usable: {why}", pkg.name, pkg.version));
+            problems.push(format!(
+                "`{}@{}` is not usable: {why}",
+                pkg.name, pkg.version
+            ));
         }
     }
     problems
@@ -716,13 +748,20 @@ pub fn require_package_current_in(
     gate: &Gate,
     store: &Store,
 ) -> Result<(), String> {
-    let manifest_path = project.join("nestpkg.nvpm");
-    let manifest_text = match fs::read_to_string(&manifest_path) {
-        Ok(t) => t,
-        Err(_) => return Ok(()),
+    let workspace_context = crate::workspace::package_context(project, None)?;
+    let (manifest, lock_path) = match workspace_context {
+        Some(context) => context,
+        None => {
+            let manifest_path = project.join("nestpkg.nvpm");
+            let manifest_text = match fs::read_to_string(&manifest_path) {
+                Ok(t) => t,
+                Err(_) => return Ok(()),
+            };
+            let manifest = manifest::parse_manifest(&manifest_text)
+                .map_err(|e| format!("invalid manifest: {e}"))?;
+            (manifest, project.join("nestpkg.lock"))
+        }
     };
-    let manifest = manifest::parse_manifest(&manifest_text)
-        .map_err(|e| format!("invalid manifest: {e}"))?;
     // A lockfile exists to pin what a build will pull down: a registry
     // version, a content hash, a signature. A project whose every
     // dependency is a `path:` source has none of those - the tree is
@@ -740,18 +779,19 @@ pub fn require_package_current_in(
     let needs_lock = all_deps
         .clone()
         .any(|dep| !matches!(dep.source, manifest::Source::Path(_)));
-    let lock_path = project.join("nestpkg.lock");
     let lock_text = match fs::read_to_string(&lock_path) {
         Ok(t) => t,
         Err(_) => {
             if needs_lock {
-                return Err("lockfile missing (run `noct add` to establish nestpkg.lock)".to_string());
+                return Err(
+                    "lockfile missing (run `noct add` to establish nestpkg.lock)".to_string(),
+                );
             }
             return Ok(());
         }
     };
-    let lock = manifest::parse_lockfile(&lock_text)
-        .map_err(|e| format!("invalid lockfile: {e}"))?;
+    let lock =
+        manifest::parse_lockfile(&lock_text).map_err(|e| format!("invalid lockfile: {e}"))?;
 
     // 1. The lock first, and alone: nothing below can fix a stale lock.
     let lock_problems = manifest::check_lock_current(&manifest, &lock);
@@ -783,11 +823,17 @@ pub fn require_package_current_in(
             continue;
         };
         if !gate.can_fetch() {
-            problems.push(format!("`{}@{}` is not usable: {why}", pkg.name, pkg.version));
+            problems.push(format!(
+                "`{}@{}` is not usable: {why}",
+                pkg.name, pkg.version
+            ));
             continue;
         }
         let Some(index_dir) = gate.index.clone() else {
-            problems.push(format!("`{}@{}` is not usable: {why}", pkg.name, pkg.version));
+            problems.push(format!(
+                "`{}@{}` is not usable: {why}",
+                pkg.name, pkg.version
+            ));
             continue;
         };
         // The one fetch path — the same one `noct get` and `noct add`
@@ -799,7 +845,10 @@ pub fn require_package_current_in(
             pkg.name, pkg.version
         );
         if let Err(e) = fetch_locked(pkg, &index, store, &keys, false) {
-            problems.push(format!("`{}@{}` could not be fetched: {e}", pkg.name, pkg.version));
+            problems.push(format!(
+                "`{}@{}` could not be fetched: {e}",
+                pkg.name, pkg.version
+            ));
             continue;
         }
         // Exit 0 from a fetch is a claim about the bytes just written,
@@ -870,11 +919,18 @@ mod tests {
         let root = dir.join("index");
         let pubkey = pubkey_hex(&SEED);
         fs::create_dir_all(root.join("_keys")).unwrap();
-        fs::write(root.join("_keys").join(format!("{KEY_ID}.pub")), format!("{pubkey}\n")).unwrap();
+        fs::write(
+            root.join("_keys").join(format!("{KEY_ID}.pub")),
+            format!("{pubkey}\n"),
+        )
+        .unwrap();
         for pkg in pkgs {
             let vdir = root.join(pkg.name).join(pkg.version);
             fs::create_dir_all(&vdir).unwrap();
-            let mut manifest = format!("package:\n    name: {}\n    version: {}\n", pkg.name, pkg.version);
+            let mut manifest = format!(
+                "package:\n    name: {}\n    version: {}\n",
+                pkg.name, pkg.version
+            );
             if !pkg.deps.is_empty() {
                 manifest.push_str("dependencies:\n");
                 for (name, req, tier) in pkg.deps {
@@ -897,7 +953,8 @@ mod tests {
                 }
             }
             fs::write(vdir.join("manifest.nvpm"), &manifest).unwrap();
-            let files: Vec<(&str, &[u8])> = pkg.files.iter().map(|(p, c)| (*p, c.as_bytes())).collect();
+            let files: Vec<(&str, &[u8])> =
+                pkg.files.iter().map(|(p, c)| (*p, c.as_bytes())).collect();
             let tarball = pack(&files).unwrap();
             let hash = sha256_hex(&tarball);
             let ver = SemVer::parse(pkg.version, 0).unwrap();
@@ -912,7 +969,10 @@ mod tests {
     }
 
     fn top_manifest(deps: &str) -> Manifest {
-        manifest::parse_manifest(&format!("package:\n    name: myapp\n    version: 0.1.0\ndependencies:\n{deps}")).unwrap()
+        manifest::parse_manifest(&format!(
+            "package:\n    name: myapp\n    version: 0.1.0\ndependencies:\n{deps}"
+        ))
+        .unwrap()
     }
 
     #[test]
@@ -952,9 +1012,24 @@ mod tests {
         let root = build_index(
             &dir,
             &[
-                Fixture { name: "leaf", version: "1.0.0", deps: &[], files: &[("lib.nv", "a")] },
-                Fixture { name: "leaf", version: "1.4.0", deps: &[], files: &[("lib.nv", "b")] },
-                Fixture { name: "leaf", version: "2.0.0", deps: &[], files: &[("lib.nv", "c")] },
+                Fixture {
+                    name: "leaf",
+                    version: "1.0.0",
+                    deps: &[],
+                    files: &[("lib.nv", "a")],
+                },
+                Fixture {
+                    name: "leaf",
+                    version: "1.4.0",
+                    deps: &[],
+                    files: &[("lib.nv", "b")],
+                },
+                Fixture {
+                    name: "leaf",
+                    version: "2.0.0",
+                    deps: &[],
+                    files: &[("lib.nv", "c")],
+                },
                 Fixture {
                     name: "mid",
                     version: "0.5.0",
@@ -966,8 +1041,10 @@ mod tests {
         let index = FileIndex::new(root);
         let manifest = top_manifest("    mid: 0.5.0\n");
         let locked = resolve(&manifest, &index).unwrap();
-        let names: Vec<(&str, String)> =
-            locked.iter().map(|p| (p.name.as_str(), p.version.to_string())).collect();
+        let names: Vec<(&str, String)> = locked
+            .iter()
+            .map(|p| (p.name.as_str(), p.version.to_string()))
+            .collect();
         // ^1.0.0 over {1.0.0, 1.4.0, 2.0.0} → 1.4.0 (highest satisfying).
         assert!(names.contains(&("mid", "0.5.0".to_string())), "{names:?}");
         assert!(names.contains(&("leaf", "1.4.0".to_string())), "{names:?}");
@@ -983,7 +1060,12 @@ mod tests {
         let dir = scratch();
         let root = build_index(
             &dir,
-            &[Fixture { name: "leaf", version: "1.4.0", deps: &[], files: &[("lib.nv", "b")] }],
+            &[Fixture {
+                name: "leaf",
+                version: "1.4.0",
+                deps: &[],
+                files: &[("lib.nv", "b")],
+            }],
         );
         let index = FileIndex::new(root);
         // Unsatisfiable requirement.
@@ -1034,13 +1116,21 @@ mod tests {
         let dir = scratch();
         let root = build_index(
             &dir,
-            &[Fixture { name: "leaf", version: "1.4.0", deps: &[], files: &[("lib/main.nv", "hi")] }],
+            &[Fixture {
+                name: "leaf",
+                version: "1.4.0",
+                deps: &[],
+                files: &[("lib/main.nv", "hi")],
+            }],
         );
         let index = FileIndex::new(root);
         let store = Store::with_root(dir.join("store"));
         let keys = dir.join("keys");
         let locked = &resolve(&top_manifest("    leaf: 1.0.0\n"), &index).unwrap()[0];
-        let lock = Lockfile { lock_version: 1, packages: vec![locked.clone()] };
+        let lock = Lockfile {
+            lock_version: 1,
+            packages: vec![locked.clone()],
+        };
 
         // First fetch: TOFU prints + records, and BOTH halves of the
         // store land (archive + read-only extracted tree + record).
@@ -1059,7 +1149,10 @@ mod tests {
         fs::write(&main, "evil():\n").unwrap();
         let problems = check_store_current(&lock, &store, true);
         assert_eq!(problems.len(), 1, "{problems:?}");
-        assert!(problems[0].contains("extracted tree hash mismatch"), "{problems:?}");
+        assert!(
+            problems[0].contains("extracted tree hash mismatch"),
+            "{problems:?}"
+        );
 
         // Rotated publisher key without --rotate-key: refused.
         let other_pub = pubkey_hex(&[0x77; 32]);
@@ -1142,7 +1235,11 @@ mod tests {
         // Half a copy is not a copy: an archive with no extracted tree
         // still needs a fetch (the resolver reads the tree, not the
         // archive).
-        store.put(locked, &index.entry("leaf", locked.version).unwrap().tarball)
+        store
+            .put(
+                locked,
+                &index.entry("leaf", locked.version).unwrap().tarball,
+            )
             .unwrap();
         store::clear_readonly_tree(&store.tree_path(hex)).unwrap();
         fs::remove_dir_all(store.tree_path(hex)).unwrap();
@@ -1160,7 +1257,12 @@ mod tests {
         let dir = scratch();
         let root = build_index(
             &dir,
-            &[Fixture { name: "leaf", version: "1.4.0", deps: &[], files: &[("lib.nv", "hi")] }],
+            &[Fixture {
+                name: "leaf",
+                version: "1.4.0",
+                deps: &[],
+                files: &[("lib.nv", "hi")],
+            }],
         );
         let index = FileIndex::new(root.clone());
         let store = Store::with_root(dir.join("store"));
@@ -1184,17 +1286,24 @@ mod tests {
 
         // No index, no fetch: the error must name `noct get` (the bulk
         // closure command), not `noct add` (which re-resolves).
-        let err =
-            require_package_current_in(&project, &Gate::default(), &store).unwrap_err();
+        let err = require_package_current_in(&project, &Gate::default(), &store).unwrap_err();
         assert!(err.contains("noct get"), "{err}");
         assert!(!err.contains("noct add"), "{err}");
 
         // `--offline` names the flag that refused; `--frozen` never even
         // looks at the store.
-        let offline = Gate { offline: true, index: Some(root.clone()), ..Gate::default() };
+        let offline = Gate {
+            offline: true,
+            index: Some(root.clone()),
+            ..Gate::default()
+        };
         let err = require_package_current_in(&project, &offline, &store).unwrap_err();
         assert!(err.contains("--offline"), "{err}");
-        let frozen = Gate { frozen: true, index: Some(root.clone()), ..Gate::default() };
+        let frozen = Gate {
+            frozen: true,
+            index: Some(root.clone()),
+            ..Gate::default()
+        };
         assert!(require_package_current_in(&project, &frozen, &store).is_ok());
         let _ = fs::remove_dir_all(&dir);
     }

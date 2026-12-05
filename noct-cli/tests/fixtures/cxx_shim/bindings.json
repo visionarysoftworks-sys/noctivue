@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "library": "sample",
+  "headers": ["record.hpp"],
+  "functions": [
+    {
+      "name": "combine",
+      "cpp_name": "fixture::combine",
+      "returns": "i64",
+      "parameters": [
+        { "name": "left", "ty": "i64" },
+        { "name": "right", "ty": "i64" }
+      ]
+    }
+  ],
+  "classes": [
+    {
+      "name": "Record",
+      "cpp_type": "fixture::Record",
+      "constructor": [
+        { "name": "initial", "ty": "i64" }
+      ],
+      "methods": [
+        {
+          "name": "add",
+          "returns": "void",
+          "parameters": [
+            { "name": "amount", "ty": "i64" }
+          ]
+        },
+        { "name": "value", "returns": "i64" },
+        { "name": "fail", "returns": "i64" }
+      ]
+    }
+  ]
+}

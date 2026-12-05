@@ -164,7 +164,12 @@ fn lint_fix_applies_l001_autofix() {
     let path = write_case("fix", PROBE);
     let s = path.to_string_lossy().to_string();
     let out = run_cli(&["lint", "--fix", &s]);
-    assert_eq!(out.status.code(), Some(0), "got:\n{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "got:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let fixed = std::fs::read_to_string(&path).expect("re-read fixed file");
     // The bare `North:` and `South:` arms should now be `North():` and `South():`.
     assert!(fixed.contains("North():"), "expected North(): in:\n{fixed}");
@@ -174,7 +179,8 @@ fn lint_fix_applies_l001_autofix() {
 
 #[test]
 fn lint_l002_fires_on_unused_import() {
-    let src = b"import tank::engine\nimport tank::sprite as Sprite\n\nmain():\n    println(\"hi\")\n";
+    let src =
+        b"import tank::engine\nimport tank::sprite as Sprite\n\nmain():\n    println(\"hi\")\n";
     let path = write_case("unused_import", src);
     let s = path.to_string_lossy().to_string();
     let out = run_cli(&["lint", &s]);
@@ -185,8 +191,14 @@ fn lint_l002_fires_on_unused_import() {
         String::from_utf8_lossy(&out.stderr)
     );
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("warning[L-002]: unused import `engine`"), "got:\n{stderr}");
-    assert!(stderr.contains("warning[L-002]: unused import `Sprite`"), "got:\n{stderr}");
+    assert!(
+        stderr.contains("warning[L-002]: unused import `engine`"),
+        "got:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("warning[L-002]: unused import `Sprite`"),
+        "got:\n{stderr}"
+    );
     cleanup(&path);
 }
 
@@ -214,7 +226,10 @@ fn lint_json_reports_machine_readable_warnings() {
     let out = run_cli(&["lint", "--json", &s]);
     assert_eq!(out.status.code(), Some(0));
     let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(stdout.starts_with('[') && stdout.trim_end().ends_with(']'), "got:\n{stdout}");
+    assert!(
+        stdout.starts_with('[') && stdout.trim_end().ends_with(']'),
+        "got:\n{stdout}"
+    );
     assert!(stdout.contains("\"rule\":\"L-001\""), "got:\n{stdout}");
     assert!(stdout.contains("\"line\":"), "got:\n{stdout}");
     assert!(stdout.contains("North"), "got:\n{stdout}");
@@ -317,7 +332,10 @@ fn lint_l003_json_shape_matches_existing_rules() {
     assert!(stdout.contains("\"rule\":\"L-003\""), "got:\n{stdout}");
     assert!(stdout.contains("\"line\":"), "got:\n{stdout}");
     assert!(stdout.contains("\"details\":"), "got:\n{stdout}");
-    assert!(stdout.contains("`bare` is missing documentation"), "got:\n{stdout}");
+    assert!(
+        stdout.contains("`bare` is missing documentation"),
+        "got:\n{stdout}"
+    );
     assert!(
         !stdout.contains("private_no_docs"),
         "private items must never be flagged, got:\n{stdout}"

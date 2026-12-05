@@ -9,7 +9,10 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use crate::ast::{self, ExportAll, ExportAllExcept, Expr, FunctionBody, ImportDecl, Item, Param, Program, Stmt, TypeExpr};
+use crate::ast::{
+    self, ExportAll, ExportAllExcept, Expr, FunctionBody, ImportDecl, Item, Param, Program, Stmt,
+    TypeExpr,
+};
 use crate::diagnostics::{Diagnostic, DiagnosticSink, Span};
 use crate::{lexer, parser};
 
@@ -80,7 +83,8 @@ impl ModuleGraph {
 
     /// Names exported by one loaded file (for lint's unused-import
     /// check and the private-use scan below).
-    pub fn exported_names(&self, path: &Path) -> Vec<String> {        self.files
+    pub fn exported_names(&self, path: &Path) -> Vec<String> {
+        self.files
             .iter()
             .find(|f| f.path == path)
             .map(|f| {
@@ -160,7 +164,12 @@ impl ModuleGraph {
                     .items
                     .iter()
                     .filter_map(|i| item_name_of(i))
-                    .filter(|n| !dep.program.items.iter().any(|e| exported_name(e).as_deref() == Some(n)))
+                    .filter(|n| {
+                        !dep.program
+                            .items
+                            .iter()
+                            .any(|e| exported_name(e).as_deref() == Some(n))
+                    })
                     .collect();
                 for (name, span) in &used {
                     if defined.contains(name)
@@ -189,7 +198,7 @@ impl ModuleGraph {
                 let key = import
                     .alias
                     .clone()
-                    .or_else(|| import.path.last().cloned())
+                    .or_else(|| import_default_name(import))
                     .unwrap_or_default();
                 if !key.is_empty() {
                     for (qualifier, field, span) in &qualified {
@@ -479,7 +488,7 @@ impl ModuleGraph {
                 let key = import
                     .alias
                     .clone()
-                    .or_else(|| import.path.last().cloned())
+                    .or_else(|| import_default_name(import))
                     .unwrap_or_default();
                 if key.is_empty() {
                     continue;
@@ -535,7 +544,9 @@ impl ModuleGraph {
         for item in &mut program.items {
             let start = item_span(item).start;
             if self.owned_by_root(start)
-                || self.owner(start).is_some_and(|i| self.uses_own_qualifier(i))
+                || self
+                    .owner(start)
+                    .is_some_and(|i| self.uses_own_qualifier(i))
             {
                 rewrite_item(item, aliases);
             }
@@ -559,7 +570,7 @@ impl ModuleGraph {
             let key = import
                 .alias
                 .clone()
-                .or_else(|| import.path.last().cloned())
+                .or_else(|| import_default_name(import))
                 .unwrap_or_default();
             if key.is_empty() {
                 return false;
@@ -568,7 +579,11 @@ impl ModuleGraph {
                 .iter()
                 .find(|f| f.path == module)
                 .is_some_and(|source| {
-                    source.program.items.iter().any(|i| exported_name(i).is_some())
+                    source
+                        .program
+                        .items
+                        .iter()
+                        .any(|i| exported_name(i).is_some())
                 })
         })
     }
@@ -586,14 +601,25 @@ impl ModuleGraph {
         import: &ImportDecl,
     ) -> Option<(PathBuf, Option<String>)> {
         let path = import.path.join("::");
-        if let Ok(exact) = resolve_path(&importer.path, &path, &self.package_roots, self.stdlib_root.as_deref()) {
+        if let Ok(exact) = resolve_path(
+            &importer.path,
+            &path,
+            &self.package_roots,
+            self.stdlib_root.as_deref(),
+        ) {
             if self.files.iter().any(|f| f.path == exact) {
                 return Some((exact, None));
             }
         }
         let item = import.path.last()?.clone();
         let module_path = import.path[..import.path.len().saturating_sub(1)].join("::");
-        let module = resolve_path(&importer.path, &module_path, &self.package_roots, self.stdlib_root.as_deref()).ok()?;
+        let module = resolve_path(
+            &importer.path,
+            &module_path,
+            &self.package_roots,
+            self.stdlib_root.as_deref(),
+        )
+        .ok()?;
         if self.files.iter().any(|f| f.path == module) {
             Some((module, Some(item)))
         } else {
@@ -637,7 +663,8 @@ impl ModuleGraph {
                     ))
                     .with_span(import.span.clone(), "imported here")
                     .with_code("E0101"),
-                ));                continue;
+                ));
+                continue;
             };
             if states.get(&target) == Some(&Visit::Active) {
                 self.diagnostics.push((
@@ -666,7 +693,8 @@ impl ModuleGraph {
                         .as_ref()
                         .is_some_and(|root| target.starts_with(root));
                     let found = target_file.program.items.iter().find(|candidate| {
-                        stdlib_module && item_name_of(candidate).as_deref() == Some(item_name.as_str())
+                        stdlib_module
+                            && item_name_of(candidate).as_deref() == Some(item_name.as_str())
                             || exported_name(candidate).as_deref() == Some(item_name.as_str())
                     });
                     if found.is_none() {
@@ -781,14 +809,25 @@ impl ModuleGraph {
         import: &ImportDecl,
     ) -> Option<(PathBuf, Option<String>)> {
         let path = import.path.join("::");
-        if let Ok(exact) = resolve_path(importer, &path, &self.package_roots, self.stdlib_root.as_deref()) {
+        if let Ok(exact) = resolve_path(
+            importer,
+            &path,
+            &self.package_roots,
+            self.stdlib_root.as_deref(),
+        ) {
             if exact.is_file() {
                 return Some((exact, None));
             }
         }
         let item = import.path.last()?.clone();
         let module = import.path[..import.path.len().saturating_sub(1)].join("::");
-        let module = resolve_path(importer, &module, &self.package_roots, self.stdlib_root.as_deref()).ok()?;
+        let module = resolve_path(
+            importer,
+            &module,
+            &self.package_roots,
+            self.stdlib_root.as_deref(),
+        )
+        .ok()?;
         if module.is_file() {
             Some((module, Some(item)))
         } else {
@@ -820,7 +859,8 @@ fn canonical(path: &Path) -> std::io::Result<PathBuf> {
 ///
 /// Resolution order:
 ///   1. `NOCT_STDLIB` — explicit override (tests, hermetic builds, mirrors).
-///   2. `<exe_dir>/../lib/noctivue/stdlib` — the installed SDK layout.
+///   2. `<exe_dir>/../lib/noctivue/stdlib` — the installed SDK layout;
+///      built-in packages live in its `packages/` child.
 ///   3. `<crate>/../stdlib` — a dev checkout, or `cargo test`.
 ///
 /// Returns `None` when no stdlib is present, which leaves resolution exactly
@@ -857,6 +897,9 @@ fn resolve_path(
     package_roots: &[PathBuf],
     stdlib_root: Option<&Path>,
 ) -> std::io::Result<PathBuf> {
+    if let Some(builtin) = import.strip_prefix('@') {
+        return resolve_builtin_path(builtin, stdlib_root);
+    }
     let parts: Vec<&str> = import.split("::").filter(|part| !part.is_empty()).collect();
     if parts.is_empty() {
         return Err(std::io::Error::new(
@@ -889,7 +932,11 @@ fn resolve_path(
             let module = parts[1..].join(std::path::MAIN_SEPARATOR_STR);
             candidates.push(dir.join(package).join("lib").join(&module));
             candidates.push(dir.join("packages").join(package).join("lib").join(&module));
-            candidates.extend(package_tree_candidates(&dir.join("vendor"), package, &module));
+            candidates.extend(package_tree_candidates(
+                &dir.join("vendor"),
+                package,
+                &module,
+            ));
             for root in package_roots {
                 candidates.extend(package_tree_candidates(root, package, &module));
                 candidates.extend(pointer_tree_candidates(root, package, &module));
@@ -913,7 +960,11 @@ fn resolve_path(
             // how existing code resolves.
             let package = parts[0];
             let module = "main";
-            candidates.extend(package_tree_candidates(&dir.join("vendor"), package, module));
+            candidates.extend(package_tree_candidates(
+                &dir.join("vendor"),
+                package,
+                module,
+            ));
             for root in package_roots {
                 candidates.extend(package_tree_candidates(root, package, module));
                 candidates.extend(pointer_tree_candidates(root, package, module));
@@ -955,6 +1006,61 @@ fn resolve_path(
     Err(std::io::Error::new(
         std::io::ErrorKind::NotFound,
         "module not found",
+    ))
+}
+
+fn import_default_name(import: &ImportDecl) -> Option<String> {
+    let last = import.path.last()?;
+    Some(last.strip_prefix('@').unwrap_or(last).to_string())
+}
+
+/// Built-in packages are installed below `<sdk>/lib/noctivue/stdlib/packages`
+/// and resolved without consulting the user's manifest. In a source checkout,
+/// `libs/` is the package-root fallback so the same imports exercise the real
+/// package sources without maintaining a duplicate copy.
+fn resolve_builtin_path(import: &str, stdlib_root: Option<&Path>) -> std::io::Result<PathBuf> {
+    let parts: Vec<&str> = import.split("::").filter(|part| !part.is_empty()).collect();
+    let Some(package) = parts.first() else {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "empty built-in package path",
+        ));
+    };
+    let module_parts = if parts.len() == 1 {
+        vec!["main"]
+    } else {
+        parts[1..].to_vec()
+    };
+
+    let mut roots = Vec::new();
+    if let Some(root) = stdlib_root {
+        roots.push(root.join("packages"));
+    }
+    roots.push(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("libs"),
+    );
+
+    let relative = Path::new(package)
+        .join("lib")
+        .join(module_parts.iter().collect::<PathBuf>());
+    for root in roots {
+        let mut candidate = root.join(&relative);
+        if candidate.extension().is_none() {
+            candidate.set_extension("nv");
+        }
+        if candidate.is_file() {
+            return candidate.canonicalize();
+        }
+        let directory_main = root.join(&relative).join("main.nv");
+        if directory_main.is_file() {
+            return directory_main.canonicalize();
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::NotFound,
+        format!("built-in package `{package}` not found"),
     ))
 }
 
@@ -1402,7 +1508,7 @@ fn collect_used_item(item: &Item, used: &mut HashMap<String, Span>) {
         Item::Export(inner) => collect_used_item(inner, used),
         Item::ExportAll(_) => {}
         Item::ExportAllExcept(_) => {}
-        Item::ReExport(_) => {}, // ReExport wraps ImportDecl, not an Item - nothing to collect
+        Item::ReExport(_) => {} // ReExport wraps ImportDecl, not an Item - nothing to collect
         Item::Derive(_) => {}
     }
 }
@@ -1763,15 +1869,12 @@ fn rewrite_item(item: &mut Item, aliases: &HashMap<String, HashSet<String>>) {
         Item::Export(i) => rewrite_item(i, aliases),
         Item::ExportAll(_) => {}
         Item::ExportAllExcept(_) => {}
-        Item::ReExport(_) => {}, // ReExport wraps ImportDecl, not an Item
+        Item::ReExport(_) => {} // ReExport wraps ImportDecl, not an Item
         Item::Derive(_) => {}
     }
 }
 
-fn rewrite_function_decl(
-    f: &mut ast::FunctionDecl,
-    aliases: &HashMap<String, HashSet<String>>,
-) {
+fn rewrite_function_decl(f: &mut ast::FunctionDecl, aliases: &HashMap<String, HashSet<String>>) {
     for p in &mut f.params {
         rewrite_param(p, aliases);
     }
@@ -1989,6 +2092,9 @@ fn rewrite_expr(expr: &mut Expr, aliases: &HashMap<String, HashSet<String>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static BUILTIN_FIXTURE_ID: AtomicU64 = AtomicU64::new(0);
 
     fn fixture(name: &str) -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -2004,10 +2110,38 @@ mod tests {
     /// root: it holds `store/` (a content-addressed store shape) and
     /// `vendor/` (the committed escape hatch).
     fn fixture_dir() -> PathBuf {
-        fixture("main.nv")
-            .parent()
-            .unwrap()
-            .to_path_buf()
+        fixture("main.nv").parent().unwrap().to_path_buf()
+    }
+
+    #[test]
+    fn builtin_packages_resolve_from_the_sdk_stdlib_packages_directory() {
+        let id = BUILTIN_FIXTURE_ID.fetch_add(1, Ordering::Relaxed);
+        let root =
+            std::env::temp_dir().join(format!("noctivue-sdk-stdlib-{}-{id}", std::process::id()));
+        let entry = root
+            .join("packages")
+            .join("fixture")
+            .join("lib")
+            .join("main.nv");
+        let submodule = root
+            .join("packages")
+            .join("fixture")
+            .join("lib")
+            .join("widget.nv");
+        std::fs::create_dir_all(entry.parent().unwrap()).unwrap();
+        std::fs::write(&entry, "export fn value() -> Int:\n    1\n").unwrap();
+        std::fs::write(&submodule, "export fn widget_value() -> Int:\n    2\n").unwrap();
+
+        assert_eq!(
+            resolve_builtin_path("fixture", Some(&root)).unwrap(),
+            entry.canonicalize().unwrap()
+        );
+        assert_eq!(
+            resolve_builtin_path("fixture::widget", Some(&root)).unwrap(),
+            submodule.canonicalize().unwrap()
+        );
+
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     /// A path in the compiler's fixture tree, outside the `modules/`
@@ -2261,8 +2395,7 @@ mod tests {
         // so if the store had won, typecheck would fail on the call
         // site — reaching here with zero errors is the assertion.
         let store = fixture_dir().join("store");
-        let graph =
-            ModuleGraph::load_with(&[fixture("vendor_shadow.nv")], &[store]).unwrap();
+        let graph = ModuleGraph::load_with(&[fixture("vendor_shadow.nv")], &[store]).unwrap();
         let (source, _) = graph.joined_source();
         let mut sink = DiagnosticSink::new();
         let tokens = lexer::lex(&source, &mut sink);
@@ -2277,10 +2410,12 @@ mod tests {
         // No vendor copy: the package resolves through the store's
         // `points/<name>-<version>.point` → `trees/<hash>/lib/...`.
         let store = fixture_dir().join("store");
-        let graph =
-            ModuleGraph::load_with(&[fixture("store_import.nv")], &[store]).unwrap();
+        let graph = ModuleGraph::load_with(&[fixture("store_import.nv")], &[store]).unwrap();
         assert!(
-            !graph.diagnostics.iter().any(|(p, _)| p.ends_with("store_import.nv")),
+            !graph
+                .diagnostics
+                .iter()
+                .any(|(p, _)| p.ends_with("store_import.nv")),
             "the store tree must resolve: {:?}",
             graph.diagnostics
         );

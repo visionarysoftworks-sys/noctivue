@@ -14,14 +14,14 @@
 use std::collections::HashMap;
 
 use anyhow::Result;
-use lsp_server::{Connection, Message, Notification, Request, Response};
-use lsp_types::*;
 use compiler::analysis::{
     analyze_file_with_roots, collect_impl_spans, definition_name_span, diagnostic_to_lsp,
     find_cross_file_target, find_definition_at, find_item_span, find_trait_context, find_type_at,
     fs_path_to_uri, get_completions, get_hover, hover_cross_file_at, identifier_at, name_span_in,
     nominal_name_of, parse_resolved, span_to_range, uri_to_fs_path, AnalysisResult,
 };
+use lsp_server::{Connection, Message, Notification, Request, Response};
+use lsp_types::*;
 
 mod nestpkg;
 
@@ -72,21 +72,26 @@ impl ServerState {
             document_symbol_provider: Some(OneOf::Left(true)),
             workspace_symbol_provider: Some(OneOf::Left(true)),
             document_formatting_provider: Some(OneOf::Left(true)),
-            semantic_tokens_provider: Some(SemanticTokensServerCapabilities::SemanticTokensOptions(
-                SemanticTokensOptions {
+            semantic_tokens_provider: Some(
+                SemanticTokensServerCapabilities::SemanticTokensOptions(SemanticTokensOptions {
                     legend: SemanticTokensLegend {
                         token_types: vec![
-                            "namespace".into(), "type".into(), "function".into(),
-                            "variable".into(), "keyword".into(), "string".into(),
-                            "number".into(), "comment".into(),
+                            "namespace".into(),
+                            "type".into(),
+                            "function".into(),
+                            "variable".into(),
+                            "keyword".into(),
+                            "string".into(),
+                            "number".into(),
+                            "comment".into(),
                         ],
                         token_modifiers: vec![],
                     },
                     range: Some(true),
                     full: Some(SemanticTokensFullOptions::Bool(true)),
                     ..Default::default()
-                },
-            )),
+                }),
+            ),
             signature_help_provider: Some(SignatureHelpOptions {
                 trigger_characters: Some(vec!["(".into(), ",".into()]),
                 retrigger_characters: Some(vec![",".into()]),
@@ -114,10 +119,12 @@ impl ServerState {
             }),
             ..Default::default()
         };
-        self.connection.sender.send(Message::Response(Response::new_ok(
-            init_id,
-            serde_json::to_value(init_response)?,
-        )))?;
+        self.connection
+            .sender
+            .send(Message::Response(Response::new_ok(
+                init_id,
+                serde_json::to_value(init_response)?,
+            )))?;
 
         // Wait for initialized notification
         loop {
@@ -132,13 +139,16 @@ impl ServerState {
         // Version beacon: proves in the client's Output panel exactly which
         // engine binary is answering requests. Engine name first, binary in
         // parens for back-compat with old Output-panel filters.
-        let _ = self.connection.sender.send(Message::Notification(Notification::new(
-            "window/logMessage".to_string(),
-            serde_json::json!({
-                "type": 3,
-                "message": format!("noctivue-analyzer {SERVER_VERSION} ready (noctivue-lsp)"),
-            }),
-        )));
+        let _ = self
+            .connection
+            .sender
+            .send(Message::Notification(Notification::new(
+                "window/logMessage".to_string(),
+                serde_json::json!({
+                    "type": 3,
+                    "message": format!("noctivue-analyzer {SERVER_VERSION} ready (noctivue-lsp)"),
+                }),
+            )));
 
         // Main loop
         loop {
@@ -186,11 +196,13 @@ impl ServerState {
             "textDocument/signatureHelp" => self.handle_signature_help(req),
             "textDocument/codeAction" => self.handle_code_action(req),
             _ => {
-                self.connection.sender.send(Message::Response(Response::new_err(
-                    req.id,
-                    lsp_server::ErrorCode::MethodNotFound as i32,
-                    format!("Method not found: {}", req.method),
-                )))?;
+                self.connection
+                    .sender
+                    .send(Message::Response(Response::new_err(
+                        req.id,
+                        lsp_server::ErrorCode::MethodNotFound as i32,
+                        format!("Method not found: {}", req.method),
+                    )))?;
             }
         }
         Ok(())
@@ -268,11 +280,7 @@ impl ServerState {
 
     fn analyze_and_publish(&mut self, uri: &Uri, version: i32, text: &str) {
         if nestpkg::is_nestpkg_uri(uri) {
-            self.publish_diagnostics(
-                uri,
-                Some(version),
-                nestpkg::diagnostics_for_uri(uri, text),
-            );
+            self.publish_diagnostics(uri, Some(version), nestpkg::diagnostics_for_uri(uri, text));
             return;
         }
         if is_artifact_uri(uri) {
@@ -321,10 +329,13 @@ impl ServerState {
             diagnostics,
             version,
         };
-        let _ = self.connection.sender.send(Message::Notification(Notification::new(
-            "textDocument/publishDiagnostics".to_string(),
-            serde_json::to_value(params).unwrap(),
-        )));
+        let _ = self
+            .connection
+            .sender
+            .send(Message::Notification(Notification::new(
+                "textDocument/publishDiagnostics".to_string(),
+                serde_json::to_value(params).unwrap(),
+            )));
     }
 
     fn handle_hover(&mut self, req: Request) {
@@ -343,10 +354,12 @@ impl ServerState {
                 let is_lock = nestpkg::is_lock_uri(&uri);
                 nestpkg::get_hover(text, position, is_lock)
             });
-            self.connection.sender.send(Message::Response(Response::new_ok(
-                req.id,
-                serde_json::to_value(result).unwrap(),
-            )));
+            self.connection
+                .sender
+                .send(Message::Response(Response::new_ok(
+                    req.id,
+                    serde_json::to_value(result).unwrap(),
+                )));
             return;
         }
         let result = self.cached_analysis(&uri).and_then(|analysis| {
@@ -356,23 +369,36 @@ impl ServerState {
             // first; an imported name falls through to the cross-file card,
             // which names the defining file (a hover that cannot say where
             // a name comes from is half an answer for an import).
-            let label = uri.as_str().rsplit('/').next().unwrap_or("untitled.nv").to_string();
-            get_hover(&analysis.resolved, &analysis.typed, &analysis.source, position, &label)
-                .or_else(|| {
-                    hover_cross_file_at(
-                        uri.as_str(),
-                        &analysis.resolved,
-                        &analysis.source,
-                        position,
-                        &package_roots_for(&uri),
-                    )
-                })
+            let label = uri
+                .as_str()
+                .rsplit('/')
+                .next()
+                .unwrap_or("untitled.nv")
+                .to_string();
+            get_hover(
+                &analysis.resolved,
+                &analysis.typed,
+                &analysis.source,
+                position,
+                &label,
+            )
+            .or_else(|| {
+                hover_cross_file_at(
+                    uri.as_str(),
+                    &analysis.resolved,
+                    &analysis.source,
+                    position,
+                    &package_roots_for(&uri),
+                )
+            })
         });
 
-        self.connection.sender.send(Message::Response(Response::new_ok(
-            req.id,
-            serde_json::to_value(result).unwrap(),
-        )));
+        self.connection
+            .sender
+            .send(Message::Response(Response::new_ok(
+                req.id,
+                serde_json::to_value(result).unwrap(),
+            )));
     }
 
     fn handle_definition(&mut self, req: Request) {
@@ -383,14 +409,21 @@ impl ServerState {
                 return;
             }
         };
-        let uri = params.text_document_position_params.text_document.uri.clone();
+        let uri = params
+            .text_document_position_params
+            .text_document
+            .uri
+            .clone();
         // nestpkg files have no cross-file definitions: return null
         // instead of running the `.nv` resolver on manifest text.
         if nestpkg::is_nestpkg_uri(&uri) {
-            let _ = self.connection.sender.send(Message::Response(Response::new_ok(
-                req.id,
-                serde_json::Value::Null,
-            )));
+            let _ = self
+                .connection
+                .sender
+                .send(Message::Response(Response::new_ok(
+                    req.id,
+                    serde_json::Value::Null,
+                )));
             return;
         }
         let position = params.text_document_position_params.position;
@@ -413,16 +446,15 @@ impl ServerState {
             // Cross-file first for imports and unknown names; same-file
             // locals/fields/variants never leave the file.
             let cross_first = match (&single, &ident) {
-                (Some(def), _) => matches!(
-                    def.kind,
-                    compiler::analysis::DefinitionKind::Import
-                ),
+                (Some(def), _) => matches!(def.kind, compiler::analysis::DefinitionKind::Import),
                 (None, Some(_)) => true,
                 (None, None) => false,
             };
             if cross_first {
                 if let Some(name) = ident {
-                    if let Some(loc) = self.cross_file_location(&uri, &analysis.resolved, &name, &roots) {
+                    if let Some(loc) =
+                        self.cross_file_location(&uri, &analysis.resolved, &name, &roots)
+                    {
                         return Some(loc);
                     }
                 }
@@ -437,10 +469,12 @@ impl ServerState {
             None
         });
 
-        self.connection.sender.send(Message::Response(Response::new_ok(
-            req.id,
-            serde_json::to_value(result).unwrap(),
-        )));
+        self.connection
+            .sender
+            .send(Message::Response(Response::new_ok(
+                req.id,
+                serde_json::to_value(result).unwrap(),
+            )));
     }
 
     fn handle_type_definition(&mut self, req: Request) {
@@ -451,12 +485,19 @@ impl ServerState {
                 return;
             }
         };
-        let uri = params.text_document_position_params.text_document.uri.clone();
+        let uri = params
+            .text_document_position_params
+            .text_document
+            .uri
+            .clone();
         if nestpkg::is_nestpkg_uri(&uri) {
-            let _ = self.connection.sender.send(Message::Response(Response::new_ok(
-                req.id,
-                serde_json::Value::Null,
-            )));
+            let _ = self
+                .connection
+                .sender
+                .send(Message::Response(Response::new_ok(
+                    req.id,
+                    serde_json::Value::Null,
+                )));
             return;
         }
         let position = params.text_document_position_params.position;
@@ -464,21 +505,20 @@ impl ServerState {
             let roots = package_roots_for(&uri);
             let text = analysis.source.clone();
             // Expression type first (`user.name` → field type).
-            let mut nominal = find_type_at(&analysis.typed, &text, position)
-                .and_then(|ty| nominal_name_of(&ty));
+            let mut nominal =
+                find_type_at(&analysis.typed, &text, position).and_then(|ty| nominal_name_of(&ty));
             // Fallback: cursor on a type name itself (`User` in `-> User`).
             if nominal.is_none() {
                 if let Some(ident) = identifier_at(&text, position) {
-                    let is_type = find_item_span(&analysis.resolved, &ident).is_some_and(
-                        |(kind, _, _)| {
+                    let is_type =
+                        find_item_span(&analysis.resolved, &ident).is_some_and(|(kind, _, _)| {
                             matches!(
                                 kind,
                                 compiler::analysis::DefinitionKind::Struct
                                     | compiler::analysis::DefinitionKind::Enum
                                     | compiler::analysis::DefinitionKind::Trait
                             )
-                        },
-                    );
+                        });
                     if is_type {
                         nominal = Some(ident);
                     }
@@ -492,10 +532,13 @@ impl ServerState {
             }
             self.cross_file_location(&uri, &analysis.resolved, &name, &roots)
         });
-        let _ = self.connection.sender.send(Message::Response(Response::new_ok(
-            req.id,
-            serde_json::to_value(result).unwrap(),
-        )));
+        let _ = self
+            .connection
+            .sender
+            .send(Message::Response(Response::new_ok(
+                req.id,
+                serde_json::to_value(result).unwrap(),
+            )));
     }
 
     fn handle_implementation(&mut self, req: Request) {
@@ -506,12 +549,19 @@ impl ServerState {
                 return;
             }
         };
-        let uri = params.text_document_position_params.text_document.uri.clone();
+        let uri = params
+            .text_document_position_params
+            .text_document
+            .uri
+            .clone();
         if nestpkg::is_nestpkg_uri(&uri) {
-            let _ = self.connection.sender.send(Message::Response(Response::new_ok(
-                req.id,
-                serde_json::Value::Null,
-            )));
+            let _ = self
+                .connection
+                .sender
+                .send(Message::Response(Response::new_ok(
+                    req.id,
+                    serde_json::Value::Null,
+                )));
             return;
         }
         let position = params.text_document_position_params.position;
@@ -521,12 +571,9 @@ impl ServerState {
                 let roots = package_roots_for(&uri);
                 let text = analysis.source.clone();
                 let ident = identifier_at(&text, position).unwrap_or_default();
-                let Some((trait_name, method)) = find_trait_context(
-                    &analysis.resolved,
-                    &text,
-                    position,
-                    &ident,
-                ) else {
+                let Some((trait_name, method)) =
+                    find_trait_context(&analysis.resolved, &text, position, &ident)
+                else {
                     return Vec::new();
                 };
                 let mut out = Vec::new();
@@ -541,10 +588,13 @@ impl ServerState {
                 out
             })
             .unwrap_or_default();
-        let _ = self.connection.sender.send(Message::Response(Response::new_ok(
-            req.id,
-            serde_json::to_value(result).unwrap(),
-        )));
+        let _ = self
+            .connection
+            .sender
+            .send(Message::Response(Response::new_ok(
+                req.id,
+                serde_json::to_value(result).unwrap(),
+            )));
     }
 
     /// Resolve `ident` through the module graph to a Location in another
@@ -591,10 +641,8 @@ impl ServerState {
         let Some(from_disk) = uri_to_fs_path(from_uri.as_str()) else {
             return Vec::new();
         };
-        let Ok(graph) = compiler::modules::ModuleGraph::load_with(
-            &[from_disk.clone()],
-            roots,
-        ) else {
+        let Ok(graph) = compiler::modules::ModuleGraph::load_with(&[from_disk.clone()], roots)
+        else {
             return Vec::new();
         };
         let canonical = from_disk.canonicalize().unwrap_or(from_disk);
@@ -638,31 +686,40 @@ impl ServerState {
         let position = params.text_document_position.position;
 
         if nestpkg::is_nestpkg_uri(&uri) {
-            let result = self.text_at(&uri).map(|text| {
-                nestpkg::get_completions(&uri, text, position)
-            }).unwrap_or_default();
-            self.connection.sender.send(Message::Response(Response::new_ok(
+            let result = self
+                .text_at(&uri)
+                .map(|text| nestpkg::get_completions(&uri, text, position))
+                .unwrap_or_default();
+            self.connection
+                .sender
+                .send(Message::Response(Response::new_ok(
+                    req.id,
+                    serde_json::to_value(result).unwrap(),
+                )));
+            return;
+        }
+        let result = self
+            .cached_analysis(&uri)
+            .map(|analysis| get_completions(&analysis.resolved, &analysis.source, position))
+            .unwrap_or_default();
+
+        self.connection
+            .sender
+            .send(Message::Response(Response::new_ok(
                 req.id,
                 serde_json::to_value(result).unwrap(),
             )));
-            return;
-        }
-        let result = self.cached_analysis(&uri).map(|analysis| {
-            get_completions(&analysis.resolved, &analysis.source, position)
-        }).unwrap_or_default();
-
-        self.connection.sender.send(Message::Response(Response::new_ok(
-            req.id,
-            serde_json::to_value(result).unwrap(),
-        )));
     }
 
     fn send_error(&self, id: lsp_server::RequestId, message: String) {
-        let _ = self.connection.sender.send(Message::Response(Response::new_err(
-            id,
-            lsp_server::ErrorCode::InternalError as i32,
-            message,
-        )));
+        let _ = self
+            .connection
+            .sender
+            .send(Message::Response(Response::new_err(
+                id,
+                lsp_server::ErrorCode::InternalError as i32,
+                message,
+            )));
     }
 
     fn text_at(&self, uri: &Uri) -> Option<&str> {
@@ -672,52 +729,98 @@ impl ServerState {
     fn handle_references(&mut self, req: Request) {
         let params: ReferenceParams = match serde_json::from_value(req.params) {
             Ok(p) => p,
-            Err(e) => { self.send_error(req.id, format!("Invalid references params: {e}")); return; }
+            Err(e) => {
+                self.send_error(req.id, format!("Invalid references params: {e}"));
+                return;
+            }
         };
         let uri = params.text_document_position.text_document.uri;
         let position = params.text_document_position.position;
-        let result = self.text_at(&uri).map(|text| {
-            let word = word_at(text, position);
-            occurrences(text, &word).into_iter().map(|range| Location::new(uri.clone(), range)).collect::<Vec<_>>()
-        }).unwrap_or_default();
-        let _ = self.connection.sender.send(Message::Response(Response::new_ok(req.id, serde_json::to_value(result).unwrap())));
+        let result = self
+            .text_at(&uri)
+            .map(|text| {
+                let word = word_at(text, position);
+                occurrences(text, &word)
+                    .into_iter()
+                    .map(|range| Location::new(uri.clone(), range))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let _ = self
+            .connection
+            .sender
+            .send(Message::Response(Response::new_ok(
+                req.id,
+                serde_json::to_value(result).unwrap(),
+            )));
     }
 
     fn handle_rename(&mut self, req: Request) {
         let params: RenameParams = match serde_json::from_value(req.params) {
             Ok(p) => p,
-            Err(e) => { self.send_error(req.id, format!("Invalid rename params: {e}")); return; }
+            Err(e) => {
+                self.send_error(req.id, format!("Invalid rename params: {e}"));
+                return;
+            }
         };
         let uri = params.text_document_position.text_document.uri;
         let result = self.text_at(&uri).map(|text| {
             let old = word_at(text, params.text_document_position.position);
-            let edits = occurrences(text, &old).into_iter()
-                .map(|range| TextEdit { range, new_text: params.new_name.clone() })
+            let edits = occurrences(text, &old)
+                .into_iter()
+                .map(|range| TextEdit {
+                    range,
+                    new_text: params.new_name.clone(),
+                })
                 .collect();
-            WorkspaceEdit { changes: Some(HashMap::from([(uri.clone(), edits)])), ..Default::default() }
+            WorkspaceEdit {
+                changes: Some(HashMap::from([(uri.clone(), edits)])),
+                ..Default::default()
+            }
         });
-        let _ = self.connection.sender.send(Message::Response(Response::new_ok(req.id, serde_json::to_value(result).unwrap())));
+        let _ = self
+            .connection
+            .sender
+            .send(Message::Response(Response::new_ok(
+                req.id,
+                serde_json::to_value(result).unwrap(),
+            )));
     }
 
     fn handle_document_symbols(&mut self, req: Request) {
         let params: DocumentSymbolParams = match serde_json::from_value(req.params) {
             Ok(p) => p,
-            Err(e) => { self.send_error(req.id, format!("Invalid document symbols params: {e}")); return; }
+            Err(e) => {
+                self.send_error(req.id, format!("Invalid document symbols params: {e}"));
+                return;
+            }
         };
         let uri = params.text_document.uri;
-        let result = self.text_at(&uri).map(|text| {
-            if nestpkg::is_nestpkg_uri(&uri) {
-                return nestpkg::document_symbols(text, nestpkg::is_lock_uri(&uri));
-            }
-            document_symbols(text)
-        }).unwrap_or_default();
-        let _ = self.connection.sender.send(Message::Response(Response::new_ok(req.id, serde_json::to_value(result).unwrap())));
+        let result = self
+            .text_at(&uri)
+            .map(|text| {
+                if nestpkg::is_nestpkg_uri(&uri) {
+                    return nestpkg::document_symbols(text, nestpkg::is_lock_uri(&uri));
+                }
+                document_symbols(text)
+            })
+            .unwrap_or_default();
+        let _ = self
+            .connection
+            .sender
+            .send(Message::Response(Response::new_ok(
+                req.id,
+                serde_json::to_value(result).unwrap(),
+            )));
     }
 
     fn handle_workspace_symbols(&mut self, req: Request) {
         let params: WorkspaceSymbolParams = match serde_json::from_value(req.params) {
             Ok(p) => p,
-            Err(e) => { self.send_error(req.id, format!("Invalid workspace symbols params: {e}")); return; }
+            Err(e) => {
+                self.send_error(req.id, format!("Invalid workspace symbols params: {e}"));
+                return;
+            }
         };
         let query = params.query.to_lowercase();
         let mut result = Vec::new();
@@ -735,71 +838,142 @@ impl ServerState {
                 }
             }
         }
-        let _ = self.connection.sender.send(Message::Response(Response::new_ok(req.id, serde_json::to_value(result).unwrap())));
+        let _ = self
+            .connection
+            .sender
+            .send(Message::Response(Response::new_ok(
+                req.id,
+                serde_json::to_value(result).unwrap(),
+            )));
     }
 
     fn handle_formatting(&mut self, req: Request) {
         let params: DocumentFormattingParams = match serde_json::from_value(req.params) {
             Ok(p) => p,
-            Err(e) => { self.send_error(req.id, format!("Invalid formatting params: {e}")); return; }
+            Err(e) => {
+                self.send_error(req.id, format!("Invalid formatting params: {e}"));
+                return;
+            }
         };
         let uri = params.text_document.uri;
-        let result = self.text_at(&uri).map(|text| {
-            if nestpkg::is_nestpkg_uri(&uri) {
-                return nestpkg::formatting(&uri, text);
-            }
-            let formatted = text.lines().map(|line| line.trim_end()).collect::<Vec<_>>().join("\n") + "\n";
-            vec![TextEdit { range: full_range(text), new_text: formatted }]
-        }).unwrap_or_default();
-        let _ = self.connection.sender.send(Message::Response(Response::new_ok(req.id, serde_json::to_value(result).unwrap())));
+        let result = self
+            .text_at(&uri)
+            .map(|text| {
+                if nestpkg::is_nestpkg_uri(&uri) {
+                    return nestpkg::formatting(&uri, text);
+                }
+                let formatted = text
+                    .lines()
+                    .map(|line| line.trim_end())
+                    .collect::<Vec<_>>()
+                    .join("\n")
+                    + "\n";
+                vec![TextEdit {
+                    range: full_range(text),
+                    new_text: formatted,
+                }]
+            })
+            .unwrap_or_default();
+        let _ = self
+            .connection
+            .sender
+            .send(Message::Response(Response::new_ok(
+                req.id,
+                serde_json::to_value(result).unwrap(),
+            )));
     }
 
     fn handle_semantic_tokens(&mut self, req: Request) {
         let params: SemanticTokensParams = match serde_json::from_value(req.params) {
             Ok(p) => p,
-            Err(e) => { self.send_error(req.id, format!("Invalid semantic token params: {e}")); return; }
+            Err(e) => {
+                self.send_error(req.id, format!("Invalid semantic token params: {e}"));
+                return;
+            }
         };
         let uri = params.text_document.uri;
         // nestpkg coloring comes from the TextMate grammar; the `.nv`
         // lexer would mis-tokenize manifest text, so return empty.
-        let data = self.text_at(&uri).map(|text| {
-            if nestpkg::is_nestpkg_uri(&uri) {
-                return Vec::new();
-            }
-            semantic_tokens(text)
-        }).unwrap_or_default();
-        let result = SemanticTokensResult::Tokens(SemanticTokens { result_id: None, data });
-        let _ = self.connection.sender.send(Message::Response(Response::new_ok(req.id, serde_json::to_value(result).unwrap())));
+        let data = self
+            .text_at(&uri)
+            .map(|text| {
+                if nestpkg::is_nestpkg_uri(&uri) {
+                    return Vec::new();
+                }
+                semantic_tokens(text)
+            })
+            .unwrap_or_default();
+        let result = SemanticTokensResult::Tokens(SemanticTokens {
+            result_id: None,
+            data,
+        });
+        let _ = self
+            .connection
+            .sender
+            .send(Message::Response(Response::new_ok(
+                req.id,
+                serde_json::to_value(result).unwrap(),
+            )));
     }
 
     fn handle_semantic_tokens_range(&mut self, req: Request) {
         let params: SemanticTokensRangeParams = match serde_json::from_value(req.params) {
             Ok(p) => p,
-            Err(e) => { self.send_error(req.id, format!("Invalid semantic token range params: {e}")); return; }
+            Err(e) => {
+                self.send_error(req.id, format!("Invalid semantic token range params: {e}"));
+                return;
+            }
         };
         let uri = params.text_document.uri;
         if nestpkg::is_nestpkg_uri(&uri) {
-            let result = SemanticTokensRangeResult::Tokens(SemanticTokens { result_id: None, data: Vec::new() });
-            let _ = self.connection.sender.send(Message::Response(Response::new_ok(req.id, serde_json::to_value(result).unwrap())));
+            let result = SemanticTokensRangeResult::Tokens(SemanticTokens {
+                result_id: None,
+                data: Vec::new(),
+            });
+            let _ = self
+                .connection
+                .sender
+                .send(Message::Response(Response::new_ok(
+                    req.id,
+                    serde_json::to_value(result).unwrap(),
+                )));
             return;
         }
         let range = params.range;
-        let data = self.text_at(&uri).map(|text| semantic_tokens_in_range(text, range)).unwrap_or_default();
-        let result = SemanticTokensRangeResult::Tokens(SemanticTokens { result_id: None, data });
-        let _ = self.connection.sender.send(Message::Response(Response::new_ok(req.id, serde_json::to_value(result).unwrap())));
+        let data = self
+            .text_at(&uri)
+            .map(|text| semantic_tokens_in_range(text, range))
+            .unwrap_or_default();
+        let result = SemanticTokensRangeResult::Tokens(SemanticTokens {
+            result_id: None,
+            data,
+        });
+        let _ = self
+            .connection
+            .sender
+            .send(Message::Response(Response::new_ok(
+                req.id,
+                serde_json::to_value(result).unwrap(),
+            )));
     }
 
     fn handle_shutdown(&mut self, req: Request) {
-        let _ = self.connection.sender.send(Message::Response(Response::new_ok(
-            req.id,
-            serde_json::Value::Null,
-        )));
+        let _ = self
+            .connection
+            .sender
+            .send(Message::Response(Response::new_ok(
+                req.id,
+                serde_json::Value::Null,
+            )));
     }
 
     fn handle_signature_help(&mut self, req: Request) {
         let params: SignatureHelpParams = match serde_json::from_value(req.params) {
             Ok(p) => p,
-            Err(e) => { self.send_error(req.id, format!("Invalid signature help params: {e}")); return; }
+            Err(e) => {
+                self.send_error(req.id, format!("Invalid signature help params: {e}"));
+                return;
+            }
         };
         let uri = params.text_document_position_params.text_document.uri;
         let result = self.text_at(&uri).and_then(|text| {
@@ -808,31 +982,58 @@ impl ServerState {
             let signatures = [
                 ("print(value: String)", "Prints without a trailing newline."),
                 ("println(value: String)", "Prints with a trailing newline."),
-                ("assert(condition: Bool, message: String)", "Panics when condition is false."),
+                (
+                    "assert(condition: Bool, message: String)",
+                    "Panics when condition is false.",
+                ),
             ];
-            signatures.iter().find(|(sig, _)| sig.starts_with(name)).map(|(sig, doc)| SignatureHelp {
-                signatures: vec![SignatureInformation {
-                    label: (*sig).into(), documentation: Some(Documentation::String((*doc).into())),
-                    parameters: None, active_parameter: None,
-                }],
-                active_signature: Some(0), active_parameter: Some(0),
-            })
+            signatures
+                .iter()
+                .find(|(sig, _)| sig.starts_with(name))
+                .map(|(sig, doc)| SignatureHelp {
+                    signatures: vec![SignatureInformation {
+                        label: (*sig).into(),
+                        documentation: Some(Documentation::String((*doc).into())),
+                        parameters: None,
+                        active_parameter: None,
+                    }],
+                    active_signature: Some(0),
+                    active_parameter: Some(0),
+                })
         });
-        let _ = self.connection.sender.send(Message::Response(Response::new_ok(req.id, serde_json::to_value(result).unwrap())));
+        let _ = self
+            .connection
+            .sender
+            .send(Message::Response(Response::new_ok(
+                req.id,
+                serde_json::to_value(result).unwrap(),
+            )));
     }
 
     fn handle_code_action(&mut self, req: Request) {
         let _params: CodeActionParams = match serde_json::from_value(req.params) {
             Ok(p) => p,
-            Err(e) => { self.send_error(req.id, format!("Invalid code action params: {e}")); return; }
+            Err(e) => {
+                self.send_error(req.id, format!("Invalid code action params: {e}"));
+                return;
+            }
         };
         let result: Vec<CodeActionOrCommand> = Vec::new();
-        let _ = self.connection.sender.send(Message::Response(Response::new_ok(req.id, serde_json::to_value(result).unwrap())));
+        let _ = self
+            .connection
+            .sender
+            .send(Message::Response(Response::new_ok(
+                req.id,
+                serde_json::to_value(result).unwrap(),
+            )));
     }
 }
 
 fn text_before(text: &str, position: Position) -> String {
-    text.lines().take(position.line as usize + 1).collect::<Vec<_>>().join("\n")
+    text.lines()
+        .take(position.line as usize + 1)
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn word_at(text: &str, position: Position) -> String {
@@ -841,8 +1042,12 @@ fn word_at(text: &str, position: Position) -> String {
     let bytes = line.as_bytes();
     let mut start = col.min(bytes.len());
     let mut end = start;
-    while start > 0 && (bytes[start - 1].is_ascii_alphanumeric() || bytes[start - 1] == b'_') { start -= 1; }
-    while end < bytes.len() && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_') { end += 1; }
+    while start > 0 && (bytes[start - 1].is_ascii_alphanumeric() || bytes[start - 1] == b'_') {
+        start -= 1;
+    }
+    while end < bytes.len() && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_') {
+        end += 1;
+    }
     line[start..end].to_string()
 }
 
@@ -922,7 +1127,11 @@ fn package_roots_for(uri: &Uri) -> Vec<std::path::PathBuf> {
         return Vec::new();
     };
     let mut roots: Vec<std::path::PathBuf> = Vec::new();
-    for dep in manifest.dependencies.iter().chain(&manifest.dev_dependencies) {
+    for dep in manifest
+        .dependencies
+        .iter()
+        .chain(&manifest.dev_dependencies)
+    {
         let ::nestpkg::Source::Path(rel) = &dep.source else {
             continue;
         };
@@ -940,31 +1149,58 @@ fn package_roots_for(uri: &Uri) -> Vec<std::path::PathBuf> {
 }
 
 fn occurrences(text: &str, word: &str) -> Vec<Range> {
-    if word.is_empty() { return Vec::new(); }
-    text.match_indices(word).filter(|(offset, _)| {
-        let before = text[..*offset].chars().next_back();
-        let after = text[*offset + word.len()..].chars().next();
-        before.map_or(true, |c| !c.is_alphanumeric() && c != '_')
-            && after.map_or(true, |c| !c.is_alphanumeric() && c != '_')
-    }).map(|(offset, found)| Range::new(position_at(text, offset), position_at(text, offset + found.len()))).collect()
+    if word.is_empty() {
+        return Vec::new();
+    }
+    text.match_indices(word)
+        .filter(|(offset, _)| {
+            let before = text[..*offset].chars().next_back();
+            let after = text[*offset + word.len()..].chars().next();
+            before.map_or(true, |c| !c.is_alphanumeric() && c != '_')
+                && after.map_or(true, |c| !c.is_alphanumeric() && c != '_')
+        })
+        .map(|(offset, found)| {
+            Range::new(
+                position_at(text, offset),
+                position_at(text, offset + found.len()),
+            )
+        })
+        .collect()
 }
 
 fn document_symbols(text: &str) -> Vec<DocumentSymbol> {
-    text.lines().enumerate().filter_map(|(line, source)| {
-        let trimmed = source.trim_start();
-        let (kind, name) = if let Some(rest) = trimmed.strip_prefix("fn ") {
-            (SymbolKind::FUNCTION, rest.split(['(', ':', ' ']).next()?)
-        } else if let Some(rest) = trimmed.strip_prefix("struct ") {
-            (SymbolKind::STRUCT, rest.split([':', ' ', '<']).next()?)
-        } else if let Some(rest) = trimmed.strip_prefix("enum ") {
-            (SymbolKind::ENUM, rest.split([':', ' ', '<']).next()?)
-        } else if let Some(rest) = trimmed.strip_prefix("trait ") {
-            (SymbolKind::INTERFACE, rest.split([':', ' ', '<']).next()?)
-        } else { return None };
-        let start = source.len() - trimmed.len();
-        let range = Range::new(Position::new(line as u32, start as u32), Position::new(line as u32, source.len() as u32));
-        Some(DocumentSymbol { name: name.into(), detail: None, kind, tags: None, deprecated: None, range, selection_range: range, children: None })
-    }).collect()
+    text.lines()
+        .enumerate()
+        .filter_map(|(line, source)| {
+            let trimmed = source.trim_start();
+            let (kind, name) = if let Some(rest) = trimmed.strip_prefix("fn ") {
+                (SymbolKind::FUNCTION, rest.split(['(', ':', ' ']).next()?)
+            } else if let Some(rest) = trimmed.strip_prefix("struct ") {
+                (SymbolKind::STRUCT, rest.split([':', ' ', '<']).next()?)
+            } else if let Some(rest) = trimmed.strip_prefix("enum ") {
+                (SymbolKind::ENUM, rest.split([':', ' ', '<']).next()?)
+            } else if let Some(rest) = trimmed.strip_prefix("trait ") {
+                (SymbolKind::INTERFACE, rest.split([':', ' ', '<']).next()?)
+            } else {
+                return None;
+            };
+            let start = source.len() - trimmed.len();
+            let range = Range::new(
+                Position::new(line as u32, start as u32),
+                Position::new(line as u32, source.len() as u32),
+            );
+            Some(DocumentSymbol {
+                name: name.into(),
+                detail: None,
+                kind,
+                tags: None,
+                deprecated: None,
+                range,
+                selection_range: range,
+                children: None,
+            })
+        })
+        .collect()
 }
 
 struct AbsoluteToken {
@@ -998,17 +1234,55 @@ fn absolute_tokens(text: &str) -> Vec<AbsoluteToken> {
             Token::Indent | Token::Dedent | Token::Newline | Token::Eof => continue,
             // Core (§7.1), type/system (§7.2), memory (§7.3) and reserved (§7.4)
             // keywords all render as `keyword` (legend index 4).
-            Token::As | Token::Async | Token::Await | Token::Break | Token::Const
-            | Token::Continue | Token::Else | Token::Export | Token::For | Token::If
-            | Token::Import | Token::In | Token::Let | Token::Loop | Token::Match
-            | Token::Mod | Token::Return | Token::Use | Token::Var | Token::While
-            | Token::Derive | Token::Enum | Token::Fn | Token::Impl | Token::Struct
-            | Token::Trait | Token::Type | Token::Unsafe | Token::Owned
-            | Token::Borrow | Token::Managed | Token::Weak | Token::Unowned
-            | Token::Task | Token::Actor | Token::Defer | Token::Extern
-            | Token::Macro | Token::Native | Token::Operator | Token::Protocol
-            | Token::Reflect | Token::Spawn | Token::Static | Token::Where
-            | Token::Yield | Token::True | Token::False | Token::BoolLit(_) => 4,
+            Token::As
+            | Token::Async
+            | Token::Await
+            | Token::Break
+            | Token::Const
+            | Token::Continue
+            | Token::Else
+            | Token::Export
+            | Token::For
+            | Token::If
+            | Token::Import
+            | Token::In
+            | Token::Let
+            | Token::Loop
+            | Token::Match
+            | Token::Mod
+            | Token::Return
+            | Token::Use
+            | Token::Var
+            | Token::While
+            | Token::Derive
+            | Token::Enum
+            | Token::Fn
+            | Token::Impl
+            | Token::Struct
+            | Token::Trait
+            | Token::Type
+            | Token::Unsafe
+            | Token::Owned
+            | Token::Borrow
+            | Token::Managed
+            | Token::Weak
+            | Token::Unowned
+            | Token::Task
+            | Token::Actor
+            | Token::Defer
+            | Token::Extern
+            | Token::Macro
+            | Token::Native
+            | Token::Operator
+            | Token::Protocol
+            | Token::Reflect
+            | Token::Spawn
+            | Token::Static
+            | Token::Where
+            | Token::Yield
+            | Token::True
+            | Token::False
+            | Token::BoolLit(_) => 4,
             Token::Ident(name) => {
                 let is_type = name.chars().next().is_some_and(|c| c.is_uppercase());
                 // Function when the identifier is applied: the next non-blank
@@ -1045,7 +1319,14 @@ fn absolute_tokens(text: &str) -> Vec<AbsoluteToken> {
             // Operators & punctuation: no semantic token (TextMate paints them).
             _ => continue,
         };
-        push_span_fragments(text, &line_starts, st.span.start, st.span.end, token_type, &mut tokens);
+        push_span_fragments(
+            text,
+            &line_starts,
+            st.span.start,
+            st.span.end,
+            token_type,
+            &mut tokens,
+        );
     }
     tokens
 }
@@ -1096,10 +1377,20 @@ fn encode_tokens(absolute: &[AbsoluteToken]) -> Vec<SemanticToken> {
             (tok.line, tok.start)
         } else {
             let dl = tok.line - previous_line;
-            let ds = if dl == 0 { tok.start - previous_start } else { tok.start };
+            let ds = if dl == 0 {
+                tok.start - previous_start
+            } else {
+                tok.start
+            };
             (dl, ds)
         };
-        tokens.push(SemanticToken { delta_line, delta_start, length: tok.length, token_type: tok.token_type, token_modifiers_bitset: 0 });
+        tokens.push(SemanticToken {
+            delta_line,
+            delta_start,
+            length: tok.length,
+            token_type: tok.token_type,
+            token_modifiers_bitset: 0,
+        });
         previous_line = tok.line;
         previous_start = tok.start;
     }

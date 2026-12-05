@@ -58,7 +58,15 @@ pub fn run(args: &[String]) -> i32 {
         return 1;
     };
 
-    let lock_text = match fs::read_to_string(Path::new("nestpkg.lock")) {
+    let lock_path = match crate::workspace::shared_lock_path(Path::new(".")) {
+        Ok(Some(path)) => path,
+        Ok(None) => Path::new("nestpkg.lock").to_path_buf(),
+        Err(error) => {
+            eprintln!("noct outdated: {error}");
+            return 1;
+        }
+    };
+    let lock_text = match fs::read_to_string(&lock_path) {
         Ok(t) => t,
         Err(_) => {
             eprintln!("noct outdated: no nestpkg.lock in current directory (run `noct add` first)");
@@ -77,19 +85,38 @@ pub fn run(args: &[String]) -> i32 {
     // missing manifest just means every entry is treated as transitive
     // (latest-satisfying = latest-available).
     let mut reqs: BTreeMap<String, crate::manifest::VersionReq> = BTreeMap::new();
-    match fs::read_to_string(Path::new("nestpkg.nvpm")) {
-        Ok(text) => match crate::manifest::parse_manifest(&text) {
-            Ok(manifest) => {
-                for dep in manifest.dependencies.iter().chain(manifest.dev_dependencies.iter()) {
-                    reqs.insert(dep.name.clone(), dep.req);
+    match crate::workspace::workspace_manifest(Path::new(".")) {
+        Ok(Some(manifest)) => {
+            for dependency in manifest
+                .dependencies
+                .iter()
+                .chain(&manifest.dev_dependencies)
+            {
+                reqs.insert(dependency.name.clone(), dependency.req);
+            }
+        }
+        Ok(None) => match fs::read_to_string(Path::new("nestpkg.nvpm")) {
+            Ok(text) => match crate::manifest::parse_manifest(&text) {
+                Ok(manifest) => {
+                    for dependency in manifest
+                        .dependencies
+                        .iter()
+                        .chain(&manifest.dev_dependencies)
+                    {
+                        reqs.insert(dependency.name.clone(), dependency.req);
+                    }
                 }
-            }
-            Err(e) => {
-                eprintln!("noct outdated: invalid manifest: {e}");
-                return 1;
-            }
+                Err(error) => {
+                    eprintln!("noct outdated: invalid manifest: {error}");
+                    return 1;
+                }
+            },
+            Err(_) => {}
         },
-        Err(_) => {}
+        Err(error) => {
+            eprintln!("noct outdated: {error}");
+            return 1;
+        }
     }
 
     let index = crate::registry::FileIndex::new(PathBuf::from(&index_dir));
@@ -125,7 +152,10 @@ pub fn run(args: &[String]) -> i32 {
                 }
             }
         };
-        println!("{:<20} {:<12} {:<18} {}", pkg.name, current, satisfying, latest);
+        println!(
+            "{:<20} {:<12} {:<18} {}",
+            pkg.name, current, satisfying, latest
+        );
     }
     0
 }

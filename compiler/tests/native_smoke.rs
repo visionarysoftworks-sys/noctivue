@@ -122,12 +122,9 @@ fn cranelift_target_capability_is_explicit_and_auto_falls_back_to_llvm() {
             error.message
         );
         if compiler::backends::llvm::clang_available() {
-            let plan = compiler::backends::planner::plan_backend(
-                BackendKind::Auto,
-                &module,
-                &options,
-            )
-            .expect("Auto should select the compatible LLVM backend");
+            let plan =
+                compiler::backends::planner::plan_backend(BackendKind::Auto, &module, &options)
+                    .expect("Auto should select the compatible LLVM backend");
             assert_eq!(plan.backend, BackendKind::Llvm);
         }
     } else {

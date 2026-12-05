@@ -7,6 +7,7 @@ use std::fmt;
 pub mod cranelift;
 pub mod llvm;
 pub mod planner;
+pub mod wasm;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum TargetSpec {
@@ -93,6 +94,7 @@ pub enum BackendKind {
     Auto,
     Cranelift,
     Llvm,
+    Wasm,
 }
 
 impl BackendKind {
@@ -101,6 +103,7 @@ impl BackendKind {
             BackendKind::Auto => "auto",
             BackendKind::Cranelift => "cranelift",
             BackendKind::Llvm => "llvm",
+            BackendKind::Wasm => "wasm",
         }
     }
 }
@@ -190,6 +193,7 @@ pub fn compile(
         BackendKind::Auto => unreachable!("the planner always resolves Auto"),
         BackendKind::Cranelift => cranelift::driver::CraneliftBackend.compile(module, options),
         BackendKind::Llvm => llvm::LlvmBackend.compile(module, options),
+        BackendKind::Wasm => wasm::WasmBackend.compile(module, options),
     }
 }
 
@@ -230,10 +234,7 @@ mod tests {
             module.new_func_id(),
             "pointer_export".to_string(),
             FuncSig::new(
-                vec![NirTy::native(Ty::Named(
-                    "Ptr".to_string(),
-                    vec![Ty::Char],
-                ))],
+                vec![NirTy::native(Ty::Named("Ptr".to_string(), vec![Ty::Char]))],
                 NirTy::native(Ty::Unit),
                 NirMode::Native,
             ),

@@ -682,7 +682,11 @@ pub fn type_expr_to_string(ty: &TypeExpr) -> String {
         }
         TypeExpr::CFunction(params, ret, _) => {
             let param_strs: Vec<String> = params.iter().map(type_expr_to_string).collect();
-            format!("extern \"C\" fn({}) -> {}", param_strs.join(", "), type_expr_to_string(ret))
+            format!(
+                "extern \"C\" fn({}) -> {}",
+                param_strs.join(", "),
+                type_expr_to_string(ret)
+            )
         }
     }
 }

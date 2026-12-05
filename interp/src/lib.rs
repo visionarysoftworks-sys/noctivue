@@ -45,21 +45,21 @@
 //! macros (ROADMAP.md §1, IMPLEMENTATION_PLAN.md §3).
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
+use crate::arc::{ArcValue, HeapRegistry, UnownedValue, WeakValue};
 use compiler::ast::{BinOp, UnaryOp};
 use compiler::diagnostics::{Diagnostic, DiagnosticSink, Severity};
-use compiler::http_wire::{self, WireError};
 use compiler::hir;
 use compiler::hir::items::{
     Enum, Function, Struct, TypedArm, TypedExprKind, TypedInterpPart, TypedPattern, TypedStmtKind,
 };
-use crate::arc::{ArcValue, HeapRegistry, UnownedValue, WeakValue};
+use compiler::http_wire::{self, WireError};
 
 // ── Phase 5: net.http server state (interpreter) ──────────────────────────────
 
@@ -110,8 +110,7 @@ mod arc;
 
 /// Process-wide monotonic epoch (arbitrary — durations between reads
 /// are the contract, never wall-clock interpretation).
-static TIME_EPOCH: LazyLock<std::time::Instant> =
-    LazyLock::new(std::time::Instant::now);
+static TIME_EPOCH: LazyLock<std::time::Instant> = LazyLock::new(std::time::Instant::now);
 
 /// Millis since `TIME_EPOCH` (u64 range, fits `Int`).
 fn mono_ms() -> i128 {
@@ -130,7 +129,7 @@ fn rng_next_u64(state: &mut u64) -> u64 {
 }
 
 /// Live RNG states by opaque handle id (one interpreter run).
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 struct RngRegistry {
     next: u64,
     states: HashMap<u64, u64>,
@@ -518,6 +517,85 @@ struct DbRegistry {
     next: u64,
     conns: HashMap<u64, rusqlite::Connection>,
     write_locks: HashMap<u64, Arc<Mutex<()>>>,
+    session: Option<DbSession>,
+}
+
+#[derive(Debug)]
+struct DbSession {
+    previous_next: u64,
+    closed: HashSet<u64>,
+}
+
+impl DbRegistry {
+    fn begin_session(&mut self) {
+        debug_assert!(self.session.is_none());
+        self.session = Some(DbSession {
+            previous_next: self.next,
+            closed: HashSet::new(),
+        });
+    }
+
+    fn is_session_closed(&self, id: u64) -> bool {
+        self.session
+            .as_ref()
+            .map(|session| session.closed.contains(&id))
+            .unwrap_or(false)
+    }
+
+    fn close_in_session(&mut self, id: u64) -> bool {
+        if !self.conns.contains_key(&id) || self.is_session_closed(id) {
+            return false;
+        }
+        if let Some(session) = self.session.as_mut() {
+            session.closed.insert(id);
+            true
+        } else {
+            false
+        }
+    }
+
+    fn commit_session(&mut self) -> u64 {
+        let Some(session) = self.session.take() else {
+            return 0;
+        };
+        let mut closed = 0;
+        for id in session.closed {
+            self.write_locks.remove(&id);
+            if self.conns.remove(&id).is_some() {
+                closed += 1;
+            }
+        }
+        closed
+    }
+
+    fn rollback_session(&mut self) -> u64 {
+        let Some(session) = self.session.take() else {
+            return 0;
+        };
+        let created: Vec<_> = self
+            .conns
+            .keys()
+            .copied()
+            .filter(|id| *id > session.previous_next)
+            .collect();
+        for id in &created {
+            self.conns.remove(id);
+            self.write_locks.remove(id);
+        }
+        self.next = session.previous_next;
+        created.len() as u64
+    }
+
+    fn finish_session(&mut self, commit: bool) {
+        let closed = if commit {
+            self.commit_session()
+        } else {
+            self.rollback_session()
+        };
+        if closed > 0 {
+            INTERP_DB_OPEN.fetch_sub(closed, Ordering::Relaxed);
+        }
+    }
 }
 
 impl Drop for Interpreter {
@@ -543,7 +621,7 @@ impl Drop for Interpreter {
 /// single-threaded interpreter, cleared on every `run`. A document
 /// is an ordinary parsed tree — handles exist because the language
 /// has no `Map` value to hold objects directly (ADR-018).
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 struct JsonRegistry {
     next: u64,
     docs: HashMap<u64, JsonDom>,
@@ -692,8 +770,7 @@ static BRIDGE_DEPTH: AtomicU64 = AtomicU64::new(0);
 /// High-water mark for bridge depth (monotonic per process).
 static BRIDGE_PEAK: AtomicU64 = AtomicU64::new(0);
 /// Process anchor for the fallback monotonic clock (`timer_now_ms`).
-static TIMER_ANCHOR: LazyLock<std::time::Instant> =
-    LazyLock::new(std::time::Instant::now);
+static TIMER_ANCHOR: LazyLock<std::time::Instant> = LazyLock::new(std::time::Instant::now);
 
 /// Parse a `NOCT_WORKERS` value: a positive integer (`> 0`).
 /// Pure (no env access) so tests pin the loud-error shape without
@@ -811,9 +888,7 @@ pub fn timer_now_ms() -> u64 {
 /// The pinned cancelled-class value a cancelled worker reports:
 /// `Err("task {id} cancelled")` (exact string; composable with `?`).
 pub fn cancelled_value(id: u64) -> Value {
-    Value::Result(Err(Box::new(Value::String(format!(
-        "task {id} cancelled"
-    )))))
+    Value::Result(Err(Box::new(Value::String(format!("task {id} cancelled")))))
 }
 
 /// True when `v` is the pinned cancelled-class value above (used by
@@ -917,8 +992,8 @@ impl TicklessTimerHeap {
 /// always wins (existing variables are never overwritten).
 /// Returns the number of variables set, or the read failure.
 pub fn dotenv_load_file(path: &str, mut warn: impl FnMut(String)) -> Result<i128, String> {
-    let contents =
-        std::fs::read_to_string(path).map_err(|e| format!("cannot read dotenv file `{path}`: {e}"))?;
+    let contents = std::fs::read_to_string(path)
+        .map_err(|e| format!("cannot read dotenv file `{path}`: {e}"))?;
     let mut loaded = 0i128;
     for (index, raw) in contents.lines().enumerate() {
         let line = raw.trim();
@@ -926,12 +1001,18 @@ pub fn dotenv_load_file(path: &str, mut warn: impl FnMut(String)) -> Result<i128
             continue;
         }
         let Some((name, value)) = line.split_once('=') else {
-            warn(format!("dotenv: ignoring malformed line {} in `{path}`", index + 1));
+            warn(format!(
+                "dotenv: ignoring malformed line {} in `{path}`",
+                index + 1
+            ));
             continue;
         };
         let name = name.trim();
         if name.is_empty() {
-            warn(format!("dotenv: ignoring malformed line {} in `{path}`", index + 1));
+            warn(format!(
+                "dotenv: ignoring malformed line {} in `{path}`",
+                index + 1
+            ));
             continue;
         }
         if std::env::var_os(name).is_none() {
@@ -1088,6 +1169,133 @@ impl Interpreter {
         } else {
             code
         }
+    }
+
+    /// Add type-checked declarations without resetting or executing earlier
+    /// session state.
+    fn load_session_module(&mut self, module: &hir::Module) {
+        for s in &module.structs {
+            self.structs.insert(s.name.clone(), s.clone());
+        }
+        for e in &module.enums {
+            self.enums.insert(e.name.clone(), e.clone());
+        }
+        for f in &module.functions {
+            self.functions.insert(f.name.clone(), f.clone());
+        }
+
+        self.root_scope.clear();
+        for e in self.enums.values() {
+            for (variant_name, payload_tys) in &e.variants {
+                if payload_tys.is_empty() {
+                    self.root_scope.insert(
+                        variant_name.clone(),
+                        Value::Enum {
+                            variant: variant_name.clone(),
+                            fields: Vec::new(),
+                        },
+                    );
+                }
+            }
+        }
+    }
+
+    /// Execute one REPL entry. Interpreter-owned declarations, registries,
+    /// and the returned scope are committed only when evaluation and task
+    /// draining both succeed; external effects are not reversible.
+    pub fn run_session(
+        &mut self,
+        module: &hir::Module,
+        entry: &str,
+        args: &[Value],
+        sink: &mut DiagnosticSink,
+    ) -> (i32, HashMap<String, Value>) {
+        let previous_functions = self.functions.clone();
+        let previous_structs = self.structs.clone();
+        let previous_enums = self.enums.clone();
+        let previous_root_scope = self.root_scope.clone();
+        let previous_heap = self.heap.borrow().snapshot();
+        let previous_json = self.json_docs.borrow().clone();
+        let previous_rng = self.rng.borrow().clone();
+        self.db.borrow_mut().begin_session();
+        self.load_session_module(module);
+        let mut code;
+        let mut bindings = HashMap::new();
+        if let Some(function) = self.functions.get(entry).cloned() {
+            if function.params.len() != args.len() {
+                sink.emit(
+                    Diagnostic::error(format!(
+                        "runtime error: `{entry}` expects {} argument(s), got {}",
+                        function.params.len(),
+                        args.len()
+                    ))
+                    .with_code("E1004"),
+                );
+                code = 1;
+            } else {
+                let mut root = self.root_scope.clone();
+                for ((param_name, _), value) in function.params.iter().zip(args) {
+                    root.insert(param_name.clone(), value.clone());
+                }
+                let mut scope = ScopeStack::new(root);
+                let result = self.eval_body(&function.body, &mut scope, sink);
+                code = match result {
+                    Ok(_) | Err(RuntimeError::EarlyReturn(_)) => 0,
+                    Err(RuntimeError::UncaughtError(value)) => {
+                        sink.emit(
+                            Diagnostic::error(format!("uncaught error: {value}"))
+                                .with_code("E1001"),
+                        );
+                        1
+                    }
+                    Err(RuntimeError::Panic(message)) => {
+                        sink.emit(
+                            Diagnostic::error(format!("panic: {message}")).with_code("E1002"),
+                        );
+                        1
+                    }
+                    Err(RuntimeError::Undefined(name)) => {
+                        sink.emit(
+                            Diagnostic::error(format!("undefined name `{name}`"))
+                                .with_code("E1003"),
+                        );
+                        1
+                    }
+                    Err(RuntimeError::Break) | Err(RuntimeError::Continue) => {
+                        sink.emit(
+                            Diagnostic::error("`break`/`continue` outside of a loop")
+                                .with_code("E1002"),
+                        );
+                        1
+                    }
+                };
+                if code == 0 {
+                    bindings = scope.scopes.into_iter().next().unwrap_or_default();
+                }
+            }
+        } else {
+            sink.emit(
+                Diagnostic::error(format!("runtime error: no `{entry}` function found"))
+                    .with_code("E1000"),
+            );
+            code = 1;
+        }
+
+        if self.drain_tasks(sink) != 0 {
+            code = 1;
+        }
+        if code != 0 {
+            self.functions = previous_functions;
+            self.structs = previous_structs;
+            self.enums = previous_enums;
+            self.root_scope = previous_root_scope;
+            self.heap.borrow_mut().restore(previous_heap);
+            *self.json_docs.borrow_mut() = previous_json;
+            *self.rng.borrow_mut() = previous_rng;
+            bindings.clear();
+        }
+        self.db.borrow_mut().finish_session(code == 0);
+        (code, bindings)
     }
 
     // ── Function evaluation ───────────────────────────────────────────────────
@@ -1615,9 +1823,7 @@ impl Interpreter {
                 _ => Some(Ok(Value::Bool(false))),
             },
             "fs_list_dir_builtin" => match args.first() {
-                Some(Value::String(path)) => {
-                    Some(Ok(Value::Result(Self::list_dir_entries(path))))
-                }
+                Some(Value::String(path)) => Some(Ok(Value::Result(Self::list_dir_entries(path)))),
                 _ => Some(Ok(Value::Result(Err(Box::new(Value::String(
                     "fs_list_dir: expected path String".to_string(),
                 )))))),
@@ -1676,9 +1882,8 @@ impl Interpreter {
             },
             "dotenv_load_builtin" => match args.first() {
                 Some(Value::String(path)) => {
-                    let result = dotenv_load_file(path, |m| eprintln!("{m}")).map(|n| {
-                        Box::new(Value::Int(n))
-                    });
+                    let result = dotenv_load_file(path, |m| eprintln!("{m}"))
+                        .map(|n| Box::new(Value::Int(n)));
                     Some(Ok(Value::Result(
                         result.map_err(|e| Box::new(Value::String(e))),
                     )))
@@ -1741,6 +1946,11 @@ impl Interpreter {
             "db_exec_builtin" => match (args.first(), args.get(1), args.get(2)) {
                 (Some(Value::Int(id)), Some(Value::String(sql)), Some(Value::String(params))) => {
                     let result = (|| {
+                        if self.db.borrow().is_session_closed(*id as u64) {
+                            return Err(Box::new(Value::String(format!(
+                                "unknown database handle `{id}` (was it closed?)"
+                            ))));
+                        }
                         let write_lock = self
                             .db
                             .borrow()
@@ -1748,10 +1958,10 @@ impl Interpreter {
                             .get(&(*id as u64))
                             .cloned()
                             .ok_or_else(|| {
-                                Box::new(Value::String(format!(
-                                    "unknown database handle `{id}` (was it closed?)"
-                                )))
-                            })?;
+                            Box::new(Value::String(format!(
+                                "unknown database handle `{id}` (was it closed?)"
+                            )))
+                        })?;
                         let _write_guard = write_lock
                             .lock()
                             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1779,6 +1989,11 @@ impl Interpreter {
                 (Some(Value::Int(id)), Some(Value::String(sql)), Some(Value::String(params))) => {
                     let result = (|| {
                         let registry = self.db.borrow();
+                        if registry.is_session_closed(*id as u64) {
+                            return Err(Box::new(Value::String(format!(
+                                "unknown database handle `{id}` (was it closed?)"
+                            ))));
+                        }
                         let conn = registry.conns.get(&(*id as u64)).ok_or_else(|| {
                             Box::new(Value::String(format!(
                                 "unknown database handle `{id}` (was it closed?)"
@@ -1817,6 +2032,16 @@ impl Interpreter {
             },
             "db_close_builtin" => match args.first() {
                 Some(Value::Int(id)) => {
+                    if self.db.borrow().session.is_some() {
+                        let closed = self.db.borrow_mut().close_in_session(*id as u64);
+                        return Some(Ok(Value::Result(if closed {
+                            Ok(Box::new(Value::Unit))
+                        } else {
+                            Err(Box::new(Value::String(format!(
+                                "unknown database handle `{id}` (was it closed?)"
+                            ))))
+                        })));
+                    }
                     let write_lock = self.db.borrow().write_locks.get(&(*id as u64)).cloned();
                     let removed = if let Some(write_lock) = write_lock {
                         let _write_guard = write_lock
@@ -2252,7 +2477,9 @@ impl Interpreter {
                         // has no list-append yet, so callers cannot merge
                         // one in — the builtin supplies it when absent.
                         if !body.is_empty()
-                            && !pairs.iter().any(|(k, _)| k.eq_ignore_ascii_case("content-type"))
+                            && !pairs
+                                .iter()
+                                .any(|(k, _)| k.eq_ignore_ascii_case("content-type"))
                         {
                             pairs.push(("Content-Type".to_string(), "text/plain".to_string()));
                         }
@@ -2398,13 +2625,9 @@ impl Interpreter {
                                     std::thread::Builder::new()
                                         .stack_size(8 * 1024 * 1024)
                                         .spawn(move || {
-                                            track_up(
-                                                &INTERP_CONN_THREADS,
-                                                &INTERP_CONN_PEAK,
-                                            );
+                                            track_up(&INTERP_CONN_THREADS, &INTERP_CONN_PEAK);
                                             serve_one_connection(worker, conn, &routes);
-                                            INTERP_CONN_THREADS
-                                                .fetch_sub(1, Ordering::Relaxed);
+                                            INTERP_CONN_THREADS.fetch_sub(1, Ordering::Relaxed);
                                         })
                                         .expect("spawn connection worker"),
                                 );
@@ -3355,50 +3578,59 @@ impl Interpreter {
         match op {
             // ── Arithmetic ────────────────────────────────────────────────
             BinOp::Add => match (lv, rv) {
-                (Value::Int(a), Value::Int(b)) => {
-                    Ok(normalize_fixed_numeric(Value::Int(a.wrapping_add(b)), &left.ty))
-                }
+                (Value::Int(a), Value::Int(b)) => Ok(normalize_fixed_numeric(
+                    Value::Int(a.wrapping_add(b)),
+                    &left.ty,
+                )),
                 (Value::Float(a), Value::Float(b)) => {
                     Ok(normalize_fixed_numeric(Value::Float(a + b), &left.ty))
                 }
-                (Value::Float(a), Value::Int(b)) => {
-                    Ok(normalize_fixed_numeric(Value::Float(a + b as f64), &left.ty))
-                }
-                (Value::Int(a), Value::Float(b)) => {
-                    Ok(normalize_fixed_numeric(Value::Float(a as f64 + b), &left.ty))
-                }
+                (Value::Float(a), Value::Int(b)) => Ok(normalize_fixed_numeric(
+                    Value::Float(a + b as f64),
+                    &left.ty,
+                )),
+                (Value::Int(a), Value::Float(b)) => Ok(normalize_fixed_numeric(
+                    Value::Float(a as f64 + b),
+                    &left.ty,
+                )),
                 (Value::String(a), Value::String(b)) => Ok(Value::String(a + &b)),
                 (Value::String(a), b) => Ok(Value::String(a + &format!("{b}"))),
                 _ => Err(RuntimeError::Panic("+: type mismatch".to_string())),
             },
             BinOp::Sub => match (lv, rv) {
-                (Value::Int(a), Value::Int(b)) => {
-                    Ok(normalize_fixed_numeric(Value::Int(a.wrapping_sub(b)), &left.ty))
-                }
+                (Value::Int(a), Value::Int(b)) => Ok(normalize_fixed_numeric(
+                    Value::Int(a.wrapping_sub(b)),
+                    &left.ty,
+                )),
                 (Value::Float(a), Value::Float(b)) => {
                     Ok(normalize_fixed_numeric(Value::Float(a - b), &left.ty))
                 }
-                (Value::Float(a), Value::Int(b)) => {
-                    Ok(normalize_fixed_numeric(Value::Float(a - b as f64), &left.ty))
-                }
-                (Value::Int(a), Value::Float(b)) => {
-                    Ok(normalize_fixed_numeric(Value::Float(a as f64 - b), &left.ty))
-                }
+                (Value::Float(a), Value::Int(b)) => Ok(normalize_fixed_numeric(
+                    Value::Float(a - b as f64),
+                    &left.ty,
+                )),
+                (Value::Int(a), Value::Float(b)) => Ok(normalize_fixed_numeric(
+                    Value::Float(a as f64 - b),
+                    &left.ty,
+                )),
                 _ => Err(RuntimeError::Panic("-: type mismatch".to_string())),
             },
             BinOp::Mul => match (lv, rv) {
-                (Value::Int(a), Value::Int(b)) => {
-                    Ok(normalize_fixed_numeric(Value::Int(a.wrapping_mul(b)), &left.ty))
-                }
+                (Value::Int(a), Value::Int(b)) => Ok(normalize_fixed_numeric(
+                    Value::Int(a.wrapping_mul(b)),
+                    &left.ty,
+                )),
                 (Value::Float(a), Value::Float(b)) => {
                     Ok(normalize_fixed_numeric(Value::Float(a * b), &left.ty))
                 }
-                (Value::Float(a), Value::Int(b)) => {
-                    Ok(normalize_fixed_numeric(Value::Float(a * b as f64), &left.ty))
-                }
-                (Value::Int(a), Value::Float(b)) => {
-                    Ok(normalize_fixed_numeric(Value::Float(a as f64 * b), &left.ty))
-                }
+                (Value::Float(a), Value::Int(b)) => Ok(normalize_fixed_numeric(
+                    Value::Float(a * b as f64),
+                    &left.ty,
+                )),
+                (Value::Int(a), Value::Float(b)) => Ok(normalize_fixed_numeric(
+                    Value::Float(a as f64 * b),
+                    &left.ty,
+                )),
                 _ => Err(RuntimeError::Panic("*: type mismatch".to_string())),
             },
             BinOp::Div => match (lv, rv) {
@@ -3412,12 +3644,14 @@ impl Interpreter {
                 (Value::Float(a), Value::Float(b)) => {
                     Ok(normalize_fixed_numeric(Value::Float(a / b), &left.ty))
                 }
-                (Value::Float(a), Value::Int(b)) => {
-                    Ok(normalize_fixed_numeric(Value::Float(a / b as f64), &left.ty))
-                }
-                (Value::Int(a), Value::Float(b)) => {
-                    Ok(normalize_fixed_numeric(Value::Float(a as f64 / b), &left.ty))
-                }
+                (Value::Float(a), Value::Int(b)) => Ok(normalize_fixed_numeric(
+                    Value::Float(a / b as f64),
+                    &left.ty,
+                )),
+                (Value::Int(a), Value::Float(b)) => Ok(normalize_fixed_numeric(
+                    Value::Float(a as f64 / b),
+                    &left.ty,
+                )),
                 _ => Err(RuntimeError::Panic("/: type mismatch".to_string())),
             },
             BinOp::Rem => match (lv, rv) {
@@ -4390,7 +4624,9 @@ fn export_otlp_span(
     let response_body = split_http_body(&response)
         .ok_or_else(|| "OTLP response has malformed HTTP headers".to_string())?;
     if !(200..300).contains(&status) {
-        return Err(format!("OTLP collector returned HTTP {status}: {response_body}"));
+        return Err(format!(
+            "OTLP collector returned HTTP {status}: {response_body}"
+        ));
     }
     Ok(response_body)
 }
@@ -4471,6 +4707,112 @@ mod tests {
             "unexpected errors: {:#?}",
             sink.diagnostics()
         );
+    }
+
+    fn session_module(source: &str) -> hir::Module {
+        let mut sink = DiagnosticSink::new();
+        let tokens = lexer::lex(source, &mut sink);
+        let program = parse(&tokens, &mut sink);
+        let program = resolve(program, &mut sink);
+        let module = typecheck(program, &mut sink);
+        assert!(
+            !sink.has_errors(),
+            "unexpected compile diagnostics: {:#?}",
+            sink.diagnostics()
+        );
+        module
+    }
+
+    #[test]
+    fn run_session_commits_bindings_and_declarations_only_on_success() {
+        let mut interpreter = Interpreter::new();
+        let first = session_module(
+            "fn stable() -> Int:\n    7\nfn main(seed: Int):\n    var count = seed\n    count = count + 1\n",
+        );
+        let mut sink = DiagnosticSink::new();
+        let (code, bindings) = interpreter.run_session(&first, "main", &[Value::Int(4)], &mut sink);
+        assert_eq!(code, 0, "diagnostics: {:#?}", sink.diagnostics());
+        assert!(matches!(bindings.get("count"), Some(Value::Int(5))));
+        assert!(interpreter.functions.contains_key("stable"));
+
+        let failed = session_module(
+            "fn transient() -> Int:\n    9\ntask fail():\n    panic(\"task failed\")\nfn main(seed: Int):\n    var count = seed\n    count = 99\n    fail()\n",
+        );
+        let mut sink = DiagnosticSink::new();
+        let (code, bindings) =
+            interpreter.run_session(&failed, "main", &[Value::Int(5)], &mut sink);
+        assert_eq!(code, 1, "expected task-drain failure");
+        assert!(
+            bindings.is_empty(),
+            "failed scope was returned: {bindings:?}"
+        );
+        assert!(interpreter.functions.contains_key("stable"));
+        assert!(
+            !interpreter.functions.contains_key("transient"),
+            "failed declaration was retained"
+        );
+        assert!(
+            !sink.diagnostics().is_empty(),
+            "expected task failure diagnostics"
+        );
+    }
+
+    #[test]
+    fn run_session_replaces_redeclared_functions() {
+        let mut interpreter = Interpreter::new();
+        for (source, expected) in [
+            ("fn value() -> Int:\n    1\nfn main():\n    return\n", 1),
+            ("fn value() -> Int:\n    2\nfn main():\n    return\n", 2),
+        ] {
+            let module = session_module(source);
+            let mut sink = DiagnosticSink::new();
+            let (code, _) = interpreter.run_session(&module, "main", &[], &mut sink);
+            assert_eq!(code, 0, "diagnostics: {:#?}", sink.diagnostics());
+            assert!(matches!(
+                interpreter
+                    .eval_function("value", &[], &mut sink)
+                    .expect("evaluate redeclared function"),
+                Value::Int(value) if value == expected
+            ));
+        }
+    }
+
+    #[test]
+    fn run_session_rolls_back_mutable_runtime_registries_on_failure() {
+        let mut interpreter = Interpreter::new();
+        interpreter.rng.borrow_mut().next = 1;
+        interpreter.rng.borrow_mut().states.insert(1, 123);
+        let heap_id = interpreter.heap.borrow_mut().alloc(Value::Int(7));
+        let existing_db = rusqlite::Connection::open_in_memory().expect("open test database");
+        {
+            let mut db = interpreter.db.borrow_mut();
+            db.next = 1;
+            db.conns.insert(1, existing_db);
+            db.write_locks.insert(1, Arc::new(Mutex::new(())));
+        }
+        track_up(&INTERP_DB_OPEN, &INTERP_DB_PEAK);
+        let source = concat!(
+            "fn main(rng: Int, existing_db: Int):\n",
+            "    db_close_builtin(existing_db)\n",
+            "    let next = rng_next_builtin(rng)\n",
+            "    let doc = doc_parse_builtin(\"null\")\n",
+            "    let heap = heap_alloc_builtin(9)\n",
+            "    let db = db_open_builtin(\":memory:\")\n",
+            "    panic(\"failed session\")\n",
+        );
+        let module = session_module(source);
+        let mut sink = DiagnosticSink::new();
+        let (code, bindings) =
+            interpreter.run_session(&module, "main", &[Value::Int(1), Value::Int(1)], &mut sink);
+        assert_eq!(code, 1, "expected runtime failure");
+        assert!(bindings.is_empty());
+        assert_eq!(interpreter.rng.borrow().states.get(&1), Some(&123));
+        assert_eq!(interpreter.heap.borrow().objects.len(), 1);
+        assert!(interpreter.heap.borrow().objects.contains_key(&heap_id));
+        assert!(interpreter.json_docs.borrow().docs.is_empty());
+        assert_eq!(interpreter.db.borrow().conns.len(), 1);
+        assert!(interpreter.db.borrow().conns.contains_key(&1));
+        assert!(interpreter.db.borrow().session.is_none());
     }
 
     #[test]
@@ -4765,15 +5107,17 @@ mod tests {
         ));
         let _ = std::fs::remove_dir_all(&root);
         assert_eq!(exit, 0, "diagnostics: {:#?}", sink.diagnostics());
-        assert!(!sink.has_errors(), "unexpected errors: {:#?}", sink.diagnostics());
+        assert!(
+            !sink.has_errors(),
+            "unexpected errors: {:#?}",
+            sink.diagnostics()
+        );
     }
 
     #[test]
     fn interp_fs_list_dir_rejects_missing_and_non_directory() {
-        let root = std::env::temp_dir().join(format!(
-            "noctivue-fs-list-missing-{}",
-            std::process::id()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("noctivue-fs-list-missing-{}", std::process::id()));
         let lit = root.to_string_lossy().replace('\\', "/");
         let file = format!("{lit}-file.txt");
         std::fs::write(&file, b"x").expect("seed file");
@@ -4782,7 +5126,11 @@ mod tests {
         ));
         let _ = std::fs::remove_file(&file);
         assert_eq!(exit, 0, "diagnostics: {:#?}", sink.diagnostics());
-        assert!(!sink.has_errors(), "unexpected errors: {:#?}", sink.diagnostics());
+        assert!(
+            !sink.has_errors(),
+            "unexpected errors: {:#?}",
+            sink.diagnostics()
+        );
     }
 
     // ─── Phase 5: net.http ────────────────────────────────────────────────────
@@ -4914,10 +5262,7 @@ mod tests {
         assert!(trace_id.bytes().all(|byte| byte.is_ascii_hexdigit()));
         assert!(span_id.bytes().all(|byte| byte.is_ascii_hexdigit()));
         assert_eq!(span["name"], "scrape");
-        assert_eq!(
-            span["attributes"][0]["value"]["stringValue"],
-            "request-7"
-        );
+        assert_eq!(span["attributes"][0]["value"]["stringValue"], "request-7");
         assert!(span["startTimeUnixNano"].as_str().is_some());
         assert!(span["endTimeUnixNano"].as_str().is_some());
     }

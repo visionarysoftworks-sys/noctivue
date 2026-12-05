@@ -54,10 +54,7 @@ fn store_of(dir: &Path) -> PathBuf {
 /// A store path as `noct clean` prints it: `/`-separated, so the
 /// assertions compare against the message, not against `Path::display`.
 fn store_path(dir: &Path, sub: &str) -> String {
-    store_of(dir)
-        .join(sub)
-        .to_string_lossy()
-        .replace('\\', "/")
+    store_of(dir).join(sub).to_string_lossy().replace('\\', "/")
 }
 
 /// `(base, project, keys)`.
@@ -84,8 +81,8 @@ fn stored_tree(dir: &Path, name: &str, version: &str) -> PathBuf {
     let point = store_of(dir)
         .join("points")
         .join(format!("{name}-{version}.point"));
-    let relative = std::fs::read_to_string(&point)
-        .unwrap_or_else(|e| panic!("read {}: {e}", point.display()));
+    let relative =
+        std::fs::read_to_string(&point).unwrap_or_else(|e| panic!("read {}: {e}", point.display()));
     store_of(dir).join(relative.trim())
 }
 
@@ -241,7 +238,9 @@ fn clean_reclaims_the_store_and_preserves_everything_else() {
     assert!(store.join("trees").is_dir());
     assert!(store.join("index").is_dir());
     assert!(store.join("points").is_dir());
-    assert!(stored_tree(&dir, "leaf", "1.4.0").join("lib/main.nv").is_file());
+    assert!(stored_tree(&dir, "leaf", "1.4.0")
+        .join("lib/main.nv")
+        .is_file());
     // A legacy in-tree pair from before the move, which `clean` also
     // reclaims (and never reads).
     std::fs::create_dir_all(dir.join(".noct/cache")).unwrap();
@@ -322,7 +321,10 @@ fn clean_dry_run_changes_nothing() {
     );
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
-        stdout.contains(&format!("dry-run: would remove {}", store_path(&dir, "trees"))),
+        stdout.contains(&format!(
+            "dry-run: would remove {}",
+            store_path(&dir, "trees")
+        )),
         "got:\n{stdout}"
     );
     // A store-based project has no legacy in-tree trees at all, and the
@@ -336,7 +338,9 @@ fn clean_dry_run_changes_nothing() {
     assert!(stdout.contains("preserved:"), "got:\n{stdout}");
 
     assert_eq!(snapshot(&store_of(&dir)), before, "dry-run must not write");
-    assert!(stored_tree(&dir, "leaf", "1.4.0").join("lib/main.nv").is_file());
+    assert!(stored_tree(&dir, "leaf", "1.4.0")
+        .join("lib/main.nv")
+        .is_file());
     cleanup(&base);
 }
 

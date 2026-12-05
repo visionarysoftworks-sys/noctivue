@@ -93,7 +93,10 @@ pub fn run(args: &[String]) -> i32 {
     targets.extend(
         crate::registry::derived_dirs(Path::new("."))
             .into_iter()
-            .map(|path| Target { path, global: false }),
+            .map(|path| Target {
+                path,
+                global: false,
+            }),
     );
 
     if dry_run {

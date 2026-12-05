@@ -270,7 +270,12 @@ fn main():
 
     let mut sink = DiagnosticSink::new();
     let mut interp = interp::Interpreter::new();
-    assert_eq!(interp.run(&module, &mut sink), 0, "{}", error_texts(&sink).join("; "));
+    assert_eq!(
+        interp.run(&module, &mut sink),
+        0,
+        "{}",
+        error_texts(&sink).join("; ")
+    );
     drop(interp);
 
     let nir = compiler::nir::lowering::LoweringContext::new(module).lower_module();

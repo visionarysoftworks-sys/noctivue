@@ -57,10 +57,7 @@ fn range_for_error_line(text: &str, line_1based: usize) -> Range {
         .nth(idx)
         .map(|l| l.chars().count() as u32)
         .unwrap_or(0);
-    Range::new(
-        Position::new(idx as u32, 0),
-        Position::new(idx as u32, len),
-    )
+    Range::new(Position::new(idx as u32, 0), Position::new(idx as u32, len))
 }
 
 /// Parse diagnostics for whichever nestpkg file this URI names.
@@ -161,7 +158,10 @@ const TIERS: &[(&str, &str)] = &[
     ("c-shim", "C interop shim."),
     ("cxx-shim", "C++ interop shim (experimental flag implied)."),
     ("wasm-component", "WASM component dependency."),
-    ("foreign-runtime", "Foreign runtime — requires `opt_in: true`."),
+    (
+        "foreign-runtime",
+        "Foreign runtime — requires `opt_in: true`.",
+    ),
 ];
 
 /// Context-sensitive completions for manifests and lockfiles.
@@ -180,10 +180,7 @@ pub fn get_completions(uri: &Uri, text: &str, position: Position) -> Vec<Complet
         let key = prefix[..colon].trim();
         match key {
             "tier" => {
-                return TIERS
-                    .iter()
-                    .map(|(t, d)| value_item(t, d))
-                    .collect();
+                return TIERS.iter().map(|(t, d)| value_item(t, d)).collect();
             }
             "opt_in" | "experimental" => {
                 return vec![
@@ -229,16 +226,8 @@ pub fn get_completions(uri: &Uri, text: &str, position: Position) -> Vec<Complet
     if indent == 0 {
         return vec![
             completion_item("package:", "Required section: name + version.", None),
-            completion_item(
-                "dependencies:",
-                "Runtime dependency table.",
-                None,
-            ),
-            completion_item(
-                "dev_dependencies:",
-                "Dev-only dependency table.",
-                None,
-            ),
+            completion_item("dependencies:", "Runtime dependency table.", None),
+            completion_item("dev_dependencies:", "Dev-only dependency table.", None),
         ];
     }
     match section.as_deref() {
@@ -253,17 +242,9 @@ pub fn get_completions(uri: &Uri, text: &str, position: Position) -> Vec<Complet
         Some("dependencies") | Some("dev_dependencies") => {
             if indent >= 8 {
                 vec![
-                    completion_item(
-                        "version:",
-                        "Caret `1.2.3` or exact `=1.2.3`.",
-                        None,
-                    ),
+                    completion_item("version:", "Caret `1.2.3` or exact `=1.2.3`.", None),
                     completion_item("tier:", "Trust tier (default native).", None),
-                    completion_item(
-                        "opt_in:",
-                        "Required true with foreign-runtime.",
-                        None,
-                    ),
+                    completion_item("opt_in:", "Required true with foreign-runtime.", None),
                     completion_item("path:", "Sibling-tree source.", None),
                     completion_item("git:", "VCS source URL.", None),
                     completion_item("rev:", "Pinned VCS revision.", None),
@@ -442,8 +423,7 @@ pub fn document_symbols(text: &str, is_lock: bool) -> Vec<DocumentSymbol> {
                 Position::new(idx as u32, 0),
                 Position::new(idx as u32, line.chars().count() as u32),
             );
-            current_section =
-                Some((trimmed.trim_end_matches(':').to_string(), range));
+            current_section = Some((trimmed.trim_end_matches(':').to_string(), range));
         } else if indent == 4 && !trimmed.starts_with("- ") && trimmed.contains(':') {
             let name = trimmed.split(':').next().unwrap_or("").trim();
             if name.is_empty() || name.contains(' ') {
@@ -566,11 +546,7 @@ mod tests {
 
     #[test]
     fn completions_cover_sections_package_keys_and_tiers() {
-        let top = get_completions(
-            &uri("file:///p/nestpkg.nvpm"),
-            "pack",
-            Position::new(0, 4),
-        );
+        let top = get_completions(&uri("file:///p/nestpkg.nvpm"), "pack", Position::new(0, 4));
         assert!(top.iter().any(|c| c.label == "package:"));
 
         let pkg = get_completions(
@@ -608,10 +584,14 @@ mod tests {
 
     #[test]
     fn symbols_outline_deps() {
-        let text = "package:\n    name: myapp\n    version: 0.1.0\ndependencies:\n    http: 1.2.0\n";
+        let text =
+            "package:\n    name: myapp\n    version: 0.1.0\ndependencies:\n    http: 1.2.0\n";
         let syms = document_symbols(text, false);
         assert_eq!(syms.len(), 2);
-        let deps = syms.iter().find(|s| s.name == "dependencies").expect("deps");
+        let deps = syms
+            .iter()
+            .find(|s| s.name == "dependencies")
+            .expect("deps");
         let kids = deps.children.as_ref().expect("children");
         assert!(kids.iter().any(|k| k.name == "http"));
     }

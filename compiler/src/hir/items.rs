@@ -114,7 +114,10 @@ pub enum TypedStmtKind {
     /// `return [expr]`
     Return(Option<TypedExpr>),
     /// `name = value` (reassignment)
-    Assign { target: TypedExpr, value: TypedExpr },
+    Assign {
+        target: TypedExpr,
+        value: TypedExpr,
+    },
     /// `if … { … } [else { … }]`
     If {
         condition: TypedExpr,
@@ -127,7 +130,9 @@ pub enum TypedStmtKind {
         body: Vec<TypedStmt>,
     },
     /// `loop { … }`
-    Loop { body: Vec<TypedStmt> },
+    Loop {
+        body: Vec<TypedStmt>,
+    },
     /// `for binding in iterable { … }`
     For {
         binding: String,

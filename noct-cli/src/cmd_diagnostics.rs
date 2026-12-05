@@ -21,7 +21,7 @@ pub fn run(args: &[String]) -> i32 {
         .iter()
         .find(|a| !a.starts_with('-'))
         .map(|s| s.as_str())
-        .unwrap_or("main.nv");
+        .unwrap_or_else(|| crate::cmd_run::default_entry_file());
 
     // `read_module_graph`, not `ModuleGraph::load`: this command must
     // resolve imports exactly the way `noct run` does, including the

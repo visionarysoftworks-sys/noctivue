@@ -105,7 +105,10 @@ pub fn classify(
     let result = classify_body(decl, all_decls, status, sink);
 
     // Cache the result and remove from pending.
-    status.insert(decl.name.clone(), ClassificationStatus::Known(result.clone()));
+    status.insert(
+        decl.name.clone(),
+        ClassificationStatus::Known(result.clone()),
+    );
 
     result
 }
@@ -159,8 +162,7 @@ fn classify_body(
                         }
 
                         // Recursively classify the callee.
-                        let callee_class =
-                            classify(callee_decl, all_decls, status, sink);
+                        let callee_class = classify(callee_decl, all_decls, status, sink);
 
                         match callee_class {
                             Classification::Cycle => {
@@ -261,5 +263,3 @@ fn bare_to_struct(decl: &BareDecl) -> StructDecl {
         span: decl.span.clone(),
     }
 }
-
-

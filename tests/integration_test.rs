@@ -15,8 +15,7 @@ const DASHBOARD: &str = "examples/dashboard.nv";
 // ── Helper ────────────────────────────────────────────────────────────────────
 
 fn read_dashboard() -> String {
-    std::fs::read_to_string(DASHBOARD)
-        .unwrap_or_else(|e| panic!("cannot read {DASHBOARD}: {e}"))
+    std::fs::read_to_string(DASHBOARD).unwrap_or_else(|e| panic!("cannot read {DASHBOARD}: {e}"))
 }
 
 // ── Test 1: lex produces tokens without errors ────────────────────────────────
@@ -72,10 +71,7 @@ fn integration_resolve_no_unexpected_errors() {
     let unexpected: Vec<_> = sink
         .diagnostics()
         .iter()
-        .filter(|d| {
-            d.is_error()
-                && d.code.as_deref() != Some("E0010")
-        })
+        .filter(|d| d.is_error() && d.code.as_deref() != Some("E0010"))
         .collect();
     assert!(
         unexpected.is_empty(),
@@ -98,7 +94,8 @@ fn integration_typecheck_non_ui_zero_errors() {
     // The non-UI items we can verify are typed: structs, enums, plain functions
     let struct_names: Vec<&str> = module.structs.iter().map(|s| s.name.as_str()).collect();
     assert!(
-        struct_names.contains(&"RevenuePoint") || struct_names.contains(&"User")
+        struct_names.contains(&"RevenuePoint")
+            || struct_names.contains(&"User")
             || module.structs.is_empty(), // resolver might keep them as BareDecl
         "expected RevenuePoint/User structs in HIR or empty structs list, got: {:?}",
         struct_names
@@ -110,9 +107,7 @@ fn integration_typecheck_non_ui_zero_errors() {
         .diagnostics()
         .iter()
         .filter(|d| {
-            d.is_error()
-                && d.code.as_deref() != Some("E0010")
-                && d.code.as_deref() != Some("E0201")
+            d.is_error() && d.code.as_deref() != Some("E0010") && d.code.as_deref() != Some("E0201")
         })
         .collect();
     assert!(
@@ -139,9 +134,7 @@ fn integration_interpret_main_exits_zero() {
         .diagnostics()
         .iter()
         .filter(|d| {
-            d.is_error()
-                && d.code.as_deref() != Some("E0010")
-                && d.code.as_deref() != Some("E0201")
+            d.is_error() && d.code.as_deref() != Some("E0010") && d.code.as_deref() != Some("E0201")
         })
         .collect();
     assert!(

@@ -64,13 +64,17 @@ fn native_list_lowering() {
         "native_list",
         "main():\n    let values = [10, 20, 12]\n    let length = values.length\n    let item = values[1]\n    print(\"{length}:{item}\")\n",
     );
-    assert_eq!(list.status.code(), Some(0), "[native_list] exit: {:?}", list.status.code());
+    assert_eq!(
+        list.status.code(),
+        Some(0),
+        "[native_list] exit: {:?}",
+        list.status.code()
+    );
     assert_eq!(
         String::from_utf8_lossy(&list.stdout),
         "3:20",
         "[native_list] stdout"
     );
-
 }
 
 #[test]
@@ -115,10 +119,8 @@ fn run_with_timeout(mut cmd: Command) -> Output {
 
 fn write_case(name: &str, source: &str) -> (PathBuf, PathBuf) {
     let id = COUNTER.fetch_add(1, Ordering::SeqCst);
-    let dir = std::env::temp_dir().join(format!(
-        "noctivue-native-build-{}-{id}",
-        std::process::id()
-    ));
+    let dir =
+        std::env::temp_dir().join(format!("noctivue-native-build-{}-{id}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("create temp dir");
     let src = dir.join(format!("{name}.nv"));
     let mut f = std::fs::File::create(&src).expect("create temp file");
@@ -163,12 +165,88 @@ fn native_arithmetic_call_print_and_interp() {
         "arithmetic",
         "fn add(a: Int, b: Int) -> Int:\n    a + b\n\nmain():\n    let x = add(20, 22)\n    print(\"{x}\")\n",
     );
-    assert_eq!(out.status.code(), Some(0), "[arithmetic] exit: {:?}", out.status.code());
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "[arithmetic] exit: {:?}",
+        out.status.code()
+    );
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
         "42",
         "[arithmetic] stdout"
     );
+}
+
+#[test]
+fn freestanding_object_emits_without_runtime_imports() {
+    let _guard = BUILD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (src, _) = write_case(
+        "freestanding_scalar",
+        "fn add(a: Int, b: Int) -> Int:\n    a + b\n\nmain():\n    var i = 0\n    var total = 0\n    while i < 10:\n        total = add(total, 1)\n        i = i + 1\n",
+    );
+    let object = src.with_extension("o");
+    let build = run_with_timeout({
+        let mut command = Command::new(noct_bin());
+        command
+            .arg("build")
+            .arg(&src)
+            .arg(format!("--emit-object={}", object.display()))
+            .arg("--freestanding")
+            .arg("--target")
+            .arg("x86_64-unknown-none");
+        command
+    });
+    assert!(
+        build.status.success(),
+        "[freestanding] build failed:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let bytes = std::fs::read(&object).expect("freestanding object should be emitted");
+    assert!(!bytes.is_empty(), "object file should not be empty");
+    assert!(bytes.starts_with(b"\x7fELF"), "target output should be ELF");
+    assert!(bytes.len() >= 20, "ELF object header should be complete");
+    assert_eq!(
+        &bytes[18..20],
+        &[0x3e, 0x00],
+        "ELF machine should be x86_64"
+    );
+    assert!(
+        !bytes
+            .windows(b"noctivue_rt_".len())
+            .any(|window| window == b"noctivue_rt_"),
+        "bare-metal object must not contain Noctivue runtime symbols"
+    );
+    let _ = std::fs::remove_dir_all(src.parent().expect("temp dir"));
+}
+
+#[test]
+fn freestanding_profile_rejects_hosted_runtime_operations() {
+    let _guard = BUILD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (src, _) = write_case("freestanding_print", "main():\n    print(\"hosted\")\n");
+    let object = src.with_extension("o");
+    let build = run_with_timeout({
+        let mut command = Command::new(noct_bin());
+        command
+            .arg("build")
+            .arg(&src)
+            .arg(format!("--emit-object={}", object.display()))
+            .arg("--freestanding")
+            .arg("--target")
+            .arg("x86_64-unknown-none");
+        command
+    });
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(!build.status.success(), "hosted I/O must be rejected");
+    assert!(
+        stderr.contains("freestanding object profile does not support instruction"),
+        "unexpected error: {stderr}"
+    );
+    assert!(
+        !object.exists(),
+        "rejected build must not leave an object file"
+    );
+    let _ = std::fs::remove_dir_all(src.parent().expect("temp dir"));
 }
 
 #[test]
@@ -256,7 +334,12 @@ fn native_int_main_return_is_dropped() {
         "intmain",
         "fn main() -> Int:\n    let q = 100 / 4\n    q - 25\n",
     );
-    assert_eq!(out.status.code(), Some(0), "[intmain] exit: {:?}", out.status.code());
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "[intmain] exit: {:?}",
+        out.status.code()
+    );
     assert!(
         out.stdout.is_empty(),
         "[intmain] expected no stdout, got: {}",
@@ -269,11 +352,13 @@ fn native_division_by_zero_traps_loudly() {
     // Same trap class + exit code as `run-vm` (exit 1); stderr carries the
     // native backend's prefix, not the VM's — asserted loosely on purpose
     // (exact prefix text is a backend detail, the trap class is the contract).
-    let out = build_and_run(
-        "div0",
-        "main():\n    let q = 10 / 0\n    print(\"{q}\")\n",
+    let out = build_and_run("div0", "main():\n    let q = 10 / 0\n    print(\"{q}\")\n");
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "[div0] exit: {:?}",
+        out.status.code()
     );
-    assert_eq!(out.status.code(), Some(1), "[div0] exit: {:?}", out.status.code());
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
         stderr.contains("division by zero"),
@@ -305,26 +390,36 @@ fn check_three_way(name: &str, source: &str) -> (Output, Output, Output) {
     let native = build_and_run(name, source);
 
     assert_eq!(
-        run.status.code(), run_vm.status.code(),
+        run.status.code(),
+        run_vm.status.code(),
         "[{name}] exit code differs: run={:?} run-vm={:?}\n  run stderr:\n{}\n  run-vm stderr:\n{}",
-        run.status.code(), run_vm.status.code(),
-        String::from_utf8_lossy(&run.stderr), String::from_utf8_lossy(&run_vm.stderr),
+        run.status.code(),
+        run_vm.status.code(),
+        String::from_utf8_lossy(&run.stderr),
+        String::from_utf8_lossy(&run_vm.stderr),
     );
     assert_eq!(
-        run.status.code(), native.status.code(),
+        run.status.code(),
+        native.status.code(),
         "[{name}] exit code differs: run={:?} native={:?}\n  run stderr:\n{}\n  native stderr:\n{}",
-        run.status.code(), native.status.code(),
-        String::from_utf8_lossy(&run.stderr), String::from_utf8_lossy(&native.stderr),
+        run.status.code(),
+        native.status.code(),
+        String::from_utf8_lossy(&run.stderr),
+        String::from_utf8_lossy(&native.stderr),
     );
     assert_eq!(
-        run.stdout, run_vm.stdout,
+        run.stdout,
+        run_vm.stdout,
         "[{name}] stdout differs: run vs run-vm\n  run:\n{}\n  run-vm:\n{}",
-        String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run_vm.stdout),
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run_vm.stdout),
     );
     assert_eq!(
-        run.stdout, native.stdout,
+        run.stdout,
+        native.stdout,
         "[{name}] stdout differs: run vs native\n  run:\n{}\n  native:\n{}",
-        String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&native.stdout),
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&native.stdout),
     );
 
     let _ = std::fs::remove_file(&path);
@@ -378,8 +473,17 @@ fn native_build_supports_if_else_now() {
         "step2_if",
         "main():\n    let x = 5\n    if x > 3:\n        print(\"big\")\n    else:\n        print(\"small\")\n    print(\"done\")\n",
     );
-    assert_eq!(out.status.code(), Some(0), "[step2_if] exit: {:?}", out.status.code());
-    assert_eq!(String::from_utf8_lossy(&out.stdout), "bigdone", "[step2_if] stdout");
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "[step2_if] exit: {:?}",
+        out.status.code()
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "bigdone",
+        "[step2_if] stdout"
+    );
 }
 
 #[test]
@@ -388,7 +492,12 @@ fn native_build_matches_option_arm_and_payload() {
         "native_option",
         "main():\n    let value: Option<Int> = Some(42)\n    match value:\n        Some(n): print(\"{n}\")\n        None: print(\"none\")\n",
     );
-    assert_eq!(out.status.code(), Some(0), "[native_option] exit: {:?}", out.status.code());
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "[native_option] exit: {:?}",
+        out.status.code()
+    );
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
         "42",
@@ -399,7 +508,12 @@ fn native_build_matches_option_arm_and_payload() {
         "native_none",
         "main():\n    let value: Option<Int> = None\n    match value:\n        Some(n): print(\"{n}\")\n        None: print(\"none\")\n",
     );
-    assert_eq!(none.status.code(), Some(0), "[native_none] exit: {:?}", none.status.code());
+    assert_eq!(
+        none.status.code(),
+        Some(0),
+        "[native_none] exit: {:?}",
+        none.status.code()
+    );
     assert_eq!(
         String::from_utf8_lossy(&none.stdout),
         "none",
@@ -413,7 +527,12 @@ fn native_build_matches_tagged_enum() {
         "native_enum",
         "enum Direction:\n    North\n    South\n\nmain():\n    let direction = South\n    match direction:\n        North: print(\"north\")\n        South: print(\"south\")\n",
     );
-    assert_eq!(out.status.code(), Some(0), "[native_enum] exit: {:?}", out.status.code());
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "[native_enum] exit: {:?}",
+        out.status.code()
+    );
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
         "south",
@@ -579,7 +698,11 @@ fn differential_three_way_sleep_ok() {
         "fn main():\n    sleep_builtin(0)\n    sleep_builtin(5)\n    print(\"slept\")\n",
     );
     assert_eq!(native.status.code(), Some(0), "[diff3_sleep_ok] exit");
-    assert_eq!(String::from_utf8_lossy(&native.stdout), "slept", "[diff3_sleep_ok] stdout");
+    assert_eq!(
+        String::from_utf8_lossy(&native.stdout),
+        "slept",
+        "[diff3_sleep_ok] stdout"
+    );
 }
 
 #[test]
@@ -593,7 +716,10 @@ fn differential_three_way_sleep_negative_traps() {
     );
     assert_eq!(run.status.code(), Some(1), "[diff3_sleep_neg] run exit");
     for (label, out) in [("run", &run), ("run-vm", &run_vm), ("native", &native)] {
-        assert!(out.stdout.is_empty(), "[diff3_sleep_neg] {label} stdout must be empty");
+        assert!(
+            out.stdout.is_empty(),
+            "[diff3_sleep_neg] {label} stdout must be empty"
+        );
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(
             stderr.contains("non-negative"),
@@ -609,7 +735,11 @@ fn differential_three_way_fs_exists() {
         "fn main():\n    let here = fs_exists(\"definitely-not-here-xyz\")\n    print(\"{here}\")\n",
     );
     assert_eq!(native.status.code(), Some(0), "[diff3_fs_exists] exit");
-    assert_eq!(String::from_utf8_lossy(&native.stdout), "false", "[diff3_fs_exists] stdout");
+    assert_eq!(
+        String::from_utf8_lossy(&native.stdout),
+        "false",
+        "[diff3_fs_exists] stdout"
+    );
 }
 
 #[test]
@@ -619,7 +749,11 @@ fn differential_three_way_io_writes() {
         "fn main():\n    io_write(\"ab\")\n    io_writeln(\"cd\")\n",
     );
     assert_eq!(native.status.code(), Some(0), "[diff3_io_writes] exit");
-    assert_eq!(String::from_utf8_lossy(&native.stdout), "abcd\n", "[diff3_io_writes] stdout");
+    assert_eq!(
+        String::from_utf8_lossy(&native.stdout),
+        "abcd\n",
+        "[diff3_io_writes] stdout"
+    );
 }
 
 #[test]
@@ -633,7 +767,11 @@ fn differential_three_way_env_set() {
         "fn main():\n    env_set_builtin(\"NOCTIVUE_DIFF3_MARKER\", \"1\")\n    print(\"set-ok\")\n",
     );
     assert_eq!(native.status.code(), Some(0), "[diff3_env_set] exit");
-    assert_eq!(String::from_utf8_lossy(&native.stdout), "set-ok", "[diff3_env_set] stdout");
+    assert_eq!(
+        String::from_utf8_lossy(&native.stdout),
+        "set-ok",
+        "[diff3_env_set] stdout"
+    );
 }
 
 #[test]
@@ -643,11 +781,21 @@ fn differential_three_way_log_emit() {
         "fn main():\n    log_emit_builtin(\"info\", \"hello-log\")\n    log_emit_builtin(\"warn\", \"careful\")\n    print(\"logged\")\n",
     );
     assert_eq!(run.status.code(), Some(0), "[diff3_log_emit] exit");
-    assert_eq!(String::from_utf8_lossy(&native.stdout), "logged", "[diff3_log_emit] stdout");
+    assert_eq!(
+        String::from_utf8_lossy(&native.stdout),
+        "logged",
+        "[diff3_log_emit] stdout"
+    );
     for (label, out) in [("run", &run), ("run-vm", &run_vm), ("native", &native)] {
         let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(stderr.contains("[INFO] hello-log"), "[diff3_log_emit] {label}: {stderr}");
-        assert!(stderr.contains("[WARN] careful"), "[diff3_log_emit] {label}: {stderr}");
+        assert!(
+            stderr.contains("[INFO] hello-log"),
+            "[diff3_log_emit] {label}: {stderr}"
+        );
+        assert!(
+            stderr.contains("[WARN] careful"),
+            "[diff3_log_emit] {label}: {stderr}"
+        );
     }
 }
 
@@ -659,7 +807,11 @@ fn differential_three_way_http_register_shutdown() {
         "diff3_http_reg_shutdown",
         "fn main():\n    http_server_register_route(1, \"GET\", \"/hi\", \"h\")\n    http_server_shutdown(1)\n    print(\"routes-ok\")\n",
     );
-    assert_eq!(native.status.code(), Some(0), "[diff3_http_reg_shutdown] exit");
+    assert_eq!(
+        native.status.code(),
+        Some(0),
+        "[diff3_http_reg_shutdown] exit"
+    );
     assert_eq!(
         String::from_utf8_lossy(&native.stdout),
         "routes-ok",
@@ -684,20 +836,76 @@ fn native_build_rejects_vm_only_hostio_loudly() {
         // case fails on `struct_new`, not `http_send`. The empty
         // `instr` means "any clean UnsupportedInstr rejection"; once
         // Step 3 lands, pin this back to `http_send`.
-        ("hostio_nohttp_send", "fn main():\n    http_send_builtin(\"GET\", \"http://127.0.0.1:9/\", [], \"\")\n", ""),
-        ("hostio_nolisten", "fn main():\n    http_server_listen(0)\n", "http_server_listen"),
-        ("hostio_noserve", "fn main():\n    http_server_serve_loop(1)\n", "http_server_serve_loop"),
-        ("hostio_nodb_open", "fn main():\n    db_open_builtin(\":memory:\")\n", "db_open"),
-        ("hostio_nodb_exec", "fn main():\n    db_exec_builtin(1, \"SELECT 1\", \"[]\")\n", "db_exec"),
-        ("hostio_nodb_query", "fn main():\n    db_query_builtin(1, \"SELECT 1\", \"[]\")\n", "db_query"),
-        ("hostio_nodb_close", "fn main():\n    db_close_builtin(1)\n", "db_close"),
-        ("hostio_nofs_read", "fn main():\n    fs_read_text(\"x\")\n", "fs_read"),
-        ("hostio_nofs_write", "fn main():\n    fs_write_text(\"x\", \"y\")\n", "fs_write"),
-        ("hostio_nofs_list_dir", "fn main():\n    fs_list_dir_builtin(\"x\")\n", "fs_list_dir"),
-        ("hostio_nofs_mtime", "fn main():\n    fs_modified_millis_builtin(\"x\")\n", "fs_modified_millis"),
-        ("hostio_noenv_get", "fn main():\n    env_get_builtin(\"x\")\n", "env_get"),
-        ("hostio_noconfig", "fn main():\n    config_get_builtin(\"x\", \"y\")\n", "config_get"),
-        ("hostio_nodotenv", "fn main():\n    dotenv_load_builtin(\"x\")\n", "dotenv_load"),
+        (
+            "hostio_nohttp_send",
+            "fn main():\n    http_send_builtin(\"GET\", \"http://127.0.0.1:9/\", [], \"\")\n",
+            "",
+        ),
+        (
+            "hostio_nolisten",
+            "fn main():\n    http_server_listen(0)\n",
+            "http_server_listen",
+        ),
+        (
+            "hostio_noserve",
+            "fn main():\n    http_server_serve_loop(1)\n",
+            "http_server_serve_loop",
+        ),
+        (
+            "hostio_nodb_open",
+            "fn main():\n    db_open_builtin(\":memory:\")\n",
+            "db_open",
+        ),
+        (
+            "hostio_nodb_exec",
+            "fn main():\n    db_exec_builtin(1, \"SELECT 1\", \"[]\")\n",
+            "db_exec",
+        ),
+        (
+            "hostio_nodb_query",
+            "fn main():\n    db_query_builtin(1, \"SELECT 1\", \"[]\")\n",
+            "db_query",
+        ),
+        (
+            "hostio_nodb_close",
+            "fn main():\n    db_close_builtin(1)\n",
+            "db_close",
+        ),
+        (
+            "hostio_nofs_read",
+            "fn main():\n    fs_read_text(\"x\")\n",
+            "fs_read",
+        ),
+        (
+            "hostio_nofs_write",
+            "fn main():\n    fs_write_text(\"x\", \"y\")\n",
+            "fs_write",
+        ),
+        (
+            "hostio_nofs_list_dir",
+            "fn main():\n    fs_list_dir_builtin(\"x\")\n",
+            "fs_list_dir",
+        ),
+        (
+            "hostio_nofs_mtime",
+            "fn main():\n    fs_modified_millis_builtin(\"x\")\n",
+            "fs_modified_millis",
+        ),
+        (
+            "hostio_noenv_get",
+            "fn main():\n    env_get_builtin(\"x\")\n",
+            "env_get",
+        ),
+        (
+            "hostio_noconfig",
+            "fn main():\n    config_get_builtin(\"x\", \"y\")\n",
+            "config_get",
+        ),
+        (
+            "hostio_nodotenv",
+            "fn main():\n    dotenv_load_builtin(\"x\")\n",
+            "dotenv_load",
+        ),
     ];
     for (name, source, instr) in cases {
         let (src, exe) = write_case(name, source);

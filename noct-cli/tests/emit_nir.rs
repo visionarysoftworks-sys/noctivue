@@ -41,7 +41,10 @@ fn run_cli_in(dir: &Path, args: &[&str]) -> Output {
     match rx.recv_timeout(std::time::Duration::from_secs(CASE_TIMEOUT_SECS)) {
         Ok(Ok(out)) => out,
         Ok(Err(e)) => panic!("failed waiting on noct binary: {e}"),
-        Err(_) => panic!("TIMEOUT (>{CASE_TIMEOUT_SECS}s): `noct {}` hung", args.join(" ")),
+        Err(_) => panic!(
+            "TIMEOUT (>{CASE_TIMEOUT_SECS}s): `noct {}` hung",
+            args.join(" ")
+        ),
     }
 }
 
@@ -110,7 +113,11 @@ fn explicit_path_is_honored_exactly() {
     let direct = dir.join("chosen.nvir");
     let out = run_cli_in(
         &dir,
-        &["build", &format!("--emit-nir={}", direct.display()), "prog.nv"],
+        &[
+            "build",
+            &format!("--emit-nir={}", direct.display()),
+            "prog.nv",
+        ],
     );
     assert!(
         out.status.success(),
@@ -163,11 +170,7 @@ fn manifest_header_is_real_and_absent_is_a_dash() {
 fn a_program_that_does_not_compile_writes_nothing() {
     let dir = scratch("broken");
     // Type error: `Int` where `String` is expected.
-    std::fs::write(
-        dir.join("prog.nv"),
-        "main():\n    println(42)\n",
-    )
-    .expect("write program");
+    std::fs::write(dir.join("prog.nv"), "main():\n    println(42)\n").expect("write program");
 
     let out = run_cli_in(&dir, &["build", "--emit-nir", "prog.nv"]);
     assert!(
@@ -206,8 +209,12 @@ main():
         String::from_utf8_lossy(&out.stderr)
     );
     let text = std::fs::read_to_string(dir.join("prog.nvir")).expect("read dump");
-    let alpha = text.find("Alpha").unwrap_or_else(|| panic!("Alpha missing: {text}"));
-    let zeta = text.find("Zeta").unwrap_or_else(|| panic!("Zeta missing: {text}"));
+    let alpha = text
+        .find("Alpha")
+        .unwrap_or_else(|| panic!("Alpha missing: {text}"));
+    let zeta = text
+        .find("Zeta")
+        .unwrap_or_else(|| panic!("Zeta missing: {text}"));
     assert!(
         alpha < zeta,
         "type defs must be sorted by name (Alpha before Zeta): {text}"

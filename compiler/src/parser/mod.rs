@@ -60,9 +60,11 @@ pub fn parse(tokens: &[Spanned<Token>], sink: &mut DiagnosticSink) -> Program {
 /// - Top-level bare-declaration names (structs, components, functions used as types)
 fn collect_top_level_type_names(tokens: &[Spanned<Token>]) -> HashSet<String> {
     let mut names: HashSet<String> = [
-        "Int", "UInt", "Float", "Bool", "Char", "String", "Unit",
-        "Option", "Result", "Map", "Set",
-    ].iter().map(|s| s.to_string()).collect();
+        "Int", "UInt", "Float", "Bool", "Char", "String", "Unit", "Option", "Result", "Map", "Set",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
 
     let mut in_indented = false;
     let mut brace_depth = 0u32;

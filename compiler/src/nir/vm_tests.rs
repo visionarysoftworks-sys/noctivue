@@ -157,7 +157,11 @@ main():
     get(1)
 "#;
         let result = run_vm(source);
-        assert_eq!(result.result.as_deref(), Ok("Some(2)"), "get(1) must be Some(2)");
+        assert_eq!(
+            result.result.as_deref(),
+            Ok("Some(2)"),
+            "get(1) must be Some(2)"
+        );
     }
 
     /// `?` on Err forwards the original error value (not Unit, not a trap).
@@ -175,7 +179,11 @@ main():
     get2()
 "#;
         let result = run_vm(source);
-        assert_eq!(result.result.as_deref(), Ok("Err(boom)"), "Err must propagate unchanged");
+        assert_eq!(
+            result.result.as_deref(),
+            Ok("Err(boom)"),
+            "Err must propagate unchanged"
+        );
     }
 
     /// Test that m0_demo.nv runs through VM without crashing
@@ -213,8 +221,6 @@ main():
             result.result
         );
     }
-
-
 
     /// Single-IR validation (NIR.md §2, DECISIONS.md Issue 6): lowering
     /// the same HIR under `native` and `managed` tags must produce the
@@ -255,19 +261,34 @@ main():
     print("{dist_squared(p)}")
 "#;
         let (hir_module, sink) = source_to_hir(source);
-        assert!(!sink.has_errors(), "frontend errors: {:?}", sink.diagnostics());
+        assert!(
+            !sink.has_errors(),
+            "frontend errors: {:?}",
+            sink.diagnostics()
+        );
 
-        let native =
-            LoweringContext::new(hir_module.clone()).with_mode(Mode::Native).lower_module();
-        let managed =
-            LoweringContext::new(hir_module).with_mode(Mode::Managed).lower_module();
+        let native = LoweringContext::new(hir_module.clone())
+            .with_mode(Mode::Native)
+            .lower_module();
+        let managed = LoweringContext::new(hir_module)
+            .with_mode(Mode::Managed)
+            .lower_module();
 
-        assert_eq!(native.functions.len(), managed.functions.len(), "function count");
+        assert_eq!(
+            native.functions.len(),
+            managed.functions.len(),
+            "function count"
+        );
         for (nf, mf) in native.functions.iter().zip(managed.functions.iter()) {
             assert_eq!(nf.name, mf.name);
             assert_eq!(nf.sig.mode, Mode::Native);
             assert_eq!(mf.sig.mode, Mode::Managed);
-            assert_eq!(nf.blocks.len(), mf.blocks.len(), "block count in {}", nf.name);
+            assert_eq!(
+                nf.blocks.len(),
+                mf.blocks.len(),
+                "block count in {}",
+                nf.name
+            );
             for (nb, mb) in nf.blocks.iter().zip(mf.blocks.iter()) {
                 assert_eq!(nb.id, mb.id, "block order in {}", nf.name);
                 assert_eq!(

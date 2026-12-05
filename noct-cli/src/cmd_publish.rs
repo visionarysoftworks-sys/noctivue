@@ -211,15 +211,22 @@ pub fn run(args: &[String]) -> i32 {
 
     // ── Tarball assembly + hash (read-only; never touches index/cache)
     let sbom_path = sbom.as_deref().map(PathBuf::from);
-    let entries = match collect_publish_entries(Path::new("."), &manifest, &manifest_text, sbom_path.as_deref()) {
+    let entries = match collect_publish_entries(
+        Path::new("."),
+        &manifest,
+        &manifest_text,
+        sbom_path.as_deref(),
+    ) {
         Ok(e) => e,
         Err(e) => {
             eprintln!("noct publish: cannot assemble tarball: {e}");
             return 1;
         }
     };
-    let entry_refs: Vec<(&str, &[u8])> =
-        entries.iter().map(|(p, b)| (p.as_str(), b.as_slice())).collect();
+    let entry_refs: Vec<(&str, &[u8])> = entries
+        .iter()
+        .map(|(p, b)| (p.as_str(), b.as_slice()))
+        .collect();
     let tarball = match crate::registry::pack(&entry_refs) {
         Ok(t) => t,
         Err(e) => {
@@ -253,9 +260,7 @@ pub fn run(args: &[String]) -> i32 {
             for b in sig_bytes {
                 sig_hex.push_str(&format!("{b:02x}"));
             }
-            if let Err(e) =
-                crate::registry::verify_signature(&pubkey_hex, &payload, &sig_hex)
-            {
+            if let Err(e) = crate::registry::verify_signature(&pubkey_hex, &payload, &sig_hex) {
                 eprintln!("noct publish: local signature self-check failed: {e}");
                 return 1;
             }
@@ -308,8 +313,15 @@ pub fn run(args: &[String]) -> i32 {
             eprintln!("noct publish: cannot write SBOM {}: {e}", path.display());
             return 1;
         }
-        let count = lock_for_sbom.as_ref().map(|l| l.packages.len()).unwrap_or(0);
-        println!("wrote SBOM to {} ({} packages + root)", path.display(), count);
+        let count = lock_for_sbom
+            .as_ref()
+            .map(|l| l.packages.len())
+            .unwrap_or(0);
+        println!(
+            "wrote SBOM to {} ({} packages + root)",
+            path.display(),
+            count
+        );
     }
 
     println!("ready to publish (dry run — nothing was uploaded)");
@@ -363,7 +375,11 @@ fn collect_publish_entries(
     use crate::manifest::Source;
 
     let mut excluded_dirs: Vec<String> = Vec::new();
-    for dep in manifest.dependencies.iter().chain(manifest.dev_dependencies.iter()) {
+    for dep in manifest
+        .dependencies
+        .iter()
+        .chain(manifest.dev_dependencies.iter())
+    {
         if let Source::Path(p) = &dep.source {
             // Normalize `sibling`, `./sibling`, `sibling/` to `sibling`.
             let mut norm = p.replace('\\', "/");
@@ -395,7 +411,10 @@ fn collect_publish_entries(
         }
     }
 
-    let mut out: Vec<(String, Vec<u8>)> = vec![("nestpkg.nvpm".to_string(), manifest_text.as_bytes().to_vec())];
+    let mut out: Vec<(String, Vec<u8>)> = vec![(
+        "nestpkg.nvpm".to_string(),
+        manifest_text.as_bytes().to_vec(),
+    )];
 
     let mut stack = vec![project.to_path_buf()];
     while let Some(dir) = stack.pop() {
@@ -427,15 +446,18 @@ fn collect_publish_entries(
                     continue;
                 }
             }
-            if excluded_dirs.iter().any(|d| rel == *d || rel.starts_with(&format!("{d}/"))) {
+            if excluded_dirs
+                .iter()
+                .any(|d| rel == *d || rel.starts_with(&format!("{d}/")))
+            {
                 continue;
             }
-            let meta = fs::symlink_metadata(&path).map_err(|e| format!("cannot stat {rel}: {e}"))?;
+            let meta =
+                fs::symlink_metadata(&path).map_err(|e| format!("cannot stat {rel}: {e}"))?;
             if meta.is_dir() {
                 stack.push(path);
             } else if path.extension().and_then(|e| e.to_str()) == Some("nv") {
-                let bytes =
-                    fs::read(&path).map_err(|e| format!("cannot read {rel}: {e}"))?;
+                let bytes = fs::read(&path).map_err(|e| format!("cannot read {rel}: {e}"))?;
                 out.push((rel, bytes));
             }
         }
@@ -480,8 +502,14 @@ fn render_sbom(
     let mut out = String::from("{\n");
     out.push_str("  \"sbom_version\": 1,\n");
     out.push_str("  \"root\": {\n");
-    out.push_str(&format!("    \"name\": \"{}\",\n", esc(&manifest.package.name)));
-    out.push_str(&format!("    \"version\": \"{}\",\n", manifest.package.version));
+    out.push_str(&format!(
+        "    \"name\": \"{}\",\n",
+        esc(&manifest.package.name)
+    ));
+    out.push_str(&format!(
+        "    \"version\": \"{}\",\n",
+        manifest.package.version
+    ));
     out.push_str(&format!("    \"tier\": \"{}\",\n", root_tier.as_str()));
     out.push_str(&format!("    \"content_hash\": \"{}\",\n", esc(root_hash)));
     out.push_str(&format!("    \"signed_by\": {}\n", opt_str(root_signed_by)));
@@ -501,8 +529,14 @@ fn render_sbom(
             out.push_str(&format!("      \"version\": \"{}\",\n", p.version));
             out.push_str(&format!("      \"tier\": \"{}\",\n", p.tier.as_str()));
             out.push_str(&format!("      \"source\": \"{source}\",\n"));
-            out.push_str(&format!("      \"content_hash\": {},\n", opt_str(p.content.as_deref())));
-            out.push_str(&format!("      \"signed_by\": {}\n", opt_str(p.signed_by.as_deref())));
+            out.push_str(&format!(
+                "      \"content_hash\": {},\n",
+                opt_str(p.content.as_deref())
+            ));
+            out.push_str(&format!(
+                "      \"signed_by\": {}\n",
+                opt_str(p.signed_by.as_deref())
+            ));
             if idx + 1 == pkgs.len() {
                 out.push_str("    }\n");
             } else {

@@ -19,7 +19,7 @@ pub fn run(args: &[String]) -> i32 {
         .iter()
         .find(|a| !a.starts_with('-'))
         .map(|s| s.as_str())
-        .unwrap_or("main.nv");
+        .unwrap_or_else(|| crate::cmd_run::default_entry_file());
 
     let source = match fs::read_to_string(Path::new(path)) {
         Ok(s) => s,
@@ -218,12 +218,13 @@ fn item_to_json(item: &Item) -> String {
             let trimmed = inner_json.trim_start();
             format!("    {{\"kind\": \"Export\", \"item\": {trimmed}}}")
         }
-        Item::ExportAll(_) => {
-            "    {\"kind\": \"ExportAll\"}".to_string()
-        }
+        Item::ExportAll(_) => "    {\"kind\": \"ExportAll\"}".to_string(),
         Item::ExportAllExcept(e) => {
             let excluded_json: Vec<String> = e.excluded.iter().map(|s| json_string(s)).collect();
-            format!("    {{\"kind\": \"ExportAllExcept\", \"excluded\": [{}]}}", excluded_json.join(","))
+            format!(
+                "    {{\"kind\": \"ExportAllExcept\", \"excluded\": [{}]}}",
+                excluded_json.join(",")
+            )
         }
         Item::ReExport(import_decl) => {
             format!(
@@ -339,7 +340,11 @@ pub(crate) fn type_expr_str(ty: &compiler::ast::TypeExpr) -> String {
         }
         compiler::ast::TypeExpr::CFunction(params, ret, _) => {
             let param_strs: Vec<String> = params.iter().map(type_expr_str).collect();
-            format!("extern \"C\" fn({}) -> {}", param_strs.join(", "), type_expr_str(ret))
+            format!(
+                "extern \"C\" fn({}) -> {}",
+                param_strs.join(", "),
+                type_expr_str(ret)
+            )
         }
     }
 }

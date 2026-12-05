@@ -304,11 +304,7 @@ fn derive_rejections() {
     // derive_scope_requirements_are_loud).
     let ser = read("stdlib/encoding/json/serialize.nv") + "\n";
     // `deriave` is just an identifier here: loud, whatever the code.
-    check_codes(
-        "S:\n    x: Int\nderiave Clone for S:\n",
-        "typo",
-        &["E0102"],
-    );
+    check_codes("S:\n    x: Int\nderiave Clone for S:\n", "typo", &["E0102"]);
     check_codes(
         "S:\n    x: Int\nderive Clone for S:\n",
         "bad_trait",

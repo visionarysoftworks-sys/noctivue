@@ -51,6 +51,16 @@ fn mutations_of(found: Option<Mutation>) -> Int:
 
 main():
     let a = frame(1000)
+    let b = frame_with_one_changed(1000, a)
+    let old_root: Widget = arc_load_builtin(a)
+    let new_root: Widget = arc_load_builtin(b)
+    let old_children = old_root.children
+    let new_children = new_root.children
+    let scan_start = time_mono_ms_builtin()
+    let changed = arc_identity_diff_builtin(old_children, new_children)
+    let scan_end = time_mono_ms_builtin()
+    assert(changed.length == 1, "identity scan must find one changed slot")
+    print("identity-scan-ms={scan_end - scan_start}")
     let t0 = time_mono_ms_builtin()
     let d0 = diff_live_pair(a, a, 0, 0 - 1, 0)
     let t1 = time_mono_ms_builtin()
@@ -58,7 +68,6 @@ main():
     assert(n0 == 0, "identical frames must diff to nothing")
     print("N0-identical-ms={t1 - t0}")
     print("N0-mutations={n0}")
-    let b = frame_with_one_changed(1000, a)
     let t2 = time_mono_ms_builtin()
     let d1 = diff_live_pair(a, b, 0, 0 - 1, 0)
     let t3 = time_mono_ms_builtin()

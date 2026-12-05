@@ -150,11 +150,7 @@ fn parse_request_line(line: &str) -> Option<(String, String, String)> {
     }
     let mut parts = line.split_whitespace();
     let (method, path, version) = (parts.next()?, parts.next()?, parts.next()?);
-    if parts.next().is_some()
-        || method.is_empty()
-        || path.is_empty()
-        || version.is_empty()
-    {
+    if parts.next().is_some() || method.is_empty() || path.is_empty() || version.is_empty() {
         return None;
     }
     Some((method.to_string(), path.to_string(), version.to_string()))
@@ -340,9 +336,7 @@ mod tests {
             let parsed = read_request(&mut conn);
             let (status, body) = match &parsed {
                 Ok(_) => (200u16, "ok"),
-                Err(e)
-                    if *e == WireError::OverHeaderCap || *e == WireError::OverBodyCap =>
-                {
+                Err(e) if *e == WireError::OverHeaderCap || *e == WireError::OverBodyCap => {
                     (413, "Payload Too Large")
                 }
                 Err(_) => (400, "Bad Request"),
@@ -364,14 +358,16 @@ mod tests {
     fn reads_get_with_buffered_body() {
         let (parsed, echoed) = roundtrip(b"GET /hi HTTP/1.1\r\nHost: x\r\n\r\n");
         let req = parsed.expect("must parse");
-        assert_eq!((req.method, req.path, req.body), ("GET".into(), "/hi".into(), String::new()));
+        assert_eq!(
+            (req.method, req.path, req.body),
+            ("GET".into(), "/hi".into(), String::new())
+        );
         assert!(echoed.starts_with(b"HTTP/1.1 200 OK"));
     }
 
     #[test]
     fn reads_exact_content_length_body() {
-        let (parsed, _) =
-            roundtrip(b"POST /echo HTTP/1.1\r\nContent-Length: 4\r\n\r\npingEXTRA");
+        let (parsed, _) = roundtrip(b"POST /echo HTTP/1.1\r\nContent-Length: 4\r\n\r\npingEXTRA");
         let req = parsed.expect("must parse");
         assert_eq!(req.body, "ping");
     }
@@ -390,7 +386,10 @@ mod tests {
 
     #[test]
     fn refuses_over_body_cap() {
-        let raw = format!("POST /big HTTP/1.1\r\nContent-Length: {}\r\n\r\n", MAX_BODY + 1);
+        let raw = format!(
+            "POST /big HTTP/1.1\r\nContent-Length: {}\r\n\r\n",
+            MAX_BODY + 1
+        );
         let (parsed, echoed) = roundtrip(raw.as_bytes());
         assert_eq!(parsed, Err(WireError::OverBodyCap));
         assert!(echoed.starts_with(b"HTTP/1.1 413"));
