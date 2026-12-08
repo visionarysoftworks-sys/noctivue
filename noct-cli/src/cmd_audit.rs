@@ -7,6 +7,11 @@
 //! reason). The vulnerability-database column arrives in M5; until
 //! then every row reports `unknown (no vuln database)`.
 //!
+//! [Phase 8 / M7] The tier column now also shows Experimental and the
+//! foreign-runtime opt-in trust boundary; `opt_in` and `provenance`
+//! columns come straight from the lock (never re-derived), so a
+//! hand-edited lock cannot hide a tier-5 bridge or a changed signer.
+//!
 //! Row statuses:
 //! - `path` sources: `local` (your tree — nothing to verify, by design).
 //! - `registry`/`git` sources: `signed` (presence of `content:` +
@@ -127,21 +132,56 @@ pub fn run(args: &[String]) -> i32 {
     let mut violations = Vec::new();
     match &db {
         None => println!(
-            "{:<20} {:<10} {:<16} {:<12} {}",
-            "name", "version", "tier", "signed_by", "audit"
+            "{:<20} {:<10} {:<26} {:<12} {:<7} {:<24} {}",
+            "name", "version", "tier", "signed_by", "opt_in", "provenance", "audit"
         ),
         Some(_) => println!(
-            "{:<20} {:<10} {:<16} {:<12} {} {}",
-            "name", "version", "tier", "signed_by", "audit", "vulns"
+            "{:<20} {:<10} {:<26} {:<12} {:<7} {:<24} {} {}",
+            "name", "version", "tier", "signed_by", "opt_in", "provenance", "audit", "vulns"
         ),
     }
 
     for pkg in &lock.packages {
-        let tier = pkg.tier.as_str();
-        let tier = if pkg.experimental {
-            format!("{tier} (experimental)")
+        let base_tier = pkg.tier.as_str();
+        let mut tier = if pkg.experimental {
+            format!("{base_tier} (experimental)")
         } else {
-            tier.to_string()
+            base_tier.to_string()
+        };
+        if pkg.tier == crate::manifest::Tier::ForeignRuntime {
+            tier.push_str(" (opt-in, outside default trust)");
+        }
+        let opt_in = if pkg.opt_in { "yes" } else { "-" };
+        let provenance = match &pkg.integration {
+            Some(integration) => {
+                let record = integration
+                    .provenance
+                    .as_ref()
+                    .map(|provenance| provenance.record.as_str());
+                match (&integration.descriptor, record) {
+                    (
+                        Some(crate::manifest::Descriptor::ForeignRuntime {
+                            runtime,
+                            version,
+                            bindings,
+                            ..
+                        }),
+                        Some(record),
+                    ) => format!("{record} ({runtime} {version}; bindings {bindings})"),
+                    (
+                        Some(crate::manifest::Descriptor::ForeignRuntime {
+                            runtime,
+                            version,
+                            bindings,
+                            ..
+                        }),
+                        None,
+                    ) => format!("{runtime} {version}; bindings {bindings}"),
+                    (_, Some(record)) => record.to_string(),
+                    (_, None) => "-".to_string(),
+                }
+            }
+            None => "-".to_string(),
         };
         let is_path = matches!(pkg.source, crate::manifest::Source::Path(_));
         let (signed_by, status) = if is_path {
@@ -167,12 +207,12 @@ pub fn run(args: &[String]) -> i32 {
 
         match &vulns {
             None => println!(
-                "{:<20} {:<10} {:<16} {:<12} {} (no vuln database)",
-                pkg.name, pkg.version, tier, signed_by, status
+                "{:<20} {:<10} {:<26} {:<12} {:<7} {:<24} {} (no vuln database)",
+                pkg.name, pkg.version, tier, signed_by, opt_in, provenance, status
             ),
             Some(vulns) => println!(
-                "{:<20} {:<10} {:<16} {:<12} {} {}",
-                pkg.name, pkg.version, tier, signed_by, status, vulns
+                "{:<20} {:<10} {:<26} {:<12} {:<7} {:<24} {} {}",
+                pkg.name, pkg.version, tier, signed_by, opt_in, provenance, status, vulns
             ),
         }
 
@@ -196,6 +236,18 @@ pub fn run(args: &[String]) -> i32 {
                 )),
             }
         }
+    }
+
+    if lock
+        .packages
+        .iter()
+        .any(|pkg| pkg.tier == crate::manifest::Tier::ForeignRuntime)
+    {
+        println!(
+            "noct audit: tier foreign-runtime is outside the default trust class; \
+             direct opt_in is required, and runtime packaging/startup requirements \
+             must be reviewed separately"
+        );
     }
 
     if violations.is_empty() {

@@ -55,6 +55,17 @@ impl ModuleGraph {
     /// plain directory of `<name>-<version>/` trees works too, so a
     /// caller does not have to know which kind of root it is handing over.
     pub fn load_with(roots: &[PathBuf], package_roots: &[PathBuf]) -> Result<Self, String> {
+        Self::load_with_sources(roots, package_roots, &[])
+    }
+
+    /// Load file roots and generated, in-memory source roots together.
+    /// Generated roots are used for package bindings that the front end
+    /// must typecheck without creating build-staging files.
+    pub fn load_with_sources(
+        roots: &[PathBuf],
+        package_roots: &[PathBuf],
+        generated_roots: &[(PathBuf, String)],
+    ) -> Result<Self, String> {
         let mut graph = ModuleGraph {
             files: Vec::new(),
             roots: roots.iter().filter_map(|p| canonical(p).ok()).collect(),
@@ -67,6 +78,33 @@ impl ModuleGraph {
             let root = canonical(root)
                 .map_err(|e| format!("error: cannot read `{}`: {e}", root.display()))?;
             graph.visit(&root, &mut states)?;
+        }
+        for (path, source) in generated_roots {
+            if graph.files.iter().any(|file| file.path == *path) {
+                return Err(format!(
+                    "generated module path `{}` conflicts with a loaded source",
+                    path.display()
+                ));
+            }
+            let mut local_sink = DiagnosticSink::new();
+            let tokens = lexer::lex(source, &mut local_sink);
+            let program = parser::parse(&tokens, &mut local_sink);
+            for diag in local_sink.take() {
+                graph.diagnostics.push((path.clone(), diag));
+            }
+            if !program.imports.is_empty() {
+                return Err(format!(
+                    "generated module `{}` cannot declare imports",
+                    path.display()
+                ));
+            }
+            graph.roots.insert(path.clone());
+            graph.files.push(ModuleFile {
+                path: path.clone(),
+                source: source.clone(),
+                program,
+                base: 0,
+            });
         }
         let mut base = 0;
         for file in &mut graph.files {

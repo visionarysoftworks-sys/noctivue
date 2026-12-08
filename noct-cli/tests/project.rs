@@ -12,10 +12,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
-/// Serializes `noct build` cases: every build funnels through one shared
-/// cargo target dir (`<temp>/noctivue-target-cache`, see `cmd_build.rs`)
-/// whose link output is always `noctivue_shim{EXE_SUFFIX}` — concurrent
-/// builds would race on the copy (see `native_build.rs` `BUILD_LOCK`).
+/// Serializes `noct build` cases to limit contention in the shared Cargo
+/// dependency cache. Unique generated shim targets prevent output races.
 static BUILD_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn noct_bin() -> PathBuf {
@@ -267,8 +265,8 @@ fn build_without_frozen_still_refuses_a_stale_lock() {
     // the store makes the lock load-bearing for `build` too (it is what
     // says which content the build may read). So the gate is no longer
     // opt-in — and the error names `noct add`, because only re-resolving
-    // can fix a stale lock. `--frozen` remains metadata-only: it checks
-    // the same thing without ever reading the store.
+    // can fix a stale lock. `--frozen` checks the same lock and also
+    // verifies available registry trees without fetching.
     let shop = shop_with_path_dep();
     make_stale(&shop);
     let out = run_build_in(&shop, &["build", "lib/main.nv"]);

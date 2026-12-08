@@ -1,0 +1,89 @@
+//! Atlas incident values and their validated lifecycle.
+
+export enum IncidentStatus:
+    Open()
+    Assigned()
+    Resolved()
+    Closed()
+
+export struct Incident:
+    id: Int
+    title: String
+    status: IncidentStatus
+    owner: Option<String>
+    revision: Int
+
+/// Create an open incident with revision zero.
+export fn create_incident(id: Int, title: String) -> Result<Incident, String>:
+    if id <= 0:
+        return Err("incident id must be positive")
+    if title.length == 0:
+        return Err("incident title must not be empty")
+    Ok(Incident { id: id, title: title, status: Open, owner: None, revision: 0 })
+
+/// Assign an open incident to a non-empty owner.
+export fn assign_incident(incident: Incident, owner: String) -> Result<Incident, String>:
+    match incident.status:
+        Open():
+            if owner.length == 0:
+                Err("incident owner must not be empty")
+            else:
+                Ok(
+    Incident {
+    id: incident.id,
+    title: incident.title,
+    status: Assigned,
+    owner: Some(owner),
+    revision: incident.revision + 1,
+},
+)
+        Assigned(): Err("incident is already assigned")
+        Resolved(): Err("resolved incident cannot be assigned")
+        Closed(): Err("closed incident cannot be assigned")
+
+/// Resolve an assigned incident.
+export fn resolve_incident(incident: Incident) -> Result<Incident, String>:
+    match incident.status:
+        Open(): Err("open incident must be assigned before resolution")
+        Assigned():
+            Ok(
+    Incident {
+    id: incident.id,
+    title: incident.title,
+    status: Resolved,
+    owner: incident.owner,
+    revision: incident.revision + 1,
+},
+)
+        Resolved(): Err("incident is already resolved")
+        Closed(): Err("closed incident cannot be resolved")
+
+/// Close a resolved incident.
+export fn close_incident(incident: Incident) -> Result<Incident, String>:
+    match incident.status:
+        Open(): Err("open incident cannot be closed")
+        Assigned(): Err("assigned incident must be resolved before closing")
+        Resolved():
+            Ok(
+    Incident {
+    id: incident.id,
+    title: incident.title,
+    status: Closed,
+    owner: incident.owner,
+    revision: incident.revision + 1,
+},
+)
+        Closed(): Err("incident is already closed")
+
+/// Return a stable display name for each lifecycle state.
+export fn incident_status_name(status: IncidentStatus) -> String:
+    match status:
+        Open(): "open"
+        Assigned(): "assigned"
+        Resolved(): "resolved"
+        Closed(): "closed"
+
+/// Render the incident's stable, human-readable summary.
+export fn incident_summary(incident: Incident) -> String:
+    let status = incident_status_name(incident.status); let owner = incident.owner ?? "unassigned"
+    "INC-{incident.id} {incident.title} [{status}] owner={owner} rev={incident.revision}"

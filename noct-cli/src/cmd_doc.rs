@@ -12,6 +12,7 @@
 //!   noct doc [file.nv] [--output <out.md>] [--open]
 
 use std::fs;
+use std::path::{Path, PathBuf};
 
 use compiler::analysis::{analyze_file, doc_comment_for, AnalysisResult};
 use compiler::ast::{type_expr_to_string, FunctionDecl, Item};
@@ -247,6 +248,12 @@ pub fn run(args: &[String]) -> i32 {
             _ => {}
         }
     }
+
+    // [Phase 8 / M7] Package trust is part of the public docs: tier,
+    // opt-in, Experimental, signer, provenance, runtime packaging, and
+    // target artifacts come from the lock, never from re-derivation.
+    doc.push_str(&dependency_docs());
+
     match output_file {
         None => {
             print!("{doc}");
@@ -275,6 +282,85 @@ pub fn run(args: &[String]) -> i32 {
             }
         },
     }
+}
+
+// ── Dependency trust section (Phase 8 / M7) ──────────────────────────────────
+
+/// Render the lockfile's dependency trust rows into the generated docs.
+/// A project with no lock (or an empty closure) gets no section; an
+/// invalid lock produces an actionable diagnostic instead of silence.
+fn dependency_docs() -> String {
+    let lock_path = match crate::workspace::shared_lock_path(Path::new(".")) {
+        Ok(Some(path)) => path,
+        Ok(None) => PathBuf::from("nestpkg.lock"),
+        Err(error) => return format!("## Dependencies\n\n- lock discovery error: {error}\n\n"),
+    };
+    let text = match fs::read_to_string(&lock_path) {
+        Ok(text) => text,
+        Err(_) => return String::new(),
+    };
+    let lock = match crate::manifest::parse_lockfile(&text) {
+        Ok(lock) => lock,
+        Err(error) => return format!("## Dependencies\n\n- invalid nestpkg.lock: {error}\n\n"),
+    };
+    if lock.packages.is_empty() {
+        return String::new();
+    }
+
+    let mut out = String::from("## Dependencies\n\n");
+    for pkg in &lock.packages {
+        let mut tier = pkg.tier.as_str().to_string();
+        if pkg.experimental {
+            tier.push_str(" (experimental)");
+        }
+        if pkg.tier == crate::manifest::Tier::ForeignRuntime {
+            tier.push_str(" (outside default trust)");
+        }
+        let opt_in = if pkg.opt_in { "yes" } else { "no" };
+        let signer = pkg.signed_by.as_deref().unwrap_or("-");
+        out.push_str(&format!(
+            "- `{}` {} — tier `{}`; opt_in {}; signed_by `{}`",
+            pkg.name, pkg.version, tier, opt_in, signer
+        ));
+        if let Some(integration) = &pkg.integration {
+            if let Some(provenance) = &integration.provenance {
+                out.push_str(&format!("; provenance `{}`", provenance.record));
+                if let Some(origin) = &provenance.origin {
+                    out.push_str(&format!(" ({origin})"));
+                }
+            }
+            if let Some(crate::manifest::Descriptor::ForeignRuntime {
+                runtime,
+                version,
+                bindings,
+                ..
+            }) = &integration.descriptor
+            {
+                out.push_str(&format!(
+                    "; runtime `{runtime} {version}` (packaging/startup required)"
+                ));
+                out.push_str(&format!("; bindings `{bindings}`"));
+            }
+            for artifact in &integration.artifacts {
+                out.push_str(&format!(
+                    "; artifact `{}` -> `{}`",
+                    artifact.target, artifact.path
+                ));
+                for sidecar in &artifact.runtime {
+                    out.push_str(&format!(
+                        "; runtime artifact `{}` -> `{}`",
+                        sidecar.name, sidecar.path
+                    ));
+                }
+            }
+            if let Some(build) = &integration.build {
+                out.push_str(&format!("; reviewable build `{}`", build.kind.as_str()));
+            }
+        }
+        out.push('\n');
+    }
+    out.push('\n');
+    out
 }
 
 // ── Hover-card sections ──────────────────────────────────────────────────────

@@ -181,6 +181,17 @@ pub fn run(args: &[String]) -> i32 {
             }
         },
     };
+    if let Some(integration) = &manifest.package.integration {
+        if let Err(error) = crate::manifest::validate_integration_for_tier(
+            integration,
+            root_tier,
+            &manifest.package.name,
+            0,
+        ) {
+            eprintln!("noct publish: package integration metadata is incompatible: {error}");
+            return 1;
+        }
+    }
 
     // Keep the parsed lock (when present) for the SBOM closure. The
     // drift check above already gated staleness; this re-parse cannot
@@ -462,8 +473,200 @@ fn collect_publish_entries(
             }
         }
     }
+    if let Some(integration) = &manifest.package.integration {
+        let project_root = project.canonicalize().map_err(|error| {
+            format!("cannot resolve package root {}: {error}", project.display())
+        })?;
+        for (relative, expected_hash) in integration_payload_paths(integration) {
+            let top = relative.split('/').next().unwrap_or("");
+            if matches!(top, ".noct" | "vendor" | "target" | ".git")
+                || relative == "nestpkg.lock"
+                || relative == "nestpkg.nvpm"
+                || excluded_dirs
+                    .iter()
+                    .any(|dir| relative == *dir || relative.starts_with(&format!("{dir}/")))
+                || sbom_rel.as_deref() == Some(relative.as_str())
+            {
+                return Err(format!(
+                    "integration file `{relative}` is excluded from the package archive"
+                ));
+            }
+            let package_path = Path::new(&relative);
+            if package_path.is_absolute()
+                || package_path
+                    .components()
+                    .any(|component| !matches!(component, std::path::Component::Normal(_)))
+            {
+                return Err(format!(
+                    "integration file `{relative}` is not a safe package-relative path"
+                ));
+            }
+            let full_path = project.join(package_path);
+            let metadata = fs::symlink_metadata(&full_path).map_err(|error| {
+                format!("integration file `{relative}` is unavailable: {error}")
+            })?;
+            if !metadata.file_type().is_file() {
+                return Err(format!(
+                    "integration path `{relative}` must be a regular file, not a directory or symlink"
+                ));
+            }
+            let canonical_path = full_path.canonicalize().map_err(|error| {
+                format!("cannot resolve integration file `{relative}`: {error}")
+            })?;
+            if !canonical_path.starts_with(&project_root) {
+                return Err(format!(
+                    "integration file `{relative}` resolves outside the package root"
+                ));
+            }
+            let bytes = fs::read(&full_path)
+                .map_err(|error| format!("cannot read integration file `{relative}`: {error}"))?;
+            if let Some(expected_hash) = expected_hash {
+                let actual_hash = crate::registry::sha256_hex(&bytes);
+                if actual_hash != expected_hash {
+                    return Err(format!(
+                        "integration artifact `{relative}` hash mismatch: expected {expected_hash}, found {actual_hash}"
+                    ));
+                }
+            }
+            if let Some((_, existing)) = out.iter().find(|(path, _)| path == &relative) {
+                if existing != &bytes {
+                    return Err(format!(
+                        "integration file `{relative}` conflicts with another package entry"
+                    ));
+                }
+            } else {
+                out.push((relative, bytes));
+            }
+        }
+    }
     out.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(out)
+}
+
+fn integration_payload_paths(
+    integration: &crate::manifest::Integration,
+) -> Vec<(String, Option<String>)> {
+    use crate::manifest::Descriptor;
+
+    let mut paths = Vec::new();
+    for artifact in &integration.artifacts {
+        paths.push((artifact.path.clone(), artifact.content.clone()));
+        paths.extend(
+            artifact
+                .runtime
+                .iter()
+                .map(|sidecar| (sidecar.path.clone(), sidecar.content.clone())),
+        );
+    }
+    if let Some(descriptor) = &integration.descriptor {
+        match descriptor {
+            Descriptor::CHeaders { headers, bindings } => {
+                paths.extend(headers.iter().cloned().map(|path| (path, None)));
+                paths.extend(bindings.iter().cloned().map(|path| (path, None)));
+            }
+            Descriptor::Wit { file, .. } => paths.push((file.clone(), None)),
+            Descriptor::ForeignRuntime {
+                entrypoint,
+                bindings,
+                ..
+            } => {
+                paths.extend(entrypoint.iter().cloned().map(|path| (path, None)));
+                paths.push((bindings.clone(), None));
+            }
+        }
+    }
+    if let Some(provenance) = &integration.provenance {
+        paths.push((provenance.record.clone(), None));
+    }
+    if let Some(build) = &integration.build {
+        paths.extend(build.inputs.iter().cloned().map(|path| (path, None)));
+    }
+    paths.sort_by(|a, b| a.0.cmp(&b.0));
+    paths.dedup_by(|left, right| {
+        if left.0 == right.0 {
+            if left.1.is_none() {
+                left.1 = right.1.clone();
+            }
+            true
+        } else {
+            false
+        }
+    });
+    paths
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    #[test]
+    fn provider_integration_assets_are_archived_and_hash_checked() {
+        let root = std::env::temp_dir().join(format!(
+            "noctivue-publish-integration-{}-{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::SeqCst)
+        ));
+        fs::create_dir_all(root.join("lib")).unwrap();
+        fs::create_dir_all(root.join("include")).unwrap();
+
+        let artifact = b"static library payload";
+        fs::write(root.join("lib/libsibling.a"), artifact).unwrap();
+        fs::write(root.join("include/sibling.h"), b"void sibling(void);").unwrap();
+        let manifest_text = format!(
+            "package:\n    name: sibling\n    version: 0.3.5\n    integration:\n        artifacts:\n            any:\n                path: lib/libsibling.a\n                content: {}\n        descriptor:\n            kind: c-headers\n            headers:\n                - include/sibling.h\n",
+            crate::registry::sha256_hex(artifact)
+        );
+        let manifest = crate::manifest::parse_manifest(&manifest_text).unwrap();
+
+        let entries = collect_publish_entries(&root, &manifest, &manifest_text, None).unwrap();
+        assert!(entries
+            .iter()
+            .any(|(path, bytes)| path == "lib/libsibling.a" && bytes == artifact));
+        assert!(entries.iter().any(|(path, bytes)| {
+            path == "include/sibling.h" && bytes == b"void sibling(void);"
+        }));
+
+        fs::write(root.join("lib/libsibling.a"), b"changed library payload").unwrap();
+        let error = collect_publish_entries(&root, &manifest, &manifest_text, None).unwrap_err();
+        assert!(error.contains("hash mismatch"), "unexpected error: {error}");
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn foreign_runtime_entrypoint_and_bindings_are_archived() {
+        let root = std::env::temp_dir().join(format!(
+            "noctivue-publish-foreign-runtime-{}-{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::SeqCst)
+        ));
+        fs::create_dir_all(root.join("dist")).unwrap();
+        fs::write(
+            root.join("dist").join("index.js"),
+            "export const test = true;",
+        )
+        .unwrap();
+        fs::write(
+            root.join("bindings.json"),
+            r#"{"version":1,"functions":[]}"#,
+        )
+        .unwrap();
+        let manifest_text = "package:\n    name: semver_js\n    version: 7.7.2\n    integration:\n        descriptor:\n            kind: foreign-runtime\n            runtime: node\n            version: 24.23.0\n            entrypoint: dist/index.js\n            bindings: bindings.json\n";
+        let manifest = crate::manifest::parse_manifest(manifest_text).unwrap();
+
+        let entries = collect_publish_entries(&root, &manifest, manifest_text, None).unwrap();
+        assert!(entries
+            .iter()
+            .any(|(path, bytes)| path == "dist/index.js" && bytes == b"export const test = true;"));
+        assert!(entries.iter().any(|(path, bytes)| {
+            path == "bindings.json" && bytes == br#"{"version":1,"functions":[]}"#
+        }));
+
+        fs::remove_dir_all(root).unwrap();
+    }
 }
 
 /// Minimal JSON SBOM: `{"sbom_version":1,"root":{...},"packages":[...]}`.

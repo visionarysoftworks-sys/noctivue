@@ -2084,11 +2084,14 @@ pub fn get_completions(
             ..Default::default()
         });
     }
-    // Add keywords
+    // Keep this aligned with the lexer keyword table. Reserved words are
+    // included so completion does not imply they are implemented syntax.
     for kw in &[
-        "fn", "struct", "enum", "const", "let", "var", "if", "else", "match", "while", "for",
-        "loop", "return", "break", "continue", "import", "export", "mod", "use", "as", "trait",
-        "impl", "unsafe", "async", "await", "task", "derive",
+        "as", "async", "await", "break", "const", "continue", "else", "export", "false", "for",
+        "if", "import", "in", "let", "loop", "match", "mod", "return", "true", "use", "var",
+        "while", "derive", "enum", "fn", "impl", "struct", "trait", "type", "unsafe", "owned",
+        "borrow", "managed", "weak", "unowned", "task", "actor", "defer", "extern", "macro",
+        "native", "operator", "protocol", "reflect", "spawn", "static", "where", "yield",
     ] {
         items.push(lsp_types::CompletionItem {
             label: (*kw).to_string(),

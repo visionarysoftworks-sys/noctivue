@@ -1,8 +1,8 @@
-﻿{
+{
   "name": "noctivue",
   "displayName": "Noctivue",
-  "description": "Language support for Noctivue (.nv source, .nvir interface/IR, .nvc build artifacts) + nestpkg manifests (nestpkg.nvpm / nestpkg.lock) - syntax highlighting, LSP, Outline",
-  "version": "0.0.13",
+  "description": "Language support for Noctivue source and nestpkg package, lock, and workspace manifests",
+  "version": "0.0.14",
   "publisher": "noctivue",
   "engines": {
     "vscode": "^1.80.0"
@@ -71,7 +71,8 @@
         ],
         "filenames": [
           "nestpkg.nvpm",
-          "nestpkg.lock"
+          "nestpkg.lock",
+          "nestpkg.workspace"
         ],
         "configuration": "./nestpkg-language-configuration.json",
         "icon": {

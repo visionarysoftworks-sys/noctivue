@@ -13,7 +13,7 @@
 //! package; lock order is name-sorted). One line per package is printed:
 //! `vendored <name> <version> -> <dir>/<name>-<version>`.
 //!
-//! A package with no local bytes (store entry reclaimed by `noct clean`,
+//! A package with no local bytes (store entry reclaimed by `noct clean --deps`,
 //! never fetched, or a `git` source, whose network fetch is deferred)
 //! is a loud error naming the package and the store — never a silent
 //! skip.

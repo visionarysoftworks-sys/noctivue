@@ -24,6 +24,9 @@ struct Workspace {
 /// Routes workspace-root commands before the single-package command handlers.
 /// A member directory is deliberately left to the existing handlers.
 pub fn dispatch(command: &str, args: &[String]) -> Option<i32> {
+    if command == "build" && std::env::var_os("NOCT_BUILD_GRAPH_WORKER").is_some() {
+        return None;
+    }
     let cwd = match std::env::current_dir() {
         Ok(path) => path,
         Err(error) => {
@@ -40,6 +43,43 @@ pub fn dispatch(command: &str, args: &[String]) -> Option<i32> {
         }
     };
     if canonical(&cwd) != canonical(&workspace.root) {
+        if command == "build"
+            && !args.iter().any(|arg| arg == "--help" || arg == "-h")
+            && workspace
+                .members
+                .iter()
+                .any(|member| canonical(&cwd).starts_with(&member.path))
+        {
+            let mut selection = match parse_selection(command, args) {
+                Ok(selection) => selection,
+                Err(error) => {
+                    eprintln!("noct build: {error}");
+                    return Some(1);
+                }
+            };
+            if !selection.workspace && selection.package.is_none() {
+                let directory = canonical(&cwd);
+                let member = workspace
+                    .members
+                    .iter()
+                    .filter(|member| directory.starts_with(&member.path))
+                    .max_by_key(|member| member.path.components().count())
+                    .expect("workspace member matched the current directory");
+                selection.package = Some(member.name.clone());
+            }
+            let members = match build_members(&workspace, &selection) {
+                Ok(members) => members,
+                Err(error) => {
+                    eprintln!("noct build: {error}");
+                    return Some(1);
+                }
+            };
+            return Some(run_workspace_builds(
+                &workspace,
+                &members,
+                &selection.forwarded,
+            ));
+        }
         return None;
     }
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
@@ -77,21 +117,18 @@ pub fn dispatch(command: &str, args: &[String]) -> Option<i32> {
                 };
                 Some(run_in_member(command, &member.path, &selection.forwarded))
             } else if command == "build" {
-                let members = match selected_members(&workspace, &selection) {
+                let members = match build_members(&workspace, &selection) {
                     Ok(members) => members,
                     Err(error) => {
                         eprintln!("noct build: {error}");
                         return Some(1);
                     }
                 };
-                let ordered = match topological_members(&workspace, &members, false) {
-                    Ok(members) => members,
-                    Err(error) => {
-                        eprintln!("noct build: {error}");
-                        return Some(1);
-                    }
-                };
-                Some(run_member_builds(&ordered, &selection.forwarded))
+                Some(run_workspace_builds(
+                    &workspace,
+                    &members,
+                    &selection.forwarded,
+                ))
             } else {
                 let members = match selected_members(&workspace, &selection) {
                     Ok(members) => members,
@@ -118,6 +155,7 @@ struct Selection {
     package: Option<String>,
     excluded: HashSet<String>,
     forwarded: Vec<String>,
+    workspace: bool,
 }
 
 fn parse_selection(command: &str, args: &[String]) -> Result<Selection, String> {
@@ -170,6 +208,7 @@ fn parse_selection(command: &str, args: &[String]) -> Result<Selection, String> 
         package,
         excluded,
         forwarded,
+        workspace: workspace_flag,
     })
 }
 
@@ -309,19 +348,134 @@ fn visit_member<'a>(
     Ok(())
 }
 
-fn run_member_builds(members: &[&Member], args: &[String]) -> i32 {
-    let mut failures = 0;
-    for member in members {
-        println!("Building workspace member `{}`", member.name);
-        if run_in_member("build", &member.path, args) != 0 {
-            failures += 1;
+fn build_members<'a>(
+    workspace: &'a Workspace,
+    selection: &Selection,
+) -> Result<Vec<&'a Member>, String> {
+    let mut included = HashSet::new();
+    let mut pending = selected_members(workspace, selection)?;
+    while let Some(member) = pending.pop() {
+        if !included.insert(member.path.clone()) {
+            continue;
+        }
+        for dependency in &member.manifest.dependencies {
+            let crate::manifest::Source::Path(path) = &dependency.source else {
+                continue;
+            };
+            let target = canonical(&member.path.join(path));
+            let Some(dependency_member) = workspace
+                .members
+                .iter()
+                .find(|candidate| candidate.path == target)
+            else {
+                continue;
+            };
+            if selection.excluded.contains(&dependency_member.name) {
+                return Err(format!(
+                    "member `{}` depends on excluded member `{}`",
+                    member.name, dependency_member.name
+                ));
+            }
+            pending.push(dependency_member);
         }
     }
-    if failures == 0 {
-        0
-    } else {
-        1
+    let mut members = workspace
+        .members
+        .iter()
+        .filter(|member| included.contains(&member.path))
+        .collect::<Vec<_>>();
+    members.sort_by(|left, right| left.name.cmp(&right.name));
+    if members.is_empty() {
+        return Err("selection contains no workspace members".to_string());
     }
+    Ok(members)
+}
+
+fn run_workspace_builds(workspace: &Workspace, members: &[&Member], args: &[String]) -> i32 {
+    if members.len() > 1 && args.iter().any(|arg| has_explicit_artifact_path(arg)) {
+        eprintln!(
+            "noct build: explicit artifact paths cannot be reused across multiple workspace members; use the default artifact tree or select one member with `--package <name>`"
+        );
+        return 1;
+    }
+    let mut graph = crate::build_graph::BuildGraph::default();
+    let mut ids = HashMap::new();
+    let common_inputs = [
+        workspace.root.join(WORKSPACE_FILE),
+        workspace.root.join("nestpkg.lock"),
+    ]
+    .into_iter()
+    .filter(|path| path.is_file())
+    .collect::<Vec<_>>();
+
+    for member in members {
+        let id = format!("workspace-member:{}", member.name);
+        let mut extra_roots = common_inputs.clone();
+        for dependency in &member.manifest.dependencies {
+            let crate::manifest::Source::Path(path) = &dependency.source else {
+                continue;
+            };
+            let target = canonical(&member.path.join(path));
+            if !workspace
+                .members
+                .iter()
+                .any(|candidate| candidate.path == target)
+            {
+                extra_roots.push(target);
+            }
+        }
+        let inputs = match crate::build_graph::collect_build_inputs(&member.path, &extra_roots) {
+            Ok(inputs) => inputs,
+            Err(error) => {
+                eprintln!(
+                    "noct build: cannot collect inputs for workspace member `{}`: {error}",
+                    member.name
+                );
+                return 1;
+            }
+        };
+        if let Err(error) = graph.add_node(
+            id.clone(),
+            format!("workspace member `{}`", member.name),
+            inputs,
+            crate::build_graph::build_fingerprint_material(args),
+        ) {
+            eprintln!("noct build: cannot plan workspace build: {error}");
+            return 1;
+        }
+        ids.insert(id, *member);
+    }
+    for member in members {
+        let id = format!("workspace-member:{}", member.name);
+        for dependency in &member.manifest.dependencies {
+            let crate::manifest::Source::Path(path) = &dependency.source else {
+                continue;
+            };
+            let target = canonical(&member.path.join(path));
+            if let Some(dependency_member) =
+                members.iter().find(|candidate| candidate.path == target)
+            {
+                let dependency_id = format!("workspace-member:{}", dependency_member.name);
+                if let Err(error) = graph.add_dependency(&id, &dependency_id) {
+                    eprintln!("noct build: cannot plan workspace build: {error}");
+                    return 1;
+                }
+            }
+        }
+    }
+    graph.execute(&workspace.root, |node| {
+        let member = ids
+            .get(&node.id)
+            .ok_or_else(|| format!("no workspace member for graph node `{}`", node.id))?;
+        crate::build_graph::run_build_child(&member.path, args)
+    })
+}
+
+fn has_explicit_artifact_path(arg: &str) -> bool {
+    matches!(arg, "-o" | "--out")
+        || ["--out=", "--emit-nir=", "--emit-object=", "--emit-wasm="]
+            .iter()
+            .any(|prefix| arg.starts_with(prefix))
 }
 
 fn run_in_member(command: &str, member: &Path, args: &[String]) -> i32 {
@@ -375,6 +529,21 @@ fn discover(start: &Path) -> Result<Option<Workspace>, String> {
         directory = path.parent();
     }
     Ok(None)
+}
+
+/// Root that owns generated artifacts. Workspace members share one output
+/// tree; standalone packages use their package root.
+pub(crate) fn artifact_root(project: &Path) -> Result<PathBuf, String> {
+    let project = canonical(project);
+    if let Some(workspace) = discover(&project)? {
+        return Ok(workspace.root);
+    }
+    for ancestor in project.ancestors() {
+        if ancestor.join(PACKAGE_FILE).is_file() {
+            return Ok(ancestor.to_path_buf());
+        }
+    }
+    Ok(project)
 }
 
 fn load_workspace(root: &Path, manifest_path: &Path) -> Result<Workspace, String> {
@@ -456,116 +625,14 @@ fn load_workspace(root: &Path, manifest_path: &Path) -> Result<Workspace, String
 fn parse_workspace(
     text: &str,
 ) -> Result<(Vec<PathBuf>, HashMap<String, crate::manifest::Dependency>), String> {
-    let mut lines = text.lines().enumerate();
-    let (line, header) = lines
-        .next()
-        .ok_or_else(|| "empty workspace manifest".to_string())?;
-    if header.trim() != "workspace:" {
-        return Err(format!(
-            "nestpkg.workspace:{}: expected `workspace:`",
-            line + 1
-        ));
-    }
-    let mut members = Vec::new();
-    let mut dependency_lines = Vec::new();
-    let mut sections = HashSet::new();
-    let mut section: Option<&str> = None;
-    for (line, raw) in lines {
-        let content = raw.split('#').next().unwrap_or("").trim();
-        if content.is_empty() {
-            continue;
-        }
-        if raw.starts_with("    ") && !raw.starts_with("        ") {
-            let key = raw.trim();
-            let key = key.strip_suffix(':').ok_or_else(|| {
-                format!(
-                    "nestpkg.workspace:{}: expected a workspace section",
-                    line + 1
-                )
-            })?;
-            if !matches!(key, "members" | "dependencies") {
-                return Err(format!(
-                    "nestpkg.workspace:{}: unknown workspace section `{key}`",
-                    line + 1
-                ));
-            }
-            if !sections.insert(key.to_string()) {
-                return Err(format!(
-                    "nestpkg.workspace:{}: duplicate `{key}:` section",
-                    line + 1
-                ));
-            }
-            section = Some(if key == "members" {
-                "members"
-            } else {
-                "dependencies"
-            });
-            continue;
-        }
-
-        match section {
-            Some("members") => {
-                if !raw.starts_with("        - ") {
-                    return Err(format!(
-                        "nestpkg.workspace:{}: expected member entry `        - path`",
-                        line + 1
-                    ));
-                }
-                let value = content.strip_prefix("- ").ok_or_else(|| {
-                    format!("nestpkg.workspace:{}: invalid member entry", line + 1)
-                })?;
-                let path = PathBuf::from(value);
-                if path.as_os_str().is_empty()
-                    || path
-                        .components()
-                        .any(|component| !matches!(component, Component::Normal(_)))
-                {
-                    return Err(format!(
-                        "nestpkg.workspace:{}: member path must be relative and cannot contain `.` or `..`",
-                        line + 1
-                    ));
-                }
-                members.push(path);
-            }
-            Some("dependencies") => {
-                let stripped = raw.strip_prefix("    ").ok_or_else(|| {
-                    format!(
-                        "nestpkg.workspace:{}: dependency declarations must be indented",
-                        line + 1
-                    )
-                })?;
-                dependency_lines.push(stripped.to_string());
-            }
-            _ => {
-                return Err(format!(
-                    "nestpkg.workspace:{}: expected `    members:` or `    dependencies:`",
-                    line + 1
-                ))
-            }
-        }
-    }
-    if !sections.contains("members") {
-        return Err("nestpkg.workspace: missing `members:`".to_string());
-    }
-
-    let dependencies = if dependency_lines.is_empty() {
-        HashMap::new()
-    } else {
-        let mut synthetic = String::from(
-            "package:\n    name: workspace_config\n    version: 0.0.0\ndependencies:\n",
-        );
-        for line in dependency_lines {
-            synthetic.push_str(&line);
-            synthetic.push('\n');
-        }
-        crate::manifest::parse_manifest(&synthetic)
-            .map_err(|error| format!("nestpkg.workspace dependencies: {error}"))?
-            .dependencies
-            .into_iter()
-            .map(|dependency| (dependency.name.clone(), dependency))
-            .collect()
-    };
-    Ok((members, dependencies))
+    let workspace = nestpkg::parse_workspace_manifest(text)
+        .map_err(|error| format!("nestpkg.workspace:{}: {}", error.line, error.message))?;
+    let dependencies = workspace
+        .dependencies
+        .into_iter()
+        .map(|dependency| (dependency.name.clone(), dependency))
+        .collect();
+    Ok((workspace.members, dependencies))
 }
 
 fn expand_member_manifest(
@@ -698,6 +765,12 @@ fn render_inherited_dependency(
     }
     if dependency.opt_in {
         output.push_str("        opt_in: true\n");
+    }
+    if dependency.experimental {
+        output.push_str("        experimental: true\n");
+    }
+    if let Some(integration) = &dependency.integration {
+        output.push_str(&crate::manifest::render_integration(integration, 8));
     }
     match &dependency.source {
         Source::Registry => {}
@@ -1006,7 +1079,9 @@ pub(crate) fn workspace_path_lock_entries(
                 content: None,
                 tier: dependency.tier,
                 signed_by: None,
-                experimental: false,
+                experimental: dependency.experimental,
+                opt_in: dependency.opt_in,
+                integration: dependency.integration.clone(),
             },
         );
     }

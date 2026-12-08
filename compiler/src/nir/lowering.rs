@@ -288,7 +288,10 @@ impl LoweringContext {
         if !block.has_terminator() {
             match result {
                 Some(val) => block.set_terminator(Instr::Return { val: Some(val) }),
-                None => block.set_terminator(Instr::Return { val: None }),
+                None if matches!(sig.ret.inner, Ty::Unit) => {
+                    block.set_terminator(Instr::Return { val: None })
+                }
+                None => block.set_terminator(Instr::Unreachable),
             }
         }
 
@@ -1246,8 +1249,8 @@ impl LoweringContext {
     /// Lower an `if` (condition + arms) with merge convergence, returning
     /// the merged arm value when one flows (tail position). The merge block
     /// is swapped into `*nir_block` so later code emits after the branch.
-    /// Arms ending in explicit `return` are excluded from the Phi (control
-    /// never reaches the merge from them); a missing `else` yields Unit.
+    /// Terminated arms are excluded from the Phi; a missing `else` yields
+    /// Unit. A merge with no incoming arms is marked unreachable.
     fn lower_if_stmt(
         &mut self,
         condition: &TypedExpr,
@@ -1264,13 +1267,13 @@ impl LoweringContext {
         let then_val = self
             .lower_stmts_with_result(then_body, &mut then_temp)
             .unwrap_or_else(|| self.unit_value(&mut then_temp));
-        // An arm ending in explicit `return` never reaches the merge, so it
-        // contributes no Phi entry (checked BEFORE appending the Branch).
-        let then_returns = then_temp.has_return_terminator();
-        if !then_temp.has_terminator() {
+        // Any terminator means the arm cannot reach the merge (return,
+        // break/continue, or unreachable).
+        let then_reaches_merge = !then_temp.has_terminator();
+        if then_reaches_merge {
             then_temp.set_terminator(Instr::Branch { target: merge_id });
         }
-        let then_actual = then_temp.id;
+        let then_exit = then_temp.id;
         self.add_block_to_current_func(then_temp);
 
         let mut else_temp = crate::nir::module::Block::new(else_id);
@@ -1280,31 +1283,31 @@ impl LoweringContext {
                 .unwrap_or_else(|| self.unit_value(&mut else_temp)),
             None => self.unit_value(&mut else_temp),
         };
-        let else_returns = else_temp.has_return_terminator();
-        if !else_temp.has_terminator() {
+        let else_reaches_merge = !else_temp.has_terminator();
+        if else_reaches_merge {
             else_temp.set_terminator(Instr::Branch { target: merge_id });
         }
-        let else_actual = else_temp.id;
+        let else_exit = else_temp.id;
         self.add_block_to_current_func(else_temp);
 
         nir_block.set_terminator(Instr::CondBranch {
             cond: cond_val,
-            then_block: then_actual,
-            else_block: else_actual,
+            then_block: then_id,
+            else_block: else_id,
         });
 
         let mut incoming = Vec::new();
-        if !then_returns {
-            incoming.push((then_val, then_actual));
+        if then_reaches_merge {
+            incoming.push((then_val, then_exit));
         }
-        if !else_returns {
-            incoming.push((else_val, else_actual));
+        if else_reaches_merge {
+            incoming.push((else_val, else_exit));
         }
         if incoming.is_empty() {
-            // No value flows (e.g. both arms return): still swap in an
-            // (unterminated, owner-terminated) merge so later code emits
-            // after the branch. Dead-but-harmless if never reached.
-            let merge = crate::nir::module::Block::new(merge_id);
+            // Both arms terminate. Mark the merge unreachable so an outer
+            // branch doesn't mistake this nested if for a fallthrough path.
+            let mut merge = crate::nir::module::Block::new(merge_id);
+            merge.set_terminator(Instr::Unreachable);
             self.split_current_block(nir_block, merge);
             None
         } else {
@@ -1366,7 +1369,14 @@ impl LoweringContext {
             let body_id = self.module.new_block_id();
 
             let mut test = crate::nir::module::Block::new(test_ids[i]);
-            self.lower_pattern_test(&arm.pattern, scrut_val, body_id, next_id, &mut test);
+            self.lower_pattern_test(
+                &arm.pattern,
+                scrut_val,
+                scrut_ty,
+                body_id,
+                next_id,
+                &mut test,
+            );
             self.add_block_to_current_func(test);
 
             // Arm body: bindings first (guards see them, as in the
@@ -1401,7 +1411,8 @@ impl LoweringContext {
         self.add_block_to_current_func(trap);
 
         if incoming.is_empty() {
-            let merge = crate::nir::module::Block::new(merge_id);
+            let mut merge = crate::nir::module::Block::new(merge_id);
+            merge.set_terminator(Instr::Unreachable);
             self.split_current_block(nir_block, merge);
             None
         } else {
@@ -1423,6 +1434,7 @@ impl LoweringContext {
         &mut self,
         pattern: &TypedPattern,
         scrut_val: ValueId,
+        scrut_ty: &Ty,
         arm_id: BlockId,
         next_id: BlockId,
         test: &mut crate::nir::module::Block,
@@ -1438,7 +1450,7 @@ impl LoweringContext {
                 test.add_instr(Instr::Const {
                     dst: expected,
                     value: Self::lit_to_const(lit),
-                    ty: NirTy::new(Ty::Unknown, self.mode),
+                    ty: NirTy::new(scrut_ty.clone(), self.mode),
                 });
                 let t = self.fresh_value();
                 test.add_instr(Instr::ICmp {

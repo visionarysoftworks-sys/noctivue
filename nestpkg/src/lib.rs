@@ -1,4 +1,5 @@
-//! Manifest + lockfile support (`nestpkg.nvpm`, `nestpkg.lock`).
+//! Package, workspace, and lockfile support (`nestpkg.nvpm`,
+//! `nestpkg.workspace`, `nestpkg.lock`).
 //!
 //! Implements stdlib/PROPOSALS.md P-003 §§1–5: the line-oriented,
 //! indentation-significant grammar, the v1 schema, version requirements,
@@ -12,6 +13,7 @@
 //! shapes for hashes/key-ids are parsed and carried, not verified).
 
 use std::collections::{BTreeMap, HashSet};
+use std::path::{Component, PathBuf};
 
 // ── Public schema types ─────────────────────────────────────────────────────
 
@@ -21,6 +23,13 @@ pub struct Manifest {
     pub package: Package,
     pub dependencies: Vec<Dependency>,
     pub dev_dependencies: Vec<Dependency>,
+}
+
+/// A parsed `nestpkg.workspace` manifest.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceManifest {
+    pub members: Vec<PathBuf>,
+    pub dependencies: Vec<Dependency>,
 }
 
 /// The `[package]` section (P-003 §2).
@@ -33,6 +42,8 @@ pub struct Package {
     pub license: Option<String>,
     /// Opaque to v1 tools (recorded, echoed in errors).
     pub edition: Option<String>,
+    /// Provider-owned artifacts and integration contract for tiers 2-5.
+    pub integration: Option<Integration>,
 }
 
 /// Strict `MAJOR.MINOR.PATCH`, numeric only, no pre-release (P-003 §2).
@@ -89,6 +100,12 @@ pub struct Dependency {
     /// opt-in that silently stops meaning something is how audit
     /// tiers rot).
     pub opt_in: bool,
+    /// Manual override of the tier default (`cxx-shim` is Experimental).
+    /// Absent means `tier == Tier::CxxShim`, so Tier 1 manifests are
+    /// unchanged. Carried into the lock so audit never re-derives it.
+    pub experimental: bool,
+    /// Optional shared integration metadata for tiers 2-5.
+    pub integration: Option<Integration>,
     pub source: Source,
 }
 
@@ -114,9 +131,145 @@ pub struct LockedPackage {
     pub signed_by: Option<String>,
     /// Set for `cxx-shim` entries so `audit` never re-derives it.
     pub experimental: bool,
+    /// Foreign-runtime opt-in, carried from the manifest so `audit`,
+    /// `check`, and `doc` never re-derive it from source. Absent in old
+    /// lockfiles: defaults to `false`; `foreign-runtime` requires `true`.
+    pub opt_in: bool,
+    /// Materialised integration metadata for tiers 2-5. Optional: Tier 1
+    /// `native` entries carry none, so their serialized form is unchanged.
+    pub integration: Option<Integration>,
 }
 
-/// A manifest/lockfile parse or validation failure. `line` is 1-based;
+// ── Shared package-integration schema (M7 / Phase 8, ADR-015) ────────────────
+
+/// A target/platform artifact shipped by an integration package. `target`
+/// is a target triple or `any`; `path` is package-relative.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TargetArtifact {
+    pub target: String,
+    pub path: String,
+    /// Digest of this artifact (`sha256:<hex>`), when declared.
+    pub content: Option<String>,
+    /// Runtime files copied beside the produced executable. For shared
+    /// libraries this includes the same file as `path` on Unix, and the
+    /// paired DLL on Windows.
+    pub runtime: Vec<RuntimeArtifact>,
+}
+
+/// A runtime-sidecar file shipped with an integration package.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuntimeArtifact {
+    pub name: String,
+    pub path: String,
+    pub content: Option<String>,
+}
+
+/// Tier-specific integration descriptor. The variant must agree with the
+/// declaring tier — a mismatch is a loud parse error, never a guess.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Descriptor {
+    /// Tiers 2-3: C/C++ headers and the optional FFI.md §9 binding spec.
+    CHeaders {
+        headers: Vec<String>,
+        bindings: Option<String>,
+    },
+    /// Tier 4: WIT file, world, and package reference.
+    Wit {
+        file: String,
+        world: Option<String>,
+        package: Option<String>,
+    },
+    /// Tier 5: runtime id, pinned exact version, and provider-owned bindings
+    /// file, with an optional runtime entrypoint.
+    ForeignRuntime {
+        runtime: String,
+        version: String,
+        entrypoint: Option<String>,
+        bindings: String,
+    },
+}
+
+/// Structured link inputs. There is deliberately no command string: only
+/// an explicit allowlist of library names, relative search paths, and
+/// known flags can be expressed, so shell injection is unrepresentable.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkInputs {
+    pub libraries: Vec<String>,
+    pub search_paths: Vec<String>,
+    pub flags: Vec<String>,
+}
+
+/// Provenance record for an integration artifact. Publisher signing stays
+/// in `LockedPackage::signed_by`; `key_id` here is the manifest's *expected*
+/// signer, compared against it during lock-drift checks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Provenance {
+    pub record: String,
+    pub origin: Option<String>,
+    pub key_id: Option<String>,
+}
+
+/// The kind of a declarative build step. A script/command field is
+/// intentionally absent: an unreviewed build step cannot be expressed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BuildKind {
+    None,
+    Prebuilt,
+    CxxShim,
+    WitBindgen,
+    ForeignRuntime,
+}
+
+impl BuildKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            BuildKind::None => "none",
+            BuildKind::Prebuilt => "prebuilt",
+            BuildKind::CxxShim => "cxx-shim",
+            BuildKind::WitBindgen => "wit-bindgen",
+            BuildKind::ForeignRuntime => "foreign-runtime",
+        }
+    }
+
+    pub fn parse(s: &str, line: usize) -> Result<BuildKind, ManifestError> {
+        match s {
+            "none" => Ok(BuildKind::None),
+            "prebuilt" => Ok(BuildKind::Prebuilt),
+            "cxx-shim" => Ok(BuildKind::CxxShim),
+            "wit-bindgen" => Ok(BuildKind::WitBindgen),
+            "foreign-runtime" => Ok(BuildKind::ForeignRuntime),
+            other => Err(ManifestError {
+                line,
+                message: format!(
+                    "unknown build kind `{other}` (expected none, prebuilt, cxx-shim, \
+                     wit-bindgen, or foreign-runtime)"
+                ),
+            }),
+        }
+    }
+}
+
+/// A declarative, reviewable build policy: what kind of step is approved
+/// and which package-relative inputs it consumes. Never executed
+/// implicitly by resolution or build.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuildPolicy {
+    pub kind: BuildKind,
+    pub inputs: Vec<String>,
+}
+
+/// Shared optional metadata for tiers 2-5: target artifacts, a
+/// tier-specific descriptor, link inputs, provenance, and a build policy.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Integration {
+    pub artifacts: Vec<TargetArtifact>,
+    pub descriptor: Option<Descriptor>,
+    pub link: Option<LinkInputs>,
+    pub provenance: Option<Provenance>,
+    pub build: Option<BuildPolicy>,
+}
+
+/// A package/workspace/lockfile parse or validation failure. `line` is 1-based;
 /// 0 means end-of-input (e.g. a block that never closed properly is
 /// still attributable — every error names a line).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -145,6 +298,136 @@ pub fn parse_manifest(text: &str) -> Result<Manifest, ManifestError> {
 pub fn parse_lockfile(text: &str) -> Result<Lockfile, ManifestError> {
     let tree = parse_tree(text)?;
     lockfile_of(&tree)
+}
+
+/// Parse + validate a `nestpkg.workspace` manifest.
+pub fn parse_workspace_manifest(text: &str) -> Result<WorkspaceManifest, ManifestError> {
+    let mut lines = text.lines().enumerate();
+    let (line, header) = lines.next().ok_or_else(|| ManifestError {
+        line: 1,
+        message: "empty workspace manifest".to_string(),
+    })?;
+    if header.trim() != "workspace:" {
+        return Err(ManifestError {
+            line: line + 1,
+            message: "expected `workspace:`".to_string(),
+        });
+    }
+
+    let mut members = Vec::new();
+    let mut dependency_lines = Vec::new();
+    let mut sections = HashSet::new();
+    let mut section: Option<&str> = None;
+    for (line, raw) in lines {
+        let content = raw.split('#').next().unwrap_or("").trim();
+        if content.is_empty() {
+            continue;
+        }
+        if raw.starts_with("    ") && !raw.starts_with("        ") {
+            let key = raw.trim().strip_suffix(':').ok_or_else(|| ManifestError {
+                line: line + 1,
+                message: "expected a workspace section".to_string(),
+            })?;
+            if !matches!(key, "members" | "dependencies") {
+                return Err(ManifestError {
+                    line: line + 1,
+                    message: format!("unknown workspace section `{key}`"),
+                });
+            }
+            if !sections.insert(key.to_string()) {
+                return Err(ManifestError {
+                    line: line + 1,
+                    message: format!("duplicate `{key}:` section"),
+                });
+            }
+            section = Some(if key == "members" {
+                "members"
+            } else {
+                "dependencies"
+            });
+            continue;
+        }
+
+        match section {
+            Some("members") => {
+                if !raw.starts_with("        - ") {
+                    return Err(ManifestError {
+                        line: line + 1,
+                        message: "expected member entry `        - path`".to_string(),
+                    });
+                }
+                let value = content.strip_prefix("- ").ok_or_else(|| ManifestError {
+                    line: line + 1,
+                    message: "invalid member entry".to_string(),
+                })?;
+                let path = PathBuf::from(value);
+                if path.as_os_str().is_empty()
+                    || path
+                        .components()
+                        .any(|component| !matches!(component, Component::Normal(_)))
+                {
+                    return Err(ManifestError {
+                        line: line + 1,
+                        message: "member path must be relative and cannot contain `.` or `..`"
+                            .to_string(),
+                    });
+                }
+                members.push(path);
+            }
+            Some("dependencies") => {
+                let stripped = raw.strip_prefix("    ").ok_or_else(|| ManifestError {
+                    line: line + 1,
+                    message: "dependency declarations must be indented".to_string(),
+                })?;
+                dependency_lines.push((line + 1, stripped.to_string()));
+            }
+            _ => {
+                return Err(ManifestError {
+                    line: line + 1,
+                    message: "expected `    members:` or `    dependencies:`".to_string(),
+                })
+            }
+        }
+    }
+    if !sections.contains("members") {
+        return Err(ManifestError {
+            line: 1,
+            message: "missing `members:`".to_string(),
+        });
+    }
+
+    let dependencies = if dependency_lines.is_empty() {
+        Vec::new()
+    } else {
+        let mut synthetic = String::from(
+            "package:\n    name: workspace_config\n    version: 0.0.0\ndependencies:\n",
+        );
+        for (_, line) in &dependency_lines {
+            synthetic.push_str(line);
+            synthetic.push('\n');
+        }
+        parse_manifest(&synthetic)
+            .map_err(|error| {
+                let source_line = error
+                    .line
+                    .checked_sub(5)
+                    .and_then(|index| dependency_lines.get(index))
+                    .map(|(line, _)| *line)
+                    .unwrap_or_else(|| {
+                        dependency_lines.first().map(|(line, _)| *line).unwrap_or(1)
+                    });
+                ManifestError {
+                    line: source_line,
+                    message: error.message,
+                }
+            })?
+            .dependencies
+    };
+
+    Ok(WorkspaceManifest {
+        members,
+        dependencies,
+    })
 }
 
 /// Serialize a lockfile in canonical form: sections and keys sorted
@@ -194,6 +477,9 @@ pub fn serialize_lockfile(lock: &Lockfile) -> String {
         out.push_str("        tier: ");
         out.push_str(p.tier.as_str());
         out.push('\n');
+        if p.opt_in {
+            out.push_str("        opt_in: true\n");
+        }
         if let Some(key) = &p.signed_by {
             out.push_str("        signed_by: ");
             out.push_str(&quote_if_needed(key));
@@ -202,8 +488,144 @@ pub fn serialize_lockfile(lock: &Lockfile) -> String {
         if p.experimental {
             out.push_str("        experimental: true\n");
         }
+        if let Some(integration) = &p.integration {
+            out.push_str(&render_integration(integration, 8));
+        }
     }
     out
+}
+
+/// Render shared integration metadata as an indented `integration:` block.
+/// Public so `noct add`/workspace rendering and `noct doc` use the exact
+/// same canonical form as the lock serializer (one rule, all consumers).
+pub fn render_integration(integration: &Integration, indent: usize) -> String {
+    let p1 = " ".repeat(indent);
+    let p2 = " ".repeat(indent + 4);
+    let p3 = " ".repeat(indent + 8);
+    let p4 = " ".repeat(indent + 12);
+    let mut out = format!("{p1}integration:\n");
+    if !integration.artifacts.is_empty() {
+        out.push_str(&format!("{p2}artifacts:\n"));
+        let mut artifacts: Vec<&TargetArtifact> = integration.artifacts.iter().collect();
+        artifacts.sort_by(|a, b| a.target.cmp(&b.target));
+        for artifact in artifacts {
+            if artifact.content.is_none() && artifact.runtime.is_empty() {
+                out.push_str(&format!(
+                    "{p3}{}: {}\n",
+                    quote_if_needed(&artifact.target),
+                    quote_if_needed(&artifact.path)
+                ));
+            } else {
+                out.push_str(&format!("{p3}{}:\n", quote_if_needed(&artifact.target)));
+                out.push_str(&format!("{p4}path: {}\n", quote_if_needed(&artifact.path)));
+                if let Some(hash) = &artifact.content {
+                    out.push_str(&format!("{p4}content: {}\n", quote_if_needed(hash)));
+                }
+                if !artifact.runtime.is_empty() {
+                    let p5 = " ".repeat(indent + 16);
+                    let p6 = " ".repeat(indent + 20);
+                    let mut runtime = artifact.runtime.iter().collect::<Vec<_>>();
+                    runtime.sort_by(|left, right| left.name.cmp(&right.name));
+                    out.push_str(&format!("{p4}runtime:\n"));
+                    for sidecar in runtime {
+                        out.push_str(&format!("{p5}{}:\n", quote_if_needed(&sidecar.name)));
+                        out.push_str(&format!("{p6}path: {}\n", quote_if_needed(&sidecar.path)));
+                        if let Some(hash) = &sidecar.content {
+                            out.push_str(&format!("{p6}content: {}\n", quote_if_needed(hash)));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if let Some(descriptor) = &integration.descriptor {
+        out.push_str(&format!("{p2}descriptor:\n"));
+        match descriptor {
+            Descriptor::CHeaders { headers, bindings } => {
+                out.push_str(&format!("{p3}kind: c-headers\n"));
+                if !headers.is_empty() {
+                    out.push_str(&format!("{p3}headers:\n"));
+                    for header in headers {
+                        out.push_str(&format!("{p4}- {}\n", quote_if_needed(header)));
+                    }
+                }
+                if let Some(bindings) = bindings {
+                    out.push_str(&format!("{p3}bindings: {}\n", quote_if_needed(bindings)));
+                }
+            }
+            Descriptor::Wit {
+                file,
+                world,
+                package,
+            } => {
+                out.push_str(&format!("{p3}kind: wit\n"));
+                out.push_str(&format!("{p3}file: {}\n", quote_if_needed(file)));
+                if let Some(world) = world {
+                    out.push_str(&format!("{p3}world: {}\n", quote_if_needed(world)));
+                }
+                if let Some(package) = package {
+                    out.push_str(&format!("{p3}package: {}\n", quote_if_needed(package)));
+                }
+            }
+            Descriptor::ForeignRuntime {
+                runtime,
+                version,
+                entrypoint,
+                bindings,
+            } => {
+                out.push_str(&format!("{p3}kind: foreign-runtime\n"));
+                out.push_str(&format!("{p3}runtime: {}\n", quote_if_needed(runtime)));
+                out.push_str(&format!("{p3}version: {}\n", quote_if_needed(version)));
+                if let Some(entrypoint) = entrypoint {
+                    out.push_str(&format!(
+                        "{p3}entrypoint: {}\n",
+                        quote_if_needed(entrypoint)
+                    ));
+                }
+                out.push_str(&format!("{p3}bindings: {}\n", quote_if_needed(bindings)));
+            }
+        }
+    }
+    if let Some(link) = &integration.link {
+        out.push_str(&format!("{p2}link:\n"));
+        render_link_seq(&mut out, &p3, "libraries", &link.libraries);
+        render_link_seq(&mut out, &p3, "search_paths", &link.search_paths);
+        render_link_seq(&mut out, &p3, "flags", &link.flags);
+    }
+    if let Some(provenance) = &integration.provenance {
+        out.push_str(&format!("{p2}provenance:\n"));
+        out.push_str(&format!(
+            "{p3}record: {}\n",
+            quote_if_needed(&provenance.record)
+        ));
+        if let Some(origin) = &provenance.origin {
+            out.push_str(&format!("{p3}origin: {}\n", quote_if_needed(origin)));
+        }
+        if let Some(key_id) = &provenance.key_id {
+            out.push_str(&format!("{p3}key_id: {}\n", quote_if_needed(key_id)));
+        }
+    }
+    if let Some(build) = &integration.build {
+        out.push_str(&format!("{p2}build:\n"));
+        out.push_str(&format!("{p3}kind: {}\n", build.kind.as_str()));
+        if !build.inputs.is_empty() {
+            out.push_str(&format!("{p3}inputs:\n"));
+            for input in &build.inputs {
+                out.push_str(&format!("{p4}- {}\n", quote_if_needed(input)));
+            }
+        }
+    }
+    out
+}
+
+fn render_link_seq(out: &mut String, indent: &str, key: &str, values: &[String]) {
+    if values.is_empty() {
+        return;
+    }
+    out.push_str(&format!("{indent}{key}:\n"));
+    for value in values {
+        out.push_str(&format!("{}    - {}\n", indent, quote_if_needed(value)));
+    }
 }
 
 /// Does `version` satisfy `req`? Full caret semantics (`^0.2.3` means
@@ -639,6 +1061,555 @@ fn take_map<'a>(
     }
 }
 
+fn take_seq<'a>(
+    map: &'a BTreeMap<String, (Node, usize)>,
+    key: &str,
+    required: bool,
+    context: &str,
+) -> Result<Option<&'a Vec<(String, usize)>>, ManifestError> {
+    match map.get(key) {
+        None => {
+            if required {
+                Err(ManifestError {
+                    line: 0,
+                    message: format!("{context} is missing required key `{key}`"),
+                })
+            } else {
+                Ok(None)
+            }
+        }
+        Some((Node::Seq(items), _)) => Ok(Some(items)),
+        Some((_, line)) => Err(ManifestError {
+            line: *line,
+            message: format!("{context} key `{key}` must be a `- ` sequence"),
+        }),
+    }
+}
+
+fn parse_bool(value: &str, line: usize, label: &str) -> Result<bool, ManifestError> {
+    match value {
+        "true" => Ok(true),
+        "false" => Ok(false),
+        other => Err(ManifestError {
+            line,
+            message: format!("`{label}` must be true or false, found `{other}`"),
+        }),
+    }
+}
+
+/// Relative, shell-free path inside a package. No absolute paths, no `..`,
+/// no backslashes, no whitespace or shell metacharacters.
+fn validate_safe_path(value: &str, line: usize, field: &str) -> Result<(), ManifestError> {
+    let bad = || ManifestError {
+        line,
+        message: format!("bad {field} `{value}` (expected a relative, shell-free package path)"),
+    };
+    if value.is_empty()
+        || value.starts_with('/')
+        || value.contains('\\')
+        || value.contains(':')
+        || value.split('/').any(|part| part == ".." || part.is_empty())
+        || !value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'/' | b'-' | b'+'))
+    {
+        return Err(bad());
+    }
+    Ok(())
+}
+
+/// A reference token (WIT package/world, provenance origin/key). Allows
+/// `:` and `/` for WIT package refs but no shell or quote characters.
+fn validate_ref(value: &str, line: usize, field: &str) -> Result<(), ManifestError> {
+    if value.is_empty()
+        || !value.bytes().all(|b| {
+            b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'/' | b'-' | b'+' | b':')
+        })
+    {
+        return Err(ManifestError {
+            line,
+            message: format!("bad {field} `{value}` (unsupported characters)"),
+        });
+    }
+    Ok(())
+}
+
+fn seq_strings(
+    map: &BTreeMap<String, (Node, usize)>,
+    key: &str,
+    context: &str,
+    check: fn(&str, usize, &str) -> Result<(), ManifestError>,
+) -> Result<Vec<String>, ManifestError> {
+    let mut out = Vec::new();
+    if let Some(items) = take_seq(map, key, false, context)? {
+        for (value, line) in items {
+            check(value, *line, &format!("{context} key `{key}`"))?;
+            out.push(value.clone());
+        }
+    }
+    Ok(out)
+}
+
+/// Link inputs are allowlisted: no command strings, shell syntax, absolute
+/// paths, or arbitrary linker flags can be expressed.
+fn validate_link_inputs(
+    link: &LinkInputs,
+    line: usize,
+    context: &str,
+) -> Result<(), ManifestError> {
+    const ALLOWED_FLAGS: &[&str] = &["-pthread", "-lm", "-ldl", "-lc", "-lz", "-lstdc++"];
+    for library in &link.libraries {
+        if library.is_empty()
+            || !library
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-' | b'+'))
+        {
+            return Err(ManifestError {
+                line,
+                message: format!(
+                    "{context}: link library `{library}` rejected (plain library names only)"
+                ),
+            });
+        }
+    }
+    for path in &link.search_paths {
+        validate_safe_path(path, line, &format!("{context} link search path"))?;
+    }
+    for flag in &link.flags {
+        if !ALLOWED_FLAGS.contains(&flag.as_str()) {
+            return Err(ManifestError {
+                line,
+                message: format!(
+                    "{context}: link flag `{flag}` rejected (allowlist: {})",
+                    ALLOWED_FLAGS.join(", ")
+                ),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// A descriptor variant must agree with the declaring tier. Mismatches are
+/// errors, never silently ignored — that is how audit tiers rot.
+pub fn validate_integration_for_tier(
+    integration: &Integration,
+    tier: Tier,
+    name: &str,
+    line: usize,
+) -> Result<(), ManifestError> {
+    if tier == Tier::Native {
+        if integration != &Integration::default() {
+            return Err(ManifestError {
+                line,
+                message: format!(
+                    "`{name}` is native and cannot carry integration metadata \
+                     (tiers 2-5 only)"
+                ),
+            });
+        }
+        return Ok(());
+    }
+    match (&integration.descriptor, tier) {
+        (Some(Descriptor::CHeaders { headers, .. }), Tier::CShim) if headers.is_empty() => {
+            Err(ManifestError {
+                line,
+                message: format!("`{name}` (c-shim) needs at least one header"),
+            })
+        }
+        (Some(Descriptor::CHeaders { bindings: None, .. }), Tier::CxxShim) => Err(ManifestError {
+            line,
+            message: format!("`{name}` (cxx-shim) needs `bindings:` in its c-headers descriptor"),
+        }),
+        (Some(Descriptor::CHeaders { .. }), Tier::CShim | Tier::CxxShim) => Ok(()),
+        (Some(Descriptor::Wit { .. }), Tier::WasmComponent) => Ok(()),
+        (Some(Descriptor::ForeignRuntime { .. }), Tier::ForeignRuntime) => Ok(()),
+        (Some(descriptor), _) => Err(ManifestError {
+            line,
+            message: format!(
+                "`{name}` has a descriptor for tier `{}` on tier `{}`",
+                match descriptor {
+                    Descriptor::CHeaders { .. } => "c-shim/cxx-shim",
+                    Descriptor::Wit { .. } => "wasm-component",
+                    Descriptor::ForeignRuntime { .. } => "foreign-runtime",
+                },
+                tier.as_str()
+            ),
+        }),
+        (None, _) => Ok(()),
+    }
+}
+
+/// Parse the shared `integration:` block (manifest or lockfile).
+fn integration_of(
+    node: &Node,
+    line: usize,
+    context: &str,
+) -> Result<Option<Integration>, ManifestError> {
+    let Node::Map(map) = node else {
+        return Err(ManifestError {
+            line,
+            message: format!("{context} key `integration` must be a block"),
+        });
+    };
+    reject_unknown(
+        map,
+        &["artifacts", "descriptor", "link", "provenance", "build"],
+        context,
+    )?;
+    let mut integration = Integration::default();
+
+    if let Some((artifacts, _)) = take_map(map, "artifacts", false, context)? {
+        for (target, (artifact_node, artifact_line)) in artifacts {
+            if target.is_empty()
+                || !target
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
+            {
+                return Err(ManifestError {
+                    line: *artifact_line,
+                    message: format!(
+                        "bad artifact target `{target}` (expected a target triple or `any`)"
+                    ),
+                });
+            }
+            let (path, content, runtime) = match artifact_node {
+                Node::Scalar(path) => {
+                    validate_safe_path(path, *artifact_line, "artifact path")?;
+                    (path.clone(), None, Vec::new())
+                }
+                Node::Map(artifact_map) => {
+                    reject_unknown(artifact_map, &["path", "content", "runtime"], context)?;
+                    let (path, path_line) = take_scalar(artifact_map, "path", true, context)?
+                        .ok_or(ManifestError {
+                            line: *artifact_line,
+                            message: format!("artifact `{target}` is missing `path:`"),
+                        })?;
+                    validate_safe_path(&path, path_line, "artifact path")?;
+                    let content = match take_scalar(artifact_map, "content", false, context)? {
+                        Some((hash, hash_line)) => {
+                            if !valid_content_hash(&hash) {
+                                return Err(ManifestError {
+                                    line: hash_line,
+                                    message: format!(
+                                        "artifact `{target}` has bad content hash (expected `sha256:<64 hex chars>`)"
+                                    ),
+                                });
+                            }
+                            Some(hash)
+                        }
+                        None => None,
+                    };
+                    let mut runtime = Vec::new();
+                    if let Some((runtime_map, _)) =
+                        take_map(artifact_map, "runtime", false, context)?
+                    {
+                        for (name, (sidecar_node, sidecar_line)) in runtime_map {
+                            if name.is_empty()
+                                || !name.bytes().all(|byte| {
+                                    byte.is_ascii_alphanumeric()
+                                        || matches!(byte, b'_' | b'.' | b'-')
+                                })
+                            {
+                                return Err(ManifestError {
+                                    line: *sidecar_line,
+                                    message: format!("bad runtime artifact name `{name}`"),
+                                });
+                            }
+                            let (sidecar_path, sidecar_content) = match sidecar_node {
+                                Node::Scalar(path) => {
+                                    validate_safe_path(
+                                        path,
+                                        *sidecar_line,
+                                        "runtime artifact path",
+                                    )?;
+                                    (path.clone(), None)
+                                }
+                                Node::Map(sidecar_map) => {
+                                    reject_unknown(sidecar_map, &["path", "content"], context)?;
+                                    let (path, path_line) =
+                                        take_scalar(sidecar_map, "path", true, context)?.ok_or(
+                                            ManifestError {
+                                                line: *sidecar_line,
+                                                message: format!(
+                                                    "runtime artifact `{name}` is missing `path:`"
+                                                ),
+                                            },
+                                        )?;
+                                    validate_safe_path(&path, path_line, "runtime artifact path")?;
+                                    let content = match take_scalar(
+                                        sidecar_map,
+                                        "content",
+                                        false,
+                                        context,
+                                    )? {
+                                        Some((hash, hash_line)) => {
+                                            if !valid_content_hash(&hash) {
+                                                return Err(ManifestError {
+                                                        line: hash_line,
+                                                        message: format!(
+                                                            "runtime artifact `{name}` has bad content hash (expected `sha256:<64 hex chars>`)"
+                                                        ),
+                                                    });
+                                            }
+                                            Some(hash)
+                                        }
+                                        None => None,
+                                    };
+                                    (path, content)
+                                }
+                                _ => {
+                                    return Err(ManifestError {
+                                        line: *sidecar_line,
+                                        message: format!(
+                                            "runtime artifact `{name}` must be a path or a block"
+                                        ),
+                                    })
+                                }
+                            };
+                            runtime.push(RuntimeArtifact {
+                                name: name.clone(),
+                                path: sidecar_path,
+                                content: sidecar_content,
+                            });
+                        }
+                    }
+                    (path, content, runtime)
+                }
+                _ => {
+                    return Err(ManifestError {
+                        line: *artifact_line,
+                        message: format!("artifact `{target}` must be a path or a block"),
+                    })
+                }
+            };
+            integration.artifacts.push(TargetArtifact {
+                target: target.clone(),
+                path,
+                content,
+                runtime,
+            });
+        }
+    }
+
+    match map.get("descriptor") {
+        Some((Node::Map(descriptor_map), descriptor_line)) => {
+            let (kind, kind_line) =
+                take_scalar(descriptor_map, "kind", true, context)?.ok_or(ManifestError {
+                    line: *descriptor_line,
+                    message: "descriptor is missing `kind:`".to_string(),
+                })?;
+            let descriptor = match kind.as_str() {
+                "c-headers" => {
+                    reject_unknown(descriptor_map, &["kind", "headers", "bindings"], context)?;
+                    let headers = seq_strings(
+                        descriptor_map,
+                        "headers",
+                        context,
+                        validate_safe_path,
+                    )?;
+                    if headers.is_empty() {
+                        return Err(ManifestError {
+                            line: kind_line,
+                            message: "c-headers descriptor needs at least one `headers:` item"
+                                .to_string(),
+                        });
+                    }
+                    let bindings = match take_scalar(descriptor_map, "bindings", false, context)? {
+                        Some((bindings, bindings_line)) => {
+                            validate_safe_path(&bindings, bindings_line, "bindings")?;
+                            Some(bindings)
+                        }
+                        None => None,
+                    };
+                    Descriptor::CHeaders { headers, bindings }
+                }
+                "wit" => {
+                    reject_unknown(descriptor_map, &["kind", "file", "world", "package"], context)?;
+                    let (file, file_line) = take_scalar(descriptor_map, "file", true, context)?
+                        .ok_or(ManifestError {
+                            line: kind_line,
+                            message: "wit descriptor is missing `file:`".to_string(),
+                        })?;
+                    validate_safe_path(&file, file_line, "wit file")?;
+                    let world = match take_scalar(descriptor_map, "world", false, context)? {
+                        Some((world, world_line)) => {
+                            validate_ref(&world, world_line, "wit world")?;
+                            Some(world)
+                        }
+                        None => None,
+                    };
+                    let package = match take_scalar(descriptor_map, "package", false, context)? {
+                        Some((package, package_line)) => {
+                            validate_ref(&package, package_line, "wit package")?;
+                            Some(package)
+                        }
+                        None => None,
+                    };
+                    Descriptor::Wit {
+                        file,
+                        world,
+                        package,
+                    }
+                }
+                "foreign-runtime" => {
+                    reject_unknown(
+                        descriptor_map,
+                        &["kind", "runtime", "version", "entrypoint", "bindings"],
+                        context,
+                    )?;
+                    let (runtime, runtime_line) =
+                        take_scalar(descriptor_map, "runtime", true, context)?.ok_or(
+                            ManifestError {
+                                line: kind_line,
+                                message: "foreign-runtime descriptor is missing `runtime:`"
+                                    .to_string(),
+                            },
+                        )?;
+                    validate_ref(&runtime, runtime_line, "runtime")?;
+                    let (version, version_line) =
+                        take_scalar(descriptor_map, "version", true, context)?.ok_or(
+                            ManifestError {
+                                line: kind_line,
+                                message: "foreign-runtime descriptor is missing `version:`"
+                                    .to_string(),
+                            },
+                        )?;
+                    // Runtime versions are pinned exactly, not ranges.
+                    SemVer::parse(&version, version_line)?;
+                    let entrypoint = match take_scalar(descriptor_map, "entrypoint", false, context)?
+                    {
+                        Some((entrypoint, entrypoint_line)) => {
+                            validate_safe_path(&entrypoint, entrypoint_line, "entrypoint")?;
+                            Some(entrypoint)
+                        }
+                        None => None,
+                    };
+                    let (bindings, bindings_line) =
+                        take_scalar(descriptor_map, "bindings", false, context)?.ok_or(
+                            ManifestError {
+                                line: kind_line,
+                                message: "foreign-runtime descriptor is missing `bindings:`"
+                                    .to_string(),
+                            },
+                        )?;
+                    validate_safe_path(&bindings, bindings_line, "bindings")?;
+                    Descriptor::ForeignRuntime {
+                        runtime,
+                        version,
+                        entrypoint,
+                        bindings,
+                    }
+                }
+                other => {
+                    return Err(ManifestError {
+                        line: kind_line,
+                        message: format!(
+                            "unknown descriptor kind `{other}` (expected c-headers, wit, or foreign-runtime)"
+                        ),
+                    })
+                }
+            };
+            integration.descriptor = Some(descriptor);
+        }
+        Some((_, descriptor_line)) => {
+            return Err(ManifestError {
+                line: *descriptor_line,
+                message: format!("{context} key `descriptor` must be a block"),
+            })
+        }
+        None => {}
+    }
+
+    match map.get("link") {
+        Some((Node::Map(link_map), link_line)) => {
+            reject_unknown(link_map, &["libraries", "search_paths", "flags"], context)?;
+            let link = LinkInputs {
+                libraries: seq_strings(link_map, "libraries", context, validate_ref)?,
+                search_paths: seq_strings(link_map, "search_paths", context, validate_safe_path)?,
+                flags: seq_strings(link_map, "flags", context, |value, line, field| {
+                    if value.is_empty() {
+                        return Err(ManifestError {
+                            line,
+                            message: format!("bad {field} (empty flag)"),
+                        });
+                    }
+                    Ok(())
+                })?,
+            };
+            validate_link_inputs(&link, *link_line, context)?;
+            integration.link = Some(link);
+        }
+        Some((_, link_line)) => {
+            return Err(ManifestError {
+                line: *link_line,
+                message: format!("{context} key `link` must be a block"),
+            })
+        }
+        None => {}
+    }
+
+    match map.get("provenance") {
+        Some((Node::Map(provenance_map), provenance_line)) => {
+            reject_unknown(provenance_map, &["record", "origin", "key_id"], context)?;
+            let (record, record_line) = take_scalar(provenance_map, "record", true, context)?
+                .ok_or(ManifestError {
+                    line: *provenance_line,
+                    message: "provenance is missing `record:`".to_string(),
+                })?;
+            validate_safe_path(&record, record_line, "provenance record")?;
+            let origin = match take_scalar(provenance_map, "origin", false, context)? {
+                Some((origin, origin_line)) => {
+                    validate_ref(&origin, origin_line, "provenance origin")?;
+                    Some(origin)
+                }
+                None => None,
+            };
+            let key_id = match take_scalar(provenance_map, "key_id", false, context)? {
+                Some((key_id, key_id_line)) => {
+                    validate_ref(&key_id, key_id_line, "provenance key_id")?;
+                    Some(key_id)
+                }
+                None => None,
+            };
+            integration.provenance = Some(Provenance {
+                record,
+                origin,
+                key_id,
+            });
+        }
+        Some((_, provenance_line)) => {
+            return Err(ManifestError {
+                line: *provenance_line,
+                message: format!("{context} key `provenance` must be a block"),
+            })
+        }
+        None => {}
+    }
+
+    match map.get("build") {
+        Some((Node::Map(build_map), build_line)) => {
+            reject_unknown(build_map, &["kind", "inputs"], context)?;
+            let (kind, kind_line) =
+                take_scalar(build_map, "kind", true, context)?.ok_or(ManifestError {
+                    line: *build_line,
+                    message: "build policy is missing `kind:`".to_string(),
+                })?;
+            let kind = BuildKind::parse(&kind, kind_line)?;
+            let inputs = seq_strings(build_map, "inputs", context, validate_safe_path)?;
+            integration.build = Some(BuildPolicy { kind, inputs });
+        }
+        Some((_, build_line)) => {
+            return Err(ManifestError {
+                line: *build_line,
+                message: format!("{context} key `build` must be a block"),
+            })
+        }
+        None => {}
+    }
+
+    Ok(Some(integration))
+}
+
 /// Unknown keys are loud errors (typo protection); `x-`-prefixed keys
 /// are the forward-compat escape hatch and ignored (P-003 §1).
 fn reject_unknown(
@@ -706,6 +1677,7 @@ fn manifest_of(tree: &BTreeMap<String, (Node, usize)>) -> Result<Manifest, Manif
             "authors",
             "license",
             "edition",
+            "integration",
         ],
         "package:",
     )?;
@@ -730,6 +1702,17 @@ fn manifest_of(tree: &BTreeMap<String, (Node, usize)>) -> Result<Manifest, Manif
     let description = take_scalar(package_map, "description", false, "package:")?.map(|(v, _)| v);
     let license = take_scalar(package_map, "license", false, "package:")?.map(|(v, _)| v);
     let edition = take_scalar(package_map, "edition", false, "package:")?.map(|(v, _)| v);
+    let integration = match package_map.get("integration") {
+        Some((node, integration_line)) => {
+            let integration =
+                integration_of(node, *integration_line, "package:")?.ok_or(ManifestError {
+                    line: *integration_line,
+                    message: "empty `integration:` block".to_string(),
+                })?;
+            Some(integration)
+        }
+        None => None,
+    };
     let mut authors = Vec::new();
     if let Some((Node::Seq(items), _)) = package_map.get("authors") {
         for (author, _) in items {
@@ -779,6 +1762,7 @@ fn manifest_of(tree: &BTreeMap<String, (Node, usize)>) -> Result<Manifest, Manif
             authors,
             license,
             edition,
+            integration,
         },
         dependencies,
         dev_dependencies,
@@ -804,12 +1788,24 @@ fn dependency_of(
             req: VersionReq::parse(req_s, line)?,
             tier: Tier::Native,
             opt_in: false,
+            experimental: false,
+            integration: None,
             source: Source::Registry,
         }),
         Node::Map(map) => {
             reject_unknown(
                 map,
-                &["version", "tier", "opt_in", "source", "path", "git", "rev"],
+                &[
+                    "version",
+                    "tier",
+                    "opt_in",
+                    "experimental",
+                    "integration",
+                    "source",
+                    "path",
+                    "git",
+                    "rev",
+                ],
                 context,
             )?;
             let (req_s, req_line) =
@@ -823,18 +1819,7 @@ fn dependency_of(
                 None => Tier::Native,
             };
             let opt_in = match take_scalar(map, "opt_in", false, context)? {
-                Some((flag, flag_line)) => match flag.as_str() {
-                    "true" => true,
-                    "false" => false,
-                    _ => {
-                        return Err(ManifestError {
-                            line: flag_line,
-                            message: format!(
-                                "dependency `{name}` key `opt_in` must be true or false"
-                            ),
-                        })
-                    }
-                },
+                Some((flag, flag_line)) => parse_bool(&flag, flag_line, "opt_in")?,
                 None => false,
             };
             // The opt-in rule (P-003 §4): REQUIRED with foreign-runtime,
@@ -857,12 +1842,30 @@ fn dependency_of(
                     ),
                 });
             }
+            let experimental = match take_scalar(map, "experimental", false, context)? {
+                Some((flag, flag_line)) => parse_bool(&flag, flag_line, "experimental")?,
+                None => tier == Tier::CxxShim,
+            };
+            let integration = match map.get("integration") {
+                Some((node, integration_line)) => {
+                    let integration =
+                        integration_of(node, *integration_line, context)?.ok_or(ManifestError {
+                            line: *integration_line,
+                            message: "empty `integration:` block".to_string(),
+                        })?;
+                    validate_integration_for_tier(&integration, tier, name, *integration_line)?;
+                    Some(integration)
+                }
+                None => None,
+            };
             let source = source_of(map, name, line, context)?;
             Ok(Dependency {
                 name: name.to_string(),
                 req,
                 tier,
                 opt_in,
+                experimental,
+                integration,
                 source,
             })
         }
@@ -1010,8 +2013,10 @@ fn lockfile_of(tree: &BTreeMap<String, (Node, usize)>) -> Result<Lockfile, Manif
                     "rev",
                     "content",
                     "tier",
+                    "opt_in",
                     "signed_by",
                     "experimental",
+                    "integration",
                 ],
                 "lockfile packages:",
             )?;
@@ -1064,22 +2069,49 @@ fn lockfile_of(tree: &BTreeMap<String, (Node, usize)>) -> Result<Lockfile, Manif
                     ),
                 });
             }
+            // Older lockfiles omit `opt_in`; they still parse (default
+            // false). A tier-5 entry without it is invalid: that is the
+            // load-bearing direct-opt-in rule, not a cosmetic field.
+            let opt_in = match take_scalar(map, "opt_in", false, "lockfile packages:")? {
+                Some((flag, flag_line)) => parse_bool(&flag, flag_line, "opt_in")?,
+                None => false,
+            };
+            if tier == Tier::ForeignRuntime && !opt_in {
+                return Err(ManifestError {
+                    line: *line,
+                    message: format!(
+                        "locked package `{name}` has tier foreign-runtime \
+                         without `opt_in: true` (explicit opt-in required)"
+                    ),
+                });
+            }
+            if tier != Tier::ForeignRuntime && opt_in {
+                return Err(ManifestError {
+                    line: *line,
+                    message: format!(
+                        "locked package `{name}` sets `opt_in: true` without \
+                         tier foreign-runtime (stray opt-ins are errors)"
+                    ),
+                });
+            }
             let experimental = match take_scalar(map, "experimental", false, "lockfile packages:")?
             {
-                Some((flag, flag_line)) => match flag.as_str() {
-                    "true" => true,
-                    "false" => false,
-                    _ => {
-                        return Err(ManifestError {
-                            line: flag_line,
-                            message: format!(
-                                "locked package `{name}` key `experimental` \
-                                     must be true or false"
-                            ),
-                        })
-                    }
-                },
+                Some((flag, flag_line)) => parse_bool(&flag, flag_line, "experimental")?,
                 None => tier == Tier::CxxShim,
+            };
+            let integration = match map.get("integration") {
+                Some((node, integration_line)) => {
+                    let integration =
+                        integration_of(node, *integration_line, "lockfile packages:")?.ok_or(
+                            ManifestError {
+                                line: *integration_line,
+                                message: "empty `integration:` block".to_string(),
+                            },
+                        )?;
+                    validate_integration_for_tier(&integration, tier, name, *integration_line)?;
+                    Some(integration)
+                }
+                None => None,
             };
             packages.push(LockedPackage {
                 name: name.clone(),
@@ -1089,6 +2121,8 @@ fn lockfile_of(tree: &BTreeMap<String, (Node, usize)>) -> Result<Lockfile, Manif
                 tier,
                 signed_by,
                 experimental,
+                opt_in,
+                integration,
             });
         }
     }
@@ -1164,6 +2198,9 @@ pub fn serialize_manifest(manifest: &Manifest) -> String {
     if let Some(edition) = &manifest.package.edition {
         out.push_str(&format!("    edition: {}\n", quote_if_needed(edition)));
     }
+    if let Some(integration) = &manifest.package.integration {
+        out.push_str(&render_integration(integration, 4));
+    }
     write_dep_table(&mut out, "dependencies", &manifest.dependencies);
     write_dep_table(&mut out, "dev_dependencies", &manifest.dev_dependencies);
     out
@@ -1206,6 +2243,12 @@ fn render_dep_entry(dep: &Dependency) -> String {
     }
     if dep.opt_in {
         out.push_str("        opt_in: true\n");
+    }
+    if dep.experimental {
+        out.push_str("        experimental: true\n");
+    }
+    if let Some(integration) = &dep.integration {
+        out.push_str(&render_integration(integration, 8));
     }
     match &dep.source {
         Source::Registry => {}
@@ -1372,11 +2415,16 @@ fn indent_of(line: &str) -> usize {
 /// Check a lockfile against its manifest (P-003 §6 consistency input).
 /// Returns one human message per problem; empty means current. Rules:
 /// - every manifest dependency (both tables) has a lock entry with a
-///   SATISFYING version, the same tier, and the same source shape;
+///   SATISFYING version, the same tier, the same source shape, the same
+///   `opt_in`/`experimental` flags, and any declared integration metadata;
 /// - every lock entry is still required by the manifest (stale
 ///   entries are drift, not harmless leftovers).
 /// Hash/signature VALUES are not re-verified here (that happens at
-/// fetch); their PRESENCE shape was validated at parse.
+/// fetch); their PRESENCE shape was validated at parse, and digests the
+/// manifest explicitly declares are compared against the lock. A lock may
+/// carry *more* metadata than the manifest declares (fetched artifacts,
+/// signer, provenance) without drift — that is materialisation, not a
+/// disagreement.
 pub fn check_lock_current(manifest: &Manifest, lock: &Lockfile) -> Vec<String> {
     let mut problems = Vec::new();
     let locked: BTreeMap<&str, &LockedPackage> =
@@ -1416,6 +2464,46 @@ pub fn check_lock_current(manifest: &Manifest, lock: &Lockfile) -> Vec<String> {
                         dep.name
                     ));
                 }
+                if entry.opt_in != dep.opt_in {
+                    problems.push(format!(
+                        "`{}` lock opt_in {} disagrees with manifest opt_in {}",
+                        dep.name, entry.opt_in, dep.opt_in
+                    ));
+                }
+                if entry.experimental != dep.experimental {
+                    problems.push(format!(
+                        "`{}` lock experimental {} disagrees with manifest experimental {}",
+                        dep.name, entry.experimental, dep.experimental
+                    ));
+                }
+                if let Some(integration) = &dep.integration {
+                    match &entry.integration {
+                        None => problems.push(format!(
+                            "`{}` manifest declares integration metadata but the lock has none",
+                            dep.name
+                        )),
+                        Some(locked_integration) => {
+                            if !declared_integration_matches(integration, locked_integration) {
+                                problems.push(format!(
+                                    "`{}` lock integration metadata disagrees with the manifest",
+                                    dep.name
+                                ));
+                            }
+                        }
+                    }
+                    if let Some(expected_key) = integration
+                        .provenance
+                        .as_ref()
+                        .and_then(|provenance| provenance.key_id.as_ref())
+                    {
+                        if entry.signed_by.as_deref() != Some(expected_key.as_str()) {
+                            problems.push(format!(
+                                "`{}` lock signed_by {:?} disagrees with provenance key_id `{}`",
+                                dep.name, entry.signed_by, expected_key
+                            ));
+                        }
+                    }
+                }
             }
         }
     }
@@ -1427,6 +2515,74 @@ pub fn check_lock_current(manifest: &Manifest, lock: &Lockfile) -> Vec<String> {
         ));
     }
     problems
+}
+
+/// True when everything the manifest *declared* about an integration is
+/// still true in the lock. Fields the manifest left open (fetch-time
+/// digests, the signer's key, a provenance record) may be materialised by
+/// the lock and are only checked when declared, so Tier 1 entries do not
+/// churn and a fetched package does not drift merely by being fetched.
+fn declared_integration_matches(declared: &Integration, locked: &Integration) -> bool {
+    for artifact in &declared.artifacts {
+        let Some(found) = locked.artifacts.iter().find(|candidate| {
+            candidate.target == artifact.target && candidate.path == artifact.path
+        }) else {
+            return false;
+        };
+        if let Some(content) = &artifact.content {
+            if found.content.as_deref() != Some(content.as_str()) {
+                return false;
+            }
+        }
+        for sidecar in &artifact.runtime {
+            let Some(found_sidecar) = found
+                .runtime
+                .iter()
+                .find(|candidate| candidate.name == sidecar.name && candidate.path == sidecar.path)
+            else {
+                return false;
+            };
+            if let Some(content) = &sidecar.content {
+                if found_sidecar.content.as_deref() != Some(content.as_str()) {
+                    return false;
+                }
+            }
+        }
+    }
+    if let Some(descriptor) = &declared.descriptor {
+        if locked.descriptor.as_ref() != Some(descriptor) {
+            return false;
+        }
+    }
+    if let Some(link) = &declared.link {
+        if locked.link.as_ref() != Some(link) {
+            return false;
+        }
+    }
+    if let Some(provenance) = &declared.provenance {
+        let Some(locked_provenance) = locked.provenance.as_ref() else {
+            return false;
+        };
+        if locked_provenance.record != provenance.record {
+            return false;
+        }
+        if let Some(origin) = &provenance.origin {
+            if locked_provenance.origin.as_deref() != Some(origin.as_str()) {
+                return false;
+            }
+        }
+        if let Some(key_id) = &provenance.key_id {
+            if locked_provenance.key_id.as_deref() != Some(key_id.as_str()) {
+                return false;
+            }
+        }
+    }
+    if let Some(build) = &declared.build {
+        if locked.build.as_ref() != Some(build) {
+            return false;
+        }
+    }
+    true
 }
 
 /// Verify a lockfile satisfies `--frozen` build requirements.
@@ -1471,6 +2627,35 @@ fn same_source_shape(a: &Source, b: &Source) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn workspace_manifest_parses_members_and_shared_dependencies() {
+        let text = "workspace:\n    members:\n        - apps/alpha\n        - libs/core\n    dependencies:\n        shared:\n            version: 1.2.0\n            path: libs/shared\n";
+        let workspace = parse_workspace_manifest(text).expect("workspace manifest");
+        assert_eq!(
+            workspace.members,
+            vec![PathBuf::from("apps/alpha"), PathBuf::from("libs/core")]
+        );
+        assert_eq!(workspace.dependencies.len(), 1);
+        assert_eq!(workspace.dependencies[0].name, "shared");
+        assert!(matches!(
+            &workspace.dependencies[0].source,
+            Source::Path(path) if path == "libs/shared"
+        ));
+    }
+
+    #[test]
+    fn workspace_manifest_rejects_escape_paths_and_maps_dependency_errors() {
+        let escaping = "workspace:\n    members:\n        - ../outside\n";
+        assert!(parse_workspace_manifest(escaping)
+            .unwrap_err()
+            .message
+            .contains("cannot contain"));
+
+        let invalid = "workspace:\n    members:\n        - apps/app\n    dependencies:\n        shared:\n            version: 1.2\n";
+        let error = parse_workspace_manifest(invalid).unwrap_err();
+        assert_eq!(error.line, 6);
+    }
 
     const GOLDEN_MANIFEST: &str = "\
 package:
@@ -1542,6 +2727,8 @@ x-notes:
                 }),
                 tier: Tier::Native,
                 opt_in: false,
+                experimental: false,
+                integration: None,
                 source: Source::Registry,
             }
         );
@@ -1624,6 +2811,7 @@ x-notes:
         assert!(parse_lockfile("lock_version: 1\npackages:\n").is_err());
     }
 
+    #[test]
     fn lockfile_round_trip_is_identity() {
         let lock = Lockfile {
             lock_version: 1,
@@ -1640,6 +2828,8 @@ x-notes:
                     tier: Tier::Native,
                     signed_by: Some("key:7ad1".to_string()),
                     experimental: false,
+                    opt_in: false,
+                    integration: None,
                 },
                 LockedPackage {
                     name: "local".to_string(),
@@ -1653,6 +2843,8 @@ x-notes:
                     tier: Tier::Native,
                     signed_by: None,
                     experimental: false,
+                    opt_in: false,
+                    integration: None,
                 },
             ],
         };
@@ -1684,6 +2876,8 @@ x-notes:
             }),
             tier: Tier::Native,
             opt_in: false,
+            experimental: false,
+            integration: None,
             source: Source::Registry,
         }
     }
@@ -1724,6 +2918,8 @@ x-notes:
             }),
             tier: Tier::CShim,
             opt_in: false,
+            experimental: false,
+            integration: None,
             source: Source::Registry,
         };
         let after =
@@ -1744,6 +2940,8 @@ x-notes:
             }),
             tier: Tier::Native,
             opt_in: false,
+            experimental: false,
+            integration: None,
             source: Source::Registry,
         };
         let after2 =
@@ -1769,7 +2967,7 @@ x-notes:
         let m = parse_manifest(GOLDEN_MANIFEST).expect("golden must parse");
         // A lock matching the golden manifest exactly: versions chosen
         // to satisfy every requirement.
-        let lock_text = "lock_version: 1\npackages:\n    fast_png:\n        version: 2.1.0\n        source: registry\n        content: sha256:abababababababababababababababababababababababababababababababab\n        tier: c-shim\n        signed_by: key:1\n    http:\n        version: 1.9.0\n        source: registry\n        content: sha256:abababababababababababababababababababababababababababababababab\n        tier: native\n        signed_by: key:1\n    legacy_c:\n        version: 0.9.1\n        source: registry\n        content: sha256:abababababababababababababababababababababababababababababababab\n        tier: native\n        signed_by: key:1\n    pinned_git:\n        version: 1.1.0\n        source:\n            git: https://example.com/repo\n            rev: abc123\n        content: sha256:abababababababababababababababababababababababababababababababab\n        tier: native\n        signed_by: key:1\n    py_model:\n        version: 1.2.0\n        source: registry\n        content: sha256:abababababababababababababababababababababababababababababababab\n        tier: foreign-runtime\n        signed_by: key:2\n    sibling:\n        version: 0.3.5\n        source:\n            path: ../sibling\n        tier: native\n    testkit:\n        version: 0.4.2\n        source: registry\n        content: sha256:abababababababababababababababababababababababababababababababab\n        tier: native\n        signed_by: key:1\n";
+        let lock_text = "lock_version: 1\npackages:\n    fast_png:\n        version: 2.1.0\n        source: registry\n        content: sha256:abababababababababababababababababababababababababababababababab\n        tier: c-shim\n        signed_by: key:1\n    http:\n        version: 1.9.0\n        source: registry\n        content: sha256:abababababababababababababababababababababababababababababababab\n        tier: native\n        signed_by: key:1\n    legacy_c:\n        version: 0.9.1\n        source: registry\n        content: sha256:abababababababababababababababababababababababababababababababab\n        tier: native\n        signed_by: key:1\n    pinned_git:\n        version: 1.1.0\n        source:\n            git: https://example.com/repo\n            rev: abc123\n        content: sha256:abababababababababababababababababababababababababababababababab\n        tier: native\n        signed_by: key:1\n    py_model:\n        version: 1.2.0\n        source: registry\n        content: sha256:abababababababababababababababababababababababababababababababab\n        tier: foreign-runtime\n        opt_in: true\n        signed_by: key:2\n    sibling:\n        version: 0.3.5\n        source:\n            path: ../sibling\n        tier: native\n    testkit:\n        version: 0.4.2\n        source: registry\n        content: sha256:abababababababababababababababababababababababababababababababab\n        tier: native\n        signed_by: key:1\n";
         let lock = parse_lockfile(lock_text).expect("lock must parse");
         assert!(check_lock_current(&m, &lock).is_empty());
 
@@ -1803,6 +3001,8 @@ x-notes:
             tier: Tier::Native,
             signed_by: Some("key:1".to_string()),
             experimental: false,
+            opt_in: false,
+            integration: None,
         });
         bad.packages
             .iter_mut()
@@ -1943,5 +3143,318 @@ x-notes:
                 ),
             }
         }
+    }
+}
+
+// ── M7 / Phase 8: shared integration metadata ────────────────────────────────
+
+#[cfg(test)]
+mod integration_tests {
+    use super::*;
+
+    const HASH: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+    const TIER1_MANIFEST: &str =
+        "package:\n    name: app\n    version: 1.0.0\ndependencies:\n    http: 1.2.0\n";
+
+    fn lock_entry(name: &str, version: &str, tier: &str, extra: &str) -> String {
+        format!(
+            "    {name}:\n        version: {version}\n        source: registry\n        content: {HASH}\n        tier: {tier}\n{extra}        signed_by: key:1\n"
+        )
+    }
+
+    #[test]
+    fn tier1_manifests_and_lockfiles_are_byte_stable() {
+        let manifest = parse_manifest(TIER1_MANIFEST).expect("Tier 1 manifest must parse");
+        let dep = &manifest.dependencies[0];
+        assert_eq!(dep.tier, Tier::Native);
+        assert!(!dep.opt_in);
+        assert!(!dep.experimental);
+        assert!(dep.integration.is_none());
+        assert_eq!(serialize_manifest(&manifest), TIER1_MANIFEST);
+
+        let lock_text = format!(
+            "lock_version: 1\npackages:\n{}",
+            lock_entry("http", "1.2.4", "native", "")
+        );
+        let lock = parse_lockfile(&lock_text).expect("old-format lock must parse");
+        assert!(!lock.packages[0].opt_in);
+        assert!(!lock.packages[0].experimental);
+        assert!(lock.packages[0].integration.is_none());
+        assert_eq!(serialize_lockfile(&lock), lock_text);
+        assert!(check_lock_current(&manifest, &lock).is_empty());
+        assert!(verify_frozen(&manifest, &lock).is_ok());
+    }
+
+    #[test]
+    fn provider_package_integration_is_serialized_and_tier_checked() {
+        let manifest = format!(
+            "package:\n    name: png_shim\n    version: 1.0.0\n    integration:\n        artifacts:\n            any:\n                path: lib/libpng.a\n                content: {HASH}\n        descriptor:\n            kind: c-headers\n            headers:\n                - include/png.h\n"
+        );
+        let parsed = parse_manifest(&manifest).expect("provider integration must parse");
+        let integration = parsed
+            .package
+            .integration
+            .as_ref()
+            .expect("provider integration");
+        validate_integration_for_tier(integration, Tier::CShim, "png_shim", 0)
+            .expect("C-shim descriptor should match");
+        assert_eq!(serialize_manifest(&parsed), manifest);
+        assert!(
+            validate_integration_for_tier(integration, Tier::WasmComponent, "png_shim", 0).is_err()
+        );
+    }
+
+    #[test]
+    fn c_shim_integration_round_trips_artifacts_headers_and_link_inputs() {
+        let manifest = format!(
+            "package:\n    name: app\n    version: 1.0.0\ndependencies:\n    fast_png:\n        version: 2.0.0\n        tier: c-shim\n        integration:\n            artifacts:\n                x86_64-unknown-linux-gnu:\n                    path: lib/libpng.a\n                    content: {HASH}\n                    runtime:\n                        libpng.so:\n                            path: lib/libpng.so\n                            content: {HASH}\n            descriptor:\n                kind: c-headers\n                headers:\n                    - png.h\n            link:\n                libraries:\n                    - png\n                search_paths:\n                    - lib\n                flags:\n                    - -pthread\n            provenance:\n                record: provenance.json\n                origin: registry\n                key_id: key:1\n            build:\n                kind: prebuilt\n                inputs:\n                    - lib/libpng.a\n"
+        );
+        let parsed = parse_manifest(&manifest).expect("c-shim integration must parse");
+        let integration = parsed.dependencies[0]
+            .integration
+            .as_ref()
+            .expect("integration");
+        assert_eq!(integration.artifacts[0].target, "x86_64-unknown-linux-gnu");
+        assert_eq!(integration.artifacts[0].content.as_deref(), Some(HASH));
+        assert_eq!(
+            integration.artifacts[0].runtime[0],
+            RuntimeArtifact {
+                name: "libpng.so".to_string(),
+                path: "lib/libpng.so".to_string(),
+                content: Some(HASH.to_string()),
+            }
+        );
+        assert_eq!(
+            integration.descriptor,
+            Some(Descriptor::CHeaders {
+                headers: vec!["png.h".to_string()],
+                bindings: None,
+            })
+        );
+        assert_eq!(
+            integration.link.as_ref().unwrap().libraries,
+            vec!["png".to_string()]
+        );
+        assert_eq!(
+            integration.provenance.as_ref().unwrap().key_id.as_deref(),
+            Some("key:1")
+        );
+        assert_eq!(
+            integration.build.as_ref().unwrap().kind,
+            BuildKind::Prebuilt
+        );
+        assert_eq!(serialize_manifest(&parsed), manifest);
+        assert_eq!(
+            parse_manifest(&serialize_manifest(&parsed)).unwrap(),
+            parsed
+        );
+    }
+
+    #[test]
+    fn cxx_shim_defaults_experimental_and_requires_bindings_when_declared() {
+        let manifest = "package:\n    name: app\n    version: 1.0.0\ndependencies:\n    record:\n        version: 1.0.0\n        tier: cxx-shim\n        integration:\n            descriptor:\n                kind: c-headers\n                headers:\n                    - record.hpp\n                bindings: bindings.json\n";
+        let parsed = parse_manifest(manifest).expect("cxx-shim integration must parse");
+        assert!(parsed.dependencies[0].experimental);
+        assert!(serialize_manifest(&parsed).contains("experimental: true"));
+
+        let missing_bindings = manifest.replace("                bindings: bindings.json\n", "");
+        let error = parse_manifest(&missing_bindings).expect_err("bindings are required");
+        assert!(
+            error.to_string().contains("needs `bindings:`"),
+            "got: {error}"
+        );
+    }
+
+    #[test]
+    fn wasm_component_wit_descriptor_round_trips() {
+        let manifest = "package:\n    name: app\n    version: 1.0.0\ndependencies:\n    greeter:\n        version: 1.0.0\n        tier: wasm-component\n        integration:\n            artifacts:\n                any: greeter.wasm\n            descriptor:\n                kind: wit\n                file: interfaces.wit\n                world: example\n                package: foo:bar/1.0.0\n";
+        let parsed = parse_manifest(manifest).expect("WIT descriptor must parse");
+        assert_eq!(
+            parsed.dependencies[0]
+                .integration
+                .as_ref()
+                .unwrap()
+                .descriptor,
+            Some(Descriptor::Wit {
+                file: "interfaces.wit".to_string(),
+                world: Some("example".to_string()),
+                package: Some("foo:bar/1.0.0".to_string()),
+            })
+        );
+        assert_eq!(serialize_manifest(&parsed), manifest);
+    }
+
+    #[test]
+    fn foreign_runtime_requires_opt_in_and_an_exactly_pinned_version() {
+        let manifest = "package:\n    name: app\n    version: 1.0.0\ndependencies:\n    semver_js:\n        version: 7.7.2\n        tier: foreign-runtime\n        opt_in: true\n        integration:\n            descriptor:\n                kind: foreign-runtime\n                runtime: node\n                version: 20.19.0\n                entrypoint: dist/index.js\n                bindings: bindings.json\n";
+        let parsed = parse_manifest(manifest).expect("tier-5 descriptor must parse");
+        let integration = parsed.dependencies[0]
+            .integration
+            .as_ref()
+            .expect("integration");
+        assert_eq!(
+            integration.descriptor,
+            Some(Descriptor::ForeignRuntime {
+                runtime: "node".to_string(),
+                version: "20.19.0".to_string(),
+                entrypoint: Some("dist/index.js".to_string()),
+                bindings: "bindings.json".to_string(),
+            })
+        );
+        assert_eq!(serialize_manifest(&parsed), manifest);
+
+        let unpinned = manifest.replace("version: 20.19.0", "version: 20");
+        let error = parse_manifest(&unpinned).expect_err("runtime versions must be exact");
+        assert!(error.to_string().contains("bad version"), "got: {error}");
+
+        let no_bindings = manifest.replace("                bindings: bindings.json\n", "");
+        let error = parse_manifest(&no_bindings).expect_err("bindings path is required");
+        assert!(
+            error.to_string().contains("missing `bindings:`"),
+            "got: {error}"
+        );
+
+        let unsafe_bindings =
+            manifest.replace("bindings: bindings.json", "bindings: ../bindings.json");
+        let error =
+            parse_manifest(&unsafe_bindings).expect_err("bindings path must be package-relative");
+        assert!(
+            error.to_string().contains("shell-free package path"),
+            "got: {error}"
+        );
+
+        let no_opt_in = manifest.replace("        opt_in: true\n", "");
+        let error = parse_manifest(&no_opt_in).expect_err("opt-in is required");
+        assert!(
+            error.to_string().contains("without `opt_in: true`"),
+            "got: {error}"
+        );
+    }
+
+    #[test]
+    fn lockfile_carries_opt_in_and_rejects_strays() {
+        let missing = format!(
+            "lock_version: 1\npackages:\n{}",
+            lock_entry("semver_js", "7.7.2", "foreign-runtime", "")
+        );
+        let error = parse_lockfile(&missing).expect_err("tier-5 lock needs opt_in");
+        assert!(
+            error
+                .to_string()
+                .contains("foreign-runtime\n        without `opt_in: true`")
+                || error.to_string().contains("without `opt_in: true`"),
+            "got: {error}"
+        );
+
+        let stray = format!(
+            "lock_version: 1\npackages:\n{}",
+            lock_entry("http", "1.2.4", "native", "        opt_in: true\n")
+        );
+        let error = parse_lockfile(&stray).expect_err("stray opt-in is an error");
+        assert!(error.to_string().contains("stray opt-ins"), "got: {error}");
+
+        let good = format!(
+            "lock_version: 1\npackages:\n{}",
+            lock_entry(
+                "semver_js",
+                "7.7.2",
+                "foreign-runtime",
+                "        opt_in: true\n"
+            )
+        );
+        let parsed = parse_lockfile(&good).expect("explicit tier-5 opt-in must parse");
+        assert!(parsed.packages[0].opt_in);
+        assert_eq!(serialize_lockfile(&parsed), good);
+    }
+
+    #[test]
+    fn malformed_link_inputs_and_mismatched_descriptors_fail_loudly() {
+        let shell = "package:\n    name: app\n    version: 1.0.0\ndependencies:\n    fast_png:\n        version: 1.0.0\n        tier: c-shim\n        integration:\n            link:\n                flags:\n                    - -lfoo; rm -rf /\n";
+        let error = parse_manifest(shell).expect_err("shell syntax must be rejected");
+        assert!(error.to_string().contains("link flag"), "got: {error}");
+
+        let absolute = shell.replace(
+            "                flags:\n                    - -lfoo; rm -rf /\n",
+            "                search_paths:\n                    - /etc/passwd\n",
+        );
+        let error = parse_manifest(&absolute).expect_err("absolute paths must be rejected");
+        assert!(
+            error.to_string().contains("shell-free package path"),
+            "got: {error}"
+        );
+
+        let mismatch = "package:\n    name: app\n    version: 1.0.0\ndependencies:\n    fast_png:\n        version: 1.0.0\n        tier: c-shim\n        integration:\n            descriptor:\n                kind: foreign-runtime\n                runtime: node\n                version: 20.19.0\n                bindings: bindings.json\n";
+        let error = parse_manifest(mismatch).expect_err("descriptor must agree with tier");
+        assert!(
+            error.to_string().contains("descriptor for tier"),
+            "got: {error}"
+        );
+
+        let native = "package:\n    name: app\n    version: 1.0.0\ndependencies:\n    http:\n        version: 1.0.0\n        integration:\n            artifacts:\n                any: lib.so\n";
+        let error = parse_manifest(native).expect_err("native has no integration metadata");
+        assert!(error.to_string().contains("native"), "got: {error}");
+    }
+
+    #[test]
+    fn lock_drift_detects_flags_provenance_and_artifact_digests() {
+        let manifest = "package:\n    name: app\n    version: 1.0.0\ndependencies:\n    semver_js:\n        version: 7.7.2\n        tier: foreign-runtime\n        opt_in: true\n        integration:\n            artifacts:\n                any:\n                    path: dist/semver.js\n                    content: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n                    runtime:\n                        semver.js:\n                            path: dist/semver-runtime.js\n                            content: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n            descriptor:\n                kind: foreign-runtime\n                runtime: node\n                version: 20.19.0\n                bindings: bindings.json\n            provenance:\n                record: provenance.json\n                key_id: key:1\n";
+        let parsed = parse_manifest(manifest).expect("manifest with integration must parse");
+        let lock = format!(
+            "lock_version: 1\npackages:\n    semver_js:\n        version: 7.7.2\n        source: registry\n        content: {HASH}\n        tier: foreign-runtime\n        opt_in: true\n        signed_by: key:1\n        integration:\n            artifacts:\n                any:\n                    path: dist/semver.js\n                    content: {HASH}\n                    runtime:\n                        semver.js:\n                            path: dist/semver-runtime.js\n                            content: {HASH}\n            descriptor:\n                kind: foreign-runtime\n                runtime: node\n                version: 20.19.0\n                bindings: bindings.json\n            provenance:\n                record: provenance.json\n                key_id: key:1\n"
+        );
+        let lock = parse_lockfile(&lock).expect("matching lock must parse");
+        assert!(check_lock_current(&parsed, &lock).is_empty());
+        assert!(verify_frozen(&parsed, &lock).is_ok());
+
+        let mut drifted = lock.clone();
+        drifted.packages[0].opt_in = false;
+        drifted.packages[0].experimental = true;
+        drifted.packages[0].signed_by = Some("key:other".to_string());
+        drifted.packages[0].integration.as_mut().unwrap().artifacts[0].content = Some(
+            "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".to_string(),
+        );
+        drifted.packages[0].integration.as_mut().unwrap().artifacts[0].runtime[0].content = Some(
+            "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".to_string(),
+        );
+        drifted.packages[0].integration.as_mut().unwrap().descriptor =
+            Some(Descriptor::ForeignRuntime {
+                runtime: "node".to_string(),
+                version: "22.0.0".to_string(),
+                entrypoint: None,
+                bindings: "bindings.json".to_string(),
+            });
+        let problems = check_lock_current(&parsed, &drifted);
+        let joined = problems.join("\n");
+        for fragment in [
+            "opt_in false disagrees",
+            "experimental true disagrees",
+            "signed_by",
+            "integration metadata disagrees",
+        ] {
+            assert!(
+                joined.contains(fragment),
+                "missing `{fragment}` in:\n{joined}"
+            );
+        }
+        assert!(verify_frozen(&parsed, &drifted).is_err());
+
+        // The lock may carry metadata the manifest did not declare — that
+        // is materialisation, not drift (and Tier 1 never churns).
+        let mut materialised = lock;
+        materialised.packages[0]
+            .integration
+            .as_mut()
+            .unwrap()
+            .provenance = Some(Provenance {
+            record: "provenance.json".to_string(),
+            origin: Some("registry".to_string()),
+            key_id: None,
+        });
+        let declared_only = parse_manifest(
+            "package:\n    name: app\n    version: 1.0.0\ndependencies:\n    semver_js:\n        version: 7.7.2\n        tier: foreign-runtime\n        opt_in: true\n",
+        )
+        .expect("manifest without integration must parse");
+        assert!(check_lock_current(&declared_only, &materialised).is_empty());
     }
 }

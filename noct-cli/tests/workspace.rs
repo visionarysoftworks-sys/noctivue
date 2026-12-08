@@ -79,7 +79,22 @@ fn workspace_root_routes_build_run_and_tests_by_member() {
         "stderr:\n{}",
         String::from_utf8_lossy(&selected_build.stderr)
     );
-    assert!(root.join("apps/beta/lib/main.nvir").is_file());
+    assert!(root
+        .join(".noct/artifacts/debug/target-independent/nir/ir/beta/main.nvir")
+        .is_file());
+    assert!(!root.join("apps/beta/lib/main.nvir").exists());
+
+    let member_build = run_cli(&root.join("apps/beta"), &["build", "--emit-nir"]);
+    assert_eq!(
+        member_build.status.code(),
+        Some(0),
+        "stdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&member_build.stdout),
+        String::from_utf8_lossy(&member_build.stderr)
+    );
+    let member_output = String::from_utf8_lossy(&member_build.stdout);
+    assert!(member_output.contains("workspace member `beta`"));
+    assert!(!member_output.contains("workspace member `alpha`"));
 
     let all_tests = run_cli(&root, &["test"]);
     assert_eq!(
@@ -272,6 +287,54 @@ fn workspace_inheritance_check_build_order_and_excludes_work_together() {
         .find("Building workspace member `app`")
         .expect("dependent member is built");
     assert!(core_position < app_position, "build order:\n{build_output}");
+    for package in ["z_core", "app"] {
+        assert!(root
+            .join(format!(
+                ".noct/artifacts/debug/target-independent/nir/ir/{package}/main.nvir"
+            ))
+            .is_file());
+    }
+
+    let selected_app = run_cli(&root, &["build", "--package", "app", "--emit-nir"]);
+    assert_eq!(
+        selected_app.status.code(),
+        Some(0),
+        "stdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&selected_app.stdout),
+        String::from_utf8_lossy(&selected_app.stderr)
+    );
+    let selected_output = String::from_utf8_lossy(&selected_app.stdout);
+    let core_position = selected_output
+        .find("workspace member `z_core`")
+        .expect("selected build includes the path dependency");
+    let app_position = selected_output
+        .find("workspace member `app`")
+        .expect("selected build includes the requested member");
+    assert!(
+        core_position < app_position,
+        "build order:\n{selected_output}"
+    );
+
+    let excluded_dependency = run_cli(
+        &root,
+        &[
+            "build",
+            "--package",
+            "app",
+            "--exclude",
+            "z_core",
+            "--emit-nir",
+        ],
+    );
+    assert_eq!(excluded_dependency.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&excluded_dependency.stderr)
+        .contains("depends on excluded member `z_core`"));
+
+    let conflicting_output = run_cli(&root, &["build", "--workspace", "--emit-nir=shared.nvir"]);
+    assert_eq!(conflicting_output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&conflicting_output.stderr)
+        .contains("explicit artifact paths cannot be reused"));
+    assert!(!root.join("shared.nvir").exists());
 
     let excluded_build = run_cli(&root, &["build", "--exclude", "app", "--emit-nir"]);
     assert_eq!(
@@ -281,8 +344,14 @@ fn workspace_inheritance_check_build_order_and_excludes_work_together() {
         String::from_utf8_lossy(&excluded_build.stderr)
     );
     let excluded_output = String::from_utf8_lossy(&excluded_build.stdout);
-    assert!(excluded_output.contains("Building workspace member `z_core`"));
-    assert!(!excluded_output.contains("Building workspace member `app`"));
+    assert!(
+        excluded_output.contains("workspace member `z_core`"),
+        "output:\n{excluded_output}"
+    );
+    assert!(
+        !excluded_output.contains("workspace member `app`"),
+        "output:\n{excluded_output}"
+    );
 
     let tests = run_cli(&root, &["test"]);
     assert_eq!(

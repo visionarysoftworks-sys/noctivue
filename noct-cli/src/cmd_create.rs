@@ -167,6 +167,7 @@ fn scaffold(name: &str, root: &std::path::Path, template_ci: bool) -> Result<usi
             authors: Vec::new(),
             license: None,
             edition: None,
+            integration: None,
         },
         dependencies: Vec::new(),
         dev_dependencies: Vec::new(),
@@ -256,14 +257,13 @@ fn test_source(name: &str) -> String {
 /// - `vendor/` — the committed offline/air-gapped escape hatch
 ///   (`noct vendor`), which is meant to be checked in on purpose.
 ///
-/// Note for the eventual global-store move (ADR-026): `.noct/` stays
-/// ignored either way, because it is toolchain-owned derived state —
-/// only its *contents* change (build outputs stay in-tree, fetched
-/// bytes graduate to the global store).
+/// `.noct/` is toolchain-owned derived state and stays ignored: workspace
+/// build artifacts live there, while fetched dependency bytes use the
+/// global content store.
 fn gitignore_source() -> String {
     let mut out = String::new();
-    out.push_str("# Noctivue toolchain state: fetched dependency bytes, build\n");
-    out.push_str("# outputs, and resolver caches. All reproducible from\n");
+    out.push_str("# Noctivue toolchain state: workspace artifacts and resolver\n");
+    out.push_str("# caches. All reproducible from\n");
     out.push_str("# `nestpkg.nvpm` + `nestpkg.lock`; never commit it.\n");
     out.push_str(".noct/\n");
     out.push('\n');

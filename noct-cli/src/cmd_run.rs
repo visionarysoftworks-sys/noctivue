@@ -7,10 +7,9 @@
 //!   noct run                       # runs lib/main.nv in a project
 //!   noct run lib/main.nv           # loads local imports automatically
 //!
-//! The package gate (lock + store) runs first, and can be narrowed with
-//! `--frozen` (metadata-only) or `--offline` (no fetching); `--index`
-//! lets a missing locked dependency be fetched on the spot. See
-//! `registry::Gate`.
+//! The package gate (lock + verified store) runs first. `--frozen` and
+//! `--offline` both disable fetching; `--index` lets a missing locked
+//! dependency be fetched on the spot. See `registry::Gate`.
 
 use std::path::Path;
 
@@ -27,13 +26,20 @@ use compiler::diagnostics::DiagnosticSink;
 /// in-tree `.noct/packages/` is no longer searched at all — in-tree
 /// holds only build outputs now.
 pub(crate) fn read_module_graph(paths: &[&str]) -> Result<compiler::modules::ModuleGraph, String> {
+    read_module_graph_with_sources(paths, &[])
+}
+
+pub(crate) fn read_module_graph_with_sources(
+    paths: &[&str],
+    generated_roots: &[(std::path::PathBuf, String)],
+) -> Result<compiler::modules::ModuleGraph, String> {
     let roots = paths
         .iter()
         .map(|p| Path::new(p).to_path_buf())
         .collect::<Vec<_>>();
     let mut package_roots = vec![crate::store::Store::open().resolution_root()];
     package_roots.extend(path_dependency_roots()?);
-    compiler::modules::ModuleGraph::load_with(&roots, &package_roots)
+    compiler::modules::ModuleGraph::load_with_sources(&roots, &package_roots, generated_roots)
 }
 
 /// Entry file convention for a `noct create` project. A package manifest
@@ -63,7 +69,7 @@ pub(crate) fn default_entry_file() -> &'static str {
 /// A declared path dependency whose directory does not exist is a loud
 /// error naming the dependency and the path it claimed. Skipping it
 /// would reproduce the confusing `E0101` this exists to prevent.
-fn path_dependency_roots() -> Result<Vec<std::path::PathBuf>, String> {
+pub(crate) fn path_dependency_roots() -> Result<Vec<std::path::PathBuf>, String> {
     let manifest_path = Path::new("nestpkg.nvpm");
     let Ok(text) = std::fs::read_to_string(manifest_path) else {
         // No manifest: single-file use, no package context.
@@ -145,7 +151,7 @@ pub fn run(args: &[String]) -> i32 {
             },
             "-h" | "--help" => {
                 eprintln!("usage: noct run [files...] [--frozen] [--offline] [--index <dir>]");
-                eprintln!("  --frozen: metadata-only; the lock is checked, the store is not read");
+                eprintln!("  --frozen: verify the lock and stored trees; never fetch");
                 eprintln!("  --offline: never fetch; a missing dependency is an error");
                 eprintln!("  --index <dir>: fetch a locked dependency missing from the store");
                 return 0;

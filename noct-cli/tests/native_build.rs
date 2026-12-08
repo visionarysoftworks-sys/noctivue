@@ -6,8 +6,8 @@
 //! `compiler/tests/native_smoke.rs`). Each case shells out to `cargo`
 //! through `noct build`, so these are the slowest tests in the workspace
 //! by design: the first case warms the shared target cache
-//! (`<temp>/noctivue-target-cache`, see `cmd_build.rs`), later cases reuse
-//! it. Generous timeout accordingly — a cold cache compiles
+//! (`<temp>/noctivue-target-cache` by default, overridable with
+//! `NOCT_BUILD_CACHE`), later cases reuse it. Generous timeout accordingly — a cold cache compiles
 //! `runtime-native` from scratch.
 //!
 //! Parity rule asserted here (driver entry convention): success always
@@ -20,12 +20,10 @@
 //!
 //! `differential_three_way_*` below extend the above into a real
 //! interp/VM/native differential. They live in THIS file, sharing its
-//! `BUILD_LOCK`, rather than a separate test binary: `noct build`'s
-//! shared cargo target dir is a hardcoded path, not configurable per
-//! test binary, so a second file calling `noct build` concurrently with
-//! this one would race on the same `noctivue_shim{EXE_SUFFIX}` output —
-//! the exact bug this file's own `BUILD_LOCK` comment already warns
-//! about, just cross-process instead of cross-case. Scope is
+//! `BUILD_LOCK`, rather than a separate test binary, to keep the expensive
+//! native builds from competing for the shared Cargo dependency cache.
+//! Each `noct build` now links a unique target, so separate test binaries
+//! cannot race when copying the final executable. Scope is
 //! deliberately the same straight-line category as the rest of this
 //! file: a source needing control flow/aggregates would fail `noct
 //! build` for the CORRECT reason (Step 2/3 isn't built yet), which
@@ -41,15 +39,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
-/// Serializes cases end-to-end (build AND copy AND run live under this
-/// lock). `noct build` funnels every case through ONE shared cargo target
-/// dir whose link output is always `noctivue_shim.exe`: two cases building
-/// concurrently would each copy the same filename while the other
-/// overwrites it, so case A can end up running case B's binary (observed:
-/// div0 exiting 0 with another case's stdout). Cargo's own target-dir lock
-/// serializes the rustc invocations but NOT our copy of the output, so
-/// the harness must hold the wider lock itself. Cost: cases run
-/// sequentially (~seconds each on a warm cache) — acceptable for three.
+/// Serializes cases to limit contention in the shared Cargo dependency
+/// cache. It is not required for executable correctness: each build's
+/// generated shim target has a unique name.
 /// Poisoning is tolerated (`into_inner`): one failing case must not
 /// cascade into false failures in the rest of the suite.
 static BUILD_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -75,6 +67,74 @@ fn native_list_lowering() {
         "3:20",
         "[native_list] stdout"
     );
+}
+
+#[test]
+fn default_object_output_uses_the_managed_artifact_tree() {
+    let id = COUNTER.fetch_add(1, Ordering::SeqCst);
+    let dir = std::env::temp_dir().join(format!(
+        "noctivue-native-object-artifact-{}-{id}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).expect("create temp project");
+    std::fs::write(dir.join("prog.nv"), "main():\n    return\n").expect("write source");
+
+    let output = run_with_timeout({
+        let mut command = Command::new(noct_bin());
+        command
+            .args(["build", "--emit-object", "prog.nv"])
+            .current_dir(&dir);
+        command
+    });
+    assert!(
+        output.status.success(),
+        "object emission failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let object = dir.join(format!(
+        ".noct/artifacts/debug/host/cranelift/object/prog/prog.{}",
+        if cfg!(windows) { "obj" } else { "o" }
+    ));
+    assert!(
+        object.is_file(),
+        "missing object artifact: {}",
+        object.display()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn default_executable_output_uses_the_managed_artifact_tree() {
+    let _guard = BUILD_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let id = COUNTER.fetch_add(1, Ordering::SeqCst);
+    let dir = std::env::temp_dir().join(format!(
+        "noctivue-native-executable-artifact-{}-{id}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).expect("create temp project");
+    std::fs::write(dir.join("prog.nv"), "main():\n    return\n").expect("write source");
+
+    let output = run_with_timeout({
+        let mut command = Command::new(noct_bin());
+        command.args(["build", "prog.nv"]).current_dir(&dir);
+        command
+    });
+    assert!(
+        output.status.success(),
+        "native build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let executable = dir.join(format!(
+        ".noct/artifacts/debug/host/cranelift/executable/prog/prog{}",
+        std::env::consts::EXE_SUFFIX
+    ));
+    assert!(
+        executable.is_file(),
+        "missing executable artifact: {}",
+        executable.display()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -155,6 +215,57 @@ fn build_and_run(name: &str, source: &str) -> Output {
     let run = run_with_timeout(Command::new(&exe));
     let _ = std::fs::remove_dir_all(src.parent().expect("temp dir"));
     run
+}
+
+#[test]
+fn concurrent_native_builds_copy_their_own_unique_artifacts() {
+    let (first_src, first_exe) = write_case("concurrent_first", "main():\n    print(\"first\")\n");
+    let (second_src, second_exe) =
+        write_case("concurrent_second", "main():\n    print(\"second\")\n");
+    let mut first = Command::new(noct_bin())
+        .arg("build")
+        .arg(&first_src)
+        .arg("-o")
+        .arg(&first_exe)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn first native build");
+    let mut second = Command::new(noct_bin())
+        .arg("build")
+        .arg(&second_src)
+        .arg("-o")
+        .arg(&second_exe)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn second native build");
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let result = (first.wait_with_output(), second.wait_with_output());
+        let _ = tx.send(result);
+    });
+    let (first_build, second_build) = rx
+        .recv_timeout(std::time::Duration::from_secs(CASE_TIMEOUT_SECS * 2))
+        .expect("concurrent native builds timed out");
+    let first_build = first_build.expect("wait for first native build");
+    let second_build = second_build.expect("wait for second native build");
+    assert!(
+        first_build.status.success(),
+        "first build failed:\n{}",
+        String::from_utf8_lossy(&first_build.stderr)
+    );
+    assert!(
+        second_build.status.success(),
+        "second build failed:\n{}",
+        String::from_utf8_lossy(&second_build.stderr)
+    );
+    let first_run = run_with_timeout(Command::new(&first_exe));
+    let second_run = run_with_timeout(Command::new(&second_exe));
+    assert_eq!(String::from_utf8_lossy(&first_run.stdout), "first");
+    assert_eq!(String::from_utf8_lossy(&second_run.stdout), "second");
+    let _ = std::fs::remove_dir_all(first_src.parent().expect("first project dir"));
+    let _ = std::fs::remove_dir_all(second_src.parent().expect("second project dir"));
 }
 
 #[test]
@@ -518,6 +629,31 @@ fn native_build_matches_option_arm_and_payload() {
         String::from_utf8_lossy(&none.stdout),
         "none",
         "[native_none] stdout"
+    );
+}
+
+#[test]
+fn native_build_returns_result_from_branch_expression() {
+    let output = build_and_run(
+        "native_result_branch",
+        "fn choose(flag: Bool) -> Result<Int, String>:\n    if flag:\n        return Ok(42)\n    else:\n        return Err(\"failed\")\n\nfn main():\n    match choose(true):\n        Ok(value): print(\"{value}\")\n        Err(_): print(\"error\")\n",
+    );
+    assert!(output.status.success());
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "42");
+}
+
+#[test]
+fn native_build_returns_nested_result_option_from_branches() {
+    let output = build_and_run(
+        "native_nested_result_option",
+        "fn choose(status: Int32) -> Result<Option<Int>, String>:\n    if status == 0:\n        return Ok(Some(42))\n    else:\n        if status == 1:\n            return Ok(None)\n        else:\n            return Err(\"failed\")\n\nfn main():\n    let value = choose(1)\n",
+    );
+    assert!(
+        output.status.success(),
+        "nested Result<Option> executable failed: {:?}\nstdout:\n{}\nstderr:\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
     );
 }
 

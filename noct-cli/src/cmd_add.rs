@@ -160,6 +160,17 @@ pub fn run(args: &[String]) -> i32 {
     }
 }
 
+/// Re-reading an existing request preserves the integration metadata the
+/// user declared by hand: `noct add` has no flags for that schema yet, so
+/// silently dropping it would be drift the tool itself introduced.
+fn previous_dep(manifest_content: &str, name: &str) -> Option<crate::manifest::Dependency> {
+    crate::workspace::parse_member_manifest(Path::new("."), manifest_content)
+        .ok()?
+        .dependencies
+        .into_iter()
+        .find(|dep| dep.name == name)
+}
+
 // ── Path mode ─────────────────────────────────────────────────────────────────
 
 /// Offline sibling dependency: validate both manifests, check
@@ -232,12 +243,44 @@ fn add_path(
         return 1;
     }
 
-    // Build the dependency.
+    // Build the dependency, preserving any hand-written integration
+    // metadata from a previous request for the same package.
+    let previous = previous_dep(manifest_content, package_name);
+    let declared_integration = previous.as_ref().and_then(|old| old.integration.clone());
+    if let Some(provider_integration) = &sibling_manifest.package.integration {
+        if let Err(error) = crate::manifest::validate_integration_for_tier(
+            provider_integration,
+            dep_tier,
+            package_name,
+            0,
+        ) {
+            eprintln!("noct add: sibling integration metadata is incompatible: {error}");
+            return 1;
+        }
+        if declared_integration
+            .as_ref()
+            .is_some_and(|declared| declared != provider_integration)
+        {
+            eprintln!(
+                "noct add: declared integration metadata disagrees with sibling package `{package_name}`"
+            );
+            return 1;
+        }
+    }
     let dep = crate::manifest::Dependency {
         name: package_name.to_string(),
         req,
         tier: dep_tier,
         opt_in,
+        experimental: previous
+            .as_ref()
+            .map(|old| old.experimental)
+            .unwrap_or(dep_tier == crate::manifest::Tier::CxxShim),
+        integration: sibling_manifest
+            .package
+            .integration
+            .clone()
+            .or(declared_integration),
         source: crate::manifest::Source::Path(source_path.to_string()),
     };
 
@@ -332,7 +375,9 @@ fn add_path(
             content: None,
             tier: dep_tier,
             signed_by: None,
-            experimental: false,
+            experimental: dep.experimental,
+            opt_in: dep.opt_in,
+            integration: dep.integration.clone(),
         });
     }
 
@@ -402,12 +447,18 @@ fn add_registry(
                 return 1;
             }
         };
+    let previous = previous_dep(manifest_content, package_name);
     manifest.dependencies.retain(|d| d.name != package_name);
     manifest.dependencies.push(Dependency {
         name: package_name.to_string(),
         req,
         tier: dep_tier,
         opt_in,
+        experimental: previous
+            .as_ref()
+            .map(|old| old.experimental)
+            .unwrap_or(dep_tier == Tier::CxxShim),
+        integration: previous.and_then(|old| old.integration),
         source: Source::Registry,
     });
     let resolution_manifest =
@@ -447,14 +498,13 @@ fn add_registry(
         }
     }
 
-    // Persist the request (byte-preserving upsert, idempotent).
-    let rendered = Dependency {
-        name: package_name.to_string(),
-        req,
-        tier: dep_tier,
-        opt_in,
-        source: Source::Registry,
-    };
+    // Persist the exact request that was resolved (byte-preserving
+    // upsert, idempotent) — metadata included, not a re-derivation.
+    let rendered = manifest
+        .dependencies
+        .last()
+        .expect("request was just pushed")
+        .clone();
     let updated_manifest = match crate::workspace::upsert_member_dependency_text(
         Path::new("."),
         manifest_content,

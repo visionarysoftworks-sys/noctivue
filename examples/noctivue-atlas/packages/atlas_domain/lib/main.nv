@@ -1,0 +1,4 @@
+//! atlas_domain package entry point.
+
+fn main():
+    return

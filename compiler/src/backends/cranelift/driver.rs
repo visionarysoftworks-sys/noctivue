@@ -1591,7 +1591,7 @@ fn compile_function(
         // WHAT failed — dump the function's IR with it. Error path only,
         // so no cost on success.
         CompileError::Cranelift(format!(
-            "{e} (in function `{}`):\n{}",
+            "{e} (in function `{}`):\n{e:?}\n{}",
             nir_func.name,
             ctx.func.display()
         ))

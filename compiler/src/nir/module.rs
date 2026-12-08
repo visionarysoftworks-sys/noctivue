@@ -251,6 +251,10 @@ pub fn to_nir_text(module: &NirModule, meta: &NirText) -> Result<String, String>
             params.join(", "),
             func.sig.ret
         ));
+        if func.is_extern {
+            out.push_str("        extern\n");
+            continue;
+        }
         if func.blocks.is_empty() {
             return Err(format!(
                 "function `{}` has no blocks (lowering bug: a lowered function always has an entry block)",
@@ -361,6 +365,24 @@ functions:
             text.contains("imports:\ntypes:\n"),
             "empty sections stay present:\n{text}"
         );
+    }
+
+    #[test]
+    fn external_functions_serialize_without_a_body() {
+        let mut module = NirModule::new();
+        let id = module.new_func_id();
+        module.add_function(NirFunction::new(
+            id,
+            "host_add".to_string(),
+            FuncSig::new(vec![int_ty(), int_ty()], int_ty(), Mode::Native),
+            "host_add".to_string(),
+            true,
+        ));
+
+        let text = to_nir_text(&module, &NirText::default()).expect("external declaration renders");
+        assert!(text.contains(
+            "    @func0 host_add(Int (native), Int (native)) -> Int (native):\n        extern\n"
+        ));
     }
 
     #[test]

@@ -1,0 +1,35 @@
+//! Domain tests for incident validation and lifecycle transitions.
+
+import incident
+
+fn main():
+    match incident.create_incident(7, "Café telemetry drift"):
+        Ok(open):
+            assert(open.id == 7, "incident id is retained")
+            assert(open.revision == 0, "new incident starts at revision zero")
+            assert(incident.incident_status_name(open.status) == "open", "new incident is open")
+            assert((open.owner ?? "unassigned") == "unassigned", "new incident has no owner")
+            match incident.assign_incident(open, "Ari"):
+                Ok(assigned):
+                    assert(assigned.revision == 1, "assignment increments revision")
+                    assert(incident.incident_status_name(assigned.status) == "assigned", "assigned state")
+                    assert((assigned.owner ?? "") == "Ari", "assignment stores owner")
+                    match incident.resolve_incident(assigned):
+                        Ok(resolved):
+                            assert(resolved.revision == 2, "resolution increments revision")
+                            assert(incident.incident_status_name(resolved.status) == "resolved", "resolved state")
+                            match incident.assign_incident(resolved, "Sam"):
+                                Ok(_): assert(false, "resolved incident was reassigned")
+                                Err(_): assert(true, "invalid reassignment rejected")
+                        Err(message):
+                            assert(false, "resolution rejected: {message}")
+                Err(message):
+                    assert(false, "assignment rejected: {message}")
+        Err(message):
+            assert(false, "valid incident rejected: {message}")
+    match incident.create_incident(0, "invalid"):
+        Ok(_): assert(false, "zero id was accepted")
+        Err(_): assert(true, "zero id rejected")
+    match incident.create_incident(8, ""):
+        Ok(_): assert(false, "empty title was accepted")
+        Err(_): assert(true, "empty title rejected")

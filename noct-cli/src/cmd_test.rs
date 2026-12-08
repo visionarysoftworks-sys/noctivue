@@ -44,7 +44,7 @@ pub fn run(args: &[String]) -> i32 {
             },
             "-h" | "--help" => {
                 eprintln!("usage: noct test [filter] [--frozen] [--offline] [--index <dir>]");
-                eprintln!("  --frozen: metadata-only; the lock is checked, the store is not read");
+                eprintln!("  --frozen: verify the lock and stored trees; never fetch");
                 eprintln!("  --offline: never fetch; a missing dependency is an error");
                 eprintln!("  --index <dir>: fetch a locked dependency missing from the store");
                 return 0;

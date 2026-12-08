@@ -4,6 +4,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 
+fn shared_build_cache_dir() -> PathBuf {
+    std::env::var_os("NOCT_BUILD_CACHE")
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| std::env::temp_dir().join("noctivue-target-cache"))
+}
+
 struct TempDir(PathBuf);
 
 impl TempDir {
@@ -252,10 +259,7 @@ fn main() {
         .arg("--manifest-path")
         .arg(client.join("Cargo.toml"))
         .current_dir(&client)
-        .env(
-            "CARGO_TARGET_DIR",
-            std::env::temp_dir().join("noctivue-target-cache"),
-        );
+        .env("CARGO_TARGET_DIR", shared_build_cache_dir());
     if cfg!(target_os = "linux") {
         cargo.env("CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER", &cxx);
     }

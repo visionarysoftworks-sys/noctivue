@@ -29,8 +29,8 @@ fn change_icon(change: String) -> String:
 // ---- Async data fetch, Result-based error handling -----------------------
 
 async fetch_revenue() -> Result<[RevenuePoint], Error>:
-    let response = await http.get("/api/revenue")?
-    json.parse(response.body)
+    let response = await @http.get("/api/revenue")?
+    @json.parse(response.body)
 
 // ---- Theme (constants, SCREAMING_CASE convention) ------------------------
 

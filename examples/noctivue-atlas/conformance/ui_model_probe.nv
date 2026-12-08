@@ -1,0 +1,14 @@
+//! UI contract baseline: window state and retained drawing geometry only.
+import @ui
+
+main():
+    let config = window_config("Atlas dashboard", 1024, 768)
+    assert(config.size.width == 1024, "window width is retained")
+    assert(config.size.height == 768, "window height is retained"); let opened = open_window(config)
+    assert(opened.open, "opening updates window state"); let closed = close_window(opened)
+    assert(!closed.open, "closing updates window state"); let bounds = rect(2, 3, 200, 40)
+    let accent = rgb(12, 34, 56)
+    assert(bounds.origin.x == 2 && bounds.origin.y == 3, "rectangle origin is retained")
+    assert(bounds.width == 200 && bounds.height == 40, "rectangle size is retained")
+    assert(accent.red == 12 && accent.alpha == 255, "color channels are retained")
+    println("ui-model-ok")

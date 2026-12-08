@@ -1,27 +1,27 @@
-//! nestpkg language servicing (`nestpkg.nvpm` manifests + `nestpkg.lock`
-//! lockfiles) for the shared single-binary LSP server.
+//! nestpkg language servicing (`nestpkg.nvpm`, `nestpkg.workspace`, and
+//! `nestpkg.lock`) for the shared single-binary LSP server.
 //!
 //! Same binary and same VSIX as the `.nv` language: the server routes by
 //! URI filename, the VS Code extension contributes a second language ID
 //! (`nestpkg`) in the same package. No separate extension, no second
 //! server process (TOOLCHAIN.md "One official X").
 //!
-//! Feature scope (Phase 1):
+//! Current M1–M6 editor support:
 //! - diagnostics from the shared `nestpkg` parser (one parser for CLI+LSP)
-//! - completion for sections, keys, and fixed value sets (tiers, bools)
-//! - hover cards explaining keys, tiers, and version-requirement forms
-//! - document symbols (sections + dependency entries)
+//! - completion for package, lock, and workspace sections/keys/value sets
+//! - hover cards for package, lock, workspace, tier, and version concepts
+//! - document symbols for sections, workspace members, and dependencies
 //! - formatting: canonical `serialize_*` when the file parses, else a
 //!   safe trailing-whitespace normalization (never corrupts invalid files)
 //!
-//! Deliberately OUT of scope here: manifest↔lock drift lenses (needs
-//! workspace file I/O + `check_lock_current` wiring — CLI `build` owns
-//! that today), rename-across-files, and registry-aware dependency-name
+//! Deliberately OUT of scope here: manifest↔lock drift diagnostics (still
+//! needs workspace file loading + `check_lock_current` wiring — CLI `build`
+//! owns that today), rename-across-files, and registry-aware dependency-name
 //! completion.
 
 use lsp_types::*;
 
-use nestpkg::{parse_lockfile, parse_manifest};
+use nestpkg::{parse_lockfile, parse_manifest, parse_workspace_manifest};
 
 // ── URI routing ─────────────────────────────────────────────────────────────
 
@@ -41,8 +41,14 @@ pub fn is_lock_uri(uri: &Uri) -> bool {
     path.ends_with("nestpkg.lock")
 }
 
+pub fn is_workspace_uri(uri: &Uri) -> bool {
+    let s = uri.as_str();
+    let path = s.split('?').next().unwrap_or(s);
+    path.ends_with("nestpkg.workspace")
+}
+
 pub fn is_nestpkg_uri(uri: &Uri) -> bool {
-    is_manifest_uri(uri) || is_lock_uri(uri)
+    is_manifest_uri(uri) || is_lock_uri(uri) || is_workspace_uri(uri)
 }
 
 // ── Diagnostics ─────────────────────────────────────────────────────────────
@@ -67,8 +73,27 @@ pub fn diagnostics_for_uri(uri: &Uri, text: &str) -> Vec<Diagnostic> {
         manifest_diagnostics(text)
     } else if is_lock_uri(uri) {
         lock_diagnostics(text)
+    } else if is_workspace_uri(uri) {
+        workspace_diagnostics(text)
     } else {
         Vec::new()
+    }
+}
+
+fn workspace_diagnostics(text: &str) -> Vec<Diagnostic> {
+    match parse_workspace_manifest(text) {
+        Ok(_) => Vec::new(),
+        Err(e) => vec![Diagnostic {
+            range: range_for_error_line(text, e.line),
+            severity: Some(DiagnosticSeverity::ERROR),
+            code: None,
+            code_description: None,
+            source: Some("nestpkg".to_string()),
+            message: format!("invalid workspace manifest: {e}"),
+            related_information: None,
+            tags: None,
+            data: None,
+        }],
     }
 }
 
@@ -167,6 +192,7 @@ const TIERS: &[(&str, &str)] = &[
 /// Context-sensitive completions for manifests and lockfiles.
 pub fn get_completions(uri: &Uri, text: &str, position: Position) -> Vec<CompletionItem> {
     let is_lock = is_lock_uri(uri);
+    let is_workspace = is_workspace_uri(uri);
     let lines: Vec<&str> = text.lines().collect();
     let line_idx = position.line as usize;
     let current = lines.get(line_idx).copied().unwrap_or("");
@@ -198,6 +224,52 @@ pub fn get_completions(uri: &Uri, text: &str, position: Position) -> Vec<Complet
         }
     }
 
+    if is_workspace {
+        if indent == 0 {
+            return vec![completion_item(
+                "workspace:",
+                "Workspace root manifest.",
+                None,
+            )];
+        }
+        if indent == 4 {
+            return vec![
+                completion_item("members:", "Workspace package directories.", None),
+                completion_item(
+                    "dependencies:",
+                    "Dependencies shared by workspace members.",
+                    None,
+                ),
+            ];
+        }
+        if section.as_deref() == Some("workspace") && indent >= 12 {
+            return vec![
+                completion_item("version:", "Caret or exact version requirement.", None),
+                completion_item("tier:", "Dependency trust tier.", None),
+                completion_item("path:", "Path source.", None),
+                completion_item("git:", "Git source URL.", None),
+            ];
+        }
+        if section.as_deref() == Some("workspace") {
+            let parent = lines
+                .iter()
+                .take(line_idx)
+                .rev()
+                .find(|line| line_indent(line) == 4)
+                .map(|line| line.trim());
+            if parent == Some("members:") {
+                return vec![CompletionItem {
+                    label: "member path".to_string(),
+                    kind: Some(CompletionItemKind::FILE),
+                    detail: Some("Relative package directory; must stay inside workspace.".into()),
+                    insert_text: Some("- ".to_string()),
+                    ..Default::default()
+                }];
+            }
+        }
+        return Vec::new();
+    }
+
     if is_lock {
         if indent == 0 {
             return vec![
@@ -215,8 +287,18 @@ pub fn get_completions(uri: &Uri, text: &str, position: Position) -> Vec<Complet
                 completion_item("rev:", "Pinned git revision.", None),
                 completion_item("content:", "sha256:<64 hex> integrity hash.", None),
                 completion_item("tier:", "Trust tier (native, c-shim, …).", None),
+                completion_item(
+                    "opt_in:",
+                    "Carried tier-5 direct opt-in (true/false).",
+                    None,
+                ),
                 completion_item("signed_by:", "Publisher key-id.", None),
                 completion_item("experimental:", "true/false (cxx-shim default).", None),
+                completion_item(
+                    "integration:",
+                    "M7 artifacts/descriptor/link/provenance/build.",
+                    None,
+                ),
             ];
         }
         return Vec::new();
@@ -245,6 +327,12 @@ pub fn get_completions(uri: &Uri, text: &str, position: Position) -> Vec<Complet
                     completion_item("version:", "Caret `1.2.3` or exact `=1.2.3`.", None),
                     completion_item("tier:", "Trust tier (default native).", None),
                     completion_item("opt_in:", "Required true with foreign-runtime.", None),
+                    completion_item("experimental:", "true/false (cxx-shim default).", None),
+                    completion_item(
+                        "integration:",
+                        "M7 shared integration metadata block.",
+                        None,
+                    ),
                     completion_item("path:", "Sibling-tree source.", None),
                     completion_item("git:", "VCS source URL.", None),
                     completion_item("rev:", "Pinned VCS revision.", None),
@@ -347,7 +435,7 @@ fn lookup_hover(word: &str, is_lock: bool) -> Option<Hover> {
 }
 
 /// Hover over the key/value under the cursor for manifests + lockfiles.
-pub fn get_hover(text: &str, position: Position, is_lock: bool) -> Option<Hover> {
+pub fn get_hover(uri: &Uri, text: &str, position: Position) -> Option<Hover> {
     let line = text.lines().nth(position.line as usize)?;
     let col = position.character as usize;
     let chars: Vec<char> = line.chars().collect();
@@ -374,17 +462,107 @@ pub fn get_hover(text: &str, position: Position, is_lock: bool) -> Option<Hover>
     // Strip quotes for quoted scalars.
     let word = word.trim_matches('"');
     // Keys keep their colon form for section lookup; try both.
-    if let Some(h) = lookup_hover(word, is_lock) {
+    if let Some(h) = lookup_hover(&word, is_lock_uri(uri)) {
         return Some(h);
     }
-    lookup_hover(&format!("{word}:"), is_lock)
+    if is_workspace_uri(uri) {
+        return match word {
+            "workspace" => Some(hover_card(
+                "workspace:",
+                "Workspace root configuration. Lists member packages and shared dependencies; dependency and member validation is provided by the same parser used by the CLI.",
+            )),
+            "members" => Some(hover_card(
+                "members:",
+                "Relative package directories. Paths must remain inside the workspace root.",
+            )),
+            _ => lookup_hover(&format!("{word}:"), false),
+        };
+    }
+    lookup_hover(&format!("{word}:"), is_lock_uri(uri))
 }
 
 // ── Document symbols ────────────────────────────────────────────────────────
 
 /// Sections + dependency entries. Line-scanned (like the `.nv` symbols)
 /// so broken files still outline.
-pub fn document_symbols(text: &str, is_lock: bool) -> Vec<DocumentSymbol> {
+pub fn document_symbols(uri: &Uri, text: &str) -> Vec<DocumentSymbol> {
+    if is_workspace_uri(uri) {
+        return workspace_document_symbols(text);
+    }
+    document_symbols_for_package(text, is_lock_uri(uri))
+}
+
+fn workspace_document_symbols(text: &str) -> Vec<DocumentSymbol> {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut children = Vec::new();
+    let mut workspace_range = None;
+    for (idx, line) in lines.iter().enumerate() {
+        let trimmed = line.trim();
+        let indent = line_indent(line);
+        let range = Range::new(
+            Position::new(idx as u32, indent as u32),
+            Position::new(idx as u32, line.chars().count() as u32),
+        );
+        if indent == 0 && trimmed == "workspace:" {
+            workspace_range = Some(range);
+        } else if indent == 4 && (trimmed == "members:" || trimmed == "dependencies:") {
+            children.push(DocumentSymbol {
+                name: trimmed.trim_end_matches(':').to_string(),
+                detail: None,
+                kind: SymbolKind::MODULE,
+                tags: None,
+                deprecated: None,
+                range,
+                selection_range: range,
+                children: None,
+            });
+        } else if indent == 8 && trimmed.starts_with("- ") {
+            let name = trimmed.trim_start_matches("- ").trim_matches('"');
+            children.push(DocumentSymbol {
+                name: name.to_string(),
+                detail: Some("Workspace member".to_string()),
+                kind: SymbolKind::PACKAGE,
+                tags: None,
+                deprecated: None,
+                range,
+                selection_range: range,
+                children: None,
+            });
+        } else if indent == 8 && trimmed.ends_with(':') && !trimmed.starts_with("- ") {
+            let name = trimmed.trim_end_matches(':');
+            children.push(DocumentSymbol {
+                name: name.to_string(),
+                detail: Some("Shared dependency".to_string()),
+                kind: SymbolKind::PACKAGE,
+                tags: None,
+                deprecated: None,
+                range,
+                selection_range: range,
+                children: None,
+            });
+        }
+    }
+    workspace_range
+        .map(|range| {
+            vec![DocumentSymbol {
+                name: "workspace".to_string(),
+                detail: None,
+                kind: SymbolKind::MODULE,
+                tags: None,
+                deprecated: None,
+                range,
+                selection_range: range,
+                children: if children.is_empty() {
+                    None
+                } else {
+                    Some(children)
+                },
+            }]
+        })
+        .unwrap_or_default()
+}
+
+fn document_symbols_for_package(text: &str, is_lock: bool) -> Vec<DocumentSymbol> {
     let lines: Vec<&str> = text.lines().collect();
     let mut out = Vec::new();
     let mut current_section: Option<(String, Range)> = None;
@@ -496,6 +674,8 @@ pub fn formatting(uri: &Uri, text: &str) -> Vec<TextEdit> {
         nestpkg::parse_lockfile(text)
             .ok()
             .map(|l| nestpkg::serialize_lockfile(&l))
+    } else if is_workspace_uri(uri) {
+        None
     } else {
         None
     };
@@ -524,7 +704,55 @@ mod tests {
         assert!(!is_manifest_uri(&uri("file:///proj/nestpkg.lock")));
         assert!(is_lock_uri(&uri("file:///proj/nestpkg.lock")));
         assert!(!is_lock_uri(&uri("file:///proj/Cargo.lock")));
+        assert!(is_workspace_uri(&uri("file:///proj/nestpkg.workspace")));
         assert!(!is_manifest_uri(&uri("file:///proj/main.nv")));
+    }
+
+    #[test]
+    fn workspace_diagnostics_completions_hover_and_symbols_are_routed() {
+        let workspace_uri = uri("file:///proj/nestpkg.workspace");
+        let valid = "workspace:\n    members:\n        - apps/app\n    dependencies:\n        shared:\n            version: 1.0.0\n";
+        assert!(diagnostics_for_uri(&workspace_uri, valid).is_empty());
+        let bad = "workspace:\n    members:\n        - ../outside\n";
+        let diagnostics = diagnostics_for_uri(&workspace_uri, bad);
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(diagnostics[0].range.start.line, 2);
+
+        let completions = get_completions(
+            &workspace_uri,
+            "workspace:\n    members:\n        ",
+            Position::new(2, 8),
+        );
+        assert!(completions.iter().any(|item| item.label == "member path"));
+        let dependency_completions = get_completions(
+            &workspace_uri,
+            "workspace:\n    dependencies:\n        shared:\n            ",
+            Position::new(3, 12),
+        );
+        assert!(dependency_completions
+            .iter()
+            .any(|item| item.label == "version:"));
+
+        let hover = get_hover(
+            &workspace_uri,
+            "workspace:\n    members:\n",
+            Position::new(0, 3),
+        )
+        .expect("workspace hover");
+        let rendered = match hover.contents {
+            HoverContents::Markup(markup) => markup.value,
+            _ => panic!("expected markdown hover"),
+        };
+        assert!(rendered.contains("Workspace root configuration"));
+
+        let symbols = document_symbols(&workspace_uri, valid);
+        assert_eq!(symbols[0].name, "workspace");
+        assert!(symbols[0]
+            .children
+            .as_ref()
+            .unwrap()
+            .iter()
+            .any(|symbol| symbol.name == "apps/app"));
     }
 
     #[test]
@@ -567,14 +795,19 @@ mod tests {
     #[test]
     fn hover_explains_tier_and_version() {
         let text = "dependencies:\n    a:\n        version: 1.0.0\n        tier: foreign-runtime\n";
-        let h = get_hover(text, Position::new(3, 16), false).expect("tier hover");
+        let h = get_hover(&uri("file:///p/nestpkg.nvpm"), text, Position::new(3, 16))
+            .expect("tier hover");
         let val = match h.contents {
             HoverContents::Markup(m) => m.value,
             _ => panic!("expected markup"),
         };
         assert!(val.contains("foreign-runtime"));
-        let v = get_hover("package:\n    version: 1.0.0\n", Position::new(1, 8), false)
-            .expect("version hover");
+        let v = get_hover(
+            &uri("file:///p/nestpkg.nvpm"),
+            "package:\n    version: 1.0.0\n",
+            Position::new(1, 8),
+        )
+        .expect("version hover");
         let val = match v.contents {
             HoverContents::Markup(m) => m.value,
             _ => panic!("expected markup"),
@@ -586,7 +819,7 @@ mod tests {
     fn symbols_outline_deps() {
         let text =
             "package:\n    name: myapp\n    version: 0.1.0\ndependencies:\n    http: 1.2.0\n";
-        let syms = document_symbols(text, false);
+        let syms = document_symbols(&uri("file:///p/nestpkg.nvpm"), text);
         assert_eq!(syms.len(), 2);
         let deps = syms
             .iter()

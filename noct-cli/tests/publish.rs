@@ -665,6 +665,23 @@ fn publish_dry_run_refuses_unsigned_non_native_tier() {
 }
 
 #[test]
+fn publish_rejects_provider_metadata_for_a_different_tier() {
+    let dir = scratch_dir();
+    let manifest = "package:\n    name: c_provider\n    version: 1.0.0\n    integration:\n        descriptor:\n            kind: c-headers\n            headers:\n                - include/provider.h\n";
+    std::fs::write(dir.join("nestpkg.nvpm"), manifest).expect("write manifest");
+
+    let out = run_cli_in_unsigned(&dir, &["publish", "--dry-run"]);
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("integration metadata is incompatible"),
+        "{stderr}"
+    );
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("ready to publish"));
+    cleanup(&dir);
+}
+
+#[test]
 fn publish_sbom_contains_root_and_path_dep_with_correct_hashes() {
     // SBOM covers the closure: root (computed tarball hash) plus every
     // locked dependency (path entries carry null hash/signer by design).

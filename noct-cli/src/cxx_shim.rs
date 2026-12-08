@@ -113,6 +113,7 @@ impl CxxType {
 #[derive(Debug)]
 pub struct GeneratedShim {
     pub library: String,
+    pub headers: Vec<String>,
     pub cpp: String,
     pub noct: String,
 }
@@ -123,6 +124,7 @@ pub fn generate(json: &str) -> Result<GeneratedShim, String> {
     validate(&spec)?;
     Ok(GeneratedShim {
         library: spec.library.clone(),
+        headers: spec.headers.clone(),
         cpp: generate_cpp(&spec),
         noct: generate_noct(&spec),
     })

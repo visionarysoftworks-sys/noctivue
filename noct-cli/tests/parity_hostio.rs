@@ -8,11 +8,10 @@
 //! [E1002] panic: …` vs `VM error: …`), while the trap message core
 //! (e.g. `non-negative`) is shared.
 //!
-//! Native (`noct build`) coverage lives in `native_build.rs`, which owns
-//! the `BUILD_LOCK` serializing the shared cargo target dir — this file
-//! deliberately never invokes `noct build` (a second build-calling test
-//! binary would race on the same `noctivue_shim` output; see that file's
-//! header). VM-only builtins (aggregate returns) fail `noct build`
+//! Native (`noct build`) coverage lives in `native_build.rs`, which
+//! serializes native builds to limit shared Cargo-cache contention. This
+//! file avoids native links because they are expensive. VM-only builtins
+//! (aggregate returns) fail `noct build`
 //! loudly; those contract checks are `native_build.rs`'s
 //! `native_build_rejects_vm_only_hostio_loudly`, not here.
 //!

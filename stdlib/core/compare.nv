@@ -1,9 +1,9 @@
-//! core/compare — equality and ordering helpers for primitives.
+//! core/compare — exact equality and ordering helpers for primitives.
 //!
-//! Status: runnable (M3 foundation, stdlib/SPEC.md §5.3). String helpers
-//! live in strings/string.nv (string_eq); this module owns Int/Float/Bool/
-//! Char. Clamping lives in math/basic.nv (clamp_int) — there is exactly
-//! one clamp, SPEC.md §10.
+//! String equality lives in strings/string.nv. This module owns Int,
+//! Float, Bool, and Char comparisons. Float operations use the runtime's
+//! ordinary IEEE-style comparison semantics; NaN is unequal to itself and
+//! neither less nor greater than another value.
 
 /// Int equality.
 fn int_eq(a: Int, b: Int) -> Bool:
@@ -40,3 +40,31 @@ fn float_lt(a: Float, b: Float) -> Bool:
 /// Float less-than-or-equal. [+Float] Native: yes (S3).
 fn float_le(a: Float, b: Float) -> Bool:
     a <= b
+
+/// Int less-than-or-equal.
+fn int_le(a: Int, b: Int) -> Bool:
+    a <= b
+
+/// Int greater-than.
+fn int_gt(a: Int, b: Int) -> Bool:
+    a > b
+
+/// Int greater-than-or-equal.
+fn int_ge(a: Int, b: Int) -> Bool:
+    a >= b
+
+/// Float greater-than.
+fn float_gt(a: Float, b: Float) -> Bool:
+    a > b
+
+/// Float greater-than-or-equal.
+fn float_ge(a: Float, b: Float) -> Bool:
+    a >= b
+
+/// Char less-than.
+fn char_lt(a: Char, b: Char) -> Bool:
+    a < b
+
+/// Char greater-than-or-equal.
+fn char_ge(a: Char, b: Char) -> Bool:
+    a >= b

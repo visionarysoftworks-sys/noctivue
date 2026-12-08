@@ -1,0 +1,11 @@
+//! Application workflows built from the Atlas domain package.
+
+import atlas_domain::incident::assign_incident
+import atlas_domain::incident::create_incident
+import atlas_domain::incident::incident_summary
+import atlas_domain::incident::resolve_incident
+
+/// Create, assign, and resolve one incident, returning its summary.
+export fn resolve_field_incident(id: Int, title: String, owner: String) -> Result<String, String>:
+    let incident = create_incident(id, title)?; let assigned = assign_incident(incident, owner)?
+    let resolved = resolve_incident(assigned)?; Ok(incident_summary(resolved))

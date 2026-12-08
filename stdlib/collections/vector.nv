@@ -1,18 +1,18 @@
-//! collections/vector — Dynamic array with length/element access.
+//! collections/vector — monomorphic Int list helpers.
 //!
-//! Status: runnable (M3 foundation). Provides Int array, iterator, and
-//! slice operations. Unlike list, supports growth in future M4 (C5). Mirrors
-//! array.nv but without Copyable/Rentable duplication semantics.
+//! Status: runnable read-only subset.  The current runtime model represents
+//! vectors as [Int]; this module provides no separate vector type, growth
+//! primitive, generic element type, or Map/Set behavior.
 
-/// Number of elements. Native: yes.
+/// Number of elements.
 fn vec_len(xs: [Int]) -> Int:
     xs.length
 
-/// True when the array holds no elements.
+/// True when the vector has no elements.
 fn vec_is_empty(xs: [Int]) -> Bool:
     xs.length == 0
 
-/// Element at i, or None when i is out of bounds (never panics).
+/// Element at i, or None when i is negative or out of bounds.
 fn vec_get(xs: [Int], i: Int) -> Option<Int>:
     if i < 0:
         None
@@ -28,7 +28,10 @@ fn vec_first(xs: [Int]) -> Option<Int>:
 
 /// Last element, or None when empty.
 fn vec_last(xs: [Int]) -> Option<Int>:
-    vec_get(xs, xs.length - 1)
+    if xs.length == 0:
+        None
+    else:
+        Some(xs[xs.length - 1])
 
 /// True when v occurs in xs.
 fn vec_contains(xs: [Int], v: Int) -> Bool:
@@ -75,13 +78,12 @@ fn vec_count_if(xs: [Int], pred: (Int) -> Bool) -> Int:
             count = count + 1
     count
 
-/// First index of v, or None when absent (never panics).
+/// Index of the first occurrence of v, or None when absent.
 fn vec_index_of(xs: [Int], v: Int) -> Option<Int>:
-    var i = 0
-    var found = 0 - 1
+    var i = 0; var found = 0 - 1
     while i < xs.length:
-        if xs[i] == v:
-            if found == 0 - 1:
+        if found == 0 - 1:
+            if xs[i] == v:
                 found = i
         i = i + 1
     if found == 0 - 1:
@@ -89,28 +91,28 @@ fn vec_index_of(xs: [Int], v: Int) -> Option<Int>:
     else:
         Some(found)
 
-/// True when elements are in non-decreasing order (vacuously true when empty).
+/// True when elements are in non-decreasing order.
 fn vec_is_sorted(xs: [Int]) -> Bool:
     var i = 1
-    var ok = true
     while i < xs.length:
         if xs[i] < xs[i - 1]:
-            ok = false
+            return false
         i = i + 1
-    ok
+    true
 
-/// Binary search over an ascending-sorted array. Some(index) when present,
-/// None when absent or empty (never panics).
+/// Binary search for v in an ascending-sorted vector.
 fn vec_binary_search(xs: [Int], v: Int) -> Option<Int>:
-    var lo = 0
-    var hi = xs.length - 1
-    while lo <= hi:
-        let mid = (lo + hi) / 2
-        if xs[mid] == v:
-            return Some(mid)
-        else:
-            if xs[mid] < v:
-                lo = mid + 1
+    if xs.length == 0:
+        None
+    else:
+        var lo = 0; var hi = xs.length - 1
+        while lo <= hi:
+            let mid = lo + (hi - lo) / 2
+            if xs[mid] == v:
+                return Some(mid)
             else:
-                hi = mid - 1
-    None
+                if xs[mid] < v:
+                    lo = mid + 1
+                else:
+                    hi = mid - 1
+        None

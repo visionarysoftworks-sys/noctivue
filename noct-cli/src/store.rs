@@ -545,9 +545,21 @@ impl Store {
     ///
     /// Order of business: cheap validity first (the recorded
     /// fingerprint, memoized in-process), full content hash only when
-    /// that is not conclusive, `--frozen` callers simply do not come
-    /// here. Every failure is a named, actionable string.
+    /// that is not conclusive. Every failure is a named, actionable string.
     pub fn verify_tree(&self, locked: &LockedPackage) -> Result<(), String> {
+        self.verify_tree_with_full_reverify(locked, false)
+    }
+
+    /// Verify the actual tree bytes without trusting the fingerprint fast path.
+    pub fn verify_tree_full(&self, locked: &LockedPackage) -> Result<(), String> {
+        self.verify_tree_with_full_reverify(locked, true)
+    }
+
+    fn verify_tree_with_full_reverify(
+        &self,
+        locked: &LockedPackage,
+        full_reverify: bool,
+    ) -> Result<(), String> {
         let hex = content_hex(locked.content.as_deref().unwrap_or_default())
             .ok_or_else(|| format!("lock entry `{}` has no usable content hash", locked.name))?;
         let tree = self.tree_path(hex);
@@ -593,7 +605,7 @@ impl Store {
         // exact fingerprint cleared a FULL content hash earlier in this
         // same process (the case where the record itself could not be
         // rewritten — a read-only store root, say).
-        if full_reverify_requested() {
+        if full_reverify || full_reverify_requested() {
             let content = content_hash(&tree, &files)?;
             TREE_HASHES.fetch_add(1, Ordering::Relaxed);
             if content != record.tree {
@@ -655,6 +667,15 @@ impl Store {
     /// user's own directory), so they are never `Ready` — callers skip
     /// them rather than fetch (see `cmd_get`).
     pub fn state(&self, locked: &LockedPackage) -> StoreState {
+        self.state_with_full_reverify(locked, false)
+    }
+
+    /// Classify a locked package after hashing the extracted tree contents.
+    pub fn state_full_reverify(&self, locked: &LockedPackage) -> StoreState {
+        self.state_with_full_reverify(locked, true)
+    }
+
+    fn state_with_full_reverify(&self, locked: &LockedPackage, full_reverify: bool) -> StoreState {
         let Some(hex) = content_hex(locked.content.as_deref().unwrap_or_default()) else {
             return StoreState::NeedsFetch(format!(
                 "lock entry `{}` has no usable content hash — bytes the lock cannot name are bytes nobody can verify",
@@ -682,7 +703,12 @@ impl Store {
                 display(&point)
             ));
         }
-        match self.verify_tree(locked) {
+        let verification = if full_reverify {
+            self.verify_tree_full(locked)
+        } else {
+            self.verify_tree(locked)
+        };
+        match verification {
             Ok(()) => StoreState::Ready,
             Err(e) => StoreState::NeedsFetch(e),
         }
@@ -1063,6 +1089,8 @@ mod tests {
             tier: crate::manifest::Tier::Native,
             signed_by: Some("key:4242".to_string()),
             experimental: false,
+            opt_in: false,
+            integration: None,
         }
     }
 

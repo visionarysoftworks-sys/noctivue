@@ -1,45 +1,72 @@
-//! time/duration — a millisecond time span (no clock needed).
+//! time/duration — pure millisecond-span values.
 //!
-//! Status: runnable (M3 foundation, stdlib/SPEC.md §5.11). Pure value
-//! arithmetic over a struct — no syscalls, no builtins. Wall-clock
-//! readers (clock/instant/timezone) stay reserved: they need OS access.
+//! A duration is an exact signed count of whole milliseconds.  Negative
+//! values are supported and are interpreted as spans before zero, not as
+//! invalid durations.  There is no clock, calendar, timezone, or wall-time
+//! behavior in this module.
+//!
+//! Int is represented as i128 by the source interpreter and VM.  Arithmetic
+//! overflow guarantees are not exposed consistently enough for this pure
+//! module to enforce a portable contract, and i128 boundary behavior across
+//! every backend is not verified here.  Therefore this module preserves the
+//! existing arithmetic behavior and does not claim saturation, wrapping, or
+//! panic semantics for overflow.  Callers must keep values within a range
+//! appropriate to their chosen backend.
+//!
+//! All arithmetic is straight-line or constant-time; no heap allocation or
+//! clock work is involved.
 
-/// A span of time, stored as whole milliseconds (may be negative).
+/// A span of whole milliseconds.  The millisecond value may be negative.
 Duration:
     millis: Int
 
-/// Build from whole milliseconds.
+/// Construct a span from an exact whole-millisecond count.
 fn duration_from_millis(ms: Int) -> Duration:
     Duration { millis: ms }
 
-/// The zero span.
+/// The span containing exactly zero milliseconds.
 fn duration_zero() -> Duration:
     Duration { millis: 0 }
 
-/// Whole milliseconds in the span.
+/// Return the exact signed millisecond count stored in a span.
 fn duration_as_millis(d: Duration) -> Int:
     d.millis
 
-/// True when the span is zero.
+/// True exactly when the span contains zero milliseconds.
 fn duration_is_zero(d: Duration) -> Bool:
     d.millis == 0
 
-/// Span addition.
+/// Add two spans.
+///
+/// The result is a Duration in millisecond arithmetic.  Negative values are
+/// valid.  Overflow behavior is implementation/backend-defined; this module
+/// does not add a saturation or wrapping policy.
 fn duration_add(a: Duration, b: Duration) -> Duration:
     Duration { millis: a.millis + b.millis }
 
-/// Span subtraction.
+/// Subtract b from a.
+///
+/// Subtracting a negative span is allowed.  Overflow behavior is
+/// implementation/backend-defined; this module does not add a saturation or
+/// wrapping policy.
 fn duration_sub(a: Duration, b: Duration) -> Duration:
     Duration { millis: a.millis - b.millis }
 
 /// Scale a span by an integer factor.
+///
+/// A factor of zero produces the zero Duration.  Negative factors and
+/// negative spans are valid.  Overflow behavior is implementation/
+/// backend-defined; this module does not add a saturation or wrapping policy.
 fn duration_scale(d: Duration, factor: Int) -> Duration:
     Duration { millis: d.millis * factor }
 
-/// Span equality.
+/// True exactly when both spans store the same millisecond count.
 fn duration_eq(a: Duration, b: Duration) -> Bool:
     a.millis == b.millis
 
-/// Strict span ordering.
+/// True exactly when a is strictly less than b in millisecond order.
+///
+/// Ordering is numeric: every negative duration sorts below every zero or
+/// positive duration, and -2000 is less than -1000.
 fn duration_lt(a: Duration, b: Duration) -> Bool:
     a.millis < b.millis

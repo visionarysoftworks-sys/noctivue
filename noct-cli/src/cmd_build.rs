@@ -10,9 +10,9 @@
 //! `noct build --emit-nir` writes the canonical `.nvir` text dump
 //! (NIR.md §7.1) and stops. Emission happens right after lowering, so
 //! inspecting IR never pays for — or depends on — a native toolchain:
-//! no staging dir, no codegen, no cargo. The bare flag writes
-//! `<entry-stem>.nvir` beside the entry file; `=<path>` writes exactly
-//! there. There is deliberately no stdout form: a dump that scrolls past
+//! no staging dir, no codegen, no cargo. The bare flag writes into
+//! `.noct/artifacts/<profile>/target-independent/nir/ir/<package>/`;
+//! `=<path>` writes exactly there. There is deliberately no stdout form: a dump that scrolls past
 //! is not diffable, and being able to `git diff` a dump is the point.
 //! A program that does not compile writes nothing (NIR.md §7.1 — a
 //! partial dump that looks plausible is worse than no file).
@@ -61,13 +61,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Cargo target cache shared across ALL `noct build` invocations on this
-/// machine: `<temp>/noctivue-target-cache`. Without this, every build
-/// would recompile `runtime-native` from scratch (fresh staging dir =
-/// fresh fingerprints). Cargo's target-dir locking serializes concurrent
-/// builds safely; stale cache is cargo's own invalidation problem, and
-/// cargo is good at it.
-fn shared_target_dir() -> PathBuf {
-    std::env::temp_dir().join("noctivue-target-cache")
+/// machine: `<temp>/noctivue-target-cache`, unless `NOCT_BUILD_CACHE`
+/// selects another cache root. Cargo locks compilation of shared
+/// dependencies; each build uses a unique shim target so the final
+/// executable cannot race another invocation's copy.
+pub(crate) fn shared_target_dir() -> PathBuf {
+    std::env::var_os("NOCT_BUILD_CACHE")
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| std::env::temp_dir().join("noctivue-target-cache"))
 }
 
 /// Absolute path to the `runtime-native` crate source, baked at compile
@@ -88,9 +90,7 @@ fn runtime_native_dir() -> PathBuf {
 fn usage() {
     eprintln!("usage: noct build [file.nv...] [-o <out.exe>] [--backend <auto|cranelift|llvm|wasm>] [--intent <name>] [--release] [--frozen] [--offline] [--index <dir>] [--emit-nir[=<path>]] [--emit-object[=<path>] [--target <triple>] [--freestanding]] [--emit-wasm[=<path>] [--target wasm32-unknown-unknown]]");
     eprintln!("  multiple files concatenate in order, entry point last (tank libraries first)");
-    eprintln!(
-        "  --frozen: fail if nestpkg.lock is missing or stale (reproducible builds; metadata-only)"
-    );
+    eprintln!("  --frozen: require a current lock and verified store contents; never fetch");
     eprintln!("  --offline: never fetch; a dependency missing from the store is an error");
     eprintln!("  --index <dir>: fetch a locked dependency missing from the store while building");
     eprintln!(
@@ -105,28 +105,14 @@ fn usage() {
     eprintln!("  --emit-wasm[=<path>]: emit a WebAssembly module (selects the WASM backend)");
 }
 
-/// Default dump location for a bare `--emit-nir`: the entry file's stem
-/// **beside the entry file**, not in the CWD — `noct build --emit-nir
-/// lib/main.nv` must not scatter `main.nvir` into wherever the user
-/// happened to run from. `files` is what the module graph actually read
-/// (path + line offset); we prefer it over argv order because an argv
-/// path that resolved through a directory module has no useful stem.
-fn default_nir_path(files: &[(String, usize)]) -> PathBuf {
-    let last = files.last().map(|(p, _)| p.as_str()).unwrap_or("module.nv");
-    let path = Path::new(last);
-    let stem = path
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "module".to_string());
-    let mut out = path
-        .parent()
-        .map(|p| p.to_path_buf())
-        .unwrap_or_else(|| PathBuf::from("."));
-    out.push(format!("{stem}.nvir"));
-    out
-}
-
-fn default_object_path(files: &[(String, usize)], target: Option<&str>) -> PathBuf {
+fn default_artifact_path(
+    files: &[(String, usize)],
+    release: bool,
+    target: &str,
+    backend: &str,
+    product: &str,
+    extension: &str,
+) -> Result<PathBuf, String> {
     let last = files
         .last()
         .map(|(path, _)| path.as_str())
@@ -136,35 +122,47 @@ fn default_object_path(files: &[(String, usize)], target: Option<&str>) -> PathB
         .file_stem()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| "module".to_string());
-    let extension = if cfg!(windows) || target.is_some_and(|triple| triple.contains("windows")) {
+    let package = manifest_package()
+        .map(|(name, _)| name)
+        .unwrap_or_else(|| stem.clone());
+    let filename = if extension.is_empty() {
+        stem
+    } else {
+        format!("{stem}.{extension}")
+    };
+    let profile = if release { "release" } else { "debug" };
+    crate::artifacts::output_path(
+        Path::new("."),
+        profile,
+        target,
+        backend,
+        product,
+        &package,
+        &filename,
+    )
+}
+
+fn create_artifact_parent(path: &Path) -> Result<(), String> {
+    let Some(parent) = path.parent() else {
+        return Ok(());
+    };
+    std::fs::create_dir_all(parent).map_err(|error| {
+        format!(
+            "cannot create artifact directory {}: {error}",
+            parent.display()
+        )
+    })
+}
+
+fn object_extension(target: Option<&str>) -> &'static str {
+    let windows_target = target
+        .map(|triple| triple.contains("windows"))
+        .unwrap_or(cfg!(windows));
+    if windows_target {
         "obj"
     } else {
         "o"
-    };
-    let mut output = path
-        .parent()
-        .map(|parent| parent.to_path_buf())
-        .unwrap_or_else(|| PathBuf::from("."));
-    output.push(format!("{stem}.{extension}"));
-    output
-}
-
-fn default_wasm_path(files: &[(String, usize)]) -> PathBuf {
-    let last = files
-        .last()
-        .map(|(path, _)| path.as_str())
-        .unwrap_or("module.nv");
-    let path = Path::new(last);
-    let stem = path
-        .file_stem()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "module".to_string());
-    let mut output = path
-        .parent()
-        .map(|parent| parent.to_path_buf())
-        .unwrap_or_else(|| PathBuf::from("."));
-    output.push(format!("{stem}.wasm"));
-    output
+    }
 }
 
 /// `(name, version)` from the manifest, for the dump header. A missing or
@@ -177,54 +175,33 @@ fn manifest_package() -> Option<(String, String)> {
     Some((manifest.package.name, manifest.package.version.to_string()))
 }
 
-fn check_frozen() -> Result<(), String> {
-    // Reproducible-build gate for `--frozen`: the lock is the build
-    // input — a missing or stale lock errors (prompting `add`), never
-    // silently re-resolves. Skips when no manifest is present
-    // (single-file use has no package context) and when the manifest
-    // declares no dependencies (nothing to freeze). Pure
-    // manifest-vs-lock check only (no cache I/O): cache staleness is
-    // `require_package_current`'s job, not `--frozen`'s.
-    let workspace_context = crate::workspace::package_context(Path::new("."), None)?;
-    let (manifest, lock_path) = match workspace_context {
-        Some(context) => context,
-        None => {
-            let manifest_text = match std::fs::read_to_string("nestpkg.nvpm") {
-                Ok(t) => t,
-                Err(_) => return Ok(()),
-            };
-            let manifest = crate::manifest::parse_manifest(&manifest_text)
-                .map_err(|e| format!("--frozen: invalid manifest: {e}"))?;
-            (manifest, PathBuf::from("nestpkg.lock"))
-        }
-    };
-    let needs_lock = !manifest.dependencies.is_empty() || !manifest.dev_dependencies.is_empty();
-    let lock_text = match std::fs::read_to_string(&lock_path) {
-        Ok(t) => t,
-        Err(_) => {
-            if needs_lock {
-                return Err(format!(
-                    "--frozen: lockfile missing ({} not found; run `noct add` to establish it)",
-                    lock_path.display()
-                )
-                .to_string());
+pub(crate) fn validate_package_args(args: &[String]) -> Result<(), String> {
+    let mut gate = crate::registry::Gate::default();
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--frozen" | "--locked" => gate.frozen = true,
+            "--offline" => gate.offline = true,
+            "--index" => {
+                let value = args
+                    .next()
+                    .ok_or_else(|| "--index needs a directory".to_string())?;
+                gate.index = Some(PathBuf::from(value));
             }
-            return Ok(());
-        }
-    };
-    let lock = crate::manifest::parse_lockfile(&lock_text)
-        .map_err(|e| format!("--frozen: invalid lockfile: {e}"))?;
-    match crate::manifest::verify_frozen(&manifest, &lock) {
-        Ok(()) => Ok(()),
-        Err(problems) => {
-            let mut msg = String::from("--frozen: package is not current:");
-            for p in problems {
-                msg.push_str(&format!("\n  - {p}"));
+            "-o" | "--out" | "--target" | "--backend" | "--intent" => {
+                args.next();
             }
-            msg.push_str("\n(run `noct add` to refresh)");
-            Err(msg)
+            _ => {}
         }
     }
+    validate_package_gate(gate)
+}
+
+fn validate_package_gate(gate: crate::registry::Gate) -> Result<(), String> {
+    if gate.frozen && gate.index.is_some() {
+        return Err("--frozen cannot be combined with --index because fetching is disabled".into());
+    }
+    crate::registry::require_package_current(Path::new("."), &gate)
 }
 
 pub fn run(args: &[String]) -> i32 {
@@ -365,6 +342,10 @@ pub fn run(args: &[String]) -> i32 {
         eprintln!("noct build: --emit-nir cannot be combined with object or WASM emission");
         return 1;
     }
+    if emit_nir.is_some() && out.is_some() {
+        eprintln!("noct build: --emit-nir cannot be combined with -o; use --emit-nir=<path>");
+        return 1;
+    }
     if emit_object.is_some() && emit_wasm.is_some() {
         eprintln!("noct build: --emit-object and --emit-wasm cannot be combined");
         return 1;
@@ -375,6 +356,12 @@ pub fn run(args: &[String]) -> i32 {
     }
     if target.is_some() && emit_object.is_none() && emit_wasm.is_none() {
         eprintln!("noct build: --target requires --emit-object or --emit-wasm");
+        return 1;
+    }
+    if frozen && index.is_some() {
+        eprintln!(
+            "noct build: --frozen cannot be combined with --index because fetching is disabled"
+        );
         return 1;
     }
     if emit_wasm.is_some() {
@@ -405,27 +392,43 @@ pub fn run(args: &[String]) -> i32 {
         }
         backend = BackendKind::Cranelift;
     }
-    // The package gate. `--frozen` is metadata-only by contract, so it
-    // runs the lock check and stops; otherwise the store is checked,
-    // every tree is verified, and `--index` may fill a miss.
+    // Frozen builds verify exactly the locked store trees, but never fetch.
     let gate = crate::registry::Gate {
         frozen,
         offline,
         index,
     };
-    let gate_result = if frozen {
-        check_frozen()
-    } else {
-        crate::registry::require_package_current(Path::new("."), &gate)
-    };
-    if let Err(message) = gate_result {
+    if let Err(message) = validate_package_gate(gate) {
         eprintln!("noct build: {message}");
         return 1;
     }
 
+    let package_root = match std::env::current_dir() {
+        Ok(path) => path,
+        Err(error) => {
+            eprintln!("noct build: cannot resolve project directory: {error}");
+            return 1;
+        }
+    };
+    let mut shim_plan = match crate::package_shims::prepare(&package_root) {
+        Ok(plan) => plan,
+        Err(error) => {
+            eprintln!("noct build: {error}");
+            return 1;
+        }
+    };
+
     // ── 1. Frontend → NIR (same front door as `run-vm`) ────────────────
     // Multi-file like `run`/`run-vm`: libraries first, entry last.
-    let graph = match crate::cmd_run::read_module_graph(&inputs) {
+    let graph_inputs = inputs
+        .iter()
+        .map(|input| (*input).to_string())
+        .collect::<Vec<_>>();
+    let graph_input_refs = graph_inputs.iter().map(String::as_str).collect::<Vec<_>>();
+    let graph = match crate::cmd_run::read_module_graph_with_sources(
+        &graph_input_refs,
+        &shim_plan.module_sources,
+    ) {
         Ok(t) => t,
         Err(e) => {
             eprintln!("{e}");
@@ -460,26 +463,48 @@ pub fn run(args: &[String]) -> i32 {
     // Emission is a leaf: it happens before any staging, codegen, or link,
     // so inspecting IR never pays for (or depends on) a native toolchain.
     // A failed dump is a failed command — no partial file, per NIR.md §7.1.
-    if let Some(target) = emit_nir {
-        let out_path = match target {
+    if let Some(emit_path) = emit_nir {
+        let is_default = emit_path.is_none();
+        let out_path = match emit_path {
             Some(explicit) => PathBuf::from(explicit),
-            None => default_nir_path(&files),
+            None => match default_artifact_path(
+                &files,
+                release,
+                "target-independent",
+                "nir",
+                "ir",
+                "nvir",
+            ) {
+                Ok(path) => path,
+                Err(error) => {
+                    eprintln!("noct build: cannot resolve artifact path: {error}");
+                    return 1;
+                }
+            },
         };
         let meta = compiler::nir::NirText {
             package: manifest_package(),
             imports: files.iter().map(|(path, _)| path.clone()).collect(),
         };
         match compiler::nir::to_nir_text(&nir_module, &meta) {
-            Ok(text) => match std::fs::write(&out_path, text.as_bytes()) {
-                Ok(()) => {
-                    println!("wrote {}", out_path.display());
-                    return 0;
+            Ok(text) => {
+                if is_default {
+                    if let Err(error) = create_artifact_parent(&out_path) {
+                        eprintln!("noct build: {error}");
+                        return 1;
+                    }
                 }
-                Err(e) => {
-                    eprintln!("noct build: cannot write `{}`: {e}", out_path.display());
-                    return 1;
+                match std::fs::write(&out_path, text.as_bytes()) {
+                    Ok(()) => {
+                        println!("wrote {}", out_path.display());
+                        return 0;
+                    }
+                    Err(e) => {
+                        eprintln!("noct build: cannot write `{}`: {e}", out_path.display());
+                        return 1;
+                    }
                 }
-            },
+            }
             Err(e) => {
                 eprintln!("noct build: cannot emit NIR: {e}");
                 return 1;
@@ -519,9 +544,25 @@ pub fn run(args: &[String]) -> i32 {
     }
 
     if let Some(output) = emit_object {
-        let output_path = output
-            .map(PathBuf::from)
-            .unwrap_or_else(|| default_object_path(&files, target.as_deref()));
+        let is_default = output.is_none();
+        let extension = object_extension(target.as_deref());
+        let output_path = match output {
+            Some(path) => PathBuf::from(path),
+            None => match default_artifact_path(
+                &files,
+                release,
+                target.as_deref().unwrap_or("host"),
+                plan.backend.as_str(),
+                "object",
+                extension,
+            ) {
+                Ok(path) => path,
+                Err(error) => {
+                    eprintln!("noct build: cannot resolve artifact path: {error}");
+                    return 1;
+                }
+            },
+        };
         let artifact = if freestanding {
             match compiler::backends::cranelift::driver::compile_to_freestanding_object_bytes(
                 &nir_module,
@@ -553,6 +594,12 @@ pub fn run(args: &[String]) -> i32 {
             );
             return 1;
         }
+        if is_default {
+            if let Err(error) = create_artifact_parent(&output_path) {
+                eprintln!("noct build: {error}");
+                return 1;
+            }
+        }
         if let Err(error) = std::fs::write(&output_path, artifact.bytes) {
             eprintln!(
                 "noct build: cannot write object {}: {error}",
@@ -560,13 +607,29 @@ pub fn run(args: &[String]) -> i32 {
             );
             return 1;
         }
+        println!("wrote {}", output_path.display());
         return 0;
     }
 
     if let Some(output) = emit_wasm {
-        let output_path = output
-            .map(PathBuf::from)
-            .unwrap_or_else(|| default_wasm_path(&files));
+        let is_default = output.is_none();
+        let output_path = match output {
+            Some(path) => PathBuf::from(path),
+            None => match default_artifact_path(
+                &files,
+                release,
+                target.as_deref().unwrap_or("wasm32-unknown-unknown"),
+                plan.backend.as_str(),
+                "module",
+                "wasm",
+            ) {
+                Ok(path) => path,
+                Err(error) => {
+                    eprintln!("noct build: cannot resolve artifact path: {error}");
+                    return 1;
+                }
+            },
+        };
         let artifact = match backends::compile(plan.backend, &nir_module, &options) {
             Ok(artifact) => artifact,
             Err(error) => {
@@ -581,6 +644,12 @@ pub fn run(args: &[String]) -> i32 {
             );
             return 1;
         }
+        if is_default {
+            if let Err(error) = create_artifact_parent(&output_path) {
+                eprintln!("noct build: {error}");
+                return 1;
+            }
+        }
         if let Err(error) = std::fs::write(&output_path, artifact.bytes) {
             eprintln!(
                 "noct build: cannot write WASM module {}: {error}",
@@ -592,16 +661,28 @@ pub fn run(args: &[String]) -> i32 {
         return 0;
     }
 
-    // ── 2. Staging dir + object emission ───────────────────────────────
     let id = COUNTER.fetch_add(1, Ordering::SeqCst);
+    let binary_name = format!("noctivue_shim_{}_{}", std::process::id(), id);
     let staging = std::env::temp_dir().join(format!("noctivue-build-{}-{id}", std::process::id()));
-    if let Err(e) = std::fs::create_dir_all(staging.join("src")) {
+    if let Err(error) = std::fs::create_dir_all(staging.join("src")) {
         eprintln!(
-            "noct build: cannot create staging dir {}: {e}",
+            "noct build: cannot create staging dir {}: {error}",
             staging.display()
         );
         return 1;
     }
+    let mut staging_guard = BuildStaging {
+        path: staging.clone(),
+        keep: true,
+    };
+    if let Err(error) =
+        crate::package_shims::materialize_generated_sources(&mut shim_plan, &staging)
+    {
+        eprintln!("noct build: {error}");
+        return 1;
+    }
+
+    // ── 2. Staging dir + object emission ───────────────────────────────
     // `.obj`, not `.o`: the bytes are COFF either way, but link.exe (via
     // rustc-link-arg) treats `.obj` as an object input unconditionally,
     // while `.o` relies on content sniffing.
@@ -610,7 +691,6 @@ pub fn run(args: &[String]) -> i32 {
         Ok(artifact) => artifact,
         Err(e) => {
             eprintln!("noct build: codegen failed: {e}");
-            let _ = std::fs::remove_dir_all(&staging);
             return 1;
         }
     };
@@ -619,19 +699,34 @@ pub fn run(args: &[String]) -> i32 {
             "noct build: {} returned a non-object artifact",
             plan.backend.as_str()
         );
-        let _ = std::fs::remove_dir_all(&staging);
         return 1;
     }
     if let Err(e) = std::fs::write(&obj_path, artifact.bytes) {
         eprintln!("noct build: cannot write native object: {e}");
-        let _ = std::fs::remove_dir_all(&staging);
         return 1;
     }
 
     // ── 3. Shim crate generation ───────────────────────────────────────
-    if let Err(e) = write_shim(&staging, &obj_path) {
+    let mut extra_objects = match compile_cxx_sources(
+        &staging,
+        &shim_plan.cxx_sources,
+        shim_plan.target.as_deref(),
+    ) {
+        Ok(objects) => objects,
+        Err(error) => {
+            eprintln!("noct build: C++ shim compilation failed: {error}");
+            return 1;
+        }
+    };
+    extra_objects.extend(shim_plan.link_files.iter().cloned());
+    if let Err(e) = write_shim(
+        &staging,
+        &obj_path,
+        &extra_objects,
+        &shim_plan,
+        &binary_name,
+    ) {
         eprintln!("noct build: cannot write shim crate: {e}");
-        let _ = std::fs::remove_dir_all(&staging);
         return 1;
     }
 
@@ -651,10 +746,7 @@ pub fn run(args: &[String]) -> i32 {
     match status {
         Ok(s) if s.success() => {}
         Ok(s) => {
-            eprintln!(
-                "noct build: cargo link failed (exit {s}) — staging kept at {}",
-                staging.display()
-            );
+            eprintln!("noct build: cargo link failed (exit {s})");
             return 1;
         }
         Err(e) => {
@@ -666,21 +758,38 @@ pub fn run(args: &[String]) -> i32 {
     // ── 5. Deliver the binary ──────────────────────────────────────────
     let built_exe = shared_target_dir()
         .join(if release { "release" } else { "debug" })
-        .join(format!("noctivue_shim{}", std::env::consts::EXE_SUFFIX));
+        .join(format!("{binary_name}{}", std::env::consts::EXE_SUFFIX));
     let out_path = match out {
         // Mirror rustc: `-o foo` on Windows means `foo.exe`.
         Some(o) => ensure_exe_suffix(&PathBuf::from(o)),
         None => {
-            // Default output takes the ENTRY file's stem (multi-file
-            // convention: libraries first, entry last — `inputs` is
-            // non-empty here, checked above).
-            let stem = Path::new(inputs.last().expect("inputs non-empty"))
-                .file_stem()
-                .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "a".to_string());
-            PathBuf::from(format!("{stem}{}", std::env::consts::EXE_SUFFIX))
+            let extension = std::env::consts::EXE_SUFFIX.trim_start_matches('.');
+            match default_artifact_path(
+                &files,
+                release,
+                "host",
+                plan.backend.as_str(),
+                "executable",
+                extension,
+            ) {
+                Ok(path) => path,
+                Err(error) => {
+                    eprintln!("noct build: cannot resolve artifact path: {error}");
+                    return 1;
+                }
+            }
         }
     };
+    if let Err(error) = check_runtime_collisions(&out_path, &shim_plan.runtime_files) {
+        eprintln!("noct build: {error}");
+        return 1;
+    }
+    if out.is_none() {
+        if let Err(error) = create_artifact_parent(&out_path) {
+            eprintln!("noct build: {error}");
+            return 1;
+        }
+    }
     match std::fs::copy(&built_exe, &out_path) {
         Ok(n) => {
             println!("Built {} ({n} bytes)", out_path.display());
@@ -694,10 +803,34 @@ pub fn run(args: &[String]) -> i32 {
             return 1;
         }
     }
+    for runtime in &shim_plan.runtime_files {
+        let destination = out_path
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join(&runtime.name);
+        if let Some(parent) = destination.parent() {
+            if let Err(error) = std::fs::create_dir_all(parent) {
+                eprintln!(
+                    "noct build: cannot create runtime artifact directory {}: {error}",
+                    parent.display()
+                );
+                return 1;
+            }
+        }
+        if let Err(error) = std::fs::copy(&runtime.source, &destination) {
+            eprintln!(
+                "noct build: cannot copy runtime artifact {} to {}: {error}",
+                runtime.source.display(),
+                destination.display()
+            );
+            return 1;
+        }
+        println!("copied runtime artifact {}", destination.display());
+    }
 
     // Staging sources served their purpose; the shared target cache (real
     // build time) lives elsewhere and is intentionally kept.
-    let _ = std::fs::remove_dir_all(&staging);
+    staging_guard.keep = false;
     0
 }
 
@@ -711,14 +844,250 @@ fn ensure_exe_suffix(p: &Path) -> PathBuf {
     }
 }
 
-fn write_shim(staging: &Path, obj_path: &Path) -> std::io::Result<()> {
+struct BuildStaging {
+    path: PathBuf,
+    keep: bool,
+}
+
+impl Drop for BuildStaging {
+    fn drop(&mut self) {
+        if self.keep {
+            eprintln!("noct build: staging kept at {}", self.path.display());
+        } else {
+            let _ = std::fs::remove_dir_all(&self.path);
+        }
+    }
+}
+
+fn check_runtime_collisions(
+    executable: &Path,
+    runtime_files: &[crate::package_shims::RuntimeFile],
+) -> Result<(), String> {
+    for runtime in runtime_files {
+        if executable.file_name() == Some(std::ffi::OsStr::new(&runtime.name)) {
+            return Err(format!(
+                "runtime artifact `{}` would overwrite the executable",
+                runtime.name
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn compile_cxx_sources(
+    staging: &Path,
+    sources: &[crate::package_shims::CxxSource],
+    target: Option<&str>,
+) -> Result<Vec<PathBuf>, String> {
+    if sources.is_empty() {
+        return Ok(Vec::new());
+    }
+    let compiler = std::env::var_os("CXX").unwrap_or_else(|| {
+        let msvc_target = target
+            .map(|target| target.contains("msvc"))
+            .unwrap_or(cfg!(target_env = "msvc"));
+        if msvc_target {
+            "cl".into()
+        } else {
+            "c++".into()
+        }
+    });
+    let compiler_text = compiler.to_string_lossy();
+    let compiler_name = Path::new(compiler_text.as_ref())
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let msvc = matches!(
+        compiler_name.as_str(),
+        "cl.exe" | "cl" | "clang-cl.exe" | "clang-cl"
+    );
+    let asan = !msvc
+        && cfg!(target_os = "linux")
+        && std::env::var("NOCT_CXX_SHIM_ASAN")
+            .map(|value| value == "1")
+            .unwrap_or(false);
+    if target.is_some_and(|target| target.contains("msvc")) && !msvc {
+        return Err(format!(
+            "C++ compiler `{compiler_text}` is not MSVC-compatible; use `cl` or `clang-cl` for this target"
+        ));
+    }
+    if target.is_some_and(|target| !target.contains("msvc")) && msvc {
+        return Err(format!(
+            "MSVC C++ compiler `{compiler_text}` cannot compile for target `{}`",
+            target.unwrap_or("unknown")
+        ));
+    }
+    let windows_target = target
+        .map(|target| target.contains("windows"))
+        .unwrap_or(cfg!(windows));
+    let extension = if windows_target { "obj" } else { "o" };
+    let mut objects = Vec::new();
+    for (index, source) in sources.iter().enumerate() {
+        let object = staging.join(format!("cxx-shim-{index}.{extension}"));
+        let mut command = std::process::Command::new(&compiler);
+        if msvc {
+            let include_root = cxx_compatible_path(&source.include_root)?;
+            let object_path = cxx_compatible_path(&object)?;
+            let source_path = cxx_compatible_path(&source.source)?;
+            let include_root = include_root.to_str().ok_or_else(|| {
+                format!(
+                    "C++ include path is not representable for MSVC: {}",
+                    include_root.display()
+                )
+            })?;
+            let object_path = object_path.to_str().ok_or_else(|| {
+                format!(
+                    "C++ object path is not representable for MSVC: {}",
+                    object_path.display()
+                )
+            })?;
+            let source_path = source_path.to_str().ok_or_else(|| {
+                format!(
+                    "C++ source path is not representable for MSVC: {}",
+                    source_path.display()
+                )
+            })?;
+            command
+                .arg("/nologo")
+                .arg("/std:c++17")
+                .arg("/EHsc")
+                .arg("/c")
+                .arg(format!("/I{include_root}"))
+                .arg(format!("/Fo{object_path}"))
+                .arg(source_path);
+        } else {
+            let include_root = cxx_compatible_path(&source.include_root)?;
+            let source_path = cxx_compatible_path(&source.source)?;
+            let object_path = cxx_compatible_path(&object)?;
+            command
+                .arg("-std=c++17")
+                .arg("-c")
+                .arg("-I")
+                .arg(include_root)
+                .arg(source_path)
+                .arg("-o")
+                .arg(object_path);
+            if asan {
+                command
+                    .arg("-fsanitize=address")
+                    .arg("-fno-omit-frame-pointer");
+            }
+        }
+        let status = command.status().map_err(|error| {
+            format!(
+                "cannot run C++ compiler `{}`: {error} (set CXX to a C++17 compiler)",
+                compiler_text
+            )
+        })?;
+        if !status.success() {
+            return Err(format!(
+                "C++ compiler `{}` exited with {status} while compiling {}",
+                compiler_text,
+                source.source.display()
+            ));
+        }
+        objects.push(object);
+    }
+    Ok(objects)
+}
+
+fn cxx_compatible_path(path: &Path) -> Result<PathBuf, String> {
+    if !cfg!(windows) {
+        return Ok(path.to_path_buf());
+    }
+    let path_text = path.to_str().ok_or_else(|| {
+        format!(
+            "path is not representable as UTF-8 for the C++ compiler: {}",
+            path.display()
+        )
+    })?;
+    if let Some(normalized) = normalize_windows_cxx_path(path_text) {
+        return Ok(PathBuf::from(normalized));
+    }
+    Ok(path.to_path_buf())
+}
+
+fn normalize_windows_cxx_path(path: &str) -> Option<String> {
+    if let Some(unc_path) = path.strip_prefix(r"\\?\UNC\") {
+        return Some(format!(r"\\{unc_path}"));
+    }
+    let drive_path = path.strip_prefix(r"\\?\")?;
+    (drive_path.as_bytes().get(1) == Some(&b':')).then(|| drive_path.to_string())
+}
+
+fn cargo_directive_path(path: &Path) -> std::io::Result<&str> {
+    let text = path.to_str().ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!(
+                "Cargo link path is not representable as UTF-8: {}",
+                path.display()
+            ),
+        )
+    })?;
+    if text.contains('\n') || text.contains('\r') {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("Cargo link path contains a line break: {}", path.display()),
+        ));
+    }
+    Ok(text)
+}
+
+fn toml_basic_string(value: &str) -> String {
+    let mut quoted = String::with_capacity(value.len() + 2);
+    quoted.push('"');
+    for character in value.chars() {
+        match character {
+            '"' => quoted.push_str("\\\""),
+            '\\' => quoted.push_str("\\\\"),
+            '\u{0008}' => quoted.push_str("\\b"),
+            '\t' => quoted.push_str("\\t"),
+            '\n' => quoted.push_str("\\n"),
+            '\u{000c}' => quoted.push_str("\\f"),
+            '\r' => quoted.push_str("\\r"),
+            character if character.is_control() && (character as u32) <= 0xffff => {
+                use std::fmt::Write as _;
+                write!(quoted, "\\u{:04X}", character as u32).expect("write to string");
+            }
+            character if character.is_control() => {
+                use std::fmt::Write as _;
+                write!(quoted, "\\U{:08X}", character as u32).expect("write to string");
+            }
+            character => quoted.push(character),
+        }
+    }
+    quoted.push('"');
+    quoted
+}
+
+fn write_shim(
+    staging: &Path,
+    obj_path: &Path,
+    extra_objects: &[PathBuf],
+    plan: &crate::package_shims::NativeShimPlan,
+    binary_name: &str,
+) -> std::io::Result<()> {
     let runtime_dir = runtime_native_dir();
     // TOML needs `\\` on Windows — `to_string_lossy` gives single
     // backslashes, which TOML would read as escapes. Debug-escape the path
     // (`{:?}`) to get valid TOML string syntax on every platform.
+    let wasm_features = if plan.wasm_rust.is_empty() {
+        ""
+    } else {
+        ", features = [\"wasm\"]"
+    };
+    let runtime_dir_text = runtime_dir.to_str().ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "runtime-native path is not representable as UTF-8 for Cargo.toml",
+        )
+    })?;
     let manifest = format!(
-        "[package]\nname = \"noctivue_shim\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n[dependencies]\nruntime-native = {{ path = {:?} }}\n",
-        runtime_dir.to_string_lossy().into_owned()
+        "[package]\nname = {}\nversion = \"0.0.0\"\nedition = \"2021\"\n\n[dependencies]\nruntime-native = {{ path = {}{wasm_features} }}\n",
+        toml_basic_string(binary_name),
+        toml_basic_string(runtime_dir_text),
     );
     let mut f = std::fs::File::create(staging.join("Cargo.toml"))?;
     f.write_all(manifest.as_bytes())?;
@@ -726,26 +1095,29 @@ fn write_shim(staging: &Path, obj_path: &Path) -> std::io::Result<()> {
     let mut f = std::fs::File::create(staging.join("src").join("main.rs"))?;
     f.write_all(
         b"// GENERATED by `noct build` - do not edit.\n\
-          \n\
-          // The Cranelift object (linked via build.rs) calls the runtime's\n\
-          // extern-C symbols, but the linker only pulls archive members the\n\
-          // Rust code references - an unreferenced rlib dependency never\n\
-          // reaches the link line (LNK2001 on every rt symbol). This rooted\n\
-          // static forces the reference; `#[used]` keeps the linker from\n\
-          // collecting it as dead. Any one symbol roots the whole object\n\
-          // (single-object rlib), resolving all twelve imports. (A plain\n\
-          // `as usize` cast would read better but is illegal in const\n\
-          // context; a fn-pointer-typed static is the const-legal form.)\n\
-          #[used]\n\
-          static ROOT_RUNTIME: unsafe extern \"C\" fn(*const u8) =\n\
-              runtime_native::noctivue_rt_print;\n\
-          // Calls the exported `noctivue_main` (driver entry convention:\n\
-          // `() -> ()`, matching the interpreter's ignore-the-return rule)\n\
-          // and exits 0 on return. Traps never return: the runtime prints\n\
-          // and exits nonzero itself.\n\
-          extern \"C\" {\n    fn noctivue_main();\n}\n\
-          fn main() {\n    unsafe { noctivue_main() };\n}\n",
+          extern \"C\" { fn noctivue_main(); }\n",
     )?;
+    writeln!(
+        f,
+        "struct RuntimeRoot(*const ());\n\
+         // Retain archive symbols; these immutable addresses are never dereferenced.\n\
+         unsafe impl Sync for RuntimeRoot {{}}\n\
+         #[used]\nstatic ROOT_RUNTIME: [RuntimeRoot; {}] = [",
+        compiler::backends::cranelift::abi::RUNTIME_IMPORTS.len()
+    )?;
+    for (symbol, _, _) in compiler::backends::cranelift::abi::RUNTIME_IMPORTS.iter() {
+        writeln!(f, "    RuntimeRoot(runtime_native::{symbol} as *const ()),")?;
+    }
+    f.write_all(
+        b"];\n\
+          fn main() {\n\
+              std::hint::black_box(&ROOT_RUNTIME);\n\
+              unsafe { noctivue_main() };\n\
+          }\n",
+    )?;
+    for binding in plan.wasm_rust.iter().chain(&plan.foreign_rust) {
+        f.write_all(binding.as_bytes())?;
+    }
 
     // Absolute object path: the build script runs with CWD = staging, but
     // absolutize anyway — relative link-args break the moment cargo wraps
@@ -756,10 +1128,203 @@ fn write_shim(staging: &Path, obj_path: &Path) -> std::io::Result<()> {
     // way). The outer `{:?}` still emits the path as a quoted Rust string
     // literal in the generated source, which is correct there.
     let mut f = std::fs::File::create(staging.join("build.rs"))?;
-    write!(
-        f,
-        "fn main() {{\n    println!(\"cargo:rerun-if-changed=build.rs\");\n    println!(\"cargo:rustc-link-arg={{}}\", {:?});\n}}\n",
-        obj_path.to_string_lossy().into_owned(),
-    )?;
+    writeln!(f, "fn main() {{")?;
+    writeln!(f, "    println!(\"cargo:rerun-if-changed=build.rs\");")?;
+    for object in std::iter::once(obj_path).chain(extra_objects.iter().map(PathBuf::as_path)) {
+        let object_text = cargo_directive_path(object)?;
+        writeln!(
+            f,
+            "    println!(\"cargo:rerun-if-changed={{}}\", {:?});",
+            object_text
+        )?;
+        writeln!(
+            f,
+            "    println!(\"cargo:rustc-link-arg={{}}\", {:?});",
+            object_text
+        )?;
+    }
+    if !plan.cxx_sources.is_empty() && !cfg!(target_env = "msvc") {
+        // GNU linkers scan left-to-right; C++ runtimes must follow the shim objects.
+        let cxx_runtime = if cfg!(target_os = "macos") {
+            "-lc++"
+        } else {
+            "-lstdc++"
+        };
+        writeln!(
+            f,
+            "    println!(\"cargo:rustc-link-arg={{}}\", {:?});",
+            cxx_runtime
+        )?;
+        if cfg!(all(windows, target_env = "gnu")) {
+            for runtime in [
+                "-lmingw32",
+                "-lgcc_s",
+                "-lgcc",
+                "-lmingwex",
+                "-lmsvcrt",
+                "-lkernel32",
+                "-lpthread",
+                "-ladvapi32",
+                "-lshell32",
+                "-luser32",
+                "-lkernel32",
+                "-lmingw32",
+                "-lgcc_s",
+                "-lgcc",
+                "-lmingwex",
+                "-lmsvcrt",
+                "-lkernel32",
+            ] {
+                writeln!(
+                    f,
+                    "    println!(\"cargo:rustc-link-arg={{}}\", {:?});",
+                    runtime
+                )?;
+            }
+        }
+    }
+    for path in &plan.search_paths {
+        let path_text = cargo_directive_path(path)?;
+        writeln!(
+            f,
+            "    println!(\"cargo:rustc-link-search=native={{}}\", {:?});",
+            path_text
+        )?;
+    }
+    for library in &plan.libraries {
+        writeln!(
+            f,
+            "    println!(\"cargo:rustc-link-lib={{}}\", {:?});",
+            library
+        )?;
+    }
+    for flag in &plan.flags {
+        writeln!(
+            f,
+            "    println!(\"cargo:rustc-link-arg={{}}\", {:?});",
+            flag
+        )?;
+    }
+    if cfg!(target_os = "linux")
+        && std::env::var("NOCT_CXX_SHIM_ASAN")
+            .map(|value| value == "1")
+            .unwrap_or(false)
+    {
+        writeln!(
+            f,
+            "    println!(\"cargo:rustc-link-arg={{}}\", {:?});",
+            "-fsanitize=address"
+        )?;
+    }
+    if !plan.runtime_files.is_empty() && cfg!(target_os = "linux") {
+        writeln!(
+            f,
+            "    println!(\"cargo:rustc-link-arg={{}}\", {:?});",
+            "-Wl,-rpath,$ORIGIN"
+        )?;
+    } else if !plan.runtime_files.is_empty() && cfg!(target_os = "macos") {
+        writeln!(
+            f,
+            "    println!(\"cargo:rustc-link-arg={{}}\", {:?});",
+            "-Wl,-rpath,@loader_path"
+        )?;
+    }
+    writeln!(f, "}}")?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_object_extension_uses_the_requested_target() {
+        assert_eq!(object_extension(Some("x86_64-unknown-linux-gnu")), "o");
+        assert_eq!(object_extension(Some("x86_64-pc-windows-msvc")), "obj");
+        assert_eq!(
+            object_extension(None),
+            if cfg!(windows) { "obj" } else { "o" }
+        );
+    }
+
+    #[test]
+    fn normalizes_extended_windows_paths_for_cxx_compilers() {
+        assert_eq!(
+            normalize_windows_cxx_path(r"\\?\C:\temp\shim.cpp").as_deref(),
+            Some(r"C:\temp\shim.cpp")
+        );
+        assert_eq!(
+            normalize_windows_cxx_path(r"\\?\UNC\server\share\shim.cpp").as_deref(),
+            Some(r"\\server\share\shim.cpp")
+        );
+        assert_eq!(normalize_windows_cxx_path(r"C:\temp\shim.cpp"), None);
+        assert_eq!(normalize_windows_cxx_path(r"\\?\pipe\name"), None);
+    }
+
+    #[test]
+    fn toml_paths_escape_control_characters_with_toml_syntax() {
+        assert_eq!(
+            toml_basic_string("C:\\Noctivue\\bad\u{0001}"),
+            "\"C:\\\\Noctivue\\\\bad\\u0001\""
+        );
+    }
+
+    #[test]
+    fn package_gate_argument_scan_skips_values_of_other_options() {
+        let output_name = vec!["-o".to_string(), "--frozen".to_string()];
+        assert!(validate_package_args(&output_name).is_ok());
+
+        let conflicting = vec![
+            "--frozen".to_string(),
+            "--index".to_string(),
+            "registry".to_string(),
+        ];
+        assert!(validate_package_args(&conflicting)
+            .unwrap_err()
+            .contains("cannot be combined with --index"));
+    }
+
+    #[test]
+    fn runtime_collisions_are_rejected_before_delivery() {
+        let runtime = crate::package_shims::RuntimeFile {
+            source: PathBuf::from("support.dat"),
+            name: "app.exe".to_string(),
+        };
+        assert!(check_runtime_collisions(Path::new("app.exe"), &[runtime]).is_err());
+        assert!(check_runtime_collisions(Path::new("app"), &[]).is_ok());
+    }
+
+    #[test]
+    fn generated_build_script_tracks_each_link_object() {
+        let id = COUNTER.fetch_add(1, Ordering::SeqCst);
+        let staging = std::env::temp_dir().join(format!(
+            "noctivue-build-script-test-{}-{id}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(staging.join("src")).unwrap();
+        let module = staging.join("module.o");
+        let cxx = staging.join("shim.o");
+        write_shim(
+            &staging,
+            &module,
+            std::slice::from_ref(&cxx),
+            &crate::package_shims::NativeShimPlan::default(),
+            "noctivue_shim_test",
+        )
+        .unwrap();
+        let script = std::fs::read_to_string(staging.join("build.rs")).unwrap();
+        assert!(script.contains("cargo:rerun-if-changed="));
+        assert!(script.contains("module.o"));
+        assert!(script.contains("shim.o"));
+        let main = std::fs::read_to_string(staging.join("src").join("main.rs")).unwrap();
+        for (symbol, _, _) in compiler::backends::cranelift::abi::RUNTIME_IMPORTS.iter() {
+            assert!(
+                main.contains(&format!(
+                    "RuntimeRoot(runtime_native::{symbol} as *const ()),"
+                )),
+                "missing runtime link root for {symbol}"
+            );
+        }
+        std::fs::remove_dir_all(staging).unwrap();
+    }
 }
