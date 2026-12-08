@@ -241,6 +241,8 @@ functions:
         block0(%0: Int (native), %1: Int (native)):
             %2 = add %0, %1 : Int (native)
             return %2
+    @func1 imported(Int (native)) -> Int (native):
+        extern
 ```
 
 Text because dumps are debugged and diffed (backend and
@@ -255,7 +257,8 @@ definitions are emitted **sorted by name** (`type_defs` is a
 HashMap, so unsorted output would make every diff noise), and an
 **unterminated block fails the dump** instead of rendering (§4.1
 rule 1 — an unterminated block is a lowering bug, and printing one
-as if it were fine would hide exactly that).
+as if it were fine would hide exactly that). Imported functions have no
+body blocks and serialize as an `extern` marker under their signature.
 
 `imports:` currently carries the joined source set in order, which is
 the module's real input list under today's concatenation model;

@@ -1,9 +1,7 @@
 # Noctivue CI drift gates.
 #
-# ubuntu-only by design: the grammar generator, the theme audit, and
-# `cargo test --workspace` are all OS-independent (relative paths,
-# Node's path.join), so one Linux leg covers drift. Add a Windows leg
-# later only if packaging or line-ending issues need it.
+# The main drift gate runs on Ubuntu; packaged native-shim execution also
+# runs on Windows/MSVC to cover host-specific linking and sidecar behavior.
 name: ci
 
 on:
@@ -19,20 +17,76 @@ jobs:
       - name: Install Rust (stable)
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Install pinned wasm-tools
+        run: cargo install wasm-tools --version 1.264.0 --locked
+
       - name: Install Clang and ASan runtime
         run: |
           sudo apt-get update
           sudo apt-get install -y clang libclang-rt-dev
 
-      - name: Install Node (for theme audit)
+      - name: Install pinned Node runtime
         uses: actions/setup-node@v4
         with:
-          node-version: lts/*
+          node-version: 24.23.0
 
       # (a) Test gate — serial harness execution avoids worker-pool
       # exhaustion between otherwise independent async integration tests.
       - name: cargo test --workspace
+        env:
+          NOCT_REQUIRE_NODE_WORKER: "1"
         run: cargo test --workspace -- --test-threads=1
+
+      - name: Pinned upstream semver package (required)
+        env:
+          NOCT_REQUIRE_NODE_WORKER: "1"
+          NOCT_REQUIRE_UPSTREAM_SEMVER: "1"
+        run: >
+          cargo test -p noct-cli --test package_shims
+          native_build_runs_pinned_upstream_semver_package_when_required
+          -- --exact --test-threads=1 --nocapture
+
+      - name: Mixed-tier frozen/offline acceptance (required)
+        env:
+          CXX: clang++
+          NOCT_REQUIRE_MIXED_TIER: "1"
+          NOCT_REQUIRE_NODE_WORKER: "1"
+        run: >
+          cargo test -p noct-cli --test package_shims
+          native_build_mixes_all_integration_tiers_frozen_and_offline_when_required
+          -- --exact --test-threads=1 --nocapture
+
+      - name: Packaged C++ shim (required, ASan)
+        env:
+          CXX: clang++
+          NOCT_REQUIRE_CXX_SHIM_TEST: "1"
+        run: >
+          cargo test -p noct-cli --test package_shims
+          native_build_generates_compiles_and_executes_a_packaged_cxx_shim
+          -- --exact --test-threads=1
+
+      - name: Packaged WASM component (required)
+        env:
+          NOCT_REQUIRE_WASM_COMPONENT_TEST: "1"
+        run: >
+          cargo test -p noct-cli --test package_shims
+          native_build_executes_a_packaged_wasm_component_through_wit_bindings
+          -- --exact --test-threads=1
+
+      - name: Fetch pinned upstream WASM component fixture
+        run: >
+          curl --fail --location --retry 3
+          https://raw.githubusercontent.com/bytecodealliance/wasmtime-rb/8e6630334394736edf5e50e1fbb0529542ee6967/spec/fixtures/component_adder.wat
+          --output "${{ runner.temp }}/component_adder.wat"
+
+      - name: Packaged upstream WASM component (required)
+        env:
+          NOCT_REQUIRE_WASM_COMPONENT_TEST: "1"
+          NOCT_WASM_COMPONENT_FIXTURE_WAT: ${{ runner.temp }}/component_adder.wat
+        run: >
+          cargo test -p noct-cli --test package_shims
+          native_build_executes_a_packaged_wasm_component_through_wit_bindings
+          -- --exact --test-threads=1
 
       # Reproducibility gates: package lock behavior, stdlib parser hygiene,
       # fresh-checkout fixtures, differential execution, and project scaffolds.
@@ -79,3 +133,25 @@ jobs:
 
       - name: WASM browser UI demo
         run: cargo test -p noct-cli --test wasm_browser_demo -- --ignored
+
+  native-package-shims-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Configure MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Packaged C++ shim (required)
+        env:
+          CXX: cl
+          NOCT_REQUIRE_CXX_SHIM_TEST: "1"
+        run: >
+          cargo test -p noct-cli --test package_shims
+          native_build_generates_compiles_and_executes_a_packaged_cxx_shim
+          -- --exact --test-threads=1

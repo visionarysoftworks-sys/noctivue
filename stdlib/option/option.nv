@@ -1,68 +1,289 @@
-//! option — helpers for Option<T> (absence without null).
+//! option — source-level helpers for optional values.
 //!
-//! Status: runnable (M3 foundation, stdlib/SPEC.md §5.4). Monomorphic
-//! (generics do not unify at call sites yet, SPEC.md C3): Int variants
-//! here, String/Bool twins for is_some. Match arms use the Variant():
-//! form — a bare identifier arm is a binding, never a test (SPEC.md C8).
+//! These functions use explicit monomorphic payload types because source
+//! functions are not generic. Add a typed sibling when another payload type
+//! is needed; the standard `Option<T>` constructors and pattern matching
+//! remain available for every supported `T`.
 
-/// True when the option holds a value (Int).
+/// Return true when `o` contains a value.
 fn option_is_some(o: Option<Int>) -> Bool:
     match o:
         Some(_): true
         None: false
 
-/// True when the option is empty.
+/// Return true when `o` is empty.
 fn option_is_none(o: Option<Int>) -> Bool:
     option_is_some(o) == false
 
-/// True when the option holds a value (String).
+/// String-specialized synonym for testing whether an option is present.
 fn option_is_some_string(o: Option<String>) -> Bool:
     match o:
         Some(_): true
         None: false
 
-/// True when the option holds a value (Bool).
+/// Return true when the String option is empty.
+fn option_is_none_string(o: Option<String>) -> Bool:
+    option_is_some_string(o) == false
+
+/// Bool-specialized synonym for testing whether an option is present.
 fn option_is_some_bool(o: Option<Bool>) -> Bool:
     match o:
         Some(_): true
         None: false
 
-/// The value, or the fallback when None.
+/// Return true when the Bool option is empty.
+fn option_is_none_bool(o: Option<Bool>) -> Bool:
+    option_is_some_bool(o) == false
+
+/// Return true when the Float option contains a value.
+fn option_is_some_float(o: Option<Float>) -> Bool:
+    match o:
+        Some(_): true
+        None: false
+
+/// Return true when the Float option is empty.
+fn option_is_none_float(o: Option<Float>) -> Bool:
+    option_is_some_float(o) == false
+
+/// Return true when the Char option contains a value.
+fn option_is_some_char(o: Option<Char>) -> Bool:
+    match o:
+        Some(_): true
+        None: false
+
+/// Return true when the Char option is empty.
+fn option_is_none_char(o: Option<Char>) -> Bool:
+    option_is_some_char(o) == false
+
+/// Return the contained Int, or `fallback` when `o` is None.
 fn option_unwrap_or(o: Option<Int>, fallback: Int) -> Int:
     o ?? fallback
 
-/// The value. Panics with msg when None (precondition failure, SPEC.md E1).
+/// Return the contained String, or `fallback` when `o` is None.
+fn option_unwrap_or_string(o: Option<String>, fallback: String) -> String:
+    match o:
+        Some(v): v
+        None: fallback
+
+/// Return the contained Bool, or `fallback` when `o` is None.
+fn option_unwrap_or_bool(o: Option<Bool>, fallback: Bool) -> Bool:
+    match o:
+        Some(v): v
+        None: fallback
+
+/// Return the contained Float, or `fallback` when `o` is None.
+fn option_unwrap_or_float(o: Option<Float>, fallback: Float) -> Float:
+    match o:
+        Some(v): v
+        None: fallback
+
+/// Return the contained Char, or `fallback` when `o` is None.
+fn option_unwrap_or_char(o: Option<Char>, fallback: Char) -> Char:
+    match o:
+        Some(v): v
+        None: fallback
+
+/// Return the contained Int; panic with `msg` when `o` is None.
 fn option_expect(o: Option<Int>, msg: String) -> Int:
     match o:
         Some(v): v
         None: panic(msg)
 
-/// Apply f to the value when present, pass None through.
+/// Return the contained String; panic with `msg` when `o` is None.
+fn option_expect_string(o: Option<String>, msg: String) -> String:
+    match o:
+        Some(v): v
+        None: panic(msg)
+
+/// Return the contained Bool; panic with `msg` when `o` is None.
+fn option_expect_bool(o: Option<Bool>, msg: String) -> Bool:
+    match o:
+        Some(v): v
+        None: panic(msg)
+
+/// Return the contained Float; panic with `msg` when `o` is None.
+fn option_expect_float(o: Option<Float>, msg: String) -> Float:
+    match o:
+        Some(v): v
+        None: panic(msg)
+
+/// Return the contained Char; panic with `msg` when `o` is None.
+fn option_expect_char(o: Option<Char>, msg: String) -> Char:
+    match o:
+        Some(v): v
+        None: panic(msg)
+
+/// Apply `f` to the contained Int, preserving None unchanged.
 fn option_map_int(f: (Int) -> Int, o: Option<Int>) -> Option<Int>:
     match o:
         Some(v): Some(f(v))
         None: None
 
-/// The first present option (a when Some, else b).
+/// Apply `f` to the contained String, preserving None unchanged.
+fn option_map_string(f: (String) -> String, o: Option<String>) -> Option<String>:
+    match o:
+        Some(v): Some(f(v))
+        None: None
+
+/// Apply `f` to the contained Bool, preserving None unchanged.
+fn option_map_bool(f: (Bool) -> Bool, o: Option<Bool>) -> Option<Bool>:
+    match o:
+        Some(v): Some(f(v))
+        None: None
+
+/// Apply `f` to the contained Float, preserving None unchanged.
+fn option_map_float(f: (Float) -> Float, o: Option<Float>) -> Option<Float>:
+    match o:
+        Some(v): Some(f(v))
+        None: None
+
+/// Apply `f` to the contained Char, preserving None unchanged.
+fn option_map_char(f: (Char) -> Char, o: Option<Char>) -> Option<Char>:
+    match o:
+        Some(v): Some(f(v))
+        None: None
+
+/// Apply `f` to a present Int and return its optional result; None stays None.
+fn option_and_then_int(f: (Int) -> Option<Int>, o: Option<Int>) -> Option<Int>:
+    match o:
+        Some(v): f(v)
+        None: None
+
+/// Apply `f` to a present Float and return its optional result; None stays None.
+fn option_and_then_float(f: (Float) -> Option<Float>, o: Option<Float>) -> Option<Float>:
+    match o:
+        Some(v): f(v)
+        None: None
+
+/// Apply `f` to a present Char and return its optional result; None stays None.
+fn option_and_then_char(f: (Char) -> Option<Char>, o: Option<Char>) -> Option<Char>:
+    match o:
+        Some(v): f(v)
+        None: None
+
+/// Keep the Int only when it is present and `predicate` accepts it.
+fn option_filter_int(predicate: (Int) -> Bool, o: Option<Int>) -> Option<Int>:
+    match o:
+        Some(v):
+            if predicate(v):
+                Some(v)
+            else:
+                None
+        None: None
+
+/// Keep the Float only when it is present and `predicate` accepts it.
+fn option_filter_float(predicate: (Float) -> Bool, o: Option<Float>) -> Option<Float>:
+    match o:
+        Some(v):
+            if predicate(v):
+                Some(v)
+            else:
+                None
+        None: None
+
+/// Keep the Char only when it is present and `predicate` accepts it.
+fn option_filter_char(predicate: (Char) -> Bool, o: Option<Char>) -> Option<Char>:
+    match o:
+        Some(v):
+            if predicate(v):
+                Some(v)
+            else:
+                None
+        None: None
+
+/// Return `a` when present, otherwise `b`.
+///
+/// Both arguments are evaluated before this helper is called.
+fn option_or_float(a: Option<Float>, b: Option<Float>) -> Option<Float>:
+    match a:
+        Some(_): a
+        None: b
+
+/// Return `a` when present, otherwise `b`.
+///
+/// Both arguments are evaluated before this helper is called.
+fn option_or_char(a: Option<Char>, b: Option<Char>) -> Option<Char>:
+    match a:
+        Some(_): a
+        None: b
+
+/// Return `b` when `a` is present, otherwise None.
+///
+/// Both arguments are evaluated before this helper is called.
+fn option_and_float(a: Option<Float>, b: Option<Float>) -> Option<Float>:
+    match a:
+        Some(_): b
+        None: None
+
+/// Return `b` when `a` is present, otherwise None.
+///
+/// Both arguments are evaluated before this helper is called.
+fn option_and_char(a: Option<Char>, b: Option<Char>) -> Option<Char>:
+    match a:
+        Some(_): b
+        None: None
+
+/// Remove one `Option` nesting level: Some(Some(v)) becomes Some(v).
+fn option_flatten_float(o: Option<Option<Float>>) -> Option<Float>:
+    match o:
+        Some(inner): inner
+        None: None
+
+/// Remove one `Option` nesting level: Some(Some(v)) becomes Some(v).
+fn option_flatten_char(o: Option<Option<Char>>) -> Option<Char>:
+    match o:
+        Some(inner): inner
+        None: None
+
+/// Return `a` when present, otherwise `b`.
+///
+/// Function arguments are evaluated before this helper is called; use a
+/// match when constructing the fallback must be conditional.
 fn option_or(a: Option<Int>, b: Option<Int>) -> Option<Int>:
     match a:
         Some(_): a
         None: b
 
-/// b when a is present, None otherwise.
+/// Return `b` when `a` is present, otherwise None.
+///
+/// Function arguments are evaluated before this helper is called.
 fn option_and(a: Option<Int>, b: Option<Int>) -> Option<Int>:
     match a:
         Some(_): b
         None: None
 
-/// Collapse one nesting level (Some(Some(v)) -> Some(v), else None).
+/// Remove one `Option` nesting level: Some(Some(v)) becomes Some(v).
 fn option_flatten(o: Option<Option<Int>>) -> Option<Int>:
     match o:
         Some(inner): inner
         None: None
 
-/// True when the option holds exactly v.
+/// Return true only when `o` is Some(value) and its Int equals `v`.
 fn option_contains(o: Option<Int>, v: Int) -> Bool:
+    match o:
+        Some(x): x == v
+        None: false
+
+/// Return true only when `o` is Some(value) and its String equals `v`.
+fn option_contains_string(o: Option<String>, v: String) -> Bool:
+    match o:
+        Some(x): x == v
+        None: false
+
+/// Return true only when `o` is Some(value) and its Bool equals `v`.
+fn option_contains_bool(o: Option<Bool>, v: Bool) -> Bool:
+    match o:
+        Some(x): x == v
+        None: false
+
+/// Return true only when `o` is Some(value) and its Float equals `v`.
+fn option_contains_float(o: Option<Float>, v: Float) -> Bool:
+    match o:
+        Some(x): x == v
+        None: false
+
+/// Return true only when `o` is Some(value) and its Char equals `v`.
+fn option_contains_char(o: Option<Char>, v: Char) -> Bool:
     match o:
         Some(x): x == v
         None: false

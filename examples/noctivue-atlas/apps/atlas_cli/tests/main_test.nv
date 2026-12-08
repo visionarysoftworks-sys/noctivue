@@ -1,0 +1,13 @@
+//! Workspace-level import and executable workflow smoke test.
+
+import atlas_engine::workflow::resolve_field_incident
+
+main():
+    match resolve_field_incident(21, "Sensor reports drift", "Noah"):
+        Ok(summary):
+            assert(
+    summary == "INC-21 Sensor reports drift [resolved] owner=Noah rev=2",
+    "CLI dependency graph returns stable output",
+)
+        Err(message):
+            assert(false, "CLI workflow failed: {message}")

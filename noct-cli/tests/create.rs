@@ -117,8 +117,8 @@ fn create_generates_canonical_tree_byte_exact() {
     );
     assert_eq!(
         read(&dir, "hello_world/.gitignore"),
-        "# Noctivue toolchain state: fetched dependency bytes, build\n\
-         # outputs, and resolver caches. All reproducible from\n\
+        "# Noctivue toolchain state: workspace artifacts and resolver\n\
+         # caches. All reproducible from\n\
          # `nestpkg.nvpm` + `nestpkg.lock`; never commit it.\n\
          .noct/\n\
          \n\
@@ -260,8 +260,11 @@ fn create_output_runs_and_tests_pass() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(
-        dir.join("demo_app/lib/main.wasm").is_file(),
-        "build without a source path must emit beside lib/main.nv"
+        dir.join(
+            "demo_app/.noct/artifacts/debug/wasm32-unknown-unknown/wasm/module/demo_app/main.wasm"
+        )
+        .is_file(),
+        "build without a source path must emit into the managed artifact tree"
     );
     // Smoke test passes (exit 0 proves its asserts).
     let out = run_cli_in(&dir, &["run", "demo_app/tests/main_test.nv"]);

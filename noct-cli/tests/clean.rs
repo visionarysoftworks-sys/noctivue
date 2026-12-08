@@ -1,10 +1,10 @@
-//! CLI tests for `noct clean` (Phase 1a + the global content store).
+//! CLI tests for `noct clean` (workspace artifacts and opt-in global caches).
 //!
 //! The command is only interesting for what it does NOT delete, so
 //! most of these cases assert the preserved set rather than the removed
 //! one. `NOCT_KEYS` and `NOCT_STORE` are pinned inside the scratch dir
-//! on every invocation, so the real user key store and the real global
-//! content store are never touched.
+//! on every invocation, so the real user key store and global caches
+//! are never touched.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -29,6 +29,7 @@ fn run_cli_in_keys(dir: &Path, keys: &Path, args: &[&str]) -> Output {
         .current_dir(dir)
         .env("NOCT_KEYS", keys)
         .env("NOCT_STORE", store_of(dir))
+        .env("NOCT_BUILD_CACHE", build_cache_of(dir))
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
@@ -51,10 +52,18 @@ fn store_of(dir: &Path) -> PathBuf {
     dir.parent().unwrap_or(dir).join("store")
 }
 
+fn build_cache_of(dir: &Path) -> PathBuf {
+    dir.parent().unwrap_or(dir).join("build-cache")
+}
+
 /// A store path as `noct clean` prints it: `/`-separated, so the
 /// assertions compare against the message, not against `Path::display`.
-fn store_path(dir: &Path, sub: &str) -> String {
-    store_of(dir).join(sub).to_string_lossy().replace('\\', "/")
+fn clean_path(path: &Path) -> String {
+    let rendered = path.to_string_lossy().replace('\\', "/");
+    rendered
+        .strip_prefix("//?/")
+        .unwrap_or(&rendered)
+        .to_string()
 }
 
 /// `(base, project, keys)`.
@@ -228,11 +237,10 @@ fn seed_full(base: &Path, dir: &Path, keys: &Path) -> Seeded {
 // ── Cases ───────────────────────────────────────────────────────────────────
 
 #[test]
-fn clean_reclaims_the_store_and_preserves_everything_else() {
+fn clean_reclaims_workspace_artifacts_and_preserves_shared_caches() {
     let (base, dir, keys) = scratch();
     let seeded = seed_full(&base, &dir, &keys);
-    // Fetched content is global now: the store holds both halves plus
-    // the record and the pointer.
+    // Fetched content is global and must remain outside default clean.
     let store = store_of(&dir);
     assert!(store.join("archives").is_dir());
     assert!(store.join("trees").is_dir());
@@ -245,8 +253,15 @@ fn clean_reclaims_the_store_and_preserves_everything_else() {
     // reclaims (and never reads).
     std::fs::create_dir_all(dir.join(".noct/cache")).unwrap();
     std::fs::create_dir_all(dir.join(".noct/packages/leaf-1.4.0/lib")).unwrap();
+    std::fs::create_dir_all(dir.join(".noct/artifacts/debug/host/cranelift/executable/myapp"))
+        .unwrap();
     std::fs::write(dir.join(".noct/cache/leaf-1.4.0.pkg"), b"old").unwrap();
     std::fs::write(dir.join(".noct/packages/leaf-1.4.0/lib/main.nv"), "old").unwrap();
+    std::fs::write(
+        dir.join(".noct/artifacts/debug/host/cranelift/executable/myapp/main.exe"),
+        b"built",
+    )
+    .unwrap();
 
     let out = run_cli_in_keys(&dir, &keys, &["clean"]);
     assert_eq!(
@@ -256,20 +271,23 @@ fn clean_reclaims_the_store_and_preserves_everything_else() {
         String::from_utf8_lossy(&out.stderr)
     );
     let stdout = String::from_utf8_lossy(&out.stdout);
-    // The store is the primary target, and each line says whose bytes
-    // they are: reclaiming it affects every project on the machine.
-    for sub in ["archives", "trees", "index", "points"] {
+    assert!(
+        stdout.contains(&format!(
+            "removed {}",
+            clean_path(&dir.join(".noct/artifacts"))
+        )),
+        "got:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("workspace build artifacts"),
+        "got:\n{stdout}"
+    );
+    for sub in [".noct/cache", ".noct/packages"] {
         assert!(
-            stdout.contains(&format!("removed {}", store_path(&dir, sub))),
-            "must reclaim the store's {sub}, got:\n{stdout}"
+            stdout.contains(&format!("removed {}", clean_path(&dir.join(sub)))),
+            "missing cleanup target {sub}:\n{stdout}"
         );
     }
-    assert!(
-        stdout.contains("the global store, shared by every project"),
-        "must say the scope is machine-wide:\n{stdout}"
-    );
-    assert!(stdout.contains("removed .noct/cache"), "got:\n{stdout}");
-    assert!(stdout.contains("removed .noct/packages"), "got:\n{stdout}");
     assert!(stdout.contains("reclaimed"), "got:\n{stdout}");
     assert!(
         stdout.contains("preserved:"),
@@ -277,13 +295,16 @@ fn clean_reclaims_the_store_and_preserves_everything_else() {
     );
     assert!(stdout.contains("vendor/"), "must name vendor/:\n{stdout}");
 
-    // Derived data gone...
-    assert!(!store.join("archives").exists());
-    assert!(!store.join("trees").exists());
-    assert!(!store.join("index").exists());
-    assert!(!store.join("points").exists());
+    // Workspace-derived data gone; global dependency data preserved.
+    for sub in ["archives", "trees", "index", "points"] {
+        assert!(store.join(sub).is_dir(), "default clean removed {sub}");
+    }
+    assert!(stored_tree(&dir, "leaf", "1.4.0")
+        .join("lib/main.nv")
+        .is_file());
     assert!(!dir.join(".noct/cache").exists());
     assert!(!dir.join(".noct/packages").exists());
+    assert!(!dir.join(".noct/artifacts").exists());
     // ...but `.noct/` itself kept, and the inputs byte-identical.
     assert!(dir.join(".noct").is_dir(), ".noct/ itself must survive");
     assert_eq!(read(&dir, "nestpkg.nvpm"), seeded.manifest);
@@ -311,6 +332,9 @@ fn clean_dry_run_changes_nothing() {
     seed_full(&base, &dir, &keys);
     let before = snapshot(&store_of(&dir));
     assert!(!before.is_empty());
+    std::fs::create_dir_all(dir.join(".noct/artifacts/debug/host")).unwrap();
+    std::fs::write(dir.join(".noct/artifacts/debug/host/out.exe"), b"built").unwrap();
+    let artifacts_before = snapshot(&dir.join(".noct/artifacts"));
 
     let out = run_cli_in_keys(&dir, &keys, &["clean", "--dry-run"]);
     assert_eq!(
@@ -323,14 +347,15 @@ fn clean_dry_run_changes_nothing() {
     assert!(
         stdout.contains(&format!(
             "dry-run: would remove {}",
-            store_path(&dir, "trees")
+            clean_path(&dir.join(".noct/artifacts"))
         )),
         "got:\n{stdout}"
     );
-    // A store-based project has no legacy in-tree trees at all, and the
-    // report says so rather than staying silent about them.
     assert!(
-        stdout.contains("dry-run: .noct/packages absent"),
+        stdout.contains(&format!(
+            "dry-run: {} absent",
+            clean_path(&dir.join(".noct/packages"))
+        )),
         "got:\n{stdout}"
     );
     assert!(stdout.contains("file"), "must report counts:\n{stdout}");
@@ -338,6 +363,11 @@ fn clean_dry_run_changes_nothing() {
     assert!(stdout.contains("preserved:"), "got:\n{stdout}");
 
     assert_eq!(snapshot(&store_of(&dir)), before, "dry-run must not write");
+    assert_eq!(
+        snapshot(&dir.join(".noct/artifacts")),
+        artifacts_before,
+        "dry-run must preserve workspace artifacts"
+    );
     assert!(stored_tree(&dir, "leaf", "1.4.0")
         .join("lib/main.nv")
         .is_file());
@@ -391,10 +421,12 @@ fn clean_with_nothing_to_clean_is_not_an_error() {
 fn clean_preserves_other_noct_content() {
     let (base, dir, keys) = scratch();
     seed_full(&base, &dir, &keys);
-    // `.noct/build` is build output, not dependency data (TOOLCHAIN.md
-    // §3 keeps it in-tree), and is out of `clean`'s scope by design.
+    // `.noct/build` is not part of the current artifact layout and must
+    // survive; only `.noct/artifacts` and legacy dependency caches are local targets.
     std::fs::create_dir_all(dir.join(".noct/build")).unwrap();
     std::fs::write(dir.join(".noct/build/app.bin"), b"\x00\x01").unwrap();
+    std::fs::create_dir_all(dir.join(".noct/artifacts/debug")).unwrap();
+    std::fs::write(dir.join(".noct/artifacts/debug/app.exe"), b"output").unwrap();
 
     let out = run_cli_in_keys(&dir, &keys, &["clean"]);
     assert_eq!(
@@ -403,9 +435,10 @@ fn clean_preserves_other_noct_content() {
         "stderr:\n{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    assert!(!store_of(&dir).join("trees").exists());
+    assert!(store_of(&dir).join("trees").exists());
     assert!(!dir.join(".noct/cache").exists());
     assert!(!dir.join(".noct/packages").exists());
+    assert!(!dir.join(".noct/artifacts").exists());
     assert_eq!(read(&dir, ".noct/build/app.bin"), "\u{0}\u{1}");
     cleanup(&base);
 }
@@ -435,6 +468,43 @@ fn clean_removes_a_manually_built_layout() {
     assert!(!dir.join(".noct/cache").exists());
     assert!(!dir.join(".noct/packages").exists());
     assert!(dir.join(".noct").is_dir());
+    cleanup(&base);
+}
+
+#[test]
+fn global_cache_cleanup_requires_explicit_flags() {
+    let (base, dir, keys) = scratch();
+    let store = store_of(&dir);
+    let build_cache = build_cache_of(&dir);
+    for path in [
+        store.join("trees/fixture"),
+        build_cache.join("debug/deps"),
+        dir.join(".noct/artifacts/debug/fixture"),
+    ] {
+        std::fs::create_dir_all(&path).unwrap();
+        std::fs::write(path.join("marker"), b"keep-or-remove").unwrap();
+    }
+
+    let default_clean = run_cli_in_keys(&dir, &keys, &["clean"]);
+    assert_eq!(default_clean.status.code(), Some(0));
+    assert!(store.join("trees/fixture/marker").is_file());
+    assert!(build_cache.join("debug/deps/marker").is_file());
+    assert!(!dir.join(".noct/artifacts").exists());
+
+    let explicit_clean = run_cli_in_keys(&dir, &keys, &["clean", "--deps", "--build-cache"]);
+    assert_eq!(
+        explicit_clean.status.code(),
+        Some(0),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&explicit_clean.stderr)
+    );
+    let output = String::from_utf8_lossy(&explicit_clean.stdout);
+    assert!(output.contains("global dependency cache, shared by every project"));
+    assert!(output.contains("global native build cache, shared by every project"));
+    for sub in ["archives", "trees", "index", "points"] {
+        assert!(!store.join(sub).exists(), "explicit clean retained {sub}");
+    }
+    assert!(!build_cache.exists());
     cleanup(&base);
 }
 

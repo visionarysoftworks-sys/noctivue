@@ -1,0 +1,4 @@
+//! atlas_engine package entry point.
+
+fn main():
+    return

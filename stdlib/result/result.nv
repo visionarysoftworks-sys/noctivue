@@ -1,69 +1,286 @@
-//! result — helpers for Result<T, E> (recoverable errors).
+//! result — source-level helpers for recoverable success or failure.
 //!
-//! Status: runnable (M3 foundation, stdlib/SPEC.md §5.5). M3 error type
-//! is String (SPEC.md E3); per-module error enums arrive with M4.
-//! Match arms use the Variant(): form (SPEC.md C8, S6).
+//! The helpers here are deliberately monomorphic: their error payload is
+//! String, with Int, String, or Bool success payloads where specified.
+//! Functions that transform an error therefore accept String callbacks;
+//! use the `Result<T, E>` constructors and pattern matching directly for
+//! other error types.
 
-/// True when the result is Ok (Int ok type).
+/// Return true when `r` is Ok with an Int payload.
 fn result_is_ok(r: Result<Int, String>) -> Bool:
     match r:
         Ok(_): true
         Err(_): false
 
-/// True when the result contains an error.
+/// Return true when `r` is Err with an Int success payload type.
 fn result_is_err(r: Result<Int, String>) -> Bool:
     result_is_ok(r) == false
 
-/// True when the result is Ok (String ok type).
+/// Return true when `r` is Ok with a String payload.
 fn result_is_ok_string(r: Result<String, String>) -> Bool:
     match r:
         Ok(_): true
         Err(_): false
 
-/// Return the string value, or a fallback when Err.
+/// Return true when `r` is Err with a String success payload type.
+fn result_is_err_string(r: Result<String, String>) -> Bool:
+    result_is_ok_string(r) == false
+
+/// Return true when `r` is Ok with a Bool payload.
+fn result_is_ok_bool(r: Result<Bool, String>) -> Bool:
+    match r:
+        Ok(_): true
+        Err(_): false
+
+/// Return true when `r` is Err with a Bool success payload type.
+fn result_is_err_bool(r: Result<Bool, String>) -> Bool:
+    result_is_ok_bool(r) == false
+
+/// Return true when `r` is Ok with a Float payload.
+fn result_is_ok_float(r: Result<Float, String>) -> Bool:
+    match r:
+        Ok(_): true
+        Err(_): false
+
+/// Return true when `r` is Err with a Float success payload type.
+fn result_is_err_float(r: Result<Float, String>) -> Bool:
+    result_is_ok_float(r) == false
+
+/// Return true when `r` is Ok with a Char payload.
+fn result_is_ok_char(r: Result<Char, String>) -> Bool:
+    match r:
+        Ok(_): true
+        Err(_): false
+
+/// Return true when `r` is Err with a Char success payload type.
+fn result_is_err_char(r: Result<Char, String>) -> Bool:
+    result_is_ok_char(r) == false
+
+/// Return the String success value, or `fallback` on Err.
 fn result_unwrap_or_string(r: Result<String, String>, fallback: String) -> String:
     match r:
         Ok(v): v
         Err(_): fallback
 
-/// Return the Bool value, or a fallback when Err.
+/// Return the Bool success value, or `fallback` on Err.
 fn result_unwrap_or_bool(r: Result<Bool, String>, fallback: Bool) -> Bool:
     match r:
         Ok(v): v
         Err(_): fallback
 
-/// The ok value, or the fallback when Err.
+/// Return the Int success value, or `fallback` on Err.
 fn result_unwrap_or(r: Result<Int, String>, fallback: Int) -> Int:
     match r:
         Ok(v): v
         Err(_): fallback
 
-/// The ok value. Panics with msg when Err (SPEC.md E1).
+/// Return the Float success value, or `fallback` on Err.
+fn result_unwrap_or_float(r: Result<Float, String>, fallback: Float) -> Float:
+    match r:
+        Ok(v): v
+        Err(_): fallback
+
+/// Return the Char success value, or `fallback` on Err.
+fn result_unwrap_or_char(r: Result<Char, String>, fallback: Char) -> Char:
+    match r:
+        Ok(v): v
+        Err(_): fallback
+
+/// Return the Int success value; panic with `msg` on Err.
 fn result_expect(r: Result<Int, String>, msg: String) -> Int:
     match r:
         Ok(v): v
         Err(_): panic(msg)
 
-/// Apply f to the ok value, pass Err through unchanged.
+/// Return the String success value; panic with `msg` on Err.
+fn result_expect_string(r: Result<String, String>, msg: String) -> String:
+    match r:
+        Ok(v): v
+        Err(_): panic(msg)
+
+/// Return the Bool success value; panic with `msg` on Err.
+fn result_expect_bool(r: Result<Bool, String>, msg: String) -> Bool:
+    match r:
+        Ok(v): v
+        Err(_): panic(msg)
+
+/// Return the Float success value; panic with `msg` on Err.
+fn result_expect_float(r: Result<Float, String>, msg: String) -> Float:
+    match r:
+        Ok(v): v
+        Err(_): panic(msg)
+
+/// Return the Char success value; panic with `msg` on Err.
+fn result_expect_char(r: Result<Char, String>, msg: String) -> Char:
+    match r:
+        Ok(v): v
+        Err(_): panic(msg)
+
+/// Apply `f` to an Int success value and preserve an Err unchanged.
 fn result_map_int(f: (Int) -> Int, r: Result<Int, String>) -> Result<Int, String>:
     match r:
         Ok(v): Ok(f(v))
         Err(e): Err(e)
 
-/// Chain a fallible step: apply f to the ok value, pass Err through.
+/// Apply `f` to a String success value and preserve an Err unchanged.
+fn result_map_string(f: (String) -> String, r: Result<String, String>) -> Result<String, String>:
+    match r:
+        Ok(v): Ok(f(v))
+        Err(e): Err(e)
+
+/// Apply `f` to a Bool success value and preserve an Err unchanged.
+fn result_map_bool(f: (Bool) -> Bool, r: Result<Bool, String>) -> Result<Bool, String>:
+    match r:
+        Ok(v): Ok(f(v))
+        Err(e): Err(e)
+
+/// Apply `f` to a Float success value and preserve an Err unchanged.
+fn result_map_float(f: (Float) -> Float, r: Result<Float, String>) -> Result<Float, String>:
+    match r:
+        Ok(v): Ok(f(v))
+        Err(e): Err(e)
+
+/// Apply `f` to a Char success value and preserve an Err unchanged.
+fn result_map_char(f: (Char) -> Char, r: Result<Char, String>) -> Result<Char, String>:
+    match r:
+        Ok(v): Ok(f(v))
+        Err(e): Err(e)
+
+/// Apply `f` to an error message and preserve a successful Int unchanged.
+fn result_map_err_int(f: (String) -> String, r: Result<Int, String>) -> Result<Int, String>:
+    match r:
+        Ok(v): Ok(v)
+        Err(e): Err(f(e))
+
+/// Apply `f` to an error message and preserve a successful Float unchanged.
+fn result_map_err_float(f: (String) -> String, r: Result<Float, String>) -> Result<Float, String>:
+    match r:
+        Ok(v): Ok(v)
+        Err(e): Err(f(e))
+
+/// Apply `f` to an error message and preserve a successful Char unchanged.
+fn result_map_err_char(f: (String) -> String, r: Result<Char, String>) -> Result<Char, String>:
+    match r:
+        Ok(v): Ok(v)
+        Err(e): Err(f(e))
+
+/// Apply a fallible Int step to Ok; return an existing Err unchanged.
 fn result_and_then_int(f: (Int) -> Result<Int, String>, r: Result<Int, String>) -> Result<Int, String>:
     match r:
         Ok(v): f(v)
         Err(e): Err(e)
 
-/// The first ok result (a when Ok, else b).
+/// Apply a fallible Float step to Ok; return an existing Err unchanged.
+fn result_and_then_float(f: (Float) -> Result<Float, String>, r: Result<Float, String>) -> Result<Float, String>:
+    match r:
+        Ok(v): f(v)
+        Err(e): Err(e)
+
+/// Apply a fallible Char step to Ok; return an existing Err unchanged.
+fn result_and_then_char(f: (Char) -> Result<Char, String>, r: Result<Char, String>) -> Result<Char, String>:
+    match r:
+        Ok(v): f(v)
+        Err(e): Err(e)
+
+/// Apply a fallible String step to Ok; return an existing Err unchanged.
+fn result_and_then_string(f: (String) -> Result<String, String>, r: Result<String, String>) -> Result<String, String>:
+    match r:
+        Ok(v): f(v)
+        Err(e): Err(e)
+
+/// Apply a fallible Bool step to Ok; return an existing Err unchanged.
+fn result_and_then_bool(f: (Bool) -> Result<Bool, String>, r: Result<Bool, String>) -> Result<Bool, String>:
+    match r:
+        Ok(v): f(v)
+        Err(e): Err(e)
+
+/// Return `a` when it is Ok, otherwise return `b`.
+///
+/// Function arguments are evaluated before this helper is called; use a
+/// match when constructing the fallback must be conditional.
 fn result_or(a: Result<Int, String>, b: Result<Int, String>) -> Result<Int, String>:
     match a:
         Ok(_): a
         Err(_): b
 
-/// True when the result is exactly Ok(v).
+/// Return `a` when it is Ok, otherwise return `b`.
+///
+/// Both arguments are evaluated before this helper is called.
+fn result_or_float(a: Result<Float, String>, b: Result<Float, String>) -> Result<Float, String>:
+    match a:
+        Ok(_): a
+        Err(_): b
+
+/// Return `a` when it is Ok, otherwise return `b`.
+///
+/// Both arguments are evaluated before this helper is called.
+fn result_or_char(a: Result<Char, String>, b: Result<Char, String>) -> Result<Char, String>:
+    match a:
+        Ok(_): a
+        Err(_): b
+
+/// Recover from an Int error by applying `f` to its message.
+fn result_or_else(f: (String) -> Result<Int, String>, r: Result<Int, String>) -> Result<Int, String>:
+    match r:
+        Ok(v): Ok(v)
+        Err(e): f(e)
+
+/// Recover from a Float error by applying `f` to its message.
+fn result_or_else_float(f: (String) -> Result<Float, String>, r: Result<Float, String>) -> Result<Float, String>:
+    match r:
+        Ok(v): Ok(v)
+        Err(e): f(e)
+
+/// Recover from a Char error by applying `f` to its message.
+fn result_or_else_char(f: (String) -> Result<Char, String>, r: Result<Char, String>) -> Result<Char, String>:
+    match r:
+        Ok(v): Ok(v)
+        Err(e): f(e)
+
+/// Return true only when `r` is Ok(value) and its Int equals `v`.
 fn result_contains(r: Result<Int, String>, v: Int) -> Bool:
     match r:
         Ok(x): x == v
         Err(_): false
+
+/// Return true only when `r` is Ok(value) and its String equals `v`.
+fn result_contains_string(r: Result<String, String>, v: String) -> Bool:
+    match r:
+        Ok(x): x == v
+        Err(_): false
+
+/// Return true only when `r` is Ok(value) and its Bool equals `v`.
+fn result_contains_bool(r: Result<Bool, String>, v: Bool) -> Bool:
+    match r:
+        Ok(x): x == v
+        Err(_): false
+
+/// Return true only when `r` is Ok(value) and its Float equals `v`.
+fn result_contains_float(r: Result<Float, String>, v: Float) -> Bool:
+    match r:
+        Ok(x): x == v
+        Err(_): false
+
+/// Return true only when `r` is Ok(value) and its Char equals `v`.
+fn result_contains_char(r: Result<Char, String>, v: Char) -> Bool:
+    match r:
+        Ok(x): x == v
+        Err(_): false
+
+/// Return the Err message, or `fallback` when `r` is Ok.
+fn result_unwrap_err_or(r: Result<Int, String>, fallback: String) -> String:
+    match r:
+        Ok(_): fallback
+        Err(e): e
+
+/// Return the Err message, or `fallback` when `r` is Ok.
+fn result_unwrap_err_or_float(r: Result<Float, String>, fallback: String) -> String:
+    match r:
+        Ok(_): fallback
+        Err(e): e
+
+/// Return the Err message, or `fallback` when `r` is Ok.
+fn result_unwrap_err_or_char(r: Result<Char, String>, fallback: String) -> String:
+    match r:
+        Ok(_): fallback
+        Err(e): e

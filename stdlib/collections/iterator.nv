@@ -1,29 +1,33 @@
-//! collections/iterator — fold-shaped consumers over ranges and lists.
+//! collections/iterator — range and list fold-shaped consumers.
 //!
-//! Status: runnable subset (M3 foundation, stdlib/SPEC.md §5.8). Ranges
-//! are language syntax (start..end); this module holds the consumers that
-//! need no list growth. Lazy iterator objects are spec-only (need
-//! closures-with-state plus generics — M4).
+//! Status: runnable M3 subset.  Ranges are language syntax (start..end).
+//! This module requires no list growth, lazy iterator object, generic
+//! collection type, Map, or Set.
 
-/// Sum of start..end (end exclusive; 0 when start >= end).
+/// Sum of start..end (end exclusive).  Returns 0 for empty/descending ranges.
 fn range_sum(start: Int, end: Int) -> Int:
-    var total = 0
-    for x in start..end:
-        total = total + x
-    total
+    if start >= end:
+        0
+    else:
+        var total = 0
+        for x in start..end:
+            total = total + x
+        total
 
-/// Count of values in start..end satisfying pred.
+/// Count values in start..end satisfying pred (end exclusive).
 fn range_count_if(start: Int, end: Int, pred: (Int) -> Bool) -> Int:
-    var count = 0
-    for x in start..end:
-        if pred(x):
-            count = count + 1
-    count
+    if start >= end:
+        0
+    else:
+        var count = 0
+        for x in start..end:
+            if pred(x):
+                count = count + 1
+        count
 
-/// Apply f to every element (for effects); returns the element count.
+/// Apply f to every Int element for effects; return the element count.
 fn for_each_int(f: (Int) -> Int, xs: [Int]) -> Int:
     var count = 0
     for x in xs:
-        let _ = f(x)
-        count = count + 1
+        let _ = f(x); count = count + 1
     count

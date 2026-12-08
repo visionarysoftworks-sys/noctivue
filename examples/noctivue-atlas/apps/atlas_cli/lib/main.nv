@@ -1,0 +1,8 @@
+//! Atlas command-line demonstration.
+
+import atlas_engine::workflow::resolve_field_incident
+
+main():
+    match resolve_field_incident(42, "Telemetry relay offline", "Ari"):
+        Ok(summary): println(summary)
+        Err(message): println("Atlas rejected the incident: {message}")

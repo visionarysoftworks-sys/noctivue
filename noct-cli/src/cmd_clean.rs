@@ -1,17 +1,13 @@
-//! `noct clean` — reclaim derived dependency data.
+//! `noct clean` — reclaim generated workspace artifacts.
 //!
-//! [Phase 1a, extended by the global content store] The reclamation
-//! half of the dependency content store story (TOOLCHAIN.md §3,
-//! IMPLEMENTATION_PLAN.md Phase 6 exit criterion: "a manual `noct
-//! clean` reclaims the store"). Fetched dependency content lives in the
-//! global, content-addressed store (`store.rs`), so that is the primary
-//! target: `archives/`, `trees/`, `index/` and `points/` under
-//! `NOCT_STORE` (or the per-OS data home).
+//! Build outputs live under the owning package/workspace's
+//! `.noct/artifacts/` tree. Cleaning that tree and legacy in-tree dependency
+//! caches is project-local; global dependency and native build caches are
+//! opt-in because they are shared across projects.
 //!
-//! The two in-tree directories `.noct/cache/` + `.noct/packages/` are
-//! the LEGACY layout, kept as targets so a project that has them from
-//! before the move can clean up after itself. They are never written
-//! again and never read.
+//! `.noct/cache/` and `.noct/packages/` are legacy dependency-cache
+//! directories. They are never written or read, but are safe project-local
+//! cleanup targets.
 //!
 //! Two things this command says out loud, every run:
 //!
@@ -20,10 +16,9 @@
 //!   vendor tree is a footgun, so the preserved set is printed rather
 //!   than left implicit. The manifest, the lock, every source file and
 //!   `.noct/` itself are preserved for the same reason.
-//! - **The store is global.** Reclaiming it affects EVERY project on
-//!   this machine, not just the one you are standing in. That is the
-//!   documented behaviour (no reference counting yet — ADR-026 defers
-//!   auto-GC), so every store line says so out loud.
+//! - **Global caches are explicit.** `--deps` removes the shared dependency
+//!   store; `--build-cache` removes the shared native Cargo target cache.
+//!   Both affect every project on this machine and are listed separately.
 //!
 //! - **A missing target is not an error.** "Nothing to clean" is a
 //!   normal, successful outcome (running `clean` twice must be safe).
@@ -44,7 +39,7 @@
 //!    orphan is the outcome; a silent half-clean never is.
 //!
 //! Usage:
-//!   noct clean [--dry-run]
+//!   noct clean [--dry-run] [--deps] [--build-cache]
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -55,49 +50,87 @@ use crate::store::{self, Store};
 /// The invariant this command exists to protect, printed on every run.
 /// Stated positively so a user who reads only the last line still knows
 /// what survived.
-const PRESERVED: &str = "preserved: vendor/ (the committed offline escape hatch), nestpkg.nvpm, \
-nestpkg.lock, every source file, and .noct/ itself — noct clean only ever removes the global \
-content store and the legacy in-tree .noct/cache + .noct/packages";
+const PRESERVED: &str = "preserved: vendor/ (the committed offline escape hatch), manifests, \
+lockfiles, every source file, and .noct/ itself; global caches are removed only when explicitly \
+requested with --deps or --build-cache";
 
-/// One reclamation target. `global` says whose bytes these are, because
-/// "clean" silently eating another project's dependencies would be the
-/// surprising outcome and the operator deserves to be told first.
+#[derive(Clone, Copy)]
+enum TargetScope {
+    WorkspaceArtifacts,
+    LegacyWorkspaceCache,
+    GlobalDependencyCache,
+    GlobalBuildCache,
+}
+
 struct Target {
     path: PathBuf,
-    global: bool,
+    scope: TargetScope,
 }
 
 pub fn run(args: &[String]) -> i32 {
     let mut dry_run = false;
+    let mut include_dependencies = false;
+    let mut include_build_cache = false;
     let mut i = 0;
     while i < args.len() {
         let a = &args[i];
         if a == "--dry-run" {
             dry_run = true;
+        } else if a == "--deps" {
+            include_dependencies = true;
+        } else if a == "--build-cache" {
+            include_build_cache = true;
         } else if a == "--help" || a == "-h" {
             print_usage();
             return 0;
         } else {
-            eprintln!("noct clean: unknown flag `{a}` (usage: noct clean [--dry-run])");
+            eprintln!(
+                "noct clean: unknown flag `{a}` (usage: noct clean [--dry-run] [--deps] [--build-cache])"
+            );
             return 1;
         }
         i += 1;
     }
 
-    let store = Store::open();
-    let mut targets: Vec<Target> = store
-        .derived_dirs()
-        .into_iter()
-        .map(|path| Target { path, global: true })
-        .collect();
+    let root = match crate::workspace::artifact_root(Path::new(".")) {
+        Ok(root) => root,
+        Err(error) => {
+            eprintln!("noct clean: cannot locate workspace root: {error}");
+            println!("{PRESERVED}");
+            return 1;
+        }
+    };
+    let mut targets = vec![Target {
+        path: match crate::artifacts::workspace_artifact_dir(&root) {
+            Ok(path) => path,
+            Err(error) => {
+                eprintln!("noct clean: cannot locate artifact directory: {error}");
+                println!("{PRESERVED}");
+                return 1;
+            }
+        },
+        scope: TargetScope::WorkspaceArtifacts,
+    }];
     targets.extend(
-        crate::registry::derived_dirs(Path::new("."))
+        crate::registry::derived_dirs(&root)
             .into_iter()
             .map(|path| Target {
                 path,
-                global: false,
+                scope: TargetScope::LegacyWorkspaceCache,
             }),
     );
+    if include_dependencies {
+        targets.extend(Store::open().derived_dirs().into_iter().map(|path| Target {
+            path,
+            scope: TargetScope::GlobalDependencyCache,
+        }));
+    }
+    if include_build_cache {
+        targets.push(Target {
+            path: crate::cmd_build::shared_target_dir(),
+            scope: TargetScope::GlobalBuildCache,
+        });
+    }
 
     if dry_run {
         return dry_run_report(&targets);
@@ -105,13 +138,13 @@ pub fn run(args: &[String]) -> i32 {
 
     // Collect the whole picture (including stats) before touching
     // anything, so a stat failure aborts the run with nothing removed.
-    let mut planned: Vec<(&PathBuf, (u64, u64), bool)> = Vec::new();
+    let mut planned: Vec<(&PathBuf, (u64, u64), TargetScope)> = Vec::new();
     for target in &targets {
         if !target.path.exists() {
             continue;
         }
         match tree_stats(&target.path) {
-            Ok(stats) => planned.push((&target.path, stats, target.global)),
+            Ok(stats) => planned.push((&target.path, stats, target.scope)),
             Err(e) => {
                 eprintln!("noct clean: {e} — nothing was removed");
                 println!("{PRESERVED}");
@@ -122,7 +155,12 @@ pub fn run(args: &[String]) -> i32 {
 
     if planned.is_empty() {
         println!(
-            "clean: nothing to clean (no store content, no legacy .noct/cache or .noct/packages here)"
+            "clean: nothing to clean (no workspace artifacts or legacy .noct cache here{})",
+            if include_dependencies || include_build_cache {
+                " and no requested global caches"
+            } else {
+                ""
+            }
         );
         println!("{PRESERVED}");
         return 0;
@@ -130,13 +168,13 @@ pub fn run(args: &[String]) -> i32 {
 
     let mut files = 0u64;
     let mut bytes = 0u64;
-    for (target, (f, b), global) in &planned {
+    for (target, (f, b), target_scope) in &planned {
         if let Err(e) = discard(target) {
             // Loud and specific: what failed, why, and what is left.
             eprintln!("noct clean: {e}");
             eprintln!(
                 "noct clean: aborted with {} target(s) already removed — re-run to finish",
-                planned.iter().filter(|(t, _, _)| !t.exists()).count()
+                planned.iter().filter(|(path, _, _)| !path.exists()).count()
             );
             println!("{PRESERVED}");
             return 1;
@@ -148,7 +186,7 @@ pub fn run(args: &[String]) -> i32 {
             display(target),
             plural(*f),
             human_bytes(*b),
-            scope(*global)
+            scope(*target_scope)
         );
     }
 
@@ -164,12 +202,17 @@ pub fn run(args: &[String]) -> i32 {
     0
 }
 
-/// The parenthetical that says whose bytes these were.
-fn scope(global: bool) -> &'static str {
-    if global {
-        " — the global store, shared by every project on this machine"
-    } else {
-        " — legacy in-tree copy (pre-store layout)"
+/// The parenthetical explains which ownership boundary the target crosses.
+fn scope(scope: TargetScope) -> &'static str {
+    match scope {
+        TargetScope::WorkspaceArtifacts => " — workspace build artifacts",
+        TargetScope::LegacyWorkspaceCache => " — legacy in-tree dependency cache",
+        TargetScope::GlobalDependencyCache => {
+            " — global dependency cache, shared by every project on this machine"
+        }
+        TargetScope::GlobalBuildCache => {
+            " — global native build cache, shared by every project on this machine"
+        }
     }
 }
 
@@ -196,7 +239,7 @@ fn dry_run_report(targets: &[Target]) -> i32 {
                     display(&target.path),
                     plural(f),
                     human_bytes(b),
-                    scope(target.global)
+                    scope(target.scope)
                 );
             }
             Err(e) => {
@@ -207,7 +250,7 @@ fn dry_run_report(targets: &[Target]) -> i32 {
         }
     }
     if present == 0 {
-        println!("dry-run: nothing to clean (no store content, no legacy .noct/cache or .noct/packages here)");
+        println!("dry-run: nothing to clean (no present cleanup targets)");
     } else {
         println!(
             "dry-run: {files} file{}, {} would be reclaimed; nothing was changed",
@@ -323,10 +366,11 @@ fn tree_stats(root: &Path) -> Result<(u64, u64), String> {
 /// drive prefix keeps its own colon: `C:/Users/…`, never `C:/\/Users/…`.)
 fn display(path: &Path) -> String {
     let rendered = path.to_string_lossy().replace('\\', "/");
+    let rendered = rendered.strip_prefix("//?/").unwrap_or(&rendered);
     rendered
         .strip_prefix("./")
         .map(str::to_string)
-        .unwrap_or(rendered)
+        .unwrap_or_else(|| rendered.to_string())
 }
 
 fn plural(n: u64) -> &'static str {
@@ -353,23 +397,18 @@ fn human_bytes(n: u64) -> String {
 }
 
 fn print_usage() {
-    println!("usage: noct clean [--dry-run]");
+    println!("usage: noct clean [--dry-run] [--deps] [--build-cache]");
     println!();
-    println!("Reclaim derived dependency data: the global content store");
-    println!("(archives + extracted trees + records + pointers) and the");
-    println!("legacy in-tree .noct/cache/ + .noct/packages/ pair. `noct get`");
-    println!("recreates the store from nestpkg.lock, so cleaning costs only a");
-    println!("re-fetch.");
+    println!("Remove workspace build artifacts and legacy in-tree dependency caches.");
+    println!("The global dependency store and native build cache are opt-in.");
     println!();
-    println!("The store is shared by every project on this machine, so");
-    println!("reclaiming it is machine-wide, not project-local; every store");
-    println!("line says so. vendor/ (the committed offline escape hatch),");
-    println!("nestpkg.nvpm, nestpkg.lock, every source file and the .noct/");
-    println!("directory itself are all preserved, and the preserved set is");
-    println!("printed on every run. A missing target is not an error.");
+    println!("vendor/, manifests, lockfiles, sources, and .noct/ itself are preserved.");
+    println!("Global targets are shared across projects and are always identified.");
     println!();
     println!("options:");
     println!("    --dry-run   list exactly what would be removed (with file counts");
     println!("                and sizes) and change nothing");
+    println!("    --deps      also remove the global dependency content store");
+    println!("    --build-cache also remove the global native Cargo target cache");
     println!("    -h, --help  print this message");
 }

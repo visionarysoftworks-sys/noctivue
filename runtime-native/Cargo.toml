@@ -13,3 +13,9 @@ description = "Noctivue native-mode runtime: allocation, I/O, and trap facilitie
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]
+serde_json = "1.0"
+wasmtime = { version = "=51.0.0", optional = true, default-features = false, features = ["component-model", "cranelift", "runtime", "std"] }
+
+[features]
+default = []
+wasm = ["dep:wasmtime"]

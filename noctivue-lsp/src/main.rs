@@ -30,7 +30,7 @@ mod nestpkg;
 ///
 /// Engine: `noctivue-analyzer`. The beacon keeps the `noctivue-lsp` binary
 /// name in parentheses so old Output-panel filters still match.
-const SERVER_VERSION: &str = "0.0.14-analyzer";
+const SERVER_VERSION: &str = "0.0.15-m1-m6";
 
 /// Open-document state (noctivue-analyzer).
 ///
@@ -350,10 +350,9 @@ impl ServerState {
         let position = params.text_document_position_params.position;
 
         if nestpkg::is_nestpkg_uri(&uri) {
-            let result = self.text_at(&uri).and_then(|text| {
-                let is_lock = nestpkg::is_lock_uri(&uri);
-                nestpkg::get_hover(text, position, is_lock)
-            });
+            let result = self
+                .text_at(&uri)
+                .and_then(|text| nestpkg::get_hover(&uri, text, position));
             self.connection
                 .sender
                 .send(Message::Response(Response::new_ok(
@@ -800,7 +799,7 @@ impl ServerState {
             .text_at(&uri)
             .map(|text| {
                 if nestpkg::is_nestpkg_uri(&uri) {
-                    return nestpkg::document_symbols(text, nestpkg::is_lock_uri(&uri));
+                    return nestpkg::document_symbols(&uri, text);
                 }
                 document_symbols(text)
             })
@@ -825,7 +824,7 @@ impl ServerState {
         let query = params.query.to_lowercase();
         let mut result = Vec::new();
         for (uri, doc) in &self.documents {
-            for symbol in document_symbols(&doc.text) {
+            for symbol in document_symbols_for_uri(uri, &doc.text) {
                 if symbol.name.to_lowercase().contains(&query) {
                     result.push(SymbolInformation {
                         name: symbol.name,
@@ -1169,38 +1168,260 @@ fn occurrences(text: &str, word: &str) -> Vec<Range> {
 }
 
 fn document_symbols(text: &str) -> Vec<DocumentSymbol> {
-    text.lines()
-        .enumerate()
-        .filter_map(|(line, source)| {
-            let trimmed = source.trim_start();
-            let (kind, name) = if let Some(rest) = trimmed.strip_prefix("fn ") {
-                (SymbolKind::FUNCTION, rest.split(['(', ':', ' ']).next()?)
-            } else if let Some(rest) = trimmed.strip_prefix("struct ") {
-                (SymbolKind::STRUCT, rest.split([':', ' ', '<']).next()?)
-            } else if let Some(rest) = trimmed.strip_prefix("enum ") {
-                (SymbolKind::ENUM, rest.split([':', ' ', '<']).next()?)
-            } else if let Some(rest) = trimmed.strip_prefix("trait ") {
-                (SymbolKind::INTERFACE, rest.split([':', ' ', '<']).next()?)
-            } else {
-                return None;
-            };
-            let start = source.len() - trimmed.len();
-            let range = Range::new(
-                Position::new(line as u32, start as u32),
-                Position::new(line as u32, source.len() as u32),
-            );
-            Some(DocumentSymbol {
-                name: name.into(),
-                detail: None,
-                kind,
-                tags: None,
-                deprecated: None,
-                range,
-                selection_range: range,
-                children: None,
-            })
+    let program = parse_resolved(text);
+    let mut symbols = Vec::new();
+    for import in &program.imports {
+        let name = import
+            .alias
+            .clone()
+            .or_else(|| import.path.last().cloned())
+            .unwrap_or_else(|| import.path.join("."));
+        symbols.push(ast_symbol(
+            text,
+            &name,
+            SymbolKind::MODULE,
+            &import.span,
+            &import.span,
+            None,
+            Vec::new(),
+        ));
+    }
+    append_item_symbols(text, &program.items, &mut symbols);
+    symbols
+}
+
+fn document_symbols_for_uri(uri: &Uri, text: &str) -> Vec<DocumentSymbol> {
+    if nestpkg::is_nestpkg_uri(uri) {
+        nestpkg::document_symbols(uri, text)
+    } else {
+        document_symbols(text)
+    }
+}
+
+fn ast_symbol(
+    text: &str,
+    name: &str,
+    kind: SymbolKind,
+    range_span: &compiler::diagnostics::Span,
+    selection_span: &compiler::diagnostics::Span,
+    detail: Option<String>,
+    children: Vec<DocumentSymbol>,
+) -> DocumentSymbol {
+    DocumentSymbol {
+        name: name.to_string(),
+        detail,
+        kind,
+        tags: None,
+        deprecated: None,
+        range: span_to_range(text, range_span),
+        selection_range: span_to_range(text, selection_span),
+        children: if children.is_empty() {
+            None
+        } else {
+            Some(children)
+        },
+    }
+}
+
+fn append_item_symbols(
+    text: &str,
+    items: &[compiler::ast::Item],
+    symbols: &mut Vec<DocumentSymbol>,
+) {
+    use compiler::ast::Item;
+    for item in items {
+        match item {
+            Item::BareDecl(decl) => symbols.push(ast_symbol(
+                text,
+                &decl.name,
+                SymbolKind::OBJECT,
+                &decl.span,
+                &name_span_in(text, &decl.span, &decl.name),
+                None,
+                Vec::new(),
+            )),
+            Item::Function(decl) => symbols.push(ast_symbol(
+                text,
+                &decl.name,
+                SymbolKind::FUNCTION,
+                &decl.span,
+                &name_span_in(text, &decl.span, &decl.name),
+                Some(function_detail(&decl.params, decl.return_ty.as_ref())),
+                Vec::new(),
+            )),
+            Item::Task(decl) => symbols.push(ast_symbol(
+                text,
+                &decl.name,
+                SymbolKind::EVENT,
+                &decl.span,
+                &name_span_in(text, &decl.span, &decl.name),
+                Some(function_detail(&decl.params, None)),
+                Vec::new(),
+            )),
+            Item::Struct(decl) => {
+                let children = decl
+                    .fields
+                    .iter()
+                    .map(|field| {
+                        ast_symbol(
+                            text,
+                            &field.name,
+                            SymbolKind::FIELD,
+                            &field.span,
+                            &name_span_in(text, &field.span, &field.name),
+                            Some(compiler::ast::type_expr_to_string(&field.ty)),
+                            Vec::new(),
+                        )
+                    })
+                    .collect();
+                symbols.push(ast_symbol(
+                    text,
+                    &decl.name,
+                    SymbolKind::STRUCT,
+                    &decl.span,
+                    &name_span_in(text, &decl.span, &decl.name),
+                    None,
+                    children,
+                ));
+            }
+            Item::Enum(decl) => {
+                let children = decl
+                    .variants
+                    .iter()
+                    .map(|variant| {
+                        ast_symbol(
+                            text,
+                            &variant.name,
+                            SymbolKind::ENUM_MEMBER,
+                            &variant.span,
+                            &name_span_in(text, &variant.span, &variant.name),
+                            None,
+                            Vec::new(),
+                        )
+                    })
+                    .collect();
+                symbols.push(ast_symbol(
+                    text,
+                    &decl.name,
+                    SymbolKind::ENUM,
+                    &decl.span,
+                    &name_span_in(text, &decl.span, &decl.name),
+                    None,
+                    children,
+                ));
+            }
+            Item::Trait(decl) => {
+                let children = decl
+                    .members
+                    .iter()
+                    .map(|member| {
+                        ast_symbol(
+                            text,
+                            &member.name,
+                            SymbolKind::METHOD,
+                            &member.span,
+                            &name_span_in(text, &member.span, &member.name),
+                            Some(function_detail(&member.params, member.return_ty.as_ref())),
+                            Vec::new(),
+                        )
+                    })
+                    .collect();
+                symbols.push(ast_symbol(
+                    text,
+                    &decl.name,
+                    SymbolKind::INTERFACE,
+                    &decl.span,
+                    &name_span_in(text, &decl.span, &decl.name),
+                    None,
+                    children,
+                ));
+            }
+            Item::Impl(decl) => {
+                let type_name = compiler::ast::type_expr_to_string(&decl.ty);
+                let children = decl
+                    .methods
+                    .iter()
+                    .map(|method| {
+                        ast_symbol(
+                            text,
+                            &method.name,
+                            SymbolKind::METHOD,
+                            &method.span,
+                            &name_span_in(text, &method.span, &method.name),
+                            Some(function_detail(&method.params, method.return_ty.as_ref())),
+                            Vec::new(),
+                        )
+                    })
+                    .collect();
+                symbols.push(ast_symbol(
+                    text,
+                    &format!("impl {type_name}"),
+                    SymbolKind::OBJECT,
+                    &decl.span,
+                    &decl.ty.span(),
+                    None,
+                    children,
+                ));
+            }
+            Item::Const(decl) => symbols.push(ast_symbol(
+                text,
+                &decl.name,
+                SymbolKind::CONSTANT,
+                &decl.span,
+                &name_span_in(text, &decl.span, &decl.name),
+                Some(compiler::ast::type_expr_to_string(&decl.ty)),
+                Vec::new(),
+            )),
+            Item::Mod(decl) => symbols.push(ast_symbol(
+                text,
+                &decl.name,
+                SymbolKind::MODULE,
+                &decl.span,
+                &name_span_in(text, &decl.span, &decl.name),
+                None,
+                Vec::new(),
+            )),
+            Item::Export(inner) => append_item_symbols(text, std::slice::from_ref(inner), symbols),
+            Item::ReExport(import) => {
+                let name = import
+                    .alias
+                    .clone()
+                    .or_else(|| import.path.last().cloned())
+                    .unwrap_or_else(|| import.path.join("."));
+                symbols.push(ast_symbol(
+                    text,
+                    &name,
+                    SymbolKind::MODULE,
+                    &import.span,
+                    &import.span,
+                    None,
+                    Vec::new(),
+                ));
+            }
+            Item::Derive(_) | Item::ExportAll(_) | Item::ExportAllExcept(_) => {}
+        }
+    }
+}
+
+fn function_detail(
+    params: &[compiler::ast::Param],
+    return_ty: Option<&compiler::ast::TypeExpr>,
+) -> String {
+    let params = params
+        .iter()
+        .map(|param| {
+            format!(
+                "{}: {}",
+                param.name,
+                compiler::ast::type_expr_to_string(&param.ty)
+            )
         })
-        .collect()
+        .collect::<Vec<_>>()
+        .join(", ");
+    match return_ty {
+        Some(ty) => format!("({params}) -> {}", compiler::ast::type_expr_to_string(ty)),
+        None => format!("({params})"),
+    }
 }
 
 struct AbsoluteToken {

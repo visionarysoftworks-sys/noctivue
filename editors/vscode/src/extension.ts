@@ -78,8 +78,8 @@ export function activate(context: vscode.ExtensionContext) {
   };
 
   // Client options: one client, one server binary, two languages.
-  // Both `.nv` and `nestpkg` (nestpkg.nvpm / nestpkg.lock) are served
-  // by the same noctivue-lsp process, which routes by URI filename.
+  // Both `.nv` and `nestpkg` manifests are served by the same noctivue-lsp
+  // process, which routes nestpkg files by their fixed URI filenames.
   const clientOptions: LanguageClientOptions = {
     documentSelector: [
       { scheme: 'file', language: 'noctivue' },
@@ -88,13 +88,13 @@ export function activate(context: vscode.ExtensionContext) {
       { scheme: 'untitled', language: 'nestpkg' }
     ],
     synchronize: {
-      // One watcher per family: `*.lock` is deliberately NOT watched —
-      // only the fixed `nestpkg.lock` basename is claimed (Cargo.lock
-      // must never route to this server).
+      // Generic lockfiles are deliberately NOT watched: only the fixed
+      // nestpkg filenames are claimed (Cargo.lock must never route here).
       fileEvents: [
         vscode.workspace.createFileSystemWatcher('**/*.nv'),
         vscode.workspace.createFileSystemWatcher('**/*.nvpm'),
-        vscode.workspace.createFileSystemWatcher('**/nestpkg.lock')
+        vscode.workspace.createFileSystemWatcher('**/nestpkg.lock'),
+        vscode.workspace.createFileSystemWatcher('**/nestpkg.workspace')
       ]
     },
     initializationOptions: {}

@@ -1,27 +1,32 @@
-//! collections/list — read-only helpers over [Int] (+ len twins).
+//! collections/list — monomorphic Int/String/Bool list helpers.
 //!
-//! Status: runnable subset (M3 foundation, stdlib/SPEC.md §5.7). Anything
-//! that returns a NEW list (push, map, filter) is spec-only: no list-push
-//! primitive exists today (SPEC.md C5). Absence returns Option (SPEC.md
-//! E2) — indexing never panics through these helpers.
+//! Status: runnable read-only subset, implemented entirely with list
+//! indexing, iteration, length, and scalar operations.  The collection model
+//! in this checkout is [Int], [String], or [Bool]; it is not generic, Map,
+//! Set, or a lazy collection API.
+//!
+//! Growth helpers use the interpreter/typeck builtin `list_append_builtin`.
+//! That builtin has no native-backend implementation in this checkout, so
+//! those helpers are runtime-dependent and are not claimed as portable native
+//! APIs.
 
-/// Number of elements. Native: yes.
+/// Number of elements.
 fn list_len(xs: [Int]) -> Int:
     xs.length
 
-/// Number of elements (String).
+/// Number of String elements.
 fn list_len_string(xs: [String]) -> Int:
     xs.length
 
-/// Number of elements (Bool).
+/// Number of Bool elements.
 fn list_len_bool(xs: [Bool]) -> Int:
     xs.length
 
-/// True when the list holds no elements.
+/// True when the list has no elements.
 fn list_is_empty(xs: [Int]) -> Bool:
     xs.length == 0
 
-/// Element at i, or None when i is out of bounds (never panics).
+/// Element at i, or None when i is negative or out of bounds.
 fn list_get(xs: [Int], i: Int) -> Option<Int>:
     if i < 0:
         None
@@ -37,7 +42,10 @@ fn list_first(xs: [Int]) -> Option<Int>:
 
 /// Last element, or None when empty.
 fn list_last(xs: [Int]) -> Option<Int>:
-    list_get(xs, xs.length - 1)
+    if xs.length == 0:
+        None
+    else:
+        Some(xs[xs.length - 1])
 
 /// True when v occurs in xs.
 fn list_contains(xs: [Int], v: Int) -> Bool:
@@ -84,13 +92,12 @@ fn list_count_if(xs: [Int], pred: (Int) -> Bool) -> Int:
             count = count + 1
     count
 
-/// First index of v, or None when absent (never panics).
+/// Index of the first occurrence of v, or None when absent.
 fn list_index_of(xs: [Int], v: Int) -> Option<Int>:
-    var i = 0
-    var found = 0 - 1
+    var i = 0; var found = 0 - 1
     while i < xs.length:
-        if xs[i] == v:
-            if found == 0 - 1:
+        if found == 0 - 1:
+            if xs[i] == v:
                 found = i
         i = i + 1
     if found == 0 - 1:
@@ -98,34 +105,33 @@ fn list_index_of(xs: [Int], v: Int) -> Option<Int>:
     else:
         Some(found)
 
-/// True when elements are in non-decreasing order (vacuously true when empty).
+/// True when elements are in non-decreasing order.
 fn list_is_sorted(xs: [Int]) -> Bool:
     var i = 1
-    var ok = true
     while i < xs.length:
         if xs[i] < xs[i - 1]:
-            ok = false
+            return false
         i = i + 1
-    ok
+    true
 
-/// Binary search over an ascending-sorted list. Some(index) when present,
-/// None when absent or empty (never panics).
+/// Binary search for v in an ascending-sorted list.
 fn list_binary_search(xs: [Int], v: Int) -> Option<Int>:
-    var lo = 0
-    var hi = xs.length - 1
-    while lo <= hi:
-        let mid = (lo + hi) / 2
-        if xs[mid] == v:
-            return Some(mid)
-        else:
-            if xs[mid] < v:
-                lo = mid + 1
+    if xs.length == 0:
+        None
+    else:
+        var lo = 0; var hi = xs.length - 1
+        while lo <= hi:
+            let mid = lo + (hi - lo) / 2
+            if xs[mid] == v:
+                return Some(mid)
             else:
-                hi = mid - 1
-    None
+                if xs[mid] < v:
+                    lo = mid + 1
+                else:
+                    hi = mid - 1
+        None
 
-/// Element at i, or None when i is out of bounds (String twin — row
-/// access for `db/query`, which returns `List<String>`).
+/// String element at i, or None when i is negative or out of bounds.
 fn list_get_string(xs: [String], i: Int) -> Option<String>:
     if i < 0:
         None
@@ -135,6 +141,29 @@ fn list_get_string(xs: [String], i: Int) -> Option<String>:
         else:
             None
 
-/// First element, or None when empty (String twin).
+/// First String element, or None when empty.
 fn list_first_string(xs: [String]) -> Option<String>:
     list_get_string(xs, 0)
+
+/// Return a new list containing v as the final element.
+/// Runtime-dependent: uses list_append_builtin, available to the interpreter
+/// and typeck, but not implemented in native backends in this checkout.
+fn list_push(xs: [Int], v: Int) -> [Int]:
+    list_append_builtin(xs, v)
+
+/// Apply f to every Int element, producing a new list.
+/// Runtime-dependent: uses list_append_builtin; not a native-backend API.
+fn list_map_int(f: (Int) -> Int, xs: [Int]) -> [Int]:
+    var out = []
+    for x in xs:
+        out = list_append_builtin(out, f(x))
+    out
+
+/// Keep elements for which pred succeeds, producing a new list.
+/// Runtime-dependent: uses list_append_builtin; not a native-backend API.
+fn list_filter_int(pred: (Int) -> Bool, xs: [Int]) -> [Int]:
+    var out = []
+    for x in xs:
+        if pred(x):
+            out = list_append_builtin(out, x)
+    out

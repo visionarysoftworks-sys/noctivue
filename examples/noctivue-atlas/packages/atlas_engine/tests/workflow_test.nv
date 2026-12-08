@@ -1,0 +1,19 @@
+//! Workflow tests for successful propagation and rejection paths.
+
+import workflow
+
+fn main():
+    match workflow.resolve_field_incident(12, "Radio relay unavailable", "Mina"):
+        Ok(summary):
+            assert(
+    summary == "INC-12 Radio relay unavailable [resolved] owner=Mina rev=2",
+    "workflow returns the resolved incident",
+)
+        Err(message):
+            assert(false, "valid workflow rejected: {message}")
+    match workflow.resolve_field_incident(0, "Invalid id", "Mina"):
+        Ok(_): assert(false, "workflow accepted an invalid id")
+        Err(message): assert(message == "incident id must be positive", "error propagates unchanged")
+    match workflow.resolve_field_incident(13, "Missing owner", ""):
+        Ok(_): assert(false, "workflow accepted an empty owner")
+        Err(message): assert(message == "incident owner must not be empty", "assignment error propagates")

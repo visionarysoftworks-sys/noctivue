@@ -3,6 +3,15 @@
 These notes describe the local development releases of the Noctivue
 VS Code extension.
 
+## 0.0.14
+
+### Added
+
+- `nestpkg.workspace` language registration, syntax highlighting, file
+  watching, and LSP integration.
+- Updated the bundled language client for M1–M6 AST outlines and keyword
+  completion; requires the matching `noctivue-lsp` binary.
+
 ## 0.0.13
 
 ### Added

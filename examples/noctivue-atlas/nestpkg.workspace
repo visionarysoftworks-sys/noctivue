@@ -1,0 +1,12 @@
+workspace:
+    members:
+        - packages/atlas_domain
+        - packages/atlas_engine
+        - apps/atlas_cli
+    dependencies:
+        atlas_domain:
+            version: =0.1.0
+            path: packages/atlas_domain
+        atlas_engine:
+            version: =0.1.0
+            path: packages/atlas_engine

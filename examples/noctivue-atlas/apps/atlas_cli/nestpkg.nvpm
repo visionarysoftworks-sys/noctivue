@@ -1,0 +1,7 @@
+package:
+    name: atlas_cli
+    version: 0.1.0
+    description: Command-line entry point for Noctivue Atlas.
+dependencies:
+    atlas_engine:
+        workspace: true

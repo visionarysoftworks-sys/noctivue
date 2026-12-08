@@ -360,13 +360,25 @@ impl Registry for FileIndex {
 
 // ── Resolution ──────────────────────────────────────────────────────────────
 
+/// One accumulated requirement. Tier and integration facts are carried
+/// verbatim into the lock: resolution never re-derives or silently
+/// normalises them (ADR-015 / Phase 8 shared integration metadata).
+#[derive(Clone)]
+struct Requirement {
+    req: VersionReq,
+    tier: Tier,
+    opt_in: bool,
+    experimental: bool,
+    integration: Option<manifest::Integration>,
+    chain: Vec<String>,
+}
+
 /// Resolve a manifest's full `Registry`-source closure against an
 /// index. Returns canonical (name-sorted) lock entries. `Path` deps
 /// are skipped (the caller's tree — resolved by `cmd_add`'s sibling
 /// logic); `Git` deps fail loud (network fetch deferred).
 pub fn resolve(manifest: &Manifest, index: &dyn Registry) -> Result<Vec<LockedPackage>, String> {
-    // Accumulated requirements per package: (req, tier, chain).
-    let mut reqs: BTreeMap<String, Vec<(VersionReq, Tier, Vec<String>)>> = BTreeMap::new();
+    let mut reqs: BTreeMap<String, Vec<Requirement>> = BTreeMap::new();
     for dep in manifest
         .dependencies
         .iter()
@@ -374,11 +386,14 @@ pub fn resolve(manifest: &Manifest, index: &dyn Registry) -> Result<Vec<LockedPa
     {
         match &dep.source {
             Source::Registry => {
-                reqs.entry(dep.name.clone()).or_default().push((
-                    dep.req,
-                    dep.tier,
-                    vec![manifest.package.name.clone()],
-                ));
+                reqs.entry(dep.name.clone()).or_default().push(Requirement {
+                    req: dep.req,
+                    tier: dep.tier,
+                    opt_in: dep.opt_in,
+                    experimental: dep.experimental,
+                    integration: dep.integration.clone(),
+                    chain: vec![manifest.package.name.clone()],
+                });
             }
             Source::Path(_) => {}
             Source::Git { url, .. } => {
@@ -400,9 +415,12 @@ pub fn resolve(manifest: &Manifest, index: &dyn Registry) -> Result<Vec<LockedPa
         for name in &names {
             // Own this package's requirement list: expansion below
             // pushes new requirements while we still read these.
-            let list: Vec<(VersionReq, Tier, Vec<String>)> = reqs[name].clone();
+            let list: Vec<Requirement> = reqs[name].clone();
             let candidates = index.versions(name).map_err(|_| {
-                let chains: Vec<String> = list.iter().map(|(_, _, c)| c.join(" → ")).collect();
+                let chains: Vec<String> = list
+                    .iter()
+                    .map(|requirement| requirement.chain.join(" → "))
+                    .collect();
                 format!(
                     "cannot resolve `{name}`: unknown package (required by {})",
                     chains.join(", ")
@@ -413,7 +431,7 @@ pub fn resolve(manifest: &Manifest, index: &dyn Registry) -> Result<Vec<LockedPa
                 .rev()
                 .find(|v| {
                     list.iter()
-                        .all(|(r, _, _)| manifest::req_satisfied(*r, **v))
+                        .all(|requirement| manifest::req_satisfied(requirement.req, **v))
                 })
                 .copied();
             let best = match best {
@@ -421,7 +439,13 @@ pub fn resolve(manifest: &Manifest, index: &dyn Registry) -> Result<Vec<LockedPa
                 None => {
                     let wants: Vec<String> = list
                         .iter()
-                        .map(|(r, _, c)| format!("`{}` (via {})", req_text(*r), c.join(" → ")))
+                        .map(|requirement| {
+                            format!(
+                                "`{}` (via {})",
+                                req_text(requirement.req),
+                                requirement.chain.join(" → ")
+                            )
+                        })
                         .collect();
                     return Err(format!(
                         "cannot resolve `{name}`: no indexed version satisfies {}",
@@ -431,11 +455,55 @@ pub fn resolve(manifest: &Manifest, index: &dyn Registry) -> Result<Vec<LockedPa
             };
             // Tier agreement across requirers (tiers are declared facts,
             // never inferred — disagreement is a conflict, not a vote).
-            let tier = list[0].1;
-            if list.iter().any(|(_, t, _)| *t != tier) {
+            let tier = list[0].tier;
+            if list.iter().any(|requirement| requirement.tier != tier) {
                 return Err(format!(
                     "cannot resolve `{name}`: requirers disagree on tier"
                 ));
+            }
+            if list
+                .iter()
+                .any(|requirement| requirement.opt_in != list[0].opt_in)
+            {
+                return Err(format!(
+                    "cannot resolve `{name}`: requirers disagree on foreign-runtime opt-in"
+                ));
+            }
+            // Integration metadata is a declared fact. If several
+            // requirers declare it, they must agree; if only some do,
+            // the declared one materialises for everybody (an omitted
+            // block is "unspecified", not "none").
+            let declared_integration = list.iter().find_map(|r| r.integration.clone());
+            if list
+                .iter()
+                .filter_map(|r| r.integration.as_ref())
+                .any(|integration| Some(integration) != declared_integration.as_ref())
+            {
+                return Err(format!(
+                    "cannot resolve `{name}`: requirers disagree on integration metadata"
+                ));
+            }
+            let entry = index.entry(name, best)?;
+            if let Some(provider_integration) = &entry.manifest.package.integration {
+                manifest::validate_integration_for_tier(
+                    provider_integration,
+                    tier,
+                    name,
+                    0,
+                )
+                .map_err(|error| {
+                    format!(
+                        "cannot resolve `{name}`: published integration metadata is incompatible: {error}"
+                    )
+                })?;
+                if declared_integration
+                    .as_ref()
+                    .is_some_and(|declared| declared != provider_integration)
+                {
+                    return Err(format!(
+                        "cannot resolve `{name}`: declared integration metadata disagrees with the published package"
+                    ));
+                }
             }
             if locked.get(name) != Some(&best) {
                 locked.insert(name.clone(), best);
@@ -445,8 +513,7 @@ pub fn resolve(manifest: &Manifest, index: &dyn Registry) -> Result<Vec<LockedPa
             // inside published manifests fail loud at fetch, not here —
             // no wait: fail HERE, at resolve, naming the chain. A
             // published manifest naming a path dep is nonsense.
-            let entry = index.entry(name, best)?;
-            let chain_base = list[0].2.clone();
+            let chain_base = list[0].chain.clone();
             for dep in entry
                 .manifest
                 .dependencies
@@ -469,9 +536,14 @@ pub fn resolve(manifest: &Manifest, index: &dyn Registry) -> Result<Vec<LockedPa
                                 full.join(" → ")
                             ));
                         }
-                        reqs.entry(dep.name.clone())
-                            .or_default()
-                            .push((dep.req, dep.tier, chain));
+                        reqs.entry(dep.name.clone()).or_default().push(Requirement {
+                            req: dep.req,
+                            tier: dep.tier,
+                            opt_in: dep.opt_in,
+                            experimental: dep.experimental,
+                            integration: dep.integration.clone(),
+                            chain,
+                        });
                     }
                     Source::Path(p) => {
                         return Err(format!(
@@ -507,14 +579,20 @@ pub fn resolve(manifest: &Manifest, index: &dyn Registry) -> Result<Vec<LockedPa
     for (name, version) in &locked {
         let list = &reqs[name];
         let entry = index.entry(name, *version)?;
+        let first = &list[0];
         out.push(LockedPackage {
             name: name.clone(),
             version: *version,
             source: Source::Registry,
             content: Some(entry.content_hash),
-            tier: list[0].1,
+            tier: first.tier,
             signed_by: Some(entry.key_id),
-            experimental: list[0].1 == Tier::CxxShim,
+            experimental: first.experimental || first.tier == Tier::CxxShim,
+            opt_in: first.opt_in,
+            integration: entry.manifest.package.integration.clone().or_else(|| {
+                list.iter()
+                    .find_map(|requirement| requirement.integration.clone())
+            }),
         });
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));
@@ -656,9 +734,8 @@ pub fn fetch_locked(
 /// stop reading the error.
 #[derive(Debug, Clone, Default)]
 pub struct Gate {
-    /// `--frozen`: metadata only. The manifest/lock check runs; the
-    /// store is not read and nothing is fetched (TOOLCHAIN.md §3:
-    /// "`--frozen` stays metadata-only").
+    /// `--frozen`: the manifest/lock and stored trees are verified, but
+    /// missing or invalid content is never fetched.
     pub frozen: bool,
     /// `--offline`: the store is checked and every tree verified, but a
     /// miss is an error, never a fetch.
@@ -680,7 +757,7 @@ impl Gate {
     /// dependency is not usable.
     pub fn remedy(&self) -> &'static str {
         if self.frozen {
-            "--frozen: this build must not fetch (metadata-only); re-run without it, or `noct get --index <dir>` beforehand"
+            "--frozen: this build must not fetch; run `noct get --index <dir>` beforehand to populate or repair the store"
         } else if self.offline {
             "--offline: no fetching; run `noct get --index <dir>` beforehand, or re-run with --index <dir> to fetch on demand"
         } else if self.index.is_some() {
@@ -694,11 +771,10 @@ impl Gate {
 /// Re-verify every locked registry package's stored tree against the
 /// store's own records. Returns problems; empty = ok.
 ///
-/// `verify: false` is the `--frozen` case, which must not touch the
-/// store at all (metadata-only by contract). Note what is NOT here any
-/// more: a per-build re-hash of the archive. The archive was hashed
-/// once at fetch; the tree is what a build reads, and it is what the
-/// build verifies (TOOLCHAIN.md §3).
+/// `verify: false` is reserved for metadata-only checks such as `noct
+/// check`. Build/run/test package gates verify the extracted tree. The
+/// archive is hashed once at fetch; the tree is what a build reads, and
+/// it is what the build verifies (TOOLCHAIN.md §3).
 pub fn check_store_current(lock: &Lockfile, store: &Store, verify: bool) -> Vec<String> {
     if !verify {
         return Vec::new();
@@ -806,12 +882,6 @@ pub fn require_package_current_in(
         return Err(msg);
     }
 
-    // `--frozen` stops here, by contract: the lock is the build input
-    // and the store is not consulted.
-    if gate.frozen {
-        return Ok(());
-    }
-
     // 2. The store, with auto-fetch where allowed.
     let keys = key_dir();
     let mut problems: Vec<String> = Vec::new();
@@ -819,7 +889,12 @@ pub fn require_package_current_in(
         if !matches!(pkg.source, Source::Registry) {
             continue;
         }
-        let StoreState::NeedsFetch(why) = store.state(pkg) else {
+        let state = if gate.frozen {
+            store.state_full_reverify(pkg)
+        } else {
+            store.state(pkg)
+        };
+        let StoreState::NeedsFetch(why) = state else {
             continue;
         };
         if !gate.can_fetch() {
@@ -1052,6 +1127,44 @@ mod tests {
         assert_eq!(leaf.tier, Tier::Native);
         assert!(leaf.signed_by.as_deref() == Some(KEY_ID));
         assert!(leaf.content.as_deref().unwrap().starts_with("sha256:"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resolve_uses_provider_owned_integration_metadata() {
+        let dir = scratch();
+        let root = build_index(
+            &dir,
+            &[Fixture {
+                name: "c_provider",
+                version: "1.0.0",
+                deps: &[],
+                files: &[("lib.nv", "provider")],
+            }],
+        );
+        fs::write(
+            root.join("c_provider/1.0.0/manifest.nvpm"),
+            "package:\n    name: c_provider\n    version: 1.0.0\n    integration:\n        artifacts:\n            any:\n                path: lib/libc_provider.a\n                content: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n        descriptor:\n            kind: c-headers\n            headers:\n                - include/c_provider.h\n",
+        )
+        .unwrap();
+
+        let index = FileIndex::new(root);
+        let manifest =
+            top_manifest("    c_provider:\n        version: 1.0.0\n        tier: c-shim\n");
+        let locked = resolve(&manifest, &index).unwrap();
+        let provider = locked
+            .iter()
+            .find(|package| package.name == "c_provider")
+            .unwrap();
+        let integration = provider.integration.as_ref().unwrap();
+        assert_eq!(integration.artifacts[0].path, "lib/libc_provider.a");
+        assert_eq!(
+            integration.descriptor,
+            Some(manifest::Descriptor::CHeaders {
+                headers: vec!["include/c_provider.h".to_string()],
+                bindings: None,
+            })
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1290,8 +1403,8 @@ mod tests {
         assert!(err.contains("noct get"), "{err}");
         assert!(!err.contains("noct add"), "{err}");
 
-        // `--offline` names the flag that refused; `--frozen` never even
-        // looks at the store.
+        // Both opt-outs refuse fetching, and frozen also verifies the
+        // existing store rather than accepting a missing tree.
         let offline = Gate {
             offline: true,
             index: Some(root.clone()),
@@ -1304,7 +1417,9 @@ mod tests {
             index: Some(root.clone()),
             ..Gate::default()
         };
-        assert!(require_package_current_in(&project, &frozen, &store).is_ok());
+        let err = require_package_current_in(&project, &frozen, &store).unwrap_err();
+        assert!(err.contains("--frozen"), "{err}");
+        assert!(err.contains("not usable"), "{err}");
         let _ = fs::remove_dir_all(&dir);
     }
 }

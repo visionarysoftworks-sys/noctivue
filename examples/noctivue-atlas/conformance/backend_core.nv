@@ -1,0 +1,13 @@
+//! Backend baseline: scalar arithmetic, loop control, export, and output.
+
+fn sum_to(limit: Int) -> Int:
+    var index = 0; var total = 0
+    while index < limit:
+        total = total + index; index = index + 1
+    total
+
+fn atlas_answer() -> Int:
+    sum_to(5) + 32
+
+main():
+    println("{atlas_answer()}")

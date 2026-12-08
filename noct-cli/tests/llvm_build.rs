@@ -6,6 +6,13 @@ use std::sync::Mutex;
 static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 static BUILD_LOCK: Mutex<()> = Mutex::new(());
 
+fn shared_build_cache_dir() -> PathBuf {
+    std::env::var_os("NOCT_BUILD_CACHE")
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| std::env::temp_dir().join("noctivue-target-cache"))
+}
+
 fn clang_available() -> bool {
     Command::new("clang")
         .arg("--version")
@@ -454,10 +461,7 @@ fn main() {
             .arg("--manifest-path")
             .arg(crate_dir.join("Cargo.toml"))
             .current_dir(&crate_dir)
-            .env(
-                "CARGO_TARGET_DIR",
-                std::env::temp_dir().join("noctivue-target-cache"),
-            )
+            .env("CARGO_TARGET_DIR", shared_build_cache_dir())
             .output()
             .expect("build and run external ABI caller");
         assert!(

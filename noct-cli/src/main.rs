@@ -18,12 +18,14 @@
 //! | `noct doc`            | 4     | stdout per file |
 //! | `noct vendor`         | 4     | offline copy of the lock closure |
 //! | `noct get`            | 4+6a  | fetch the locked closure into the store |
-//! | `noct clean`          | 4+6a  | reclaim the store + legacy in-tree dirs |
+//! | `noct clean`          | 4+6a  | reclaim workspace artifacts; global caches are opt-in |
 //! | `noct cxx-shim`       | 7     | generate a C ABI shim from JSON bindings |
 //! | `noct outdated`       | 4     | index comparison, informational |
 //! | `noct completions`    | 4     | shell stub (commands + files) |
 
 mod advisory;
+mod artifacts;
+mod build_graph;
 mod cmd_add;
 mod cmd_ast;
 mod cmd_audit;
@@ -47,9 +49,12 @@ mod cmd_test;
 mod cmd_vendor;
 mod cxx_shim;
 mod fmt_v2;
+mod foreign_runtime;
 mod manifest;
+mod package_shims;
 mod registry;
 mod store;
+mod wasm_component;
 mod workspace;
 
 use std::process;
@@ -67,7 +72,12 @@ fn main() {
         Some("ast") => cmd_ast::run(&args[2..]),
         Some("diagnostics") => cmd_diagnostics::run(&args[2..]),
         Some("build") => {
-            workspace::dispatch("build", &args[2..]).unwrap_or_else(|| cmd_build::run(&args[2..]))
+            if std::env::var_os("NOCT_BUILD_GRAPH_WORKER").is_some() {
+                cmd_build::run(&args[2..])
+            } else {
+                workspace::dispatch("build", &args[2..])
+                    .unwrap_or_else(|| build_graph::run_single(&args[2..]))
+            }
         }
         Some("check") => cmd_check::run(&args[2..]),
         Some("cxx-shim") => cmd_cxx_shim::run(&args[2..]),

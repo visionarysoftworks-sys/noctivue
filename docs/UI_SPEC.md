@@ -121,5 +121,30 @@ ADR-005 (the *model*) is not automatically invalidated, but the
 The UI-M1 gate is now met for the bounded prototype. A browser smoke demo
 uses the numeric WASM exports with a small JavaScript DOM adapter. It does
 not compile `libs/ui` to WASM or define a general host ABI. Desktop/mobile
-renderers, managed-WASM support, and production rendering commitments
-remain deferred.
+renderers, managed-WASM support, and production rendering are not implemented
+yet; they are scheduled under the owner-directed M7 UI-M2 scope below.
+
+## 6. UI-M2 Renderer and Build Targets
+
+The M7 delivery target is one ordinary Noctivue UI application that can be
+developed and released for Windows desktop, browser, and Android. UI-M2 is
+the full gate on those targets: accessible controls, design tokens/themes,
+app-scale state/API behavior, real pixel rendering, and platform release
+packaging. It is not satisfied by the scalar WASM browser smoke test.
+
+Rendering remains behind platform adapters, not compiler special cases.
+The first adapter is a Noctivue-owned Windows-native renderer. Browser and
+Android adapters follow against the same UI-facing API. Browser rendering
+must use an explicit managed-UI host/serialization boundary; the current
+core-WASM backend does not make `Arc<Widget>` directly portable. Android
+requires its own device/emulator launch and release-bundle path. The exact
+native drawing APIs and platform package formats are implementation decisions
+to record before their respective renderer slices begin.
+
+All three adapters use the shared build graph and artifact prefix defined in
+TOOLCHAIN.md §2.5. Development mode watches source, manifest, and resource
+inputs, rebuilds affected graph nodes, then restarts the Windows/Android app
+or refreshes the browser. The initial workflow does not promise live-state
+hot reload. `noct build --release` produces a platform bundle; development
+intermediates and final bundles remain isolated by profile, target, backend,
+product, and package.

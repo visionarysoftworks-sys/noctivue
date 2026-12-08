@@ -198,10 +198,14 @@ fn int_lt(a: Int, b: Int) -> Bool: a < b           // [+Float twins; ordering fn
                                                       // clamp ships, clamp_int in §5.6)
 ```
 
+**Additive amendment (2026-12-05):** `core/compare.nv` now also defines
+`int_le`, `int_gt`, `int_ge`, `float_gt`, `float_ge`, `char_lt`, and
+`char_ge`. Existing comparison signatures remain unchanged.
+
 ### 5.4 `option/option.nv` — RUNNABLE
 
 ```nv
-fn option_is_some(o: Option<Int>) -> Bool:         // [+String, +Bool twins]
+fn option_is_some(o: Option<Int>) -> Bool:         // [+String, +Bool, +Float, +Char twins]
     match o:
         Some(_): true
         None: false
@@ -223,10 +227,16 @@ fn option_contains(o: Option<Int>, v: Int) -> Bool
 
 (`Some(_)` uses wildcard, never a bare binding — S6.)
 
+**Source rewrite amendment:** `option/option.nv` also provides
+monomorphic Float and Char variants for presence/absence, fallback,
+expect, map, chaining, filtering, `or`/`and`, flattening, and
+containment. These siblings do not make the source API generic; `String`
+and `Bool` retain only the helpers actually declared in the module.
+
 ### 5.5 `result/result.nv` — RUNNABLE
 
 ```nv
-fn result_is_ok(r: Result<Int, String>) -> Bool:   // [+String-ok twins]
+fn result_is_ok(r: Result<Int, String>) -> Bool:   // [+String, +Bool, +Float, +Char success twins]
     match r:
         Ok(_): true
         Err(_): false
@@ -251,6 +261,12 @@ fn result_or(a: Result<Int, String>, b: Result<Int, String>) -> Result<Int, Stri
 fn result_contains(r: Result<Int, String>, v: Int) -> Bool
 ```
 
+**Source rewrite amendment:** Float and Char success payloads have
+monomorphic checks, fallback/expect, map/error-map, chaining,
+recovery, containment, and error-fallback helpers. Errors remain
+`String`; these additions do not claim generic functions or arbitrary
+error payloads.
+
 ### 5.6 `math/constants.nv` + `math/basic.nv` — RUNNABLE
 
 ```nv
@@ -273,6 +289,14 @@ fn fibonacci(n: Int) -> Int                          // fib(0)=0, fib(1)=1; pani
 fn is_prime(n: Int) -> Bool                          // trial division. Native: loop
 fn lcm(a: Int, b: Int) -> Int                        // 0 when either input is 0. Native: loop
 ```
+
+**Source rewrite amendment:** `gcd` supports negative operands and
+returns a non-negative result (`gcd(0, 0) == 0`); `is_prime` uses a
+division-based trial bound rather than a potentially overflowing
+square; and `lcm` divides by the GCD before multiplying. These remain
+ordinary `Int` operations, not checked or arbitrary-precision
+arithmetic: required exact results and intermediates must be
+representable, and overflow behavior is not promised.
 
 Naming note (normative): the tank draft used bare `abs`/`min`/`max`.
 Bare `min`/`max` collide with future method names and read ambiguously
@@ -315,6 +339,13 @@ fn list_binary_search(xs: [Int], v: Int) -> Option<Int> // ascending-sorted; Non
 // fn list_filter_int(pred: (Int) -> Bool, xs: [Int]) -> [Int]
 ```
 
+**Additive runtime amendment (2026-12-05):** `list_push`,
+`list_map_int`, and `list_filter_int` are now implemented using
+`list_append_builtin`. The interpreter/type checker supports these
+functions; native backends do not yet lower the builtin, so these
+operations are not portable to native builds. Their implementation
+does not add a generic list type or a `Map`/`Set` value.
+
 ### 5.8 `collections/iterator.nv` — RUNNABLE subset
 
 Ranges are language syntax (`0..n`, `0..=n`); this module holds the
@@ -335,8 +366,8 @@ Char-level loops over `s[i]`/`s.length` (probe14) make these genuine
 pure-`.nv` implementations, not stubs:
 
 ```nv
-fn string_len(s: String) -> Int: s.length
-fn string_is_empty(s: String) -> Bool: s.length == 0
+fn string_len(s: String) -> Int  // runtime Char count; see UTF-8 amendment below
+fn string_is_empty(s: String) -> Bool
 fn string_char_at(s: String, i: Int) -> Option<Char>  // E2
 fn string_eq(a: String, b: String) -> Bool: a == b
 fn string_concat(a: String, b: String) -> String: a + b
@@ -344,12 +375,31 @@ fn string_starts_with(s: String, prefix: String) -> Bool
 fn string_ends_with(s: String, suffix: String) -> Bool
 fn string_contains(s: String, needle: String) -> Bool
 fn string_index_of(s: String, needle: String) -> Option<Int> // first index; empty needle is Some(0)
+fn string_last_index_of(s: String, needle: String) -> Option<Int> // last index; empty needle is Some(string_len(s))
+fn string_push(s: String, c: Char) -> String
+fn string_pop(s: String) -> (String, Option<Char>)
 fn string_repeat(s: String, n: Int) -> String          // SPEC-ONLY (needs-builtin: string-push, C5)
 // format.nv owns the remaining primitive twins (Int/Float rendering
 // lives in core/convert.nv — exactly one name per conversion):
 fn format_bool(b: Bool) -> String: "{b}"
 fn format_char(c: Char) -> String: "{c}"
 ```
+
+**Additive amendment (2026-12-05):** `string_last_index_of(s, needle) ->
+Option<Int>` returns the last matching character index, or `None` when
+absent; an empty needle matches at `string_len(s)`. `string_push` appends one
+runtime `Char`; `string_pop` returns the prefix and optional removed
+character. Indices remain runtime `Char` positions, not byte offsets or
+grapheme clusters. `string_pop` rebuilds its prefix by concatenation
+because source-level slicing is unavailable, so repeated pops can be
+quadratic. These amendments are also recorded in §10.
+
+**UTF-8 length amendment:** the runtime's `String.length` currently
+counts UTF-8 bytes while `String[i]` indexes Unicode scalar values.
+`string_len` counts encoded widths while walking character indices so
+the public string helpers use character positions. This source-level
+workaround repeatedly indexes from the start and is quadratic; a native
+character-count/index primitive is a future runtime/backend improvement.
 
 `strings/unicode.nv` is `reserved` (grapheme semantics need a
 `Char`-iteration builtin; byte/char indexing alone misleads).
@@ -403,6 +453,11 @@ fn duration_scale(d: Duration, factor: Int) -> Duration
 fn duration_eq(a: Duration, b: Duration) -> Bool
 fn duration_lt(a: Duration, b: Duration) -> Bool
 ```
+
+**Additive amendment (2026-12-05):** `Duration` remains a signed `Int`
+millisecond count. Negative values are valid; source/VM `Int` is i128, but
+overflow behavior is not guaranteed consistently across backends. The
+module does not promise checked, saturating, or wrapping arithmetic.
 
 (`testing/test`, `testing/property`, `testing/mock` are M5 harness
 work — IMPLEMENTATION_PLAN.md Phase 6.5 — and stay `reserved`.)
@@ -930,5 +985,13 @@ phase lands, never pre-scaffolded.
 
 ## 10. Amendment log (future-proof)
 
+- 2026-12-05: `core/compare.nv` adds `int_le`, `int_gt`, `int_ge`, `float_gt`, `float_ge`, `char_lt`, and `char_ge`; all previously listed signatures remain.
+- 2026-12-05: `time/duration.nv` documents negative spans and explicitly leaves arithmetic overflow backend-defined; it does not impose an i64 restriction or saturation/wrap behavior.
+- 2026-12-05: `collections/list.nv` implements the former C5 list growth helpers `list_push`, `list_map_int`, and `list_filter_int` through `list_append_builtin`. This is interpreter/type-checker support only; native backend parity remains open.
+- 2026-12-05: `strings/string.nv` adds `string_last_index_of(s, needle) -> Option<Int>`; the last match is returned, and an empty needle matches at `string_len(s)`. Existing string API names and signatures remain unchanged. Indices are runtime `Char` positions, not UTF-8 byte offsets or grapheme-cluster indices.
+- 2026-12-05: The source rewrite expands `option/option.nv` and `result/result.nv` with monomorphic Float and Char helper families while preserving existing signatures; Result errors remain `String`.
+- 2026-12-05: The source rewrite hardens integer math (negative GCD inputs, division-bounded primality, divide-before-multiply LCM, logarithmic `pow_int`) without promising checked overflow behavior.
+- 2026-12-05: String helpers now account for the runtime mismatch where `String.length` counts UTF-8 bytes but `String[i]` indexes Unicode scalar values. `string_len` and dependent helpers count character positions via encoded widths; this source-only workaround is quadratic and should be replaced by a runtime/backend character-count/index primitive.
+- 2026-12-05: `string_push` and `string_pop` are implemented in source; `string_pop` rebuilds the prefix through concatenation and repeated pops may be quadratic. `tests/stdlib_test.rs` exercises Unicode character indexing, search, push/pop, math boundaries, collection growth (interpreter-only), and Float/Char Option/Result helpers.
 - FUTURE: any rename of a stdlib module or public API must be recorded in this log per ADR-017, with a summary of the change, the rationale, and the effective version. This log is the authoritative source for rename tracking; no rename is valid without an amendment entry.
 - FUTURE: placeholder entry above — to be filled when a rename occurs.

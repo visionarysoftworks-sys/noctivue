@@ -7,6 +7,10 @@
 fix), plus the dated audits in `IMPLEMENTATION_PLAN.md`, `DECISIONS.md`,
 and `GUI_FIRST.md`.
 
+The snapshot date applies to the historical evidence above. The M7 status
+entries below also reflect subsequent local implementation: executable C/C++
+package fixtures and the first scalar WIT-component call.
+
 **Update 2026-12-02 (same session):** recommendation steps 1, 2 and 4 are
 closed — the docs were reconciled to the code, `libs/ui/tests/ui_test.nv`
 now passes 4/4, and `compiler/tests/stdlib_parse.rs` gates every stdlib
@@ -62,12 +66,12 @@ what the documentation still claims, and ends with a gated next-step list.
 | **M4** — Networked/data-backed apps | ✅ Landed (rescoped) | HTTP client/server, SQLite, JSON, config, log; blocking-thread executor + sync DB per the dated amendments, not the original async/Postgres wording |
 | **M5** — Production/enterprise hardening | ✅ Exit gates closed 2026-12-03 (owner-approved AI surrogate) | Hosted Docker deployment/telemetry and signed audit gates passed; clean-context onboarding surrogate created a D: project, changed/live-tested a route, and validated a fresh CI scaffold. No human second-team sign-off is claimed; resilience integration in the reference app remains follow-up work. |
 | **Phase 6.5** — Foundation reconciliation | ⚠ Mostly closed, docs stale | Import resolution, re-exports, managed-mode mirror and ARC ownership landed; `IMPLEMENTATION_PLAN.md` §9 still carries the older NO-GO verdict while §13 calls M6 unblocked |
-| **M6** — Multi-target + interop | ✅ Scoped exit gates closed 2026-12-05 | Native control-flow/aggregate lowering, borrow checking, source-level C FFI, and capability-aware planning are implemented. LLVM covers the current tested slice: named structs, tuple/list operations, enum tags/payloads, `Option`/`Result`, `??`, and `?` propagation (`EarlyReturn`). Aggregate-by-value C ABI signatures and cross-target final linking are explicitly deferred, not M6 closure gates. The bounded native C ABI v1 includes target-aware layout, scalar/pointer calls, callbacks, fixed-width integers/floats, and explicit rejection of unsupported by-value layouts. REPL persistence, scoped workspace support, and the freestanding v1 object profile are complete. Hosted run `47547611965` on `d379557` passed workspace tests including Linux C++ shim ASan, WASM Node build/parity tests, and Playwright browser smoke. The WASM host ABI remains provisional; the browser dashboard uses scalar exports and JS DOM glue, not `libs/ui`. M7/WIT component integration and UI-M2 renderer work remain later work. |
-| **M7** — Cross-ecosystem package interop | ❌ Not started | Five-tier model specified (ADR-015), no implementation |
+| **M6** — Multi-target + interop | ✅ Scoped exit gates closed 2026-12-05 | Native control-flow/aggregate lowering, borrow checking, source-level C FFI, and capability-aware planning are implemented. LLVM covers the current tested slice: named structs, tuple/list operations, enum tags/payloads, `Option`/`Result`, `??`, and `?` propagation (`EarlyReturn`). Aggregate-by-value C ABI signatures and cross-target final linking are explicitly deferred, not M6 closure gates. The bounded native C ABI v1 includes target-aware layout, scalar/pointer calls, callbacks, fixed-width integers/floats, and explicit rejection of unsupported by-value layouts. REPL persistence, scoped workspace support, and the freestanding v1 object profile are complete. Hosted run `47547611965` on `d379557` passed workspace tests including Linux C++ shim ASan, WASM Node build/parity tests, and Playwright browser smoke. The WASM host ABI remains provisional; the browser dashboard uses scalar exports and JS DOM glue, not `libs/ui`. |
+| **M7** — Cross-ecosystem package interop + UI-M2 | 🟡 In progress | Local C/C++ package fixtures now execute packaged calls; Tier 4 packages and invokes direct scalar WIT functions, rejects missing exports/signature mismatches, and executes a `wasmtime-rb` component fixture pinned to an upstream commit in CI. Hosted C++ matrix evidence, Tier 5, mixed-tier/offline acceptance, registry-published upstream dependencies, and all three UI-M2 renderers remain open. The initial package-level shared build graph is implemented for standalone and workspace `noct build`; fine-grained compiler/framework nodes and `noct dev` remain open. |
 | **UI-S0** — ARC runtime prototype | ✅ | ARC runtime + managed builtins reachable from `.nv`, interpreter and VM |
 | **UI-S1** — Widget-tree prototype | ✅ | Validator, ownership, identity-diff, and re-render suites pass; `examples/ui_demo` dogfoods a 57-node dashboard |
 | **UI-M1** — Promotion of bounded prototype | ✅ Gate closed 2026-12-05 | ARC/lifetime evidence, immutable cycle-safe widget graph, 5 ms optimized 1,000-node one-change diff, and executable dashboard dogfood; not a production-readiness claim |
-| **UI-M2** — Enterprise UI | ❌ | No rendering targets committed; no window/surface backend. Accessibility, design tokens/themes, state/API design, and native desktop/mobile renderer prototypes can progress independently; a WASM renderer for `libs/ui` depends on managed-WASM support or an explicit bridge and a stabilized host/runtime boundary. |
+| **UI-M2** — Enterprise UI | 🟡 Planned for M7 | No production rendering target is implemented. M7 requires accessible, themeable, stateful pixel-rendering and release packaging on Windows desktop, browser, and Android; Windows-native rendering is first. Browser rendering needs an explicit managed-UI host boundary rather than assuming `Arc<Widget>` runs directly on core WASM. |
 
 ## 3. What is actually in the tree
 
@@ -154,17 +158,16 @@ what the documentation still claims, and ends with a gated next-step list.
 9. **No native UI rendering backend.** `stdlib/gui/*.nv` are
    backend-neutral data contracts; nothing yet turns `WindowConfig` into an
    OS window or submits `DrawCommand`s to a surface (`GUI_FIRST.md`).
-10. **M6 is active; hosted closure gate pending.** The native ABI v1 and
-    target-aware layout are implemented; hosted CI `47037469305` passed for
-    the previous native slice. Current WASM backend capabilities and remaining
-    limitations are recorded in `WASM.md`; its host ABI is still a bounded
-    runtime contract, not WASI or a UI renderer. UI-M1 is closed for the
-    bounded prototype; the browser smoke test uses scalar exports and JS DOM
-    glue, not `libs/ui`. REPL persistence, scoped workspace support, and the
-    freestanding v1 object profile are complete. The C++ shim's Linux ASan
-    hosted evidence remains pending. Aggregate-by-value C ABI signatures and
-    cross-target final linking are explicitly deferred from M6. M7's package
-    tiers are not started.
+10. **M6 is closed at its scoped gates; M7 is in progress.** Hosted run
+    `47547611965` on `d379557` passed Linux C++ shim ASan, WASM Node
+    parity/build, and Playwright browser smoke. M6's WASM host ABI remains
+    provisional and the browser demo is not a `libs/ui` renderer. M7 now has
+    local executable C/C++ package fixtures and a scalar WIT-component call;
+    hosted C++ matrix evidence, Tier 5, mixed-tier/offline acceptance,
+    registry-published upstream dependencies, and UI-M2 remain open. Tier 4
+    has local mismatch and pinned upstream-fixture acceptance, but the fixture
+    is not the required published dependency. The owner-directed M7 scope
+    includes UI-M2 on Windows, browser, and Android.
 
 ## 5. What's next — recommended order before going deep on UI/libraries
 
@@ -206,12 +209,25 @@ cheaper.
    publication workflow for `https://github.com/noctivue-language/registry`.
    `stdlib/` stays in-tree foundation; `libs/` are the first candidates for
    third-party publication.
-8. **Only then: deep UI and library creation.** Build the native rendering
-   backend (window lifecycle, event loop, draw surface), then higher-level
-   UI syntax/components on top of the GUI contracts. Grow the library set
-   with the same shape as `libs/semver` and `libs/terminal` (manifest,
-   docs, tests). Keep ADR-001's FFI-wrapped-toolkit fallback ready if the
-   in-house widget tree misses the performance gate.
+8. **Extend the shared build graph and lifecycle.** The initial package-level
+   `noct build` DAG, workspace dependency closure, and output-verified
+   incremental cache are implemented while preserving the current
+   `.noct/artifacts/<profile>/<target>/<backend>/<product>/<package>/` prefix.
+   Add fine-grained compiler/framework stages, atomic output placement, and the
+   watch/rebuild/restart lifecycle described in `TOOLCHAIN.md` §2.5.
+9. **Deliver UI-M2 Windows-first within M7.** Build the Noctivue-owned
+   Windows-native renderer against the shared UI API and graph, then the
+   browser host/renderer boundary, then Android. Validate pixel output,
+   basic input, accessibility, themes/state, development restart, and
+   release packaging on each target. Continue M7's C/C++/WASM-component/
+   foreign-runtime package execution work as a distinct but parallel gate.
+
+The post-M7 language and framework sequence is now tracked in
+`POST_M7_ROADMAP.md`. Its pre-M8 goals now include complete language-level
+backend parity, all declared embedded targets, general macros,
+source-to-source transpilation, and comprehensive C++/WIT interoperability.
+Noctide Zenith (M8) is deferred until those stages pass and the official
+registry contains at least 501 distinct, published, non-deprecated libraries.
 
 ## 6. Where the registry fits
 

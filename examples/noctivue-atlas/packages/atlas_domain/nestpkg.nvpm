@@ -1,0 +1,4 @@
+package:
+    name: atlas_domain
+    version: 0.1.0
+    description: Incident data types and lifecycle rules for Noctivue Atlas.

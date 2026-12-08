@@ -157,7 +157,7 @@ problem, not a variation on FFI.md's existing content. No Confirmed
 ADR governing M0–M5 is altered.
 
 ### ADR-015 — Tiered Cross-Ecosystem Package Interop (Amendment)
-**Status:** Requires approval
+**Status:** Accepted (owner-approved 2026-12-05; implementation remains M7 work)
 **Conflicting requirement:** TOOLCHAIN.md §1's "one official package
 manager" principle and ROADMAP.md §6's Python/JS/Java coverage row are
 currently satisfied only by native `.nv` packages (post-M4) plus the
@@ -186,9 +186,12 @@ manifest. Five tiers, decreasing in fidelity/trust:
 3. **C++-shim** — the gated shim-generator tier (FFI.md §9); Experimental
    status carries through to any package using it.
 4. **WASM-component** — typed interop via the WASM Component Model
-   (WIT interfaces), reusing the M6 WASM backend; no embedded foreign
-   runtime, so this stays close to tier 1/2 trust, gated only on
-   upstream packages actually shipping a WASM component.
+   (WIT interfaces). M6 emits core-WASM modules with a provisional host
+   ABI; it does not provide WIT bindings, component validation/linking, or
+   a component runner. M7 must add and test that separate toolchain. This
+   tier embeds no foreign language runtime, but still requires explicit
+   interface/resource limits and validation; that does not make components
+   inherently safe.
 5. **Foreign-runtime bridge** — an embedded JVM/CPython/JS runtime with
    a marshaling boundary, for ecosystems with no C-shaped or
    WASM-component export. **Explicitly excluded from the default M5
@@ -203,6 +206,173 @@ dynamically-typed languages is noted as **not attempted** (infeasible
 at ecosystem scale given reflection/`eval`/dynamic-typing semantics),
 distinguishing this ADR's actual scope from that stronger, unsupported
 claim.
+
+**M7 scope amendment (2026-12-05):** M7 v1 implements one supported
+foreign-runtime bridge, not simultaneous JVM, CPython, and JavaScript
+bridges. The concrete runtime and first upstream dependency must be selected
+and recorded before tier-5 implementation starts. Support for additional
+runtimes requires a separate scope amendment. A passing fixture made only
+for this repository does not satisfy the real-dependency acceptance gate;
+the acceptance dependency must be independently maintained, versioned, and
+used through the declared package integration path. Trust labels describe
+provenance and boundary policy, not a security or vulnerability-free
+certification.
+
+### ADR-015 amendment — Tier 4 host selection (M7 v1)
+**Status:** Accepted (owner-selected; implementation remains M7 work).
+Tier 4 native builds embed Wasmtime in-process, using the exact
+**Wasmtime 51.0.0** release. WIT parsing uses `wit-parser 0.264.0`;
+`wasm-tools 1.264.0` is the pinned component-fixture/validation CLI in CI.
+This keeps Tier 4 distinct from M6's core-WASM backend and avoids requiring
+an external Wasmtime process at application runtime.
+
+The first implementation slice supports direct world-level functions whose
+parameters and optional result are scalar bool, integer, or float types. It
+rejects world imports, interface exports, and composite or otherwise
+unsupported types with diagnostics. Components receive no WASI host
+capabilities; Wasmtime fuel, memory, and table limits are applied. This is a
+deliberate initial binding boundary, not a claim of arbitrary WIT support.
+Strings, lists, results, resources, and nested interfaces require explicit
+ABI mappings before they can be added.
+
+### ADR-015 amendment — Tier 5 selection: Node.js worker + npm `semver` (M7 v1)
+**Status:** Accepted (owner-approved 2026-12-08; implementation remains M7
+work). This records a *design selection* only: no tier-5 bridge is
+implemented by this amendment, and
+`Tier::ForeignRuntime` remains a manifest/lock/audit label until M7 work
+lands.
+**Conflicting requirement:** ADR-015's M7 scope amendment requires that
+"the concrete runtime and first upstream dependency must be selected and
+recorded before tier-5 implementation starts," but names neither, and
+IMPLEMENTATION_PLAN.md Phase 8 work item 6 (`IMPLEMENTATION_PLAN.md:762–770`)
+leaves marshaling, lifetimes, errors/nulls, discovery, packaging, versioning,
+startup reporting, and the direct-opt-in rule as an unchecked design
+checklist. Without a single selected boundary contract, a tier-5 integration
+would have to invent these rules silently at implementation time — exactly
+the ambiguity the amendment process exists to prevent.
+**Why the original scope no longer holds:** it did not hold for the
+*implementation* question. A three-way runtime choice (JVM / CPython / JS)
+cannot produce a deterministic acceptance fixture, a lockfile descriptor, or
+a marshaling contract: each has a different value model, thread affinity,
+exception shape, and packaging cost. Selecting one now makes the remaining
+M7 slices testable and keeps the "one runtime in v1" scope enforceable.
+**Amended text:** ADR-015's tier 5 is specialised, for M7 v1 only, as
+follows.
+
+#### Selected runtime and first upstream dependency
+- **Runtime:** a supervised out-of-process Node.js/V8 worker, pinned to
+  **24.23.0 LTS** in the lockfile and CI
+  ([official release archive](https://nodejs.org/dist/v24.23.0/)). The
+  previous draft named Node 20, which is end-of-life. A version range means
+  "minimum supported", never an implicit upgrade. Node is already used by
+  this repository's CI and browser demo.
+- **Embedding API correction:** Node-API/N-API is the stable ABI for
+  native *addons*, not a stable Node embedding API. Node's documented
+  C++ embedder API is a separate API and may break across major versions.
+  See the official [embedding API](https://nodejs.org/api/embedding.html)
+  and [Node-API](https://nodejs.org/api/n-api.html) documentation. The
+  draft's phrase "stable C `node_api` embedding API" is incorrect and
+  must not be implemented as written. The owner selected the managed
+  out-of-process worker with a versioned, typed message protocol. This
+  avoids linking against Node's unstable C++ embedding ABI and amends
+  ADR-015's "embedded runtime" wording to "foreign-runtime bridge".
+- **First acceptance dependency:** the independently maintained npm package
+  **`semver`** (npm/`semver`, maintained by the npm CLI team), pinned to
+  **7.7.2** in `nestpkg.lock` with
+  `integrity: sha512-RF0Fw+rO5AMf9MAyaRXI4AV0Ulj5lMHqVxxdSgiVbixSCXoEmmX/jk0CuJw4+3SqroYO9VoUh+HcuJivvtJemA==`
+  recorded in its provenance record. This is the npm registry's published
+  tarball integrity value for
+  [`semver@7.7.2`](https://registry.npmjs.org/semver/7.7.2).
+  It is pure, deterministic, versioned, has no native addon, and exercises
+  the string → string/bool marshaling path without hiding the boundary
+  behind a repo-local shim. It is **not** this repository's first-party
+  `libs/semver`. A repository-local mock cannot satisfy the acceptance gate
+  (`IMPLEMENTATION_PLAN.md:780–781,784–788`).
+
+#### Marshaling and value representation
+Crossing the Node worker boundary is explicit and typed; the protocol
+preserves the distinction between values and errors. Values cross as typed
+messages, never as pointers or shared JS objects. There is no dynamic
+guessing:
+- `Bool` ↔ JS `boolean`; `Int8/16/32`, `UInt8/16/32` ↔ JS `number` when in
+  range; `Float32`/`Float64` ↔ JS `number`.
+- `Int` (`i64`) ↔ JS `number` **only** within the safe-integer range
+  (`±2^53−1`); outside it the call fails with a diagnostic naming the value
+  and the safe range. `BigInt` is not implicitly converted.
+- `String` ↔ JS string as UTF-8 with strict validation; lone surrogates and
+  invalid UTF-8 are rejected, never replacement-character-substituted.
+- Buffer/bytes ↔ a copied `Uint8Array` with an explicit length limit; no
+  borrowed view or typed-array backing store survives the call.
+- Sequence `[T]` ↔ a JS `Array` of homogeneous `T`, with element-count and
+  recursion-depth limits. Map ↔ a plain JS object with string keys, no
+  symbols, no inherited/prototype members, and homogeneous values.
+- Handle ↔ an opaque integer id in a runtime-side registry; a raw JS object
+  pointer is never handed to Noctivue.
+- Unsupported types (functions, promises, `Date`, `RegExp`, `Proxy`, class
+  instances, symbols, `BigInt` outside the explicit rule, aggregates by
+  value) produce a loud diagnostic naming the tier, runtime, and offending
+  type. There is no success-shaped fallback value.
+
+#### Lifetimes, ownership, and threading
+- One runtime instance per process, created lazily on first tier-5 call and
+  owned by the bridge. Calls are serialised over the worker protocol and the
+  worker is shut down with its owner.
+- Handles are explicitly released by the Noctivue caller; use after release
+  is a loud error naming the handle id, never a use-after-free. At runtime
+  shutdown the registry releases all remaining handles. JS GC never
+  implicitly finalises a value Noctivue still holds.
+- v1 is **single-threaded and non-re-entrant**: JS may not call back into
+  Noctivue, and managed-mode/task code may not call a tier-5 dependency.
+  Violations fail with a diagnostic instead of deadlocking. Multi-thread or
+  re-entrant support needs a separate scope amendment.
+
+#### Errors, exceptions, and null/undefined
+- A thrown JS value or worker/protocol failure is caught at the boundary
+  and mapped to `Result.Err(String)` with a normalised message and, where
+  available, a stack suffix. No exception unwinds through a Noctivue or C
+  ABI frame. If the declared return type is not `Result`, the call fails
+  loudly rather than defaulting to a value.
+- JS `null` and `undefined` both map to `Option.None` on input; Noctivue
+  `None` maps to `null` (never `undefined`) on output; `Some(v)` maps to `v`.
+  A missing property is an error, not a silent `None`; only an explicitly
+  present `null`/`undefined` becomes `None`. The worker protocol must encode
+  `undefined` explicitly so it is not confused with an omitted field. There
+  are no silent null pointers at this boundary.
+
+#### Discovery, packaging, and version pinning
+- Discovery order is the tier-5 descriptor's `runtime: node` + exact
+  `version:` in `nestpkg.lock`, then the `NOCT_NODE` override, then `node`
+  on `PATH`. Missing or mismatched versions fail loudly — no implicit
+  download or version fallback.
+- Every foreign-runtime descriptor carries a required package-relative
+  `bindings:` path to a provider-owned `bindings.json`. The file declares the
+  typed Noctivue-to-JavaScript function boundary; it is included in the
+  published package and travels through the lock with the descriptor. Its
+  versioned JSON schema is validated by Noctivue before any worker is started.
+  The provider's entrypoint remains optional and names the runtime module
+  where the declared exports are resolved.
+- The npm dependency is fetched as a pinned tarball through the shared
+  package path (`vendor/` first for offline, then the global content store),
+  verified against the lock's `content: sha256:…` and `signed_by`, and
+  cached offline. npm **lifecycle/install scripts are never executed**;
+  only the declarative build policy recorded in the lock is reviewable.
+- `nestpkg.lock` carries the runtime id, pinned runtime version, entrypoint,
+  bindings path, tarball digest, provenance record, and opt-in flag.
+  `noct audit` and `noct doc` report them, including that runtime
+  packaging/startup cost is a deployment requirement. Startup time and
+  footprint must be *measured* in the M7 acceptance fixture, not assumed.
+
+#### Direct opt-in and transitive refusal (reaffirmed)
+- Tier 5 requires `opt_in: true` on a **direct** dependency of the root
+  project. A tier-5 package reachable only transitively is a resolution
+  error naming the full chain (`myapp → warez → py_model`), as enforced in
+  `noct-cli/src/registry.rs`.
+- The flag is carried into `nestpkg.lock` and surfaced by `noct audit` and
+  `noct doc`; it is never inherited. Tier 5 is reported as outside the
+  default trust class.
+- No source transpilation into `.nv`, no second foreign runtime (JVM or
+  CPython), and no arbitrary npm/Cargo/PyPI package support are in M7 v1 —
+  those need their own amendments per `IMPLEMENTATION_PLAN.md:809–812`.
 
 ### ADR-016 — NIR Phi-Completeness Is a Trap, Not a Default (Amendment)
 **Status:** Accepted (retroactively documents a change already made in
@@ -996,10 +1166,11 @@ what they *are*. `.gitignore` listed both under "compiler artifacts
   binary, and `.nvc` is linked into it, never substituted for it. The
   working parallel is Flutter's `app.so` — one compiled module per
   target, found in build outputs, consumed at package/run time rather
-  than compiled from source at use time. Proposed location
-  `.noct/build/<target-triple>/<name>.nvc`, which is toolchain-owned,
-  gitignored, and structurally unable to leak into a published source
-  tarball (`noct publish` collects `*.nv` plus the manifest).
+  than compiled from source at use time. The proposed location follows
+  TOOLCHAIN.md §2.4's `.noct/artifacts/<profile>/<target>/<backend>/`
+  layout; it is toolchain-owned, gitignored, and structurally unable to
+  leak into a published source tarball (`noct publish` collects `*.nv`
+  plus the manifest).
 - **`.nvir` — portable interface + IR, text first.** Stage 1 is the
   human-inspectable dump and build cache; `--emit-nir` ships it. Stage
   2 is the public-API-only compiled interface (signatures, exported
@@ -1047,16 +1218,16 @@ backend work.
 
 ### ADR-026 — Dependency Content Store: Derived In-Project, Fetched Global
 
-**Status:** Proposed. The end-state is decided; the move is scheduled
-work, not a rewrite of the present layout.
+**Status:** Implemented. The global-store move is recorded in
+TOOLCHAIN.md §3; this ADR retains its rationale and migration history.
 
 **Decides what was Open:** TOOLCHAIN.md §3 fixed the manifest, lockfile,
 and tiers, and ADR-017 fixed the *names*, but nothing said where
-fetched dependency content lives. The implemented answer is
-per-project: `.noct/cache/<name>-<version>.pkg` (raw archive bytes,
-kept for hash re-verification) plus `.noct/packages/<name>-<version>/`
-(the unpacked tree the compiler reads). So every dependency is stored
-twice per project, and again in every other project that uses it.
+fetched dependency content lives. Before this decision was implemented,
+the layout was per-project: `.noct/cache/<name>-<version>.pkg` (raw
+archive bytes, kept for hash re-verification) plus
+`.noct/packages/<name>-<version>/` (the unpacked tree the compiler
+reads). That duplicated each dependency across projects.
 
 **Decision — one sentence to settle every future "where does X go":**
 *derived lives with the project, fetched lives global, and the lock is
@@ -1064,8 +1235,8 @@ the mapping between them.*
 
 - **In-tree, permanently:** `nestpkg.nvpm` + `nestpkg.lock` (the
   mapping — the role `.dart_tool/package_config.json` plays in Flutter,
-  except human-readable and checked in), `.noct/build/` outputs
-  (including `.nvc`), and any resolution metadata.
+  except human-readable and checked in), `.noct/artifacts/` build
+  outputs, and any resolution metadata.
 - **Global, content-addressed:** `~/.noctivue/store/sha256/<ab>/<cdef…>/`
   for archive bytes and a parallel `extracted/` tree, keyed by the
   `content: sha256:…` hashes the lockfile already records. Identical
@@ -1086,22 +1257,20 @@ the mapping between them.*
   the default there, and it is what makes silent drift from the lock
   impossible). An immutable store has no repair path by design:
   corruption is answered by re-fetching loudly, not by patching bytes.
-  `--frozen` and the manifest gate stay metadata-only (lock-vs-mapping),
-  never a per-build re-hash.
+  Build/run/test `--frozen` verifies the lock and extracted trees without
+  fetching; metadata-only `noct check` still performs lock-vs-manifest
+  validation without reading the store.
 - **`vendor/` remains** the committed, offline, air-gapped escape hatch
   and bypasses the store entirely. A missing store entry with no network
   fails loudly naming the package.
-- **No reference counting, no auto-GC.** A manual `noct clean` first;
-  LRU pruning later if measured. Cargo only recently grew cache GC after
-  a decade without it.
+- **No reference counting, no auto-GC.** `noct clean` removes
+  workspace artifacts by default; `noct clean --deps` opts into deleting
+  the shared dependency store. LRU pruning later if measured. Cargo only
+  recently grew cache GC after a decade without it.
 
-**Milestones:** M5 (same window as signing/audit enforcement returns —
-TOOLCHAIN.md §3, and an M5 exit criterion in IMPLEMENTATION_PLAN.md).
-The move is deliberately gated on scale, not principle: while the
-registry is young the duplication is unnoticeable and hermetic
-per-project trees are genuinely easier to debug. Two cheap integrity
-wins that require no relocation may land earlier — read-only unpack,
-and editor excludes so the LSP does not index fetched trees.
+**Milestones:** The global-store move is complete; see TOOLCHAIN.md §3
+and IMPLEMENTATION_PLAN.md Phase 6. The current build-output layout is
+workspace-scoped under `.noct/artifacts/` (TOOLCHAIN.md §2.4).
 
 **Cross-references:** TOOLCHAIN.md §3 (the end-state bullet), STYLE_GUIDE.md
 §6.7 (why `.nvc` outputs stay in-tree while fetched bytes do not),

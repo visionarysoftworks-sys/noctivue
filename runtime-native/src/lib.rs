@@ -35,6 +35,10 @@ use std::io::Write;
 use std::slice;
 use std::str;
 
+pub mod foreign_runtime;
+#[cfg(feature = "wasm")]
+pub mod wasm;
+
 /// Layout of the 16-byte string header: `(data: *const u8, len: usize)`.
 fn header_layout() -> Layout {
     Layout::from_size_align(16, 8).expect("NvStr header layout")
@@ -55,6 +59,35 @@ unsafe fn alloc_str(bytes: &[u8]) -> *mut u8 {
     (*header).0 = buf;
     (*header).1 = bytes.len();
     header as *mut u8
+}
+
+pub fn make_noct_string(value: &str) -> *mut u8 {
+    unsafe { alloc_str(value.as_bytes()) }
+}
+
+/// Read a Noctivue string at a foreign-runtime boundary, rejecting invalid
+/// pointers, oversized values, and invalid UTF-8 instead of substituting text.
+///
+/// # Safety
+/// `header` must point to a readable Noctivue string header.
+pub unsafe fn read_noct_string(header: *const u8) -> Result<String, String> {
+    if header.is_null() {
+        return Err("foreign-runtime string argument has a null header".to_string());
+    }
+    let data = *(header as *const *const u8);
+    let len = *(header as *const usize).add(1);
+    if len > 1024 * 1024 {
+        return Err("foreign-runtime string argument exceeds 1 MiB".to_string());
+    }
+    if len == 0 {
+        return Ok(String::new());
+    }
+    if data.is_null() {
+        return Err("foreign-runtime string argument has a null data pointer".to_string());
+    }
+    str::from_utf8(slice::from_raw_parts(data, len))
+        .map(str::to_owned)
+        .map_err(|error| format!("foreign-runtime string argument is not UTF-8: {error}"))
 }
 
 /// Read `(data, len)` back out of a header pointer. Null header yields

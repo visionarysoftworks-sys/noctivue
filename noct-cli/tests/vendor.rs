@@ -62,7 +62,7 @@ fn stored_tree(dir: &Path, name: &str, version: &str) -> PathBuf {
     store_of(dir).join(relative.trim())
 }
 
-/// Drop a locked package's whole store entry (what `noct clean` does to
+/// Drop a locked package's whole store entry (what `noct clean --deps` does to
 /// one package): archive, tree, record and pointer.
 fn evict(dir: &Path, name: &str, version: &str) {
     let store = store_of(dir);
@@ -313,7 +313,7 @@ fn vendor_missing_bytes_is_loud() {
             .code(),
         Some(0)
     );
-    // Evict the whole store entry (what `noct clean` does machine-wide).
+    // Evict the whole store entry (what `noct clean --deps` does machine-wide).
     evict(&dir, "leaf", "1.4.0");
 
     let out = run_cli_in_keys(&dir, &keys, &["vendor"]);

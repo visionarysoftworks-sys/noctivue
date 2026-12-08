@@ -20,8 +20,8 @@
 //!    a genuine miss, and a stale lock still errors without fetching;
 //! 5. a legacy in-tree `.noct/cache` + `.noct/packages` project still
 //!    builds, and its unverified trees are never trusted;
-//! 6. `NOCT_STORE` really redirects the store, and `noct clean` reclaims
-//!    it while preserving vendor/, the manifest and the lock.
+//! 6. `NOCT_STORE` really redirects the store, and `noct clean --deps`
+//! reclaims it while preserving vendor/, the manifest and the lock.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -656,9 +656,8 @@ fn offline_and_frozen_both_refuse_to_fetch() {
         "--offline must not have fetched anything"
     );
 
-    // `--frozen` is metadata-only: it does not consult the store at all,
-    // so it cannot fetch, and a store-less project fails on the missing
-    // SOURCES (a compile error) rather than on an integrity verdict.
+    // Frozen plus an index is ambiguous and must be rejected instead of
+    // silently ignoring the requested source.
     let out = s.run_in(
         &s.dir,
         None,
@@ -667,13 +666,18 @@ fn offline_and_frozen_both_refuse_to_fetch() {
     assert_eq!(out.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        !stderr.contains("auto-fetching"),
-        "--frozen fetched:\n{stderr}"
+        stderr.contains("cannot be combined with --index"),
+        "{stderr}"
     );
-    assert!(
-        !stderr.contains("not current"),
-        "--frozen must not fail the store gate at all:\n{stderr}"
-    );
+    assert!(!s.store.exists(), "--frozen must not fetch");
+
+    // Frozen also verifies the store, but it does not repair missing
+    // content even when offline is explicitly requested.
+    let out = s.run_in(&s.dir, None, &["build", "main.nv", "--frozen", "--offline"]);
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("--frozen"), "{stderr}");
+    assert!(stderr.contains("not usable"), "{stderr}");
     assert!(!s.store.exists(), "--frozen must not have fetched anything");
 
     // With a prepared store, `--frozen` builds fine and leaves the store
@@ -690,20 +694,26 @@ fn offline_and_frozen_both_refuse_to_fetch() {
     );
     assert_eq!(snapshot(&s.store), before, "--frozen must not write");
 
-    // The documented cost of metadata-only: `--frozen` skips tree
-    // verification, so a tampered tree is NOT caught there. This is
-    // stated rather than hidden — the flag's contract is "the store is
-    // what I prepared", and any other build catches the edit (see
-    // `a_hand_edited_extracted_tree_must_not_compile`).
+    // Frozen verifies the existing tree and fails closed on tampering,
+    // while leaving the store untouched.
     let lib = stored_tree(&s.store, "leaf", "1.4.0").join("lib/main.nv");
     make_writable(&lib);
     std::fs::write(&lib, PWNED_LEAF).unwrap();
+    let before_tampered_build = snapshot(&s.store);
     let out = s.run_in(&s.dir, None, &["build", "main.nv", "--frozen"]);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "frozen tamper check did not fail:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        !stderr.contains("hash mismatch"),
-        "--frozen is metadata-only by contract; it must not run verification:\n{stderr}"
+        stderr.contains("extracted tree hash mismatch"),
+        "--frozen must verify the locked tree:\n{stderr}"
     );
+    assert_eq!(snapshot(&s.store), before_tampered_build);
     // ...while a normal build does catch it, with no flags at all.
     let out = s.run_in(&s.dir, None, &["build", "main.nv"]);
     assert_eq!(
@@ -870,7 +880,7 @@ fn clean_reclaims_the_store_and_preserves_the_escape_hatch() {
     s.build_index();
     s.write_project(&s.dir, "leaf");
     s.add(&s.dir, "leaf");
-    // The committed offline escape hatch, and build outputs in-tree.
+    // The committed offline escape hatch, plus an unrelated legacy output.
     let out = s.run_in(&s.dir, None, &["vendor"]);
     assert_eq!(
         out.status.code(),
@@ -883,7 +893,7 @@ fn clean_reclaims_the_store_and_preserves_the_escape_hatch() {
     let manifest = std::fs::read(s.dir.join("nestpkg.nvpm")).unwrap();
     let lock = std::fs::read(s.dir.join("nestpkg.lock")).unwrap();
 
-    let out = s.run_in(&s.dir, None, &["clean"]);
+    let out = s.run_in(&s.dir, None, &["clean", "--deps"]);
     assert_eq!(
         out.status.code(),
         Some(0),

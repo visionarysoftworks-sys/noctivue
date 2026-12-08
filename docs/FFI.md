@@ -151,10 +151,14 @@ calls, check `last_error` immediately. Destruction is deterministic and
 requires a non-throwing C++ destructor. Noctivue callers remain
 responsible for checking status and releasing handles.
 
-Add the generated `.nv` declarations to the Noctivue source passed to
-`noct build`, and compile the generated `.cpp` alongside the C++ library
-with a compatible C++ compiler and linker. The build remains an explicit
-native linking step; this command does not implicitly load C++ toolchains.
+For a package dependency, declare `tier: cxx-shim`, point
+`integration.descriptor.bindings` at this JSON file, and use
+`integration.build.kind: cxx-shim` with an explicit list of C++ source
+inputs. `noct build` generates the wrapper and Noctivue declarations before
+type checking, compiles only the generated wrapper and declared sources with
+a C++17 compiler (`CXX`, or the platform default), then links them with the
+native executable. It never runs a package-provided command. The standalone
+`noct cxx-shim` command remains available for manual integration.
 
 The acceptance fixture compiles a small native C++ library with a
 non-trivial object, generates and compiles its wrapper, calls it through

@@ -147,9 +147,9 @@ The working parallel is Flutter's `app.so`: one compiled module
 per target, found in build outputs and consumed at package/run
 time rather than compiled from source at use time.
 
-- **Location**: `.noct/build/<target-triple>/<name>.nvc` (proposed;
-  `.noct/` is already the toolchain-owned tree alongside
-  `.noct/cache/` and `.noct/packages/`). Never committed
+- **Location**: `.noct/artifacts/<profile>/<target-triple>/<backend>/compiled-package/<package>/<name>.nvc`
+  (proposed, following TOOLCHAIN.md §2.4's workspace-scoped artifact
+  tree). Never committed
   (gitignored), never packed — `publish` collects `*.nv` plus the
   manifest, so build outputs cannot leak into source tarballs.
 - **Container v1**: magic + format version, compiled code for one

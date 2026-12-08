@@ -7,7 +7,7 @@
   "patterns": [
     {
       "name": "keyword.control.section.nestpkg",
-      "match": "^\\s*(package|dependencies|dev_dependencies|packages)\\s*:"
+      "match": "^\\s*(package|dependencies|dev_dependencies|packages|workspace|members)\\s*:"
     },
     {
       "name": "keyword.control.lock.nestpkg",

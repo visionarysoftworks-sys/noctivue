@@ -6,7 +6,8 @@
 **Product:** Noctide
 **Designation:** The Noctivue IDE
 **Status:** Finalized Product Direction
-**Target:** M5–M8
+**Target:** M5–M8; M8 is deferred until the official library ecosystem
+contains more than 500 libraries (see §16).
 **Primary Implementation Goal:** Noctide ultimately becomes a Noctivue application built substantially in Noctivue itself.
 
 ---
@@ -690,6 +691,14 @@ Noctide should be capable of handling large Noctivue codebases, including the No
 
 ## M8 — Noctide Zenith
 
+**Status: deferred.** Development of Noctide Zenith begins only after the
+official Noctivue registry contains at least 501 distinct, published,
+non-deprecated libraries. The count excludes examples, applications,
+unpublished packages, and duplicate listings; verify and record it from
+registry data before starting M8. All pre-M8 stages in
+`POST_M7_ROADMAP.md` must also pass their exit gates before M8 begins; the
+library threshold alone is not sufficient.
+
 The mature Noctivue IDE.
 
 Noctide should be capable of developing Noctivue itself from within Noctivue.
@@ -716,6 +725,10 @@ The intended development loop becomes:
 ---
 
 # 16. M8 Acceptance Criteria
+
+**Preconditions:** M7 is closed, all pre-M8 stages in
+`POST_M7_ROADMAP.md` have passed, and the official registry contains at least
+501 qualifying libraries.
 
 Noctide Zenith should be considered successful when a developer can:
 

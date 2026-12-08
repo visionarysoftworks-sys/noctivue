@@ -6,9 +6,9 @@
 //!
 //! Run from this directory: `noct run lib/main.nv`.
 
-import ui
-import ui::widget
-import ui::state::Cell
+import @ui
+import @ui::widget
+import @ui::state::Cell
 
 managed fn metric(label: String, value: String, change: String) -> Arc<Widget>:
     container(padded(column([text(label), text(value), text(change)]), no_edges()))

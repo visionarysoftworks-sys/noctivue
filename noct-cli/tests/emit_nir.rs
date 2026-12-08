@@ -2,8 +2,8 @@
 //! (NIR.md §7.1, stage 1 of the artifact plan).
 //!
 //! What is asserted, and why each one matters:
-//! - the dump is written *beside the entry file* for the bare flag (a
-//!   dump scattered into the CWD is not where anyone looks for it);
+//! - the dump is written into the profile/target/backend/product/package
+//!   artifact tree for the bare flag;
 //! - `--emit-nir=<path>` writes exactly there;
 //! - a manifest-bearing project renders a real `package:` header, and a
 //!   manifest-less one renders `-` rather than a guessed name;
@@ -61,6 +61,17 @@ fn scratch(tag: &str) -> PathBuf {
     dir
 }
 
+fn default_dump(dir: &Path, profile: &str, package: &str, filename: &str) -> PathBuf {
+    dir.join(".noct")
+        .join("artifacts")
+        .join(profile)
+        .join("target-independent")
+        .join("nir")
+        .join("ir")
+        .join(package)
+        .join(filename)
+}
+
 const PROGRAM: &str = "\
 /// Adds two numbers.
 fn add(a: Int, b: Int) -> Int:
@@ -72,7 +83,7 @@ main():
 ";
 
 #[test]
-fn bare_flag_writes_the_dump_beside_the_entry_file() {
+fn bare_flag_writes_the_dump_into_the_workspace_artifact_tree() {
     let dir = scratch("beside");
     let src = dir.join("prog.nv");
     std::fs::write(&src, PROGRAM).expect("write program");
@@ -83,12 +94,11 @@ fn bare_flag_writes_the_dump_beside_the_entry_file() {
         "emit failed: {}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let dump = dir.join("prog.nvir");
+    let dump = default_dump(&dir, "debug", "prog", "prog.nvir");
     assert!(dump.exists(), "expected {} to exist", dump.display());
-    // And NOT in the CWD: the bare flag derives the path from the input.
     assert!(
-        !Path::new("prog.nvir").exists(),
-        "dump must not be written to the CWD"
+        !dir.join("prog.nvir").exists(),
+        "dump must not sit beside source"
     );
     let text = std::fs::read_to_string(&dump).expect("read dump");
     assert!(text.starts_with("nvir_version: 2\n"), "got:\n{text}");
@@ -143,7 +153,8 @@ fn manifest_header_is_real_and_absent_is_a_dash() {
         "emit failed: {}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let text = std::fs::read_to_string(dir.join("prog.nvir")).expect("read dump");
+    let text = std::fs::read_to_string(default_dump(&dir, "debug", "myapp", "prog.nvir"))
+        .expect("read dump");
     assert!(
         text.contains("package: myapp 1.2.3\n"),
         "manifest header should be rendered: {text}"
@@ -159,11 +170,29 @@ fn manifest_header_is_real_and_absent_is_a_dash() {
         "emit without a manifest failed: {}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let text = std::fs::read_to_string(dir.join("prog.nvir")).expect("read dump");
+    let text = std::fs::read_to_string(default_dump(&dir, "debug", "prog", "prog.nvir"))
+        .expect("read dump");
     assert!(
         text.contains("package: -\n"),
         "manifest-less dump should render `-`: {text}"
     );
+}
+
+#[test]
+fn output_flag_cannot_be_ignored_with_emit_nir() {
+    let dir = scratch("out-conflict");
+    std::fs::write(dir.join("prog.nv"), PROGRAM).expect("write program");
+    let out = run_cli_in(
+        &dir,
+        &["build", "--emit-nir", "-o", "ignored.nvir", "prog.nv"],
+    );
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("cannot be combined with -o"),
+        "unexpected diagnostic:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!dir.join("ignored.nvir").exists());
 }
 
 #[test]
@@ -178,7 +207,7 @@ fn a_program_that_does_not_compile_writes_nothing() {
         "a program with type errors must not emit IR"
     );
     assert!(
-        !dir.join("prog.nvir").exists(),
+        !default_dump(&dir, "debug", "prog", "prog.nvir").exists(),
         "a failed emit must leave no partial dump behind"
     );
 }
@@ -208,7 +237,8 @@ main():
         "emit failed: {}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let text = std::fs::read_to_string(dir.join("prog.nvir")).expect("read dump");
+    let text = std::fs::read_to_string(default_dump(&dir, "debug", "prog", "prog.nvir"))
+        .expect("read dump");
     let alpha = text
         .find("Alpha")
         .unwrap_or_else(|| panic!("Alpha missing: {text}"));
@@ -219,4 +249,29 @@ main():
         alpha < zeta,
         "type defs must be sorted by name (Alpha before Zeta): {text}"
     );
+}
+
+#[test]
+fn release_outputs_do_not_overwrite_debug_outputs() {
+    let dir = scratch("profiles");
+    std::fs::write(dir.join("prog.nv"), PROGRAM).expect("write program");
+
+    let debug = run_cli_in(&dir, &["build", "--emit-nir", "prog.nv"]);
+    assert!(debug.status.success(), "debug emit failed");
+    let release = run_cli_in(&dir, &["build", "--release", "--emit-nir", "prog.nv"]);
+    assert!(release.status.success(), "release emit failed");
+
+    let debug_dump = default_dump(&dir, "debug", "prog", "prog.nvir");
+    let release_dump = default_dump(&dir, "release", "prog", "prog.nvir");
+    assert!(
+        debug_dump.is_file(),
+        "debug artifact missing: {}",
+        debug_dump.display()
+    );
+    assert!(
+        release_dump.is_file(),
+        "release artifact missing: {}",
+        release_dump.display()
+    );
+    assert_ne!(debug_dump, release_dump);
 }

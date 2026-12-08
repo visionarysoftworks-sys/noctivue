@@ -34,25 +34,27 @@ The current server advertises and handles (`.nv` unless noted):
 
 - Full-document synchronization
 - Diagnostics on open and change (`.nv` via the compiler; `*.nvpm` /
-  `nestpkg.lock` via the shared `nestpkg` parser)
-- Hover information (`.nv` §6.1 cards; nestpkg key/tier/version cards)
+  `nestpkg.lock` / `nestpkg.workspace` via the shared `nestpkg` parser)
+- Hover information (`.nv` §6.1 cards; nestpkg package, workspace,
+  key/tier/version cards)
 - Go to definition (`.nv` only — nestpkg returns null)
-- Completion (`.nv` items; nestpkg sections/keys/tiers)
-- References
-- Rename
-- Document and workspace symbols (nestpkg outlines sections + deps)
+- Completion (`.nv` compiler definitions and lexer keywords; nestpkg
+  sections/keys/tiers/workspace entries)
+- References and rename (same document only)
+- AST-based `.nv` document symbols; nestpkg document/workspace symbols
 - Document formatting (`.nv` whitespace normalization; nestpkg
-  canonical `serialize_*` when the file parses, safe normalization
-  otherwise)
+  canonical `serialize_*` for package and lock files; safe normalization
+  for workspace manifests and invalid files)
 - Semantic tokens (`.nv` only — nestpkg coloring comes from its
   TextMate grammar)
 - Signature help
 - Code-action requests
 
 One binary serves both languages: URIs ending in `.nvpm` route to the
-manifest schema, `nestpkg.lock` to the lockfile schema, everything
-else to the `.nv` pipeline. The VS Code extension ships both language
-IDs in the same VSIX (no second extension, no second server).
+package manifest schema, `nestpkg.lock` to the lockfile schema, and
+`nestpkg.workspace` to the workspace schema; source files use the `.nv`
+pipeline. The VS Code extension ships both language IDs in the same VSIX
+(no second extension, no second server).
 
 The server version beacon is emitted through `window/logMessage` when
 the client finishes initialization. This makes it possible to confirm
@@ -70,27 +72,26 @@ The LSP should not maintain a second parser or type system. New language
 features should first be represented in the compiler AST/HIR and then
 exposed through `compiler::analysis`.
 
-Manifests are the exception that proves the rule: `nestpkg.nvpm` /
-`nestpkg.lock` are parsed by the shared `nestpkg` crate (the same
-parser `noct` uses — ADR-017 deliberately bypasses the full compiler
-frontend here), so CLI and LSP can never drift.
+Package, lock, and workspace manifests use the shared `nestpkg` crate
+(the same parser `noct` uses — ADR-017 deliberately bypasses the full
+compiler frontend here), so CLI and LSP validation cannot drift.
 
-## Phase coverage
+## M1–M6 editor scope
 
-This server is intended to cover the editor requirements through the
-Phase 5/6 development window:
+The server exposes compiler-backed language behavior and package tooling
+available through M1–M6:
 
-- Phase 3/M2: native-aware compiler diagnostics and symbol information
-- Phase 4/M3: formatter, package/project foundations, documentation
-  tooling, and completion/navigation support
-- Phase 5/M4: project-scale diagnostics and source navigation for
-  networked/data-backed applications
-- Phase 6/M5: workspace symbols, refactoring primitives, code-action
-  plumbing, and production-oriented project workflows
+- M1–M3: compiler diagnostics, hover, completion, navigation, and
+  source-level symbols.
+- M4–M5: tasks, structs/enums/traits/impls, workspace manifest routing,
+  package-aware analysis, and workspace symbol search over open files.
+- M6: current compiler keyword completion and AST-based outline support,
+  including concise declarations and task/type members.
 
-“Phase coverage” means the protocol surface is present and can evolve
-with those phases. It does not claim that every M4/M5 library, runtime,
-debugger, or UI feature is already implemented.
+This is editor integration, not a claim that every backend implements
+every language feature. In particular, M7/WIT component integration,
+managed-WASM UI rendering, and runtime/debugger parity are not provided
+by the LSP.
 
 ## VS Code client
 
@@ -101,8 +102,8 @@ developer extension with:
 cd editors/vscode
 npm install
 npm run compile
-npx vsce package --no-dependencies --out noctivue-0.0.7.vsix
-code --install-extension noctivue-0.0.7.vsix --force
+npx vsce package --no-dependencies --out noctivue-0.0.14.vsix
+code --install-extension noctivue-0.0.14.vsix --force
 ```
 
 Set `noctivue.lsp.serverPath` when the server is not in the extension's
@@ -112,6 +113,9 @@ expected repository-relative `target/release` location.
 
 - Workspace analysis currently uses open-document state; unopened
   project files are not indexed by the server yet.
+- `.nv` references and rename remain lexical and same-document only.
+- Signature help covers the built-in signatures currently encoded by
+  the server rather than all user-defined callables.
 - Formatting is intentionally conservative and currently normalizes
   trailing whitespace and the final newline.
 - Code-action requests are supported at the protocol boundary but do

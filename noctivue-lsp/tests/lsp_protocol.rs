@@ -305,3 +305,89 @@ fn nestpkg_completion_over_stdio_suggests_tiers() {
     );
     let _ = child.kill();
 }
+
+#[test]
+fn current_language_symbols_and_keyword_completions_are_exposed() {
+    let (mut child, mut conn) = spawn_server();
+    conn.send(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":null,"capabilities":{}}}"#);
+    let init = conn.recv_response(1);
+    assert!(init.get("error").is_none(), "initialize failed: {init}");
+
+    let uri = "file:///c%3A/tmp/current-language.nv";
+    let src = "struct User:\n    name: String\n\ntask refresh():\n    print(\"ready\")\n\nmain():\n    \n";
+    conn.send(r#"{"jsonrpc":"2.0","method":"initialized","params":{}}"#);
+    conn.send(
+        &serde_json::json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"languageId":"noctivue","version":1,"text":src}}})
+            .to_string(),
+    );
+    conn.send(
+        &serde_json::json!({"jsonrpc":"2.0","id":2,"method":"textDocument/documentSymbol","params":{"textDocument":{"uri":uri}}})
+            .to_string(),
+    );
+    let symbols = conn.recv_response(2);
+    let symbols = serde_json::to_string(symbols.get("result").unwrap_or(&serde_json::Value::Null))
+        .expect("serialize symbols");
+    for needle in ["User", "name", "refresh"] {
+        assert!(
+            symbols.contains(needle),
+            "document symbols missing {needle:?}: {symbols}"
+        );
+    }
+
+    conn.send(
+        &serde_json::json!({"jsonrpc":"2.0","id":3,"method":"textDocument/completion","params":{"textDocument":{"uri":uri},"position":{"line":7,"character":4}}})
+            .to_string(),
+    );
+    let completion = conn.recv_response(3);
+    let completion =
+        serde_json::to_string(completion.get("result").unwrap_or(&serde_json::Value::Null))
+            .expect("serialize completions");
+    for keyword in ["managed", "spawn", "yield"] {
+        assert!(
+            completion.contains(keyword),
+            "completion missing {keyword:?}: {completion}"
+        );
+    }
+    let _ = child.kill();
+}
+
+#[test]
+fn workspace_manifest_features_are_available_over_stdio() {
+    let (mut child, mut conn) = spawn_server();
+    conn.send(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":null,"capabilities":{}}}"#);
+    let init = conn.recv_response(1);
+    assert!(init.get("error").is_none(), "initialize failed: {init}");
+
+    let uri = "file:///c%3A/tmp/nestpkg.workspace";
+    let src = "workspace:\n    members:\n        - apps/app\n";
+    conn.send(r#"{"jsonrpc":"2.0","method":"initialized","params":{}}"#);
+    conn.send(
+        &serde_json::json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"languageId":"nestpkg","version":1,"text":src}}})
+            .to_string(),
+    );
+    conn.send(
+        &serde_json::json!({"jsonrpc":"2.0","id":2,"method":"textDocument/documentSymbol","params":{"textDocument":{"uri":uri}}})
+            .to_string(),
+    );
+    let symbols = conn.recv_response(2);
+    let symbols = serde_json::to_string(symbols.get("result").unwrap_or(&serde_json::Value::Null))
+        .expect("serialize workspace symbols");
+    assert!(
+        symbols.contains("apps/app"),
+        "missing workspace member: {symbols}"
+    );
+
+    conn.send(
+        &serde_json::json!({"jsonrpc":"2.0","id":3,"method":"textDocument/completion","params":{"textDocument":{"uri":uri},"position":{"line":2,"character":8}}})
+            .to_string(),
+    );
+    let completion = conn.recv_response(3);
+    let completion =
+        serde_json::to_string(completion.get("result").unwrap_or(&serde_json::Value::Null))
+            .expect("serialize workspace completions");
+    assert!(
+        completion.contains("member path"),
+        "missing workspace member completion: {completion}"
+    );
+    let _ = child.kill();
+}

@@ -1,0 +1,22 @@
+//! Storage baseline: create, insert, query, and close an in-memory SQLite DB.
+
+main():
+    match db_open(":memory:"):
+        Ok(db):
+            match db_exec(db, "CREATE TABLE probe (id INTEGER, severity INTEGER)", "[]"):
+                Ok(_):
+                    match db_exec(db, "INSERT INTO probe VALUES (?, ?)", "[7,3]"):
+                        Ok(changed):
+                            assert(changed == 1, "insert changes one row")
+                            match db_query(db, "SELECT id, severity FROM probe", "[]"):
+                                Ok(rows):
+                                    assert(rows.length == 1, "query returns one row")
+                                    println(rows[0])
+                                    assert(rows[0] == "[7,3]", "query returns stored values")
+                                    match db_close(db):
+                                        Ok(_): println("storage-ok")
+                                        Err(message): assert(false, "close failed: {message}")
+                                Err(message): assert(false, "query failed: {message}")
+                        Err(message): assert(false, "insert failed: {message}")
+                Err(message): assert(false, "schema creation failed: {message}")
+        Err(message): assert(false, "database open failed: {message}")

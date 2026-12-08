@@ -1,14 +1,15 @@
-//! strings/pop — pop a char from a string.
+//! strings/pop — remove the last runtime character from a string.
 //!
-//! Status: runnable (M3 foundation, stdlib/SPEC.md §5.9).
-/// Remove and return the last char of a string, or return the string unchanged if empty.
-/// [+String] Native: yes (S3).
+//! The prefix is rebuilt with concatenation because the language does not
+//! currently expose a source-level string slice operation.
+
+/// Return the prefix and removed character, or the unchanged empty string.
 fn string_pop(s: String) -> (String, Option<Char>):
-    if s.length == 0:
-        (s, None)
+    let length = string_len(s)
+    if length == 0:
+        (s, None,)
     else:
-        var last = s[s.length - 1]
-        var new_s = ""
-        for i in 0..s.length - 1:
-            new_s = new_s + format_char(s[i])
-        (new_s, Some(last))
+        let last = s[length - 1]; var prefix = ""; var index = 0
+        while index < length - 1:
+            prefix = prefix + format_char(s[index]); index = index + 1
+        (prefix, Some(last),)

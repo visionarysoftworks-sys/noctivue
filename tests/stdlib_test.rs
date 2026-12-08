@@ -179,7 +179,13 @@ fn error_texts(sink: &DiagnosticSink) -> Vec<String> {
         .filter(|d| d.is_error())
         .map(|d| {
             let code = d.code.as_deref().unwrap_or("?");
-            format!("[{code}] {}", d.message)
+            let spans = d
+                .labels
+                .iter()
+                .map(|label| format!("{}..{}", label.span.start, label.span.end))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("[{code}] {} ({spans})", d.message)
         })
         .collect()
 }
@@ -263,6 +269,301 @@ fn stdlib_smoke_exit_zero() {
         let module = check(&join(&sources), name);
         run_ok(&module, name);
     }
+}
+
+#[test]
+fn stdlib_source_algorithms_cover_boundaries() {
+    let mut sources: Vec<String> = FOUNDATION.iter().map(|p| read(p)).collect();
+    sources.push(read("stdlib/strings/push.nv"));
+    sources.push(read("stdlib/strings/pop.nv"));
+    sources.push(
+        r#"fn smoke_suffix(s: String) -> String:
+    s + "!"
+fn smoke_flip(b: Bool) -> Bool:
+    b == false
+fn smoke_optional_increment(x: Int) -> Option<Int>:
+    if x < 0:
+        None
+    else:
+        Some(x + 1)
+fn smoke_checked_increment(x: Int) -> Result<Int, String>:
+    if x < 0:
+        Err("negative")
+    else:
+        Ok(x + 1)
+fn smoke_recover_increment(message: String) -> Result<Int, String>:
+    if message == "retry":
+        Ok(1)
+    else:
+        Err(message)
+fn smoke_is_even(x: Int) -> Bool:
+    x % 2 == 0
+fn smoke_annotate_error(message: String) -> String:
+    message + "!"
+fn main():
+    assert_int_eq(string_len("λ🙂a"), 3)
+    assert_int_eq(string_len("漢"), 1)
+    assert_true(char_eq(option_expect_char(string_char_at("λ🙂a", 1), "unicode index"), '🙂'), "character index")
+    match string_char_at("λ🙂a", 3):
+        Some(_): assert(false, "character index past end returned Some")
+        None: assert(true, "character index past end returned None")
+    assert_true(string_starts_with("λ🙂a", "λ"), "unicode prefix")
+    assert_true(string_ends_with("λ🙂a", "🙂a"), "unicode suffix")
+    assert_true(string_ends_with("a", "ab") == false, "suffix longer")
+    assert_int_eq(option_expect(string_index_of("aaaa", "aa"), "first"), 0)
+    assert_int_eq(option_expect(string_last_index_of("aaaa", "aa"), "last"), 2)
+    assert_int_eq(option_expect(string_index_of("abc", ""), "empty first"), 0)
+    assert_int_eq(option_expect(string_last_index_of("abc", ""), "empty last"), 3)
+    assert_none(string_index_of("abc", "abcd"))
+    assert_none(string_last_index_of("abc", "abcd"))
+    assert_true(string_contains("abc", ""), "empty needle")
+    assert_true(string_contains("abc", "bc"), "present needle")
+    assert_true(string_contains("abc", "bd") == false, "missing needle")
+    assert_string_eq(string_push("λ", '🙂'), "λ🙂")
+    let popped = string_pop("λ🙂")
+    assert_string_eq(popped[0], "λ")
+    match popped[1]:
+        Some(c): assert_true(char_eq(c, '🙂'), "pop returns last character")
+        None: assert(false, "pop returned no character")
+    let empty_pop = string_pop("")
+    assert_string_eq(empty_pop[0], "")
+    match empty_pop[1]:
+        Some(_): assert(false, "empty pop returned a character")
+        None: assert(true, "")
+    assert_int_eq(gcd(0 - 54, 24), 6)
+    assert_int_eq(gcd(0 - 54, 0 - 24), 6)
+    assert_int_eq(gcd(0, 0), 0)
+    assert_int_eq(gcd(42, 0), 42)
+    assert_int_eq(lcm(0 - 6, 4), 12)
+    assert_int_eq(lcm(0, 7), 0)
+    assert_int_eq(pow_int(7, 0), 1)
+    assert_int_eq(pow_int(0, 0), 1)
+    assert_int_eq(pow_int(2, 10), 1024)
+    assert_int_eq(pow_int(2, 30), 1073741824)
+    assert_int_eq(pow_int(0 - 2, 3), 0 - 8)
+    assert_int_eq(factorial(0), 1)
+    assert_int_eq(factorial(1), 1)
+    assert_int_eq(fibonacci(10), 55)
+    assert_true(is_prime(2), "smallest prime")
+    assert_true(is_prime(1) == false, "one is not prime")
+    assert_true(is_prime(9) == false, "composite")
+    assert_true(is_prime(0 - 11) == false, "negative is not prime")
+    let negative_duration = duration_from_millis(0 - 20)
+    let positive_duration = duration_from_millis(50)
+    assert_int_eq(duration_as_millis(duration_add(negative_duration, positive_duration)), 30)
+    assert_int_eq(duration_as_millis(duration_scale(negative_duration, 2)), 0 - 40)
+    assert_true(duration_lt(negative_duration, duration_zero()), "negative duration ordering")
+    assert_string_eq(int_to_string(0 - 42), "-42")
+    assert_string_eq(bool_to_string(false), "false")
+    assert_none(string_to_int("not-an-int"))
+    assert_true(int_le(3, 3), "int less-or-equal")
+    assert_true(int_gt(3, 2), "int greater-than")
+    assert_true(int_ge(3, 3), "int greater-or-equal")
+    assert_true(float_gt(2.5, 1.5), "float greater-than")
+    assert_true(float_ge(2.5, 2.5), "float greater-or-equal")
+    assert_true(char_lt('a', 'b'), "char less-than")
+    assert_true(char_ge('b', 'b'), "char greater-or-equal")
+    assert_int_eq(option_unwrap_or(None, 9), 9)
+    assert_none(option_and(Some(1), None))
+    assert_none(option_flatten(Some(None)))
+    assert_true(option_contains(Some(3), 3), "option contains")
+    assert_true(option_contains_string(Some("ok"), "ok"), "string option contains")
+    assert_true(option_contains_bool(Some(true), true), "bool option contains")
+    assert_string_eq(option_unwrap_or_string(None, "fallback"), "fallback")
+    assert_true(option_expect_bool(Some(true), "bool present"), "bool expect")
+    assert_string_eq(option_expect_string(Some("present"), "string present"), "present")
+    match option_map_string(smoke_suffix, Some("mapped")):
+        Some(v): assert_string_eq(v, "mapped!")
+        None: assert(false, "string option map failed")
+    match option_map_bool(smoke_flip, None):
+        Some(_): assert(false, "None option map returned Some")
+        None: assert(true, "None option map stayed None")
+    match option_and_then_int(smoke_optional_increment, Some(3)):
+        Some(v): assert_int_eq(v, 4)
+        None: assert(false, "option and-then failed")
+    assert_none(option_filter_int(smoke_is_even, Some(3)))
+    assert_string_eq(result_unwrap_or_string(Err("bad"), "fallback"), "fallback")
+    assert_true(result_unwrap_or_bool(Err("bad"), true), "result bool fallback")
+    assert_true(result_is_ok_bool(Ok(false)), "bool result ok")
+    assert_true(result_is_err_string(Err("failure")), "string result err")
+    assert_string_eq(result_expect_string(Ok("value"), "string result"), "value")
+    assert_true(result_expect_bool(Ok(true), "bool result"), "bool result expect")
+    match result_map_bool(smoke_flip, Ok(true)):
+        Ok(v): assert_true(v == false, "bool result map")
+        Err(_): assert(false, "bool result map failed")
+    match result_map_err_int(smoke_annotate_error, Err("bad")):
+        Ok(_): assert(false, "error map changed Err to Ok")
+        Err(e): assert_string_eq(e, "bad!")
+    match result_and_then_int(smoke_checked_increment, Ok(4)):
+        Ok(v): assert_int_eq(v, 5)
+        Err(_): assert(false, "result and-then failed")
+    match result_or_else(smoke_recover_increment, Err("retry")):
+        Ok(v): assert_int_eq(v, 1)
+        Err(_): assert(false, "result recovery failed")
+    assert_string_eq(result_unwrap_err_or(Err("reason"), "fallback"), "reason")
+    match result_map_int(smoke_identity, Ok(4)):
+        Ok(v): assert_int_eq(v, 5)
+        Err(_): assert(false, "result map failed")
+    assert_int_eq(option_expect(option_map_int(smoke_identity, Some(4)), "mapped"), 5)
+"#
+        .to_string(),
+    );
+    sources.push("fn smoke_identity(x: Int) -> Int:\n    x + 1\n".to_string());
+    let module = check(&join(&sources), "stdlib_source_algorithms");
+    run_ok(&module, "stdlib_source_algorithms");
+}
+
+#[test]
+fn stdlib_collection_algorithms_cover_boundaries() {
+    let mut sources: Vec<String> = FOUNDATION.iter().map(|p| read(p)).collect();
+    sources.push(read("stdlib/collections/array.nv"));
+    sources.push(read("stdlib/collections/vector.nv"));
+    sources.push(
+        r#"fn stdlib_test_is_even(x: Int) -> Bool:
+    x % 2 == 0
+fn stdlib_test_double(x: Int) -> Int:
+    x * 2
+fn main():
+    let values = [4, 1, 4, 2, 9]
+    assert_int_eq(list_len(values), 5)
+    assert_int_eq(list_sum(values), 20)
+    assert_true(list_contains(values, 9), "list finds last value")
+    assert_int_eq(option_expect(list_index_of(values, 4), "first duplicate"), 0)
+    assert_int_eq(list_count_if(values, stdlib_test_is_even), 3)
+    assert_none(list_get(values, 5))
+    assert_none(list_get(values, 0 - 1))
+    assert_none(list_min([]))
+    assert_none(list_max([]))
+    assert_int_eq(option_expect(list_binary_search([1, 3, 5, 7], 7), "last binary-search item"), 3)
+    assert_none(list_binary_search([1, 3, 5, 7], 4))
+    assert_int_eq(array_sum([2, 4, 6]), 12)
+    assert_none(array_get([2, 4, 6], 3))
+    assert_int_eq(option_expect(array_binary_search([2, 4, 6], 4), "array search"), 1)
+    assert_true(array_is_sorted([]), "empty array is sorted")
+    assert_int_eq(vec_sum([3, 5, 7]), 15)
+    assert_none(vec_get([3], 1))
+    assert_int_eq(option_expect(vec_binary_search([1, 2, 3], 1), "vector search"), 0)
+    assert_int_eq(list_len(list_push([], 8)), 1)
+    assert_int_eq(list_get(list_push([1, 2], 3), 2) ?? 0, 3)
+    assert_int_eq(list_len(list_map_int(stdlib_test_double, [])), 0)
+    assert_int_eq(list_get(list_map_int(stdlib_test_double, [2, 4]), 1) ?? 0, 8)
+    assert_int_eq(list_len(list_filter_int(stdlib_test_is_even, [1, 3])), 0)
+    assert_int_eq(list_get(list_filter_int(stdlib_test_is_even, [1, 2, 3, 4]), 1) ?? 0, 4)
+"#
+        .to_string(),
+    );
+    let module = check(&join(&sources), "stdlib_collection_boundaries");
+    run_ok(&module, "stdlib_collection_boundaries");
+}
+
+#[test]
+fn stdlib_float_char_option_result_helpers() {
+    let libs: Vec<String> = FOUNDATION.iter().map(|p| read(p)).collect();
+    let mut sources = libs;
+    sources.push(
+        r#"fn stdlib_float_step(x: Float) -> Float:
+    x + 0.5
+fn stdlib_float_option(x: Float) -> Option<Float>:
+    Some(x + 1.0)
+fn stdlib_positive_float(x: Float) -> Bool:
+    x > 0.0
+fn stdlib_char_identity(x: Char) -> Char:
+    x
+fn stdlib_char_option(x: Char) -> Option<Char>:
+    Some(x)
+fn stdlib_is_x(x: Char) -> Bool:
+    x == 'x'
+fn stdlib_float_result(x: Float) -> Result<Float, String>:
+    if x < 0.0:
+        Err("negative")
+    else:
+        Ok(x + 0.5)
+fn stdlib_char_result(x: Char) -> Result<Char, String>:
+    if x == 'z':
+        Err("last")
+    else:
+        Ok(x)
+fn stdlib_annotate_error(message: String) -> String:
+    message + "!"
+fn stdlib_recover_char(message: String) -> Result<Char, String>:
+    if message == "retry":
+        Ok('r')
+    else:
+        Err(message)
+fn main():
+    assert_true(option_is_some_float(Some(2.5)), "float option present")
+    assert_true(option_is_none_char(None), "char option absent")
+    assert_true(option_unwrap_or_float(None, 1.25) == 1.25, "float option fallback")
+    assert_true(char_eq(option_expect_char(Some('x'), "char present"), 'x'), "char option expect")
+    match option_map_float(stdlib_float_step, Some(1.0)):
+        Some(v): assert_true(v == 1.5, "float option map")
+        None: assert(false, "float option map failed")
+    match option_map_char(stdlib_char_identity, Some('x')):
+        Some(v): assert_true(char_eq(v, 'x'), "char option map")
+        None: assert(false, "char option map failed")
+    match option_and_then_float(stdlib_float_option, Some(1.0)):
+        Some(v): assert_true(v == 2.0, "float option and-then")
+        None: assert(false, "float option and-then failed")
+    match option_and_then_char(stdlib_char_option, Some('x')):
+        Some(v): assert_true(char_eq(v, 'x'), "char option and-then")
+        None: assert(false, "char option and-then failed")
+    match option_filter_float(stdlib_positive_float, Some(1.0)):
+        Some(_): assert(true, "float option filter")
+        None: assert(false, "float option filter failed")
+    match option_filter_char(stdlib_is_x, Some('x')):
+        Some(_): assert(true, "char option filter")
+        None: assert(false, "char option filter failed")
+    match option_or_float(None, Some(2.0)):
+        Some(v): assert_true(v == 2.0, "float option or")
+        None: assert(false, "float option or failed")
+    match option_and_char(Some('x'), Some('y')):
+        Some(v): assert_true(char_eq(v, 'y'), "char option and")
+        None: assert(false, "char option and failed")
+    match option_flatten_float(Some(Some(3.0))):
+        Some(v): assert_true(v == 3.0, "float option flatten")
+        None: assert(false, "float option flatten failed")
+    match option_flatten_char(Some(Some('x'))):
+        Some(v): assert_true(char_eq(v, 'x'), "char option flatten")
+        None: assert(false, "char option flatten failed")
+    assert_true(option_contains_float(Some(2.5), 2.5), "float option contains")
+    assert_true(option_contains_char(Some('x'), 'x'), "char option contains")
+    assert_true(result_is_ok_float(Ok(2.5)), "float result ok")
+    assert_true(result_is_err_char(Err("bad")), "char result err")
+    assert_true(result_unwrap_or_float(Err("bad"), 2.5) == 2.5, "float result fallback")
+    assert_true(char_eq(result_expect_char(Ok('x'), "char result"), 'x'), "char result expect")
+    match result_map_float(stdlib_float_step, Ok(1.0)):
+        Ok(v): assert_true(v == 1.5, "float result map")
+        Err(_): assert(false, "float result map failed")
+    match result_map_char(stdlib_char_identity, Ok('x')):
+        Ok(v): assert_true(char_eq(v, 'x'), "char result map")
+        Err(_): assert(false, "char result map failed")
+    match result_map_err_float(stdlib_annotate_error, Err("bad")):
+        Ok(_): assert(false, "float error map changed Err to Ok")
+        Err(e): assert_string_eq(e, "bad!")
+    match result_map_err_char(stdlib_annotate_error, Err("bad")):
+        Ok(_): assert(false, "char error map changed Err to Ok")
+        Err(e): assert_string_eq(e, "bad!")
+    match result_and_then_float(stdlib_float_result, Ok(1.0)):
+        Ok(v): assert_true(v == 1.5, "float result and-then")
+        Err(_): assert(false, "float result and-then failed")
+    match result_and_then_char(stdlib_char_result, Ok('x')):
+        Ok(v): assert_true(char_eq(v, 'x'), "char result and-then")
+        Err(_): assert(false, "char result and-then failed")
+    match result_or_float(Err("bad"), Ok(3.0)):
+        Ok(v): assert_true(v == 3.0, "float result or")
+        Err(_): assert(false, "float result or failed")
+    match result_or_else_char(stdlib_recover_char, Err("retry")):
+        Ok(v): assert_true(char_eq(v, 'r'), "char result recovery")
+        Err(_): assert(false, "char result recovery failed")
+    assert_true(result_contains_float(Ok(2.5), 2.5), "float result contains")
+    assert_true(result_contains_char(Ok('x'), 'x'), "char result contains")
+    assert_string_eq(result_unwrap_err_or_float(Err("reason"), "fallback"), "reason")
+    assert_string_eq(result_unwrap_err_or_char(Err("reason"), "fallback"), "reason")
+"#
+        .to_string(),
+    );
+    let module = check(&join(&sources), "stdlib_float_char_option_result");
+    run_ok(&module, "stdlib_float_char_option_result");
 }
 
 // ── Phase-5 surface tests ───────────────────────────────────────────────────

@@ -295,7 +295,8 @@ developer using only public tooling.
   store (hash-keyed, read-only, atomic placement — TOOLCHAIN.md §3)
   instead of per-project `.noct/cache/` + `.noct/packages/`;
   in-tree `.noct/` holds only build outputs. `vendor/` still builds
-  offline, and a manual `noct clean` reclaims the store.
+  offline; `noct clean` reclaims workspace artifacts by default, while
+  `noct clean --deps` explicitly reclaims the shared store.
 
 **Status log:**
 - 2026-09-26 — the content-store exit criterion above is **met**;
@@ -306,8 +307,9 @@ developer using only public tooling.
   hashed once at fetch, the tree placed atomically and read-only, and
   in-tree `.noct/` holding build outputs only. `vendor/` still builds
   offline and precedes the store in the resolver's search order;
-  `noct clean` reclaims the store and the legacy in-tree pair, and
-  prints the preserved set. The lockfile format is unchanged: the
+  default `noct clean` reclaims workspace artifacts and the legacy
+  in-tree pair; `noct clean --deps` additionally reclaims the shared
+  store. Both print the preserved set. The lockfile format is unchanged: the
   store's own record holds the tree hash the build re-verifies, which
   is what makes a hand-edited extracted tree fail the build instead of
   shipping. Builds may auto-fetch a missing locked dependency but never
@@ -717,54 +719,198 @@ the browser demo still uses scalar exports and JavaScript DOM glue, and WASM
 does not compile `libs/ui`; these are explicitly later work, not M6 exit
 criteria.
 
-## 11. Phase 8 — M7: Cross-Ecosystem Package Interop
+## 11. Phase 8 — M7: Cross-Ecosystem Package Interop and UI-M2 Delivery
 
-**Preconditions:** Phase 7/M6 exit criteria met — the WASM backend and
-C++ shim tier both need to exist before this phase can build on them.
+**Status (in progress):** M6's scoped exit gates are closed. The first M7
+implementation slice adds provider-owned integration metadata to package
+manifests, propagates it through path/registry resolution into locks, and
+includes explicitly declared provider files in publish archives with path,
+file-type, and artifact-hash checks. `noct build` now resolves path and
+verified registry C/C++ shim metadata, links target-selected artifacts,
+compiles declared C++ shim inputs, and places runtime sidecars beside the
+executable; local end-to-end C and C++ package fixtures exercise these paths.
+The first WASM-component slice also packages and invokes direct scalar WIT
+world functions through in-process Wasmtime. Tier-4 acceptance now rejects
+missing exports and signature mismatches, and executes a component fixture
+from the independently maintained `bytecodealliance/wasmtime-rb` project,
+pinned to a source commit in CI. Tier 5's generated bindings and supervised
+Node 24.23.0 worker are implemented; CI now has exact-runtime worker tests and
+a gate that checks the official npm integrity for `semver@7.7.2`, packages it,
+and calls its API. A frozen/offline mixed-tier fixture now covers tiers 1–5
+with local providers, plus lock-drift and invalid-binding failures; its
+hosted execution is pending. Hosted C++ evidence, the durable
+`examples/m7-interop/` application, full clean-store/tamper/failure coverage,
+and successful hosted real-upstream evidence remain open. The upstream
+`wasmtime-rb` component fixture is not a substitute for registry-published
+dependency evidence. The dependency trust-tier names, lock/audit foundations,
+and opt-in rules are not by themselves evidence that every ecosystem
+integration works.
+Per the 2026-12-08 owner direction, M7's exit scope also includes full UI-M2
+delivery on Windows desktop, browser, and Android. The shared build graph and
+watch/restart lifecycle are in TOOLCHAIN.md §2.5. The initial package-level
+`noct build` graph is implemented; fine-grained compiler/framework nodes and
+`noct dev` remain planned, as do all three platform renderers. Windows-native
+rendering is the first UI adapter.
+
+**Preconditions:** M6's scoped hosted gates pass (closed by CI run
+`47547611965` on `d379557`). The M6 WASM host ABI is provisional core-WASM,
+not a Component Model implementation. Tier 4 therefore requires a distinct
+WIT/component toolchain and runtime boundary; it must not be described as
+already supplied by the M6 backend.
 
 **Work, by tier (ADR-015):**
 1. **Native (`.nv`)** — already the baseline from M4 onward; this phase
-   only adds the manifest trust-tier field itself (TOOLCHAIN.md §3) so
-   every dependency, regardless of tier, declares which one it's in.
-2. **C-shim** — extend `noct add` to fetch and build plain C libraries
-   and any Rust crate that exports a `cdylib`/`extern "C"` surface
-   (whether hand-written or `cbindgen`-generated); no new trust
-   handling needed, this reuses FFI.md §1–8 as-is.
-3. **C++-shim** — wire `noct add` to the FFI.md §9 shim generator for
-   packages that opt into it; Experimental status propagates into
-   `noct audit` output so it's visibly distinct from tier 1/2
-   dependencies, not silently equivalent.
-4. **WASM-component** — resolve and link WIT-typed WASM components as
-   dependencies through the M6 WASM backend; no embedded foreign
-   runtime, so this tier's trust handling matches tiers 1–2 once the
-   component's interface is verified against its WIT signature.
-5. **Foreign-runtime bridge** — embed a JVM/CPython/JS runtime behind a
-   marshaling boundary for ecosystems with no C-shaped or
-   WASM-component export. Per dependency, this requires: (a) an
-   explicit opt-in in the manifest (never a transitive default), (b) a
-   declared error/nullability translation (foreign exceptions/
-   `undefined` mapped to `Result`/`Option` at the boundary, not left
-   as an unhandled foreign failure mode), and (c) `noct audit` flagging
-   it as outside the default signing/audit trust tier, with its
-   packaging-size and startup-cost impact surfaced, not hidden.
-6. **Documentation of the non-goal** — record explicitly (STYLE_GUIDE.md
-   or this plan) that no tier performs automatic source-to-source
-   translation of foreign packages into `.nv`; tiers 2–4 call
-   already-compiled/typed artifacts, tier 5 calls a foreign runtime.
-   This keeps M7's actual guarantee distinct from the stronger,
-   unsupported "everything becomes `.nv`" claim.
+   remains the control case and must keep lock, offline, transitive
+   resolution, build, and audit behavior unchanged.
+2. **Shared package integration contract** — provider manifests declare
+   target/platform artifacts, headers/WIT/runtime metadata, link inputs,
+   provenance, versioning, and failure diagnostics; consumer locks preserve
+   the resolved provider contract. Publish only explicitly declared,
+   package-contained regular files and verify artifact digests. Keep the
+   resolution graph deterministic and builds reproducible. Do not execute
+   arbitrary package build scripts implicitly; any build step needs an
+   explicit, reviewable policy and must be represented in lock/audit data.
+3. **C-shim** — implemented for prebuilt native package artifacts: select the
+   exact host target before `any`, verify package-contained files and declared
+   hashes, link declared libraries/flags, and copy declared runtime sidecars.
+   The local executable fixture covers an actual foreign call and sidecar
+   placement. Independently maintained dependencies, broader platform
+   coverage, and expanded ownership/error-contract validation remain open.
+4. **C++-shim** — package builds now generate the FFI.md §9 C-ABI wrapper and
+   Noctivue declarations before type checking, compile only the wrapper and
+   explicitly declared C++17 source inputs, and link them with the executable.
+   The Experimental label remains in manifest, lock, docs, and `noct audit`.
+   The package fixture executes a wrapped call; sanitizer coverage for this
+   package build path and independently maintained dependencies remain open.
+   Do not parse arbitrary headers or claim a general C++ ABI.
+5. **WASM-component** — embed Wasmtime 51.0.0 in the native shim when a
+   component package is present; pin `wit-parser` 0.264.0 and
+   `wasm-tools` 1.264.0. The first binding slice accepts direct world-level
+   functions with scalar bool/integer/float parameters and optional scalar
+   results. It rejects imports, interface exports, and unsupported types;
+   no WASI capabilities are provided, and fuel/memory/table limits apply.
+   Strings, lists, results, resources, and nested interfaces remain blocked
+   until their ABI mappings are explicitly designed. A package test must
+   instantiate and call a real component; WIT parsing alone is insufficient.
+6. **Foreign-runtime bridge** — implement the ADR-015 selection: a
+   supervised Node worker with a versioned, typed message protocol. Define
+   the supported values and marshaling rules, lifetime and thread behavior,
+   error/exception and null/undefined conversion, runtime discovery,
+   packaging, version pinning, startup/size reporting, and unsupported-
+   feature diagnostics. Require direct manifest opt-in; transitive
+   reachability without the root project's own opt-in must fail. Mark this
+   tier separately from default tiers in lock, audit, and docs. Tier 5 is a
+   foreign-runtime worker, not an embedded runtime; additional runtimes are
+   outside M7 v1.
+7. **Trust, audit, and docs** — retain signed content and lock integrity
+   checks; report tier, signer/provenance, experimental status, and foreign
+   runtime opt-in from lock data. A trust tier is not a vulnerability scan
+   or a guarantee that code is safe. Document that no tier transpiles
+   foreign source into `.nv`: tiers 2–4 call typed/compiled artifacts and
+   tier 5 calls a foreign runtime.
+8. **Reference application and acceptance dependencies** — use one
+   independently maintained, versioned dependency through each of tiers
+   2–5 in the M4 reference app or a comparable demo. Keep deterministic
+   fixture indexes for CI, but do not count a repository-local mock or
+   hand-authored stand-in as the real-dependency exit evidence.
+
+### M7 interop closure before the full UI-M2 implementation
+
+The remaining package-interop work is the final implementation gate before
+the full UI-M2 renderer/dev-lifecycle push. UI-M2 remains part of M7's exit
+criteria; this sequence only fixes the order of work.
+
+1. **Close native-shim host coverage.** Run the packaged C++ call fixture
+   with a real C++17 compiler on Linux (including ASan) and Windows/MSVC.
+   CI must fail rather than skip if the configured compiler is missing.
+   The owner confirmed the fixture passes in an x64 MSVC environment; hosted
+   Linux/ASan and Windows/MSVC runs are still required evidence.
+2. **Complete Tier-4 acceptance.** The scalar component invocation slice is
+   implemented using `wasm-tools 1.264.0`, `wit-parser 0.264.0`, and embedded
+   Wasmtime `51.0.0`. Required tests cover missing exports and signature
+   mismatch rejection; CI also fetches and executes the upstream
+   `wasmtime-rb` adder component at a pinned commit. The independently
+   maintained fixture validates component compatibility, but does not close
+   the separate registry-published dependency gate below. Core-WASM emission
+   or WIT parsing alone does not close Tier 4.
+3. **Implement the approved Tier-5 boundary (implemented; acceptance open).**
+   ADR-015 selects a supervised Node 24.23.0 worker and npm `semver` 7.7.2.
+   The versioned typed protocol, generated Noct/Rust bindings, opt-in,
+   version checks, null/undefined mapping, and error handling are implemented.
+   A CI gate now checks official registry metadata and tarball integrity, then
+   packages and invokes the upstream `semver@7.7.2` API; the acceptance logs
+   record cold-run time and executable/foreign-package byte sizes. Hosted
+   evidence is still required. Node-API is an addon API, not an embedding
+   API; do not link against it as if it were a runtime embedder. The
+   amendment changes the scope wording from "embedded runtime" to
+   "foreign-runtime bridge".
+4. **Complete the mixed-tier acceptance application** under
+   `examples/m7-interop/`. A required CI fixture now exercises the native
+   baseline and Tiers 2–5 in one application with `--frozen --offline`, an
+   isolated empty store, audit/doc checks, lock-drift rejection, and invalid
+   binding and wrong-Node-version rejection. It currently uses local
+   providers; it is deterministic PR coverage, not independently maintained
+   dependency evidence. The fixture now passes locally on Windows with the
+   GNU Rust host toolchain and WinLibs MinGW GCC 16.2. The durable example
+   and successful hosted Ubuntu/Clang and Windows/MSVC executions remain open.
+5. **Complete fail-closed and offline acceptance.** Extend the mixed
+   application gates to signed registry fixtures from a clean per-job
+   `NOCT_STORE`. Existing package-manager suites cover store integrity and
+   fetch opt-outs; the new mixed fixture covers lock drift and invalid
+   foreign bindings, and worker tests cover malformed protocol recovery,
+   thrown JavaScript errors, null/undefined conversion, and wrong Node
+   versions. Still verify the combined flow for unsigned/bad-digest content,
+   target mismatch, undeclared runtime sidecars, C++ binding/header mismatch,
+   WIT import/type mismatch, and transitive-only Tier-5 opt-in refusal.
+   `noct audit` and `noct doc` must continue to agree with the lock.
+6. **Gate the hosted matrix.** Keep hermetic fixture tests required on pull
+   requests. Run Ubuntu with Clang/C++17 and ASan for C/C++ and component
+   execution; run Windows with MSVC for native/C++ package linking; use an
+   exact Node 24.23.0 rather than `lts/*` for Tier 5. The real-upstream lane
+   may be scheduled/manual to avoid making every pull request depend on a
+   public registry, but a successful run against the exact upstream releases
+   and their recorded integrity values is required before declaring M7
+   package acceptance complete. No npm lifecycle scripts run in either lane.
 
 **Exit criteria:**
-- One real dependency is successfully pulled in through each of tiers
-  2–5 into the M4 reference app (or a comparable demo), each visibly
-  labeled by tier in `noct audit`/`noct doc` output.
-- The foreign-runtime bridge's error/nullability translation is
-  exercised by a test that triggers a foreign-side failure and confirms
-  it surfaces as a normal `Result::Err`, not an unhandled foreign
-  exception crossing into Noctivue code.
-- A dependency audit report distinguishes tier 1–4 (default trust) from
-  tier 5 (flagged, opt-in) dependencies for a project mixing all five,
-  so the M5 audit story (Phase 6) isn't silently weakened by M7.
+1. A real, independently maintained dependency is fetched, locked,
+   compiled/resolved, and called through each of tiers 2–5 in one reference
+   application (or comparable demo); `noct audit`/`noct doc` visibly reports
+   each tier, provenance, and C++ experimental or foreign-runtime opt-in
+   status as applicable. Native tier 1 is included as the baseline.
+2. A mixed-tier project containing tiers 1–5 passes `noct check`, locked
+   build/test, and offline verification from a clean cache; lock drift,
+   tier disagreement, missing target artifacts, invalid WIT, and missing
+   runtime fail clearly without success-shaped fallback.
+3. The tier-5 dependency is direct and explicitly opted in. A foreign-side
+   exception/failure and null/undefined case are mapped to declared
+   `Result`/`Option` values; a transitive-only foreign-runtime dependency is
+   refused. Audit output calls out that tier as outside the default trust
+   class and reports runtime packaging/startup requirements.
+4. Tier-4 calls execute against a real WASM component whose WIT interface is
+   checked; mismatched imports/exports and unsupported interface types are
+   rejected before invocation.
+5. Tier-2 and tier-3 native calls execute on a supported CI target. The
+   C++ wrapper's exception, opaque-handle, destruction, and sanitizer cases
+   remain green through the package integration path.
+6. CI exercises reproducible fixture indexes/artifacts for every tier,
+   provenance and audit policy, resolution/opt-in failures, and the reference
+   application. Documentation states the trust limitations and the
+   no-transpilation non-goal; no broad "all ecosystem packages" claim is made.
+7. **UI-M2 on the M7 target platforms:** the same UI application demonstrates
+   accessible controls, design tokens/themes, app-scale state/API behavior,
+   real pixel rendering, development watch/restart, and release packaging on
+   Windows desktop, browser, and Android. The Windows-native renderer lands
+   first; browser and Android adapters use the shared UI API and build graph.
+   Automated acceptance must launch each target and exercise rendering and
+   basic input: a Windows UI runner, browser Playwright, and Android emulator
+   or device. Accessibility checks must cover the exposed controls; scalar
+   WASM exports alone do not count.
+
+**Explicitly not an M7 v1 exit claim:** automatic source translation;
+support for every package in PyPI/npm/Maven/crates.io; multiple foreign
+runtimes; WIT support for arbitrary component worlds; generalized C++ ABI;
+and a vulnerability database or proof that signed packages are safe.
 
 ## 12. Parallel Track — UI (research spike through UI-M1, hardening through UI-M2)
 
@@ -781,25 +927,24 @@ UI-M1  Promotion to production      — only if all UI_SPEC.md §4 gate
 UI-M2  Enterprise/production UI     — accessibility, theming/design
                                        tokens, app-scale state management,
                                        per-platform packaging
-                                       (desktop/mobile/web); targeted
-                                       during the Phase 5/6/6.5 window
+                                       (Windows desktop/browser/Android);
+                                       owner-directed M7 exit scope
 ```
 
-UI-M2 can proceed independently on accessibility, design tokens/themes,
-state/API design, and native desktop/mobile renderer prototypes. A WASM
-renderer for `libs/ui` is a separate integration gate: the current UI uses
-managed `Arc<Widget>` values, while WASM lacks managed-mode support and a
-stabilized host/runtime contract. M7's WASM-component tier is also not
-implemented: `Tier::WasmComponent` metadata is not a WIT binding or component
-linker.
+UI-M2 work covers accessibility, design tokens/themes, state/API design, and
+platform renderers. Per the owner-directed M7 scope amendment, all three
+delivery targets—Windows desktop, browser, and Android—must meet the UI-M2
+gate by M7 exit. A browser renderer for `libs/ui` needs an explicit managed-UI
+host boundary: the current UI uses managed `Arc<Widget>` values, while the
+core-WASM backend does not provide managed-mode support. M7's
+WASM-component package runtime is a separate interoperability feature; it
+does not compile `libs/ui` or provide its managed-value host boundary.
 
-If UI-S0/UI-S1 fail their gates on that timeline, Phases 5–7 (and thus
-"build a full-stack app") do **not** block indefinitely on it: the
-fallback is native-mode Noctivue with a UI layer built by FFI-wrapping
-an existing native UI toolkit, per the "one language, two modes" design
-(ADR-001). UI-M1/UI-M2 stay the preferred path; the fallback exists so
-enterprise-app delivery has a floor that doesn't depend on the widget-
-tree research succeeding on schedule.
+An earlier plan used an FFI-wrapped native UI toolkit as a fallback if the
+widget-tree research slipped. The 2026-12-08 M7 amendment instead selects a
+Noctivue-owned Windows-native renderer as the first required adapter; the
+toolkit fallback is not the selected path and would not by itself satisfy the
+Windows/browser/Android UI-M2 exit gate.
 
 ## 13. What "Start Building a Real Project" Means at Each Phase
 
@@ -816,6 +961,8 @@ tree research succeeding on schedule.
 | UI-M2 (targeted alongside M5) | Production/enterprise UI — accessible, themeable, packaged per platform, usable as the front end of the M5-tier backend for genuine full-stack delivery |
 | 10 (M6) | **One-language coverage**: the same source targets native (Cranelift/LLVM), WASM/web, script/REPL use, embedded (freestanding profile), and can call into existing C++ libraries — the "C++/Python/Rust/Flutter/Java/JS, one language" claim becomes checkable rather than aspirational |
 | 11 (M7) | **Ecosystem breadth**: real PyPI/npm/Maven/crates.io libraries usable as dependencies at an explicitly labeled trust tier per package, closing the gap between "the language is capable" and "the language has libraries" |
+| Post-M7 | **Language and framework maturity**: staged correctness, backend/runtime coherence, evidence-driven language evolution, and reliable tooling; see `POST_M7_ROADMAP.md` |
+| M8 (deferred) | **Noctide Zenith**: development starts only after the official registry contains at least 501 distinct, published, non-deprecated libraries; see `NOCTIDE_IDE.md` and `POST_M7_ROADMAP.md` |
 
 ## 14. Amendment Note
 
@@ -823,3 +970,14 @@ Like DECISIONS.md, changes to this plan's phase ordering are amendments,
 not silent rewrites — if a phase's exit criteria turn out to be wrong or
 a dependency was missed, record why here rather than quietly
 reordering.
+
+**Amendment (2026-12-08):** By owner direction, M7 now includes full UI-M2
+delivery for Windows desktop, browser, and Android, in addition to the
+five-tier package interoperability criteria above. The shared build graph
+must serve both UI and non-UI products; it preserves the existing artifact
+prefix and adds renderer-specific product outputs. The development loop is
+watch, rebuild affected graph nodes, and restart/refresh (not hot reload).
+Windows-native rendering is the first platform slice. This expands M7's
+scope beyond the earlier M7/UI-M2 separation; platform APIs and release
+package formats remain implementation decisions to settle before each
+renderer is built.

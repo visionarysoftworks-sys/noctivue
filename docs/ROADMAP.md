@@ -1,7 +1,7 @@
 # ROADMAP.md — Milestones & Comparative Notes
 
-**Status:** Milestone sequencing Confirmed in shape; dates/effort
-estimates intentionally omitted (v0.1 is pre-implementation).
+**Status:** Milestone sequencing confirmed; implementation is in progress.
+Dates and effort estimates are intentionally omitted.
 
 ## 1. Core Milestones
 
@@ -84,8 +84,8 @@ UI-M1  Promotion of bounded prototype — gate passed 2026-12-05; not a
                                         production-readiness claim
 UI-M2  Enterprise/production UI     — accessibility, theming, app-scale
                                        state management, and per-platform
-                                       packaging (desktop/mobile/web);
-                                       targeted alongside M4/M5
+                                       packaging (Windows desktop/browser/
+                                       Android); owner-directed M7 exit scope
 ```
 
 This track runs alongside M0–M3 and does not block them. UI-M1's gate
@@ -94,12 +94,16 @@ conditional on evidence, not on a calendar. The bounded prototype gate is
 now closed; UI-M2 and production renderers remain future work.
 What changes: reaching "standard/enterprise-grade full-stack app"
 capability is a stated goal of the M4/M5 window, not an open-ended
-maybe. If UI-S0/UI-S1 fail their gates on that timeline, the fallback
-is FFI-wrapped native UI toolkits (FFI.md) rather than blocking
-full-stack delivery indefinitely on the in-house widget tree — the
-"one language, two modes" design (ADR-001) means native-mode Noctivue
-with an externally-wrapped UI layer remains a valid enterprise path
-even if UI-M1/UI-M2 slip or don't pan out as designed.
+maybe. The original fallback for UI-S0/UI-S1 schedule risk was an
+FFI-wrapped native UI toolkit rather than blocking full-stack delivery on
+the in-house widget tree.
+
+**Amendment (2026-12-08):** The earlier M4/M5 target and FFI-toolkit
+fallback above are superseded. By owner direction, full UI-M2 is now an M7
+exit gate on Windows desktop, browser, and Android. The first renderer is
+Noctivue-owned Windows-native; the web and Android adapters follow the shared
+build graph and UI API. This expands M7 beyond its prior package-interop-only
+scope.
 
 ## 3. Explicit Non-Requirements for MVP (M0–M3 only)
 
@@ -119,7 +123,8 @@ begins.
 ## 4. Comparative Notes
 
 These comparisons are **lessons to draw from**, not "Noctivue beats X"
-claims — Noctivue does not exist yet as a working implementation.
+claims. They describe design intent, not current implementation or proven
+competitive results.
 
 | Language | What Noctivue draws from it | What Noctivue deliberately avoids |
 |---|---|---|
@@ -132,6 +137,11 @@ claims — Noctivue does not exist yet as a working implementation.
 | **Zig** | Comptime-adjacent thinking around explicitness; no hidden control flow | — |
 | **C++** | (cautionary) what unconstrained feature accretion costs long-term | Multiple overlapping ways to do the same low-level thing |
 | **TypeScript** | Gradual, inference-friendly static typing ergonomics | — |
+
+`POST_M7_ROADMAP.md` turns these lessons into a measurable pre-M8 capability
+agenda: a Noctivue-specific version of the strengths developers value in
+Rust, Python, C, C++, and Go, with acceptance evidence rather than a blanket
+superiority claim.
 
 ## 5. Versioning
 
@@ -150,15 +160,21 @@ that it's implemented yet.
 |---|---|---|
 | Systems/embedded (C++, Rust) | Native mode: ownership/borrowing, zero-cost-ish abstractions, C ABI FFI | M0–M2 (ADR-001), FFI.md §1–8 |
 | Freestanding/embedded targets, no managed runtime | Freestanding native profile (no ARC, minimal/no heap assumptions) | M6, Phase 7 below |
-| Existing C++ codebase interop | Scoped, gated interop tier distinct from C ABI (no stable C++ ABI to target directly) | M6, Phase 7 below; FFI.md new §9 |
+| Existing C++ codebase interop | Scoped, gated interop tier distinct from C ABI (no stable C++ ABI to target directly) | M6 shim foundation; M7 package integration, FFI.md §9 |
 | Rapid scripting/glue (Python) | `noct run` on a single file already works from M0; M6 adds a real REPL and script-mode ergonomics (no mandatory ceremony for one-off scripts) | M0 (existing), M6 |
 | Enterprise backends at scale (Java/Kotlin-adjacent) | Production hardening (M5) + workspace/multi-package project support | M5, M6 |
-| UI/mobile (Flutter) | Widget-tree model, promoted to production and per-platform (desktop/mobile) packaging | ADR-005, UI-M1/UI-M2 |
-| Web (TypeScript/JS) | Bounded numeric/control-flow WASM backend exists; host services, broader parity, browser packaging, and UI rendering remain M6 work | M6, Phase 7 below; WASM.md |
-| Ecosystem breadth (PyPI/npm/Maven/crates.io) | Tiered package interop — native/C-shim/C++-shim carry full trust; WASM-component interop reuses the M6 backend; a foreign-runtime bridge tier covers what's left, at explicitly lower trust and different cost, not translation into `.nv` | M7, ADR-015, IMPLEMENTATION_PLAN.md Phase 8 |
+| UI/mobile (Flutter) | UI-M1 bounded prototype gate passed; full UI-M2 rendering and packaging on Windows desktop, browser, and Android are now M7 exit work | ADR-005, UI-M1/UI-M2, M7 |
+| Web (TypeScript/JS) | Bounded core-WASM module and scalar browser smoke exist; actual UI rendering is an M7 UI-M2 gate, distinct from Component Model integration | M6 core WASM; M7 UI-M2 and tier 4 |
+| Ecosystem breadth (PyPI/npm/Maven/crates.io) | Tiered package interop: native baseline, C ABI, experimental C++ shim, WIT components, and one explicitly opted-in foreign-runtime bridge in M7 v1; no source transpilation | M7, ADR-015, IMPLEMENTATION_PLAN.md Phase 8 |
 
 ### M6 — Multi-Target Compilation & Interop Expansion
-Closes the remaining gaps between "Noctivue can build enterprise
+**Scoped exit gates closed 2026-12-05.** Hosted CI run `47547611965` on
+`d379557` passed workspace tests, Linux C++ ASan, WASM Node parity, and
+browser smoke. This records the M6 scope, not full LLVM ABI parity, a
+stabilized WASM ABI, a WASM UI renderer, or universal platform support;
+see IMPLEMENTATION_PLAN.md Phase 7 and WASM.md.
+
+The original milestone scope was to close the remaining gaps between "Noctivue can build enterprise
 backends and UI apps" (M4/M5, UI-M1/UI-M2) and "Noctivue is a credible
 one-language alternative to C++/Python/Rust/Java/JS across the domains
 those languages own." Concretely: broader WASM parity and host services
@@ -169,7 +185,38 @@ rapid iteration, a freestanding/no-managed-runtime native profile for
 embedded targets, and multi-package workspace support for large
 codebases. Full detail: IMPLEMENTATION_PLAN.md Phase 7.
 
-### M7 — Cross-Ecosystem Package Interop (ADR-015)
+### M7 — Cross-Ecosystem Package Interop and UI-M2 Delivery (ADR-015)
+**Implementation underway; M7 acceptance remains open.** Provider-owned
+integration metadata flows through package resolution and locks, and
+explicitly declared provider files are checked and packaged. Local executable
+C/C++ package fixtures now pass, and the first Tier 4 slice invokes direct
+scalar WIT world functions through a packaged WASM component. Tier 5's
+generated bindings and supervised Node 24.23.0 worker are implemented, with
+CI gates for the official `semver@7.7.2` integrity and a frozen/offline
+mixed-tier fixture. The mixed fixture passes locally on Windows using the
+GNU-host Rust toolchain and WinLibs MinGW GCC 16.2. Those new gates still need
+hosted passing evidence; hosted C++ matrix evidence, broader combined
+clean-store/tamper/failure acceptance, the durable `examples/m7-interop/` app,
+and registry-published dependency evidence remain open. Tier 4 also tests
+missing-export and signature-mismatch rejection and runs a `wasmtime-rb`
+component fixture pinned to an upstream commit; this does not replace the
+required registry-published dependency evidence. M7 still does not transpile
+packages or cover every ecosystem package.
+See `IMPLEMENTATION_PLAN.md` §11 for the authoritative gates and
+`PROGRESS_SURVEY.md` for the evidence boundary.
+
+### Beyond M7
+
+M7 is the first broad foundation, not the end of language development.
+`POST_M7_ROADMAP.md` defines gated work to improve correctness, framework
+coherence, backend/runtime contracts, language usability, and ecosystem
+maturity after M7 closes. Its pre-M8 scope includes complete language-level
+backend parity, all declared embedded targets, general macros,
+source-to-source transpilation, and comprehensive C++/WIT interoperability.
+M8 remains the final IDE milestone; it begins only after those stages pass
+and the official registry has at least 501 distinct published libraries.
+See `NOCTIDE_IDE.md` for its acceptance criteria.
+
 M0–M6 make Noctivue *capable* across systems/backend/UI/web/scripting
 domains, but every package in those domains still has to be written in
 `.nv` (or be a C/C++ library via FFI). That leaves the actual

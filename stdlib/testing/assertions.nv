@@ -10,7 +10,7 @@ fn assert_true(cond: Bool, msg: String):
 
 /// Assert two Ints are equal.
 fn assert_int_eq(a: Int, b: Int):
-    assert(a == b, "assert_int_eq failed")
+    assert(a == b, "assert_int_eq failed: {a} != {b}")
 
 /// Assert two Strings are equal.
 fn assert_string_eq(a: String, b: String):

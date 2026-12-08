@@ -3,6 +3,25 @@
 These notes are maintainer notes for the local Noctivue development
 toolchain, not a public release commitment.
 
+## 0.0.14-m1-m6
+
+### Added
+
+- Shared `nestpkg.workspace` diagnostics, completion, hover, symbols, and
+  VS Code filename/language support. CLI workspace parsing now delegates
+  to the shared `nestpkg` crate.
+- Compiler-AST document symbols for functions, tasks, types, constants,
+  modules, impl methods, fields, enum variants, and imports.
+- Completion entries for the full lexer keyword set, including reserved
+  words, ownership terms, and concurrency keywords.
+
+### Updated
+
+- The LSP version beacon is now `0.0.15-m1-m6`.
+- VS Code extension version is `0.0.14`.
+- Documentation reflects verified M1–M6 editor support and explicit
+  same-document rename/reference and open-document indexing limits.
+
 ## 0.0.7-phase6
 
 ### Fixed

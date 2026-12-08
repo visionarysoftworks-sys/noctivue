@@ -57,8 +57,9 @@ Principle 7).
 Paths are resolved relative to the importing file, then against the current
 package's `lib/` directory. Workspace package names are also searched as
 checked-out sibling packages, `packages/<name>/lib`, and cached packages
-under `.noct/packages/<name>-<version>/lib`. Every file is parsed
-independently, linked through its import graph, and cycles are diagnosed at
+from the verified global content store via the current lockfile entry.
+Legacy `.noct/packages/` trees are ignored and never trusted. Every file
+is parsed independently, linked through its import graph, and cycles are diagnosed at
 the import edge. Registry and Git fetching remain package-manager work. The
 designated home for third-party packages is the Noctivue registry at
 https://github.com/noctivue-language/registry (see TOOLCHAIN.md §3 for its
@@ -102,12 +103,12 @@ so a library can live in a directory named for its module
 
 Package-name imports search, in order: a checked-out sibling
 `<pkg>/lib/`, `packages/<pkg>/lib/`, a committed `vendor/<pkg>-*/lib/`
-tree, then the fetched `.noct/packages/<pkg>-*/lib/` cache. `vendor/`
-precedes the cache deliberately: a vendored tree is reviewed and
-committed, an extracted one is whatever the last fetch left behind —
-and `vendor/` is the committed offline escape hatch, so a vendored
-project resolves with no network and no cache
-(`docs/TOOLCHAIN.md` §3).
+tree, then the fetched tree from the global content store selected by
+`nestpkg.lock`. `vendor/` precedes the store deliberately: a vendored
+tree is reviewed and committed, while store trees are verified against
+their recorded hash during builds. As the committed offline escape
+hatch, `vendor/` also lets a project resolve with no network and no
+store (`docs/TOOLCHAIN.md` §3).
 
 ## 4.1 Linking & qualified access
 

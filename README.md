@@ -1,17 +1,17 @@
 # Noctivue Language Specification v0.1
 
-Experimental, pre-implementation. See `docs/DECISIONS.md` for the
-status taxonomy (Confirmed / Proposed / Experimental / Deferred / Open)
-used throughout this set.
+Experimental language specification; implementation is in progress. See
+`docs/PROGRESS_SURVEY.md` for the current implementation snapshot and
+`docs/DECISIONS.md` for the status taxonomy (Confirmed / Proposed /
+Experimental / Deferred / Open) used throughout this set.
 
 **Scope tiers (ROADMAP.md, IMPLEMENTATION_PLAN.md):** M0–M3 is the
 core-language MVP (non-UI programs only). M4 adds what a *standard*
 app needs (networking, a database, logging). M5 adds what an
 *enterprise-grade* app needs (observability, security auditing,
-resilience, deployment/CI, a stability policy). UI reaches
-production/enterprise maturity via UI-M1/UI-M2, targeted alongside
-M4/M5, with an FFI-wrapped-toolkit fallback if the in-house widget-tree
-research doesn't land on that schedule. M6 is where the "one language
+resilience, deployment/CI, a stability policy). UI-M1 validated a bounded
+prototype; full UI-M2 delivery for Windows desktop, browser, and Android is
+part of M7, Windows-native first. M6 is where the "one language
 instead of C++/Python/Rust/Flutter/Java/JS" claim (ROADMAP.md §6) gets
 checkable exit criteria: a WASM/web backend, script/REPL mode, a
 freestanding embedded profile, and scoped C++ interop. M7 is where
@@ -26,6 +26,7 @@ addressed, via an explicitly tiered trust system rather than a single
 - `docs/EXECUTION_GUIDE.md` — how to actually build this, phase by phase
 - `docs/PROGRESS_SURVEY.md` — where implementation actually stands today, what's next
 - `docs/IMPLEMENTATION_PLAN.md` — the phased build order and exit criteria
+- `docs/POST_M7_ROADMAP.md` — gated language and framework work after M7
 - `docs/SCAFFOLD.md` — the concrete repo layout to start from
 
 ## Third-party registry
@@ -59,6 +60,7 @@ docs/
 ├── DECISIONS.md              ADR log, status taxonomy, consistency review
 ├── SCAFFOLD.md               concrete starter repo layout
 ├── IMPLEMENTATION_PLAN.md    phased build order + exit criteria
+├── POST_M7_ROADMAP.md        gated language/framework roadmap after M7
 ├── EXECUTION_GUIDE.md        care/precision guidance per phase, mega doc
 └── PROGRESS_SURVEY.md        implementation snapshot, remaining gates, next steps
 

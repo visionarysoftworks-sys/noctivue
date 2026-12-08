@@ -18,13 +18,13 @@ noct add        add a dependency
 noct get        fetch the whole locked dependency closure (the `pub get`
                 analogue; `path` sources are skipped, already-present
                 packages are verified and not refetched)
-noct clean      reclaim derived dependency data (.noct/cache/ +
-                .noct/packages/; never vendor/, the manifest, the lock,
-                or sources)
+noct clean      reclaim workspace artifacts and legacy local caches;
+                global caches are opt-in (--deps, --build-cache)
 noct audit       show dependency trust rows (tiers + signers, no vuln DB yet);
                  --require-signed [--trusted-keys <file>] is the M5 CI gate
 noct build      compile the current package
 noct run        build and execute
+noct dev        (planned) watch, build, launch, and restart on change
 noct test       run the test suite
 noct fmt        run the official formatter
 noct lint       run the official linter
@@ -135,23 +135,112 @@ workspace manifests, path dependencies, and lock consistency in metadata-only
 mode; it never fetches packages or reads the package store. A standalone
 package continues to use its existing local manifest and lockfile.
 
+### 2.4 Build artifact layout
+
+Default `noct build` outputs are isolated beneath the owning package or
+workspace root:
+
+```text
+.noct/artifacts/<debug|release>/<target>/<backend>/<product>/<package>/<file>
+```
+
+For example, `noct build --emit-nir` writes
+`.noct/artifacts/debug/target-independent/nir/ir/<package>/<entry>.nvir`;
+a native executable uses the `host/<backend>/executable` branch, and
+WASM/object outputs use their target, backend, and product branches.
+Workspace members share the workspace root but retain package-specific
+directories. `--release` never overwrites debug output. Explicit `-o` or
+`--emit-...=<path>` values remain user-controlled destinations; multi-member
+workspace builds reject a shared explicit destination.
+
+`noct clean` removes the workspace's `.noct/artifacts/` tree and legacy
+`.noct/cache/` / `.noct/packages/` directories. It preserves manifests,
+lockfiles, sources, `vendor/`, and `.noct/` itself. The shared dependency
+store is removed only with `--deps`; the shared native Cargo target cache is
+removed only with `--build-cache`. `NOCT_BUILD_CACHE` overrides the native
+cache location (default: `<system-temp>/noctivue-target-cache`), so cleanup
+uses the same configured path as native builds. Use `--dry-run` to inspect
+exact targets and sizes before removal.
+
+### 2.5 Shared build graph and framework lifecycle
+
+The first shared graph is implemented for `noct build`. It is a deterministic
+DAG of package build actions, not a second language frontend or a
+framework-specific compiler path. Workspace builds include the selected
+members' in-workspace path-dependency closure; standalone builds use the same
+single-node scheduler. Each package action currently wraps the existing
+sequential compiler/link pipeline rather than exposing separate frontend,
+NIR, and backend nodes.
+
+The graph hashes package inputs, build arguments, relevant tool environment
+and versions, the running `noct` executable, and `runtime-native` sources.
+Workspace nodes also include the workspace manifest and lockfile, and
+dependency output signatures contribute to dependent nodes' keys. Cache
+records live under `.noct/artifacts/.build-graph/`. A cache hit requires every
+recorded output to remain within the owning project and match its recorded
+content hash; missing or changed outputs rebuild the node. Outputs outside the
+project artifact root and actions that report no output are not cached.
+Independent nodes continue after an action fails; dependents are reported as
+blocked. `noct clean` removes graph records with the rest of `.noct/artifacts/`.
+
+The broader shared lifecycle remains the design target:
+
+1. Discover the package/workspace and selected entry points.
+2. Normalize the request and validate target/backend/framework capabilities
+   before writing outputs.
+3. Resolve and verify the locked dependency graph and required platform tools.
+4. Build dependency-first package actions. Fine-grained compiler nodes for
+   frontend, NIR, and backend output are future work.
+5. Run declared framework nodes for generated bindings, resources, and
+   platform renderer integration; ordinary non-UI products omit this stage.
+6. Link or assemble the target product, validate it, and place the completed
+   output in the artifact tree.
+7. For run/dev commands, launch the validated product. `noct dev` remains
+   planned: it will watch graph inputs, rebuild invalidated nodes, and restart
+   the process or refresh the browser, not preserve state through hot reload.
+
+Keep the existing artifact prefix and product/package isolation:
+
+```text
+.noct/artifacts/<debug|release>/<target>/<backend>/<product>/<package>/
+```
+
+Non-UI product paths remain unchanged. UI products use distinct product IDs
+(`ui-windows`, `ui-browser`, `ui-android`) and may contain `plan/`,
+`intermediate/`, `generated/`, and `bundle/` subdirectories. For example:
+
+```text
+.noct/artifacts/debug/x86_64-pc-windows-msvc/cranelift/ui-windows/app/
+    plan/
+    intermediate/
+    generated/
+    bundle/
+```
+
+Each target has its own output subtree; a multi-target release bundle is an
+aggregation node that depends on those target-specific outputs. Debug and
+release remain disjoint. Build intermediates are disposable workspace
+artifacts; reusable compiler/tool outputs belong in the configured build
+cache, never in the published bundle. Framework/renderer nodes, UI product
+IDs, atomic output placement, and the `noct dev` lifecycle remain unimplemented.
+
 ### 2.3 Experimental C++ shim (M6)
 
 `noct cxx-shim bindings.json --out-dir generated` validates the
 version-1 JSON binding description and emits a C++ wrapper plus matching
-Noctivue `extern "C"` declarations. Compile the generated C++ source with
-the named library and include the generated `.nv` declarations in the
-Noctivue build input. This is explicit source generation, not automatic
-header parsing or C++ toolchain/linker discovery. See FFI.md §9 for the
-schema, scalar boundary, exception-status contract, and current M6 gate.
+Noctivue `extern "C"` declarations. For a `cxx-shim` package, `noct build`
+consumes `descriptor.bindings` and the explicitly declared C++ `build.inputs`,
+generates the declarations before type checking, compiles the wrapper and
+those sources with a C++17 compiler, and links them with the executable.
+Set `CXX` to select the compiler; no package command or implicit source
+discovery is run. `c-shim` packages link the selected prebuilt target artifact
+and may declare named runtime sidecars, which are copied next to the executable
+with an executable-relative loader path where supported. See FFI.md §9 and
+the M7 integration contract for the scalar boundary and package schema.
 
-**Amendment 2026-09-26 (additive note, nothing above rewritten).** The
-`noct get` / `noct clean` lines above describe the pre-store behaviour
-of `.noct/cache/` + `.noct/packages/`. Both commands now read and
-reclaim the **global** content store instead (and `clean` still reclaims
-the legacy in-tree pair); `noct build`/`run`/`test` additionally take
-`--frozen`, `--offline` and `--index <dir>`. The full statement is the
-dated amendment at the end of §3.
+The command summary above is intentionally brief. Current artifact paths
+and `noct clean` ownership boundaries are specified in §2.4; dependency
+store and build-fetch behavior are specified in §3.
 
 
 ## 3. Package Manager
@@ -205,23 +294,30 @@ dated amendment at the end of §3.
   other four tiers and must be individually opted into; they are not
   eligible to be pulled in transitively without the top-level project
   also declaring that opt-in.
-- **Dependency content store (end-state, Proposed — M5+):** derived
-  lives with the project, fetched lives global, and the lock is the
-  mapping between them. `nestpkg.lock` (root), `.noct/build/`
-  outputs, and resolution metadata stay in-tree; tarball bytes and
+- **Native shim package execution:** `integration.artifacts` maps target
+  triples (or `any`) to package-relative link artifacts, optional SHA-256
+  digests, and optional `runtime` sidecars keyed by their executable-side
+  filenames. `noct build` prefers the exact host triple, then `any`; it
+  validates package containment and declared hashes before linking or
+  copying. C++ shim packages additionally name a bindings JSON descriptor
+  and explicit C++ source inputs under `build.kind: cxx-shim`. Arbitrary
+  build commands remain unrepresentable and are never run.
+- **Dependency content store (implemented):** derived lives with the
+  project, fetched lives global, and the lock is the mapping between
+  them. `nestpkg.lock` (root), `.noct/artifacts/` build outputs, and
+  resolution metadata stay in-tree; tarball bytes and
   unpacked sources graduate to a global content-addressed store
   (`~/.noctivue`, XDG-aware, `NOCT_STORE` override) keyed by the
   `content: sha256:…` hashes the lock already records. Both halves
   are kept — archive (unit of verification and transfer) and
   extracted tree (unit of compilation) — shared across projects
   instead of duplicated per project. Archives hash once at fetch;
-  trees unpack atomically and read-only; `--frozen` stays
-  metadata-only. `vendor/` remains the committed offline escape
-  hatch. Until the move, in-tree `.noct/cache/` +
-  `.noct/packages/` is the standing layout.
+  trees unpack atomically and read-only. `--frozen` requires a current lock
+  and prevents fetching or re-resolution; a build may still read and verify
+  locked store trees needed for its declared inputs. `vendor/` remains the
+  committed offline escape hatch.
 
-**Amendment 2026-09-26 — the move has landed (the bullet above is now
-history; nothing in it was edited).** The global content-addressed
+**Amendment 2026-09-26 — the content-store move landed.** The global content-addressed
 store is implemented and is the standing layout. What shipped:
 
 - **Root.** `NOCT_STORE` if set, else the per-OS *data* home,
@@ -300,15 +396,16 @@ store is implemented and is the standing layout. What shipped:
   pointing at `noct add` (fetching fills the store *from* the lock; it
   never edits it), while a locked dependency the store cannot serve is
   fetched on the spot through the same verified path as `noct get`,
-  announced on stderr. `--frozen` (metadata-only) and the new
+  announced on stderr. `--frozen` (no resolution or fetch) and the new
   `--offline` are hard opt-outs, and `--index <dir>` is what enables
   the auto-fetch (there is still no default registry).
-- **`noct clean` is machine-wide, and says so.** It reclaims the
-  store's `archives/`, `trees/`, `index/` and `points/` (never the store
-  root itself), plus the legacy in-tree pair, and prints whose bytes
-  each line removed. `vendor/`, the manifest, the lock, every source
-  file, `.noct/build/` and `.noct/` itself are preserved and the
-  preserved set is printed on every run. No reference counting or
+- **`noct clean` separates local outputs from shared caches.** By
+  default it removes `.noct/artifacts/` and the legacy in-tree dependency
+  pair. `--deps` additionally reclaims the global store's `archives/`,
+  `trees/`, `index/` and `points/` (never the store root); `--build-cache`
+  additionally removes the shared native Cargo cache. Each target is
+  reported with its ownership scope. `vendor/`, manifests, lockfiles,
+  sources and `.noct/` itself are preserved. No reference counting or
   auto-GC yet, as ADR-026 defers.
 
 ## 4. Formatter
