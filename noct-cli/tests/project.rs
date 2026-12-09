@@ -209,31 +209,25 @@ fn build_frozen_with_consistent_lock_succeeds() {
 }
 
 #[test]
-fn build_frozen_missing_lock_fails() {
+fn build_frozen_path_only_project_without_lock_succeeds() {
     let shop = shop_with_path_dep();
     std::fs::remove_file(shop.join("nestpkg.lock")).expect("drop lock");
     let out = run_build_in(&shop, &["build", "lib/main.nv", "--frozen"]);
-    assert_eq!(out.status.code(), Some(1));
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        stderr.contains("missing"),
-        "must say missing, got:\n{stderr}"
-    );
-    assert!(
-        stderr.contains("nestpkg.lock"),
-        "must name the lockfile, got:\n{stderr}"
-    );
-    assert!(
-        stderr.contains("--frozen"),
-        "must cite --frozen, got:\n{stderr}"
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "a path-only project does not need a lockfile. stdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
     );
 
-    // Hidden alias `--locked` enforces identically (fast-fail, no cargo).
+    // Hidden alias `--locked` applies the same path-only lock policy.
     let out = run_build_in(&shop, &["build", "lib/main.nv", "--locked"]);
-    assert_eq!(out.status.code(), Some(1));
-    assert!(
-        String::from_utf8_lossy(&out.stderr).contains("missing"),
-        "alias must fail the same way, got:\n{}",
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "the --locked alias must accept a path-only project without a lock. stdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
     cleanup(&shop);
