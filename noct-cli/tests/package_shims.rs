@@ -1359,6 +1359,10 @@ fn native_build_generates_compiles_and_executes_a_packaged_cxx_shim() {
         .and_then(|name| name.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
+    let asan = cfg!(target_os = "linux")
+        && std::env::var("NOCT_CXX_SHIM_ASAN")
+            .map(|value| value == "1")
+            .unwrap_or(false);
     let mut compiler_check = Command::new(&cxx);
     compiler_check.arg(if compiler_name == "cl" || compiler_name == "cl.exe" {
         "/?"
@@ -1423,11 +1427,7 @@ fn native_build_generates_compiles_and_executes_a_packaged_cxx_shim() {
         .arg(&executable)
         .current_dir(project)
         .env("CXX", cxx);
-    if cfg!(target_os = "linux")
-        && std::env::var("NOCT_CXX_SHIM_ASAN")
-            .map(|value| value == "1")
-            .unwrap_or(false)
-    {
+    if asan {
         build_command.env("NOCT_CXX_SHIM_ASAN", "1");
     }
     let build = run(&mut build_command, "build the packaged C++ shim");
@@ -1437,7 +1437,12 @@ fn native_build_generates_compiles_and_executes_a_packaged_cxx_shim() {
         String::from_utf8_lossy(&build.stdout),
         String::from_utf8_lossy(&build.stderr)
     );
-    let execution = run(&mut Command::new(&executable), "run the packaged C++ shim");
+    let mut execution_command = Command::new(&executable);
+    if asan {
+        // Rust's final link can place libasan after other shared dependencies.
+        execution_command.env("LD_PRELOAD", "libasan.so.8");
+    }
+    let execution = run(&mut execution_command, "run the packaged C++ shim");
     assert!(
         execution.status.success(),
         "C++ shim executable failed: {:?}\nstdout:\n{}\nstderr:\n{}",
