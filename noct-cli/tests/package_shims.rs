@@ -479,7 +479,12 @@ fn native_build_runs_pinned_upstream_semver_package_when_required() {
             .arg("install")
             .arg("--prefix")
             .arg(&provider)
-            .args(["--ignore-scripts", "--no-audit", "--no-fund"])
+            .args([
+                "--ignore-scripts",
+                "--no-audit",
+                "--no-fund",
+                "--no-bin-links",
+            ])
             .arg(&tarball),
         "install the verified semver tarball into the provider fixture",
     );
