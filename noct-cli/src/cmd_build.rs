@@ -1215,6 +1215,11 @@ fn write_shim(
             "    println!(\"cargo:rustc-link-arg={{}}\", {:?});",
             "-fsanitize=address"
         )?;
+        writeln!(
+            f,
+            "    println!(\"cargo:rustc-link-arg={{}}\", {:?});",
+            "-lasan"
+        )?;
     }
     if !plan.runtime_files.is_empty() && cfg!(target_os = "linux") {
         writeln!(
