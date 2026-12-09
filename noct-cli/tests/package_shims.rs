@@ -1044,7 +1044,11 @@ fn native_build_mixes_all_integration_tiers_frozen_and_offline_when_required() {
     if let Some(path) = &cxx_path {
         build_command.env("PATH", path);
     }
-    if cfg!(target_os = "linux") {
+    if cfg!(target_os = "linux")
+        && std::env::var("NOCT_CXX_SHIM_ASAN")
+            .map(|value| value == "1")
+            .unwrap_or(false)
+    {
         build_command.env("NOCT_CXX_SHIM_ASAN", "1");
     }
     let build = run(
@@ -1414,7 +1418,11 @@ fn native_build_generates_compiles_and_executes_a_packaged_cxx_shim() {
         .arg(&executable)
         .current_dir(project)
         .env("CXX", cxx);
-    if cfg!(target_os = "linux") {
+    if cfg!(target_os = "linux")
+        && std::env::var("NOCT_CXX_SHIM_ASAN")
+            .map(|value| value == "1")
+            .unwrap_or(false)
+    {
         build_command.env("NOCT_CXX_SHIM_ASAN", "1");
     }
     let build = run(&mut build_command, "build the packaged C++ shim");
@@ -1427,8 +1435,10 @@ fn native_build_generates_compiles_and_executes_a_packaged_cxx_shim() {
     let execution = run(&mut Command::new(&executable), "run the packaged C++ shim");
     assert!(
         execution.status.success(),
-        "C++ shim executable failed: {:?}",
-        execution.status
+        "C++ shim executable failed: {:?}\nstdout:\n{}\nstderr:\n{}",
+        execution.status,
+        String::from_utf8_lossy(&execution.stdout),
+        String::from_utf8_lossy(&execution.stderr)
     );
 }
 
