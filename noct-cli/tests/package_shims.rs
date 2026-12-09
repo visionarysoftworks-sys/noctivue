@@ -987,13 +987,13 @@ fn native_build_mixes_all_integration_tiers_frozen_and_offline_when_required() {
             .contains(&format!("signed_by: {REGISTRY_KEY_ID}")),
         "mixed-tier lock omitted the registry signer"
     );
-    std::fs::remove_dir_all(&store).unwrap();
+    let clean_store = project.join("clean-store");
     let get_foreign = run(
         Command::new(env!("CARGO_BIN_EXE_noct"))
             .args(["get", "--index", index.to_str().unwrap()])
             .current_dir(project)
             .env("NOCT_KEYS", project.join("keys"))
-            .env("NOCT_STORE", &store),
+            .env("NOCT_STORE", &clean_store),
         "fetch the signed mixed-tier closure from a clean store",
     );
     assert!(
@@ -1001,7 +1001,7 @@ fn native_build_mixes_all_integration_tiers_frozen_and_offline_when_required() {
         "could not restore the clean mixed-tier store:\n{}",
         String::from_utf8_lossy(&get_foreign.stderr)
     );
-    let verified_store_snapshot = snapshot_files(&store);
+    let verified_store_snapshot = snapshot_files(&clean_store);
 
     std::fs::write(
         project.join("main.nv"),
@@ -1044,7 +1044,7 @@ fn native_build_mixes_all_integration_tiers_frozen_and_offline_when_required() {
         .arg("-o")
         .arg(&executable)
         .current_dir(project)
-        .env("NOCT_STORE", &store)
+        .env("NOCT_STORE", &clean_store)
         .env("CXX", &cxx);
     if let Some(path) = &cxx_path {
         build_command.env("PATH", path);
@@ -1108,7 +1108,7 @@ fn native_build_mixes_all_integration_tiers_frozen_and_offline_when_required() {
         Command::new(env!("CARGO_BIN_EXE_noct"))
             .args(["build", "main.nv", "--frozen", "--offline"])
             .current_dir(project)
-            .env("NOCT_STORE", &store),
+            .env("NOCT_STORE", &clean_store),
         "reject a mixed-tier target artifact mismatch",
     );
     assert!(
@@ -1134,7 +1134,7 @@ fn native_build_mixes_all_integration_tiers_frozen_and_offline_when_required() {
         Command::new(env!("CARGO_BIN_EXE_noct"))
             .args(["build", "main.nv", "--frozen", "--offline"])
             .current_dir(project)
-            .env("NOCT_STORE", &store),
+            .env("NOCT_STORE", &clean_store),
         "reject mismatched C++ binding headers",
     );
     assert!(
@@ -1157,7 +1157,7 @@ fn native_build_mixes_all_integration_tiers_frozen_and_offline_when_required() {
         Command::new(env!("CARGO_BIN_EXE_noct"))
             .args(["build", "main.nv", "--frozen", "--offline"])
             .current_dir(project)
-            .env("NOCT_STORE", &store),
+            .env("NOCT_STORE", &clean_store),
         "reject unsupported WIT imports",
     );
     assert!(
@@ -1194,7 +1194,7 @@ fn native_build_mixes_all_integration_tiers_frozen_and_offline_when_required() {
         Command::new(env!("CARGO_BIN_EXE_noct"))
             .arg("audit")
             .current_dir(project)
-            .env("NOCT_STORE", &store),
+            .env("NOCT_STORE", &clean_store),
         "audit the mixed-tier lock",
     );
     assert!(
@@ -1219,7 +1219,7 @@ fn native_build_mixes_all_integration_tiers_frozen_and_offline_when_required() {
         Command::new(env!("CARGO_BIN_EXE_noct"))
             .args(["doc", "main.nv"])
             .current_dir(project)
-            .env("NOCT_STORE", &store),
+            .env("NOCT_STORE", &clean_store),
         "document the mixed-tier lock",
     );
     assert!(
@@ -1234,7 +1234,7 @@ fn native_build_mixes_all_integration_tiers_frozen_and_offline_when_required() {
         "documentation omitted foreign-runtime trust metadata:\n{docs_output}"
     );
     assert_eq!(
-        snapshot_files(&store),
+        snapshot_files(&clean_store),
         verified_store_snapshot,
         "frozen/offline build changed the previously verified dependency store"
     );
@@ -1251,7 +1251,7 @@ fn native_build_mixes_all_integration_tiers_frozen_and_offline_when_required() {
         Command::new(env!("CARGO_BIN_EXE_noct"))
             .args(["build", "main.nv", "--frozen", "--offline"])
             .current_dir(project)
-            .env("NOCT_STORE", &store),
+            .env("NOCT_STORE", &clean_store),
         "reject mixed-tier lock drift",
     );
     assert!(
@@ -1293,7 +1293,7 @@ fn native_build_mixes_all_integration_tiers_frozen_and_offline_when_required() {
         Command::new(env!("CARGO_BIN_EXE_noct"))
             .args(["build", "main.nv"])
             .current_dir(&bad_bindings_project)
-            .env("NOCT_STORE", &store),
+            .env("NOCT_STORE", &clean_store),
         "reject a malformed mixed-tier provider binding",
     );
     assert!(
@@ -1321,7 +1321,7 @@ fn native_build_mixes_all_integration_tiers_frozen_and_offline_when_required() {
             .args(["build", "main.nv", "--frozen", "--offline"])
             .current_dir(project)
             .env("NOCT_KEYS", project.join("keys"))
-            .env("NOCT_STORE", &store),
+            .env("NOCT_STORE", &clean_store),
         "reject tampered signed mixed-tier store content",
     );
     assert!(
