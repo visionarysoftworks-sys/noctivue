@@ -51,6 +51,7 @@ jobs:
           CXX: clang++
           NOCT_REQUIRE_MIXED_TIER: "1"
           NOCT_REQUIRE_NODE_WORKER: "1"
+          NOCT_EXPECT_NODE_VERSION: "24.23.0"
         run: >
           cargo test -p noct-cli --test package_shims
           native_build_mixes_all_integration_tiers_frozen_and_offline_when_required
@@ -142,6 +143,14 @@ jobs:
       - name: Install Rust (stable)
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Install pinned wasm-tools
+        run: cargo install wasm-tools --version 1.264.0 --locked
+
+      - name: Install pinned Node runtime
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.23.0
+
       - name: Configure MSVC
         uses: ilammy/msvc-dev-cmd@v1
         with:
@@ -155,3 +164,14 @@ jobs:
           cargo test -p noct-cli --test package_shims
           native_build_generates_compiles_and_executes_a_packaged_cxx_shim
           -- --exact --test-threads=1
+
+      - name: Mixed-tier frozen/offline acceptance (required, MSVC)
+        env:
+          CXX: cl
+          NOCT_REQUIRE_MIXED_TIER: "1"
+          NOCT_REQUIRE_NODE_WORKER: "1"
+          NOCT_EXPECT_NODE_VERSION: "24.23.0"
+        run: >
+          cargo test -p noct-cli --test package_shims
+          native_build_mixes_all_integration_tiers_frozen_and_offline_when_required
+          -- --exact --test-threads=1 --nocapture

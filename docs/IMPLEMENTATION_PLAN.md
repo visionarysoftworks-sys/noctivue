@@ -737,14 +737,17 @@ pinned to a source commit in CI. Tier 5's generated bindings and supervised
 Node 24.23.0 worker are implemented; CI now has exact-runtime worker tests and
 a gate that checks the official npm integrity for `semver@7.7.2`, packages it,
 and calls its API. A frozen/offline mixed-tier fixture now covers tiers 1–5
-with local providers, plus lock-drift and invalid-binding failures; its
-hosted execution is pending. Hosted C++ evidence, the durable
-`examples/m7-interop/` application, full clean-store/tamper/failure coverage,
-and successful hosted real-upstream evidence remain open. The upstream
-`wasmtime-rb` component fixture is not a substitute for registry-published
-dependency evidence. The dependency trust-tier names, lock/audit foundations,
-and opt-in rules are not by themselves evidence that every ecosystem
-integration works.
+with a signed registry dependency and a clean-store fetch. It rejects bad
+signatures/digests, transitive-only foreign-runtime opt-in, target-artifact and
+C++ header mismatches, unsupported WIT imports, lock drift, malformed
+bindings, and tampered stored trees; it also checks that frozen/offline builds
+leave the verified store unchanged. Required Ubuntu/Clang-ASan and
+Windows/MSVC mixed-tier CI gates are configured, but hosted passing receipts
+remain pending. The durable `examples/m7-interop/` application and successful
+hosted real-upstream evidence also remain open. The upstream `wasmtime-rb`
+component fixture is not a substitute for registry-published dependency
+evidence. The dependency trust-tier names, lock/audit foundations, and opt-in
+rules are not by themselves evidence that every ecosystem integration works.
 Per the 2026-12-08 owner direction, M7's exit scope also includes full UI-M2
 delivery on Windows desktop, browser, and Android. The shared build graph and
 watch/restart lifecycle are in TOOLCHAIN.md §2.5. The initial package-level
@@ -846,30 +849,33 @@ criteria; this sequence only fixes the order of work.
    "foreign-runtime bridge".
 4. **Complete the mixed-tier acceptance application** under
    `examples/m7-interop/`. A required CI fixture now exercises the native
-   baseline and Tiers 2–5 in one application with `--frozen --offline`, an
-   isolated empty store, audit/doc checks, lock-drift rejection, and invalid
-   binding and wrong-Node-version rejection. It currently uses local
-   providers; it is deterministic PR coverage, not independently maintained
-   dependency evidence. The fixture now passes locally on Windows with the
-   GNU Rust host toolchain and WinLibs MinGW GCC 16.2. The durable example
-   and successful hosted Ubuntu/Clang and Windows/MSVC executions remain open.
+   baseline and Tiers 2–5 in one application with `--frozen --offline`, a
+   clean store, signed registry content, audit/doc checks, and failure
+   assertions for signatures, digests, transitive opt-in, target artifacts,
+   C++ headers, WIT imports, lock drift, bindings, and store tampering. It
+   currently uses deterministic fixture packages; it is not independently
+   maintained dependency evidence. The gate passes locally on Windows with
+   the GNU Rust host toolchain, WinLibs MinGW GCC 16.2, and Node 24.23.0. The
+   durable example and successful hosted Ubuntu/Clang and Windows/MSVC
+   executions remain open.
 5. **Complete fail-closed and offline acceptance.** Extend the mixed
    application gates to signed registry fixtures from a clean per-job
-   `NOCT_STORE`. Existing package-manager suites cover store integrity and
-   fetch opt-outs; the new mixed fixture covers lock drift and invalid
-   foreign bindings, and worker tests cover malformed protocol recovery,
-   thrown JavaScript errors, null/undefined conversion, and wrong Node
-   versions. Still verify the combined flow for unsigned/bad-digest content,
-   target mismatch, undeclared runtime sidecars, C++ binding/header mismatch,
-   WIT import/type mismatch, and transitive-only Tier-5 opt-in refusal.
-   `noct audit` and `noct doc` must continue to agree with the lock.
+   `NOCT_STORE`. The mixed fixture now verifies signature/digest rejection
+   before store writes, clean fetch, frozen/offline store immutability,
+   lock-drift rejection, malformed foreign bindings, target mismatch, C++
+   header mismatch, unsupported WIT imports, transitive-only Tier-5 opt-in
+   refusal, and stored-tree tamper rejection. Worker tests cover malformed
+   protocol recovery, thrown JavaScript errors, null/undefined conversion,
+   and wrong Node versions. `noct audit` and `noct doc` are checked against
+   the lock. Hosted matrix evidence remains pending.
 6. **Gate the hosted matrix.** Keep hermetic fixture tests required on pull
    requests. Run Ubuntu with Clang/C++17 and ASan for C/C++ and component
    execution; run Windows with MSVC for native/C++ package linking; use an
-   exact Node 24.23.0 rather than `lts/*` for Tier 5. The real-upstream lane
-   may be scheduled/manual to avoid making every pull request depend on a
-   public registry, but a successful run against the exact upstream releases
-   and their recorded integrity values is required before declaring M7
+   exact Node 24.23.0 rather than `lts/*` for Tier 5. Required Linux and
+   Windows mixed-tier jobs are now configured. The real-upstream lane may be
+   scheduled/manual to avoid making every pull request depend on a public
+   registry, but successful hosted runs against the exact upstream releases
+   and their recorded integrity values are required before declaring M7
    package acceptance complete. No npm lifecycle scripts run in either lane.
 
 **Exit criteria:**

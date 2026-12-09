@@ -1,7 +1,14 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
+
+use ed25519_dalek::{Signer, SigningKey};
+use sha2::{Digest, Sha256};
+
+const REGISTRY_SEED: [u8; 32] = [0x51; 32];
+const REGISTRY_KEY_ID: &str = "key:m7fixture";
 
 fn compiler_path_with_toolchain_first(compiler: &std::ffi::OsStr) -> Option<std::ffi::OsString> {
     if !cfg!(all(windows, target_env = "gnu")) {
@@ -14,6 +21,123 @@ fn compiler_path_with_toolchain_first(compiler: &std::ffi::OsStr) -> Option<std:
     let paths =
         std::iter::once(compiler_dir.to_path_buf()).chain(std::env::split_paths(&current_path));
     Some(std::env::join_paths(paths).expect("join MinGW runtime search path"))
+}
+
+fn signed_index(
+    base: &Path,
+    name: &str,
+    version: &str,
+    manifest: &str,
+    files: &[(&str, &str)],
+) -> PathBuf {
+    let root = base.join("signed-index");
+    let signing_key = SigningKey::from_bytes(&REGISTRY_SEED);
+    std::fs::create_dir_all(root.join("_keys")).unwrap();
+    std::fs::write(
+        root.join("_keys").join(format!("{REGISTRY_KEY_ID}.pub")),
+        encode_hex(&signing_key.verifying_key().to_bytes()),
+    )
+    .unwrap();
+    add_signed_index_package(&root, &signing_key, name, version, manifest, files);
+    root
+}
+
+fn add_signed_index_package(
+    root: &Path,
+    signing_key: &SigningKey,
+    name: &str,
+    version: &str,
+    manifest: &str,
+    files: &[(&str, &str)],
+) {
+    let package_dir = root.join(name).join(version);
+    std::fs::create_dir_all(&package_dir).unwrap();
+    std::fs::write(package_dir.join("manifest.nvpm"), manifest).unwrap();
+    let mut archive = Vec::new();
+    for (path, contents) in files {
+        archive.extend_from_slice(&(path.len() as u32).to_le_bytes());
+        archive.extend_from_slice(path.as_bytes());
+        archive.extend_from_slice(&(contents.len() as u64).to_le_bytes());
+        archive.extend_from_slice(contents.as_bytes());
+    }
+    let hash = format!(
+        "sha256:{}",
+        Sha256::digest(&archive)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    );
+    let payload = format!("noctivue-publish-v1:{name}@{version}:{hash}");
+    let signature = signing_key.sign(payload.as_bytes());
+    std::fs::write(package_dir.join("pkg.bin"), archive).unwrap();
+    std::fs::write(package_dir.join("pkg.hash"), format!("{hash}\n")).unwrap();
+    std::fs::write(
+        package_dir.join("pkg.sig"),
+        format!("{}\n", encode_hex(&signature.to_bytes())),
+    )
+    .unwrap();
+    std::fs::write(package_dir.join("pkg.key"), format!("{REGISTRY_KEY_ID}\n")).unwrap();
+}
+
+fn encode_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn snapshot_files(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    fn visit(root: &Path, directory: &Path, files: &mut BTreeMap<PathBuf, Vec<u8>>) {
+        for entry in std::fs::read_dir(directory).unwrap() {
+            let entry = entry.unwrap();
+            let path = entry.path();
+            if entry.file_type().unwrap().is_dir() {
+                visit(root, &path, files);
+            } else {
+                files.insert(
+                    path.strip_prefix(root).unwrap().to_path_buf(),
+                    std::fs::read(path).unwrap(),
+                );
+            }
+        }
+    }
+
+    let mut files = BTreeMap::new();
+    if root.exists() {
+        visit(root, root, &mut files);
+    }
+    files
+}
+
+fn set_dependency_artifact_target(project: &Path, name: &str, target: &str) {
+    let manifest_path = project.join("nestpkg.nvpm");
+    let mut manifest = nestpkg::parse_manifest(&std::fs::read_to_string(&manifest_path).unwrap())
+        .expect("parse mixed-tier manifest for artifact mutation");
+    let dependency = manifest
+        .dependencies
+        .iter_mut()
+        .find(|dependency| dependency.name == name)
+        .expect("find artifact dependency");
+    dependency
+        .integration
+        .as_mut()
+        .expect("artifact dependency has integration metadata")
+        .artifacts[0]
+        .target = target.to_string();
+    std::fs::write(manifest_path, nestpkg::serialize_manifest(&manifest)).unwrap();
+
+    let lock_path = project.join("nestpkg.lock");
+    let mut lock = nestpkg::parse_lockfile(&std::fs::read_to_string(&lock_path).unwrap())
+        .expect("parse mixed-tier lock for artifact mutation");
+    let package = lock
+        .packages
+        .iter_mut()
+        .find(|package| package.name == name)
+        .expect("find locked artifact package");
+    package
+        .integration
+        .as_mut()
+        .expect("locked artifact package has integration metadata")
+        .artifacts[0]
+        .target = target.to_string();
+    std::fs::write(lock_path, nestpkg::serialize_lockfile(&lock)).unwrap();
 }
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(0);
@@ -472,6 +596,30 @@ fn native_build_mixes_all_integration_tiers_frozen_and_offline_when_required() {
         "mixed-tier acceptance requires wasm-tools 1.264.0:\n{version_text}"
     );
 
+    let node = std::env::var_os("NOCT_NODE").unwrap_or_else(|| "node".into());
+    let node_version = run(
+        Command::new(&node).arg("--version"),
+        "query Node version for mixed-tier acceptance",
+    );
+    assert!(
+        node_version.status.success(),
+        "mixed-tier acceptance requires its configured Node runtime:\n{}",
+        String::from_utf8_lossy(&node_version.stderr)
+    );
+    let node_version_text = String::from_utf8_lossy(&node_version.stdout);
+    let node_version = node_version_text
+        .trim()
+        .strip_prefix('v')
+        .unwrap_or(node_version_text.trim())
+        .to_owned();
+    assert!(
+        std::env::var("NOCT_EXPECT_NODE_VERSION")
+            .map(|expected| expected == node_version)
+            .unwrap_or(true),
+        "mixed-tier acceptance expected Node {}, found {node_version}",
+        std::env::var("NOCT_EXPECT_NODE_VERSION").unwrap()
+    );
+
     let rustc = rustc();
     let target_output = run(&mut Command::new(&rustc).arg("-vV"), "query rustc target");
     assert!(target_output.status.success());
@@ -599,7 +747,7 @@ fn native_build_mixes_all_integration_tiers_frozen_and_offline_when_required() {
 
     std::fs::write(
         foreign.join("nestpkg.nvpm"),
-        "package:\n    name: jscheck\n    version: 1.0.0\n    integration:\n        descriptor:\n            kind: foreign-runtime\n            runtime: node\n            version: 24.23.0\n            entrypoint: index.js\n            bindings: bindings.json\n",
+        &format!("package:\n    name: jscheck\n    version: 1.0.0\n    integration:\n        descriptor:\n            kind: foreign-runtime\n            runtime: node\n            version: {node_version}\n            entrypoint: index.js\n            bindings: bindings.json\n"),
     )
     .unwrap();
     std::fs::write(
@@ -613,12 +761,43 @@ fn native_build_mixes_all_integration_tiers_frozen_and_offline_when_required() {
     )
     .unwrap();
 
+    let foreign_manifest = format!("package:\n    name: jscheck\n    version: 1.0.0\n    integration:\n        descriptor:\n            kind: foreign-runtime\n            runtime: node\n            version: {node_version}\n            entrypoint: index.js\n            bindings: bindings.json\n");
+    let foreign_files = [
+        (
+            "index.js",
+            std::fs::read_to_string(foreign.join("index.js")).unwrap(),
+        ),
+        (
+            "bindings.json",
+            std::fs::read_to_string(foreign.join("bindings.json")).unwrap(),
+        ),
+    ];
+    let foreign_file_refs = foreign_files
+        .iter()
+        .map(|(path, contents)| (*path, contents.as_str()))
+        .collect::<Vec<_>>();
+    let index = signed_index(
+        project,
+        "jscheck",
+        "1.0.0",
+        &foreign_manifest,
+        &foreign_file_refs,
+    );
+    let signing_key = SigningKey::from_bytes(&REGISTRY_SEED);
+    add_signed_index_package(
+        &index,
+        &signing_key,
+        "parent",
+        "1.0.0",
+        "package:\n    name: parent\n    version: 1.0.0\ndependencies:\n    jscheck:\n        version: =1.0.0\n        tier: foreign-runtime\n        opt_in: true\n",
+        &[("lib.nv", "fn parent():\n    pass\n")],
+    );
+
     let dependencies = [
         ("base", "deps/base", "native", false),
         ("cverify", "deps/cverify", "c-shim", false),
         ("cppcheck", "deps/cppcheck", "cxx-shim", false),
         ("math", "deps/math", "wasm-component", false),
-        ("jscheck", "deps/jscheck", "foreign-runtime", true),
     ];
     let mut manifest_text =
         String::from("package:\n    name: app\n    version: 1.0.0\ndependencies:\n");
@@ -662,6 +841,149 @@ fn native_build_mixes_all_integration_tiers_frozen_and_offline_when_required() {
         nestpkg::serialize_lockfile(&lock),
     )
     .unwrap();
+
+    let manifest_before_transitive_add = std::fs::read(project.join("nestpkg.nvpm")).unwrap();
+    let lock_before_transitive_add = std::fs::read(project.join("nestpkg.lock")).unwrap();
+    let transitive_foreign = run(
+        Command::new(env!("CARGO_BIN_EXE_noct"))
+            .args([
+                "add",
+                "parent",
+                "--index",
+                index.to_str().unwrap(),
+                "--tier",
+                "native",
+            ])
+            .current_dir(project)
+            .env("NOCT_KEYS", project.join("keys"))
+            .env("NOCT_STORE", &store),
+        "reject a transitive foreign-runtime dependency in the mixed-tier flow",
+    );
+    let transitive_stderr = String::from_utf8_lossy(&transitive_foreign.stderr);
+    assert!(
+        !transitive_foreign.status.success()
+            && transitive_stderr.contains("foreign-runtime")
+            && transitive_stderr.contains("parent"),
+        "mixed-tier registry accepted a transitive foreign-runtime dependency:\n{transitive_stderr}"
+    );
+    assert_eq!(
+        std::fs::read(project.join("nestpkg.nvpm")).unwrap(),
+        manifest_before_transitive_add,
+        "transitive foreign-runtime rejection changed the project manifest"
+    );
+    assert_eq!(
+        std::fs::read(project.join("nestpkg.lock")).unwrap(),
+        lock_before_transitive_add,
+        "transitive foreign-runtime rejection changed the lockfile"
+    );
+
+    let registry_package = index.join("jscheck/1.0.0");
+    let original_signature = std::fs::read(registry_package.join("pkg.sig")).unwrap();
+    let original_archive = std::fs::read(registry_package.join("pkg.bin")).unwrap();
+    std::fs::write(
+        registry_package.join("pkg.sig"),
+        format!("{}\n", "00".repeat(64)),
+    )
+    .unwrap();
+    let bad_signature = run(
+        Command::new(env!("CARGO_BIN_EXE_noct"))
+            .args([
+                "add",
+                "jscheck",
+                "--index",
+                index.to_str().unwrap(),
+                "--tier",
+                "foreign-runtime",
+                "--opt-in",
+            ])
+            .current_dir(project)
+            .env("NOCT_KEYS", project.join("keys"))
+            .env("NOCT_STORE", &store),
+        "reject a tampered signed mixed-tier package",
+    );
+    assert!(
+        !bad_signature.status.success()
+            && String::from_utf8_lossy(&bad_signature.stderr).contains("signature mismatch"),
+        "mixed-tier registry accepted a tampered package signature:\n{}",
+        String::from_utf8_lossy(&bad_signature.stderr)
+    );
+    assert!(
+        !store.exists() || snapshot_files(&store).is_empty(),
+        "rejected registry signature wrote package content to the store"
+    );
+    std::fs::write(registry_package.join("pkg.sig"), &original_signature).unwrap();
+    let mut tampered_archive = original_archive.clone();
+    tampered_archive[0] ^= 0xff;
+    std::fs::write(registry_package.join("pkg.bin"), tampered_archive).unwrap();
+    let bad_digest = run(
+        Command::new(env!("CARGO_BIN_EXE_noct"))
+            .args([
+                "add",
+                "jscheck",
+                "--index",
+                index.to_str().unwrap(),
+                "--tier",
+                "foreign-runtime",
+                "--opt-in",
+            ])
+            .current_dir(project)
+            .env("NOCT_KEYS", project.join("keys"))
+            .env("NOCT_STORE", &store),
+        "reject a mixed-tier package with a bad digest",
+    );
+    assert!(
+        !bad_digest.status.success()
+            && String::from_utf8_lossy(&bad_digest.stderr).contains("hash mismatch"),
+        "mixed-tier registry accepted package bytes with a bad digest:\n{}",
+        String::from_utf8_lossy(&bad_digest.stderr)
+    );
+    assert!(
+        !store.exists() || snapshot_files(&store).is_empty(),
+        "rejected registry digest wrote package content to the store"
+    );
+    std::fs::write(registry_package.join("pkg.bin"), &original_archive).unwrap();
+    let add_foreign = run(
+        Command::new(env!("CARGO_BIN_EXE_noct"))
+            .args([
+                "add",
+                "jscheck",
+                "--index",
+                index.to_str().unwrap(),
+                "--tier",
+                "foreign-runtime",
+                "--opt-in",
+            ])
+            .current_dir(project)
+            .env("NOCT_KEYS", project.join("keys"))
+            .env("NOCT_STORE", &store),
+        "add the signed foreign-runtime mixed-tier dependency",
+    );
+    assert!(
+        add_foreign.status.success(),
+        "could not add signed mixed-tier dependency:\n{}",
+        String::from_utf8_lossy(&add_foreign.stderr)
+    );
+    assert!(
+        std::fs::read_to_string(project.join("nestpkg.lock"))
+            .unwrap()
+            .contains(&format!("signed_by: {REGISTRY_KEY_ID}")),
+        "mixed-tier lock omitted the registry signer"
+    );
+    std::fs::remove_dir_all(&store).unwrap();
+    let get_foreign = run(
+        Command::new(env!("CARGO_BIN_EXE_noct"))
+            .args(["get", "--index", index.to_str().unwrap()])
+            .current_dir(project)
+            .env("NOCT_KEYS", project.join("keys"))
+            .env("NOCT_STORE", &store),
+        "fetch the signed mixed-tier closure from a clean store",
+    );
+    assert!(
+        get_foreign.status.success(),
+        "could not restore the clean mixed-tier store:\n{}",
+        String::from_utf8_lossy(&get_foreign.stderr)
+    );
+    let verified_store_snapshot = snapshot_files(&store);
 
     std::fs::write(
         project.join("main.nv"),
@@ -754,6 +1076,77 @@ fn native_build_mixes_all_integration_tiers_frozen_and_offline_when_required() {
         executable_bytes
     );
 
+    let incompatible_target = if host.contains("windows") {
+        "x86_64-unknown-linux-gnu"
+    } else {
+        "x86_64-pc-windows-msvc"
+    };
+    set_dependency_artifact_target(project, "cverify", incompatible_target);
+    let target_mismatch = run(
+        Command::new(env!("CARGO_BIN_EXE_noct"))
+            .args(["build", "main.nv", "--frozen", "--offline"])
+            .current_dir(project)
+            .env("NOCT_STORE", &store),
+        "reject a mixed-tier target artifact mismatch",
+    );
+    assert!(
+        !target_mismatch.status.success()
+            && String::from_utf8_lossy(&target_mismatch.stderr)
+                .contains("has no integration artifact"),
+        "mixed-tier build accepted an artifact for another target:\n{}",
+        String::from_utf8_lossy(&target_mismatch.stderr)
+    );
+    set_dependency_artifact_target(project, "cverify", "any");
+
+    let cpp_bindings = cxx_shim.join("bindings.json");
+    let valid_cpp_bindings = std::fs::read_to_string(&cpp_bindings).unwrap();
+    std::fs::write(
+        &cpp_bindings,
+        valid_cpp_bindings.replace(
+            "\"headers\":[\"include/check.hpp\"]",
+            "\"headers\":[\"include/missing.hpp\"]",
+        ),
+    )
+    .unwrap();
+    let cpp_header_mismatch = run(
+        Command::new(env!("CARGO_BIN_EXE_noct"))
+            .args(["build", "main.nv", "--frozen", "--offline"])
+            .current_dir(project)
+            .env("NOCT_STORE", &store),
+        "reject mismatched C++ binding headers",
+    );
+    assert!(
+        !cpp_header_mismatch.status.success()
+            && String::from_utf8_lossy(&cpp_header_mismatch.stderr)
+                .contains("must list exactly the headers"),
+        "mixed-tier build accepted binding/header disagreement:\n{}",
+        String::from_utf8_lossy(&cpp_header_mismatch.stderr)
+    );
+    std::fs::write(&cpp_bindings, valid_cpp_bindings).unwrap();
+
+    let wit_path = component_package.join("wit/world.wit");
+    let valid_wit = std::fs::read_to_string(&wit_path).unwrap();
+    std::fs::write(
+        &wit_path,
+        "package test:math@1.0.0;\nworld math {\n    import clock: func();\n    export add: func(left: u32, right: u32) -> u32;\n}\n",
+    )
+    .unwrap();
+    let wit_import = run(
+        Command::new(env!("CARGO_BIN_EXE_noct"))
+            .args(["build", "main.nv", "--frozen", "--offline"])
+            .current_dir(project)
+            .env("NOCT_STORE", &store),
+        "reject unsupported WIT imports",
+    );
+    assert!(
+        !wit_import.status.success()
+            && String::from_utf8_lossy(&wit_import.stderr)
+                .contains("imports host items; WASM package imports are not supported"),
+        "mixed-tier build accepted unsupported WIT imports:\n{}",
+        String::from_utf8_lossy(&wit_import.stderr)
+    );
+    std::fs::write(&wit_path, valid_wit).unwrap();
+
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -770,7 +1163,7 @@ fn native_build_mixes_all_integration_tiers_frozen_and_offline_when_required() {
         let output = String::from_utf8_lossy(&wrong_version.stdout);
         assert!(
             wrong_version.status.success()
-                && output.contains("foreign-runtime requires Node v24.23.0"),
+                && output.contains(&format!("foreign-runtime requires Node v{node_version}")),
             "wrong Node version was not surfaced by the foreign binding:\n{output}"
         );
     }
@@ -818,11 +1211,10 @@ fn native_build_mixes_all_integration_tiers_frozen_and_offline_when_required() {
             && docs_output.contains("opt_in yes"),
         "documentation omitted foreign-runtime trust metadata:\n{docs_output}"
     );
-    assert!(
-        std::fs::read_dir(&store)
-            .map(|mut entries| entries.next().is_none())
-            .unwrap_or(true),
-        "offline mixed-tier build unexpectedly populated its isolated store"
+    assert_eq!(
+        snapshot_files(&store),
+        verified_store_snapshot,
+        "frozen/offline build changed the previously verified dependency store"
     );
 
     let manifest_path = project.join("nestpkg.nvpm");
@@ -847,15 +1239,38 @@ fn native_build_mixes_all_integration_tiers_frozen_and_offline_when_required() {
     );
 
     std::fs::write(&manifest_path, original_manifest).unwrap();
+    let bad_bindings_project = project.join("bad-bindings-project");
+    let bad_bindings_provider = bad_bindings_project.join("deps/jsbad");
+    std::fs::create_dir_all(&bad_bindings_provider).unwrap();
     std::fs::write(
-        foreign.join("bindings.json"),
+        bad_bindings_project.join("nestpkg.nvpm"),
+        "package:\n    name: bad_bindings_app\n    version: 1.0.0\ndependencies:\n    jsbad:\n        version: =1.0.0\n        tier: foreign-runtime\n        opt_in: true\n        path: deps/jsbad\n",
+    )
+    .unwrap();
+    std::fs::write(
+        bad_bindings_project.join("main.nv"),
+        "fn main():\n    pass\n",
+    )
+    .unwrap();
+    std::fs::write(
+        bad_bindings_provider.join("nestpkg.nvpm"),
+        &format!("package:\n    name: jsbad\n    version: 1.0.0\n    integration:\n        descriptor:\n            kind: foreign-runtime\n            runtime: node\n            version: {node_version}\n            entrypoint: index.js\n            bindings: bindings.json\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        bad_bindings_provider.join("index.js"),
+        "module.exports = {};\n",
+    )
+    .unwrap();
+    std::fs::write(
+        bad_bindings_provider.join("bindings.json"),
         r#"{"version":2,"functions":[]}"#,
     )
     .unwrap();
     let invalid_bindings = run(
         Command::new(env!("CARGO_BIN_EXE_noct"))
-            .args(["build", "main.nv", "--frozen", "--offline"])
-            .current_dir(project)
+            .args(["build", "main.nv"])
+            .current_dir(&bad_bindings_project)
             .env("NOCT_STORE", &store),
         "reject a malformed mixed-tier provider binding",
     );
@@ -866,6 +1281,39 @@ fn native_build_mixes_all_integration_tiers_frozen_and_offline_when_required() {
         "mixed-tier build accepted an unsupported binding schema:\n{}",
         String::from_utf8_lossy(&invalid_bindings.stderr)
     );
+
+    let store_point = std::fs::read_to_string(store.join("points/jscheck-1.0.0.point"))
+        .expect("read signed foreign-runtime store point");
+    let stored_foreign = store.join(store_point.trim());
+    let stored_entrypoint = stored_foreign.join("index.js");
+    let mut permissions = std::fs::metadata(&stored_entrypoint)
+        .expect("stat stored foreign-runtime entrypoint")
+        .permissions();
+    permissions.set_readonly(false);
+    std::fs::set_permissions(&stored_entrypoint, permissions)
+        .expect("make stored entrypoint writable for tamper test");
+    std::fs::write(&stored_entrypoint, "module.exports = {};\n")
+        .expect("tamper with verified foreign-runtime tree");
+    let tampered_tree = run(
+        Command::new(env!("CARGO_BIN_EXE_noct"))
+            .args(["build", "main.nv", "--frozen", "--offline"])
+            .current_dir(project)
+            .env("NOCT_KEYS", project.join("keys"))
+            .env("NOCT_STORE", &store),
+        "reject tampered signed mixed-tier store content",
+    );
+    assert!(
+        !tampered_tree.status.success()
+            && String::from_utf8_lossy(&tampered_tree.stderr).contains("tree hash mismatch"),
+        "mixed-tier build accepted tampered stored registry content:\n{}",
+        String::from_utf8_lossy(&tampered_tree.stderr)
+    );
+    let mut cleanup_permissions = std::fs::metadata(&stored_entrypoint)
+        .expect("stat tampered entrypoint for fixture cleanup")
+        .permissions();
+    cleanup_permissions.set_readonly(false);
+    std::fs::set_permissions(&stored_entrypoint, cleanup_permissions)
+        .expect("make tampered entrypoint removable");
 }
 
 #[test]
