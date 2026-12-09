@@ -1304,9 +1304,9 @@ fn native_build_mixes_all_integration_tiers_frozen_and_offline_when_required() {
         String::from_utf8_lossy(&invalid_bindings.stderr)
     );
 
-    let store_point = std::fs::read_to_string(store.join("points/jscheck-1.0.0.point"))
+    let store_point = std::fs::read_to_string(clean_store.join("points/jscheck-1.0.0.point"))
         .expect("read signed foreign-runtime store point");
-    let stored_foreign = store.join(store_point.trim());
+    let stored_foreign = clean_store.join(store_point.trim());
     let stored_entrypoint = stored_foreign.join("index.js");
     let mut permissions = std::fs::metadata(&stored_entrypoint)
         .expect("stat stored foreign-runtime entrypoint")

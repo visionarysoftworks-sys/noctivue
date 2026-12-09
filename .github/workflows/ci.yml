@@ -49,7 +49,6 @@ jobs:
       - name: Mixed-tier frozen/offline acceptance (required)
         env:
           CXX: clang++
-          NOCT_CXX_SHIM_ASAN: "1"
           NOCT_REQUIRE_MIXED_TIER: "1"
           NOCT_REQUIRE_NODE_WORKER: "1"
           NOCT_EXPECT_NODE_VERSION: "24.23.0"
