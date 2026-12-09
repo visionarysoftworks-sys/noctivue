@@ -34,7 +34,6 @@ jobs:
       # exhaustion between otherwise independent async integration tests.
       - name: cargo test --workspace
         env:
-          CXX: clang++
           NOCT_REQUIRE_NODE_WORKER: "1"
         run: cargo test --workspace -- --test-threads=1
 
