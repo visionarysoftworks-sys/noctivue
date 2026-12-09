@@ -631,14 +631,27 @@ fn native_build_mixes_all_integration_tiers_frozen_and_offline_when_required() {
     let object_extension = if host.contains("windows") { "obj" } else { "o" };
     let cxx = std::env::var_os("CXX").unwrap_or_else(|| "c++".into());
     let cxx_path = compiler_path_with_toolchain_first(&cxx);
+    let cxx_name = Path::new(&cxx)
+        .file_stem()
+        .and_then(std::ffi::OsStr::to_str)
+        .unwrap_or_default();
+    let cxx_version_arg = if cxx_name.eq_ignore_ascii_case("cl") {
+        "/?"
+    } else {
+        "--version"
+    };
     let cxx_check = run(
-        &mut Command::new(&cxx).arg("--version"),
+        &mut Command::new(&cxx).arg(cxx_version_arg),
         "check C++17 compiler",
     );
     assert!(
         cxx_check.status.success(),
         "mixed-tier acceptance requires its configured C++ compiler:\n{}",
-        String::from_utf8_lossy(&cxx_check.stderr)
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&cxx_check.stdout),
+            String::from_utf8_lossy(&cxx_check.stderr)
+        )
     );
 
     let scratch = Scratch::new();
