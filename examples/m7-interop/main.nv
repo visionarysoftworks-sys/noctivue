@@ -1,6 +1,6 @@
 import base::main as base
 
-extern "C" fn verify(value: Int32) -> Unit
+fn verify(value: Int32) -> Unit:
 
 fn check_foreign():
     match noct_foreign_jscheck_valid("1.2.3"):
@@ -13,11 +13,7 @@ fn check_foreign():
             print("{error}")
 
 fn main():
-    let baseline = base.answer()
-    print("{baseline}")
+    let baseline = base.answer(); print("{baseline}")
     unsafe:
-        verify(42)
-        noct_cxx_cppcheck_check(42)
-        let sum = noct_wasm_math_add(40, 2)
-        print("{sum}")
+        verify(42); noct_cxx_cppcheck_check(42); let sum = noct_wasm_math_add(40, 2); print("{sum}")
     check_foreign()

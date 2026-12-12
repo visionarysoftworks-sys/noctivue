@@ -96,10 +96,8 @@ jobs:
         env:
           VCPKG_ROOT: ${{ runner.temp }}/vcpkg
         run: |
-          git init "$VCPKG_ROOT"
-          git -C "$VCPKG_ROOT" remote add origin https://github.com/microsoft/vcpkg.git
-          git -C "$VCPKG_ROOT" fetch --depth 1 origin db20020a4860fff83f4345c0f67f24eba553b7d7
-          git -C "$VCPKG_ROOT" checkout --detach FETCH_HEAD
+          git clone --filter=blob:none --no-checkout https://github.com/microsoft/vcpkg.git "$VCPKG_ROOT"
+          git -C "$VCPKG_ROOT" checkout --detach db20020a4860fff83f4345c0f67f24eba553b7d7
           "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
           "$VCPKG_ROOT/vcpkg" install --triplet x64-linux --x-manifest-root "$GITHUB_WORKSPACE/noct-cli/tests/fixtures/m7-upstream" --x-install-root "${{ runner.temp }}/vcpkg-installed"
           cjson_source="$(find "$VCPKG_ROOT/buildtrees/cjson/src" -type f -name cJSON.c -print -quit)"
@@ -240,13 +238,9 @@ jobs:
         env:
           VCPKG_ROOT: ${{ runner.temp }}\vcpkg
         run: |
-          git init $env:VCPKG_ROOT
+          git clone --filter=blob:none --no-checkout https://github.com/microsoft/vcpkg.git $env:VCPKG_ROOT
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          git -C $env:VCPKG_ROOT remote add origin https://github.com/microsoft/vcpkg.git
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          git -C $env:VCPKG_ROOT fetch --depth 1 origin db20020a4860fff83f4345c0f67f24eba553b7d7
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          git -C $env:VCPKG_ROOT checkout --detach FETCH_HEAD
+          git -C $env:VCPKG_ROOT checkout --detach db20020a4860fff83f4345c0f67f24eba553b7d7
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & (Join-Path $env:VCPKG_ROOT "bootstrap-vcpkg.bat") -disableMetrics
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

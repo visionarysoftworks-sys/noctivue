@@ -1668,6 +1668,7 @@ fn ast_eq_stmt(a: &Stmt, b: &Stmt) -> bool {
                         }
                 })
         }
+        (Stmt::Unsafe(x), Stmt::Unsafe(y)) => ast_eq_block(x, y),
         (Stmt::Function(x), Stmt::Function(y)) => ast_eq_function(x, y),
         (Stmt::Task(x), Stmt::Task(y)) => {
             x.name == y.name
