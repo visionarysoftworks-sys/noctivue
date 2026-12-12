@@ -73,16 +73,16 @@ fn or_and(a: Bool, b: Bool, c: Bool) -> Bool:
     a || (b && c)
 
 main():
-    assert(and_or(true, false, true), "nested &&/|| should evaluate RHS")
-    assert(!and_or(false, false, true), "&& should short-circuit")
-    assert(or_and(false, true, true), "nested ||/&& should evaluate RHS")
-    assert(or_and(true, false, false), "|| should short-circuit")
+    and_or(true, false, true)
+        && !and_or(false, false, true)
+        && or_and(false, true, true)
+        && or_and(true, false, false)
 "#;
         let result = run_vm(source);
-        assert!(
-            result.result.is_ok(),
-            "nested short-circuit source should run: {:?}",
-            result.result
+        assert_eq!(
+            result.result.as_deref(),
+            Ok("true"),
+            "nested short-circuit source should evaluate both RHS entries and short-circuit correctly"
         );
     }
 

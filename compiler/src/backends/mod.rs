@@ -175,8 +175,7 @@ pub fn compile(
     module: &NirModule,
     options: &BackendOptions,
 ) -> Result<BackendArtifact, BackendError> {
-    crate::nir::verify::verify_module(module)
-        .map_err(|error| BackendError::new("nir", error))?;
+    crate::nir::verify::verify_module(module).map_err(|error| BackendError::new("nir", error))?;
     let has_c_abi_pointer = module.functions.iter().any(|function| {
         (function.is_extern || function.is_exported)
             && (function
@@ -206,7 +205,9 @@ fn is_c_abi_pointer(ty: &Ty) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::nir::module::{NirFunction, NirModule};
+    use crate::nir::instr::Instr;
+    use crate::nir::module::{Block, NirFunction, NirModule};
+    use crate::nir::types::ValueId;
     use crate::nir::types::{FuncSig, Mode as NirMode, NirTy};
 
     #[test]
@@ -244,6 +245,13 @@ mod tests {
             false,
         );
         function.is_exported = true;
+        let mut entry = Block::new(module.new_block_id());
+        entry.params.push((
+            ValueId(0),
+            NirTy::native(Ty::Named("Ptr".to_string(), vec![Ty::Char])),
+        ));
+        entry.set_terminator(Instr::Return { val: None });
+        function.blocks.push(entry);
         module.add_function(function);
 
         let error = compile(
