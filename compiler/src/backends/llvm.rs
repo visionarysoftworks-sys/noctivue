@@ -2559,10 +2559,11 @@ fn llvm_ty(ty: &Ty) -> Result<&'static str, BackendError> {
         {
             Ok("ptr")
         }
+        Ty::Fn(_, _) => Ok("ptr"),
         Ty::Named(_, _) => Ok("i64"),
         Ty::Float => Ok("double"),
         Ty::Bool | Ty::Unit => Ok("i8"),
-        Ty::Fn(_, _) | Ty::Unknown | Ty::Error => Err(llvm_error(format!(
+        Ty::Unknown | Ty::Error => Err(llvm_error(format!(
             "cannot represent type `{ty}` in LLVM IR"
         ))),
     }

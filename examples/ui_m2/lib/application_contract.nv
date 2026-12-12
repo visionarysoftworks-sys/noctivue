@@ -1,0 +1,52 @@
+import gui::application as application
+import gui::canvas as canvas
+import gui::events as events
+import gui::widget as widget
+
+fn update_on_activate(event: events::GuiEvent, widgets: [widget::Widget]) -> Result<[widget::Widget], String>:
+    match event:
+        ControlActivated(_):
+            if widgets.length == 0:
+                Err("activation has no widget state")
+            else:
+                Ok([widget.with_text(widgets[0], "Activated")])
+        _: Ok(widgets)
+
+fn reject_event(event: events::GuiEvent, widgets: [widget::Widget]) -> Result<[widget::Widget], String>:
+    Err("handler failure")
+
+main():
+    let bounds = canvas.rect(0, 0, 100, 40)
+    let initial = widget.button(bounds, "Before")
+    match events.decode_native_event(5, 1, 0, 0, ""):
+        Ok(event):
+            match application.dispatch_event(event, [initial], update_on_activate):
+                Ok(Some(updated)):
+                    assert(updated[0].text == "Activated", "handler output should become next widget state")
+                Ok(None):
+                    assert(false, "activation should continue the UI loop")
+                Err(message):
+                    assert(false, "handler state update failed: {message}")
+        Err(message):
+            assert(false, "activation event decoding failed: {message}")
+    match events.decode_native_event(2, 0, 0, 0, ""):
+        Ok(event):
+            match application.dispatch_event(event, [initial], reject_event):
+                Ok(None):
+                    assert(true, "close should stop without invoking the handler")
+                Ok(Some(_)):
+                    assert(false, "close should not continue the UI loop")
+                Err(message):
+                    assert(false, "close must not invoke a failing handler: {message}")
+        Err(message):
+            assert(false, "close event decoding failed: {message}")
+    match events.decode_native_event(5, 1, 0, 0, ""):
+        Ok(event):
+            match application.dispatch_event(event, [initial], reject_event):
+                Ok(_):
+                    assert(false, "handler errors must propagate")
+                Err(message):
+                    assert(message == "handler failure", "handler error should be preserved")
+        Err(message):
+            assert(false, "activation event decoding failed: {message}")
+    println("ui-m2 application contract ok")

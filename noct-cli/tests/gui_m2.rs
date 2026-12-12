@@ -47,6 +47,29 @@ fn ui_m2_standard_library_contract_runs() {
     );
 }
 
+#[test]
+fn ui_m2_application_handler_contract_runs() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+    let example_dir = root.join("examples").join("ui_m2");
+    let output = Command::new(env!("CARGO_BIN_EXE_noct"))
+        .arg("run")
+        .arg("lib/application_contract.nv")
+        .current_dir(&example_dir)
+        .output()
+        .expect("run UI-M2 application handler contract example");
+
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "UI-M2 application contract failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "ui-m2 application contract ok\n"
+    );
+}
+
 #[cfg(windows)]
 #[test]
 fn ui_m2_windows_example_builds_as_a_native_executable() {
@@ -97,4 +120,37 @@ fn ui_m2_windows_example_builds_as_a_native_executable() {
         "UI-M2 executable should target the Win64 x86_64 ABI"
     );
     std::fs::remove_file(executable).expect("remove temporary UI-M2 executable");
+}
+
+#[cfg(windows)]
+#[test]
+fn ui_m2_managed_runner_accepts_named_event_handlers() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+    let example_dir = root.join("examples").join("ui_m2");
+    let temp = std::env::temp_dir();
+    let source = temp.join(format!("noct-ui-handler-{}.nv", std::process::id()));
+    let executable = temp.join(format!("noct-ui-handler-{}.exe", std::process::id()));
+    std::fs::write(
+        &source,
+        "import gui::application as application\nimport gui::canvas as canvas\nimport gui::events as events\nimport gui::widget as widget\n\nfn on_event(event: events::GuiEvent, widgets: [widget::Widget]) -> Result<[widget::Widget], String>:\n    match event:\n        ControlActivated(_):\n            if widgets.length == 0:\n                Err(\"no widget state\")\n            else:\n                Ok([widget.with_text(widgets[0], \"Activated\")])\n        _: Ok(widgets)\n\nmain():\n    let button = widget.button(canvas.rect(0, 0, 100, 40), \"Save\")\n    let title = \"Callback test\"\n    let width = 320\n    let height = 200\n    let widgets = [button]\n    let background = canvas.rgb(24, 26, 30)\n    let result = application.run_with_handler(title, width, height, widgets, background, on_event)\n    match result:\n        Ok(_): println(\"closed\")\n        Err(error): println(error)\n",
+    )
+    .expect("write managed UI handler fixture");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_noct"))
+        .arg("build")
+        .arg(&source)
+        .arg("-o")
+        .arg(&executable)
+        .current_dir(&example_dir)
+        .output()
+        .expect("build managed UI handler fixture");
+
+    let _ = std::fs::remove_file(&source);
+    let _ = std::fs::remove_file(&executable);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "managed UI handler build failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }

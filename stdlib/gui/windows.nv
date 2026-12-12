@@ -340,13 +340,19 @@ export fn poll_event() -> Result<Option<events_api::GuiEvent>, String>:
                     Err(error): Err(error)
 
 export fn wait_event() -> Result<Option<events_api::GuiEvent>, String>:
-    var status: Int32 = 0
-    unsafe:
-        status = noctivue_gui_wait_message()
-    if status != 0:
-        Err("native event wait failed ({status})")
-    else:
-        poll_event()
+    match poll_event():
+        Err(error): Err(error)
+        Ok(next):
+            match next:
+                Some(event): Ok(Some(event))
+                None:
+                    var status: Int32 = 0
+                    unsafe:
+                        status = noctivue_gui_wait_message()
+                    if status != 0:
+                        Err("native event wait failed ({status})")
+                    else:
+                        poll_event()
 
 export fn close() -> Int32:
     var status: Int32 = 0

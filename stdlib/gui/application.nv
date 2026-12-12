@@ -1,4 +1,4 @@
-//! Minimal application lifecycle contract for GUI programs.
+//! Managed application lifecycle and event dispatch for GUI programs.
 
 import gui::events as events_api
 import gui::canvas as canvas
@@ -44,6 +44,69 @@ export fn run(title: String, width: Int, height: Int, widgets: [widget_api::Widg
                             Err("GUI cleanup failed ({close_status})")
                         else:
                             Ok(true)
+
+export fn run_with_handler(title: String, width: Int, height: Int, widgets: [widget_api::Widget], background: canvas::Color, on_event: (GuiEvent, [widget_api::Widget]) -> Result<[widget_api::Widget], String>) -> Result<Bool, String>:
+    let open_status = windows_api::open(title, width, height)
+    if open_status != 0:
+        Err("GUI window open failed ({open_status})")
+    else:
+        match windows_api::render_widgets(widgets, background):
+            Err(error):
+                close_with_result(Err(error))
+            Ok(_):
+                close_with_result(run_handler_loop(widgets, background, on_event))
+
+export fn dispatch_event(event: GuiEvent, widgets: [widget_api::Widget], on_event: (GuiEvent, [widget_api::Widget]) -> Result<[widget_api::Widget], String>) -> Result<Option<[widget_api::Widget]>, String>:
+    if should_close(event):
+        Ok(None)
+    else:
+        match on_event(event, widgets):
+            Err(error): Err(error)
+            Ok(updated_widgets): Ok(Some(updated_widgets))
+
+fn close_with_result(result: Result<Bool, String>) -> Result<Bool, String>:
+    let close_status = windows_api::close()
+    if close_status != 0:
+        match result:
+            Err(error): Err("{error}; GUI cleanup failed ({close_status})")
+            Ok(_): Err("GUI cleanup failed ({close_status})")
+    else:
+        result
+
+fn run_handler_loop(widgets: [widget_api::Widget], background: canvas::Color, on_event: (GuiEvent, [widget_api::Widget]) -> Result<[widget_api::Widget], String>) -> Result<Bool, String>:
+    var current_widgets = widgets
+    var running = true
+    var failure = ""
+    while running:
+        match windows_api::wait_event():
+            Err(error):
+                failure = error
+                running = false
+            Ok(next):
+                match next:
+                    None:
+                        running = true
+                    Some(event):
+                        match dispatch_event(event, current_widgets, on_event):
+                            Err(error):
+                                failure = error
+                                running = false
+                            Ok(updated):
+                                match updated:
+                                    None:
+                                        running = false
+                                    Some(updated_widgets):
+                                        current_widgets = updated_widgets
+                                        match windows_api::render_widgets(current_widgets, background):
+                                            Err(error):
+                                                failure = error
+                                                running = false
+                                            Ok(_):
+                                                running = true
+    if failure != "":
+        Err(failure)
+    else:
+        Ok(true)
 
 fn wait_until_closed() -> Result<Bool, String>:
     var running = true

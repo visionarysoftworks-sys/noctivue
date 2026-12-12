@@ -290,6 +290,22 @@ fn native_arithmetic_call_print_and_interp() {
 }
 
 #[test]
+fn native_named_function_values_can_be_passed_and_called() {
+    let out = build_and_run(
+        "function_values",
+        "fn add_one(value: Int) -> Int:\n    value + 1\n\nfn apply(callback: (Int) -> Int, value: Int) -> Int:\n    callback(value)\n\nmain():\n    let answer = apply(add_one, 41)\n    print(\"{answer}\")\n",
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "[function_values] exit: {:?}\nstderr:\n{}",
+        out.status.code(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "42");
+}
+
+#[test]
 fn freestanding_object_emits_without_runtime_imports() {
     let _guard = BUILD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (src, _) = write_case(

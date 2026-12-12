@@ -3,7 +3,8 @@
 //!
 //! Handled here: constants (int/float/bool/unit/string), `Move` aliases,
 //! integer/float arithmetic (+ string concat), checked division/remainder,
-//! comparisons, `ToString`, intra-module `Call`, `Print`, `Return`.
+//! comparisons, `ToString`, intra-module direct/indirect calls, `Print`,
+//! `Return`.
 //! Control flow (branch/cond_branch/switch/phi), aggregates
 //! (struct_new/field_get/…), and managed-mode instructions are explicitly
 //! NOT handled — see Step 2 of the Phase 3 plan. Any instruction outside
@@ -39,6 +40,7 @@ pub(crate) fn clif_type_for_opt_with_pointer(ty: &Ty, pointer_type: ClifType) ->
         Ty::Float32 => Some(clif_types::F32),
         Ty::Bool => Some(clif_types::I8),
         Ty::Unit => Some(clif_types::I8),
+        Ty::Fn(_, _) => Some(pointer_type),
         Ty::Named(name, args)
             if (name == "Ptr" && args.len() == 1)
                 || (name == "CFunction" && matches!(args.as_slice(), [Ty::Fn(_, _)])) =>
@@ -72,6 +74,7 @@ pub(crate) fn clif_type_for_with_pointer(ty: &Ty, pointer_type: ClifType) -> Cli
         Ty::Float32 => clif_types::F32,
         Ty::Bool => clif_types::I8,
         Ty::Unit => clif_types::I8, // Unit is represented but never read; matches VmValue::Unit's role as a real, defined value (see NIR.md §4.1 item 9's sibling concern for defined-not-uninitialized values).
+        Ty::Fn(_, _) => pointer_type,
         Ty::Named(name, args)
             if (name == "Ptr" && args.len() == 1)
                 || (name == "CFunction" && matches!(args.as_slice(), [Ty::Fn(_, _)])) =>
@@ -675,13 +678,20 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
             args,
             ret_ty,
         } => {
-            let Some(Ty::Named(name, c_fn_args)) = ctx.value_types.get(func_ptr) else {
+            let Some(func_ty) = ctx.value_types.get(func_ptr) else {
                 return false;
             };
-            let [Ty::Fn(params, result)] = c_fn_args.as_slice() else {
-                return false;
+            let (params, result) = match func_ty {
+                Ty::Fn(params, result) => (params, result.as_ref()),
+                Ty::Named(name, c_fn_args) if name == "CFunction" => {
+                    let [Ty::Fn(params, result)] = c_fn_args.as_slice() else {
+                        return false;
+                    };
+                    (params, result.as_ref())
+                }
+                _ => return false,
             };
-            if name != "CFunction" || params.len() != args.len() || **result != ret_ty.inner {
+            if params.len() != args.len() || result != &ret_ty.inner {
                 return false;
             }
             let mut signature = Signature::new(builder.func.signature.call_conv);
@@ -691,7 +701,7 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
                 };
                 signature.params.push(AbiParam::new(param));
             }
-            if !matches!(result.as_ref(), Ty::Unit) {
+            if !matches!(result, Ty::Unit) {
                 let Some(result_ty) = clif_type_for_opt_with_pointer(result, ctx.pointer_type)
                 else {
                     return false;
@@ -703,7 +713,7 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
             let arg_vals: Vec<_> = args.iter().map(|arg| ctx.get(builder, *arg)).collect();
             let call = builder.ins().call_indirect(signature, callee, &arg_vals);
             let results = builder.inst_results(call);
-            let value = if matches!(result.as_ref(), Ty::Unit) {
+            let value = if matches!(result, Ty::Unit) {
                 builder.ins().iconst(clif_types::I8, 0)
             } else {
                 let Some(value) = results.first().copied() else {

@@ -230,7 +230,7 @@ pub enum Instr {
     },
 
     // ── Calls ───────────────────────────────────────────────────────────────
-    /// `%dst = func_ref @func` — address of an explicitly C-ABI function.
+    /// `%dst = func_ref @func` — address of a named function value.
     FuncRef {
         dst: ValueId,
         func: FuncId,

@@ -294,6 +294,25 @@ fn arithmetic_and_bindings() {
 }
 
 #[test]
+fn named_function_values_can_be_passed_and_called() {
+    let path = write_case(
+        "function_values",
+        "fn add_one(value: Int) -> Int:\n    value + 1\n\nfn apply(callback: (Int) -> Int, value: Int) -> Int:\n    callback(value)\n\nmain():\n    let answer = apply(add_one, 41)\n    println(\"{answer}\")\n",
+    );
+    let path_text = path.to_string_lossy().to_string();
+    let vm = run_cli(&["run-vm", &path_text]);
+    check_paths("function_values", &path, true);
+
+    assert_eq!(
+        vm.status.code(),
+        Some(0),
+        "function-value VM fixture failed:\n{}",
+        String::from_utf8_lossy(&vm.stderr)
+    );
+    assert_eq!(vm.stdout, b"42\n");
+}
+
+#[test]
 fn branch_ordering() {
     // Post-branch code must run AFTER the branch on both paths.
     check_source(

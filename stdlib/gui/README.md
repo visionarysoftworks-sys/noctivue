@@ -33,11 +33,14 @@ The platform-neutral modules describe GUI state and intent; they are not a
 claim that every catalogued widget is currently rendered or interactive.
 `renderer.nv` creates clipped basic surfaces, borders, labels, and toggle
 markers. `retained.nv` caches layout and draw lists and supports subtree
-invalidation. Windows `render_widgets` submits those basic visuals through GDI;
-the static `application.run(...)` opens a window, renders once, waits without
-busy-spinning, and closes on a close event. It does not yet expose an
-application event callback, rerender on state changes, or make the whole widget
-catalog interactive. The first adapter supports one native window per process;
+invalidation. Windows `render_widgets` submits those basic visuals through GDI.
+`application.run(...)` opens a window, renders once, waits without busy-spinning,
+and closes on a close event. `application.run_with_handler(...)` delivers
+decoded events to a named function, threads the current widget list through
+updates, redraws the returned list, and propagates handler errors while closing
+the window. The handler API supports named, non-capturing functions and
+widget-list state; general closure captures and arbitrary application-state
+types are not supported yet. The first adapter supports one native window per process;
 operations return zero on success and a nonzero Win32 status on failure. Other
 platform adapters are not implemented yet.
 
