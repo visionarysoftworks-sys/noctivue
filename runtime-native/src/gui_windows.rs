@@ -1,17 +1,18 @@
 //! Win32 host for the platform-neutral `stdlib/gui` contracts.
 
 use std::collections::{HashMap, VecDeque};
-use std::ffi::CStr;
+use std::ffi::{c_void, CStr};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use windows_sys::Win32::Foundation::{GetLastError, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    AddFontResourceExW, BeginPaint, CreateCompatibleDC, CreateFontW, CreateSolidBrush, DeleteDC,
-    DeleteObject, EndPaint, FillRect, GetObjectW, IntersectClipRect, RemoveFontResourceExW,
-    RestoreDC, SaveDC, ScreenToClient, SelectObject, SetBkMode, SetTextColor, StretchBlt, TextOutW,
-    BITMAP, FR_NOT_ENUM, FR_PRIVATE, HBITMAP, HDC, HGDIOBJ, PAINTSTRUCT, SRCCOPY, TRANSPARENT,
+    AddFontResourceExW, BeginPaint, CreateFontW, CreateSolidBrush, DeleteObject, EndPaint,
+    FillRect, IntersectClipRect, RemoveFontResourceExW, RestoreDC, SaveDC, ScreenToClient,
+    SelectObject, SetBkMode, SetTextColor, TextOutW, FR_NOT_ENUM, FR_PRIVATE, HDC, HGDIOBJ,
+    PAINTSTRUCT, TRANSPARENT,
 };
 use windows_sys::Win32::Graphics::Gdi::{InvalidateRect, UpdateWindow};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -27,15 +28,14 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect,
-    GetWindowTextLengthW, GetWindowTextW, IsDialogMessageW, IsWindow, LoadCursorW, LoadImageW,
-    PeekMessageW, PostQuitMessage, RegisterClassW, SetWindowPos, ShowWindow, TranslateMessage,
-    WaitMessage, BS_PUSHBUTTON, CS_HREDRAW, CS_VREDRAW, EN_CHANGE, ES_AUTOHSCROLL, IDC_ARROW,
-    IMAGE_BITMAP, LR_CREATEDIBSECTION, LR_LOADFROMFILE, MSG, PM_REMOVE, SWP_NOACTIVATE,
-    SWP_NOZORDER, SW_HIDE, SW_SHOW, WM_CAPTURECHANGED, WM_CHAR, WM_COMMAND, WM_DESTROY,
-    WM_DPICHANGED, WM_ERASEBKGND, WM_IME_COMPOSITION, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_QUIT,
-    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SIZE, WNDCLASSW, WS_BORDER, WS_CHILD, WS_EX_CONTROLPARENT,
-    WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VISIBLE,
+    GetWindowTextLengthW, GetWindowTextW, IsDialogMessageW, IsWindow, LoadCursorW, PeekMessageW,
+    PostQuitMessage, RegisterClassW, SetWindowPos, ShowWindow, TranslateMessage, WaitMessage,
+    BS_PUSHBUTTON, CS_HREDRAW, CS_VREDRAW, EN_CHANGE, ES_AUTOHSCROLL, IDC_ARROW, MSG, PM_REMOVE,
+    SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE, SW_SHOW, WM_CAPTURECHANGED, WM_CHAR, WM_COMMAND,
+    WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_IME_COMPOSITION, WM_KEYDOWN, WM_KEYUP,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_PAINT, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SIZE, WNDCLASSW, WS_BORDER, WS_CHILD,
+    WS_EX_CONTROLPARENT, WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VISIBLE,
 };
 
 const ERROR_INVALID_PARAMETER: i32 = 87;
@@ -44,6 +44,46 @@ const ERROR_INVALID_STATE: i32 = 5023;
 const ERROR_EVENT_QUEUE_OVERFLOW: i32 = 1816;
 const MAX_PENDING_EVENTS: usize = 4096;
 const ERROR_NOT_SUPPORTED: i32 = 50;
+
+#[repr(C)]
+struct GdiplusStartupInput {
+    version: u32,
+    debug_event_callback: *const c_void,
+    suppress_background_thread: i32,
+    suppress_external_codecs: i32,
+}
+
+#[link(name = "gdiplus")]
+extern "system" {
+    fn GdiplusStartup(
+        token: *mut usize,
+        input: *const GdiplusStartupInput,
+        output: *const c_void,
+    ) -> i32;
+    fn GdipLoadImageFromFile(filename: *const u16, image: *mut *mut c_void) -> i32;
+    fn GdipCreateFromHDC(hdc: HDC, graphics: *mut *mut c_void) -> i32;
+    fn GdipDrawImageRectI(
+        graphics: *mut c_void,
+        image: *mut c_void,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+    ) -> i32;
+    fn GdipDeleteGraphics(graphics: *mut c_void) -> i32;
+    fn GdipGetImageWidth(image: *mut c_void, width: *mut u32) -> i32;
+    fn GdipGetImageHeight(image: *mut c_void, height: *mut u32) -> i32;
+    #[cfg(test)]
+    fn GdipCreateBitmapFromScan0(
+        width: i32,
+        height: i32,
+        stride: i32,
+        pixel_format: i32,
+        scan0: *const u8,
+        bitmap: *mut *mut c_void,
+    ) -> i32;
+    fn GdipDisposeImage(image: *mut c_void) -> i32;
+}
 
 const EVENT_WINDOW_OPENED: i32 = 1;
 const EVENT_WINDOW_CLOSED: i32 = 2;
@@ -114,8 +154,6 @@ struct FontResource {
 #[derive(Clone, Copy)]
 struct ImageResource {
     handle: isize,
-    width: i32,
-    height: i32,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -366,14 +404,54 @@ unsafe fn destroy_owned_resources(
         }
     }
     for (_, image) in images {
-        if DeleteObject(image.handle as HGDIOBJ) == 0 {
-            record_dispatch_error(win32_error());
+        if GdipDisposeImage(image.handle as *mut c_void) != 0 {
+            record_dispatch_error(ERROR_INVALID_STATE);
         }
     }
 }
 
 fn wide(value: &str) -> Vec<u16> {
     value.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+fn resolve_bundled_asset_path(executable: &Path, path: &str) -> Result<PathBuf, i32> {
+    let relative = Path::new(path);
+    if relative.as_os_str().is_empty()
+        || relative.is_absolute()
+        || relative.components().any(|component| {
+            matches!(
+                component,
+                Component::ParentDir | Component::RootDir | Component::Prefix(_)
+            )
+        })
+    {
+        return Err(ERROR_INVALID_PARAMETER);
+    }
+    let executable_dir = executable
+        .parent()
+        .ok_or(ERROR_INVALID_PARAMETER)?
+        .canonicalize()
+        .map_err(|error| error.raw_os_error().unwrap_or(ERROR_INVALID_PARAMETER))?;
+    let asset_dir_path = executable_dir.join("assets");
+    let asset_dir_metadata = std::fs::symlink_metadata(&asset_dir_path)
+        .map_err(|error| error.raw_os_error().unwrap_or(ERROR_INVALID_PARAMETER))?;
+    if asset_dir_metadata.file_type().is_symlink() || !asset_dir_metadata.is_dir() {
+        return Err(ERROR_INVALID_PARAMETER);
+    }
+    let asset_dir = asset_dir_path
+        .canonicalize()
+        .map_err(|error| error.raw_os_error().unwrap_or(ERROR_INVALID_PARAMETER))?;
+    if !asset_dir.starts_with(&executable_dir) {
+        return Err(ERROR_INVALID_PARAMETER);
+    }
+    let resolved = asset_dir
+        .join(relative)
+        .canonicalize()
+        .map_err(|error| error.raw_os_error().unwrap_or(ERROR_INVALID_PARAMETER))?;
+    if !resolved.starts_with(&asset_dir) || !resolved.is_file() {
+        return Err(ERROR_INVALID_PARAMETER);
+    }
+    Ok(resolved)
 }
 
 unsafe fn read_cstr(value: *const u8) -> Result<String, i32> {
@@ -903,39 +981,24 @@ unsafe fn paint_window(hdc: HDC, damaged: &RECT) {
 }
 
 unsafe fn paint_image(hdc: HDC, bounds: RECT, image: &ImageResource) {
-    let source = CreateCompatibleDC(hdc);
-    if source.is_null() {
-        DRAW_ERROR.store(win32_error(), Ordering::Relaxed);
+    let mut graphics = std::ptr::null_mut();
+    if GdipCreateFromHDC(hdc, &mut graphics) != 0 || graphics.is_null() {
+        DRAW_ERROR.store(ERROR_INVALID_STATE, Ordering::Relaxed);
         return;
     }
-    let bitmap = image.handle as HBITMAP;
-    let previous = SelectObject(source, bitmap as HGDIOBJ);
-    if previous.is_null() || previous as isize == -1 {
-        DRAW_ERROR.store(win32_error(), Ordering::Relaxed);
-        DeleteDC(source);
-        return;
-    }
-    let succeeded = StretchBlt(
-        hdc,
+    let result = GdipDrawImageRectI(
+        graphics,
+        image.handle as *mut c_void,
         bounds.left,
         bounds.top,
         bounds.right - bounds.left,
         bounds.bottom - bounds.top,
-        source,
-        0,
-        0,
-        image.width,
-        image.height,
-        SRCCOPY,
     );
-    if succeeded == 0 {
-        DRAW_ERROR.store(win32_error(), Ordering::Relaxed);
+    if result != 0 {
+        DRAW_ERROR.store(ERROR_INVALID_STATE, Ordering::Relaxed);
     }
-    if SelectObject(source, previous).is_null() {
-        DRAW_ERROR.store(win32_error(), Ordering::Relaxed);
-    }
-    if DeleteDC(source) == 0 {
-        DRAW_ERROR.store(win32_error(), Ordering::Relaxed);
+    if GdipDeleteGraphics(graphics) != 0 {
+        DRAW_ERROR.store(ERROR_INVALID_STATE, Ordering::Relaxed);
     }
 }
 
@@ -1623,7 +1686,25 @@ pub unsafe extern "C" fn noctivue_gui_font_create_bundled(
         Ok(path) => path,
         Err(error) => return -error,
     };
-    create_font_resource(&family, Some(&path), size, weight, italic)
+    let extension = Path::new(&path)
+        .extension()
+        .and_then(std::ffi::OsStr::to_str)
+        .unwrap_or("");
+    if !extension.eq_ignore_ascii_case("ttf") && !extension.eq_ignore_ascii_case("otf") {
+        return -ERROR_NOT_SUPPORTED;
+    }
+    let executable = match std::env::current_exe() {
+        Ok(path) => path,
+        Err(error) => return -error.raw_os_error().unwrap_or(ERROR_INVALID_STATE),
+    };
+    let path = match resolve_bundled_asset_path(&executable, &path) {
+        Ok(path) => path,
+        Err(error) => return -error,
+    };
+    match path.to_str() {
+        Some(path) => create_font_resource(&family, Some(path), size, weight, italic),
+        None => -ERROR_INVALID_PARAMETER,
+    }
 }
 
 #[no_mangle]
@@ -1673,8 +1754,60 @@ pub unsafe extern "C" fn noctivue_gui_font_release(id: i32) -> i32 {
     }
 }
 
-/// Load a bundled BMP from the process working directory into an owned bitmap.
-/// Other image formats are deliberately unsupported by this GDI-only backend.
+fn supported_image_extension(path: &str) -> bool {
+    std::path::Path::new(path)
+        .extension()
+        .and_then(std::ffi::OsStr::to_str)
+        .is_some_and(|extension| {
+            ["bmp", "png", "jpg", "jpeg", "gif", "tif", "tiff"]
+                .iter()
+                .any(|supported| extension.eq_ignore_ascii_case(supported))
+        })
+}
+
+fn gdiplus_token() -> Result<usize, i32> {
+    static TOKEN: OnceLock<Result<usize, i32>> = OnceLock::new();
+    *TOKEN.get_or_init(|| unsafe {
+        let input = GdiplusStartupInput {
+            version: 1,
+            debug_event_callback: std::ptr::null(),
+            suppress_background_thread: 0,
+            suppress_external_codecs: 0,
+        };
+        let mut token = 0;
+        if GdiplusStartup(&mut token, &input, std::ptr::null()) == 0 {
+            Ok(token)
+        } else {
+            Err(ERROR_NOT_SUPPORTED)
+        }
+    })
+}
+
+unsafe fn load_gdiplus_image(path: &str) -> Result<isize, i32> {
+    gdiplus_token()?;
+    let wide_path = wide(path);
+    let mut image = std::ptr::null_mut();
+    let status = GdipLoadImageFromFile(wide_path.as_ptr(), &mut image);
+    if status != 0 || image.is_null() {
+        if !image.is_null() {
+            GdipDisposeImage(image);
+        }
+        return Err(ERROR_NOT_SUPPORTED);
+    }
+    let mut width = 0;
+    let mut height = 0;
+    if GdipGetImageWidth(image, &mut width) != 0
+        || GdipGetImageHeight(image, &mut height) != 0
+        || width == 0
+        || height == 0
+    {
+        GdipDisposeImage(image);
+        return Err(ERROR_INVALID_STATE);
+    }
+    Ok(image as isize)
+}
+
+/// Load a bundled image from the executable's `assets` directory into an owned bitmap.
 #[no_mangle]
 pub unsafe extern "C" fn noctivue_gui_image_load(path: *const u8) -> i32 {
     if let Err(error) = current_window_dpi() {
@@ -1684,75 +1817,46 @@ pub unsafe extern "C" fn noctivue_gui_image_load(path: *const u8) -> i32 {
         Ok(path) => path,
         Err(error) => return -error,
     };
-    let extension = std::path::Path::new(&path)
-        .extension()
-        .and_then(std::ffi::OsStr::to_str)
-        .unwrap_or("");
-    if !extension.eq_ignore_ascii_case("bmp") {
+    if !supported_image_extension(&path) {
         return -ERROR_NOT_SUPPORTED;
     }
-    let wide_path = wide(&path);
-    let bitmap = LoadImageW(
-        std::ptr::null_mut(),
-        wide_path.as_ptr(),
-        IMAGE_BITMAP,
-        0,
-        0,
-        LR_LOADFROMFILE | LR_CREATEDIBSECTION,
-    ) as HBITMAP;
-    if bitmap.is_null() {
-        return -win32_error();
-    }
-    let mut dimensions = BITMAP {
-        bmType: 0,
-        bmWidth: 0,
-        bmHeight: 0,
-        bmWidthBytes: 0,
-        bmPlanes: 0,
-        bmBitsPixel: 0,
-        bmBits: std::ptr::null_mut(),
+    let executable = match std::env::current_exe() {
+        Ok(path) => path,
+        Err(error) => return -error.raw_os_error().unwrap_or(ERROR_INVALID_STATE),
     };
-    if GetObjectW(
-        bitmap as HGDIOBJ,
-        std::mem::size_of::<BITMAP>() as i32,
-        (&mut dimensions as *mut BITMAP).cast(),
-    ) == 0
-        || dimensions.bmWidth <= 0
-        || dimensions.bmHeight <= 0
-    {
-        let error = win32_error();
-        DeleteObject(bitmap as HGDIOBJ);
-        return -error;
-    }
+    let path = match resolve_bundled_asset_path(&executable, &path) {
+        Ok(path) => path,
+        Err(error) => return -error,
+    };
+    let Some(path) = path.to_str() else {
+        return -ERROR_INVALID_PARAMETER;
+    };
+    let image = match load_gdiplus_image(path) {
+        Ok(image) => image,
+        Err(error) => return -error,
+    };
     let id = match NEXT_IMAGE_ID
         .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
     {
         Ok(id) if id > 0 => id,
         _ => {
-            DeleteObject(bitmap as HGDIOBJ);
+            GdipDisposeImage(image as *mut c_void);
             return -ERROR_INVALID_STATE;
         }
     };
     match window_state().lock() {
         Ok(mut guard) => match guard.as_mut() {
             Some(state) if state.open => {
-                state.images.insert(
-                    id,
-                    ImageResource {
-                        handle: bitmap as isize,
-                        width: dimensions.bmWidth,
-                        height: dimensions.bmHeight,
-                    },
-                );
+                state.images.insert(id, ImageResource { handle: image });
                 id
             }
             _ => {
-                DeleteObject(bitmap as HGDIOBJ);
+                GdipDisposeImage(image as *mut c_void);
                 -ERROR_INVALID_STATE
             }
         },
         Err(_) => {
-            DeleteObject(bitmap as HGDIOBJ);
+            GdipDisposeImage(image as *mut c_void);
             -ERROR_INVALID_STATE
         }
     }
@@ -1784,8 +1888,8 @@ pub unsafe extern "C" fn noctivue_gui_image_release(id: i32) -> i32 {
                 let Some(image) = state.images.get(&id).copied() else {
                     return ERROR_INVALID_PARAMETER;
                 };
-                if DeleteObject(image.handle as HGDIOBJ) == 0 {
-                    return win32_error();
+                if GdipDisposeImage(image.handle as *mut c_void) != 0 {
+                    return ERROR_INVALID_STATE;
                 }
                 state.images.remove(&id);
                 0
@@ -2081,6 +2185,23 @@ pub unsafe extern "C" fn noctivue_gui_draw_text_with_font(
 
 #[no_mangle]
 pub unsafe extern "C" fn noctivue_gui_present() -> i32 {
+    present_with_damage(None)
+}
+
+#[no_mangle]
+pub extern "C" fn noctivue_gui_present_region(x: i64, y: i64, width: i64, height: i64) -> i32 {
+    let dpi = match current_window_dpi() {
+        Ok(dpi) => dpi,
+        Err(error) => return error,
+    };
+    let damage = match scaled_rect(x, y, width, height, dpi) {
+        Ok(damage) => damage,
+        Err(error) => return error,
+    };
+    unsafe { present_with_damage(Some(damage)) }
+}
+
+unsafe fn present_with_damage(damage: Option<RECT>) -> i32 {
     DRAW_ERROR.store(0, Ordering::Relaxed);
     let (hwnd, frame_is_cached) = match window_state().lock() {
         Ok(guard) => match guard.as_ref() {
@@ -2095,7 +2216,11 @@ pub unsafe extern "C" fn noctivue_gui_present() -> i32 {
     if frame_is_cached {
         return 0;
     }
-    if InvalidateRect(hwnd, std::ptr::null(), 1) == 0 || UpdateWindow(hwnd) == 0 {
+    let invalidated = match damage {
+        Some(ref rect) => InvalidateRect(hwnd, rect, 1),
+        None => InvalidateRect(hwnd, std::ptr::null(), 1),
+    };
+    if invalidated == 0 || UpdateWindow(hwnd) == 0 {
         return win32_error();
     }
     let draw_error = DRAW_ERROR.load(Ordering::Relaxed);
@@ -2282,8 +2407,8 @@ pub unsafe extern "C" fn noctivue_gui_window_close() -> i32 {
 mod tests {
     use super::*;
     use windows_sys::Win32::Graphics::Gdi::{
-        CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, GetDC, GetPixel, ReleaseDC,
-        SelectObject, HBITMAP,
+        CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, GetDC, GetObjectW, GetPixel,
+        ReleaseDC, SelectObject, BITMAP, HBITMAP,
     };
 
     static WINDOW_TEST_LOCK: Mutex<()> = Mutex::new(());
@@ -2325,6 +2450,17 @@ mod tests {
             event_error: None,
             pointer_captured: false,
         }
+    }
+
+    unsafe fn test_gdiplus_image() -> isize {
+        gdiplus_token().unwrap();
+        let mut image = std::ptr::null_mut();
+        assert_eq!(
+            GdipCreateBitmapFromScan0(3, 2, 0, 0x0026_200a, std::ptr::null(), &mut image),
+            0
+        );
+        assert!(!image.is_null());
+        image as isize
     }
 
     #[test]
@@ -2481,11 +2617,7 @@ mod tests {
         let _serial = WINDOW_TEST_LOCK.lock().unwrap();
         *window_state().lock().unwrap() = Some(test_window_state());
         unsafe {
-            let screen = GetDC(std::ptr::null_mut());
-            assert!(!screen.is_null());
-            let bitmap = CreateCompatibleBitmap(screen, 3, 2);
-            assert!(!bitmap.is_null());
-            ReleaseDC(std::ptr::null_mut(), screen);
+            let image = test_gdiplus_image();
             let image_id = 91_001;
             window_state()
                 .lock()
@@ -2493,14 +2625,7 @@ mod tests {
                 .as_mut()
                 .unwrap()
                 .images
-                .insert(
-                    image_id,
-                    ImageResource {
-                        handle: bitmap as isize,
-                        width: 3,
-                        height: 2,
-                    },
-                );
+                .insert(image_id, ImageResource { handle: image });
 
             assert_eq!(noctivue_gui_draw_image(image_id, 0, 0, 12, 8), 0);
             assert_eq!(
@@ -2533,15 +2658,57 @@ mod tests {
         *window_state().lock().unwrap() = Some(test_window_state());
         unsafe {
             assert_eq!(
-                noctivue_gui_image_load(b"not-an-image.png\0".as_ptr()),
+                noctivue_gui_image_load(b"not-an-image.tga\0".as_ptr()),
                 -ERROR_NOT_SUPPORTED
             );
             assert!(
-                noctivue_gui_image_load(b"missing-test-image.bmp\0".as_ptr()) < 0,
-                "a missing BMP must produce an explicit acquisition error"
+                noctivue_gui_image_load(b"missing-test-image.png\0".as_ptr()) < 0,
+                "a missing supported image must produce an explicit acquisition error"
             );
         }
+
         *window_state().lock().unwrap() = None;
+    }
+
+    #[test]
+    fn supported_image_extensions_are_case_insensitive() {
+        for path in [
+            "image.bmp",
+            "image.PNG",
+            "image.jpeg",
+            "image.GIF",
+            "image.tiff",
+        ] {
+            assert!(supported_image_extension(path), "{path}");
+        }
+        assert!(!supported_image_extension("image.svg"));
+    }
+
+    #[test]
+    fn gdiplus_loads_a_bundled_format_png_fixture() {
+        let _serial = WINDOW_TEST_LOCK.lock().unwrap();
+        let path = std::env::temp_dir().join(format!(
+            "noctivue-gui-image-{}-{}.png",
+            std::process::id(),
+            NEXT_IMAGE_ID.fetch_add(1, Ordering::Relaxed)
+        ));
+        let png = [
+            0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48,
+            0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00,
+            0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0b, 0x49, 0x44, 0x41, 0x54, 0x78,
+            0x9c, 0x63, 0x60, 0x00, 0x02, 0x00, 0x00, 0x05, 0x00, 0x01, 0xa5, 0xf6, 0x45, 0x40,
+            0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+        ];
+        std::fs::write(&path, png).unwrap();
+        let image = unsafe { load_gdiplus_image(path.to_str().unwrap()) };
+        match image {
+            Ok(image) => assert_eq!(unsafe { GdipDisposeImage(image as *mut c_void) }, 0),
+            Err(error) => {
+                std::fs::remove_file(path).unwrap();
+                panic!("GDI+ should decode the PNG fixture, got error {error}");
+            }
+        }
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]
@@ -2564,12 +2731,6 @@ mod tests {
                 wide("Arial").as_ptr(),
             );
             assert!(!font.is_null());
-            let screen = GetDC(std::ptr::null_mut());
-            assert!(!screen.is_null());
-            let bitmap = CreateCompatibleBitmap(screen, 3, 2);
-            assert!(!bitmap.is_null());
-            ReleaseDC(std::ptr::null_mut(), screen);
-
             let mut fonts = HashMap::new();
             fonts.insert(
                 1,
@@ -2582,9 +2743,7 @@ mod tests {
             images.insert(
                 1,
                 ImageResource {
-                    handle: bitmap as isize,
-                    width: 3,
-                    height: 2,
+                    handle: test_gdiplus_image(),
                 },
             );
             destroy_owned_resources(fonts, images);
@@ -2601,14 +2760,6 @@ mod tests {
             assert_eq!(
                 GetObjectW(
                     font as HGDIOBJ,
-                    std::mem::size_of::<BITMAP>() as i32,
-                    (&mut details as *mut BITMAP).cast(),
-                ),
-                0
-            );
-            assert_eq!(
-                GetObjectW(
-                    bitmap as HGDIOBJ,
                     std::mem::size_of::<BITMAP>() as i32,
                     (&mut details as *mut BITMAP).cast(),
                 ),
@@ -2650,6 +2801,28 @@ mod tests {
             rect(1, 0, i64::MAX, 1),
             Err(ERROR_INVALID_PARAMETER)
         ));
+    }
+
+    #[test]
+    fn bundled_assets_resolve_next_to_the_executable_and_reject_escape() {
+        let id = NEXT_IMAGE_ID.fetch_add(1, Ordering::Relaxed);
+        let root =
+            std::env::temp_dir().join(format!("noctivue-gui-assets-{}-{id}", std::process::id()));
+        let asset = root.join("assets").join("images").join("icon.bmp");
+        std::fs::create_dir_all(asset.parent().unwrap()).unwrap();
+        std::fs::write(&asset, b"fixture").unwrap();
+
+        let executable = root.join("app.exe");
+        assert_eq!(
+            resolve_bundled_asset_path(&executable, "images/icon.bmp"),
+            Ok(asset.canonicalize().unwrap())
+        );
+        assert_eq!(
+            resolve_bundled_asset_path(&executable, "../outside.bmp"),
+            Err(ERROR_INVALID_PARAMETER)
+        );
+        assert!(resolve_bundled_asset_path(&executable, "missing.bmp").is_err());
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

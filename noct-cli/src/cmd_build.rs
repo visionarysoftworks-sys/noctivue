@@ -94,6 +94,9 @@ fn usage() {
     eprintln!("  --offline: never fetch; a dependency missing from the store is an error");
     eprintln!("  --index <dir>: fetch a locked dependency missing from the store while building");
     eprintln!(
+        "  assets/: copied beside native executables and resolved as the bundled-resource root"
+    );
+    eprintln!(
         "  --backend <name>: select codegen (default: auto; explicit backends never fall back)"
     );
     eprintln!("  --intent <name>: development, short-lived, performance, compute, production, low-latency, benchmark-selected, profile-guided, or jit");
@@ -152,6 +155,172 @@ fn create_artifact_parent(path: &Path) -> Result<(), String> {
             parent.display()
         )
     })
+}
+
+fn copy_bundled_assets(project_root: &Path, out_path: &Path) -> Result<Option<PathBuf>, String> {
+    let source = project_root.join("assets");
+    let source_metadata = match std::fs::symlink_metadata(&source) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(format!(
+                "cannot inspect bundled assets directory {}: {error}",
+                source.display()
+            ))
+        }
+    };
+    if source_metadata.file_type().is_symlink() || !source_metadata.is_dir() {
+        return Err(format!(
+            "bundled assets path {} must be a real directory",
+            source.display()
+        ));
+    }
+    let source = source.canonicalize().map_err(|error| {
+        format!(
+            "cannot resolve bundled assets directory {}: {error}",
+            source.display()
+        )
+    })?;
+    let output_parent = out_path
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let destination = output_parent.join("assets");
+    let parent = output_parent.canonicalize().map_err(|error| {
+        format!(
+            "cannot resolve executable output directory {}: {error}",
+            output_parent.display()
+        )
+    })?;
+    let destination_identity = parent.join("assets");
+    match std::fs::symlink_metadata(&destination) {
+        Ok(metadata) => {
+            if metadata.file_type().is_symlink() || !metadata.is_dir() {
+                return Err(format!(
+                    "bundled asset destination {} must be a real directory",
+                    destination.display()
+                ));
+            }
+            let destination_root = destination.canonicalize().map_err(|error| {
+                format!(
+                    "cannot resolve bundled asset destination {}: {error}",
+                    destination.display()
+                )
+            })?;
+            if destination_root == source {
+                return Ok(None);
+            }
+            if destination_root.starts_with(&source) || source.starts_with(&destination_root) {
+                return Err(
+                    "bundled asset source and destination directories must not overlap".into(),
+                );
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            if destination_identity.starts_with(&source)
+                || source.starts_with(&destination_identity)
+            {
+                return Err(
+                    "bundled asset source and destination directories must not overlap".into(),
+                );
+            }
+        }
+        Err(error) => {
+            return Err(format!(
+                "cannot inspect bundled asset destination {}: {error}",
+                destination.display()
+            ));
+        }
+    }
+    copy_asset_directory(&source, &destination)?;
+    Ok(Some(destination))
+}
+
+fn copy_asset_directory(source: &Path, destination: &Path) -> Result<(), String> {
+    match std::fs::symlink_metadata(destination) {
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
+            return Err(format!(
+                "bundled asset destination {} must be a real directory",
+                destination.display()
+            ));
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            std::fs::create_dir(destination).map_err(|error| {
+                format!(
+                    "cannot create bundled asset destination {}: {error}",
+                    destination.display()
+                )
+            })?;
+        }
+        Err(error) => {
+            return Err(format!(
+                "cannot inspect bundled asset destination {}: {error}",
+                destination.display()
+            ));
+        }
+    }
+    let entries = std::fs::read_dir(source).map_err(|error| {
+        format!(
+            "cannot read bundled assets directory {}: {error}",
+            source.display()
+        )
+    })?;
+    for entry in entries {
+        let entry = entry.map_err(|error| {
+            format!(
+                "cannot read an entry in bundled assets directory {}: {error}",
+                source.display()
+            )
+        })?;
+        let source_path = entry.path();
+        let destination_path = destination.join(entry.file_name());
+        let file_type = entry.file_type().map_err(|error| {
+            format!(
+                "cannot inspect bundled asset {}: {error}",
+                source_path.display()
+            )
+        })?;
+        if file_type.is_symlink() {
+            return Err(format!(
+                "bundled asset {} must not be a symbolic link",
+                source_path.display()
+            ));
+        }
+        if file_type.is_dir() {
+            copy_asset_directory(&source_path, &destination_path)?;
+        } else if file_type.is_file() {
+            match std::fs::symlink_metadata(&destination_path) {
+                Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
+                    return Err(format!(
+                        "bundled asset destination {} must be a regular file",
+                        destination_path.display()
+                    ));
+                }
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    return Err(format!(
+                        "cannot inspect bundled asset destination {}: {error}",
+                        destination_path.display()
+                    ));
+                }
+            }
+            std::fs::copy(&source_path, &destination_path).map_err(|error| {
+                format!(
+                    "cannot copy bundled asset {} to {}: {error}",
+                    source_path.display(),
+                    destination_path.display()
+                )
+            })?;
+        } else {
+            return Err(format!(
+                "bundled asset {} is not a regular file or directory",
+                source_path.display()
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn object_extension(target: Option<&str>) -> &'static str {
@@ -444,7 +613,7 @@ pub fn run(args: &[String]) -> i32 {
     let program = resolver::resolve(program, &mut sink);
     let module = typeck::typecheck(program, &mut sink);
     if sink.has_errors() {
-        crate::cmd_run::print_diagnostics_multi(&files, &sink);
+        crate::cmd_run::print_diagnostics_multi(&files, &source, &sink);
         return 1;
     }
     // Phase 5/M4: native code has no task runtime yet — compiling a
@@ -800,6 +969,23 @@ pub fn run(args: &[String]) -> i32 {
                 built_exe.display(),
                 out_path.display()
             );
+            return 1;
+        }
+    }
+    let project_root = match std::env::current_dir() {
+        Ok(path) => path,
+        Err(error) => {
+            eprintln!("noct build: cannot resolve project directory: {error}");
+            return 1;
+        }
+    };
+    match copy_bundled_assets(&project_root, &out_path) {
+        Ok(Some(assets_path)) => {
+            println!("copied bundled assets to {}", assets_path.display());
+        }
+        Ok(None) => {}
+        Err(error) => {
+            eprintln!("noct build: {error}");
             return 1;
         }
     }
@@ -1297,6 +1483,34 @@ mod tests {
         };
         assert!(check_runtime_collisions(Path::new("app.exe"), &[runtime]).is_err());
         assert!(check_runtime_collisions(Path::new("app"), &[]).is_ok());
+    }
+
+    #[test]
+    fn bundled_assets_are_copied_beside_the_executable() {
+        let id = COUNTER.fetch_add(1, Ordering::SeqCst);
+        let project = std::env::temp_dir().join(format!(
+            "noctivue-bundled-assets-test-{}-{id}",
+            std::process::id()
+        ));
+        let asset = project.join("assets").join("images").join("sample.bmp");
+        let output_dir = project.join("dist");
+        std::fs::create_dir_all(asset.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(&output_dir).unwrap();
+        std::fs::write(&asset, b"fixture image").unwrap();
+
+        let output = output_dir.join("app.exe");
+        let copied = copy_bundled_assets(&project, &output).unwrap();
+        assert_eq!(copied, Some(output_dir.join("assets")));
+        assert_eq!(
+            std::fs::read(output_dir.join("assets").join("images").join("sample.bmp")).unwrap(),
+            b"fixture image"
+        );
+
+        assert_eq!(
+            copy_bundled_assets(&project, &project.join("app.exe")).unwrap(),
+            None
+        );
+        std::fs::remove_dir_all(project).unwrap();
     }
 
     #[test]

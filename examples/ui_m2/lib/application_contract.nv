@@ -39,6 +39,36 @@ main():
                     assert(false, "handler state update failed: {message}")
         Err(message):
             assert(false, "activation event decoding failed: {message}")
+    let checkbox = widget.check_box(bounds, "Accept")
+    match application.dispatch_event(Input(PointerDown(10, 10, PointerPrimary)), [checkbox], update_on_activate):
+        Ok(Some(pressed_widgets)):
+            assert(pressed_widgets[0].state.hovered && pressed_widgets[0].state.pressed, "pointer-down should update the topmost widget's hover and pressed state")
+            match application.dispatch_event(Input(PointerUp(10, 10, PointerPrimary)), pressed_widgets, update_on_activate):
+                Ok(Some(released_widgets)):
+                    assert(!released_widgets[0].state.pressed && released_widgets[0].state.checked, "primary release inside a checkbox should toggle it")
+                _:
+                    assert(false, "pointer-up should continue with updated widget state")
+        _:
+            assert(false, "pointer-down should continue with updated widget state")
+    match application.dispatch_event(Input(PointerDown(10, 10, PointerPrimary)), [checkbox], update_on_activate):
+        Ok(Some(pressed_widgets)):
+            match application.dispatch_event(Input(PointerUp(150, 50, PointerPrimary)), pressed_widgets, update_on_activate):
+                Ok(Some(released_widgets)):
+                    assert(!released_widgets[0].state.checked && !released_widgets[0].state.pressed, "releasing outside the pressed widget must not activate it")
+                _:
+                    assert(false, "outside pointer-up should continue with updated widget state")
+        _:
+            assert(false, "pointer-down should continue with updated widget state")
+    let focused_checkbox = widget.with_interaction(checkbox, true, false, false)
+    match application.dispatch_event(Input(KeyDown("Space")), [focused_checkbox], update_on_activate):
+        Ok(Some(pressed_widgets)):
+            match application.dispatch_event(Input(KeyUp("Space")), pressed_widgets, update_on_activate):
+                Ok(Some(released_widgets)):
+                    assert(!released_widgets[0].state.pressed && released_widgets[0].state.checked, "Space should toggle the focused checkbox on key release")
+                _:
+                    assert(false, "Space key-up should continue with updated widget state")
+        _:
+            assert(false, "Space key-down should continue with updated widget state")
     match events.decode_native_event(2, 0, 0, 0, ""):
         Ok(event):
             match application.dispatch_event(event, [initial], reject_event):
@@ -90,4 +120,22 @@ main():
                     assert(false, "retained handler should invalidate successfully: {message}")
         Err(message):
             assert(false, "activation event decoding failed: {message}")
+    let checkbox = widget.check_box(bounds, "Accept")
+    let interaction_constraints = layout.box_constraints(0, 200, 0, 80)
+    var interaction_tree = retained.empty()
+    match retained.add_node(interaction_tree, 2, 0, checkbox, layout.vertical_layout(0, 0), interaction_constraints):
+        Ok(next):
+            interaction_tree = next
+        Err(message):
+            assert(false, "retained checkbox should be added: {message}")
+    match application.dispatch_retained_event(Input(PointerDown(10, 10, PointerPrimary)), interaction_tree, invalidate_on_activate):
+        Ok(Some(pressed_tree)):
+            assert(pressed_tree.nodes[0].widget.state.pressed, "retained pointer-down should update widget interaction state")
+            match application.dispatch_retained_event(Input(PointerUp(10, 10, PointerPrimary)), pressed_tree, invalidate_on_activate):
+                Ok(Some(released_tree)):
+                    assert(!released_tree.nodes[0].widget.state.pressed && released_tree.nodes[0].widget.state.checked, "retained pointer-up should toggle a checkbox inside its bounds")
+                _:
+                    assert(false, "retained pointer-up should continue the UI loop")
+        _:
+            assert(false, "retained pointer-down should continue the UI loop")
     println("ui-m2 application contract ok")

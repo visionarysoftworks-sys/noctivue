@@ -103,9 +103,14 @@ export struct WidgetState:
     checked: Bool
     expanded: Bool
     visible: Bool
+    sensitive: Bool
+    focused: Bool
+    hovered: Bool
+    pressed: Bool
     selected_index: Int
     minimum: Int
     maximum: Int
+    range_value: Int
 
 export struct Widget:
     kind: WidgetKind
@@ -117,6 +122,8 @@ export struct Widget:
     focusable: Bool
     state: WidgetState
     style: design::WidgetStyle
+    image_id: Int32
+    font_id: Int32
 
 fn make_widget(kind: WidgetKind, bounds: canvas::Rect, text: String, role: AccessibilityRole, focusable: Bool) -> Widget:
     Widget {
@@ -133,14 +140,24 @@ fn make_widget(kind: WidgetKind, bounds: canvas::Rect, text: String, role: Acces
     checked: false,
     expanded: false,
     visible: true,
+    sensitive: false,
+    focused: false,
+    hovered: false,
+    pressed: false,
     selected_index: -1,
     minimum: 0,
     maximum: 100,
+    range_value: 0,
 },
     style: design.widget_style(design.light_tokens()),
+    image_id: 0,
+    font_id: 0,
 }
 
 fn rebuild(widget: Widget, bounds: canvas::Rect, text: String, accessible_name: String, enabled: Bool, focusable: Bool, state: WidgetState, style: design::WidgetStyle) -> Widget:
+    rebuild_with_resources(widget, bounds, text, accessible_name, enabled, focusable, state, style, widget.image_id, widget.font_id)
+
+fn rebuild_with_resources(widget: Widget, bounds: canvas::Rect, text: String, accessible_name: String, enabled: Bool, focusable: Bool, state: WidgetState, style: design::WidgetStyle, image_id: Int32, font_id: Int32) -> Widget:
     Widget {
     kind: widget.kind,
     bounds: bounds,
@@ -151,6 +168,8 @@ fn rebuild(widget: Widget, bounds: canvas::Rect, text: String, accessible_name: 
     focusable: focusable,
     state: state,
     style: style,
+    image_id: image_id,
+    font_id: font_id,
 }
 
 export fn panel(bounds: canvas::Rect) -> Widget:
@@ -187,7 +206,10 @@ export fn text_area(bounds: canvas::Rect, label_text: String, placeholder: Strin
     with_placeholder(make_widget(TextArea, bounds, label_text, EditableText, true), placeholder)
 
 export fn password_field(bounds: canvas::Rect, label_text: String, placeholder: String) -> Widget:
-    with_placeholder(make_widget(PasswordField, bounds, label_text, EditableText, true), placeholder)
+    with_sensitive(
+    with_placeholder(make_widget(PasswordField, bounds, label_text, EditableText, true), placeholder),
+    true,
+)
 
 export fn search_field(bounds: canvas::Rect, placeholder: String) -> Widget:
     with_placeholder(make_widget(SearchField, bounds, "Search", EditableText, true), placeholder)
@@ -482,9 +504,14 @@ export fn with_value(widget: Widget, value: String) -> Widget:
     checked: widget.state.checked,
     expanded: widget.state.expanded,
     visible: widget.state.visible,
+    sensitive: widget.state.sensitive,
+    focused: widget.state.focused,
+    hovered: widget.state.hovered,
+    pressed: widget.state.pressed,
     selected_index: widget.state.selected_index,
     minimum: widget.state.minimum,
     maximum: widget.state.maximum,
+    range_value: widget.state.range_value,
 }
     rebuild(
     widget,
@@ -504,9 +531,41 @@ export fn with_placeholder(widget: Widget, placeholder: String) -> Widget:
     checked: widget.state.checked,
     expanded: widget.state.expanded,
     visible: widget.state.visible,
+    sensitive: widget.state.sensitive,
+    focused: widget.state.focused,
+    hovered: widget.state.hovered,
+    pressed: widget.state.pressed,
     selected_index: widget.state.selected_index,
     minimum: widget.state.minimum,
     maximum: widget.state.maximum,
+    range_value: widget.state.range_value,
+}
+    rebuild(
+    widget,
+    widget.bounds,
+    widget.text,
+    widget.accessible_name,
+    widget.enabled,
+    widget.focusable,
+    state,
+    widget.style,
+)
+
+export fn with_sensitive(widget: Widget, sensitive: Bool) -> Widget:
+    let state = WidgetState {
+    value: widget.state.value,
+    placeholder: widget.state.placeholder,
+    checked: widget.state.checked,
+    expanded: widget.state.expanded,
+    visible: widget.state.visible,
+    sensitive: sensitive,
+    focused: widget.state.focused,
+    hovered: widget.state.hovered,
+    pressed: widget.state.pressed,
+    selected_index: widget.state.selected_index,
+    minimum: widget.state.minimum,
+    maximum: widget.state.maximum,
+    range_value: widget.state.range_value,
 }
     rebuild(
     widget,
@@ -526,9 +585,14 @@ export fn with_checked(widget: Widget, checked: Bool) -> Widget:
     checked: checked,
     expanded: widget.state.expanded,
     visible: widget.state.visible,
+    sensitive: widget.state.sensitive,
+    focused: widget.state.focused,
+    hovered: widget.state.hovered,
+    pressed: widget.state.pressed,
     selected_index: widget.state.selected_index,
     minimum: widget.state.minimum,
     maximum: widget.state.maximum,
+    range_value: widget.state.range_value,
 }
     rebuild(
     widget,
@@ -548,9 +612,14 @@ export fn with_expanded(widget: Widget, expanded: Bool) -> Widget:
     checked: widget.state.checked,
     expanded: expanded,
     visible: widget.state.visible,
+    sensitive: widget.state.sensitive,
+    focused: widget.state.focused,
+    hovered: widget.state.hovered,
+    pressed: widget.state.pressed,
     selected_index: widget.state.selected_index,
     minimum: widget.state.minimum,
     maximum: widget.state.maximum,
+    range_value: widget.state.range_value,
 }
     rebuild(
     widget,
@@ -570,9 +639,41 @@ export fn with_visible(widget: Widget, visible: Bool) -> Widget:
     checked: widget.state.checked,
     expanded: widget.state.expanded,
     visible: visible,
+    sensitive: widget.state.sensitive,
+    focused: widget.state.focused,
+    hovered: widget.state.hovered,
+    pressed: widget.state.pressed,
     selected_index: widget.state.selected_index,
     minimum: widget.state.minimum,
     maximum: widget.state.maximum,
+    range_value: widget.state.range_value,
+}
+    rebuild(
+    widget,
+    widget.bounds,
+    widget.text,
+    widget.accessible_name,
+    widget.enabled,
+    widget.focusable,
+    state,
+    widget.style,
+)
+
+export fn with_interaction(widget: Widget, focused: Bool, hovered: Bool, pressed: Bool) -> Widget:
+    let state = WidgetState {
+    value: widget.state.value,
+    placeholder: widget.state.placeholder,
+    checked: widget.state.checked,
+    expanded: widget.state.expanded,
+    visible: widget.state.visible,
+    sensitive: widget.state.sensitive,
+    focused: focused,
+    hovered: hovered,
+    pressed: pressed,
+    selected_index: widget.state.selected_index,
+    minimum: widget.state.minimum,
+    maximum: widget.state.maximum,
+    range_value: widget.state.range_value,
 }
     rebuild(
     widget,
@@ -592,9 +693,14 @@ export fn with_selected_index(widget: Widget, selected_index: Int) -> Widget:
     checked: widget.state.checked,
     expanded: widget.state.expanded,
     visible: widget.state.visible,
+    sensitive: widget.state.sensitive,
+    focused: widget.state.focused,
+    hovered: widget.state.hovered,
+    pressed: widget.state.pressed,
     selected_index: selected_index,
     minimum: widget.state.minimum,
     maximum: widget.state.maximum,
+    range_value: widget.state.range_value,
 }
     rebuild(
     widget,
@@ -623,9 +729,14 @@ fn with_range(widget: Widget, minimum: Int, maximum: Int, value: Int) -> Result<
     checked: widget.state.checked,
     expanded: widget.state.expanded,
     visible: widget.state.visible,
+    sensitive: widget.state.sensitive,
+    focused: widget.state.focused,
+    hovered: widget.state.hovered,
+    pressed: widget.state.pressed,
     selected_index: widget.state.selected_index,
     minimum: minimum,
     maximum: maximum,
+    range_value: clamped,
 }
         Ok(rebuild(
     widget,
@@ -649,6 +760,43 @@ export fn with_style(widget: Widget, style: design::WidgetStyle) -> Widget:
     widget.state,
     style,
 )
+
+export fn with_image(widget: Widget, image_id: Int32) -> Result<Widget, String>:
+    if widget.role != ImageRole:
+        Err("image resources can only be bound to image-role widgets")
+    else:
+        if image_id <= 0:
+            Err("image resource id must be positive")
+        else:
+            Ok(rebuild_with_resources(
+                widget,
+                widget.bounds,
+                widget.text,
+                widget.accessible_name,
+                widget.enabled,
+                widget.focusable,
+                widget.state,
+                widget.style,
+                image_id,
+                widget.font_id,
+            ))
+
+export fn with_font(widget: Widget, font_id: Int32) -> Result<Widget, String>:
+    if font_id <= 0:
+        Err("font resource id must be positive")
+    else:
+        Ok(rebuild_with_resources(
+            widget,
+            widget.bounds,
+            widget.text,
+            widget.accessible_name,
+            widget.enabled,
+            widget.focusable,
+            widget.state,
+            widget.style,
+            widget.image_id,
+            font_id,
+        ))
 
 export fn accessibility_role(widget: Widget) -> AccessibilityRole:
     widget.role

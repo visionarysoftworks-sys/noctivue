@@ -22,6 +22,8 @@ export enum DrawCommand:
     Clear(Color)
     FillRect(Rect, Color)
     Text(Point, String, Color)
+    TextWithFont(Point, String, Color, Int32)
+    ImageCommand(Int32, Rect)
     PushClip(Rect)
     PopClip()
 

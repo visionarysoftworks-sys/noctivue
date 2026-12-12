@@ -2,10 +2,13 @@
 
 import gui::events as events_api
 import gui::canvas as canvas
+import gui::geometry as geometry_api
 import gui::retained as retained_api
+import gui::renderer as renderer_api
 import gui::widget as widget_api
 import gui::window as window_api
 import gui::windows as windows_api
+import gui::pipeline as pipeline_api
 
 export struct Application:
     name: String
@@ -25,38 +28,29 @@ export fn run(title: String, width: Int, height: Int, widgets: [widget_api::Widg
     if open_status != 0:
         Err("GUI window open failed ({open_status})")
     else:
-        match windows_api::render_widgets(widgets, background):
+        close_with_result(run_widget_loop(widgets, width, height, background))
+
+export fn run_with_setup(title: String, width: Int, height: Int, widgets: [widget_api::Widget], background: canvas::Color, prepare_widgets: ([widget_api::Widget]) -> Result<[widget_api::Widget], String>) -> Result<Bool, String>:
+    let open_status = windows_api::open(title, width, height)
+    if open_status != 0:
+        Err("GUI window open failed ({open_status})")
+    else:
+        match prepare_widgets(widgets):
             Err(error):
-                let close_status = windows_api::close()
-                if close_status != 0:
-                    Err("{error}; GUI cleanup failed ({close_status})")
-                else:
-                    Err(error)
-            Ok(_):
-                match wait_until_closed():
-                    Err(error):
-                        let close_status = windows_api::close()
-                        if close_status != 0:
-                            Err("{error}; GUI cleanup failed ({close_status})")
-                        else:
-                            Err(error)
-                    Ok(_):
-                        let close_status = windows_api::close()
-                        if close_status != 0:
-                            Err("GUI cleanup failed ({close_status})")
-                        else:
-                            Ok(true)
+                close_with_result(Err(error))
+            Ok(prepared_widgets):
+                close_with_result(run_widget_loop(prepared_widgets, width, height, background))
 
 export fn run_with_handler(title: String, width: Int, height: Int, widgets: [widget_api::Widget], background: canvas::Color, on_event: (GuiEvent, [widget_api::Widget]) -> Result<[widget_api::Widget], String>) -> Result<Bool, String>:
     let open_status = windows_api::open(title, width, height)
     if open_status != 0:
         Err("GUI window open failed ({open_status})")
     else:
-        match windows_api::render_widgets(widgets, background):
+        match render_widget_list(widgets, width, height, background):
             Err(error):
                 close_with_result(Err(error))
             Ok(_):
-                close_with_result(run_handler_loop(widgets, background, on_event))
+                close_with_result(run_handler_loop(widgets, width, height, background, on_event))
 
 export fn run_retained_with_handler(title: String, width: Int, height: Int, tree: retained_api::RetainedTree, background: canvas::Color, on_event: (GuiEvent, retained_api::RetainedTree) -> Result<retained_api::RetainedTree, String>) -> Result<Bool, String>:
     let open_status = windows_api::open(title, width, height)
@@ -69,11 +63,27 @@ export fn run_retained_with_handler(title: String, width: Int, height: Int, tree
             Ok(initial_tree):
                 close_with_result(run_retained_loop(initial_tree, width, height, background, on_event))
 
+export fn run_retained_with_setup_and_handler(title: String, width: Int, height: Int, tree: retained_api::RetainedTree, background: canvas::Color, prepare_tree: (retained_api::RetainedTree) -> Result<retained_api::RetainedTree, String>, on_event: (GuiEvent, retained_api::RetainedTree) -> Result<retained_api::RetainedTree, String>) -> Result<Bool, String>:
+    let open_status = windows_api::open(title, width, height)
+    if open_status != 0:
+        Err("GUI window open failed ({open_status})")
+    else:
+        match prepare_tree(tree):
+            Err(error):
+                close_with_result(Err(error))
+            Ok(prepared_tree):
+                match render_retained(prepared_tree, width, height, background):
+                    Err(error):
+                        close_with_result(Err(error))
+                    Ok(initial_tree):
+                        close_with_result(run_retained_loop(initial_tree, width, height, background, on_event))
+
 export fn dispatch_event(event: GuiEvent, widgets: [widget_api::Widget], on_event: (GuiEvent, [widget_api::Widget]) -> Result<[widget_api::Widget], String>) -> Result<Option<[widget_api::Widget]>, String>:
     if should_close(event):
         Ok(None)
     else:
-        match on_event(event, widgets):
+        let prepared_widgets = update_widget_interaction(widgets, event)
+        match on_event(event, prepared_widgets):
             Err(error): Err(error)
             Ok(updated_widgets): Ok(Some(updated_widgets))
 
@@ -81,7 +91,8 @@ export fn dispatch_retained_event(event: GuiEvent, tree: retained_api::RetainedT
     if should_close(event):
         Ok(None)
     else:
-        match on_event(event, tree):
+        let interactive_tree = update_retained_interaction(tree, event)
+        match on_event(event, interactive_tree):
             Err(error): Err(error)
             Ok(updated_tree): Ok(Some(updated_tree))
 
@@ -94,6 +105,11 @@ fn close_with_result(result: Result<Bool, String>) -> Result<Bool, String>:
     else:
         result
 
+fn run_widget_loop(widgets: [widget_api::Widget], width: Int, height: Int, background: canvas::Color) -> Result<Bool, String>:
+    match render_widget_list(widgets, width, height, background):
+        Err(error): Err(error)
+        Ok(_): wait_until_closed()
+
 fn render_retained(tree: retained_api::RetainedTree, width: Int, height: Int, background: canvas::Color) -> Result<retained_api::RetainedTree, String>:
     let root_area = canvas::rect(0, 0, width, height)
     match retained_api::resolve_retained_layout(tree, root_area):
@@ -102,9 +118,165 @@ fn render_retained(tree: retained_api::RetainedTree, width: Int, height: Int, ba
             match retained_api::build_retained_draw_list(layout_tree):
                 Err(error): Err(error)
                 Ok(frame):
-                    match windows_api::render_draw_commands(frame.commands, width, height, background):
-                        Err(error): Err(error)
-                        Ok(_): Ok(frame.tree)
+                    if frame.full_repaint || !frame.has_damage:
+                        match windows_api::render_draw_commands(frame.commands, width, height, background):
+                            Err(error): Err(error)
+                            Ok(_): Ok(frame.tree)
+                    else:
+                        match windows_api::render_draw_commands_in_region(frame.commands, width, height, background, frame.damage):
+                            Err(error): Err(error)
+                            Ok(_): Ok(frame.tree)
+
+fn render_widget_list(widgets: [widget_api::Widget], width: Int, height: Int, background: canvas::Color) -> Result<Bool, String>:
+    var commands: [canvas::DrawCommand] = []
+    var failure = ""
+    var failed = false
+    for widget in widgets:
+        if !failed:
+            match renderer_api::commands_for_widget(widget):
+                Err(error):
+                    failure = error
+                    failed = true
+                Ok(widget_commands):
+                    for command in widget_commands:
+                        commands = list_append_builtin(commands, command)
+    if failed:
+        Err(failure)
+    else:
+        windows_api::render_draw_commands(commands, width, height, background)
+
+fn update_widget_interaction(widgets: [widget_api::Widget], event: GuiEvent) -> [widget_api::Widget]:
+    match event:
+        Input(input):
+            match input:
+                PointerMoved(x, y):
+                    update_pointer_interaction(widgets, x, y, false, false, false, false)
+                PointerDown(x, y, button):
+                    update_pointer_interaction(widgets, x, y, true, false, false, events_api::pointer_button_code(button) == 1)
+                PointerUp(x, y, button):
+                    update_pointer_interaction(widgets, x, y, false, true, false, events_api::pointer_button_code(button) == 1)
+                PointerCancelled:
+                    update_pointer_interaction(widgets, 0, 0, false, false, true, false)
+                KeyDown(key):
+                    update_keyboard_interaction(widgets, key, true, false)
+                KeyRepeat(key):
+                    update_keyboard_interaction(widgets, key, true, false)
+                KeyUp(key):
+                    update_keyboard_interaction(widgets, key, false, true)
+                _:
+                    widgets
+        _:
+            widgets
+
+fn update_retained_interaction(tree: retained_api::RetainedTree, event: GuiEvent) -> retained_api::RetainedTree:
+    var widgets: [widget_api::Widget] = []
+    for node in tree.nodes:
+        widgets = list_append_builtin(widgets, node.widget)
+    let updated_widgets = update_widget_interaction(widgets, event)
+    var nodes: [retained_api::RetainedNode] = []
+    var index: Int = 0
+    for node in tree.nodes:
+        if interaction_changed(node.widget, updated_widgets[index]):
+            nodes = list_append_builtin(nodes, retained_api::RetainedNode {
+                id: node.id,
+                parent_id: node.parent_id,
+                widget: updated_widgets[index],
+                layout: node.layout,
+                constraints: node.constraints,
+                dirty: pipeline_api::merge_dirty(node.dirty, pipeline_api::paint_dirty()),
+                cached_commands: node.cached_commands,
+                cached_bounds: node.cached_bounds,
+                has_layout_cache: node.has_layout_cache,
+                has_paint_cache: node.has_paint_cache,
+                has_bounds_cache: node.has_bounds_cache,
+            })
+        else:
+            nodes = list_append_builtin(nodes, node)
+        index = index + 1
+    retained_api::RetainedTree {
+        nodes: nodes,
+        root_area: tree.root_area,
+        has_root_area: tree.has_root_area,
+        layout_passes: tree.layout_passes,
+        layout_cache_hits: tree.layout_cache_hits,
+        draw_rebuilds: tree.draw_rebuilds,
+        draw_cache_hits: tree.draw_cache_hits,
+        requires_full_repaint: tree.requires_full_repaint,
+    }
+
+fn interaction_changed(first: widget_api::Widget, second: widget_api::Widget) -> Bool:
+    first.state.focused != second.state.focused || first.state.hovered != second.state.hovered || first.state.pressed != second.state.pressed || first.state.checked != second.state.checked
+
+fn update_pointer_interaction(widgets: [widget_api::Widget], x: Int, y: Int, pointer_down: Bool, pointer_up: Bool, pointer_cancelled: Bool, primary_button: Bool) -> [widget_api::Widget]:
+    var target_index: Int = -1
+    var index: Int = 0
+    if !pointer_cancelled:
+        for widget in widgets:
+            if widget.enabled && point_inside(widget.bounds, x, y):
+                target_index = index
+            index = index + 1
+    var updated_widgets: [widget_api::Widget] = []
+    index = 0
+    for widget in widgets:
+        let hovered = !pointer_cancelled && widget.enabled && index == target_index
+        var pressed = widget.state.pressed
+        if pointer_down:
+            pressed = hovered && primary_button
+        if pointer_up || pointer_cancelled:
+            pressed = false
+        var updated = widget_api::with_interaction(widget, widget.state.focused, hovered, pressed)
+        if pointer_up && primary_button && hovered && widget.state.pressed && is_checkable_role(widget.role):
+            if widget.role == RadioButtonRole:
+                updated = widget_api::with_checked(updated, true)
+            else:
+                updated = widget_api::with_checked(updated, !widget.state.checked)
+        updated_widgets = list_append_builtin(updated_widgets, updated)
+        index = index + 1
+    updated_widgets
+
+fn update_keyboard_interaction(widgets: [widget_api::Widget], key: String, key_down: Bool, key_up: Bool) -> [widget_api::Widget]:
+    if key != "Enter" && key != "Space":
+        widgets
+    else:
+        var target_index: Int = -1
+        var index: Int = 0
+        for widget in widgets:
+            if widget.enabled && widget.focusable && widget.state.focused:
+                target_index = index
+            index = index + 1
+        var updated_widgets: [widget_api::Widget] = []
+        index = 0
+        for widget in widgets:
+            var pressed = widget.state.pressed
+            if index == target_index && key_down:
+                pressed = true
+            if index == target_index && key_up:
+                pressed = false
+            var updated = widget_api::with_interaction(widget, widget.state.focused, widget.state.hovered, pressed)
+            if index == target_index && key_up && widget.state.pressed && is_checkable_role(widget.role):
+                if widget.role == RadioButtonRole:
+                    updated = widget_api::with_checked(updated, true)
+                else:
+                    updated = widget_api::with_checked(updated, !widget.state.checked)
+            updated_widgets = list_append_builtin(updated_widgets, updated)
+            index = index + 1
+        updated_widgets
+
+fn is_checkable_role(role: widget_api::AccessibilityRole) -> Bool:
+    var checkable: Bool = false
+    if role == CheckBoxRole:
+        checkable = true
+    if role == RadioButtonRole:
+        checkable = true
+    if role == SwitchRole:
+        checkable = true
+    checkable
+
+fn point_inside(bounds: canvas::Rect, x: Int, y: Int) -> Bool:
+    if !geometry_api::valid_hit_rect(bounds):
+        false
+    else:
+        x >= bounds.origin.x && y >= bounds.origin.y && x < bounds.origin.x + bounds.width && y < bounds.origin.y + bounds.height
 
 fn run_retained_loop(tree: retained_api::RetainedTree, width: Int, height: Int, background: canvas::Color, on_event: (GuiEvent, retained_api::RetainedTree) -> Result<retained_api::RetainedTree, String>) -> Result<Bool, String>:
     var current_tree = tree
@@ -171,8 +343,10 @@ fn event_requires_repaint(event: GuiEvent) -> Bool:
         _:
             false
 
-fn run_handler_loop(widgets: [widget_api::Widget], background: canvas::Color, on_event: (GuiEvent, [widget_api::Widget]) -> Result<[widget_api::Widget], String>) -> Result<Bool, String>:
+fn run_handler_loop(widgets: [widget_api::Widget], width: Int, height: Int, background: canvas::Color, on_event: (GuiEvent, [widget_api::Widget]) -> Result<[widget_api::Widget], String>) -> Result<Bool, String>:
     var current_widgets = widgets
+    var current_width = width
+    var current_height = height
     var running = true
     var failure = ""
     while running:
@@ -195,7 +369,10 @@ fn run_handler_loop(widgets: [widget_api::Widget], background: canvas::Color, on
                                         running = false
                                     Some(updated_widgets):
                                         current_widgets = updated_widgets
-                                        match windows_api::render_widgets(current_widgets, background):
+                                        let dimensions = dimensions_after_event(event, current_width, current_height)
+                                        current_width = dimensions.width
+                                        current_height = dimensions.height
+                                        match render_widget_list(current_widgets, current_width, current_height, background):
                                             Err(error):
                                                 failure = error
                                                 running = false

@@ -25,21 +25,37 @@ programs.
 | `data.nv` | Sorting and pagination state |
 | `assets.nv` | Asset catalog plus system/bundled font specifications |
 | `fonts.nv` | Explicit system-font acquire, draw, and release on Windows |
+| `images.nv` | Explicit BMP/PNG/JPEG/GIF/TIFF image acquire, draw, and release on Windows |
 | `windows.nv` | Windows-native window, widget drawing, blocking event wait, and controls |
 | `renderer.nv` | Platform-neutral widget-to-draw-command generation |
 | `retained.nv` | Parent-ordered retained nodes with cached layout and draw lists |
 
 The platform-neutral modules describe GUI state and intent; they are not a
 claim that every catalogued widget is currently rendered or interactive.
-`renderer.nv` creates clipped basic surfaces, borders, labels, and toggle
-markers. `retained.nv` caches layout and draw lists and supports subtree
-invalidation. Windows `render_widgets` submits those basic visuals through GDI.
+`renderer.nv` creates clipped surfaces, borders, labels, toggle and switch
+markers, slider and progress visuals, and state-aware colors. Sensitive editable
+values are masked in generated draw commands. `retained.nv` caches layout and
+draw lists, supports subtree invalidation and removal, and tracks old/new bounds
+for paint-only damage. The managed Windows loop uses bounded invalidation for
+paint-only updates; the OS clips presentation to that region while the renderer
+replays the retained command stream. Layout changes, resize, and subtree removal
+request a full repaint. Windows `render_widgets` remains a simpler direct path.
+`application.run_with_setup(...)` calls a named preparation function after the
+window opens and before the first render, allowing bundled fonts/images to be
+acquired and bound to widgets with `widget.with_font(...)` or
+`widget.with_image(...)`. Window teardown releases resources even if setup or
+event handling fails. `images.acquire(...)` accepts an executable-relative asset
+path; `windows.create_bundled_font(...)` returns a font handle that can be bound
+to text widgets.
+`application.run_retained_with_setup_and_handler(...)` provides the equivalent
+prepare-before-layout hook for retained trees.
 `application.run(...)` opens a window, renders once, waits without busy-spinning,
 and closes on a close event. `application.run_with_handler(...)` delivers
 decoded events to a named function, threads the current widget list through
 updates, redraws the returned list, and propagates handler errors while closing
-the window. The handler API supports named, non-capturing functions and
-widget-list state. `application.run_retained_with_handler(...)` accepts a
+the window. Pointer movement/down/up and focused Enter/Space update hover,
+pressed, and checkbox/radio/switch state before the handler runs; hit testing
+chooses the last enabled widget in draw order. `application.run_retained_with_handler(...)` accepts a
 `RetainedTree`, resolves layout after size changes, reuses cached per-node draw
 commands, and skips presentation when events leave the tree unchanged. It
 redraws the cached full command stream after invalidation. The handler API
@@ -59,12 +75,14 @@ Backspace/Delete. Range-based slider, number-field, and progress-bar
 constructors return `Result`; inverted ranges are explicit errors and values
 outside a valid range are clamped.
 
-The retained-tree cache is connected to the managed Windows loop and has
-headless invalidation plus native-build coverage. Private fonts and BMP images
-have explicit Windows ownership APIs; bundled-resource lifetime integration,
-broader image formats, and cross-platform resource backends remain open. Live
-interactive Win64 acceptance—especially DPI changes and active IME
-composition—has not been performed.
+The retained-tree cache and partial presentation path have contract and
+native-build coverage. `noct build` copies a project-root `assets/` directory
+beside the executable; bundled font and image paths are relative to that
+directory, and the runtime rejects traversal outside it. Private fonts and
+BMP/PNG/JPEG/GIF/TIFF images have explicit Windows ownership APIs and are
+released on window teardown. The Windows image adapter uses GDI+ to preserve
+image alpha while drawing. Cross-platform resource backends and live interactive
+Win64 acceptance—especially DPI changes and active IME composition—remain open.
 
 `examples/ui_m2/lib/main.nv` is a runnable Windows app that renders a themed
 screen and updates it after a native button event. `orbit_desk.nv` is a
@@ -73,7 +91,8 @@ reset its status.
 `examples/ui_m2/lib/contract.nv` exercises the platform-neutral accessibility
 contract without opening a native window. `library_contract.nv` is the
 acceptance fixture for the broader widget and platform-neutral model APIs;
-renderer support remains narrower than that catalog.
+renderer visuals and native interaction remain narrower than the widget
+catalog.
 
 The modules are intentionally free-function based and avoid native handles.
 That keeps Nightshade and other Noctivue applications independent of the

@@ -18,26 +18,96 @@ export fn commands_for_widget(widget: widget_api::Widget) -> Result<[canvas::Dra
 fn build_widget_commands(widget: widget_api::Widget, position: canvas::Point) -> Result<[canvas::DrawCommand], String>:
     var commands = [PushClip(widget.bounds)]
     let surface = !is_text_role(widget.role)
+    let background = state_color(widget.style.background, widget)
+    var border: canvas::Color = widget.style.border
+    if widget.state.focused:
+        border = widget.style.foreground
+    let foreground = state_color(widget.style.foreground, widget)
     if surface:
-        commands = list_append_builtin(commands, FillRect(widget.bounds, widget.style.background))
+        commands = list_append_builtin(commands, FillRect(widget.bounds, background))
+    if widget.image_id > 0:
+        commands = list_append_builtin(commands, ImageCommand(widget.image_id, widget.bounds))
+    if surface:
         let right = widget.bounds.origin.x + widget.bounds.width - 1
         let bottom = widget.bounds.origin.y + widget.bounds.height - 1
-        commands = list_append_builtin(commands, FillRect(canvas::rect(widget.bounds.origin.x, widget.bounds.origin.y, widget.bounds.width, 1), widget.style.border))
-        commands = list_append_builtin(commands, FillRect(canvas::rect(widget.bounds.origin.x, bottom, widget.bounds.width, 1), widget.style.border))
-        commands = list_append_builtin(commands, FillRect(canvas::rect(widget.bounds.origin.x, widget.bounds.origin.y, 1, widget.bounds.height), widget.style.border))
-        commands = list_append_builtin(commands, FillRect(canvas::rect(right, widget.bounds.origin.y, 1, widget.bounds.height), widget.style.border))
-    if is_toggle_role(widget.role):
-        let marker_x = widget.bounds.origin.x + 4
-        let marker_y = widget.bounds.origin.y + 4
-        var marker_color = widget.style.border
+        commands = list_append_builtin(commands, FillRect(canvas::rect(widget.bounds.origin.x, widget.bounds.origin.y, widget.bounds.width, 1), border))
+        commands = list_append_builtin(commands, FillRect(canvas::rect(widget.bounds.origin.x, bottom, widget.bounds.width, 1), border))
+        commands = list_append_builtin(commands, FillRect(canvas::rect(widget.bounds.origin.x, widget.bounds.origin.y, 1, widget.bounds.height), border))
+        commands = list_append_builtin(commands, FillRect(canvas::rect(right, widget.bounds.origin.y, 1, widget.bounds.height), border))
+    if is_toggle_role(widget.role) && !is_switch_role(widget.role):
+        var marker_x = widget.bounds.origin.x
+        var marker_y = widget.bounds.origin.y
+        if widget.bounds.width > 12:
+            marker_x = marker_x + 4
+        if widget.bounds.height > 12:
+            marker_y = marker_y + 4
+        let marker_width = min_int(8, widget.bounds.width)
+        let marker_height = min_int(8, widget.bounds.height)
+        var marker_color = border
         if widget.state.checked:
-            marker_color = widget.style.foreground
-        commands = list_append_builtin(commands, FillRect(canvas::rect(marker_x, marker_y, 8, 8), marker_color))
-    let label = display_text(widget)
-    if label != "":
-        commands = list_append_builtin(commands, Text(position, label, widget.style.foreground))
-    commands = list_append_builtin(commands, PopClip)
-    Ok(commands)
+            marker_color = foreground
+        commands = list_append_builtin(commands, FillRect(canvas::rect(marker_x, marker_y, marker_width, marker_height), marker_color))
+    if widget.state.checked || widget.state.selected_index >= 0:
+        let selection_width = min_int(6, widget.bounds.width)
+        let selection_y = widget.bounds.origin.y + widget.bounds.height - 1
+        commands = list_append_builtin(commands, FillRect(canvas::rect(widget.bounds.origin.x, selection_y, selection_width, 1), foreground))
+    if widget.state.expanded && widget.bounds.width > 10 && widget.bounds.height > 10:
+        let indicator_x = widget.bounds.origin.x + widget.bounds.width - 8
+        let indicator_y = widget.bounds.origin.y + widget.bounds.height / 2 - 1
+        commands = list_append_builtin(commands, FillRect(canvas::rect(indicator_x, indicator_y, 2, 2), foreground))
+        commands = list_append_builtin(commands, FillRect(canvas::rect(indicator_x + 2, indicator_y + 2, 2, 2), foreground))
+    var failure: String = ""
+    match widget.role:
+        ProgressIndicator:
+            match range_fill_width(widget):
+                Err(error):
+                    failure = error
+                Ok(fill_width):
+                    commands = list_append_builtin(commands, FillRect(widget.bounds, border))
+                    if fill_width > 0:
+                        commands = list_append_builtin(commands, FillRect(canvas::rect(widget.bounds.origin.x, widget.bounds.origin.y, fill_width, widget.bounds.height), foreground))
+        SliderRole:
+            match range_fill_width(widget):
+                Err(error):
+                    failure = error
+                Ok(fill_width):
+                    let thickness = min_int(4, widget.bounds.height)
+                    let track_y = widget.bounds.origin.y + (widget.bounds.height - thickness) / 2
+                    commands = list_append_builtin(commands, FillRect(canvas::rect(widget.bounds.origin.x, track_y, widget.bounds.width, thickness), border))
+                    if fill_width > 0:
+                        commands = list_append_builtin(commands, FillRect(canvas::rect(widget.bounds.origin.x, track_y, fill_width, thickness), foreground))
+                    let thumb_width = min_int(12, widget.bounds.width)
+                    var thumb_x: Int = widget.bounds.origin.x + fill_width - thumb_width / 2
+                    let last_thumb_x = widget.bounds.origin.x + widget.bounds.width - thumb_width
+                    if thumb_x < widget.bounds.origin.x:
+                        thumb_x = widget.bounds.origin.x
+                    if thumb_x > last_thumb_x:
+                        thumb_x = last_thumb_x
+                    commands = list_append_builtin(commands, FillRect(canvas::rect(thumb_x, widget.bounds.origin.y, thumb_width, widget.bounds.height), foreground))
+        SwitchRole:
+            let track_width = min_int(26, widget.bounds.width)
+            let track_height = min_int(16, widget.bounds.height)
+            let knob_width = min_int(8, track_width)
+            let knob_height = min_int(8, track_height)
+            let track_y = widget.bounds.origin.y + (widget.bounds.height - track_height) / 2
+            var knob_x: Int = widget.bounds.origin.x
+            if widget.state.checked:
+                knob_x = widget.bounds.origin.x + track_width - knob_width
+            commands = list_append_builtin(commands, FillRect(canvas::rect(widget.bounds.origin.x, track_y, track_width, track_height), border))
+            commands = list_append_builtin(commands, FillRect(canvas::rect(knob_x, track_y + (track_height - knob_height) / 2, knob_width, knob_height), foreground))
+        _:
+            commands = commands
+    if failure != "":
+        Err(failure)
+    else:
+        let label = display_text(widget)
+        if label != "":
+            if widget.font_id > 0:
+                commands = list_append_builtin(commands, TextWithFont(position, label, foreground, widget.font_id))
+            else:
+                commands = list_append_builtin(commands, Text(position, label, foreground))
+        commands = list_append_builtin(commands, PopClip)
+        Ok(commands)
 
 fn text_position(widget: widget_api::Widget) -> Result<canvas::Point, String>:
     match geometry::checked_add(widget.bounds.origin.x, widget.style.padding.left):
@@ -60,11 +130,88 @@ fn is_toggle_role(role: widget_api::AccessibilityRole) -> Bool:
         SwitchRole: true
         _: false
 
+fn is_switch_role(role: widget_api::AccessibilityRole) -> Bool:
+    match role:
+        SwitchRole: true
+        _: false
+
 fn display_text(widget: widget_api::Widget) -> String:
-    if widget.text != "":
+    if is_editable_role(widget.role):
+        if widget.state.sensitive:
+            password_display(widget)
+        else:
+            field_display(widget, widget.state.value, widget.state.placeholder)
+    else:
+        if widget.text != "":
+            widget.text
+        else:
+            if widget.state.value != "":
+                widget.state.value
+            else:
+                widget.state.placeholder
+
+fn is_editable_role(role: widget_api::AccessibilityRole) -> Bool:
+    match role:
+        EditableText: true
+        _: false
+
+fn field_display(widget: widget_api::Widget, value: String, placeholder: String) -> String:
+    if value != "":
+        "{widget.text}: {value}"
+    else:
+        if placeholder != "":
+            "{widget.text}: {placeholder}"
+        else:
+            widget.text
+
+fn password_display(widget: widget_api::Widget) -> String:
+    var source: String = widget.state.value
+    if source == "":
+        source = widget.state.placeholder
+    if source == "":
         widget.text
     else:
-        if widget.state.value != "":
-            widget.state.value
+        var masked: String = ""
+        var count: Int = source.length
+        while count > 0:
+            masked = masked + "*"
+            count = count - 1
+        "{widget.text}: {masked}"
+
+fn range_fill_width(widget: widget_api::Widget) -> Result<Int, String>:
+    if widget.state.maximum == widget.state.minimum:
+        if widget.state.range_value >= widget.state.maximum:
+            Ok(widget.bounds.width)
         else:
-            widget.state.placeholder
+            Ok(0)
+    else:
+        match geometry::checked_subtract(widget.state.maximum, widget.state.minimum):
+            Err(error): Err(error)
+            Ok(range):
+                match geometry::checked_subtract(widget.state.range_value, widget.state.minimum):
+                    Err(error): Err(error)
+                    Ok(offset):
+                        match geometry::checked_multiply(widget.bounds.width, offset):
+                            Err(error): Err(error)
+                            Ok(scaled): Ok(scaled / range)
+
+fn min_int(first: Int, second: Int) -> Int:
+    if first < second:
+        first
+    else:
+        second
+
+fn state_color(color: canvas::Color, widget: widget_api::Widget) -> canvas::Color:
+    var factor: Int = 100
+    if !widget.enabled:
+        factor = 55
+    else:
+        if widget.state.pressed:
+            factor = 72
+        else:
+            if widget.state.hovered:
+                factor = 115
+    let red = min_int(255, color.red * factor / 100)
+    let green = min_int(255, color.green * factor / 100)
+    let blue = min_int(255, color.blue * factor / 100)
+    canvas::rgb(red, green, blue)

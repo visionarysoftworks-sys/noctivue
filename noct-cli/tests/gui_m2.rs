@@ -154,7 +154,7 @@ fn ui_m2_orbit_desk_builds_as_a_native_executable() {
 
 #[cfg(windows)]
 #[test]
-fn ui_m2_managed_runner_accepts_named_event_handlers() {
+fn ui_m2_managed_runner_accepts_named_callbacks_and_resource_setup() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
     let example_dir = root.join("examples").join("ui_m2");
     let temp = std::env::temp_dir();
@@ -162,7 +162,57 @@ fn ui_m2_managed_runner_accepts_named_event_handlers() {
     let executable = temp.join(format!("noct-ui-handler-{}.exe", std::process::id()));
     std::fs::write(
         &source,
-        "import gui::application as application\nimport gui::canvas as canvas\nimport gui::events as events\nimport gui::retained as retained\nimport gui::widget as widget\n\nfn on_event(event: events::GuiEvent, widgets: [widget::Widget]) -> Result<[widget::Widget], String>:\n    match event:\n        ControlActivated(_):\n            if widgets.length == 0:\n                Err(\"no widget state\")\n            else:\n                Ok([widget.with_text(widgets[0], \"Activated\")])\n        _: Ok(widgets)\n\nfn on_retained_event(event: events::GuiEvent, tree: retained::RetainedTree) -> Result<retained::RetainedTree, String>:\n    Ok(tree)\n\nmain():\n    let button = widget.button(canvas.rect(0, 0, 100, 40), \"Save\")\n    let title = \"Callback test\"\n    let width = 320\n    let height = 200\n    let widgets = [button]\n    let background = canvas.rgb(24, 26, 30)\n    let result = application.run_with_handler(title, width, height, widgets, background, on_event)\n    let retained_result = application.run_retained_with_handler(title, width, height, retained.empty(), background, on_retained_event)\n    match result:\n        Ok(_): println(\"closed\")\n        Err(error): println(error)\n",
+        r#"import gui::application as application
+import gui::images as images
+import gui::canvas as canvas
+import gui::events as events
+import gui::widget as widget
+import gui::retained as retained
+import gui::windows as windows
+
+fn prepare(widgets: [widget::Widget]) -> Result<[widget::Widget], String>:
+    match images.acquire("images/splash.png"):
+        Err(error): Err(error)
+        Ok(image_id):
+            match windows.create_bundled_font("Noct Sans", "fonts/noct-sans.ttf", 14, 400, false):
+                Err(error): Err(error)
+                Ok(font_id):
+                    match widget.with_image(widgets[0], image_id):
+                        Err(error): Err(error)
+                        Ok(image_widget):
+                            match widget.with_font(image_widget, font_id):
+                                Err(error): Err(error)
+                                Ok(font_widget): Ok([font_widget])
+
+fn on_event(event: events::GuiEvent, widgets: [widget::Widget]) -> Result<[widget::Widget], String>:
+    match event:
+        ControlActivated(_):
+            if widgets.length == 0:
+                Err("no widget state")
+            else:
+                Ok([widget.with_text(widgets[0], "Activated")])
+        _: Ok(widgets)
+
+fn on_retained_event(event: events::GuiEvent, tree: retained::RetainedTree) -> Result<retained::RetainedTree, String>:
+    Ok(tree)
+
+fn prepare_tree(tree: retained::RetainedTree) -> Result<retained::RetainedTree, String>:
+    Ok(tree)
+
+main():
+    let image = widget.image(canvas.rect(0, 0, 100, 100), "Splash")
+    let widgets = [image]
+    let title = "Resource setup test"
+    let background = canvas.rgb(24, 26, 30)
+    let setup_result = application.run_with_setup(title, 320, 200, widgets, background, prepare)
+    let button = widget.button(canvas.rect(0, 0, 100, 40), "Save")
+    let result = application.run_with_handler(title, 320, 200, [button], background, on_event)
+    let retained_result = application.run_retained_with_handler(title, 320, 200, retained.empty(), background, on_retained_event)
+    let retained_setup_result = application.run_retained_with_setup_and_handler(title, 320, 200, retained.empty(), background, prepare_tree, on_retained_event)
+    match result:
+        Ok(_): println("closed")
+        Err(error): println(error)
+"#,
     )
     .expect("write managed UI handler fixture");
 

@@ -119,6 +119,110 @@ main():
             assert(commands.length == 8, "button widgets should produce clipped fill, border, and text commands")
         Err(message):
             assert(false, "button rendering should succeed: {message}")
+    let active_select = gui_widget.with_expanded(gui_widget.with_selected_index(widget_select, 0), true)
+    var selection_marker_found = false
+    var expanded_marker_found = false
+    match gui_renderer.commands_for_widget(active_select):
+        Ok(commands):
+            for command in commands:
+                match command:
+                    FillRect(area, _):
+                        if area.width == 6 && area.height == 1:
+                            selection_marker_found = true
+                        if area.width == 2 && area.height == 2:
+                            expanded_marker_found = true
+                    _:
+                        assert(true, "non-fill select commands are allowed")
+        Err(message):
+            assert(false, "selected and expanded select rendering should succeed: {message}")
+    assert(selection_marker_found && expanded_marker_found, "selected and expanded widget state should render visual affordances")
+    match gui_widget.with_image(widget_image, 7):
+        Ok(image_widget):
+            var image_command_found = false
+            match gui_renderer.commands_for_widget(image_widget):
+                Ok(commands):
+                    for command in commands:
+                        match command:
+                            ImageCommand(image_id, area):
+                                if image_id == 7 && area.width == bounds.width:
+                                    image_command_found = true
+                            _:
+                                assert(true, "image widgets may also emit other draw commands")
+                    assert(image_command_found, "bound image resources should reach the renderer")
+                Err(message):
+                    assert(false, "image widget rendering should succeed: {message}")
+        Err(message):
+            assert(false, "image resource should bind to an image-role widget: {message}")
+    match gui_widget.with_image(widget_button, 7):
+        Ok(_):
+            assert(false, "image resources must not bind to non-image widgets")
+        Err(_):
+            assert(true, "invalid image binding should return an error")
+    match gui_widget.with_font(widget_label, 3):
+        Ok(font_widget):
+            var font_command_found = false
+            match gui_renderer.commands_for_widget(font_widget):
+                Ok(commands):
+                    for command in commands:
+                        match command:
+                            TextWithFont(_, "Label", _, font_id):
+                                if font_id == 3:
+                                    font_command_found = true
+                            _:
+                                assert(true, "font widgets may also emit other draw commands")
+                    assert(font_command_found, "bound font resources should reach the renderer")
+                Err(message):
+                    assert(false, "font widget rendering should succeed: {message}")
+        Err(message):
+            assert(false, "positive font resource id should bind: {message}")
+    let sensitive_value = gui_widget.with_value(widget_password, "private")
+    var password_leaked = false
+    match gui_renderer.commands_for_widget(sensitive_value):
+        Ok(commands):
+            for command in commands:
+                match command:
+                    Text(_, text, _):
+                        if text == "Password: private":
+                            password_leaked = true
+                    _:
+                        assert(true, "non-text password commands are allowed")
+        Err(message):
+            assert(false, "password rendering should succeed: {message}")
+    assert(!password_leaked, "sensitive widget text must never appear in draw commands")
+    match widget_slider:
+        Ok(slider):
+            var slider_fill_found = false
+            match gui_renderer.commands_for_widget(slider):
+                Ok(commands):
+                    for command in commands:
+                        match command:
+                            FillRect(area, _):
+                                if area.width == 40 && area.height == 4:
+                                    slider_fill_found = true
+                            _:
+                                assert(true, "non-fill slider commands are allowed")
+                Err(message):
+                    assert(false, "slider rendering should succeed: {message}")
+            assert(slider_fill_found, "slider should render a proportional filled track")
+        Err(message):
+            assert(false, "slider widget should be valid: {message}")
+    match widget_progress:
+        Ok(progress):
+            var progress_fill_found = false
+            match gui_renderer.commands_for_widget(progress):
+                Ok(commands):
+                    for command in commands:
+                        match command:
+                            FillRect(area, _):
+                                if area.width == 50 && area.height == 40:
+                                    progress_fill_found = true
+                            _:
+                                assert(true, "non-fill progress commands are allowed")
+                Err(message):
+                    assert(false, "progress rendering should succeed: {message}")
+            assert(progress_fill_found, "progress bar should render a proportional filled region")
+        Err(message):
+            assert(false, "progress widget should be valid: {message}")
     let hidden_widget = gui_widget.with_visible(widget_button, false)
     match gui_renderer.commands_for_widget(hidden_widget):
         Ok(commands):
@@ -576,28 +680,51 @@ main():
             assert(false, "clean retained layout should resolve from cache: {message}")
     assert(tree.layout_passes == 2 && tree.layout_cache_hits == 2, "unchanged retained nodes should reuse cached layout")
     var retained_command_count = 0
+    var retained_full_repaint = false
+    var retained_has_damage = false
     match retained.build_retained_draw_list(tree):
         Ok(frame):
             retained_command_count = frame.commands.length
+            retained_full_repaint = frame.full_repaint
+            retained_has_damage = frame.has_damage
             tree = frame.tree
         Err(message):
             assert(false, "retained draw list should build: {message}")
     assert(tree.draw_rebuilds == 2 && retained_command_count > 0, "initial retained draw list should cache each node")
+    assert(retained_full_repaint && retained_has_damage, "initial retained frame should request full repaint and report damage")
+    var cached_frame_has_damage = true
     match retained.build_retained_draw_list(tree):
         Ok(frame):
+            cached_frame_has_damage = frame.has_damage
             tree = frame.tree
         Err(message):
             assert(false, "cached retained draw list should rebuild: {message}")
     assert(tree.draw_rebuilds == 2 && tree.draw_cache_hits == 2, "unchanged retained draw commands should be reused")
+    assert(!cached_frame_has_damage, "clean retained frame should not report damage")
     match retained.invalidate_subtree(tree, 1, pipeline.paint_dirty()):
         Ok(next):
             tree = next
         Err(message):
             assert(false, "retained subtree invalidation should find its root: {message}")
+    var dirty_damage_width = 0
     match retained.build_retained_draw_list(tree):
         Ok(frame):
+            dirty_damage_width = frame.damage.width
+            assert(!frame.full_repaint && frame.has_damage, "paint-only changes should report bounded damage")
             tree = frame.tree
         Err(message):
             assert(false, "dirty retained draw commands should rebuild: {message}")
     assert(tree.draw_rebuilds == 4, "invalidating a parent should invalidate and rebuild its descendants")
+    assert(dirty_damage_width > 0, "paint-only changes should cover old and new widget bounds")
+    match retained.remove_subtree(tree, 2):
+        Ok(next):
+            tree = next
+        Err(message):
+            assert(false, "retained subtree removal should find its target: {message}")
+    assert(retained.node_count(tree) == 1 && tree.requires_full_repaint, "removing a retained subtree should remove descendants and request full repaint")
+    match retained.build_retained_draw_list(tree):
+        Ok(frame):
+            assert(frame.full_repaint, "subtree removal must clear the old pixels with a full repaint")
+        Err(message):
+            assert(false, "retained draw list should rebuild after subtree removal: {message}")
     println("ui-m2 library contract ok")

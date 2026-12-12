@@ -53,6 +53,8 @@ fn noctivue_gui_draw_text_with_font(x: Int, y: Int, text: Ptr<Char>, red: Int, g
 
 fn noctivue_gui_present() -> Int32:
 
+fn noctivue_gui_present_region(x: Int, y: Int, width: Int, height: Int) -> Int32:
+
 fn noctivue_gui_poll_event() -> Int:
 
 fn noctivue_gui_wait_message() -> Int32:
@@ -241,6 +243,13 @@ export fn present() -> Int32:
         status = noctivue_gui_present()
     status
 
+export fn present_region(area: canvas::Rect) -> Int32:
+        var status: Int32 = -1
+        if geometry::valid_hit_rect(area):
+        unsafe:
+            status = noctivue_gui_present_region(area.origin.x, area.origin.y, area.width, area.height)
+        status
+
 export fn render_widgets(widgets: [widget_api::Widget], background: canvas::Color) -> Result<Bool, String>:
     var status = begin_native_frame(background)
     if status != 0:
@@ -302,6 +311,15 @@ export fn render_widgets(widgets: [widget_api::Widget], background: canvas::Colo
                 Ok(true)
 
 export fn render_draw_commands(commands: [canvas::DrawCommand], width: Int, height: Int, background: canvas::Color) -> Result<Bool, String>:
+    render_draw_commands_with_damage(commands, width, height, background, canvas::rect(0, 0, width, height), true)
+
+export fn render_draw_commands_in_region(commands: [canvas::DrawCommand], width: Int, height: Int, background: canvas::Color, damage: canvas::Rect) -> Result<Bool, String>:
+    if !geometry::valid_hit_rect(damage):
+        Err("GUI damage region must be non-empty and valid")
+    else:
+        render_draw_commands_with_damage(commands, width, height, background, damage, false)
+
+fn render_draw_commands_with_damage(commands: [canvas::DrawCommand], width: Int, height: Int, background: canvas::Color, damage: canvas::Rect, full_repaint: Bool) -> Result<Bool, String>:
     var status = begin_native_frame(background)
     if status != 0:
         Err("GUI frame begin failed ({status})")
@@ -322,6 +340,13 @@ export fn render_draw_commands(commands: [canvas::DrawCommand], width: Int, heig
                             status = fill_rect(area.origin.x, area.origin.y, area.width, area.height, color.red, color.green, color.blue)
                     Text(position, text, color):
                         status = draw_text(position.x, position.y, text, color.red, color.green, color.blue)
+                    TextWithFont(position, text, color, font_id):
+                        status = draw_text_with_font(position.x, position.y, text, color.red, color.green, color.blue, font_id)
+                    ImageCommand(image_id, area):
+                        if !geometry::valid_hit_rect(area):
+                            status = -1
+                        else:
+                            status = draw_image(image_id, area.origin.x, area.origin.y, area.width, area.height)
                     PushClip(area):
                         if !geometry::valid_hit_rect(area):
                             status = -1
@@ -354,7 +379,11 @@ export fn render_draw_commands(commands: [canvas::DrawCommand], width: Int, heig
                 else:
                     Err("GUI draw commands contain unbalanced clip scopes")
         else:
-            let present_status = present()
+            var present_status: Int32 = 0
+            if full_repaint:
+                present_status = present()
+            else:
+                present_status = present_region(damage)
             if present_status != 0:
                 Err("GUI frame presentation failed ({present_status})")
             else:
