@@ -154,11 +154,13 @@ pub fn run(args: &[String]) -> i32 {
         let opt_in = if pkg.opt_in { "yes" } else { "-" };
         let provenance = match &pkg.integration {
             Some(integration) => {
-                let record = integration
-                    .provenance
-                    .as_ref()
-                    .map(|provenance| provenance.record.as_str());
-                match (&integration.descriptor, record) {
+                let record = integration.provenance.as_ref().map(|provenance| {
+                    provenance.origin.as_ref().map_or_else(
+                        || provenance.record.clone(),
+                        |origin| format!("{} ({origin})", provenance.record),
+                    )
+                });
+                match (&integration.descriptor, record.as_deref()) {
                     (
                         Some(crate::manifest::Descriptor::ForeignRuntime {
                             runtime,

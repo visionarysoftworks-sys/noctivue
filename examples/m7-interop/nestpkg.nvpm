@@ -1,0 +1,61 @@
+package:
+    name: m7_interop
+    version: 0.1.0
+    description: Durable executable example of Noctivue package integration tiers 1 through 5.
+
+dependencies:
+    base:
+        version: =1.0.0
+        tier: native
+        path: deps/base
+    cverify:
+        version: =1.0.0
+        tier: c-shim
+        path: deps/cverify
+        integration:
+            artifacts:
+                x86_64-pc-windows-msvc:
+                    path: lib/verify-msvc.obj
+                x86_64-pc-windows-gnu:
+                    path: lib/verify-gnu.obj
+                x86_64-unknown-linux-gnu:
+                    path: lib/verify-linux.o
+    cppcheck:
+        version: =1.0.0
+        tier: cxx-shim
+        path: deps/cppcheck
+        integration:
+            descriptor:
+                kind: c-headers
+                headers:
+                    - include/check.hpp
+                bindings: bindings.json
+            build:
+                kind: cxx-shim
+                inputs:
+                    - src/check.cpp
+    math:
+        version: =1.0.0
+        tier: wasm-component
+        path: deps/math
+        integration:
+            artifacts:
+                any:
+                    path: component.wasm
+            descriptor:
+                kind: wit
+                file: wit/world.wit
+                world: math
+                package: test:math/1.0.0
+    jscheck:
+        version: =1.0.0
+        tier: foreign-runtime
+        opt_in: true
+        path: deps/jscheck
+        integration:
+            descriptor:
+                kind: foreign-runtime
+                runtime: node
+                version: 24.23.0
+                entrypoint: index.js
+                bindings: bindings.json

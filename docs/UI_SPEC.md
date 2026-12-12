@@ -137,9 +137,9 @@ The first adapter is a Noctivue-owned Windows-native renderer. Browser and
 Android adapters follow against the same UI-facing API. Browser rendering
 must use an explicit managed-UI host/serialization boundary; the current
 core-WASM backend does not make `Arc<Widget>` directly portable. Android
-requires its own device/emulator launch and release-bundle path. The exact
-native drawing APIs and platform package formats are implementation decisions
-to record before their respective renderer slices begin.
+requires its own device/emulator launch and release-bundle path. Research and
+record the native drawing APIs and browser host boundary before implementing
+those renderer slices; release formats are specified below.
 
 All three adapters use the shared build graph and artifact prefix defined in
 TOOLCHAIN.md §2.5. Development mode watches source, manifest, and resource
@@ -147,4 +147,15 @@ inputs, rebuilds affected graph nodes, then restarts the Windows/Android app
 or refreshes the browser. The initial workflow does not promise live-state
 hot reload. `noct build --release` produces a platform bundle; development
 intermediates and final bundles remain isolated by profile, target, backend,
-product, and package.
+product, and package. Implementation is staged as U0–U4 in
+`IMPLEMENTATION_PLAN.md` §11: settle the shared app/accessibility/release
+contract, deliver Windows first, then browser and Android adapters, and close
+with a clean-checkout cross-target acceptance run.
+
+The UI-M2 gate uses a dedicated example app, not an expansion of
+`examples/ui_demo`. Native targets must expose platform semantics,
+keyboard/focus, and screen-reader behavior; the browser target must meet
+WCAG 2.2 AA. The first Windows release artifact is a portable directory/ZIP.
+Android acceptance produces an APK for CI/sideloading and an AAB for
+distribution. Renderer APIs remain platform-specific decisions to research
+and record before each adapter is implemented.

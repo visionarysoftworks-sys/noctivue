@@ -193,19 +193,23 @@ C/C++ package fixtures now pass, and the first Tier 4 slice invokes direct
 scalar WIT world functions through a packaged WASM component. Tier 5's
 generated bindings and supervised Node 24.23.0 worker are implemented, with
 CI gates for the official `semver@7.7.2` integrity and a frozen/offline
-mixed-tier fixture. The required fixture now passes locally on Windows using
+mixed-tier fixture. Hosted run `48939955866` passed both the required
+mixed-tier gates and the npm-published `semver@7.7.2` integrity/package-call
+gate. The required fixture now passes locally on Windows using
 the GNU-host Rust toolchain, WinLibs MinGW GCC 16.2, and Node 24.23.0. It
 exercises signed registry content and clean-store fetching, and rejects
 signature/digest tampering, transitive-only foreign-runtime opt-in, target
 artifact mismatch, C++ header mismatch, unsupported WIT imports, lock drift,
-malformed bindings, and tampered stored content. Ubuntu/Clang-ASan and
-Windows/MSVC mixed-tier CI gates are configured, but hosted passing evidence,
-the durable `examples/m7-interop/` app, and registry-published dependency
-evidence remain open. Tier 4 also tests missing-export and signature-mismatch
+malformed bindings, and tampered stored content. A combined real-provider
+gate now resolves cJSON and nlohmann-json through a pinned vcpkg registry
+baseline, semver through npm, and the WIT component from pinned upstream
+source, then builds and invokes them through a signed local Noct index. The
+source-pinned test passes locally; vcpkg acquisition and combined hosted
+receipts are pending. The durable `examples/m7-interop/` app now runs locally
+and has Linux and Windows/MSVC CI gates awaiting their first hosted run. Tier 4 also
+tests missing-export and signature-mismatch
 rejection and runs a `wasmtime-rb` component fixture pinned to an upstream
-commit; this does not replace the required registry-published dependency
-evidence. M7 still does not transpile packages or cover every ecosystem
-package.
+commit. M7 still does not transpile packages or cover every ecosystem package.
 See `IMPLEMENTATION_PLAN.md` §11 for the authoritative gates and
 `PROGRESS_SURVEY.md` for the evidence boundary.
 

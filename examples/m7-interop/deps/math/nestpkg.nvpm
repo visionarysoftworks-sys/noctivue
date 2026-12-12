@@ -1,0 +1,12 @@
+package:
+    name: math
+    version: 1.0.0
+    integration:
+        artifacts:
+            any:
+                path: component.wasm
+        descriptor:
+            kind: wit
+            file: wit/world.wit
+            world: math
+            package: test:math/1.0.0

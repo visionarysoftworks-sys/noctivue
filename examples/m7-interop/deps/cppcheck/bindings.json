@@ -1,0 +1,1 @@
+{"version":1,"library":"cppcheck","headers":["include/check.hpp"],"functions":[{"name":"check","cpp_name":"check::value","parameters":[{"name":"value","ty":"i32"}],"returns":"i32"}]}

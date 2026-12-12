@@ -742,12 +742,21 @@ signatures/digests, transitive-only foreign-runtime opt-in, target-artifact and
 C++ header mismatches, unsupported WIT imports, lock drift, malformed
 bindings, and tampered stored trees; it also checks that frozen/offline builds
 leave the verified store unchanged. Required Ubuntu/Clang-ASan and
-Windows/MSVC mixed-tier CI gates are configured, but hosted passing receipts
-remain pending. The durable `examples/m7-interop/` application and successful
-hosted real-upstream evidence also remain open. The upstream `wasmtime-rb`
-component fixture is not a substitute for registry-published dependency
-evidence. The dependency trust-tier names, lock/audit foundations, and opt-in
-rules are not by themselves evidence that every ecosystem integration works.
+Windows/MSVC mixed-tier CI gates passed in hosted run `48939955866`. The
+durable `examples/m7-interop/` application now demonstrates tiers 1–5 with
+frozen/offline builds and has local Windows GNU/MinGW execution evidence;
+dedicated Linux and Windows/MSVC hosted app gates are configured. The hosted
+npm `semver@7.7.2` gate passed in run `48939955866`: it queried npm metadata,
+verified the published tarball integrity, packaged the package, and invoked
+its API. This is npm-registry evidence, not publication through Noctivue's own
+registry. A combined real-provider gate is now configured to resolve cJSON
+1.7.18 and nlohmann-json 3.12.0 through a pinned vcpkg registry baseline,
+semver through npm, and the WIT component from its pinned upstream source;
+each provider is then repackaged through the signed local Noct index. Its
+first hosted receipt is still pending. The `wasmtime-rb` component fixture
+validates Tier 4 compatibility but is not registry-package evidence. The
+dependency trust-tier names, lock/audit foundations, and opt-in rules are not
+by themselves evidence that every ecosystem integration works.
 Per the 2026-12-08 owner direction, M7's exit scope also includes full UI-M2
 delivery on Windows desktop, browser, and Android. The shared build graph and
 watch/restart lifecycle are in TOOLCHAIN.md §2.5. The initial package-level
@@ -823,60 +832,82 @@ The remaining package-interop work is the final implementation gate before
 the full UI-M2 renderer/dev-lifecycle push. UI-M2 remains part of M7's exit
 criteria; this sequence only fixes the order of work.
 
-1. **Close native-shim host coverage.** Run the packaged C++ call fixture
-   with a real C++17 compiler on Linux (including ASan) and Windows/MSVC.
-   CI must fail rather than skip if the configured compiler is missing.
-   The owner confirmed the fixture passes in an x64 MSVC environment; hosted
-   Linux/ASan and Windows/MSVC runs are still required evidence.
-2. **Complete Tier-4 acceptance.** The scalar component invocation slice is
-   implemented using `wasm-tools 1.264.0`, `wit-parser 0.264.0`, and embedded
-   Wasmtime `51.0.0`. Required tests cover missing exports and signature
-   mismatch rejection; CI also fetches and executes the upstream
-   `wasmtime-rb` adder component at a pinned commit. The independently
-   maintained fixture validates component compatibility, but does not close
-   the separate registry-published dependency gate below. Core-WASM emission
-   or WIT parsing alone does not close Tier 4.
-3. **Implement the approved Tier-5 boundary (implemented; acceptance open).**
-   ADR-015 selects a supervised Node 24.23.0 worker and npm `semver` 7.7.2.
-   The versioned typed protocol, generated Noct/Rust bindings, opt-in,
-   version checks, null/undefined mapping, and error handling are implemented.
-   A CI gate now checks official registry metadata and tarball integrity, then
-   packages and invokes the upstream `semver@7.7.2` API; the acceptance logs
-   record cold-run time and executable/foreign-package byte sizes. Hosted
-   evidence is still required. Node-API is an addon API, not an embedding
-   API; do not link against it as if it were a runtime embedder. The
-   amendment changes the scope wording from "embedded runtime" to
-   "foreign-runtime bridge".
-4. **Complete the mixed-tier acceptance application** under
-   `examples/m7-interop/`. A required CI fixture now exercises the native
-   baseline and Tiers 2–5 in one application with `--frozen --offline`, a
-   clean store, signed registry content, audit/doc checks, and failure
-   assertions for signatures, digests, transitive opt-in, target artifacts,
-   C++ headers, WIT imports, lock drift, bindings, and store tampering. It
-   currently uses deterministic fixture packages; it is not independently
-   maintained dependency evidence. The gate passes locally on Windows with
-   the GNU Rust host toolchain, WinLibs MinGW GCC 16.2, and Node 24.23.0. The
-   durable example and successful hosted Ubuntu/Clang and Windows/MSVC
-   executions remain open.
-5. **Complete fail-closed and offline acceptance.** Extend the mixed
-   application gates to signed registry fixtures from a clean per-job
-   `NOCT_STORE`. The mixed fixture now verifies signature/digest rejection
-   before store writes, clean fetch, frozen/offline store immutability,
-   lock-drift rejection, malformed foreign bindings, target mismatch, C++
-   header mismatch, unsupported WIT imports, transitive-only Tier-5 opt-in
-   refusal, and stored-tree tamper rejection. Worker tests cover malformed
-   protocol recovery, thrown JavaScript errors, null/undefined conversion,
-   and wrong Node versions. `noct audit` and `noct doc` are checked against
-   the lock. Hosted matrix evidence remains pending.
-6. **Gate the hosted matrix.** Keep hermetic fixture tests required on pull
-   requests. Run Ubuntu with Clang/C++17 and ASan for C/C++ and component
-   execution; run Windows with MSVC for native/C++ package linking; use an
-   exact Node 24.23.0 rather than `lts/*` for Tier 5. Required Linux and
-   Windows mixed-tier jobs are now configured. The real-upstream lane may be
-   scheduled/manual to avoid making every pull request depend on a public
-   registry, but successful hosted runs against the exact upstream releases
-   and their recorded integrity values are required before declaring M7
-   package acceptance complete. No npm lifecycle scripts run in either lane.
+1. **Native-shim host coverage — passed.** Hosted run `48939955866` passed
+   the Linux C++17/ASan package gate and Windows/MSVC package and mixed-tier
+   gates. CI fails if a required compiler is unavailable.
+2. **Tier-4 component compatibility — passed for the current slice.** The
+   scalar invocation uses `wasm-tools 1.264.0`, `wit-parser 0.264.0`, and
+   embedded Wasmtime `51.0.0`. Tests reject missing exports/signature
+   mismatches and execute the upstream `wasmtime-rb` adder component pinned
+   to a source commit. This proves component compatibility, not publication
+   through Noctivue's registry.
+3. **Tier-5 upstream package — passed.** The supervised Node 24.23.0 worker,
+   typed protocol, generated bindings, opt-in, conversions, and error mapping
+   are implemented. Hosted run `48939955866` passed the npm `semver@7.7.2`
+   gate, which checks official metadata and tarball integrity, packages the
+   package, and invokes its API without npm lifecycle scripts.
+4. **Mixed-tier failure/offline acceptance — passed.** The required fixture
+   covers tiers 1–5 with `--frozen --offline`, signed registry content, and
+   clean-store fetching. It checks signature/digest rejection before writes,
+   store immutability, lock drift, transitive opt-in, target artifacts, C++
+   headers, WIT imports, malformed bindings, and tampered stored content.
+   `noct audit` and `noct doc` are checked against the lock. Hosted evidence
+   is run `48939955866`.
+5. **Durable mixed-tier application — local pass; hosted run pending.**
+   `examples/m7-interop/` now builds offline and runs locally on Windows
+   GNU/MinGW with expected output `4242foreign-ok`. Linux and Windows/MSVC
+   build-and-run CI gates are configured; record their first hosted receipts.
+6. **Real-upstream provider evidence — implementation added; hosted receipt
+   pending.** Resolve cJSON 1.7.18 and nlohmann-json 3.12.0 from the pinned
+   vcpkg registry baseline, semver 7.7.2 from npm, and the upstream WIT
+   component from its pinned source. Repackage them through a signed local
+   Noct index, then prove resolution/fetch, lock provenance, package build,
+   invocation, audit/doc reporting, and relevant failure behavior from a
+   clean store. The combined test and Linux/Windows CI acquisition steps are
+   implemented; record their first hosted receipts before marking this gate
+   closed. Acceptance uses external ecosystem registries plus a signed local
+   Noct index; public publication through Noctivue's own registry is not
+   required. Do not describe the local signed-index fixture as a public
+   registry publication.
+
+### UI-M2 delivery sequence (plan now; implement after interop closure)
+
+The deliverable is one ordinary Noctivue application on all three platforms,
+using a shared UI-facing API and the existing artifact-prefix/build-graph
+contract. Keep rendering in platform adapters, not compiler special cases.
+Each platform must demonstrate the same themed stateful app, real pixels,
+basic input, accessible controls, development rebuild/restart, and a
+release-package build. Restart/refresh is the initial development contract;
+hot reload is not implied.
+
+1. **U0 — Freeze the contract before renderer code (scope decided).** Build
+   a dedicated UI-M2 example rather than expanding `examples/ui_demo`.
+   Native targets must expose platform semantics, keyboard/focus, and
+   screen-reader behavior; the browser target must meet WCAG 2.2 AA. Use a
+   portable Windows directory/ZIP and produce both an Android APK (CI/
+   sideload) and AAB (distribution). Research and record each platform's
+   renderer API and the browser managed-UI serialization/event boundary
+   before its implementation slice; keep the frontend/UI model independent
+   of native drawing APIs.
+2. **U1 — Windows native vertical slice.** Implement the Noctivue-owned
+   renderer first. Launch the same app, assert pixel output and input-driven
+   state changes, expose accessible names/focus/keyboard behavior, exercise
+   themes, verify the portable release artifact, and prove source/manifest/
+   resource changes rebuild affected graph nodes and restart the app.
+3. **U2 — Browser adapter.** Serialize the managed widget/state model across
+   an explicit host boundary and route browser events back to the app. Do not
+   assume `Arc<Widget>` can run directly on core WASM. Use browser automation
+   to assert rendered pixels/DOM semantics, interaction, accessibility,
+   theme/state updates, static release output, and refresh after rebuild.
+4. **U3 — Android adapter.** Launch the same app on an emulator or device;
+   verify pixels, touch/input, accessibility, theme/state updates, development
+   restart, and both APK and AAB outputs. Keep Android lifecycle and packaging
+   behind its adapter.
+5. **U4 — Cross-target exit run.** From a clean checkout, build and launch all
+   three targets, run shared behavioral/accessibility checks plus
+   platform-specific pixel/input assertions, inspect release artifacts, and
+   verify development rebuild/restart. Keep evidence separate for Windows,
+   browser, and Android; one passing target cannot stand in for another.
 
 **Exit criteria:**
 1. A real, independently maintained dependency is fetched, locked,

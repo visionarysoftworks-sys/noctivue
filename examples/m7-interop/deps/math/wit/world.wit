@@ -1,0 +1,5 @@
+package test:math@1.0.0;
+
+world math {
+    export add: func(left: u32, right: u32) -> u32;
+}

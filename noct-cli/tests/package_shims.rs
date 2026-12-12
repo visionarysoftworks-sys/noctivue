@@ -32,14 +32,18 @@ fn signed_index(
 ) -> PathBuf {
     let root = base.join("signed-index");
     let signing_key = SigningKey::from_bytes(&REGISTRY_SEED);
+    write_index_key(&root, &signing_key);
+    add_signed_index_package(&root, &signing_key, name, version, manifest, files);
+    root
+}
+
+fn write_index_key(root: &Path, signing_key: &SigningKey) {
     std::fs::create_dir_all(root.join("_keys")).unwrap();
     std::fs::write(
         root.join("_keys").join(format!("{REGISTRY_KEY_ID}.pub")),
         encode_hex(&signing_key.verifying_key().to_bytes()),
     )
     .unwrap();
-    add_signed_index_package(&root, &signing_key, name, version, manifest, files);
-    root
 }
 
 fn add_signed_index_package(
@@ -50,6 +54,21 @@ fn add_signed_index_package(
     manifest: &str,
     files: &[(&str, &str)],
 ) {
+    let files = files
+        .iter()
+        .map(|(path, contents)| ((*path).to_string(), contents.as_bytes().to_vec()))
+        .collect::<Vec<_>>();
+    add_signed_index_package_bytes(root, signing_key, name, version, manifest, &files);
+}
+
+fn add_signed_index_package_bytes(
+    root: &Path,
+    signing_key: &SigningKey,
+    name: &str,
+    version: &str,
+    manifest: &str,
+    files: &[(String, Vec<u8>)],
+) {
     let package_dir = root.join(name).join(version);
     std::fs::create_dir_all(&package_dir).unwrap();
     std::fs::write(package_dir.join("manifest.nvpm"), manifest).unwrap();
@@ -58,7 +77,7 @@ fn add_signed_index_package(
         archive.extend_from_slice(&(path.len() as u32).to_le_bytes());
         archive.extend_from_slice(path.as_bytes());
         archive.extend_from_slice(&(contents.len() as u64).to_le_bytes());
-        archive.extend_from_slice(contents.as_bytes());
+        archive.extend_from_slice(contents);
     }
     let hash = format!(
         "sha256:{}",
@@ -81,6 +100,53 @@ fn add_signed_index_package(
 
 fn encode_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn read_pinned_file(path: &Path, expected_hash: &str, description: &str) -> Vec<u8> {
+    let bytes = std::fs::read(path)
+        .unwrap_or_else(|error| panic!("cannot read {description} at {}: {error}", path.display()));
+    let actual_hash = sha256_hex(&bytes);
+    assert_eq!(
+        actual_hash, expected_hash,
+        "pinned {description} content changed"
+    );
+    bytes
+}
+
+fn collect_package_files(prefix: &str, root: &Path) -> Vec<(String, Vec<u8>)> {
+    fn visit(root: &Path, directory: &Path, prefix: &str, files: &mut Vec<(String, Vec<u8>)>) {
+        let mut entries = std::fs::read_dir(directory)
+            .unwrap_or_else(|error| panic!("cannot read {}: {error}", directory.display()))
+            .map(|entry| entry.unwrap())
+            .collect::<Vec<_>>();
+        entries.sort_by_key(|entry| entry.file_name());
+        for entry in entries {
+            let path = entry.path();
+            if entry.file_type().unwrap().is_dir() {
+                visit(root, &path, prefix, files);
+            } else if entry.file_type().unwrap().is_file() {
+                let relative = path.strip_prefix(root).unwrap().to_string_lossy();
+                let archive_path = format!("{prefix}/{}", relative.replace('\\', "/"));
+                files.push((
+                    archive_path,
+                    std::fs::read(&path).unwrap_or_else(|error| {
+                        panic!("cannot read package file {}: {error}", path.display())
+                    }),
+                ));
+            }
+        }
+    }
+
+    let mut files = Vec::new();
+    visit(root, root, prefix, &mut files);
+    files
 }
 
 fn snapshot_files(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
@@ -577,6 +643,559 @@ fn native_build_runs_pinned_upstream_semver_package_when_required() {
         "upstream semver evidence: cold_run_ms={} executable_bytes={} foreign_runtime_bytes={runtime_bytes}",
         cold_start.as_millis(),
         executable_bytes
+    );
+}
+
+#[test]
+fn native_build_calls_pinned_upstream_providers_through_signed_index_when_required() {
+    if std::env::var("NOCT_REQUIRE_UPSTREAM_PROVIDERS").as_deref() != Ok("1") {
+        return;
+    }
+
+    const CJSON_COMMIT: &str = "acc76239bee01d8e9c858ae2cab296704e52d916";
+    const CJSON_C_SHA256: &str = "75c51de8fa40ac9d7a99319c6330719bd692eb81c0a869265f3d4c682533f9b9";
+    const CJSON_H_SHA256: &str = "0578cc29132912edbc88f83207a8fc76e5db3db0605497e909a9384ef3cc474b";
+    const NLOHMANN_COMMIT: &str = "55f93686c01528224f448c19128836e7df245f72";
+    const NLOHMANN_HEADER_SHA256: &str =
+        "aaf127c04cb31c406e5b04a63f1ae89369fccde6d8fa7cdda1ed4f32dfc5de63";
+    const VCPKG_BASELINE: &str = "db20020a4860fff83f4345c0f67f24eba553b7d7";
+    const SEMVER_INTEGRITY: &str =
+        "sha512-RF0Fw+rO5AMf9MAyaRXI4AV0Ulj5lMHqVxxdSgiVbixSCXoEmmX/jk0CuJw4+3SqroYO9VoUh+HcuJivvtJemA==";
+
+    let cjson_c = std::env::var_os("NOCT_UPSTREAM_CJSON_C")
+        .map(PathBuf::from)
+        .expect("NOCT_UPSTREAM_CJSON_C must point to the pinned cJSON.c source");
+    let cjson_h = std::env::var_os("NOCT_UPSTREAM_CJSON_H")
+        .map(PathBuf::from)
+        .expect("NOCT_UPSTREAM_CJSON_H must point to the pinned cJSON.h header");
+    let nlohmann_header = std::env::var_os("NOCT_UPSTREAM_NLOHMANN_JSON_HPP")
+        .map(PathBuf::from)
+        .expect("NOCT_UPSTREAM_NLOHMANN_JSON_HPP must point to the pinned json.hpp");
+    let component_wat = std::env::var_os("NOCT_WASM_COMPONENT_FIXTURE_WAT")
+        .map(PathBuf::from)
+        .expect("NOCT_WASM_COMPONENT_FIXTURE_WAT must point to the pinned upstream component");
+    let cjson_c_bytes = read_pinned_file(&cjson_c, CJSON_C_SHA256, "upstream cJSON.c");
+    let cjson_h_bytes = read_pinned_file(&cjson_h, CJSON_H_SHA256, "upstream cJSON.h");
+    let nlohmann_bytes = read_pinned_file(
+        &nlohmann_header,
+        NLOHMANN_HEADER_SHA256,
+        "upstream nlohmann/json.hpp",
+    );
+    let component_bytes =
+        std::fs::read(&component_wat).expect("read pinned upstream WASM component");
+
+    let scratch = Scratch::new();
+    let project = &scratch.0;
+    let index = project.join("signed-index");
+    let signing_key = SigningKey::from_bytes(&REGISTRY_SEED);
+    write_index_key(&index, &signing_key);
+    std::fs::create_dir_all(project.join("keys")).unwrap();
+    std::fs::create_dir_all(project.join("downloads")).unwrap();
+    std::fs::write(
+        project.join("nestpkg.nvpm"),
+        "package:\n    name: upstream_acceptance\n    version: 1.0.0\n",
+    )
+    .unwrap();
+
+    let rustc_info = run(
+        &mut Command::new(rustc()).arg("-vV"),
+        "query Rust host target",
+    );
+    assert!(
+        rustc_info.status.success(),
+        "rustc -vV failed:\n{}",
+        String::from_utf8_lossy(&rustc_info.stderr)
+    );
+    let rustc_info = String::from_utf8_lossy(&rustc_info.stdout);
+    let host = rustc_info
+        .lines()
+        .find_map(|line| line.strip_prefix("host: "))
+        .expect("rustc host target");
+
+    let cjson_package = project.join("cjson-provider");
+    std::fs::create_dir_all(cjson_package.join("src")).unwrap();
+    std::fs::create_dir_all(cjson_package.join("include")).unwrap();
+    std::fs::create_dir_all(cjson_package.join("lib")).unwrap();
+    std::fs::write(cjson_package.join("src/cJSON.c"), &cjson_c_bytes).unwrap();
+    std::fs::write(cjson_package.join("include/cJSON.h"), &cjson_h_bytes).unwrap();
+    std::fs::write(
+        cjson_package.join("src/probe.c"),
+        "#include \"cJSON.c\"\n\
+         int noct_cjson_answer_is_42(void) {\n\
+             cJSON *root = cJSON_Parse(\"{\\\"answer\\\":42}\");\n\
+             int valid = 0;\n\
+             if (root != NULL) {\n\
+                 cJSON *answer = cJSON_GetObjectItemCaseSensitive(root, \"answer\");\n\
+                 valid = cJSON_IsNumber(answer) && answer->valueint == 42;\n\
+             }\n\
+             cJSON_Delete(root);\n\
+             return valid;\n\
+         }\n",
+    )
+    .unwrap();
+    let object_extension = if host.contains("windows") { "obj" } else { "o" };
+    let object_path = cjson_package.join(format!("lib/cjson.{object_extension}"));
+    let cc = std::env::var_os("CC").unwrap_or_else(|| {
+        if host.contains("msvc") {
+            std::env::var_os("CXX").unwrap_or_else(|| "cl".into())
+        } else {
+            "cc".into()
+        }
+    });
+    let cc_name = PathBuf::from(&cc)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let mut compile_c = Command::new(&cc);
+    if cc_name == "cl" || cc_name == "cl.exe" {
+        compile_c
+            .arg("/nologo")
+            .arg("/c")
+            .arg(cjson_package.join("src/probe.c"))
+            .arg(format!("/I{}", cjson_package.join("include").display()))
+            .arg(format!("/Fo{}", object_path.display()));
+    } else {
+        compile_c
+            .arg("-std=c99")
+            .arg("-c")
+            .arg(cjson_package.join("src/probe.c"))
+            .arg("-I")
+            .arg(cjson_package.join("include"))
+            .arg("-o")
+            .arg(&object_path);
+    }
+    let compile_c = run(&mut compile_c, "compile the pinned upstream cJSON provider");
+    assert!(
+        compile_c.status.success(),
+        "upstream cJSON provider compilation failed:\n{}",
+        String::from_utf8_lossy(&compile_c.stderr)
+    );
+    let cjson_manifest = format!(
+        "package:\n    name: cjsonupstream\n    version: 1.7.18\n    integration:\n        artifacts:\n            {host}:\n                path: lib/cjson.{object_extension}\n        descriptor:\n            kind: c-headers\n            headers:\n                - include/cJSON.h\n        provenance:\n            record: provenance.json\n            origin: https://github.com/microsoft/vcpkg/tree/{VCPKG_BASELINE}/ports/cjson\n            key_id: {REGISTRY_KEY_ID}\n"
+    );
+    let cjson_provenance = format!(
+        "{{\"registry\":\"https://github.com/microsoft/vcpkg/tree/{VCPKG_BASELINE}/ports/cjson\",\"package\":\"cjson\",\"version\":\"1.7.18\",\"baseline\":\"{VCPKG_BASELINE}\",\"source\":\"https://github.com/DaveGamble/cJSON/tree/{CJSON_COMMIT}\",\"files\":{{\"cJSON.c\":\"sha256:{CJSON_C_SHA256}\",\"cJSON.h\":\"sha256:{CJSON_H_SHA256}\"}}}}\n"
+    );
+    let cjson_files = vec![
+        (
+            format!("lib/cjson.{object_extension}"),
+            std::fs::read(&object_path).unwrap(),
+        ),
+        ("src/cJSON.c".to_string(), cjson_c_bytes.clone()),
+        (
+            "src/probe.c".to_string(),
+            std::fs::read(cjson_package.join("src/probe.c")).unwrap(),
+        ),
+        ("include/cJSON.h".to_string(), cjson_h_bytes.clone()),
+        ("provenance.json".to_string(), cjson_provenance.into_bytes()),
+    ];
+    add_signed_index_package_bytes(
+        &index,
+        &signing_key,
+        "cjsonupstream",
+        "1.7.18",
+        &cjson_manifest,
+        &cjson_files,
+    );
+
+    let nlohmann_package = project.join("nlohmann-provider");
+    std::fs::create_dir_all(nlohmann_package.join("include/nlohmann")).unwrap();
+    std::fs::create_dir_all(nlohmann_package.join("src")).unwrap();
+    std::fs::write(
+        nlohmann_package.join("include/nlohmann/json.hpp"),
+        &nlohmann_bytes,
+    )
+    .unwrap();
+    std::fs::write(
+        nlohmann_package.join("include/check.hpp"),
+        "#pragma once\n#include \"include/nlohmann/json.hpp\"\nnamespace upstream_json { int answer(); }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        nlohmann_package.join("src/check.cpp"),
+        r##"#include "include/check.hpp"
+namespace upstream_json {
+int answer() {
+    const auto value = nlohmann::json::parse(R"({"answer":42})");
+    return value.at("answer").get<int>();
+}
+}
+"##,
+    )
+    .unwrap();
+    let nlohmann_manifest = format!(
+        "package:\n    name: nlohmannjson\n    version: 3.12.0\n    integration:\n        descriptor:\n            kind: c-headers\n            headers:\n                - include/check.hpp\n                - include/nlohmann/json.hpp\n            bindings: bindings.json\n        build:\n            kind: cxx-shim\n            inputs:\n                - src/check.cpp\n        provenance:\n            record: provenance.json\n            origin: https://github.com/microsoft/vcpkg/tree/{VCPKG_BASELINE}/ports/nlohmann-json\n            key_id: {REGISTRY_KEY_ID}\n"
+    );
+    let nlohmann_files = vec![
+        (
+            "include/check.hpp".to_string(),
+            std::fs::read(nlohmann_package.join("include/check.hpp")).unwrap(),
+        ),
+        (
+            "include/nlohmann/json.hpp".to_string(),
+            nlohmann_bytes.clone(),
+        ),
+        (
+            "src/check.cpp".to_string(),
+            std::fs::read(nlohmann_package.join("src/check.cpp")).unwrap(),
+        ),
+        (
+            "bindings.json".to_string(),
+            br#"{"version":1,"library":"nlohmannjson","headers":["include/check.hpp","include/nlohmann/json.hpp"],"functions":[{"name":"answer","cpp_name":"upstream_json::answer","parameters":[],"returns":"i32"}]}"#.to_vec(),
+        ),
+        (
+            "provenance.json".to_string(),
+            format!(
+                "{{\"registry\":\"https://github.com/microsoft/vcpkg/tree/{VCPKG_BASELINE}/ports/nlohmann-json\",\"package\":\"nlohmann-json\",\"version\":\"3.12.0\",\"port_version\":2,\"baseline\":\"{VCPKG_BASELINE}\",\"source\":\"https://github.com/nlohmann/json/tree/{NLOHMANN_COMMIT}\",\"files\":{{\"single_include/nlohmann/json.hpp\":\"sha256:{NLOHMANN_HEADER_SHA256}\"}}}}\n"
+            )
+            .into_bytes(),
+        ),
+    ];
+    add_signed_index_package_bytes(
+        &index,
+        &signing_key,
+        "nlohmannjson",
+        "3.12.0",
+        &nlohmann_manifest,
+        &nlohmann_files,
+    );
+
+    let wasm_tools = std::env::var_os("WASM_TOOLS").unwrap_or_else(|| "wasm-tools".into());
+    let component_package = project.join("wasm-provider");
+    std::fs::create_dir_all(component_package.join("wit")).unwrap();
+    let wat_path = component_package.join("component.wat");
+    let wasm_path = component_package.join("component.wasm");
+    std::fs::write(&wat_path, &component_bytes).unwrap();
+    assemble_component(
+        &wasm_tools,
+        &wat_path,
+        &wasm_path,
+        std::str::from_utf8(&component_bytes).expect("upstream component WAT is UTF-8"),
+        "the pinned upstream WASM component provider",
+    );
+    let wit = "package test:math@1.0.0;\nworld math {\n    export add: func(left: s32, right: s32) -> s32;\n}\n";
+    std::fs::write(component_package.join("wit/world.wit"), wit).unwrap();
+    let wasm_manifest = format!(
+        "package:\n    name: upstreammath\n    version: 1.0.0\n    integration:\n        artifacts:\n            any:\n                path: component.wasm\n        descriptor:\n            kind: wit\n            file: wit/world.wit\n            world: math\n            package: test:math/1.0.0\n        provenance:\n            record: provenance.json\n            origin: https://github.com/bytecodealliance/wasmtime-rb/commit/8e6630334394736edf5e50e1fbb0529542ee6967\n            key_id: {REGISTRY_KEY_ID}\n"
+    );
+    let wasm_files = vec![
+        ("component.wasm".to_string(), std::fs::read(&wasm_path).unwrap()),
+        ("component.wat".to_string(), component_bytes.clone()),
+        ("wit/world.wit".to_string(), wit.as_bytes().to_vec()),
+        (
+            "provenance.json".to_string(),
+            b"{\"source\":\"https://github.com/bytecodealliance/wasmtime-rb\",\"commit\":\"8e6630334394736edf5e50e1fbb0529542ee6967\"}\n".to_vec(),
+        ),
+    ];
+    add_signed_index_package_bytes(
+        &index,
+        &signing_key,
+        "upstreammath",
+        "1.0.0",
+        &wasm_manifest,
+        &wasm_files,
+    );
+
+    let npm_metadata = run(
+        npm().args(["view", "semver@7.7.2", "dist.integrity", "--json"]),
+        "read the pinned npm semver integrity",
+    );
+    assert!(
+        npm_metadata.status.success(),
+        "npm could not read semver@7.7.2 metadata:\n{}",
+        String::from_utf8_lossy(&npm_metadata.stderr)
+    );
+    let npm_integrity: String =
+        serde_json::from_slice(&npm_metadata.stdout).expect("npm integrity JSON");
+    assert_eq!(npm_integrity, SEMVER_INTEGRITY);
+    let packed = run(
+        npm()
+            .arg("pack")
+            .arg("semver@7.7.2")
+            .arg("--json")
+            .arg("--pack-destination")
+            .arg(project.join("downloads")),
+        "download the pinned npm semver package",
+    );
+    assert!(
+        packed.status.success(),
+        "npm could not pack semver@7.7.2:\n{}",
+        String::from_utf8_lossy(&packed.stderr)
+    );
+    let packed_json: serde_json::Value =
+        serde_json::from_slice(&packed.stdout).expect("npm pack JSON output");
+    let packed_package = packed_json
+        .as_array()
+        .and_then(|packages| packages.first())
+        .expect("npm pack returned one package");
+    assert_eq!(
+        packed_package
+            .get("integrity")
+            .and_then(serde_json::Value::as_str),
+        Some(SEMVER_INTEGRITY),
+        "npm tarball integrity differs from the published release"
+    );
+    let tarball = project.join("downloads").join(
+        packed_package
+            .get("filename")
+            .and_then(serde_json::Value::as_str)
+            .expect("npm pack filename"),
+    );
+    let semver_package = project.join("semver-provider");
+    let installed = run(
+        npm()
+            .arg("install")
+            .arg("--prefix")
+            .arg(&semver_package)
+            .args([
+                "--ignore-scripts",
+                "--no-audit",
+                "--no-fund",
+                "--no-bin-links",
+            ])
+            .arg(&tarball),
+        "install the verified npm semver tarball",
+    );
+    assert!(
+        installed.status.success(),
+        "npm could not install verified semver tarball:\n{}",
+        String::from_utf8_lossy(&installed.stderr)
+    );
+    let semver_root = semver_package.join("node_modules/semver");
+    let semver_files = collect_package_files("node_modules/semver", &semver_root);
+    let semver_manifest = format!(
+        "package:\n    name: semverjs\n    version: 7.7.2\n    integration:\n        descriptor:\n            kind: foreign-runtime\n            runtime: node\n            version: 24.23.0\n            entrypoint: node_modules/semver/index.js\n            bindings: bindings.json\n        provenance:\n            record: provenance.json\n            origin: https://registry.npmjs.org/semver/7.7.2\n            key_id: {REGISTRY_KEY_ID}\n"
+    );
+    let mut semver_files = semver_files;
+    semver_files.push((
+        "bindings.json".to_string(),
+        br#"{"version":1,"functions":[{"name":"compare","export":"compare","parameters":[{"name":"left","ty":"string"},{"name":"right","ty":"string"}],"returns":"i32"}]}"#.to_vec(),
+    ));
+    semver_files.push((
+        "provenance.json".to_string(),
+        format!(
+            "{{\"registry\":\"https://registry.npmjs.org/semver/7.7.2\",\"integrity\":\"{SEMVER_INTEGRITY}\"}}\n"
+        )
+        .into_bytes(),
+    ));
+    add_signed_index_package_bytes(
+        &index,
+        &signing_key,
+        "semverjs",
+        "7.7.2",
+        &semver_manifest,
+        &semver_files,
+    );
+
+    let store = project.join("initial-store");
+    for (name, tier, opt_in) in [
+        ("cjsonupstream", "c-shim", false),
+        ("nlohmannjson", "cxx-shim", false),
+        ("upstreammath", "wasm-component", false),
+        ("semverjs", "foreign-runtime", true),
+    ] {
+        let mut add = Command::new(env!("CARGO_BIN_EXE_noct"));
+        add.args(["add", name, "--index"])
+            .arg(&index)
+            .args(["--tier", tier])
+            .current_dir(project)
+            .env("NOCT_KEYS", project.join("keys"))
+            .env("NOCT_STORE", &store);
+        if opt_in {
+            add.arg("--opt-in");
+        }
+        let added = run(&mut add, &format!("add upstream package `{name}`"));
+        assert!(
+            added.status.success(),
+            "could not add upstream package `{name}`:\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&added.stdout),
+            String::from_utf8_lossy(&added.stderr)
+        );
+    }
+
+    let lock = std::fs::read_to_string(project.join("nestpkg.lock")).unwrap();
+    assert!(
+        lock.matches(&format!("signed_by: {REGISTRY_KEY_ID}"))
+            .count()
+            >= 4,
+        "upstream provider lock entries omitted the signed-index publisher:\n{lock}"
+    );
+    for origin in [
+        format!("https://github.com/microsoft/vcpkg/tree/{VCPKG_BASELINE}/ports/cjson"),
+        format!(
+            "https://github.com/microsoft/vcpkg/tree/{VCPKG_BASELINE}/ports/nlohmann-json"
+        ),
+        "https://github.com/bytecodealliance/wasmtime-rb/commit/8e6630334394736edf5e50e1fbb0529542ee6967".to_string(),
+        "https://registry.npmjs.org/semver/7.7.2".to_string(),
+    ] {
+        assert!(
+            lock.contains(&origin),
+            "upstream provider lock omitted provenance origin `{origin}`:\n{lock}"
+        );
+    }
+    let clean_store = project.join("clean-store");
+    let get = run(
+        Command::new(env!("CARGO_BIN_EXE_noct"))
+            .args(["get", "--index"])
+            .arg(&index)
+            .current_dir(project)
+            .env("NOCT_KEYS", project.join("keys"))
+            .env("NOCT_STORE", &clean_store),
+        "fetch the real-upstream closure into a clean store",
+    );
+    assert!(
+        get.status.success(),
+        "could not fetch upstream providers into clean store:\n{}",
+        String::from_utf8_lossy(&get.stderr)
+    );
+    let verified_store = snapshot_files(&clean_store);
+    assert!(
+        !verified_store.is_empty(),
+        "clean fetch did not populate the dependency store"
+    );
+
+    std::fs::write(
+        project.join("main.nv"),
+        concat!(
+            "extern \"C\" fn noct_cjson_answer_is_42() -> Int32\n\n",
+            "fn main():\n",
+            "    unsafe:\n",
+            "        let cjson = noct_cjson_answer_is_42()\n",
+            "        let json = noct_cxx_nlohmannjson_answer()\n",
+            "        let sum = noct_wasm_upstreammath_add(40, 2)\n",
+            "        print(\"{cjson},{json},{sum}\")\n",
+            "    match noct_foreign_semverjs_compare(\"1.2.3\", \"1.2.4\"):\n",
+            "        Ok(value):\n",
+            "            if value == -1:\n",
+            "                print(\"semver-ok\")\n",
+            "            else:\n",
+            "                print(\"semver-bad-result\")\n",
+            "        Err(error):\n",
+            "            print(\"semver-error:{error}\")\n",
+        ),
+    )
+    .unwrap();
+
+    let audit = run(
+        Command::new(env!("CARGO_BIN_EXE_noct"))
+            .arg("audit")
+            .current_dir(project)
+            .env("NOCT_STORE", &clean_store),
+        "audit the upstream-provider lock",
+    );
+    assert!(
+        audit.status.success(),
+        "upstream-provider audit failed:\n{}",
+        String::from_utf8_lossy(&audit.stderr)
+    );
+    let audit_output = String::from_utf8_lossy(&audit.stdout);
+    for expected in [
+        "cjsonupstream",
+        "nlohmannjson",
+        "upstreammath",
+        "semverjs",
+        "c-shim",
+        "cxx-shim",
+        "wasm-component",
+        "foreign-runtime",
+        REGISTRY_KEY_ID,
+        "https://github.com/microsoft/vcpkg/",
+        "https://github.com/bytecodealliance/wasmtime-rb/",
+        "https://registry.npmjs.org/semver/7.7.2",
+    ] {
+        assert!(
+            audit_output.contains(expected),
+            "upstream audit omitted `{expected}`:\n{audit_output}"
+        );
+    }
+
+    let docs = run(
+        Command::new(env!("CARGO_BIN_EXE_noct"))
+            .args(["doc", "main.nv"])
+            .current_dir(project)
+            .env("NOCT_STORE", &clean_store),
+        "document the upstream-provider application",
+    );
+    assert!(
+        docs.status.success(),
+        "upstream-provider documentation failed:\n{}",
+        String::from_utf8_lossy(&docs.stderr)
+    );
+    let docs_output = String::from_utf8_lossy(&docs.stdout);
+    for expected in [
+        "cjsonupstream",
+        "nlohmannjson",
+        "upstreammath",
+        "semverjs",
+        "foreign-runtime (outside default trust)",
+        "opt_in yes",
+        "https://github.com/microsoft/vcpkg/",
+        "https://github.com/bytecodealliance/wasmtime-rb/",
+        "https://registry.npmjs.org/semver/7.7.2",
+    ] {
+        assert!(
+            docs_output.contains(expected),
+            "documentation omitted upstream provenance/trust metadata `{expected}`:\n{docs_output}"
+        );
+    }
+
+    let node = std::env::var_os("NOCT_NODE").unwrap_or_else(|| "node".into());
+    let executable = project.join(if cfg!(windows) { "app.exe" } else { "app" });
+    let mut build = Command::new(env!("CARGO_BIN_EXE_noct"));
+    build
+        .args([
+            "build",
+            "main.nv",
+            "--backend",
+            "cranelift",
+            "--frozen",
+            "--offline",
+            "-o",
+        ])
+        .arg(&executable)
+        .current_dir(project)
+        .env("NOCT_NODE", &node)
+        .env("NOCT_STORE", &clean_store);
+    if let Some(cxx) = std::env::var_os("CXX") {
+        build.env("CXX", &cxx);
+        if let Some(path) = compiler_path_with_toolchain_first(&cxx) {
+            build.env("PATH", path);
+        }
+    }
+    let build = run(
+        &mut build,
+        "build the upstream-provider application frozen/offline",
+    );
+    assert!(
+        build.status.success(),
+        "upstream-provider frozen/offline build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let mut execute = Command::new(&executable);
+    execute.env("NOCT_NODE", &node);
+    if let Some(cxx) = std::env::var_os("CXX") {
+        if let Some(path) = compiler_path_with_toolchain_first(&cxx) {
+            execute.env("PATH", path);
+        }
+    }
+    let execution = run(&mut execute, "run the upstream-provider application");
+    assert!(
+        execution.status.success(),
+        "upstream-provider executable failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&execution.stdout),
+        String::from_utf8_lossy(&execution.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&execution.stdout).trim(),
+        "1,42,42semver-ok",
+        "the upstream APIs did not return the expected values"
+    );
+    assert_eq!(
+        snapshot_files(&clean_store),
+        verified_store,
+        "frozen/offline upstream build modified the verified store"
     );
 }
 
