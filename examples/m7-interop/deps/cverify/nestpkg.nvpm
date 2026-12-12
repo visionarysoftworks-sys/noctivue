@@ -1,0 +1,11 @@
+package:
+    name: cverify
+    version: 1.0.0
+    integration:
+        artifacts:
+            x86_64-pc-windows-msvc:
+                path: lib/verify-msvc.obj
+            x86_64-pc-windows-gnu:
+                path: lib/verify-gnu.obj
+            x86_64-unknown-linux-gnu:
+                path: lib/verify-linux.o

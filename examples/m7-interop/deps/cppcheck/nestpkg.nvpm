@@ -1,0 +1,13 @@
+package:
+    name: cppcheck
+    version: 1.0.0
+    integration:
+        descriptor:
+            kind: c-headers
+            headers:
+                - include/check.hpp
+            bindings: bindings.json
+        build:
+            kind: cxx-shim
+            inputs:
+                - src/check.cpp

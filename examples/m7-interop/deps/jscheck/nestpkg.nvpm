@@ -1,0 +1,10 @@
+package:
+    name: jscheck
+    version: 1.0.0
+    integration:
+        descriptor:
+            kind: foreign-runtime
+            runtime: node
+            version: 24.23.0
+            entrypoint: index.js
+            bindings: bindings.json

@@ -57,6 +57,17 @@ jobs:
           native_build_mixes_all_integration_tiers_frozen_and_offline_when_required
           -- --exact --test-threads=1 --nocapture
 
+      - name: Durable M7 interop application
+        working-directory: examples/m7-interop
+        env:
+          CXX: clang++
+        run: |
+          export NOCT_NODE="$(command -v node)"
+          ./prepare.sh
+          cargo run --manifest-path ../../Cargo.toml -p noct-cli -- build main.nv --backend cranelift --frozen --offline -o .noct/m7-interop
+          output="$(./.noct/m7-interop)"
+          test "$output" = "4242foreign-ok"
+
       - name: Packaged C++ shim (required, ASan)
         env:
           CXX: clang++
@@ -81,6 +92,27 @@ jobs:
           https://raw.githubusercontent.com/bytecodealliance/wasmtime-rb/8e6630334394736edf5e50e1fbb0529542ee6967/spec/fixtures/component_adder.wat
           --output "${{ runner.temp }}/component_adder.wat"
 
+      - name: Install pinned vcpkg upstream C and C++ providers
+        env:
+          VCPKG_ROOT: ${{ runner.temp }}/vcpkg
+        run: |
+          git init "$VCPKG_ROOT"
+          git -C "$VCPKG_ROOT" remote add origin https://github.com/microsoft/vcpkg.git
+          git -C "$VCPKG_ROOT" fetch --depth 1 origin db20020a4860fff83f4345c0f67f24eba553b7d7
+          git -C "$VCPKG_ROOT" checkout --detach FETCH_HEAD
+          "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
+          "$VCPKG_ROOT/vcpkg" install --triplet x64-linux --x-manifest-root "$GITHUB_WORKSPACE/noct-cli/tests/fixtures/m7-upstream" --x-install-root "${{ runner.temp }}/vcpkg-installed"
+          cjson_source="$(find "$VCPKG_ROOT/buildtrees/cjson/src" -type f -name cJSON.c -print -quit)"
+          cjson_header="$(find "$VCPKG_ROOT/buildtrees/cjson/src" -type f -name cJSON.h -print -quit)"
+          nlohmann_header="$(find "$VCPKG_ROOT/buildtrees/nlohmann-json/src" -type f -path '*/single_include/nlohmann/json.hpp' -print -quit)"
+          if [ -z "$cjson_source" ] || [ -z "$cjson_header" ] || [ -z "$nlohmann_header" ]; then
+            echo "Pinned vcpkg provider sources were not present in buildtrees" >&2
+            exit 1
+          fi
+          printf 'NOCT_UPSTREAM_CJSON_C=%s\n' "$cjson_source" >> "$GITHUB_ENV"
+          printf 'NOCT_UPSTREAM_CJSON_H=%s\n' "$cjson_header" >> "$GITHUB_ENV"
+          printf 'NOCT_UPSTREAM_NLOHMANN_JSON_HPP=%s\n' "$nlohmann_header" >> "$GITHUB_ENV"
+
       - name: Packaged upstream WASM component (required)
         env:
           NOCT_REQUIRE_WASM_COMPONENT_TEST: "1"
@@ -89,6 +121,18 @@ jobs:
           cargo test -p noct-cli --test package_shims
           native_build_executes_a_packaged_wasm_component_through_wit_bindings
           -- --exact --test-threads=1
+
+      - name: Real upstream providers through signed index (required)
+        env:
+          CC: clang
+          CXX: clang++
+          NOCT_NODE: node
+          NOCT_REQUIRE_UPSTREAM_PROVIDERS: "1"
+          NOCT_WASM_COMPONENT_FIXTURE_WAT: ${{ runner.temp }}/component_adder.wat
+        run: >
+          cargo test -p noct-cli --test package_shims
+          native_build_calls_pinned_upstream_providers_through_signed_index_when_required
+          -- --exact --test-threads=1 --nocapture
 
       # Reproducibility gates: package lock behavior, stdlib parser hygiene,
       # fresh-checkout fixtures, differential execution, and project scaffolds.
@@ -176,3 +220,59 @@ jobs:
           cargo test -p noct-cli --test package_shims
           native_build_mixes_all_integration_tiers_frozen_and_offline_when_required
           -- --exact --test-threads=1 --nocapture
+
+      - name: Durable M7 interop application
+        working-directory: examples/m7-interop
+        env:
+          CXX: cl
+        run: |
+          $env:NOCT_NODE = (Get-Command node).Source
+          .\prepare.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo run --manifest-path ..\..\Cargo.toml -p noct-cli -- build main.nv --backend cranelift --frozen --offline -o .noct\m7-interop.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $output = (& .\.noct\m7-interop.exe | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0 -or $output -ne "4242foreign-ok") {
+            throw "Unexpected durable M7 example result: '$output'"
+          }
+
+      - name: Install pinned vcpkg upstream C and C++ providers
+        env:
+          VCPKG_ROOT: ${{ runner.temp }}\vcpkg
+        run: |
+          git init $env:VCPKG_ROOT
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C $env:VCPKG_ROOT remote add origin https://github.com/microsoft/vcpkg.git
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C $env:VCPKG_ROOT fetch --depth 1 origin db20020a4860fff83f4345c0f67f24eba553b7d7
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C $env:VCPKG_ROOT checkout --detach FETCH_HEAD
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & (Join-Path $env:VCPKG_ROOT "bootstrap-vcpkg.bat") -disableMetrics
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $manifest = Join-Path $env:GITHUB_WORKSPACE "noct-cli\tests\fixtures\m7-upstream"
+          $installRoot = Join-Path $env:RUNNER_TEMP "vcpkg-installed"
+          & (Join-Path $env:VCPKG_ROOT "vcpkg.exe") install --triplet x64-windows --x-manifest-root $manifest --x-install-root $installRoot
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $cjsonSource = Get-ChildItem (Join-Path $env:VCPKG_ROOT "buildtrees\cjson\src") -Filter cJSON.c -Recurse | Select-Object -First 1
+          $cjsonHeader = Get-ChildItem (Join-Path $env:VCPKG_ROOT "buildtrees\cjson\src") -Filter cJSON.h -Recurse | Select-Object -First 1
+          $nlohmannHeader = Get-ChildItem (Join-Path $env:VCPKG_ROOT "buildtrees\nlohmann-json\src") -Filter json.hpp -Recurse | Where-Object { $_.FullName -match '\\single_include\\nlohmann\\json.hpp$' } | Select-Object -First 1
+          if ($null -eq $cjsonSource -or $null -eq $cjsonHeader -or $null -eq $nlohmannHeader) {
+            throw "Pinned vcpkg sources were not present in the buildtrees"
+          }
+          "NOCT_UPSTREAM_CJSON_C=$($cjsonSource.FullName)" | Add-Content $env:GITHUB_ENV
+          "NOCT_UPSTREAM_CJSON_H=$($cjsonHeader.FullName)" | Add-Content $env:GITHUB_ENV
+          "NOCT_UPSTREAM_NLOHMANN_JSON_HPP=$($nlohmannHeader.FullName)" | Add-Content $env:GITHUB_ENV
+
+      - name: Real upstream providers through signed index (required, MSVC)
+        env:
+          CC: cl
+          CXX: cl
+          NOCT_NODE: node
+          NOCT_REQUIRE_UPSTREAM_PROVIDERS: "1"
+          NOCT_WASM_COMPONENT_FIXTURE_WAT: ${{ runner.temp }}\component_adder.wat
+        run: |
+          $component = Join-Path $env:RUNNER_TEMP "component_adder.wat"
+          curl.exe --fail --location --retry 3 https://raw.githubusercontent.com/bytecodealliance/wasmtime-rb/8e6630334394736edf5e50e1fbb0529542ee6967/spec/fixtures/component_adder.wat --output $component
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test -p noct-cli --test package_shims native_build_calls_pinned_upstream_providers_through_signed_index_when_required -- --exact --test-threads=1 --nocapture
