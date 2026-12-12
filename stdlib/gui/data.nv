@@ -1,0 +1,72 @@
+//! Data-display state for sortable tables and paginated collections.
+
+export enum SortDirection:
+    Ascending()
+    Descending()
+
+export struct SortState:
+    column: String
+    direction: SortDirection
+
+export struct PageState:
+    page_index: Int
+    page_size: Int
+    item_count: Int
+
+export struct PageSlice:
+    start_index: Int
+    end_index: Int
+    page_count: Int
+
+export fn sort_state(column: String) -> SortState:
+    SortState { column: column, direction: Ascending }
+
+export fn toggle_sort(state: SortState, column: String) -> SortState:
+    if state.column != column:
+        SortState { column: column, direction: Ascending }
+    else:
+        if state.direction == Ascending:
+            SortState { column: column, direction: Descending }
+        else:
+            SortState { column: column, direction: Ascending }
+
+export fn page_state(page_index: Int, page_size: Int, item_count: Int) -> PageState:
+    var safe_index = page_index; var safe_size = page_size; var safe_count = item_count
+    if page_index < 0:
+        safe_index = 0
+    if page_size <= 0:
+        safe_size = 1
+    if item_count < 0:
+        safe_count = 0
+    PageState { page_index: safe_index, page_size: safe_size, item_count: safe_count }
+
+export fn page_count(state: PageState) -> Int:
+    if state.item_count == 0:
+        0
+    else:
+        (state.item_count + state.page_size - 1) / state.page_size
+
+export fn page_slice(state: PageState) -> PageSlice:
+    let count = page_count(state)
+    if count == 0:
+        PageSlice { start_index: 0, end_index: 0, page_count: 0 }
+    else:
+        var page = state.page_index
+        if state.page_index >= count:
+            page = count - 1
+        let start = page * state.page_size; var end = start + state.page_size
+        if end > state.item_count:
+            end = state.item_count
+        PageSlice { start_index: start, end_index: end, page_count: count }
+
+export fn next_page(state: PageState) -> PageState:
+    let count = page_count(state); var next = state.page_index + 1
+    if next >= count:
+        next = state.page_index
+    PageState { page_index: next, page_size: state.page_size, item_count: state.item_count }
+
+export fn previous_page(state: PageState) -> PageState:
+    var previous = state.page_index - 1
+    if state.page_index <= 0:
+        previous = 0
+    PageState { page_index: previous, page_size: state.page_size, item_count: state.item_count }

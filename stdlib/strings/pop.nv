@@ -3,13 +3,23 @@
 //! The prefix is rebuilt with concatenation because the language does not
 //! currently expose a source-level string slice operation.
 
+import strings::string as string_api
+import strings::format as format_api
+
 /// Return the prefix and removed character, or the unchanged empty string.
-fn string_pop(s: String) -> (String, Option<Char>):
-    let length = string_len(s)
+export fn string_prefix_without_last(s: String) -> String:
+    let length = string_api.string_len(s)
+    if length <= 1:
+        ""
+    else:
+        var prefix = ""; var index = 0
+        while index < length - 1:
+            prefix = prefix + format_api.format_char(s[index]); index = index + 1
+        prefix
+
+export fn string_pop(s: String) -> (String, Option<Char>):
+    let length = string_api.string_len(s)
     if length == 0:
         (s, None,)
     else:
-        let last = s[length - 1]; var prefix = ""; var index = 0
-        while index < length - 1:
-            prefix = prefix + format_char(s[index]); index = index + 1
-        (prefix, Some(last),)
+        let last = s[length - 1]; (string_prefix_without_last(s), Some(last),)

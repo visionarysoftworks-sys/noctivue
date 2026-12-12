@@ -1,0 +1,51 @@
+//! App-wide accessibility preferences and focus/name checks.
+
+export struct Preferences:
+    reduced_motion: Bool
+    high_contrast: Bool
+    keyboard_navigation: Bool
+    text_scale_percent: Int
+
+export struct FocusTarget:
+    id: Int
+    tab_index: Int
+    enabled: Bool
+    visible: Bool
+    focusable: Bool
+    named: Bool
+
+export fn accessibility_preferences(reduced_motion: Bool, high_contrast: Bool, keyboard_navigation: Bool, text_scale_percent: Int) -> Preferences:
+    var scale = text_scale_percent
+    if text_scale_percent < 100:
+        scale = 100
+    Preferences {
+    reduced_motion: reduced_motion,
+    high_contrast: high_contrast,
+    keyboard_navigation: keyboard_navigation,
+    text_scale_percent: scale,
+}
+
+export fn focus_target(id: Int, tab_index: Int, enabled: Bool, visible: Bool, focusable: Bool, named: Bool) -> FocusTarget:
+    FocusTarget {
+    id: id,
+    tab_index: tab_index,
+    enabled: enabled,
+    visible: visible,
+    focusable: focusable,
+    named: named,
+}
+
+export fn can_receive_focus(target: FocusTarget) -> Bool:
+    target.enabled && target.visible && target.focusable
+
+export fn passes_accessibility_basics(target: FocusTarget) -> Bool:
+    if can_receive_focus(target):
+        target.named && target.tab_index >= 0
+    else:
+        true
+
+export fn effective_text_scale(prefs: Preferences) -> Int:
+    if prefs.high_contrast && prefs.text_scale_percent < 125:
+        125
+    else:
+        prefs.text_scale_percent

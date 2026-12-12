@@ -46,11 +46,14 @@ Because `Map` values are not implemented yet, JSON objects cross the language
 boundary as validated strings with explicit string-field access. Full generic
 JSON values and serialization derive remain future work.
 
-The initial GUI foundation is available under `gui/`. It defines
-platform-neutral window and application state, lifecycle/input events, geometry,
-colors, layout, themes, widget descriptions, and retained draw-command data.
-These modules are data-only until a native runtime backend is added; they do
-not open windows or render pixels yet.
+The GUI standard-library foundation is available under `gui/`; see
+[`README.md`](README.md) and [`gui/README.md`](gui/README.md) for its module
+catalog and support status. It includes platform-neutral lifecycle, input,
+geometry, layout, controls, accessibility, asset, and widget models, plus an
+initial Windows runtime adapter that opens a window and renders GDI commands.
+The model catalog is not proof that every widget is rendered or interactive:
+retained subtree layout/caching, full native input routing, managed `ui.run`,
+and deterministic ownership for acquired resources remain open stdlib gates.
 
 **Ground rules (see `stdlib/dev.md`):** stdlib belongs to the language.
 Names here are public API. Renames after M3 need an amendment below.

@@ -1,0 +1,84 @@
+//! Dialog, overlay, and status-feedback state transitions.
+
+export enum OverlayKind:
+    ModalOverlay()
+    DialogOverlay()
+    Drawer()
+    Popover()
+
+export enum FeedbackLevel:
+    Informational()
+    Success()
+    Warning()
+    Error()
+
+export enum ContentState:
+    Loading()
+    Empty()
+    Ready()
+    Failed()
+
+export struct OverlayState:
+    kind: OverlayKind
+    title: String
+    open: Bool
+    dismissible: Bool
+
+export struct Feedback:
+    level: FeedbackLevel
+    message: String
+    visible: Bool
+    dismissible: Bool
+
+export struct ContentStatus:
+    state: ContentState
+    message: String
+    retryable: Bool
+
+export fn overlay(kind: OverlayKind, title: String, dismissible: Bool) -> OverlayState:
+    OverlayState { kind: kind, title: title, open: false, dismissible: dismissible }
+
+export fn show_overlay(state: OverlayState) -> OverlayState:
+    OverlayState { kind: state.kind, title: state.title, open: true, dismissible: state.dismissible }
+
+export fn dismiss_overlay(state: OverlayState, escape_pressed: Bool) -> OverlayState:
+    if state.dismissible && escape_pressed:
+        OverlayState { kind: state.kind, title: state.title, open: false, dismissible: state.dismissible }
+    else:
+        OverlayState {
+    kind: state.kind,
+    title: state.title,
+    open: state.open,
+    dismissible: state.dismissible,
+}
+
+export fn feedback(level: FeedbackLevel, message: String, dismissible: Bool) -> Feedback:
+    Feedback { level: level, message: message, visible: true, dismissible: dismissible }
+
+export fn dismiss_feedback(state: Feedback) -> Feedback:
+    if state.dismissible:
+        Feedback {
+    level: state.level,
+    message: state.message,
+    visible: false,
+    dismissible: state.dismissible,
+}
+    else:
+        Feedback {
+    level: state.level,
+    message: state.message,
+    visible: state.visible,
+    dismissible: state.dismissible,
+}
+
+export fn loading(message: String) -> ContentStatus:
+    ContentStatus { state: Loading, message: message, retryable: false }
+
+export fn empty(message: String) -> ContentStatus:
+    ContentStatus { state: Empty, message: message, retryable: false }
+
+export fn ready() -> ContentStatus:
+    ContentStatus { state: Ready, message: "", retryable: false }
+
+export fn failed(message: String, retryable: Bool) -> ContentStatus:
+    ContentStatus { state: Failed, message: message, retryable: retryable }

@@ -1,129 +1,684 @@
-//! Minimal widget composition data.
-//! Widgets do not render themselves yet. They provide a stable description
-//! that a future backend can measure, paint, and connect to input dispatch.
+//! Accessible, themeable widget descriptions for platform adapters.
+
+import gui::canvas as canvas
+import gui::design as design
 
 export enum WidgetKind:
     Panel()
     Label()
     Editor()
     Button()
+    IconButton()
+    ToggleButton()
+    LinkButton()
+    SplitButton()
+    TextField()
+    TextArea()
+    PasswordField()
+    SearchField()
+    CheckBoxKind()
+    RadioButtonKind()
+    SwitchKind()
+    SliderKind()
+    NumberField()
+    Select()
+    MultiSelect()
+    DatePicker()
+    TimePicker()
+    FilePicker()
+    ColorPicker()
+    Form()
+    FormField()
+    HeadingKind()
+    Paragraph()
+    Icon()
+    ImageKind()
+    Avatar()
+    Badge()
+    Chip()
+    ProgressBar()
+    Spinner()
+    Divider()
+    Card()
+    Accordion()
+    Container()
+    Row()
+    Column()
+    Stack()
+    Grid()
+    ScrollView()
+    Spacer()
+    Tabs()
+    TabKind()
+    Breadcrumb()
+    Menu()
+    MenuItemKind()
+    Sidebar()
+    CommandPalette()
+    Modal()
+    DialogKind()
+    Drawer()
+    Popover()
+    Tooltip()
+    Toast()
+    AlertKind()
+    EmptyState()
+    LoadingState()
+    ErrorState()
+    ListKind()
+    ListItemKind()
+    DataTable()
+    TableColumn()
+    Pagination()
+    SortHeader()
+    TreeView()
+    KeyValue()
 
-/// Semantic role exposed to platform accessibility APIs.
 export enum AccessibilityRole:
     GenericControl()
     StaticText()
+    HeadingRole()
     EditableText()
     PushButton()
+    Link()
+    CheckBoxRole()
+    RadioButtonRole()
+    SwitchRole()
+    SliderRole()
+    ComboBox()
+    ListRole()
+    ListItemRole()
+    Table()
+    ColumnHeader()
+    TabRole()
+    MenuItemRole()
+    DialogRole()
+    AlertRole()
+    ProgressIndicator()
+    ImageRole()
+
+export struct WidgetState:
+    value: String
+    placeholder: String
+    checked: Bool
+    expanded: Bool
+    visible: Bool
+    selected_index: Int
+    minimum: Int
+    maximum: Int
 
 export struct Widget:
     kind: WidgetKind
-    bounds: Rect
+    bounds: canvas::Rect
     text: String
     enabled: Bool
     role: AccessibilityRole
     accessible_name: String
     focusable: Bool
+    state: WidgetState
+    style: design::WidgetStyle
 
-export fn panel(bounds: Rect) -> Widget:
+fn make_widget(kind: WidgetKind, bounds: canvas::Rect, text: String, role: AccessibilityRole, focusable: Bool) -> Widget:
     Widget {
-    kind: Panel,
-    bounds: bounds,
-    text: "",
-    enabled: true,
-    role: GenericControl,
-    accessible_name: "",
-    focusable: false,
-}
-
-export fn label(bounds: Rect, text: String) -> Widget:
-    Widget {
-    kind: Label,
+    kind: kind,
     bounds: bounds,
     text: text,
     enabled: true,
-    role: StaticText,
+    role: role,
     accessible_name: "",
-    focusable: false,
+    focusable: focusable,
+    state: WidgetState {
+    value: "",
+    placeholder: "",
+    checked: false,
+    expanded: false,
+    visible: true,
+    selected_index: -1,
+    minimum: 0,
+    maximum: 100,
+},
+    style: design.widget_style(design.light_tokens()),
 }
 
-export fn editor(bounds: Rect, text: String) -> Widget:
-    Widget {
-    kind: Editor,
-    bounds: bounds,
-    text: text,
-    enabled: true,
-    role: EditableText,
-    accessible_name: "",
-    focusable: true,
-}
-
-export fn button(bounds: Rect, text: String) -> Widget:
-    Widget {
-    kind: Button,
-    bounds: bounds,
-    text: text,
-    enabled: true,
-    role: PushButton,
-    accessible_name: "",
-    focusable: true,
-}
-
-/// Return a widget with an explicit name for screen readers and other
-/// platform accessibility clients.
-export fn with_accessible_name(widget: Widget, name: String) -> Widget:
+fn rebuild(widget: Widget, bounds: canvas::Rect, text: String, accessible_name: String, enabled: Bool, focusable: Bool, state: WidgetState, style: design::WidgetStyle) -> Widget:
     Widget {
     kind: widget.kind,
-    bounds: widget.bounds,
-    text: widget.text,
-    enabled: widget.enabled,
+    bounds: bounds,
+    text: text,
+    enabled: enabled,
     role: widget.role,
-    accessible_name: name,
-    focusable: widget.focusable,
+    accessible_name: accessible_name,
+    focusable: focusable,
+    state: state,
+    style: style,
 }
+
+export fn panel(bounds: canvas::Rect) -> Widget:
+    make_widget(Panel, bounds, "", GenericControl, false)
+
+export fn label(bounds: canvas::Rect, text: String) -> Widget:
+    make_widget(Label, bounds, text, StaticText, false)
+
+export fn editor(bounds: canvas::Rect, text: String) -> Widget:
+    make_widget(Editor, bounds, text, EditableText, true)
+
+export fn button(bounds: canvas::Rect, text: String) -> Widget:
+    make_widget(Button, bounds, text, PushButton, true)
+
+export fn icon_button(bounds: canvas::Rect, accessible_name: String) -> Widget:
+    with_accessible_name(
+    make_widget(IconButton, bounds, accessible_name, PushButton, true),
+    accessible_name,
+)
+
+export fn toggle_button(bounds: canvas::Rect, text: String) -> Widget:
+    make_widget(ToggleButton, bounds, text, PushButton, true)
+
+export fn link_button(bounds: canvas::Rect, text: String) -> Widget:
+    make_widget(LinkButton, bounds, text, Link, true)
+
+export fn split_button(bounds: canvas::Rect, text: String) -> Widget:
+    make_widget(SplitButton, bounds, text, PushButton, true)
+
+export fn text_field(bounds: canvas::Rect, label_text: String, placeholder: String) -> Widget:
+    with_placeholder(make_widget(TextField, bounds, label_text, EditableText, true), placeholder)
+
+export fn text_area(bounds: canvas::Rect, label_text: String, placeholder: String) -> Widget:
+    with_placeholder(make_widget(TextArea, bounds, label_text, EditableText, true), placeholder)
+
+export fn password_field(bounds: canvas::Rect, label_text: String, placeholder: String) -> Widget:
+    with_placeholder(make_widget(PasswordField, bounds, label_text, EditableText, true), placeholder)
+
+export fn search_field(bounds: canvas::Rect, placeholder: String) -> Widget:
+    with_placeholder(make_widget(SearchField, bounds, "Search", EditableText, true), placeholder)
+
+export fn check_box(bounds: canvas::Rect, label_text: String) -> Widget:
+    make_widget(CheckBoxKind, bounds, label_text, CheckBoxRole, true)
+
+export fn radio_button(bounds: canvas::Rect, label_text: String) -> Widget:
+    make_widget(RadioButtonKind, bounds, label_text, RadioButtonRole, true)
+
+export fn switch(bounds: canvas::Rect, label_text: String) -> Widget:
+    make_widget(SwitchKind, bounds, label_text, SwitchRole, true)
+
+export fn slider(bounds: canvas::Rect, label_text: String, minimum: Int, maximum: Int, value: Int) -> Widget:
+    with_range(make_widget(SliderKind, bounds, label_text, SliderRole, true), minimum, maximum, value)
+
+export fn number_field(bounds: canvas::Rect, label_text: String, minimum: Int, maximum: Int, value: Int) -> Widget:
+    with_range(
+    make_widget(NumberField, bounds, label_text, EditableText, true),
+    minimum,
+    maximum,
+    value,
+)
+
+export fn select(bounds: canvas::Rect, label_text: String) -> Widget:
+    make_widget(Select, bounds, label_text, ComboBox, true)
+
+export fn multi_select(bounds: canvas::Rect, label_text: String) -> Widget:
+    make_widget(MultiSelect, bounds, label_text, ComboBox, true)
+
+export fn date_picker(bounds: canvas::Rect, label_text: String) -> Widget:
+    make_widget(DatePicker, bounds, label_text, EditableText, true)
+
+export fn time_picker(bounds: canvas::Rect, label_text: String) -> Widget:
+    make_widget(TimePicker, bounds, label_text, EditableText, true)
+
+export fn file_picker(bounds: canvas::Rect, label_text: String) -> Widget:
+    make_widget(FilePicker, bounds, label_text, PushButton, true)
+
+export fn color_picker(bounds: canvas::Rect, label_text: String) -> Widget:
+    make_widget(ColorPicker, bounds, label_text, PushButton, true)
+
+export fn form(bounds: canvas::Rect, accessible_name: String) -> Widget:
+    with_accessible_name(
+    make_widget(Form, bounds, accessible_name, GenericControl, false),
+    accessible_name,
+)
+
+export fn form_field(bounds: canvas::Rect, label_text: String) -> Widget:
+    make_widget(FormField, bounds, label_text, GenericControl, false)
+
+export fn heading(bounds: canvas::Rect, text: String) -> Widget:
+    make_widget(HeadingKind, bounds, text, HeadingRole, false)
+
+export fn paragraph(bounds: canvas::Rect, text: String) -> Widget:
+    make_widget(Paragraph, bounds, text, StaticText, false)
+
+export fn icon(bounds: canvas::Rect, accessible_name: String) -> Widget:
+    with_accessible_name(make_widget(Icon, bounds, accessible_name, ImageRole, false), accessible_name)
+
+export fn image(bounds: canvas::Rect, accessible_name: String) -> Widget:
+    with_accessible_name(
+    make_widget(ImageKind, bounds, accessible_name, ImageRole, false),
+    accessible_name,
+)
+
+export fn avatar(bounds: canvas::Rect, accessible_name: String) -> Widget:
+    with_accessible_name(
+    make_widget(Avatar, bounds, accessible_name, ImageRole, false),
+    accessible_name,
+)
+
+export fn badge(bounds: canvas::Rect, text: String) -> Widget:
+    make_widget(Badge, bounds, text, StaticText, false)
+
+export fn chip(bounds: canvas::Rect, text: String) -> Widget:
+    make_widget(Chip, bounds, text, StaticText, false)
+
+export fn progress_bar(bounds: canvas::Rect, label_text: String, minimum: Int, maximum: Int, value: Int) -> Widget:
+    with_range(
+    make_widget(ProgressBar, bounds, label_text, ProgressIndicator, false),
+    minimum,
+    maximum,
+    value,
+)
+
+export fn spinner(bounds: canvas::Rect, accessible_name: String) -> Widget:
+    with_accessible_name(
+    make_widget(Spinner, bounds, accessible_name, ProgressIndicator, false),
+    accessible_name,
+)
+
+export fn divider(bounds: canvas::Rect) -> Widget:
+    make_widget(Divider, bounds, "", GenericControl, false)
+
+export fn card(bounds: canvas::Rect, title: String) -> Widget:
+    make_widget(Card, bounds, title, GenericControl, false)
+
+export fn accordion(bounds: canvas::Rect, title: String) -> Widget:
+    make_widget(Accordion, bounds, title, PushButton, true)
+
+export fn container(bounds: canvas::Rect, accessible_name: String) -> Widget:
+    with_accessible_name(
+    make_widget(Container, bounds, accessible_name, GenericControl, false),
+    accessible_name,
+)
+
+export fn row(bounds: canvas::Rect) -> Widget:
+    make_widget(Row, bounds, "", GenericControl, false)
+
+export fn column(bounds: canvas::Rect) -> Widget:
+    make_widget(Column, bounds, "", GenericControl, false)
+
+export fn stack(bounds: canvas::Rect) -> Widget:
+    make_widget(Stack, bounds, "", GenericControl, false)
+
+export fn grid(bounds: canvas::Rect) -> Widget:
+    make_widget(Grid, bounds, "", GenericControl, false)
+
+export fn scroll_view(bounds: canvas::Rect, accessible_name: String) -> Widget:
+    with_accessible_name(
+    make_widget(ScrollView, bounds, accessible_name, GenericControl, true),
+    accessible_name,
+)
+
+export fn spacer(bounds: canvas::Rect) -> Widget:
+    make_widget(Spacer, bounds, "", GenericControl, false)
+
+export fn tabs(bounds: canvas::Rect) -> Widget:
+    make_widget(Tabs, bounds, "", GenericControl, false)
+
+export fn tab(bounds: canvas::Rect, text: String) -> Widget:
+    make_widget(TabKind, bounds, text, TabRole, true)
+
+export fn breadcrumb(bounds: canvas::Rect, text: String) -> Widget:
+    make_widget(Breadcrumb, bounds, text, Link, true)
+
+export fn menu(bounds: canvas::Rect, accessible_name: String) -> Widget:
+    with_accessible_name(
+    make_widget(Menu, bounds, accessible_name, GenericControl, false),
+    accessible_name,
+)
+
+export fn menu_item(bounds: canvas::Rect, text: String) -> Widget:
+    make_widget(MenuItemKind, bounds, text, MenuItemRole, true)
+
+export fn sidebar(bounds: canvas::Rect, accessible_name: String) -> Widget:
+    with_accessible_name(
+    make_widget(Sidebar, bounds, accessible_name, GenericControl, true),
+    accessible_name,
+)
+
+export fn command_palette(bounds: canvas::Rect, placeholder: String) -> Widget:
+    with_placeholder(make_widget(CommandPalette, bounds, "Commands", EditableText, true), placeholder)
+
+export fn modal(bounds: canvas::Rect, title: String) -> Widget:
+    with_accessible_name(make_widget(Modal, bounds, title, DialogRole, true), title)
+
+export fn dialog(bounds: canvas::Rect, title: String) -> Widget:
+    with_accessible_name(make_widget(DialogKind, bounds, title, DialogRole, true), title)
+
+export fn drawer(bounds: canvas::Rect, title: String) -> Widget:
+    with_accessible_name(make_widget(Drawer, bounds, title, DialogRole, true), title)
+
+export fn popover(bounds: canvas::Rect, accessible_name: String) -> Widget:
+    with_accessible_name(
+    make_widget(Popover, bounds, accessible_name, DialogRole, true),
+    accessible_name,
+)
+
+export fn tooltip(bounds: canvas::Rect, text: String) -> Widget:
+    make_widget(Tooltip, bounds, text, StaticText, false)
+
+export fn toast(bounds: canvas::Rect, message: String) -> Widget:
+    make_widget(Toast, bounds, message, AlertRole, false)
+
+export fn alert(bounds: canvas::Rect, message: String) -> Widget:
+    make_widget(AlertKind, bounds, message, AlertRole, false)
+
+export fn empty_state(bounds: canvas::Rect, message: String) -> Widget:
+    make_widget(EmptyState, bounds, message, StaticText, false)
+
+export fn loading_state(bounds: canvas::Rect, message: String) -> Widget:
+    make_widget(LoadingState, bounds, message, ProgressIndicator, false)
+
+export fn error_state(bounds: canvas::Rect, message: String) -> Widget:
+    make_widget(ErrorState, bounds, message, AlertRole, false)
+
+export fn list(bounds: canvas::Rect, accessible_name: String) -> Widget:
+    with_accessible_name(
+    make_widget(ListKind, bounds, accessible_name, ListRole, false),
+    accessible_name,
+)
+
+export fn list_item(bounds: canvas::Rect, text: String) -> Widget:
+    make_widget(ListItemKind, bounds, text, ListItemRole, true)
+
+export fn data_table(bounds: canvas::Rect, accessible_name: String) -> Widget:
+    with_accessible_name(make_widget(DataTable, bounds, accessible_name, Table, false), accessible_name)
+
+export fn table_column(bounds: canvas::Rect, title: String) -> Widget:
+    make_widget(TableColumn, bounds, title, ColumnHeader, true)
+
+export fn pagination(bounds: canvas::Rect, accessible_name: String) -> Widget:
+    with_accessible_name(
+    make_widget(Pagination, bounds, accessible_name, GenericControl, true),
+    accessible_name,
+)
+
+export fn sort_header(bounds: canvas::Rect, title: String) -> Widget:
+    make_widget(SortHeader, bounds, title, ColumnHeader, true)
+
+export fn tree_view(bounds: canvas::Rect, accessible_name: String) -> Widget:
+    with_accessible_name(
+    make_widget(TreeView, bounds, accessible_name, ListRole, true),
+    accessible_name,
+)
+
+export fn key_value(bounds: canvas::Rect, key: String, value: String) -> Widget:
+    make_widget(KeyValue, bounds, "{key}: {value}", StaticText, false)
+
+export fn with_accessible_name(widget: Widget, name: String) -> Widget:
+    rebuild(
+    widget,
+    widget.bounds,
+    widget.text,
+    name,
+    widget.enabled,
+    widget.focusable,
+    widget.state,
+    widget.style,
+)
 
 export fn accessibility_name(widget: Widget) -> String:
     if widget.accessible_name != "":
         widget.accessible_name
     else:
-        if widget.kind == Label:
-            widget.text
-        else:
-            if widget.kind == Button:
-                widget.text
-            else:
-                ""
+        widget.text
 
 export fn with_enabled(widget: Widget, enabled: Bool) -> Widget:
-    Widget {
-    kind: widget.kind,
-    bounds: widget.bounds,
-    text: widget.text,
-    enabled: enabled,
-    role: widget.role,
-    accessible_name: widget.accessible_name,
-    focusable: widget.focusable,
+    rebuild(
+    widget,
+    widget.bounds,
+    widget.text,
+    widget.accessible_name,
+    enabled,
+    widget.focusable,
+    widget.state,
+    widget.style,
+)
+
+export fn with_focusable(widget: Widget, focusable: Bool) -> Widget:
+    rebuild(
+    widget,
+    widget.bounds,
+    widget.text,
+    widget.accessible_name,
+    widget.enabled,
+    focusable,
+    widget.state,
+    widget.style,
+)
+
+export fn with_bounds(widget: Widget, bounds: canvas::Rect) -> Widget:
+    rebuild(
+    widget,
+    bounds,
+    widget.text,
+    widget.accessible_name,
+    widget.enabled,
+    widget.focusable,
+    widget.state,
+    widget.style,
+)
+
+export fn with_text(widget: Widget, text: String) -> Widget:
+    rebuild(
+    widget,
+    widget.bounds,
+    text,
+    widget.accessible_name,
+    widget.enabled,
+    widget.focusable,
+    widget.state,
+    widget.style,
+)
+
+export fn with_value(widget: Widget, value: String) -> Widget:
+    let state = WidgetState {
+    value: value,
+    placeholder: widget.state.placeholder,
+    checked: widget.state.checked,
+    expanded: widget.state.expanded,
+    visible: widget.state.visible,
+    selected_index: widget.state.selected_index,
+    minimum: widget.state.minimum,
+    maximum: widget.state.maximum,
 }
+    rebuild(
+    widget,
+    widget.bounds,
+    widget.text,
+    widget.accessible_name,
+    widget.enabled,
+    widget.focusable,
+    state,
+    widget.style,
+)
+
+export fn with_placeholder(widget: Widget, placeholder: String) -> Widget:
+    let state = WidgetState {
+    value: widget.state.value,
+    placeholder: placeholder,
+    checked: widget.state.checked,
+    expanded: widget.state.expanded,
+    visible: widget.state.visible,
+    selected_index: widget.state.selected_index,
+    minimum: widget.state.minimum,
+    maximum: widget.state.maximum,
+}
+    rebuild(
+    widget,
+    widget.bounds,
+    widget.text,
+    widget.accessible_name,
+    widget.enabled,
+    widget.focusable,
+    state,
+    widget.style,
+)
+
+export fn with_checked(widget: Widget, checked: Bool) -> Widget:
+    let state = WidgetState {
+    value: widget.state.value,
+    placeholder: widget.state.placeholder,
+    checked: checked,
+    expanded: widget.state.expanded,
+    visible: widget.state.visible,
+    selected_index: widget.state.selected_index,
+    minimum: widget.state.minimum,
+    maximum: widget.state.maximum,
+}
+    rebuild(
+    widget,
+    widget.bounds,
+    widget.text,
+    widget.accessible_name,
+    widget.enabled,
+    widget.focusable,
+    state,
+    widget.style,
+)
+
+export fn with_expanded(widget: Widget, expanded: Bool) -> Widget:
+    let state = WidgetState {
+    value: widget.state.value,
+    placeholder: widget.state.placeholder,
+    checked: widget.state.checked,
+    expanded: expanded,
+    visible: widget.state.visible,
+    selected_index: widget.state.selected_index,
+    minimum: widget.state.minimum,
+    maximum: widget.state.maximum,
+}
+    rebuild(
+    widget,
+    widget.bounds,
+    widget.text,
+    widget.accessible_name,
+    widget.enabled,
+    widget.focusable,
+    state,
+    widget.style,
+)
+
+export fn with_visible(widget: Widget, visible: Bool) -> Widget:
+    let state = WidgetState {
+    value: widget.state.value,
+    placeholder: widget.state.placeholder,
+    checked: widget.state.checked,
+    expanded: widget.state.expanded,
+    visible: visible,
+    selected_index: widget.state.selected_index,
+    minimum: widget.state.minimum,
+    maximum: widget.state.maximum,
+}
+    rebuild(
+    widget,
+    widget.bounds,
+    widget.text,
+    widget.accessible_name,
+    widget.enabled,
+    widget.focusable,
+    state,
+    widget.style,
+)
+
+export fn with_selected_index(widget: Widget, selected_index: Int) -> Widget:
+    let state = WidgetState {
+    value: widget.state.value,
+    placeholder: widget.state.placeholder,
+    checked: widget.state.checked,
+    expanded: widget.state.expanded,
+    visible: widget.state.visible,
+    selected_index: selected_index,
+    minimum: widget.state.minimum,
+    maximum: widget.state.maximum,
+}
+    rebuild(
+    widget,
+    widget.bounds,
+    widget.text,
+    widget.accessible_name,
+    widget.enabled,
+    widget.focusable,
+    state,
+    widget.style,
+)
+
+fn with_range(widget: Widget, minimum: Int, maximum: Int, value: Int) -> Widget:
+    var clamped = value
+    if value < minimum:
+        clamped = minimum
+    else:
+        if value > maximum:
+            clamped = maximum
+    let state = WidgetState {
+    value: "{clamped}",
+    placeholder: widget.state.placeholder,
+    checked: widget.state.checked,
+    expanded: widget.state.expanded,
+    visible: widget.state.visible,
+    selected_index: widget.state.selected_index,
+    minimum: minimum,
+    maximum: maximum,
+}
+    rebuild(
+    widget,
+    widget.bounds,
+    widget.text,
+    widget.accessible_name,
+    widget.enabled,
+    widget.focusable,
+    state,
+    widget.style,
+)
+
+export fn with_style(widget: Widget, style: design::WidgetStyle) -> Widget:
+    rebuild(
+    widget,
+    widget.bounds,
+    widget.text,
+    widget.accessible_name,
+    widget.enabled,
+    widget.focusable,
+    widget.state,
+    style,
+)
 
 export fn accessibility_role(widget: Widget) -> AccessibilityRole:
     widget.role
 
 export fn accessibility_role_name(role: AccessibilityRole) -> String:
-    if role == GenericControl:
-        "GenericControl"
-    else:
-        if role == StaticText:
-            "StaticText"
-        else:
-            if role == EditableText:
-                "EditableText"
-            else:
-                "PushButton"
+    match role:
+        GenericControl: "GenericControl"
+        StaticText: "StaticText"
+        HeadingRole: "Heading"
+        EditableText: "EditableText"
+        PushButton: "PushButton"
+        Link: "Link"
+        CheckBoxRole: "CheckBox"
+        RadioButtonRole: "RadioButton"
+        SwitchRole: "Switch"
+        SliderRole: "Slider"
+        ComboBox: "ComboBox"
+        ListRole: "List"
+        ListItemRole: "ListItem"
+        Table: "Table"
+        ColumnHeader: "ColumnHeader"
+        TabRole: "Tab"
+        MenuItemRole: "MenuItem"
+        DialogRole: "Dialog"
+        AlertRole: "Alert"
+        ProgressIndicator: "ProgressIndicator"
+        ImageRole: "Image"
 
 export fn is_focusable(widget: Widget) -> Bool:
-    if widget.enabled:
-        widget.focusable
-    else:
-        false
+    widget.enabled && widget.state.visible && widget.focusable
 
 export fn has_accessible_name(widget: Widget) -> Bool:
     accessibility_name(widget) != ""
+
+export fn catalog_size() -> Int:
+    69

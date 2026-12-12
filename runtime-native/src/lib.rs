@@ -36,6 +36,8 @@ use std::slice;
 use std::str;
 
 pub mod foreign_runtime;
+#[cfg(windows)]
+pub mod gui_windows;
 #[cfg(feature = "wasm")]
 pub mod wasm;
 
@@ -144,18 +146,48 @@ pub unsafe extern "C" fn noctivue_rt_string_to_cstr(header: *const u8) -> *mut u
     }
     let data = *(header as *const *const u8);
     let len = *(header as *const usize).add(1);
-    if data.is_null() {
+    if data.is_null() && len != 0 {
         return std::ptr::null_mut();
     }
-    let layout = Layout::from_size_align(len.saturating_add(1).max(1), 1)
-        .expect("C string allocation layout");
-    let cstr = alloc(layout);
-    if cstr.is_null() {
-        return cstr;
+    let prefix = std::mem::size_of::<usize>();
+    let Some(buffer_len) = len.checked_add(1) else {
+        return std::ptr::null_mut();
+    };
+    let Some(allocation_len) = prefix.checked_add(buffer_len) else {
+        return std::ptr::null_mut();
+    };
+    let Ok(layout) = Layout::from_size_align(allocation_len, 1) else {
+        return std::ptr::null_mut();
+    };
+    let allocation = alloc(layout);
+    if allocation.is_null() {
+        return allocation;
     }
-    std::ptr::copy_nonoverlapping(data, cstr, len);
+    let cstr = allocation.add(prefix);
+    std::ptr::write_unaligned(allocation as *mut usize, len);
+    if len != 0 {
+        std::ptr::copy_nonoverlapping(data, cstr, len);
+    }
     *cstr.add(len) = 0;
     cstr
+}
+
+/// Free a buffer returned by `noctivue_rt_string_to_cstr`.
+///
+/// # Safety
+/// `cstr` must be null or a buffer returned by `noctivue_rt_string_to_cstr`.
+#[no_mangle]
+pub unsafe extern "C" fn noctivue_rt_cstr_free(cstr: *mut u8) {
+    if cstr.is_null() {
+        return;
+    }
+    let prefix = std::mem::size_of::<usize>();
+    let allocation = cstr.sub(prefix);
+    let len = std::ptr::read_unaligned(allocation as *const usize);
+    let allocation_len = prefix + len + 1;
+    if let Ok(layout) = Layout::from_size_align(allocation_len, 1) {
+        std::alloc::dealloc(allocation, layout);
+    }
 }
 
 /// `noctivue_rt_str_from_int(v)` — decimal rendering, matching Rust's
@@ -672,6 +704,27 @@ mod tests {
             assert_eq!(read_str(t), "true");
             let c = noctivue_rt_str_concat(h, n);
             assert_eq!(read_str(c), "hello-42");
+        }
+    }
+
+    #[test]
+    fn c_string_conversion_supports_empty_values_and_explicit_free() {
+        unsafe {
+            let value = alloc_str(b"native text");
+            let cstr = noctivue_rt_string_to_cstr(value);
+            assert!(!cstr.is_null());
+            assert_eq!(
+                std::ffi::CStr::from_ptr(cstr.cast()).to_bytes(),
+                b"native text"
+            );
+            noctivue_rt_cstr_free(cstr);
+
+            let empty = alloc_str(b"");
+            let empty_cstr = noctivue_rt_string_to_cstr(empty);
+            assert!(!empty_cstr.is_null());
+            assert_eq!(std::ffi::CStr::from_ptr(empty_cstr.cast()).to_bytes(), b"");
+            noctivue_rt_cstr_free(empty_cstr);
+            noctivue_rt_cstr_free(std::ptr::null_mut());
         }
     }
 

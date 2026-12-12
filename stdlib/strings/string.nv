@@ -8,7 +8,7 @@
 //! quadratic until a character-count/index primitive is available.
 
 /// Return the number of runtime `Char` values in `s`.
-fn string_len(s: String) -> Int:
+export fn string_len(s: String) -> Int:
     var byte_offset = 0; var count = 0
     while byte_offset < s.length:
         let c = s[count]

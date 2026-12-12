@@ -1,30 +1,47 @@
 //! Platform-neutral GUI input and lifecycle events.
 
 export enum WindowEvent:
-    Opened
-    Closed
+    Opened()
+    Closed()
     Resized(WindowSize)
+    ScaleChanged(Int)
 
 export enum InputEvent:
     KeyDown(String)
+    KeyRepeat(String)
     KeyUp(String)
     TextInput(String)
+    ImeComposition(String)
     PointerMoved(Int, Int)
     PointerDown(Int, Int)
     PointerUp(Int, Int)
+    PointerCancelled()
+    PointerWheel(Int, Int, Int)
 
 export enum GuiEvent:
     Window(WindowEvent)
     Input(InputEvent)
+
+export struct EventBatch:
+    events: [GuiEvent]
+    count: Int
+
+export fn event_batch(events: [GuiEvent]) -> EventBatch:
+    EventBatch { events: events, count: events.length }
 
 export fn event_name(event: GuiEvent) -> String:
     match event:
         Window(Opened): "window.opened"
         Window(Closed): "window.closed"
         Window(Resized(size)): "window.resized"
+        Window(ScaleChanged(dpi)): "window.scale_changed"
         Input(KeyDown(key)): "input.key_down"
+        Input(KeyRepeat(key)): "input.key_repeat"
         Input(KeyUp(key)): "input.key_up"
         Input(TextInput(text)): "input.text"
+        Input(ImeComposition(text)): "input.ime_composition"
         Input(PointerMoved(x, y)): "input.pointer_moved"
         Input(PointerDown(x, y)): "input.pointer_down"
         Input(PointerUp(x, y)): "input.pointer_up"
+        Input(PointerCancelled): "input.pointer_cancelled"
+        Input(PointerWheel(x, y, delta)): "input.pointer_wheel"

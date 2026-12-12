@@ -1,0 +1,46 @@
+import gui::theme as gui_theme
+import gui::windows as gui_windows
+
+fn render(message: String, theme: gui_theme::Theme) -> Int32:
+    let clear = gui_windows.begin_frame(theme.background.red, theme.background.green, theme.background.blue)
+    if clear != 0:
+        return clear
+    let panel = gui_windows.fill_rect(24, 24, 420, 160, 34, 38, 44)
+    if panel != 0:
+        return panel
+    let heading = gui_windows.draw_text(48, 48, "Noctivue UI-M2", 230, 232, 235)
+    if heading != 0:
+        return heading
+    let status = gui_windows.draw_text(48, 92, message, 180, 190, 202)
+    if status != 0:
+        return status
+    gui_windows.present()
+
+main():
+    let theme = gui_theme.dark_theme(); let opened = gui_windows.open("Noctivue UI-M2", 520, 280)
+    if opened != 0:
+        println("ui-m2: window open failed ({opened})")
+        return
+    let button = gui_windows.add_button(1, 48, 132, 140, 36, "Save")
+    if button != 0:
+        println("ui-m2: button creation failed ({button})"); gui_windows.close()
+        return
+    let first_frame = render("Ready - click Save or close the window", theme)
+    if first_frame != 0:
+        println("ui-m2: initial frame failed ({first_frame})"); gui_windows.close()
+        return
+    var running = true; var saved = false; var event: Int32 = 0
+    while running:
+        event = gui_windows.poll_event()
+        if event == -1:
+            running = false
+        else if event == 1:
+            if !saved:
+                let frame = render("Saved - native button input received", theme)
+                if frame != 0:
+                    println("ui-m2: redraw failed ({frame})"); running = false
+                else:
+                    saved = true
+        else if event == -2:
+            println("ui-m2: native event loop failed"); running = false
+    gui_windows.close()

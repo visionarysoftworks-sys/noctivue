@@ -4,8 +4,8 @@
 //! choose its own measurement algorithm without exposing native handles.
 
 export enum LayoutDirection:
-    Horizontal
-    Vertical
+    Horizontal()
+    Vertical()
 
 export struct Insets:
     top: Int
@@ -18,26 +18,127 @@ export struct LayoutSpec:
     padding: Insets
     gap: Int
 
+export struct BoxConstraints:
+    minimum_width: Int
+    maximum_width: Int
+    minimum_height: Int
+    maximum_height: Int
+
 export fn insets(all: Int) -> Insets:
     Insets { top: all, right: all, bottom: all, left: all }
 
+export fn valid_insets(padding: Insets) -> Bool:
+    padding.top >= 0 && padding.right >= 0 && padding.bottom >= 0 && padding.left >= 0
+
+export fn box_constraints(minimum_width: Int, maximum_width: Int, minimum_height: Int, maximum_height: Int) -> BoxConstraints:
+    BoxConstraints {
+    minimum_width: minimum_width,
+    maximum_width: maximum_width,
+    minimum_height: minimum_height,
+    maximum_height: maximum_height,
+}
+
+export fn valid_box_constraints(constraints: BoxConstraints) -> Bool:
+    constraints.minimum_width >= 0 && constraints.maximum_width >= constraints.minimum_width && constraints.minimum_height >= 0 && constraints.maximum_height >= constraints.minimum_height
+
+export fn constrain_rect(area: Rect, constraints: BoxConstraints) -> Result<Rect, String>:
+    if !valid_box_constraints(constraints):
+        Err("invalid box constraints")
+    else:
+        if area.width < 0 || area.height < 0:
+            Err("layout area dimensions cannot be negative")
+        else:
+            var width = area.width; var height = area.height
+            if width < constraints.minimum_width:
+                width = constraints.minimum_width
+            if width > constraints.maximum_width:
+                width = constraints.maximum_width
+            if height < constraints.minimum_height:
+                height = constraints.minimum_height
+            if height > constraints.maximum_height:
+                height = constraints.maximum_height
+            Ok(Rect { origin: area.origin, width: width, height: height })
+
+export fn linear_slot(area: Rect, direction: LayoutDirection, gap: Int, count: Int, index: Int) -> Result<Rect, String>:
+    if gap < 0 || count <= 0 || index < 0 || index >= count:
+        Err("invalid linear layout slot")
+    else:
+        if direction == Horizontal:
+            let total_gap = gap * (count - 1); let available = area.width - total_gap
+            if area.width < 0 || area.height < 0 || available < 0:
+                Err("linear layout gaps exceed available width")
+            else:
+                let base = available / count; let remainder = available % count
+                var extra = remainder; var width = base
+                if index < remainder:
+                    extra = index; width = width + 1
+                let offset = index * base + extra
+                Ok(
+    Rect {
+    origin: point(area.origin.x + offset + index * gap, area.origin.y),
+    width: width,
+    height: area.height,
+},
+)
+        else:
+            let total_gap = gap * (count - 1); let available = area.height - total_gap
+            if area.width < 0 || area.height < 0 || available < 0:
+                Err("linear layout gaps exceed available height")
+            else:
+                let base = available / count; let remainder = available % count
+                var extra = remainder; var height = base
+                if index < remainder:
+                    extra = index; height = height + 1
+                let offset = index * base + extra
+                Ok(
+    Rect {
+    origin: point(area.origin.x, area.origin.y + offset + index * gap),
+    width: area.width,
+    height: height,
+},
+)
+
+export fn flex_size(available: Int, preferred: Int, minimum: Int, maximum: Int, grow_weight: Int, total_grow_weight: Int, shrink_weight: Int, total_shrink_weight: Int) -> Result<Int, String>:
+    if minimum < 0 || preferred < minimum || maximum < preferred || maximum < minimum:
+        Err("invalid flex size constraints")
+    else:
+        if grow_weight < 0 || total_grow_weight < grow_weight || shrink_weight < 0 || total_shrink_weight < shrink_weight:
+            Err("flex weights must be nonnegative and totals must include each child")
+        else:
+            if available >= preferred:
+                if total_grow_weight == 0:
+                    Ok(preferred)
+                else:
+                    let candidate = preferred + (available - preferred) * grow_weight / total_grow_weight
+                    if candidate > maximum:
+                        Ok(maximum)
+                    else:
+                        Ok(candidate)
+            else:
+                if total_shrink_weight == 0:
+                    Ok(preferred)
+                else:
+                    let candidate = preferred - (preferred - available) * shrink_weight / total_shrink_weight
+                    if candidate < minimum:
+                        Ok(minimum)
+                    else:
+                        Ok(candidate)
+
 export fn horizontal_layout(padding: Int, gap: Int) -> LayoutSpec:
-    LayoutSpec {
-        direction: Horizontal
-        padding: insets(padding)
-        gap: gap
-    }
+    LayoutSpec { direction: Horizontal, padding: insets(padding), gap: gap }
 
 export fn vertical_layout(padding: Int, gap: Int) -> LayoutSpec:
-    LayoutSpec {
-        direction: Vertical
-        padding: insets(padding)
-        gap: gap
-    }
+    LayoutSpec { direction: Vertical, padding: insets(padding), gap: gap }
 
 export fn inset_rect(area: Rect, padding: Insets) -> Rect:
+    var width = area.width - padding.left - padding.right
+    var height = area.height - padding.top - padding.bottom
+    if width < 0:
+        width = 0
+    if height < 0:
+        height = 0
     Rect {
-        origin: point(area.origin.x + padding.left, area.origin.y + padding.top)
-        width: area.width - padding.left - padding.right
-        height: area.height - padding.top - padding.bottom
-    }
+    origin: point(area.origin.x + padding.left, area.origin.y + padding.top),
+    width: width,
+    height: height,
+}

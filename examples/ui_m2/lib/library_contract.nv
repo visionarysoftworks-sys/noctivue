@@ -1,0 +1,392 @@
+import gui::accessibility as gui_accessibility
+import gui::assets as assets
+import gui::canvas as gui_canvas
+import gui::controls as controls
+import gui::data as data
+import gui::design as design
+import gui::feedback as feedback_api
+import gui::forms as gui_forms
+import gui::hit_test as hit_test_api
+import gui::layout as layout_api
+import gui::motion as motion_api
+import gui::navigation as gui_navigation
+import gui::pipeline as pipeline
+import gui::responsive as gui_responsive
+import gui::widget as gui_widget
+
+main():
+    let bounds = gui_canvas.rect(0, 0, 100, 40); let widget_panel = gui_widget.panel(bounds)
+    let widget_label = gui_widget.label(bounds, "Label")
+    let widget_editor = gui_widget.editor(bounds, "")
+    let widget_button = gui_widget.button(bounds, "Button")
+    let widget_icon_button = gui_widget.icon_button(bounds, "Close")
+    let widget_toggle = gui_widget.toggle_button(bounds, "Toggle")
+    let widget_link = gui_widget.link_button(bounds, "Link")
+    let widget_split = gui_widget.split_button(bounds, "Actions")
+    let widget_text_field = gui_widget.text_field(bounds, "Name", "Enter name")
+    let widget_text_area = gui_widget.text_area(bounds, "Notes", "Enter notes")
+    let widget_password = gui_widget.password_field(bounds, "Password", "")
+    let widget_search = gui_widget.search_field(bounds, "Search")
+    let widget_checkbox = gui_widget.check_box(bounds, "Accept")
+    let widget_radio = gui_widget.radio_button(bounds, "Option")
+    let widget_switch = gui_widget.switch(bounds, "Enabled")
+    let widget_slider = gui_widget.slider(bounds, "Volume", 0, 10, 4)
+    let widget_number = gui_widget.number_field(bounds, "Count", 0, 99, 2)
+    let widget_select = gui_widget.select(bounds, "Country")
+    let widget_multiselect = gui_widget.multi_select(bounds, "Tags")
+    let widget_date = gui_widget.date_picker(bounds, "Date")
+    let widget_time = gui_widget.time_picker(bounds, "Time")
+    let widget_file = gui_widget.file_picker(bounds, "Upload")
+    let widget_color = gui_widget.color_picker(bounds, "Color")
+    let widget_form = gui_widget.form(bounds, "Profile")
+    let widget_form_field = gui_widget.form_field(bounds, "Email")
+    let widget_heading = gui_widget.heading(bounds, "Title")
+    let widget_paragraph = gui_widget.paragraph(bounds, "Body")
+    let widget_icon = gui_widget.icon(bounds, "Settings")
+    let widget_image = gui_widget.image(bounds, "Landscape")
+    let widget_avatar = gui_widget.avatar(bounds, "User")
+    let widget_badge = gui_widget.badge(bounds, "New")
+    let widget_chip = gui_widget.chip(bounds, "Filter")
+    let widget_progress = gui_widget.progress_bar(bounds, "Progress", 0, 100, 50)
+    let widget_spinner = gui_widget.spinner(bounds, "Loading")
+    let widget_divider = gui_widget.divider(bounds)
+    let widget_card = gui_widget.card(bounds, "Summary")
+    let widget_accordion = gui_widget.accordion(bounds, "Details")
+    let widget_container = gui_widget.container(bounds, "Content")
+    let widget_row = gui_widget.row(bounds); let widget_column = gui_widget.column(bounds)
+    let widget_stack = gui_widget.stack(bounds); let widget_grid = gui_widget.grid(bounds)
+    let widget_scroll = gui_widget.scroll_view(bounds, "Results")
+    let widget_spacer = gui_widget.spacer(bounds); let widget_tabs = gui_widget.tabs(bounds)
+    let widget_tab = gui_widget.tab(bounds, "Overview")
+    let widget_breadcrumb = gui_widget.breadcrumb(bounds, "Home")
+    let widget_menu = gui_widget.menu(bounds, "Options")
+    let widget_menu_item = gui_widget.menu_item(bounds, "Open")
+    let widget_sidebar = gui_widget.sidebar(bounds, "Navigation")
+    let widget_palette = gui_widget.command_palette(bounds, "Find command")
+    let widget_modal = gui_widget.modal(bounds, "Confirm")
+    let widget_dialog = gui_widget.dialog(bounds, "Details")
+    let widget_drawer = gui_widget.drawer(bounds, "Filters")
+    let widget_popover = gui_widget.popover(bounds, "Help")
+    let widget_tooltip = gui_widget.tooltip(bounds, "Hint")
+    let widget_toast = gui_widget.toast(bounds, "Saved")
+    let widget_alert = gui_widget.alert(bounds, "Warning")
+    let widget_empty = gui_widget.empty_state(bounds, "No results")
+    let widget_loading = gui_widget.loading_state(bounds, "Loading")
+    let widget_error = gui_widget.error_state(bounds, "Failed")
+    let widget_list = gui_widget.list(bounds, "Items")
+    let widget_list_item = gui_widget.list_item(bounds, "Item")
+    let widget_table = gui_widget.data_table(bounds, "Records")
+    let widget_column = gui_widget.table_column(bounds, "Name")
+    let widget_pagination = gui_widget.pagination(bounds, "Pages")
+    let widget_sort = gui_widget.sort_header(bounds, "Date")
+    let widget_tree = gui_widget.tree_view(bounds, "Folders")
+    let widget_key_value = gui_widget.key_value(bounds, "Status", "Ready")
+    assert(
+    gui_widget.accessibility_name(widget_button) == "Button",
+    "button constructor should expose its label",
+)
+    assert(
+    gui_widget.accessibility_name(widget_search) == "Search",
+    "search constructor should expose its label",
+)
+    assert(widget_slider.state.value == "4", "slider should retain its selected value")
+    assert(widget_number.state.value == "2", "number field should retain its selected value")
+    assert(widget_progress.state.value == "50", "progress bar should retain its value")
+    assert(widget_column.text == "Name", "table column should retain its heading")
+    assert(
+    widget_key_value.text == "Status: Ready",
+    "key-value widget should combine its label and value",
+)
+    let tokens = design.dark_tokens()
+    let styled = design.with_emphasis(design.widget_style(tokens), Primary, tokens)
+    assert(styled.background.red == tokens.accent.red, "primary emphasis should use the accent token")
+    let compact = gui_responsive.default_breakpoints()
+    assert(
+    gui_responsive.grid_columns(1300, compact) == 4,
+    "extra-wide layouts should use four columns",
+)
+    let invalid_constraints = gui_responsive.constraints(20, 10, 0, 100)
+    assert(
+    !gui_responsive.valid_constraints(invalid_constraints),
+    "invalid layout bounds should be rejected",
+)
+    let layout_area = gui_canvas.rect(0, 0, 101, 20)
+    match layout_api.linear_slot(layout_area, Horizontal, 1, 3, 2):
+        Ok(slot):
+            assert(
+    slot.origin.x == 68 && slot.width == 33,
+    "linear layout should distribute remainder pixels deterministically",
+)
+        Err(message):
+            assert(false, "valid linear layout failed: {message}")
+    match layout_api.flex_size(150, 100, 50, 180, 1, 2, 1, 2):
+        Ok(size):
+            assert(size == 125, "flex growth should use the declared weight")
+        Err(message):
+            assert(false, "valid flex size failed: {message}")
+    let clipped = hit_test_api.intersection(gui_canvas.rect(0, 0, 10, 10), gui_canvas.rect(5, 5, 10, 10))
+    assert(
+    clipped.origin.x == 5 && clipped.origin.y == 5 && clipped.width == 5 && clipped.height == 5,
+    "clip intersection should use shared geometry",
+)
+    assert(
+    hit_test_api.contains(gui_canvas.rect(0, 0, 10, 10), 0, 0) && !hit_test_api.contains(gui_canvas.rect(0, 0, 10, 10), 10, 5),
+    "hit testing should include top-left and exclude right/bottom edges",
+)
+    let regions = [
+    HitRegion { id: 1, bounds: gui_canvas.rect(0, 0, 30, 30), z_index: 1, enabled: true },
+    HitRegion { id: 2, bounds: gui_canvas.rect(10, 10, 30, 30), z_index: 2, enabled: true },
+    HitRegion { id: 3, bounds: gui_canvas.rect(10, 10, 30, 30), z_index: 3, enabled: false },
+]
+    match hit_test_api.topmost(regions, 15, 15):
+        Some(id):
+            assert(id == 2, "hit-testing should pick the enabled topmost region")
+        None:
+            assert(false, "hit-testing missed an enabled region")
+    match hit_test_api.logical_to_physical(96, 144):
+        Ok(value):
+            assert(value == 144, "DPI conversion should map logical units to physical pixels")
+        Err(message):
+            assert(false, "valid DPI conversion failed: {message}")
+    match hit_test_api.logical_to_physical(96, 0):
+        Ok(_):
+            assert(false, "invalid DPI should be rejected")
+        Err(_):
+            assert(true, "invalid DPI should be rejected")
+    let button_start = controls.control_button(bounds, true)
+    let button_down = controls.control_button_event(button_start, PointerDown(20, 20))
+    let button_up = controls.control_button_event(button_down.state, PointerUp(20, 20))
+    assert(button_up.activated, "pointer down/up on an enabled button should activate it")
+    let keyboard_button = controls.focus_button(controls.control_button(bounds, true), true)
+    let key_down = controls.control_button_event(keyboard_button, KeyDown("Enter"))
+    let key_up = controls.control_button_event(key_down.state, KeyUp("Enter"))
+    assert(key_up.activated, "focused buttons should activate from the keyboard")
+    let focus_targets = [
+    FocusTarget { id: 1, tab_index: 1, enabled: true, visible: true, focusable: true, named: true },
+    FocusTarget { id: 2, tab_index: 2, enabled: false, visible: true, focusable: true, named: true },
+    FocusTarget { id: 3, tab_index: 3, enabled: true, visible: true, focusable: true, named: true },
+]
+    match controls.tab_focus(focus_targets, 1, false):
+        Some(id):
+            assert(id == 3, "Tab should skip disabled controls")
+        None:
+            assert(false, "Tab should find the next focusable control")
+    match controls.tab_focus(focus_targets, 3, false):
+        Some(id):
+            assert(id == 1, "Tab should wrap to the first focusable control")
+        None:
+            assert(false, "Tab should wrap when a later focus target does not exist")
+    match controls.tab_focus(focus_targets, 1, true):
+        Some(id):
+            assert(id == 3, "Shift-Tab should wrap to the last focusable control")
+        None:
+            assert(false, "Shift-Tab should wrap when no earlier focus target exists")
+    match controls.tab_focus([], 0, false):
+        Some(_):
+            assert(false, "focus traversal should return no target for an empty tree")
+        None:
+            assert(true, "empty focus traversal should be explicit")
+    let toggle_start = controls.control_toggle(bounds, true, false)
+    let toggle_down = controls.control_toggle_event(toggle_start, PointerDown(20, 20))
+    let toggle_up = controls.control_toggle_event(toggle_down.state, PointerUp(20, 20))
+    assert(
+    toggle_up.state.checked && toggle_up.changed,
+    "toggle activation should update checked state",
+)
+    let editor_start = controls.focus_text_input(controls.text_input("", true), true)
+    let editor_typed = controls.text_input_event(editor_start, TextInput("ab"))
+    let editor_erased = controls.text_input_event(editor_typed, KeyDown("Backspace"))
+    assert(
+    editor_erased.value == "a" && editor_erased.changed,
+    "text input should accept text and delete one character",
+)
+    let modal_start = controls.show_modal(controls.control_modal("Confirm", "Proceed?", true))
+    match controls.confirm_modal(modal_start, "callback failed"):
+        Err(message):
+            assert(message == "callback failed", "modal callback failures should propagate")
+        Ok(_):
+            assert(false, "modal callback failure should not report confirmation")
+    match controls.confirm_modal(modal_start, ""):
+        Ok(completed):
+            assert(
+    !completed.open && completed.outcome == "confirmed",
+    "successful modal confirmation should close with an explicit outcome",
+)
+        Err(message):
+            assert(false, "modal confirmation failed: {message}")
+    let locked_modal = controls.show_modal(controls.control_modal("Locked", "Cannot dismiss", false))
+    match controls.cancel_modal(locked_modal, true):
+        Ok(_):
+            assert(false, "Escape should not dismiss a locked modal")
+        Err(_):
+            assert(true, "locked modal dismissal should return an error")
+    var frame = pipeline.new_frame_state()
+    match pipeline.resolve_layout(frame):
+        Err(_):
+            assert(true, "out-of-order frame operations should be rejected")
+        Ok(_):
+            assert(false, "layout cannot run before event and state phases")
+    match pipeline.begin_frame(frame):
+        Ok(next):
+            frame = next
+        Err(message):
+            assert(false, "frame start failed: {message}")
+    match pipeline.collect_events(frame, 2):
+        Ok(next):
+            frame = next
+        Err(message):
+            assert(false, "event collection failed: {message}")
+    match pipeline.apply_state_changes(frame, pipeline.layout_dirty()):
+        Ok(next):
+            frame = next
+        Err(message):
+            assert(false, "state update failed: {message}")
+    assert(pipeline.should_present(frame, false), "layout changes should request a frame")
+    match pipeline.resolve_layout(frame):
+        Ok(next):
+            frame = next
+        Err(message):
+            assert(false, "layout resolution failed: {message}")
+    match pipeline.build_draw_list(frame):
+        Ok(next):
+            frame = next
+        Err(message):
+            assert(false, "draw-list build failed: {message}")
+    match pipeline.present_frame(frame, false):
+        Ok(next):
+            frame = next
+        Err(message):
+            assert(false, "frame presentation failed: {message}")
+    assert(pipeline.frame_count(frame) == 1, "dirty frames should be presented exactly once")
+    let combined_dirty = pipeline.merge_dirty(pipeline.text_dirty(), pipeline.layout_dirty())
+    assert(
+    combined_dirty.layout && combined_dirty.paint && combined_dirty.text,
+    "dirty reasons should merge without losing invalidation information",
+)
+    var idle_frame = pipeline.new_frame_state()
+    match pipeline.begin_frame(idle_frame):
+        Ok(next):
+            idle_frame = next
+        Err(message):
+            assert(false, "idle frame start failed: {message}")
+    match pipeline.collect_events(idle_frame, 0):
+        Ok(next):
+            idle_frame = next
+        Err(message):
+            assert(false, "empty event batch failed: {message}")
+    match pipeline.apply_state_changes(idle_frame, pipeline.clean()):
+        Ok(next):
+            idle_frame = next
+        Err(message):
+            assert(false, "unchanged state phase failed: {message}")
+    assert(!pipeline.should_present(idle_frame, false), "clean non-animated frames should not present")
+    assert(pipeline.should_present(idle_frame, true), "active animation should request presentation")
+    match pipeline.resolve_layout(idle_frame):
+        Ok(next):
+            idle_frame = next
+        Err(message):
+            assert(false, "clean layout phase failed: {message}")
+    match pipeline.build_draw_list(idle_frame):
+        Ok(next):
+            idle_frame = next
+        Err(message):
+            assert(false, "clean draw-list phase failed: {message}")
+    match pipeline.present_frame(idle_frame, false):
+        Ok(next):
+            idle_frame = next
+        Err(message):
+            assert(false, "clean frame completion failed: {message}")
+    assert(pipeline.frame_count(idle_frame) == 0, "clean frames should be skipped")
+    let field = gui_forms.required(gui_forms.length_limits(gui_forms.field_spec("email", "Email", ""), 3, 10))
+    assert(!gui_forms.validate(field, "").valid, "required fields should reject empty values")
+    assert(gui_forms.validate(field, "abc").valid, "valid field values should pass")
+    let submitted = gui_forms.submit(gui_forms.form_state("profile"), 0)
+    assert(gui_forms.can_submit(submitted), "valid forms should become submittable after submission")
+    let route = gui_navigation.navigate(gui_navigation.route_state("home"), "settings")
+    assert(gui_navigation.go_back(route).current == "home", "navigation should restore the prior route")
+    let menu = gui_navigation.open_menu(gui_navigation.menu_state(3))
+    assert(
+    gui_navigation.move_menu_selection(menu, 1).selected_index == 1,
+    "menu selection should move",
+)
+    assert(
+    gui_navigation.select_tab(gui_navigation.tab_state(2, 0), 2).selected_index == 0,
+    "invalid tabs should be ignored",
+)
+    let shown_overlay = feedback_api.show_overlay(feedback_api.overlay(ModalOverlay, "Confirm", true))
+    assert(
+    !feedback_api.dismiss_overlay(shown_overlay, true).open,
+    "dismissible overlays should close through explicit dismissal",
+)
+    let locked_overlay = feedback_api.overlay(ModalOverlay, "Locked", false)
+    let fixed_overlay = feedback_api.show_overlay(locked_overlay)
+    assert(
+    feedback_api.dismiss_overlay(fixed_overlay, true).open,
+    "non-dismissible overlays should stay open on Escape",
+)
+    assert(feedback_api.failed("Offline", true).retryable, "failed content should retain retry policy")
+    let motion_spec = motion_api.motion(300, EaseOut)
+    assert(
+    motion_api.effective_duration(motion_spec, motion_api.motion_preferences(true, 100)) == 0,
+    "reduced motion should suppress animation",
+)
+    let target = gui_accessibility.focus_target(1, 0, true, true, true, true)
+    assert(
+    gui_accessibility.passes_accessibility_basics(target),
+    "named focusable controls should pass basic accessibility checks",
+)
+    assert(
+    gui_accessibility.effective_text_scale(
+    gui_accessibility.accessibility_preferences(false, true, true, 100),
+) == 125,
+    "high contrast should increase text scale",
+)
+    let page = data.page_state(0, 10, 23)
+    assert(data.page_count(page) == 3, "pagination should calculate its page count")
+    assert(data.page_slice(page).end_index == 10, "pagination should calculate its visible slice")
+    assert(
+    data.toggle_sort(data.sort_state("name"), "name").direction == Descending,
+    "sorting should toggle direction",
+)
+    var catalog = assets.empty_catalog()
+    match assets.bundled_font("Noct Sans", "noct-sans", "fonts/noct-sans.ttf", 14, 400, false):
+        Ok(font):
+            match assets.register(catalog, assets.font_asset(font)):
+                Ok(registered):
+                    catalog = registered
+                Err(message):
+                    assert(false, "font registration failed: {message}")
+        Err(message):
+            assert(false, "valid bundled font was rejected: {message}")
+    match assets.bundled_font("Nøct Sans", "unicode-font", "fonts/café.ttf", 14, 400, false):
+        Ok(_):
+            assert(true, "Unicode asset paths should use character-safe indexing")
+        Err(message):
+            assert(false, "valid Unicode font path was rejected: {message}")
+    assert(
+    assets.asset_count(catalog) == 1,
+    "registered fonts should be available in the asset catalog",
+)
+    var font_found = false
+    match assets.find(catalog, "noct-sans"):
+        Some(_):
+            font_found = true
+        None:
+            font_found = false
+    assert(font_found, "registered font lookup should succeed")
+    match assets.bundled_asset(Image, "unsafe", "images/../secret.png", "Unsafe"):
+        Ok(_):
+            assert(false, "parent-traversal asset paths should be rejected")
+        Err(_):
+            assert(true, "parent-traversal asset paths should be rejected")
+    match assets.bundled_asset(Image, "drive-path", "C:/private/font.ttf", "Unsafe"):
+        Ok(_):
+            assert(false, "drive-qualified asset paths should be rejected")
+        Err(_):
+            assert(true, "drive-qualified asset paths should be rejected")
+    match assets.bundled_asset(Image, "dotted", "images/version..png", "Image"):
+        Ok(_):
+            assert(true, "ordinary filenames containing adjacent dots should be accepted")
+        Err(message):
+            assert(false, "ordinary dotted filenames should be accepted: {message}")
+    println("ui-m2 library contract ok")
