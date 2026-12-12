@@ -2084,10 +2084,8 @@ fn collect_value_types(function: &NirFunction) -> Result<HashMap<ValueId, Ty>, B
                 | Instr::Neg { dst, ty, .. } => {
                     types.insert(*dst, ty.inner.clone());
                 }
-                Instr::Not { dst, src } => {
-                    if let Some(ty) = types.get(src).cloned() {
-                        types.insert(*dst, ty);
-                    }
+                Instr::Not { dst, .. } => {
+                    types.insert(*dst, Ty::Bool);
                 }
                 Instr::ICmp { dst, .. } | Instr::FCmp { dst, .. } => {
                     types.insert(*dst, Ty::Bool);
