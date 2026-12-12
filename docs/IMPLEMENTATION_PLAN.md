@@ -873,41 +873,119 @@ underway and remains part of M7's exit criteria.
    required. Do not describe the local signed-index fixture as a public
    registry publication.
 
-### UI-M2 delivery sequence (implementation underway)
+### GUI standard library foundation (prerequisite to remaining UI-M2)
 
-The deliverable is one ordinary Noctivue application on all three platforms,
-using a shared UI-facing API and the existing artifact-prefix/build-graph
-contract. Keep rendering in platform adapters, not compiler special cases.
-Each platform must demonstrate the same themed stateful app, real pixels,
-basic input, accessible controls, development rebuild/restart, and a
-release-package build. Restart/refresh is the initial development contract;
-hot reload is not implied.
+The following are GUI standard-library deliverables, not the UI-M2
+cross-platform renderer plan. The standard library is the API and behavior
+contract the remaining UI-M2 adapters will consume, so complete and verify
+this foundation before expanding beyond the existing Windows renderer slice
+or starting browser/Android UI-M2 implementation. The early Win32/GDI slice
+proves pixels and native button delivery only; it does not satisfy these
+library gates. Keep rendering in platform adapters, not compiler special
+cases.
 
-1. **U0 — Freeze the contract before renderer code (complete).** Build
-   a dedicated UI-M2 example rather than expanding `examples/ui_demo`.
-   Native targets must expose platform semantics, keyboard/focus, and
-   screen-reader behavior; the browser target must meet WCAG 2.2 AA. Use a
-   portable Windows directory/ZIP and produce both an Android APK (CI/
-   sideload) and AAB (distribution). Research and record each platform's
-   renderer API and the browser managed-UI serialization/event boundary
-   before its implementation slice; keep the frontend/UI model independent
-   of native drawing APIs.
-2. **U1 — Windows native vertical slice.** Implement the Noctivue-owned
-   renderer first. Launch the same app, assert pixel output and input-driven
-   state changes, expose accessible names/focus/keyboard behavior, exercise
-   themes, verify the portable release artifact, and prove source/manifest/
-   resource changes rebuild affected graph nodes and restart the app.
-3. **U2 — Browser adapter.** Serialize the managed widget/state model across
-   an explicit host boundary and route browser events back to the app. Do not
-   assume `Arc<Widget>` can run directly on core WASM. Use browser automation
-   to assert rendered pixels/DOM semantics, interaction, accessibility,
-   theme/state updates, static release output, and refresh after rebuild.
-4. **U3 — Android adapter.** Launch the same app on an emulator or device;
-   verify pixels, touch/input, accessibility, theme/state updates, development
-   restart, and both APK and AAB outputs. Keep Android lifecycle and packaging
-   behind its adapter.
-5. **U4 — Cross-target exit run.** From a clean checkout, build and launch all
-   three targets, run shared behavioral/accessibility checks plus
+1. **High-efficiency core and layout engine.** Define logical and physical
+   coordinates, DPI scaling, min/max/grow/shrink constraints, z-order,
+   clipping, and hit-testing. Normalize and batch pointer, keyboard, IME,
+   resize, and window events. State changes mark affected nodes/subtrees with
+   `LayoutDirty`, `StyleDirty`, `PaintDirty`, or `TextDirty`; cached layout and
+   clipping recompute only dirty subtrees. Shape/cache text and glyphs, retain
+   static subtree draw commands, and batch by pipeline, clip, and texture.
+   **Exit:** headless tests cover overlap order, hit boundaries, clipping,
+   DPI scaling, resize, and dirty propagation; unchanged subtrees avoid
+   repeated layout/text work and counters demonstrate the cached path.
+2. **Usable, customizable core controls.** Implement button, text input,
+   checkbox/toggle, and modal end to end for pointer and keyboard input
+   (Tab, Enter, Escape, arrows), focus, hover/active/error/disabled states,
+   and accessible semantics. Separate behavior/state from visual slots and
+   tokens so styles, icons, and custom painting can change without replacing
+   interaction or focus logic. Build extra widgets compositionally; charts
+   remain out of scope.
+   **Exit:** each control has focused headless state/input tests and is backed
+   by the active adapter; its semantics are available to platform
+   accessibility APIs.
+3. **Deterministic event, state, and frame cycle.** Freeze the per-frame
+   order: collect/normalize events → update state and mark dirty flags →
+   resolve dirty layout/clipping → build or reuse draw commands → present.
+   Define modal open/close/outcome behavior, keyboard dismissal, and
+   propagation of callback errors such as `on_confirm`. Window lifecycle and
+   backend failures are explicit; constructors do not hide I/O or silently
+   discard errors.
+   **Exit:** transition tests prove ordering and repeatability; presentation
+   happens only when dirty or animated, and failures reach the caller as
+   declared errors.
+4. **Zero-boilerplate entry plus low-level control.** Provide `ui.run(...)`
+   to own ordinary window creation, event polling, dirty redraw, and teardown.
+   Keep explicit frame/event APIs for custom engines, embedded surfaces, and
+   specialized timing.
+   **Exit:** a minimal hello-world app renders and exits through `ui.run`,
+   while a second fixture drives the same primitives through the lower-level
+   API without a hidden global loop.
+5. **Explicit ownership and resource safety.** Define ownership/handle rules
+   for windows, fonts, images, textures, and native handles. Cleanup is
+   deterministic on normal exit and every error path; use-after-close,
+   duplicate release, and invalid handles fail visibly.
+   **Exit:** lifecycle tests verify teardown and invalid-handle diagnostics
+   without leaks, stale handles, or success-shaped fallback behavior.
+6. **Modern standard-library expansion.** Build on the verified primitives:
+   semantic design tokens with deterministic override resolution; forms and
+   validation; navigation/tabs; scroll containers; overlays/popovers;
+   responsive rules; accessibility roles, labels, and states; plus system
+   and bundled font/resource management. Keep shared models separate from
+   features actually rendered by each adapter.
+   **Exit:** at least 32 distinct composable widgets are exercised through a
+   runnable contract, and every advertised interactive widget has real
+   layout, input, rendering, accessibility, and explicit error behavior.
+7. **Library verification and Win64/MSVC gate.** Keep fast headless tests
+   for layout, hit-testing, state transitions, dirty/cached work, and
+   invalid-handle errors. Hosted `x86_64-pc-windows-msvc` integration covers
+   the library-backed Windows app's real input-to-pixel changes, DPI/resize,
+   accessibility, and cleanup. Clearly label models that are not yet backed
+   by the Windows adapter.
+   **Exit:** the GUI library contract passes locally and in hosted MSVC CI;
+   the supported Windows controls prove layout, input, pixels, accessibility,
+   and deterministic cleanup. Only then is the stdlib foundation complete
+   and the remaining UI-M2 platform work unblocked.
+
+### Remaining UI-M2 platform delivery (after the stdlib foundation gate)
+
+The deliverable is one ordinary Noctivue application on Windows desktop,
+browser, and Android, using the verified shared UI-facing API and existing
+artifact-prefix/build-graph contract. Each platform demonstrates the same
+stateful app, real pixels, basic input, accessible controls,
+development rebuild/restart, and release packaging. Restart/refresh is the
+initial development contract; hot reload is not implied.
+
+1. **U0 — Freeze platform contract before adapter work (complete).** Use a
+   dedicated UI-M2 example rather than expanding `examples/ui_demo`. Native
+   targets expose platform semantics, keyboard/focus, and screen-reader
+   behavior; browser targets meet WCAG 2.2 AA. Use a portable Windows
+   directory/ZIP and produce both an Android APK (CI/sideload) and AAB
+   (distribution). Record each renderer API and the browser managed-UI
+   serialization/event boundary; keep the frontend/UI model independent of
+   native drawing APIs.
+2. **U1 — Windows native vertical slice (in progress).** The Noctivue-owned
+   Win32/GDI backend and `gui::windows` adapter are implemented. The
+   dedicated app builds as a Windows executable, and local acceptance has
+   confirmed visible GDI pixels and a native button event driving a redraw.
+   Standard push buttons provide native accessibility and tab focus. An
+   explicit `x86_64-pc-windows-msvc` hosted gate tests runtime pixel/event
+   behavior and verifies the app's Win64 PE machine type; hosted evidence is
+   pending. Complete screen-reader checks, both-theme and broader input
+   acceptance, portable release packaging, and source/manifest/resource
+   rebuild-and-restart evidence after the stdlib gate.
+3. **U2 — Browser adapter.** After the stdlib gate, serialize the managed
+   widget/state model across an explicit host boundary and route browser
+   events back to the app. Do not assume `Arc<Widget>` can run directly on
+   core WASM. Browser automation asserts pixels/DOM semantics, interaction,
+   accessibility, theme/state updates, static release output, and refresh
+   after rebuild.
+4. **U3 — Android adapter.** After the stdlib gate, launch the same app on an
+   emulator or device; verify pixels, touch/input, accessibility, theme/state
+   updates, development restart, and APK/AAB outputs. Keep Android lifecycle
+   and packaging behind its adapter.
+5. **U4 — Cross-target exit run.** From a clean checkout, build and launch
+   all three targets, run shared behavioral/accessibility checks plus
    platform-specific pixel/input assertions, inspect release artifacts, and
    verify development rebuild/restart. Keep evidence separate for Windows,
    browser, and Android; one passing target cannot stand in for another.
@@ -937,15 +1015,14 @@ hot reload is not implied.
    provenance and audit policy, resolution/opt-in failures, and the reference
    application. Documentation states the trust limitations and the
    no-transpilation non-goal; no broad "all ecosystem packages" claim is made.
-7. **UI-M2 on the M7 target platforms:** the same UI application demonstrates
-   accessible controls, design tokens/themes, app-scale state/API behavior,
-   real pixel rendering, development watch/restart, and release packaging on
-   Windows desktop, browser, and Android. The Windows-native renderer lands
-   first; browser and Android adapters use the shared UI API and build graph.
-   Automated acceptance must launch each target and exercise rendering and
-   basic input: a Windows UI runner, browser Playwright, and Android emulator
-   or device. Accessibility checks must cover the exposed controls; scalar
-   WASM exports alone do not count.
+7. **GUI stdlib prerequisite and UI-M2 on M7 target platforms:** all seven
+   GUI standard-library stages above pass before the remaining UI-M2
+   platform adapters proceed. The same app then demonstrates the verified
+   library behavior and platform support on Windows desktop, browser, and
+   Android. Automated acceptance launches each target and exercises
+   rendering and input: a Windows UI runner, browser Playwright, and Android
+   emulator/device. Accessibility checks cover exposed controls; scalar WASM
+   exports alone do not count.
 
 **Explicitly not an M7 v1 exit claim:** automatic source translation;
 support for every package in PyPI/npm/Maven/crates.io; multiple foreign

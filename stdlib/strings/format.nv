@@ -13,5 +13,5 @@ fn format_bool(b: Bool) -> String:
         "false"
 
 /// Render a Char as a one-char String. [+Char] Native: yes (S3).
-fn format_char(c: Char) -> String:
+export fn format_char(c: Char) -> String:
     "{c}"

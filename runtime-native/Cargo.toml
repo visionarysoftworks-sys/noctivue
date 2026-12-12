@@ -16,6 +16,9 @@ crate-type = ["staticlib", "rlib"]
 serde_json = "1.0"
 wasmtime = { version = "=51.0.0", optional = true, default-features = false, features = ["component-model", "cranelift", "runtime", "std"] }
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_UI_WindowsAndMessaging"] }
+
 [features]
 default = []
 wasm = ["dep:wasmtime"]

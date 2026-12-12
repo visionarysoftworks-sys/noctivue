@@ -1,0 +1,153 @@
+//! Dirty-state tracking and an explicitly ordered frame lifecycle.
+
+export enum FramePhase:
+    FrameIdle()
+    FrameCollectingEvents()
+    FrameApplyingState()
+    FrameResolvingLayout()
+    FrameBuildingDrawList()
+    FrameDrawListBuilt()
+    FramePresented()
+
+export struct DirtyFlags:
+    layout: Bool
+    style: Bool
+    paint: Bool
+    text: Bool
+
+export struct FrameState:
+    phase: FramePhase
+    dirty: DirtyFlags
+    event_count: Int
+    presented_frames: Int
+
+export struct DrawBatchKey:
+    pipeline_id: Int
+    clip_id: Int
+    texture_id: Int
+
+export fn clean() -> DirtyFlags:
+    DirtyFlags { layout: false, style: false, paint: false, text: false }
+
+export fn layout_dirty() -> DirtyFlags:
+    DirtyFlags { layout: true, style: false, paint: true, text: false }
+
+export fn style_dirty() -> DirtyFlags:
+    DirtyFlags { layout: false, style: true, paint: true, text: false }
+
+export fn paint_dirty() -> DirtyFlags:
+    DirtyFlags { layout: false, style: false, paint: true, text: false }
+
+export fn text_dirty() -> DirtyFlags:
+    DirtyFlags { layout: false, style: false, paint: true, text: true }
+
+export fn merge_dirty(first: DirtyFlags, second: DirtyFlags) -> DirtyFlags:
+    DirtyFlags {
+    layout: first.layout || second.layout,
+    style: first.style || second.style,
+    paint: first.paint || second.paint,
+    text: first.text || second.text,
+}
+
+export fn is_dirty(dirty: DirtyFlags) -> Bool:
+    dirty.layout || dirty.style || dirty.paint || dirty.text
+
+export fn new_frame_state() -> FrameState:
+    FrameState { phase: FrameIdle, dirty: clean(), event_count: 0, presented_frames: 0 }
+
+export fn begin_frame(state: FrameState) -> Result<FrameState, String>:
+    if state.phase == FrameIdle || state.phase == FramePresented:
+        Ok(
+    FrameState {
+    phase: FrameCollectingEvents,
+    dirty: state.dirty,
+    event_count: 0,
+    presented_frames: state.presented_frames,
+},
+)
+    else:
+        Err("cannot begin a frame before the previous frame completes")
+
+export fn collect_events(state: FrameState, count: Int) -> Result<FrameState, String>:
+    if state.phase != FrameCollectingEvents:
+        Err("events can only be collected at the start of a frame")
+    else:
+        if count < 0:
+            Err("event count cannot be negative")
+        else:
+            Ok(
+    FrameState {
+    phase: FrameApplyingState,
+    dirty: state.dirty,
+    event_count: count,
+    presented_frames: state.presented_frames,
+},
+)
+
+export fn apply_state_changes(state: FrameState, changed: DirtyFlags) -> Result<FrameState, String>:
+    if state.phase != FrameApplyingState:
+        Err("state changes require a completed event collection phase")
+    else:
+        Ok(
+    FrameState {
+    phase: FrameResolvingLayout,
+    dirty: merge_dirty(state.dirty, changed),
+    event_count: state.event_count,
+    presented_frames: state.presented_frames,
+},
+)
+
+export fn resolve_layout(state: FrameState) -> Result<FrameState, String>:
+    if state.phase != FrameResolvingLayout:
+        Err("layout resolution is out of frame order")
+    else:
+        Ok(
+    FrameState {
+    phase: FrameBuildingDrawList,
+    dirty: state.dirty,
+    event_count: state.event_count,
+    presented_frames: state.presented_frames,
+},
+)
+
+export fn build_draw_list(state: FrameState) -> Result<FrameState, String>:
+    if state.phase != FrameBuildingDrawList:
+        Err("draw-list construction is out of frame order")
+    else:
+        Ok(
+    FrameState {
+    phase: FrameDrawListBuilt,
+    dirty: state.dirty,
+    event_count: state.event_count,
+    presented_frames: state.presented_frames,
+},
+)
+
+export fn should_present(state: FrameState, animation_active: Bool) -> Bool:
+    is_dirty(state.dirty) || animation_active
+
+export fn present_frame(state: FrameState, animation_active: Bool) -> Result<FrameState, String>:
+    if state.phase != FrameDrawListBuilt:
+        Err("a frame can only be presented after draw-list construction")
+    else:
+        var frames = state.presented_frames
+        if should_present(state, animation_active):
+            frames = frames + 1
+        Ok(
+    FrameState {
+    phase: FramePresented,
+    dirty: clean(),
+    event_count: state.event_count,
+    presented_frames: frames,
+},
+)
+
+export fn frame_count(state: FrameState) -> Int:
+    let frames = state.presented_frames; frames
+
+export fn same_batch(left_key: DrawBatchKey, right_key: DrawBatchKey) -> Bool:
+    let first_pipeline = left_key.pipeline_id; let second_pipeline = right_key.pipeline_id
+    let first_clip = left_key.clip_id; let second_clip = right_key.clip_id
+    let first_texture = left_key.texture_id; let second_texture = right_key.texture_id
+    let same_pipeline = first_pipeline == second_pipeline; let same_clip = first_clip == second_clip
+    let same_texture = first_texture == second_texture; same_pipeline && same_clip && same_texture

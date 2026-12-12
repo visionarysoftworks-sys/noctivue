@@ -1,0 +1,53 @@
+//! Shared geometry queries for pointer routing and clipping.
+
+import gui::canvas as canvas
+
+export struct HitRegion:
+    id: Int
+    bounds: canvas::Rect
+    z_index: Int
+    enabled: Bool
+
+export fn contains(bounds: canvas::Rect, x: Int, y: Int) -> Bool:
+    bounds.width > 0 && bounds.height > 0 && x >= bounds.origin.x && y >= bounds.origin.y && x < bounds.origin.x + bounds.width && y < bounds.origin.y + bounds.height
+
+export fn intersection(first: canvas::Rect, second: canvas::Rect) -> canvas::Rect:
+    var left = first.origin.x; var top = first.origin.y; var right = first.origin.x + first.width
+    var bottom = first.origin.y + first.height
+    if second.origin.x > left:
+        left = second.origin.x
+    if second.origin.y > top:
+        top = second.origin.y
+    if second.origin.x + second.width < right:
+        right = second.origin.x + second.width
+    if second.origin.y + second.height < bottom:
+        bottom = second.origin.y + second.height
+    var width = right - left; var height = bottom - top
+    if width < 0:
+        width = 0
+    if height < 0:
+        height = 0
+    canvas.rect(left, top, width, height)
+
+export fn topmost(regions: [HitRegion], x: Int, y: Int) -> Option<Int>:
+    var found = false; var selected_id = 0; var selected_z = 0
+    for region in regions:
+        if region.enabled && contains(region.bounds, x, y):
+            if !found || region.z_index >= selected_z:
+                found = true; selected_id = region.id; selected_z = region.z_index
+    if found:
+        Some(selected_id)
+    else:
+        None
+
+export fn logical_to_physical(value: Int, dpi: Int) -> Result<Int, String>:
+    if dpi < 48 || dpi > 768:
+        Err("DPI must be between 48 and 768")
+    else:
+        Ok(value * dpi / 96)
+
+export fn physical_to_logical(value: Int, dpi: Int) -> Result<Int, String>:
+    if dpi < 48 || dpi > 768:
+        Err("DPI must be between 48 and 768")
+    else:
+        Ok(value * 96 / dpi)

@@ -1,0 +1,91 @@
+//! Accessible form fields and deterministic validation helpers.
+
+export enum ValidationKind:
+    Valid()
+    Required()
+    TooShort()
+    TooLong()
+    OutsideRange()
+    InvalidNumber()
+
+export struct FieldSpec:
+    name: String
+    label: String
+    placeholder: String
+    required: Bool
+    minimum_length: Int
+    maximum_length: Int
+
+export struct FieldResult:
+    value: String
+    valid: Bool
+    error: String
+    kind: ValidationKind
+
+export struct FormState:
+    name: String
+    submitted: Bool
+    valid: Bool
+    error_count: Int
+
+export fn field_spec(name: String, label: String, placeholder: String) -> FieldSpec:
+    FieldSpec {
+    name: name,
+    label: label,
+    placeholder: placeholder,
+    required: false,
+    minimum_length: 0,
+    maximum_length: 4096,
+}
+
+export fn required(spec: FieldSpec) -> FieldSpec:
+    FieldSpec {
+    name: spec.name,
+    label: spec.label,
+    placeholder: spec.placeholder,
+    required: true,
+    minimum_length: spec.minimum_length,
+    maximum_length: spec.maximum_length,
+}
+
+export fn length_limits(spec: FieldSpec, minimum: Int, maximum: Int) -> FieldSpec:
+    FieldSpec {
+    name: spec.name,
+    label: spec.label,
+    placeholder: spec.placeholder,
+    required: spec.required,
+    minimum_length: minimum,
+    maximum_length: maximum,
+}
+
+export fn validate(spec: FieldSpec, value: String) -> FieldResult:
+    if spec.required && value == "":
+        FieldResult { value: value, valid: false, error: "This field is required.", kind: Required }
+    else:
+        if value.length < spec.minimum_length:
+            FieldResult {
+    value: value,
+    valid: false,
+    error: "Value is shorter than the minimum length.",
+    kind: TooShort,
+}
+        else:
+            if value.length > spec.maximum_length:
+                FieldResult {
+    value: value,
+    valid: false,
+    error: "Value exceeds the maximum length.",
+    kind: TooLong,
+}
+            else:
+                FieldResult { value: value, valid: true, error: "", kind: Valid }
+
+export fn form_state(name: String) -> FormState:
+    FormState { name: name, submitted: false, valid: false, error_count: 0 }
+
+export fn submit(state: FormState, error_count: Int) -> FormState:
+    FormState { name: state.name, submitted: true, valid: error_count == 0, error_count: error_count }
+
+export fn can_submit(state: FormState) -> Bool:
+    let submitted = state.submitted; let valid = state.valid; let error_count = state.error_count
+    submitted && valid && error_count == 0

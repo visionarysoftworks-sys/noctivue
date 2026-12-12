@@ -1,0 +1,75 @@
+//! Windows-native GUI adapter backed by the runtime's Win32/GDI host.
+
+fn noctivue_rt_string_to_cstr(value: String) -> Ptr<Char>:
+
+fn noctivue_rt_cstr_free(value: Ptr<Char>):
+
+fn noctivue_gui_window_open(title: Ptr<Char>, width: Int, height: Int) -> Int32:
+
+fn noctivue_gui_add_button(id: Int32, x: Int, y: Int, width: Int, height: Int, label: Ptr<Char>) -> Int32:
+
+fn noctivue_gui_begin_frame(red: Int, green: Int, blue: Int) -> Int32:
+
+fn noctivue_gui_fill_rect(x: Int, y: Int, width: Int, height: Int, red: Int, green: Int, blue: Int) -> Int32:
+
+fn noctivue_gui_draw_text(x: Int, y: Int, text: Ptr<Char>, red: Int, green: Int, blue: Int) -> Int32:
+
+fn noctivue_gui_present() -> Int32:
+
+fn noctivue_gui_poll_event() -> Int32:
+
+fn noctivue_gui_window_close() -> Int32:
+
+export fn open(title: String, width: Int, height: Int) -> Int32:
+    var status: Int32 = 0
+    unsafe:
+        let title_cstr = noctivue_rt_string_to_cstr(title)
+        status = noctivue_gui_window_open(title_cstr, width, height)
+        noctivue_rt_cstr_free(title_cstr)
+    status
+
+export fn add_button(id: Int32, x: Int, y: Int, width: Int, height: Int, label: String) -> Int32:
+    var status: Int32 = 0
+    unsafe:
+        let label_cstr = noctivue_rt_string_to_cstr(label)
+        status = noctivue_gui_add_button(id, x, y, width, height, label_cstr)
+        noctivue_rt_cstr_free(label_cstr)
+    status
+
+export fn begin_frame(red: Int, green: Int, blue: Int) -> Int32:
+    var status: Int32 = 0
+    unsafe:
+        status = noctivue_gui_begin_frame(red, green, blue)
+    status
+
+export fn fill_rect(x: Int, y: Int, width: Int, height: Int, red: Int, green: Int, blue: Int) -> Int32:
+    var status: Int32 = 0
+    unsafe:
+        status = noctivue_gui_fill_rect(x, y, width, height, red, green, blue)
+    status
+
+export fn draw_text(x: Int, y: Int, text: String, red: Int, green: Int, blue: Int) -> Int32:
+    var status: Int32 = 0
+    unsafe:
+        let text_cstr = noctivue_rt_string_to_cstr(text)
+        status = noctivue_gui_draw_text(x, y, text_cstr, red, green, blue)
+        noctivue_rt_cstr_free(text_cstr)
+    status
+
+export fn present() -> Int32:
+    var status: Int32 = 0
+    unsafe:
+        status = noctivue_gui_present()
+    status
+
+export fn poll_event() -> Int32:
+    var event: Int32 = 0
+    unsafe:
+        event = noctivue_gui_poll_event()
+    event
+
+export fn close() -> Int32:
+    var status: Int32 = 0
+    unsafe:
+        status = noctivue_gui_window_close()
+    status

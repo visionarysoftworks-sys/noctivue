@@ -1,0 +1,221 @@
+//! Shared design tokens and per-component visual overrides.
+
+import gui::canvas as canvas
+import gui::layout as layout
+
+export enum Density:
+    CompactDensity()
+    ComfortableDensity()
+    SpaciousDensity()
+
+export enum Emphasis:
+    Primary()
+    Secondary()
+    Quiet()
+    Destructive()
+
+export struct DesignTokens:
+    background: canvas::Color
+    surface: canvas::Color
+    foreground: canvas::Color
+    muted: canvas::Color
+    accent: canvas::Color
+    border: canvas::Color
+    danger: canvas::Color
+    success: canvas::Color
+    warning: canvas::Color
+    spacing_xs: Int
+    spacing_sm: Int
+    spacing_md: Int
+    spacing_lg: Int
+    spacing_xl: Int
+    text_sm: Int
+    text_md: Int
+    text_lg: Int
+    text_title: Int
+    radius_sm: Int
+    radius_md: Int
+    radius_lg: Int
+    elevation_low: Int
+    elevation_high: Int
+    font_family: String
+
+export struct WidgetStyle:
+    background: canvas::Color
+    foreground: canvas::Color
+    border: canvas::Color
+    padding: layout::Insets
+    text_size: Int
+    corner_radius: Int
+    elevation: Int
+    emphasis: Emphasis
+    density: Density
+    font_family: String
+
+export fn light_tokens() -> DesignTokens:
+    DesignTokens {
+    background: canvas.rgb(250, 250, 252),
+    surface: canvas.rgb(255, 255, 255),
+    foreground: canvas.rgb(32, 34, 38),
+    muted: canvas.rgb(100, 105, 114),
+    accent: canvas.rgb(40, 110, 220),
+    border: canvas.rgb(190, 192, 198),
+    danger: canvas.rgb(180, 35, 45),
+    success: canvas.rgb(30, 125, 75),
+    warning: canvas.rgb(155, 95, 10),
+    spacing_xs: 4,
+    spacing_sm: 8,
+    spacing_md: 12,
+    spacing_lg: 20,
+    spacing_xl: 32,
+    text_sm: 12,
+    text_md: 14,
+    text_lg: 18,
+    text_title: 28,
+    radius_sm: 3,
+    radius_md: 6,
+    radius_lg: 12,
+    elevation_low: 2,
+    elevation_high: 8,
+    font_family: "system-ui",
+}
+
+export fn dark_tokens() -> DesignTokens:
+    DesignTokens {
+    background: canvas.rgb(24, 26, 30),
+    surface: canvas.rgb(34, 38, 44),
+    foreground: canvas.rgb(230, 232, 235),
+    muted: canvas.rgb(160, 166, 176),
+    accent: canvas.rgb(90, 160, 255),
+    border: canvas.rgb(70, 74, 82),
+    danger: canvas.rgb(255, 105, 115),
+    success: canvas.rgb(90, 200, 140),
+    warning: canvas.rgb(245, 190, 80),
+    spacing_xs: 4,
+    spacing_sm: 8,
+    spacing_md: 12,
+    spacing_lg: 20,
+    spacing_xl: 32,
+    text_sm: 12,
+    text_md: 14,
+    text_lg: 18,
+    text_title: 28,
+    radius_sm: 3,
+    radius_md: 6,
+    radius_lg: 12,
+    elevation_low: 2,
+    elevation_high: 8,
+    font_family: "system-ui",
+}
+
+export fn widget_style(tokens: DesignTokens) -> WidgetStyle:
+    WidgetStyle {
+    background: tokens.surface,
+    foreground: tokens.foreground,
+    border: tokens.border,
+    padding: layout.insets(tokens.spacing_md),
+    text_size: tokens.text_md,
+    corner_radius: tokens.radius_md,
+    elevation: tokens.elevation_low,
+    emphasis: Secondary,
+    density: ComfortableDensity,
+    font_family: tokens.font_family,
+}
+
+export fn with_emphasis(style: WidgetStyle, emphasis: Emphasis, tokens: DesignTokens) -> WidgetStyle:
+    if emphasis == Primary:
+        WidgetStyle {
+    background: tokens.accent,
+    foreground: tokens.surface,
+    border: tokens.accent,
+    padding: style.padding,
+    text_size: style.text_size,
+    corner_radius: style.corner_radius,
+    elevation: style.elevation,
+    emphasis: emphasis,
+    density: style.density,
+    font_family: style.font_family,
+}
+    else:
+        if emphasis == Destructive:
+            WidgetStyle {
+    background: tokens.danger,
+    foreground: tokens.surface,
+    border: tokens.danger,
+    padding: style.padding,
+    text_size: style.text_size,
+    corner_radius: style.corner_radius,
+    elevation: style.elevation,
+    emphasis: emphasis,
+    density: style.density,
+    font_family: style.font_family,
+}
+        else:
+            if emphasis == Quiet:
+                WidgetStyle {
+    background: tokens.background,
+    foreground: tokens.foreground,
+    border: tokens.background,
+    padding: style.padding,
+    text_size: style.text_size,
+    corner_radius: style.corner_radius,
+    elevation: 0,
+    emphasis: emphasis,
+    density: style.density,
+    font_family: style.font_family,
+}
+            else:
+                WidgetStyle {
+    background: tokens.surface,
+    foreground: tokens.foreground,
+    border: tokens.border,
+    padding: style.padding,
+    text_size: style.text_size,
+    corner_radius: style.corner_radius,
+    elevation: style.elevation,
+    emphasis: emphasis,
+    density: style.density,
+    font_family: style.font_family,
+}
+
+export fn with_density(style: WidgetStyle, density: Density, tokens: DesignTokens) -> WidgetStyle:
+    if density == CompactDensity:
+        WidgetStyle {
+    background: style.background,
+    foreground: style.foreground,
+    border: style.border,
+    padding: layout.insets(tokens.spacing_xs),
+    text_size: tokens.text_sm,
+    corner_radius: style.corner_radius,
+    elevation: style.elevation,
+    emphasis: style.emphasis,
+    density: density,
+    font_family: style.font_family,
+}
+    else:
+        if density == SpaciousDensity:
+            WidgetStyle {
+    background: style.background,
+    foreground: style.foreground,
+    border: style.border,
+    padding: layout.insets(tokens.spacing_lg),
+    text_size: tokens.text_lg,
+    corner_radius: style.corner_radius,
+    elevation: style.elevation,
+    emphasis: style.emphasis,
+    density: density,
+    font_family: style.font_family,
+}
+        else:
+            WidgetStyle {
+    background: style.background,
+    foreground: style.foreground,
+    border: style.border,
+    padding: layout.insets(tokens.spacing_md),
+    text_size: tokens.text_md,
+    corner_radius: style.corner_radius,
+    elevation: style.elevation,
+    emphasis: style.emphasis,
+    density: density,
+    font_family: style.font_family,
+}

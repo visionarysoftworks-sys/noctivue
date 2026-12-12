@@ -21,11 +21,7 @@ export fn window_size(width: Int, height: Int) -> WindowSize:
     WindowSize { width: width, height: height }
 
 export fn window_config(title: String, width: Int, height: Int) -> WindowConfig:
-    WindowConfig {
-        title: title
-        size: window_size(width, height)
-        resizable: true
-    }
+    WindowConfig { title: title, size: window_size(width, height), resizable: true }
 
 export fn open_window(config: WindowConfig) -> Window:
     Window { title: config.title, size: config.size, open: true }

@@ -1,0 +1,159 @@
+//! Platform-neutral asset catalog and font resource descriptions.
+//! Platform adapters resolve system resources or packaged files.
+
+import strings::string as string_api
+
+export enum AssetKind:
+    Font()
+    Icon()
+    Image()
+    ThemeData()
+
+export enum AssetSource:
+    System()
+    Bundled()
+
+export struct Asset:
+    id: String
+    kind: AssetKind
+    source: AssetSource
+    path: String
+    alternative_text: String
+
+export struct AssetCatalog:
+    assets: [Asset]
+
+export struct FontSpec:
+    family: String
+    source: AssetSource
+    asset_id: String
+    path: String
+    size: Int
+    weight: Int
+    italic: Bool
+
+export fn empty_catalog() -> AssetCatalog:
+    AssetCatalog { assets: [] }
+
+export fn system_asset(kind: AssetKind, id: String, alternative_text: String) -> Asset:
+    Asset { id: id, kind: kind, source: System, path: "", alternative_text: alternative_text }
+
+export fn bundled_asset(kind: AssetKind, id: String, path: String, alternative_text: String) -> Result<Asset, String>:
+    if id == "":
+        Err("asset id must not be empty")
+    else:
+        if !valid_relative_asset_path(path):
+            Err("bundled asset path must be relative and must not contain parent traversal")
+        else:
+            Ok(Asset { id: id, kind: kind, source: Bundled, path: path, alternative_text: alternative_text })
+
+export fn register(catalog: AssetCatalog, asset: Asset) -> Result<AssetCatalog, String>:
+    if asset.id == "":
+        Err("asset id must not be empty")
+    else:
+        if contains_asset(catalog.assets, asset.id):
+            Err("duplicate asset id: {asset.id}")
+        else:
+            Ok(AssetCatalog { assets: list_append_builtin(catalog.assets, asset) })
+
+export fn find(catalog: AssetCatalog, id: String) -> Option<Asset>:
+    var index = 0
+    while index < catalog.assets.length:
+        if catalog.assets[index].id == id:
+            return Some(catalog.assets[index])
+        index = index + 1
+    None
+
+export fn asset_count(catalog: AssetCatalog) -> Int:
+    catalog.assets.length
+
+export fn system_font(family: String, size: Int, weight: Int, italic: Bool) -> Result<FontSpec, String>:
+    if family == "":
+        Err("system font family must not be empty")
+    else:
+        if !valid_font_metrics(size, weight):
+            Err("font size must be 6..192 and weight must be 100..900 in steps of 100")
+        else:
+            Ok(
+    FontSpec {
+    family: family,
+    source: System,
+    asset_id: "",
+    path: "",
+    size: size,
+    weight: weight,
+    italic: italic,
+},
+)
+
+export fn bundled_font(family: String, asset_id: String, path: String, size: Int, weight: Int, italic: Bool) -> Result<FontSpec, String>:
+    if family == "" || asset_id == "":
+        Err("bundled font family and asset id must not be empty")
+    else:
+        if !valid_font_metrics(size, weight):
+            Err("font size must be 6..192 and weight must be 100..900 in steps of 100")
+        else:
+            if !valid_font_path(path):
+                Err("bundled font path must be relative and end in .ttf, .otf, or .woff2")
+            else:
+                Ok(
+    FontSpec {
+    family: family,
+    source: Bundled,
+    asset_id: asset_id,
+    path: path,
+    size: size,
+    weight: weight,
+    italic: italic,
+},
+)
+
+export fn font_asset(font: FontSpec) -> Asset:
+    var id = font.asset_id
+    if font.source == System:
+        id = font.family
+    Asset { id: id, kind: Font, source: font.source, path: font.path, alternative_text: "" }
+
+fn contains_asset(assets: [Asset], id: String) -> Bool:
+    var found = false
+    for asset in assets:
+        if asset.id == id:
+            found = true
+    found
+
+fn valid_font_metrics(size: Int, weight: Int) -> Bool:
+    size >= 6 && size <= 192 && weight >= 100 && weight <= 900 && weight % 100 == 0
+
+fn valid_font_path(path: String) -> Bool:
+    valid_relative_asset_path(path) && (ends_with(path, ".ttf") || ends_with(path, ".otf") || ends_with(path, ".woff2"))
+
+fn valid_relative_asset_path(path: String) -> Bool:
+    if path == "" || path[0] == '/' || path[0] == '\\':
+        false
+    else:
+        var index = 0; var segment_start = 0; var valid = true
+        let path_length = string_api.string_len(path)
+        while index < path_length:
+            if path[index] == ':':
+                valid = false
+            if path[index] == '/' || path[index] == '\\':
+                if index - segment_start == 2 && path[segment_start] == '.' && path[segment_start + 1] == '.':
+                    valid = false
+                segment_start = index + 1
+            index = index + 1
+        if path_length - segment_start == 2 && path[segment_start] == '.' && path[segment_start + 1] == '.':
+            valid = false
+        valid
+
+fn ends_with(value: String, suffix: String) -> Bool:
+    let value_length = string_api.string_len(value)
+    let suffix_length = string_api.string_len(suffix)
+    if value_length < suffix_length:
+        false
+    else:
+        var index = 0; var matches = true
+        while index < suffix_length:
+            if value[value_length - suffix_length + index] != suffix[index]:
+                matches = false
+            index = index + 1
+        matches

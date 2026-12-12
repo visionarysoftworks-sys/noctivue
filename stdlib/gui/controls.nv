@@ -1,0 +1,239 @@
+//! Platform-neutral interaction state for the accessible core controls.
+
+import gui::canvas as canvas
+import gui::events as events_api
+import gui::hit_test as hit_test_api
+import gui::accessibility as access_api
+import strings::pop as string_pop_api
+
+export struct ButtonState:
+    bounds: canvas::Rect
+    enabled: Bool
+    focused: Bool
+    hovered: Bool
+    pressed: Bool
+
+export struct ButtonTransition:
+    state: ButtonState
+    activated: Bool
+
+export struct ToggleState:
+    bounds: canvas::Rect
+    enabled: Bool
+    focused: Bool
+    hovered: Bool
+    pressed: Bool
+    checked: Bool
+
+export struct ToggleTransition:
+    state: ToggleState
+    changed: Bool
+
+export struct TextInputState:
+    value: String
+    composition: String
+    enabled: Bool
+    focused: Bool
+    changed: Bool
+
+export struct ModalState:
+    title: String
+    body: String
+    open: Bool
+    dismissible: Bool
+    outcome: String
+
+export fn tab_focus(targets: [access_api::FocusTarget], current_id: Int, reverse: Bool) -> Option<Int>:
+    var current_index = -1
+    for target in targets:
+        if target.id == current_id && access_api.can_receive_focus(target) && target.tab_index >= 0:
+            current_index = target.tab_index
+    var found = false; var selected_id = 0; var selected_index = 0
+    for target in targets:
+        if access_api.can_receive_focus(target) && target.tab_index >= 0:
+            var eligible = false
+            if reverse:
+                eligible = target.tab_index < current_index
+            else:
+                eligible = target.tab_index > current_index
+            if eligible:
+                var better = false
+                if reverse:
+                    better = !found || target.tab_index > selected_index
+                else:
+                    better = !found || target.tab_index < selected_index
+                if better:
+                    found = true; selected_id = target.id; selected_index = target.tab_index
+    if !found:
+        for target in targets:
+            if access_api.can_receive_focus(target) && target.tab_index >= 0:
+                var better = false
+                if reverse:
+                    better = !found || target.tab_index > selected_index
+                else:
+                    better = !found || target.tab_index < selected_index
+                if better:
+                    found = true; selected_id = target.id; selected_index = target.tab_index
+    if found:
+        Some(selected_id)
+    else:
+        None
+
+export fn control_button(bounds: canvas::Rect, enabled: Bool) -> ButtonState:
+    ButtonState { bounds: bounds, enabled: enabled, focused: false, hovered: false, pressed: false }
+
+export fn focus_button(state: ButtonState, focused: Bool) -> ButtonState:
+    ButtonState {
+    bounds: state.bounds,
+    enabled: state.enabled,
+    focused: focused,
+    hovered: state.hovered,
+    pressed: state.pressed,
+}
+
+export fn control_button_event(state: ButtonState, event: events_api::InputEvent) -> ButtonTransition:
+    var hovered = state.hovered; var pressed = state.pressed; var activated = false
+    match event:
+        PointerMoved(x, y):
+            hovered = state.enabled && hit_test_api.contains(state.bounds, x, y)
+        PointerDown(x, y):
+            hovered = state.enabled && hit_test_api.contains(state.bounds, x, y)
+            if hovered:
+                pressed = true
+        PointerUp(x, y):
+            hovered = state.enabled && hit_test_api.contains(state.bounds, x, y)
+            activated = state.enabled && state.pressed && hovered; pressed = false
+        PointerCancelled:
+            pressed = false
+        KeyDown(key):
+            if state.enabled && state.focused && (key == "Enter" || key == "Space"):
+                pressed = true
+        KeyUp(key):
+            if state.enabled && state.focused && state.pressed && (key == "Enter" || key == "Space"):
+                activated = true; pressed = false
+        _:
+            pressed = state.pressed
+    ButtonTransition {
+    state: ButtonState {
+    bounds: state.bounds,
+    enabled: state.enabled,
+    focused: state.focused,
+    hovered: hovered,
+    pressed: pressed,
+},
+    activated: activated,
+}
+
+export fn control_toggle(bounds: canvas::Rect, enabled: Bool, checked: Bool) -> ToggleState:
+    ToggleState {
+    bounds: bounds,
+    enabled: enabled,
+    focused: false,
+    hovered: false,
+    pressed: false,
+    checked: checked,
+}
+
+export fn control_toggle_event(state: ToggleState, event: events_api::InputEvent) -> ToggleTransition:
+    let current_button = ButtonState {
+    bounds: state.bounds,
+    enabled: state.enabled,
+    focused: state.focused,
+    hovered: state.hovered,
+    pressed: state.pressed,
+}
+    let transition = control_button_event(current_button, event); var checked = state.checked
+    if transition.activated:
+        checked = !checked
+    ToggleTransition {
+    state: ToggleState {
+    bounds: transition.state.bounds,
+    enabled: transition.state.enabled,
+    focused: transition.state.focused,
+    hovered: transition.state.hovered,
+    pressed: transition.state.pressed,
+    checked: checked,
+},
+    changed: transition.activated,
+}
+
+export fn text_input(value: String, enabled: Bool) -> TextInputState:
+    TextInputState { value: value, composition: "", enabled: enabled, focused: false, changed: false }
+
+export fn focus_text_input(state: TextInputState, focused: Bool) -> TextInputState:
+    TextInputState {
+    value: state.value,
+    composition: "",
+    enabled: state.enabled,
+    focused: focused,
+    changed: state.changed,
+}
+
+export fn text_input_event(state: TextInputState, event: events_api::InputEvent) -> TextInputState:
+    var value = state.value; var composition = state.composition; var changed = false
+    match event:
+        TextInput(text):
+            if state.enabled && state.focused:
+                value = value + text; composition = ""; changed = true
+        ImeComposition(text):
+            if state.enabled && state.focused:
+                composition = text
+        KeyDown(key):
+            if state.enabled && state.focused && key == "Backspace":
+                if value.length > 0:
+                    value = string_pop_api.string_prefix_without_last(value); changed = true
+        _:
+            changed = false
+    TextInputState {
+    value: value,
+    composition: composition,
+    enabled: state.enabled,
+    focused: state.focused,
+    changed: changed,
+}
+
+export fn control_modal(title: String, body: String, dismissible: Bool) -> ModalState:
+    ModalState { title: title, body: body, open: false, dismissible: dismissible, outcome: "" }
+
+export fn show_modal(state: ModalState) -> ModalState:
+    ModalState {
+    title: state.title,
+    body: state.body,
+    open: true,
+    dismissible: state.dismissible,
+    outcome: "",
+}
+
+export fn cancel_modal(state: ModalState, escape_pressed: Bool) -> Result<ModalState, String>:
+    if !state.open:
+        Err("cannot cancel a closed modal")
+    else:
+        if !state.dismissible && escape_pressed:
+            Err("modal does not allow Escape dismissal")
+        else:
+            Ok(
+    ModalState {
+    title: state.title,
+    body: state.body,
+    open: false,
+    dismissible: state.dismissible,
+    outcome: "cancelled",
+},
+)
+
+export fn confirm_modal(state: ModalState, callback_error: String) -> Result<ModalState, String>:
+    if !state.open:
+        Err("cannot confirm a closed modal")
+    else:
+        if callback_error != "":
+            Err(callback_error)
+        else:
+            Ok(
+    ModalState {
+    title: state.title,
+    body: state.body,
+    open: false,
+    dismissible: state.dismissible,
+    outcome: "confirmed",
+},
+)

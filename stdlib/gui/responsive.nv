@@ -1,0 +1,65 @@
+//! Platform-neutral responsive breakpoints and constraint decisions.
+
+export enum ScreenSize:
+    Compact()
+    Medium()
+    Wide()
+    ExtraWide()
+
+export struct Breakpoints:
+    medium_min: Int
+    wide_min: Int
+    extra_wide_min: Int
+
+export struct Constraints:
+    minimum_width: Int
+    maximum_width: Int
+    minimum_height: Int
+    maximum_height: Int
+
+export fn default_breakpoints() -> Breakpoints:
+    Breakpoints { medium_min: 640, wide_min: 960, extra_wide_min: 1280 }
+
+export fn constraints(minimum_width: Int, maximum_width: Int, minimum_height: Int, maximum_height: Int) -> Constraints:
+    Constraints {
+    minimum_width: minimum_width,
+    maximum_width: maximum_width,
+    minimum_height: minimum_height,
+    maximum_height: maximum_height,
+}
+
+export fn screen_size(width: Int, breakpoints: Breakpoints) -> ScreenSize:
+    if width < breakpoints.medium_min:
+        Compact
+    else:
+        if width < breakpoints.wide_min:
+            Medium
+        else:
+            if width < breakpoints.extra_wide_min:
+                Wide
+            else:
+                ExtraWide
+
+export fn grid_columns(width: Int, breakpoints: Breakpoints) -> Int:
+    if width < breakpoints.medium_min:
+        1
+    else:
+        if width < breakpoints.wide_min:
+            2
+        else:
+            if width < breakpoints.extra_wide_min:
+                3
+            else:
+                4
+
+export fn content_width(available: Int, preferred: Int, minimum: Int) -> Int:
+    if available < minimum:
+        available
+    else:
+        if available < preferred:
+            available
+        else:
+            preferred
+
+export fn valid_constraints(constraints: Constraints) -> Bool:
+    constraints.minimum_width >= 0 && constraints.maximum_width >= constraints.minimum_width && constraints.minimum_height >= 0 && constraints.maximum_height >= constraints.minimum_height

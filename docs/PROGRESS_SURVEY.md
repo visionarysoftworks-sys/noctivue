@@ -67,11 +67,11 @@ what the documentation still claims, and ends with a gated next-step list.
 | **M5** — Production/enterprise hardening | ✅ Exit gates closed 2026-12-03 (owner-approved AI surrogate) | Hosted Docker deployment/telemetry and signed audit gates passed; clean-context onboarding surrogate created a D: project, changed/live-tested a route, and validated a fresh CI scaffold. No human second-team sign-off is claimed; resilience integration in the reference app remains follow-up work. |
 | **Phase 6.5** — Foundation reconciliation | ⚠ Mostly closed, docs stale | Import resolution, re-exports, managed-mode mirror and ARC ownership landed; `IMPLEMENTATION_PLAN.md` §9 still carries the older NO-GO verdict while §13 calls M6 unblocked |
 | **M6** — Multi-target + interop | ✅ Scoped exit gates closed 2026-12-05 | Native control-flow/aggregate lowering, borrow checking, source-level C FFI, and capability-aware planning are implemented. LLVM covers the current tested slice: named structs, tuple/list operations, enum tags/payloads, `Option`/`Result`, `??`, and `?` propagation (`EarlyReturn`). Aggregate-by-value C ABI signatures and cross-target final linking are explicitly deferred, not M6 closure gates. The bounded native C ABI v1 includes target-aware layout, scalar/pointer calls, callbacks, fixed-width integers/floats, and explicit rejection of unsupported by-value layouts. REPL persistence, scoped workspace support, and the freestanding v1 object profile are complete. Hosted run `47547611965` on `d379557` passed workspace tests including Linux C++ shim ASan, WASM Node build/parity tests, and Playwright browser smoke. The WASM host ABI remains provisional; the browser dashboard uses scalar exports and JS DOM glue, not `libs/ui`. |
-| **M7** — Cross-ecosystem package interop + UI-M2 | 🟡 In progress (UI-M2) | Hosted run `48955672807` passed the durable mixed-tier app and real-provider signed-index gates on Ubuntu and Windows/MSVC, including pinned vcpkg acquisition of cJSON/nlohmann-json. Package interop is closed; UI-M2 is now active. No production renderer is implemented yet. |
+| **M7** — Cross-ecosystem package interop + UI-M2 | 🟡 In progress (UI-M2) | Hosted run `48955672807` passed the durable mixed-tier app and real-provider signed-index gates on Ubuntu and Windows/MSVC, including pinned vcpkg acquisition of cJSON/nlohmann-json. Package interop is closed. The first Win32/GDI renderer slice builds and has local pixel/input evidence; browser, Android, release packaging, and full accessibility acceptance remain open. |
 | **UI-S0** — ARC runtime prototype | ✅ | ARC runtime + managed builtins reachable from `.nv`, interpreter and VM |
 | **UI-S1** — Widget-tree prototype | ✅ | Validator, ownership, identity-diff, and re-render suites pass; `examples/ui_demo` dogfoods a 57-node dashboard |
 | **UI-M1** — Promotion of bounded prototype | ✅ Gate closed 2026-12-05 | ARC/lifetime evidence, immutable cycle-safe widget graph, 5 ms optimized 1,000-node one-change diff, and executable dashboard dogfood; not a production-readiness claim |
-| **UI-M2** — Enterprise UI | In progress (Windows first) | UI-M2 follows the hosted M7 interop closure. The dedicated app must deliver accessible, themeable, stateful pixel rendering and release packaging on Windows desktop, browser, and Android. Windows uses a message-driven native host; pixels alone do not satisfy accessibility. Browser rendering needs an explicit managed-UI host boundary and semantic DOM, not `Arc<Widget>` on core WASM or canvas-only content. Android custom views need explicit accessibility nodes/events; prefer platform-native controls where possible. |
+| **UI-M2** — Enterprise UI | In progress (Windows first) | UI-M2 follows the hosted M7 interop closure. The Win32/GDI slice now renders pixels and routes a native push-button event in the dedicated app; standard controls provide keyboard focus and accessibility providers. Screen-reader/release acceptance is still open. Browser rendering needs an explicit managed-UI host boundary and semantic DOM, not `Arc<Widget>` on core WASM or canvas-only content. Android custom views need explicit accessibility nodes/events; prefer platform-native controls where possible. |
 
 ## 3. What is actually in the tree
 
@@ -86,9 +86,10 @@ what the documentation still claims, and ends with a gated next-step list.
 - **Module system:** file + directory modules, `export`, `export import`,
   alias rewriting, manifest `path:` roots, `vendor/`, global content store,
   and stdlib-root fallback. 22 dedicated module tests.
-- **Stdlib:** 95 `.nv` files across `core`, `collections`, `strings`, `math`,
+- **Stdlib:** 102 `.nv` files across `core`, `collections`, `strings`, `math`,
   `net/http`, `db`, `encoding/json`, `fs`, `env`, `log`, `concurrency`,
-  `time`, `testing`, and `gui` (data contracts only).
+  `time`, `testing`, and `gui` (platform-neutral contracts plus the Windows
+  adapter).
 - **Managed mode:** `heap_alloc`, `arc_retain`, `arc_release`,
   `weak_create`/`weak_load`, `unowned_create`/`unowned_load`, `arc_load`,
   `arc_id` — typed, interpreted, and executed in the VM; Cranelift routes

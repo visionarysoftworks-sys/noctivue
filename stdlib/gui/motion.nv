@@ -1,0 +1,36 @@
+//! Motion presets with an explicit reduced-motion policy.
+
+export enum Easing:
+    Linear()
+    EaseIn()
+    EaseOut()
+    EaseInOut()
+
+export struct MotionPreferences:
+    reduced_motion: Bool
+    duration_scale_percent: Int
+
+export struct MotionSpec:
+    duration_millis: Int
+    easing: Easing
+
+export fn motion_preferences(reduced_motion: Bool, duration_scale_percent: Int) -> MotionPreferences:
+    var scale = duration_scale_percent
+    if duration_scale_percent < 0:
+        scale = 0
+    MotionPreferences { reduced_motion: reduced_motion, duration_scale_percent: scale }
+
+export fn motion(duration_millis: Int, easing: Easing) -> MotionSpec:
+    var duration = duration_millis
+    if duration_millis < 0:
+        duration = 0
+    MotionSpec { duration_millis: duration, easing: easing }
+
+export fn effective_duration(spec: MotionSpec, prefs: MotionPreferences) -> Int:
+    if prefs.reduced_motion:
+        0
+    else:
+        spec.duration_millis * prefs.duration_scale_percent / 100
+
+export fn motion_enabled(spec: MotionSpec, prefs: MotionPreferences) -> Bool:
+    effective_duration(spec, prefs) > 0
