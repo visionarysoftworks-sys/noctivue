@@ -48,6 +48,47 @@ fn ui_m2_standard_library_contract_runs() {
 }
 
 #[test]
+fn ui_m2_font_spec_wrapper_typechecks() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+    let example_dir = root.join("examples").join("ui_m2");
+    let source =
+        std::env::temp_dir().join(format!("noct-ui-font-contract-{}.nv", std::process::id()));
+    std::fs::write(
+        &source,
+        r#"import gui::assets as assets
+import gui::fonts as fonts
+
+fn acquire_font() -> Result<Int32, String>:
+    match assets.bundled_font("Noct Sans", "noct-sans", "fonts/noct-sans.ttf", 14, 400, false):
+        Err(error): Err(error)
+        Ok(spec): fonts.acquire(spec)
+
+main():
+    println("ui-m2 font spec contract ok")
+"#,
+    )
+    .expect("write GUI font wrapper contract");
+    let output = Command::new(env!("CARGO_BIN_EXE_noct"))
+        .arg("run")
+        .arg(&source)
+        .current_dir(&example_dir)
+        .output()
+        .expect("run GUI font wrapper contract");
+    let _ = std::fs::remove_file(&source);
+
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "GUI font wrapper failed to typecheck:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "ui-m2 font spec contract ok\n"
+    );
+}
+
+#[test]
 fn ui_m2_application_handler_contract_runs() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
     let example_dir = root.join("examples").join("ui_m2");

@@ -28,6 +28,7 @@ pub struct ModuleFile {
 pub struct ModuleGraph {
     pub files: Vec<ModuleFile>,
     roots: HashSet<PathBuf>,
+    entry_roots: HashSet<PathBuf>,
     /// Extra package roots to search after `vendor/` (the global content
     /// store, in the toolchain's case). Carried on the graph so the
     /// resolver's search order is decided where the graph is built.
@@ -40,6 +41,8 @@ pub struct ModuleGraph {
     stdlib_root: Option<PathBuf>,
     diagnostics: Vec<(PathBuf, Diagnostic)>,
 }
+
+type ModuleAliases = HashMap<String, HashMap<String, String>>;
 
 impl ModuleGraph {
     /// Load roots and all local imports.  Dependencies are stored before their
@@ -66,9 +69,12 @@ impl ModuleGraph {
         package_roots: &[PathBuf],
         generated_roots: &[(PathBuf, String)],
     ) -> Result<Self, String> {
+        let entry_roots: HashSet<PathBuf> =
+            roots.iter().filter_map(|p| canonical(p).ok()).collect();
         let mut graph = ModuleGraph {
             files: Vec::new(),
-            roots: roots.iter().filter_map(|p| canonical(p).ok()).collect(),
+            roots: entry_roots.clone(),
+            entry_roots,
             diagnostics: Vec::new(),
             package_roots: package_roots.to_vec(),
             stdlib_root: stdlib_root(),
@@ -99,6 +105,7 @@ impl ModuleGraph {
                 ));
             }
             graph.roots.insert(path.clone());
+            graph.entry_roots.insert(path.clone());
             graph.files.push(ModuleFile {
                 path: path.clone(),
                 source: source.clone(),
@@ -126,11 +133,18 @@ impl ModuleGraph {
             .iter()
             .find(|f| f.path == path)
             .map(|f| {
-                f.program
+                let mut names: Vec<String> = f
+                    .program
                     .items
                     .iter()
                     .filter_map(|item| exported_name(item))
-                    .collect()
+                    .collect();
+                for namespace in self.exported_namespace_names(f) {
+                    if !names.contains(&namespace) {
+                        names.push(namespace);
+                    }
+                }
+                names
             })
             .unwrap_or_default()
     }
@@ -357,6 +371,7 @@ impl ModuleGraph {
             }
         }
         program.items = items;
+        self.disambiguate_exported_items(&mut program);
         self.add_item_aliases(&mut program);
         let aliases = self.module_alias_exports();
         self.rewrite_imported_refs(&mut program, &aliases);
@@ -388,56 +403,47 @@ impl ModuleGraph {
         // Collect all exported items from the target module
         let mut exports = Vec::new();
         for item in &source.program.items {
-            if let Some(name) = exported_name(item) {
+            if exported_name(item).is_some() {
                 exports.push(unwrap_export(item.clone()));
             }
         }
         Some(exports)
     }
 
-    /// `export *` — forward every exported item of *this* file.
-    ///
-    /// Deliberately contributes nothing, and that is the correct
-    /// behaviour for this linker rather than a stub. Linking is flat
-    /// (see [`ModuleGraph::link`]): a root file already contributes
-    /// *all* of its items, and a dependency already contributes
-    /// exactly its `export`ed items. So every name `export *` asks to
-    /// forward is already in the linked program, and re-injecting it
-    /// would push a *second* definition of each re-exported name.
-    ///
-    /// The real limitation this hides is worth stating plainly: a
-    /// barrel cannot use this form to *withhold* a name. A root keeps
-    /// its private items and a dependency's non-exports are never
-    /// contributed at all, so `export * except x` has nothing left to
-    /// remove. Giving it real meaning needs a namespaced barrel model,
-    /// which is an architecture decision, not a linker tweak. The
-    /// `except` list is still validated loudly
-    /// (`check_export_all_except_names`) so it cannot rot into a
-    /// comment that lies.
+    /// `export *` preserves imported module namespaces through the
+    /// importing module's alias. The flat linker already contributes
+    /// exported declarations, so copying them here would duplicate
+    /// definitions; namespace forwarding is recorded by
+    /// [`ModuleGraph::module_alias_exports`] instead.
     fn expand_export_all(&self, _e: &ExportAll) -> Vec<Item> {
         Vec::new()
     }
 
-    /// `export * except a, b` — as [`ModuleGraph::expand_export_all`],
-    /// which this shares, including the same limitation: the excluded
-    /// names are checked for existence, not removed.
+    /// `export * except a, b` forwards imported namespaces other than
+    /// the named exclusions. Exported declarations remain governed by
+    /// the existing flat-linking model.
     fn expand_export_all_except(&self, _e: &ExportAllExcept) -> Vec<Item> {
         Vec::new()
     }
 
-    /// Loud check for `export * except <name>`: every excluded name
-    /// must actually be an export *of the file that writes the
-    /// `except`*. This is what keeps the form honest while it
-    /// contributes nothing — a typo in an exclusion list is a
-    /// diagnostic, not a silently dead line.
+    /// Every excluded name must be an exported declaration or an
+    /// imported module namespace of the file that writes the `except`.
     fn check_export_all_except_names(&mut self) {
         for file in &self.files {
-            let exported: HashSet<String> = file
+            let mut exported: HashSet<String> = file
                 .program
                 .items
                 .iter()
                 .filter_map(exported_name)
                 .collect();
+            if file
+                .program
+                .items
+                .iter()
+                .any(|item| matches!(item, Item::ExportAll(_) | Item::ExportAllExcept(_)))
+            {
+                exported.extend(self.imported_module_names(file));
+            }
             for item in &file.program.items {
                 let Item::ExportAllExcept(e) = item else {
                     continue;
@@ -488,6 +494,43 @@ impl ModuleGraph {
         program.items.extend(additions);
     }
 
+    /// Give colliding dependency exports unique linker names so each module
+    /// alias continues to identify its own declaration in the flat HIR.
+    fn disambiguate_exported_items(&self, program: &mut Program) {
+        let mut files_by_name = HashMap::<String, HashSet<PathBuf>>::new();
+        for file in &self.files {
+            for name in file.program.items.iter().filter_map(exported_name) {
+                files_by_name
+                    .entry(name)
+                    .or_default()
+                    .insert(file.path.clone());
+            }
+        }
+
+        for item in &mut program.items {
+            let Some(owner) = self.owner(item_span(item).start) else {
+                continue;
+            };
+            let Some(file) = self.files.get(owner) else {
+                continue;
+            };
+            if self.entry_roots.contains(&file.path) {
+                continue;
+            }
+            let Some(name) = item_name_of(item) else {
+                continue;
+            };
+            if files_by_name.get(&name).map(HashSet::len).unwrap_or(0) < 2
+                || !renameable_export(item)
+            {
+                continue;
+            }
+            if let Some(renamed) = rename_item(item.clone(), &linked_export_name(owner, &name)) {
+                *item = renamed;
+            }
+        }
+    }
+
     /// Map every name that introduces qualified access to the item
     /// names it exposes: explicit aliases (`import m as a` → `a`) AND
     /// unaliased module names (`import m` → last segment of `m`).
@@ -498,8 +541,17 @@ impl ModuleGraph {
     /// (the `document`/`workspace` case in examples/nightshade).
     /// Item imports (`import m::item [as x]`) need no entry: the item
     /// is used flat (or under its alias via `add_item_aliases`).
-    fn module_alias_exports(&self) -> HashMap<String, HashSet<String>> {
+    fn module_alias_exports(&self) -> ModuleAliases {
         let mut aliases = HashMap::new();
+        let mut files_by_name = HashMap::<String, HashSet<PathBuf>>::new();
+        for file in &self.files {
+            for name in file.program.items.iter().filter_map(exported_name) {
+                files_by_name
+                    .entry(name)
+                    .or_default()
+                    .insert(file.path.clone());
+            }
+        }
         // EVERY file's imports, not just the root's. This used to read
         // only `root.program.imports`, which meant a module qualifier
         // was honoured only where the root happened to import it: a
@@ -534,15 +586,32 @@ impl ModuleGraph {
                 let Some(source) = self.files.iter().find(|f| f.path == module) else {
                     continue;
                 };
-                let exports: HashSet<String> = source
-                    .program
-                    .items
-                    .iter()
-                    .filter_map(|item| exported_name(item))
-                    .collect();
+                let source_index = self.files.iter().position(|f| f.path == source.path);
+                let mut exports = HashMap::new();
+                for name in source.program.items.iter().filter_map(exported_name) {
+                    let is_collision = files_by_name.get(&name).map(HashSet::len).unwrap_or(0) > 1;
+                    let can_disambiguate = source.program.items.iter().any(|item| {
+                        exported_name(item).as_deref() == Some(name.as_str())
+                            && renameable_export(item)
+                    });
+                    let linked_name = if is_collision
+                        && !self.entry_roots.contains(&source.path)
+                        && can_disambiguate
+                    {
+                        source_index
+                            .map(|index| linked_export_name(index, &name))
+                            .unwrap_or_else(|| name.clone())
+                    } else {
+                        name.clone()
+                    };
+                    exports.insert(name, linked_name);
+                }
+                for namespace in self.exported_namespace_names(source) {
+                    exports.entry(namespace.clone()).or_insert(namespace);
+                }
                 aliases
                     .entry(key.clone())
-                    .or_insert_with(HashSet::new)
+                    .or_insert_with(HashMap::new)
                     .extend(exports.clone());
                 // Also register the full module path prefix (e.g., for
                 // `import semver::version`, also register `semver` as a
@@ -551,12 +620,58 @@ impl ModuleGraph {
                     let module_prefix = import.path[..import.path.len() - 1].join("::");
                     aliases
                         .entry(module_prefix)
-                        .or_insert_with(HashSet::new)
+                        .or_insert_with(HashMap::new)
                         .extend(exports);
                 }
             }
         }
         aliases
+    }
+
+    /// Module imports made public by `export *` or `export * except`.
+    /// The alias (or the final path segment when no alias is given) is
+    /// the namespace name visible to consumers.
+    fn exported_namespace_names(&self, file: &ModuleFile) -> Vec<String> {
+        let has_export_all = file
+            .program
+            .items
+            .iter()
+            .any(|item| matches!(item, Item::ExportAll(_) | Item::ExportAllExcept(_)));
+        if !has_export_all {
+            return Vec::new();
+        }
+
+        let excluded: HashSet<&str> = file
+            .program
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::ExportAllExcept(e) => Some(e.excluded.iter().map(String::as_str)),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+
+        self.imported_module_names(file)
+            .into_iter()
+            .filter(|name| !excluded.contains(name.as_str()))
+            .collect()
+    }
+
+    /// Names that a module imports as namespaces, excluding item imports.
+    fn imported_module_names(&self, file: &ModuleFile) -> Vec<String> {
+        let mut names = Vec::new();
+        for import in &file.program.imports {
+            if !matches!(self.resolve_import(file, import), Some((_, None))) {
+                continue;
+            }
+            if let Some(name) = import.alias.clone().or_else(|| import_default_name(import)) {
+                if !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+        }
+        names
     }
 
     /// Rewrite qualified references to linked imports. A file may use a
@@ -571,11 +686,7 @@ impl ModuleGraph {
     /// `E0201 unknown identifier widget`, because the qualifier was
     /// registered but never applied. That is every cross-module call in
     /// `libs/ui`, and it made the package unusable as a dependency.
-    fn rewrite_imported_refs(
-        &self,
-        program: &mut Program,
-        aliases: &HashMap<String, HashSet<String>>,
-    ) {
+    fn rewrite_imported_refs(&self, program: &mut Program, aliases: &ModuleAliases) {
         if aliases.is_empty() {
             return;
         }
@@ -1052,6 +1163,10 @@ fn import_default_name(import: &ImportDecl) -> Option<String> {
     Some(last.strip_prefix('@').unwrap_or(last).to_string())
 }
 
+fn linked_export_name(file_index: usize, name: &str) -> String {
+    format!("__noctivue_module_{file_index}_{name}")
+}
+
 /// Built-in packages are installed below `<sdk>/lib/noctivue/stdlib/packages`
 /// and resolved without consulting the user's manifest. In a source checkout,
 /// `libs/` is the package-root fallback so the same imports exercise the real
@@ -1241,6 +1356,13 @@ fn rename_item(item: Item, name: &str) -> Option<Item> {
         }
         _ => return None,
     })
+}
+
+fn renameable_export(item: &Item) -> bool {
+    matches!(
+        unwrap_export_ref(item),
+        Item::Function(_) | Item::Task(_) | Item::Struct(_) | Item::Const(_) | Item::BareDecl(_)
+    )
 }
 
 /// Whether an item can be duplicated under an import alias by
@@ -1843,15 +1965,18 @@ fn collect_bound_pattern(pattern: &ast::Pattern, bound: &mut HashSet<String>) {
 /// Strip a leading import-alias qualifier (`alias::Rest` → `Rest`)
 /// when `alias` names a linked module. Plain names pass through, so
 /// this is a no-op for programs without qualified references.
-fn strip_alias_prefix(name: &mut String, aliases: &HashMap<String, HashSet<String>>) {
-    if let Some((head, _)) = name.split_once("::") {
-        if aliases.contains_key(head) {
-            *name = name[head.len() + 2..].to_string();
+fn strip_alias_prefix(name: &mut String, aliases: &ModuleAliases) {
+    if let Some((head, rest)) = name.split_once("::") {
+        if let Some(exports) = aliases.get(head) {
+            *name = exports
+                .get(rest)
+                .cloned()
+                .unwrap_or_else(|| name[head.len() + 2..].to_string());
         }
     }
 }
 
-fn rewrite_item(item: &mut Item, aliases: &HashMap<String, HashSet<String>>) {
+fn rewrite_item(item: &mut Item, aliases: &ModuleAliases) {
     match item {
         Item::Function(f) => rewrite_function_decl(f, aliases),
         Item::BareDecl(d) => {
@@ -1912,7 +2037,7 @@ fn rewrite_item(item: &mut Item, aliases: &HashMap<String, HashSet<String>>) {
     }
 }
 
-fn rewrite_function_decl(f: &mut ast::FunctionDecl, aliases: &HashMap<String, HashSet<String>>) {
+fn rewrite_function_decl(f: &mut ast::FunctionDecl, aliases: &ModuleAliases) {
     for p in &mut f.params {
         rewrite_param(p, aliases);
     }
@@ -1925,7 +2050,7 @@ fn rewrite_function_decl(f: &mut ast::FunctionDecl, aliases: &HashMap<String, Ha
     }
 }
 
-fn rewrite_sig(sig: &mut ast::FunctionSig, aliases: &HashMap<String, HashSet<String>>) {
+fn rewrite_sig(sig: &mut ast::FunctionSig, aliases: &ModuleAliases) {
     for p in &mut sig.params {
         rewrite_param(p, aliases);
     }
@@ -1934,14 +2059,14 @@ fn rewrite_sig(sig: &mut ast::FunctionSig, aliases: &HashMap<String, HashSet<Str
     }
 }
 
-fn rewrite_param(p: &mut Param, aliases: &HashMap<String, HashSet<String>>) {
+fn rewrite_param(p: &mut Param, aliases: &ModuleAliases) {
     rewrite_type(&mut p.ty, aliases);
     if let Some(v) = &mut p.default {
         rewrite_expr(v, aliases);
     }
 }
 
-fn rewrite_type(ty: &mut TypeExpr, aliases: &HashMap<String, HashSet<String>>) {
+fn rewrite_type(ty: &mut TypeExpr, aliases: &ModuleAliases) {
     match ty {
         TypeExpr::Named(name, args, _) => {
             strip_alias_prefix(name, aliases);
@@ -1964,13 +2089,13 @@ fn rewrite_type(ty: &mut TypeExpr, aliases: &HashMap<String, HashSet<String>>) {
     }
 }
 
-fn rewrite_block(block: &mut ast::Block, aliases: &HashMap<String, HashSet<String>>) {
+fn rewrite_block(block: &mut ast::Block, aliases: &ModuleAliases) {
     for stmt in &mut block.stmts {
         rewrite_stmt(stmt, aliases);
     }
 }
 
-fn rewrite_stmt(stmt: &mut Stmt, aliases: &HashMap<String, HashSet<String>>) {
+fn rewrite_stmt(stmt: &mut Stmt, aliases: &ModuleAliases) {
     match stmt {
         Stmt::Let(x) => {
             if let Some(t) = &mut x.ty {
@@ -2050,7 +2175,7 @@ fn rewrite_stmt(stmt: &mut Stmt, aliases: &HashMap<String, HashSet<String>>) {
     }
 }
 
-fn rewrite_expr(expr: &mut Expr, aliases: &HashMap<String, HashSet<String>>) {
+fn rewrite_expr(expr: &mut Expr, aliases: &ModuleAliases) {
     if let Expr::Member(m) = expr {
         rewrite_expr(&mut m.object, aliases);
         // Collapse `alias.item` to `item` only when `item` is an
@@ -2058,13 +2183,8 @@ fn rewrite_expr(expr: &mut Expr, aliases: &HashMap<String, HashSet<String>>) {
         // struct field, an unknown name) is left alone so shadowing
         // locals keep working and genuine errors stay visible.
         if let Expr::Ident(name, span) = m.object.as_ref() {
-            if aliases
-                .get(name)
-                .map(|exports| exports.contains(&m.field))
-                .unwrap_or(false)
-            {
-                let field = m.field.clone();
-                *expr = Expr::Ident(field, span.clone());
+            if let Some(linked_name) = aliases.get(name).and_then(|exports| exports.get(&m.field)) {
+                *expr = Expr::Ident(linked_name.clone(), span.clone());
                 return;
             }
         }
@@ -2300,6 +2420,84 @@ mod tests {
         let program = crate::resolver::resolve(program, &mut sink);
         let _module = crate::typeck::typecheck(program, &mut sink);
         assert!(!sink.has_errors(), "{:?}", sink.diagnostics());
+    }
+
+    #[test]
+    fn export_all_preserves_imported_module_namespaces() {
+        let graph = ModuleGraph::load(&[fixture("namespace_api.nv")]).unwrap();
+        let facade = fixture("support")
+            .join("namespace_facade.nv")
+            .canonicalize()
+            .unwrap();
+        assert!(
+            graph
+                .exported_names(&facade)
+                .iter()
+                .any(|name| name == "widget"),
+            "`export *` should expose imported module namespaces"
+        );
+
+        let (source, _) = graph.joined_source();
+        let mut sink = DiagnosticSink::new();
+        let tokens = lexer::lex(&source, &mut sink);
+        let program = graph.link(parser::parse(&tokens, &mut sink));
+        let program = crate::resolver::resolve(program, &mut sink);
+        let _module = crate::typeck::typecheck(program, &mut sink);
+        assert!(
+            !sink.has_errors(),
+            "nested namespace access should resolve: {:?}",
+            sink.diagnostics()
+        );
+    }
+
+    #[test]
+    fn namespaced_imports_disambiguate_same_named_exports() {
+        let graph = ModuleGraph::load(&[fixture("namespace_collision_api.nv")]).unwrap();
+        let (source, _) = graph.joined_source();
+        let mut sink = DiagnosticSink::new();
+        let tokens = lexer::lex(&source, &mut sink);
+        let program = graph.link(parser::parse(&tokens, &mut sink));
+        let program = crate::resolver::resolve(program, &mut sink);
+        let _module = crate::typeck::typecheck(program, &mut sink);
+        assert!(
+            !sink.has_errors(),
+            "same-named exports should resolve through their module namespaces: {:?}",
+            sink.diagnostics()
+        );
+    }
+
+    #[test]
+    fn export_all_except_hides_an_imported_module_namespace() {
+        let graph = ModuleGraph::load(&[fixture("namespace_except_api.nv")]).unwrap();
+        let facade = fixture("support")
+            .join("namespace_except_facade.nv")
+            .canonicalize()
+            .unwrap();
+        assert!(
+            !graph
+                .exported_names(&facade)
+                .iter()
+                .any(|name| name == "widget"),
+            "`export * except widget` should hide the widget namespace"
+        );
+        assert!(
+            !graph
+                .diagnostics_for(&facade)
+                .iter()
+                .any(|diag| diag.code.as_deref() == Some("E0110")),
+            "excluding an imported namespace should be accepted"
+        );
+
+        let (source, _) = graph.joined_source();
+        let mut sink = DiagnosticSink::new();
+        let tokens = lexer::lex(&source, &mut sink);
+        let program = graph.link(parser::parse(&tokens, &mut sink));
+        let program = crate::resolver::resolve(program, &mut sink);
+        let _module = crate::typeck::typecheck(program, &mut sink);
+        assert!(
+            sink.has_errors(),
+            "a namespace excluded by the facade must not be accessible"
+        );
     }
 
     #[test]

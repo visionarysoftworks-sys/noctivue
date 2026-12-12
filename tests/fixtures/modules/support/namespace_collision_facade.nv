@@ -1,0 +1,4 @@
+import namespace_numeric as numeric
+import namespace_textual as textual
+
+export *

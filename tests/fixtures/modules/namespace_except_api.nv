@@ -1,0 +1,5 @@
+// @skip-test (module-graph fixture: covered by compiler::modules::tests)
+import support::namespace_except_facade as ui
+
+probe() -> String:
+    ui.widget.text("hidden")

@@ -46,7 +46,8 @@ acquired and bound to widgets with `widget.with_font(...)` or
 `widget.with_image(...)`. Window teardown releases resources even if setup or
 event handling fails. `images.acquire(...)` accepts an executable-relative asset
 path; `windows.create_bundled_font(...)` returns a font handle that can be bound
-to text widgets.
+to text widgets. The higher-level `fonts.acquire(assets.bundled_font(...))` path
+provides the same ownership through a validated `FontSpec`.
 `application.run_retained_with_setup_and_handler(...)` provides the equivalent
 prepare-before-layout hook for retained trees.
 `application.run(...)` opens a window, renders once, waits without busy-spinning,

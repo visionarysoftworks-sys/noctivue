@@ -1,0 +1,7 @@
+// @skip-test (module-graph fixture: covered by compiler::modules::tests)
+import support::namespace_collision_facade as api
+
+probe() -> String:
+    let number: Int = api.numeric.open()
+    let text: String = api.textual.open()
+    text

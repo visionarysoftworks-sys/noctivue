@@ -1,0 +1,2 @@
+export fn open() -> Int:
+    7
