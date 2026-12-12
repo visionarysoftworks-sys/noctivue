@@ -657,7 +657,7 @@ fn native_build_calls_pinned_upstream_providers_through_signed_index_when_requir
     const CJSON_H_SHA256: &str = "0578cc29132912edbc88f83207a8fc76e5db3db0605497e909a9384ef3cc474b";
     const NLOHMANN_COMMIT: &str = "55f93686c01528224f448c19128836e7df245f72";
     const NLOHMANN_HEADER_SHA256: &str =
-        "aaf127c04cb31c406e5b04a63f1ae89369fccde6d8fa7cdda1ed4f32dfc5de63";
+        "f2e1f3cac4e48fa851d6986291e4bd5b384d87f92c175d8b126cbd91580289cc";
     const VCPKG_BASELINE: &str = "db20020a4860fff83f4345c0f67f24eba553b7d7";
     const SEMVER_INTEGRITY: &str =
         "sha512-RF0Fw+rO5AMf9MAyaRXI4AV0Ulj5lMHqVxxdSgiVbixSCXoEmmX/jk0CuJw4+3SqroYO9VoUh+HcuJivvtJemA==";
@@ -847,7 +847,7 @@ int answer() {
         (
             "provenance.json".to_string(),
             format!(
-                "{{\"registry\":\"https://github.com/microsoft/vcpkg/tree/{VCPKG_BASELINE}/ports/nlohmann-json\",\"package\":\"nlohmann-json\",\"version\":\"3.12.0\",\"port_version\":2,\"baseline\":\"{VCPKG_BASELINE}\",\"source\":\"https://github.com/nlohmann/json/tree/{NLOHMANN_COMMIT}\",\"files\":{{\"single_include/nlohmann/json.hpp\":\"sha256:{NLOHMANN_HEADER_SHA256}\"}}}}\n"
+                "{{\"registry\":\"https://github.com/microsoft/vcpkg/tree/{VCPKG_BASELINE}/ports/nlohmann-json\",\"package\":\"nlohmann-json\",\"version\":\"3.12.0\",\"port_version\":2,\"baseline\":\"{VCPKG_BASELINE}\",\"source\":\"https://github.com/nlohmann/json/tree/{NLOHMANN_COMMIT}\",\"files\":{{\"single_include/nlohmann/json.hpp\":\"sha256:{NLOHMANN_HEADER_SHA256}\"}},\"patches\":[\"fix-4736_char8_t.patch\",\"fix-4742_std_optional.patch\"]}}\n"
             )
             .into_bytes(),
         ),
