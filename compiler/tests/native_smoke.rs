@@ -88,6 +88,24 @@ fn c_callback_function_pointer_lowers_to_cranelift_object() {
 }
 
 #[test]
+fn unicode_string_index_lowers_to_cranelift_object() {
+    compile_source_to_object(
+        "unicode-string-index",
+        "fn char_at(value: String, index: Int) -> Char:\n    value[index]\n\nmain():\n    let selected = char_at(\"Aé🙂\", 2)\n",
+        &BackendOptions::default(),
+    );
+}
+
+#[test]
+fn nested_short_circuit_lowers_to_cranelift_object() {
+    compile_source_to_object(
+        "nested-short-circuit",
+        "fn and_or(a: Bool, b: Bool, c: Bool) -> Bool:\n    a && (b || c)\n\nfn or_and(a: Bool, b: Bool, c: Bool) -> Bool:\n    a || (b && c)\n\nmain():\n    let one = and_or(true, false, true)\n    let two = or_and(false, true, true)\n",
+        &BackendOptions::default(),
+    );
+}
+
+#[test]
 fn repr_c_struct_pointer_fields_lower_to_cranelift_object() {
     compile_source_to_object(
         "repr-c-struct",

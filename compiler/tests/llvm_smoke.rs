@@ -41,6 +41,24 @@ fn emits_scalar_calls_and_control_flow_as_llvm_ir() {
 }
 
 #[test]
+fn emits_unicode_string_index_runtime_call() {
+    let module = lower(
+        "fn char_at(value: String, index: Int) -> Char:\n    value[index]\n\nmain():\n    let selected = char_at(\"Aé🙂\", 2)\n",
+    );
+    let ir = emit_llvm_ir(&module, &BackendOptions::default())
+        .expect("emit LLVM IR for Unicode string indexing");
+
+    assert!(ir.contains("declare i32 @noctivue_rt_string_char_at(i64, i64)"));
+    assert!(ir.contains("call i32 @noctivue_rt_string_char_at"));
+    if clang_available() {
+        let artifact = backends::compile(BackendKind::Llvm, &module, &BackendOptions::default())
+            .expect("emit LLVM object for Unicode string indexing");
+        assert_eq!(artifact.format, ArtifactFormat::NativeObject);
+        assert!(!artifact.bytes.is_empty());
+    }
+}
+
+#[test]
 fn emits_exported_c_abi_functions_with_external_linkage() {
     let module = lower(
         "extern \"C\" export fn noctivue_add(a: Int, b: Int) -> Int:\n    a + b\nextern \"C\" export fn noctivue_float(value: Float) -> Float:\n    value\nextern \"C\" export fn noctivue_bool(value: Bool) -> Bool:\n    value\nextern \"C\" export fn noctivue_char(value: Char) -> Char:\n    value\nextern \"C\" export fn noctivue_i8(value: Int8) -> Int8:\n    value\nextern \"C\" export fn noctivue_i16(value: Int16) -> Int16:\n    value\nextern \"C\" export fn noctivue_i32(value: Int32) -> Int32:\n    value\nextern \"C\" export fn noctivue_u8(value: UInt8) -> UInt8:\n    value\nextern \"C\" export fn noctivue_u16(value: UInt16) -> UInt16:\n    value\nextern \"C\" export fn noctivue_u32(value: UInt32) -> UInt32:\n    value\nextern \"C\" export fn noctivue_f32(value: Float32) -> Float32:\n    value\nmain():\n    let answer = noctivue_add(40, 2)\n",

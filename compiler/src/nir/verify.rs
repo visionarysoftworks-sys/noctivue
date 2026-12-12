@@ -1,0 +1,591 @@
+//! Backend-independent validation for lowered NIR.
+
+use crate::hir::types::Ty;
+use crate::nir::instr::{ConstValue, Instr};
+use crate::nir::module::{NirFunction, NirModule};
+use crate::nir::types::{BlockId, ValueId};
+use std::collections::{HashMap, HashSet};
+
+pub fn verify_module(module: &NirModule) -> Result<(), String> {
+    for function in &module.functions {
+        verify_function(function)?;
+    }
+    Ok(())
+}
+
+fn verify_function(function: &NirFunction) -> Result<(), String> {
+    if function.is_extern {
+        if !function.blocks.is_empty() {
+            return Err(format!(
+                "function `{}` is extern but contains NIR blocks",
+                function.name
+            ));
+        }
+        return Ok(());
+    }
+
+    let Some(entry) = function.blocks.first() else {
+        return Err(format!("function `{}` has no entry block", function.name));
+    };
+    if entry.params.len() != function.sig.params.len() {
+        return Err(format!(
+            "function `{}` entry has {} parameters but its signature has {}",
+            function.name,
+            entry.params.len(),
+            function.sig.params.len()
+        ));
+    }
+
+    let mut blocks = HashMap::new();
+    for block in &function.blocks {
+        if blocks.insert(block.id, block).is_some() {
+            return Err(format!(
+                "function `{}` repeats block id {}",
+                function.name, block.id
+            ));
+        }
+        if block.terminator.is_none() {
+            return Err(format!(
+                "function `{}` block {} has no terminator",
+                function.name, block.id
+            ));
+        }
+        if block.instrs.iter().any(is_terminator) {
+            return Err(format!(
+                "function `{}` block {} has a terminator in its instruction list",
+                function.name, block.id
+            ));
+        }
+    }
+
+    let mut predecessors: HashMap<BlockId, HashSet<BlockId>> = blocks
+        .keys()
+        .copied()
+        .map(|block| (block, HashSet::new()))
+        .collect();
+    for block in &function.blocks {
+        let terminator = block.terminator.as_ref().expect("checked above");
+        for target in branch_targets(terminator) {
+            let Some(preds) = predecessors.get_mut(&target) else {
+                return Err(format!(
+                    "function `{}` block {} branches to missing block {}",
+                    function.name, block.id, target
+                ));
+            };
+            preds.insert(block.id);
+        }
+    }
+
+    let mut definitions = HashSet::new();
+    let mut types = HashMap::new();
+    for block in &function.blocks {
+        for (value, ty) in &block.params {
+            definitions.insert(*value);
+            if !matches!(ty.inner, Ty::Unknown) {
+                types.insert(*value, ty.inner.clone());
+            }
+        }
+        for instruction in block.instrs.iter().chain(block.terminator.iter()) {
+            if let Some(value) = defined_value(instruction) {
+                definitions.insert(value);
+            }
+            if let Some((value, ty)) = declared_value_type(instruction) {
+                if !matches!(ty, Ty::Unknown) {
+                    types.insert(value, ty);
+                }
+            }
+        }
+    }
+
+    for _ in 0..types.len().saturating_add(1) {
+        let before = types.len();
+        for block in &function.blocks {
+            for instruction in &block.instrs {
+                if let Instr::Move { dst, src } = instruction {
+                    if let Some(ty) = types.get(src).cloned() {
+                        types.entry(*dst).or_insert(ty);
+                    }
+                }
+            }
+        }
+        if types.len() == before {
+            break;
+        }
+    }
+
+    for block in &function.blocks {
+        for (instruction_index, instruction) in block
+            .instrs
+            .iter()
+            .chain(block.terminator.iter())
+            .enumerate()
+        {
+            for value in used_values(instruction) {
+                if !definitions.contains(&value) {
+                    return Err(format!(
+                        "function `{}` block {} instruction {instruction_index} uses undefined value {value}",
+                        function.name, block.id
+                    ));
+                }
+            }
+            if let Instr::Phi { incoming, .. } = instruction {
+                let expected = predecessors.get(&block.id).expect("known block");
+                let actual: HashSet<_> = incoming.iter().map(|(_, pred)| *pred).collect();
+                if actual != *expected || actual.len() != incoming.len() {
+                    let predecessor_terminators: Vec<_> = expected
+                        .iter()
+                        .map(|pred| (*pred, blocks[pred].terminator.as_ref()))
+                        .collect();
+                    return Err(format!(
+                        "function `{}` block {} has Phi incoming edges {actual:?} that do not match predecessors {expected:?} (terminators: {predecessor_terminators:?})",
+                        function.name, block.id,
+                    ));
+                }
+            }
+            if let Instr::ListIndex { dst, src, index, ty } = instruction {
+                let source_ty = types.get(src).ok_or_else(|| {
+                    format!(
+                        "function `{}` block {} instruction {instruction_index} cannot infer the indexed value's type",
+                        function.name, block.id
+                    )
+                })?;
+                let index_ty = types.get(index).ok_or_else(|| {
+                    format!(
+                        "function `{}` block {} instruction {instruction_index} cannot infer the index's type",
+                        function.name, block.id
+                    )
+                })?;
+                if index_ty != &Ty::Int {
+                    return Err(format!(
+                        "function `{}` block {} indexes with `{index_ty}`, expected `Int`",
+                        function.name, block.id
+                    ));
+                }
+                let expected_ty = match source_ty {
+                    Ty::String => Ty::Char,
+                    Ty::List(element) => element.as_ref().clone(),
+                    Ty::Tuple(elements) if !elements.is_empty() => {
+                        let first = &elements[0];
+                        if elements.iter().any(|element| element != first) {
+                            return Err(format!(
+                                "function `{}` block {} dynamically indexes a heterogeneous tuple",
+                                function.name, block.id
+                            ));
+                        }
+                        first.clone()
+                    }
+                    other => {
+                        return Err(format!(
+                            "function `{}` block {} cannot index value of type `{other}`",
+                            function.name, block.id
+                        ))
+                    }
+                };
+                let actual_ty = if matches!(ty.inner, Ty::Unknown) {
+                    types.get(dst).cloned().ok_or_else(|| {
+                        format!(
+                            "function `{}` block {} has no inferable result type for ListIndex",
+                            function.name, block.id
+                        )
+                    })?
+                } else {
+                    ty.inner.clone()
+                };
+                if actual_ty != expected_ty {
+                    return Err(format!(
+                        "function `{}` block {} ListIndex result is `{actual_ty}`, expected `{expected_ty}`",
+                        function.name, block.id
+                    ));
+                }
+            }
+        }
+    }
+
+    Ok(())
+}
+
+fn declared_value_type(instruction: &Instr) -> Option<(ValueId, Ty)> {
+    let ty = match instruction {
+        Instr::Add { dst, ty, .. }
+        | Instr::Sub { dst, ty, .. }
+        | Instr::Mul { dst, ty, .. }
+        | Instr::Div { dst, ty, .. }
+        | Instr::Rem { dst, ty, .. }
+        | Instr::Neg { dst, ty, .. }
+        | Instr::StackAlloc { dst, ty }
+        | Instr::Load { dst, ty, .. }
+        | Instr::HeapAlloc { dst, ty, .. }
+        | Instr::ArcLoad { dst, ty, .. }
+        | Instr::WeakCreate { dst, ty, .. }
+        | Instr::WeakLoad { dst, ty, .. }
+        | Instr::UnownedCreate { dst, ty, .. }
+        | Instr::UnownedLoad { dst, ty, .. }
+        | Instr::StructNew { dst, ty, .. }
+        | Instr::FieldGet { dst, ty, .. }
+        | Instr::ListIndex { dst, ty, .. }
+        | Instr::EnumPayload { dst, ty, .. }
+        | Instr::EnumNew { dst, ty, .. }
+        | Instr::FuncRef { dst, ty, .. }
+        | Instr::Call { dst, ret_ty: ty, .. }
+        | Instr::CallIndirect { dst, ret_ty: ty, .. }
+        | Instr::ResultOk { dst, ty, .. }
+        | Instr::ResultErr { dst, ty, .. }
+        | Instr::TryUnwrap { dst, ty, .. }
+        | Instr::OptionSome { dst, ty, .. }
+        | Instr::OptionNone { dst, ty }
+        | Instr::Phi { dst, ty, .. }
+        | Instr::ClosureNew { dst, ty, .. }
+        | Instr::ClosureCall { dst, ret_ty: ty, .. } => (*dst, ty.inner.clone()),
+        Instr::Const { dst, value, ty } => {
+            let ty = match &ty.inner {
+                Ty::Unknown => match value {
+                    ConstValue::Int(_) => Ty::Int,
+                    ConstValue::Float(_) => Ty::Float,
+                    ConstValue::Bool(_) => Ty::Bool,
+                    ConstValue::Char(_) => Ty::Char,
+                    ConstValue::String(_) => Ty::String,
+                    ConstValue::Unit => Ty::Unit,
+                },
+                known => known.clone(),
+            };
+            (*dst, ty)
+        }
+        Instr::Not { dst, .. } | Instr::ICmp { dst, .. } | Instr::FCmp { dst, .. } => {
+            (*dst, Ty::Bool)
+        }
+        Instr::ListLen { dst, .. } | Instr::EnumTag { dst, .. } => (*dst, Ty::Int),
+        Instr::ListAppend {
+            dst, element_ty, ..
+        } => (*dst, Ty::List(Box::new(element_ty.inner.clone()))),
+        Instr::FsExists { dst, .. } => (*dst, Ty::Bool),
+        Instr::TimeMonoMs { dst } | Instr::RngSeed { dst, .. } | Instr::RngNext { dst, .. } => {
+            (*dst, Ty::Int)
+        }
+        Instr::Move { .. } | Instr::FieldSet { .. } | Instr::Store { .. } => return None,
+        Instr::ArcId { dst, .. } => (*dst, Ty::Int),
+        _ => return None,
+    };
+    Some(ty)
+}
+
+fn defined_value(instruction: &Instr) -> Option<ValueId> {
+    match instruction {
+        Instr::Add { dst, .. }
+        | Instr::Sub { dst, .. }
+        | Instr::Mul { dst, .. }
+        | Instr::Div { dst, .. }
+        | Instr::Rem { dst, .. }
+        | Instr::ICmp { dst, .. }
+        | Instr::FCmp { dst, .. }
+        | Instr::Neg { dst, .. }
+        | Instr::Not { dst, .. }
+        | Instr::Const { dst, .. }
+        | Instr::StackAlloc { dst, .. }
+        | Instr::Load { dst, .. }
+        | Instr::Move { dst, .. }
+        | Instr::HeapAlloc { dst, .. }
+        | Instr::ArcLoad { dst, .. }
+        | Instr::ArcId { dst, .. }
+        | Instr::WeakCreate { dst, .. }
+        | Instr::WeakLoad { dst, .. }
+        | Instr::UnownedCreate { dst, .. }
+        | Instr::UnownedLoad { dst, .. }
+        | Instr::StructNew { dst, .. }
+        | Instr::FieldGet { dst, .. }
+        | Instr::FieldSet { dst, .. }
+        | Instr::ListLen { dst, .. }
+        | Instr::ListIndex { dst, .. }
+        | Instr::ListAppend { dst, .. }
+        | Instr::EnumTag { dst, .. }
+        | Instr::EnumPayload { dst, .. }
+        | Instr::EnumNew { dst, .. }
+        | Instr::FuncRef { dst, .. }
+        | Instr::Call { dst, .. }
+        | Instr::CallIndirect { dst, .. }
+        | Instr::FsExists { dst, .. }
+        | Instr::HttpSend { dst, .. }
+        | Instr::HttpServerListen { dst, .. }
+        | Instr::DbOpen { dst, .. }
+        | Instr::DbExec { dst, .. }
+        | Instr::DbQuery { dst, .. }
+        | Instr::DbClose { dst, .. }
+        | Instr::FsRead { dst, .. }
+        | Instr::FsWrite { dst, .. }
+        | Instr::FsListDir { dst, .. }
+        | Instr::FsModifiedMillis { dst, .. }
+        | Instr::EnvGet { dst, .. }
+        | Instr::ConfigGet { dst, .. }
+        | Instr::DotenvLoad { dst, .. }
+        | Instr::TimeMonoMs { dst }
+        | Instr::RngSeed { dst, .. }
+        | Instr::RngNext { dst, .. }
+        | Instr::ResultOk { dst, .. }
+        | Instr::ResultErr { dst, .. }
+        | Instr::TryUnwrap { dst, .. }
+        | Instr::OptionSome { dst, .. }
+        | Instr::OptionNone { dst, .. }
+        | Instr::ToString { dst, .. }
+        | Instr::Phi { dst, .. }
+        | Instr::ClosureNew { dst, .. }
+        | Instr::ClosureCall { dst, .. } => Some(*dst),
+        Instr::Store { .. }
+        | Instr::ArcRetain { .. }
+        | Instr::ArcRelease { .. }
+        | Instr::Print { .. }
+        | Instr::Sleep { .. }
+        | Instr::IoWrite { .. }
+        | Instr::IoWriteLn { .. }
+        | Instr::EnvSet { .. }
+        | Instr::LogEmit { .. }
+        | Instr::HttpServerRegister { .. }
+        | Instr::HttpServerShutdown { .. }
+        | Instr::HttpServerServeLoop { .. }
+        | Instr::TaskCancel { .. }
+        | Instr::Branch { .. }
+        | Instr::CondBranch { .. }
+        | Instr::Switch { .. }
+        | Instr::Return { .. }
+        | Instr::Unreachable
+        | Instr::EarlyReturn { .. } => None,
+    }
+}
+
+fn used_values(instruction: &Instr) -> Vec<ValueId> {
+    match instruction {
+        Instr::Add { lhs, rhs, .. }
+        | Instr::Sub { lhs, rhs, .. }
+        | Instr::Mul { lhs, rhs, .. }
+        | Instr::Div { lhs, rhs, .. }
+        | Instr::Rem { lhs, rhs, .. }
+        | Instr::ICmp { lhs, rhs, .. }
+        | Instr::FCmp { lhs, rhs, .. } => vec![*lhs, *rhs],
+        Instr::Neg { src, .. }
+        | Instr::Not { src, .. }
+        | Instr::Load { src, .. }
+        | Instr::Move { src, .. }
+        | Instr::HeapAlloc { src, .. }
+        | Instr::ArcLoad { src, .. }
+        | Instr::ArcId { src, .. }
+        | Instr::ArcRetain { src }
+        | Instr::ArcRelease { src }
+        | Instr::WeakCreate { src, .. }
+        | Instr::WeakLoad { src, .. }
+        | Instr::UnownedCreate { src, .. }
+        | Instr::UnownedLoad { src, .. }
+        | Instr::ListLen { src, .. }
+        | Instr::EnumTag { src, .. }
+        | Instr::EnumPayload { src, .. }
+        | Instr::HttpServerShutdown { server: src }
+        | Instr::HttpServerServeLoop { server: src }
+        | Instr::DbOpen { path: src, .. }
+        | Instr::DbClose { handle: src, .. }
+        | Instr::FsRead { path: src, .. }
+        | Instr::FsListDir { path: src, .. }
+        | Instr::FsModifiedMillis { path: src, .. }
+        | Instr::EnvGet { name: src, .. }
+        | Instr::DotenvLoad { path: src, .. }
+        | Instr::RngNext { handle: src, .. }
+        | Instr::TaskCancel { handle: src }
+        | Instr::TryUnwrap { src, .. }
+        | Instr::ToString { src, .. }
+        | Instr::Print { val: src, .. }
+        | Instr::Sleep { ms: src }
+        | Instr::IoWrite { src }
+        | Instr::IoWriteLn { src } => vec![*src],
+        Instr::Store { val, ptr } => vec![*val, *ptr],
+        Instr::FieldGet { obj, .. } => vec![*obj],
+        Instr::FieldSet { obj, val, .. } => vec![*obj, *val],
+        Instr::ListIndex { src, index, .. } => vec![*src, *index],
+        Instr::ListAppend { src, value, .. } => vec![*src, *value],
+        Instr::StructNew { fields, .. } => fields.clone(),
+        Instr::EnumNew { tag, fields, .. } => {
+            let mut values = Vec::with_capacity(fields.len() + 1);
+            values.push(*tag);
+            values.extend(fields.iter().copied());
+            values
+        }
+        Instr::Call { args, .. } => args.clone(),
+        Instr::CallIndirect {
+            func_ptr, args, ..
+        } => {
+            let mut values = Vec::with_capacity(args.len() + 1);
+            values.push(*func_ptr);
+            values.extend(args.iter().copied());
+            values
+        }
+        Instr::EnvSet { name, value } => vec![*name, *value],
+        Instr::LogEmit { level, message } => vec![*level, *message],
+        Instr::HttpServerRegister {
+            server,
+            method,
+            path,
+            handler,
+        } => vec![*server, *method, *path, *handler],
+        Instr::HttpSend {
+            method,
+            url,
+            headers,
+            body,
+            ..
+        } => vec![*method, *url, *headers, *body],
+        Instr::HttpServerListen { port, .. } => vec![*port],
+        Instr::DbExec {
+            handle,
+            sql,
+            params,
+            ..
+        }
+        | Instr::DbQuery {
+            handle,
+            sql,
+            params,
+            ..
+        } => vec![*handle, *sql, *params],
+        Instr::FsExists { path, .. } => vec![*path],
+        Instr::FsWrite { path, contents, .. } => vec![*path, *contents],
+        Instr::ConfigGet { path, key, .. } => vec![*path, *key],
+        Instr::RngSeed { seed, .. } => vec![*seed],
+        Instr::CondBranch { cond, .. } => vec![*cond],
+        Instr::Switch { val, .. } => vec![*val],
+        Instr::Return { val } => val.iter().copied().collect(),
+        Instr::EarlyReturn { val } => vec![*val],
+        Instr::ResultOk { val, .. }
+        | Instr::ResultErr { val, .. }
+        | Instr::OptionSome { val, .. } => vec![*val],
+        Instr::Phi { incoming, .. } => incoming.iter().map(|(value, _)| *value).collect(),
+        Instr::ClosureNew { captured, .. } => captured.clone(),
+        Instr::ClosureCall { closure, args, .. } => {
+            let mut values = Vec::with_capacity(args.len() + 1);
+            values.push(*closure);
+            values.extend(args.iter().copied());
+            values
+        }
+        Instr::Const { .. }
+        | Instr::StackAlloc { .. }
+        | Instr::FuncRef { .. }
+        | Instr::OptionNone { .. }
+        | Instr::TimeMonoMs { .. }
+        | Instr::Branch { .. }
+        | Instr::Unreachable => vec![],
+    }
+}
+
+fn is_terminator(instruction: &Instr) -> bool {
+    matches!(
+        instruction,
+        Instr::Branch { .. }
+            | Instr::CondBranch { .. }
+            | Instr::Switch { .. }
+            | Instr::Return { .. }
+            | Instr::Unreachable
+            | Instr::EarlyReturn { .. }
+    )
+}
+
+fn branch_targets(instruction: &Instr) -> Vec<BlockId> {
+    match instruction {
+        Instr::Branch { target } => vec![*target],
+        Instr::CondBranch {
+            then_block,
+            else_block,
+            ..
+        } => vec![*then_block, *else_block],
+        Instr::Switch { cases, default, .. } => cases
+            .iter()
+            .map(|(_, target)| *target)
+            .chain(std::iter::once(*default))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::nir::module::{Block, NirFunction};
+    use crate::nir::types::{FuncId, FuncSig, Mode, NirTy};
+
+    fn function_with_params(param_types: Vec<Ty>, return_ty: Ty) -> (NirFunction, Block) {
+        let mode = Mode::Native;
+        let params: Vec<_> = param_types
+            .iter()
+            .cloned()
+            .map(|ty| NirTy::new(ty, mode))
+            .collect();
+        let function = NirFunction::new(
+            FuncId(0),
+            "probe".to_string(),
+            FuncSig::new(
+                params,
+                NirTy::new(return_ty, mode),
+                mode,
+            ),
+            "probe".to_string(),
+            false,
+        );
+        (function, Block::new(BlockId(0)))
+    }
+
+    #[test]
+    fn rejects_undefined_operands_with_function_and_instruction_location() {
+        let (mut function, mut entry) = function_with_params(vec![], Ty::Int);
+        entry.add_instr(Instr::Move {
+            dst: ValueId(0),
+            src: ValueId(99),
+        });
+        entry.set_terminator(Instr::Return {
+            val: Some(ValueId(0)),
+        });
+        function.add_block(entry);
+
+        let error = verify_function(&function).expect_err("undefined operand must be rejected");
+        assert!(error.contains("probe"), "{error}");
+        assert!(error.contains("instruction 0"), "{error}");
+        assert!(error.contains("%99"), "{error}");
+    }
+
+    #[test]
+    fn accepts_typed_unicode_string_index() {
+        let (mut function, mut entry) =
+            function_with_params(vec![Ty::String, Ty::Int], Ty::Char);
+        entry.params = vec![
+            (ValueId(0), NirTy::native(Ty::String)),
+            (ValueId(1), NirTy::native(Ty::Int)),
+        ];
+        entry.add_instr(Instr::ListIndex {
+            dst: ValueId(2),
+            src: ValueId(0),
+            index: ValueId(1),
+            ty: NirTy::native(Ty::Char),
+        });
+        entry.set_terminator(Instr::Return {
+            val: Some(ValueId(2)),
+        });
+        function.add_block(entry);
+
+        verify_function(&function).expect("well-typed string indexing should verify");
+    }
+
+    #[test]
+    fn rejects_string_index_with_unknown_result_type() {
+        let (mut function, mut entry) =
+            function_with_params(vec![Ty::String, Ty::Int], Ty::Char);
+        entry.params = vec![
+            (ValueId(0), NirTy::native(Ty::String)),
+            (ValueId(1), NirTy::native(Ty::Int)),
+        ];
+        entry.add_instr(Instr::ListIndex {
+            dst: ValueId(2),
+            src: ValueId(0),
+            index: ValueId(1),
+            ty: NirTy::native(Ty::Unknown),
+        });
+        entry.set_terminator(Instr::Return {
+            val: Some(ValueId(2)),
+        });
+        function.add_block(entry);
+
+        let error = verify_function(&function).expect_err("unknown result type must be rejected");
+        assert!(error.contains("ListIndex"), "{error}");
+    }
+}

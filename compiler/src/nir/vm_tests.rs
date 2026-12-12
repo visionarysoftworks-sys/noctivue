@@ -63,6 +63,29 @@ pub fn run_vm(source: &str) -> VmOutput {
 mod tests {
     use super::*;
 
+    #[test]
+    fn differential_nested_short_circuit_evaluates_rhs_entry() {
+        let source = r#"
+fn and_or(a: Bool, b: Bool, c: Bool) -> Bool:
+    a && (b || c)
+
+fn or_and(a: Bool, b: Bool, c: Bool) -> Bool:
+    a || (b && c)
+
+main():
+    assert(and_or(true, false, true), "nested &&/|| should evaluate RHS")
+    assert(!and_or(false, false, true), "&& should short-circuit")
+    assert(or_and(false, true, true), "nested ||/&& should evaluate RHS")
+    assert(or_and(true, false, false), "|| should short-circuit")
+"#;
+        let result = run_vm(source);
+        assert!(
+            result.result.is_ok(),
+            "nested short-circuit source should run: {:?}",
+            result.result
+        );
+    }
+
     /// Simple program that should work identically in both paths.
     #[test]
     fn differential_simple_arithmetic() {

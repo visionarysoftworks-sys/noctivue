@@ -1823,6 +1823,7 @@ impl<'s> TypeChecker<'s> {
                 let idx = self.infer_expr(&ie.index, env);
                 let elem_ty = match &obj.ty {
                     Ty::List(inner) => *inner.clone(),
+                    Ty::String => Ty::Char,
                     Ty::Tuple(elements) => match &*ie.index {
                         Expr::Literal(Literal::Int(i), _) => usize::try_from(*i)
                             .ok()
@@ -2238,19 +2239,17 @@ impl<'s> TypeChecker<'s> {
                     // Check argument count & types if signature is known.
                     if args.len() != param_tys.len() {
                         // Argument count mismatch — emit but recover.
-                        eprintln!(
-                            "E0200: callee={:?}, expected {} args, found {}",
-                            call.callee,
-                            param_tys.len(),
-                            args.len()
-                        );
                         self.sink.emit(
                             Diagnostic::error(format!(
                                 "expected {} argument(s), found {}",
                                 param_tys.len(),
                                 args.len()
                             ))
-                            .with_code("E0200"),
+                            .with_code("E0200")
+                            .with_types(
+                                format!("{} argument(s)", param_tys.len()),
+                                format!("{} argument(s)", args.len()),
+                            ),
                         );
                     } else {
                         for (i, (arg, expected)) in
@@ -2265,7 +2264,9 @@ impl<'s> TypeChecker<'s> {
                                         expected,
                                         arg.ty
                                     ))
-                                    .with_code("E0200"),
+                                    .with_code("E0200")
+                                    .with_span(arg.span.clone(), "here")
+                                    .with_types(expected.to_string(), arg.ty.to_string()),
                                 );
                             }
                         }
@@ -2558,6 +2559,7 @@ impl<'s> TypeChecker<'s> {
                 "type mismatch in {context}: expected `{expected}`, found `{found}`"
             ))
             .with_span(span.clone(), "here")
+            .with_types(expected.to_string(), found.to_string())
             .with_code("E0200"),
         );
     }

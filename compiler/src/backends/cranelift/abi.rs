@@ -20,6 +20,8 @@ pub const NOCTIVUE_RT_PRINT: &str = "noctivue_rt_print";
 pub const NOCTIVUE_RT_ALLOC: &str = "noctivue_rt_alloc";
 /// `noctivue_rt_list_get(list: I64, index: I64) -> I64` — checked list slot read.
 pub const NOCTIVUE_RT_LIST_GET: &str = "noctivue_rt_list_get";
+/// `noctivue_rt_string_char_at(str: I64, index: I64) -> I32`.
+pub const NOCTIVUE_RT_STRING_CHAR_AT: &str = "noctivue_rt_string_char_at";
 /// `noctivue_rt_list_append(list: I64, value: I64) -> I64` — copy-on-append.
 pub const NOCTIVUE_RT_LIST_APPEND: &str = "noctivue_rt_list_append";
 
@@ -158,6 +160,11 @@ pub const RUNTIME_IMPORTS: &[(&str, &[ClifType], &[ClifType])] = &[
         NOCTIVUE_RT_LIST_GET,
         &[clif_types::I64, clif_types::I64],
         &[clif_types::I64],
+    ),
+    (
+        NOCTIVUE_RT_STRING_CHAR_AT,
+        &[clif_types::I64, clif_types::I64],
+        &[clif_types::I32],
     ),
     (
         NOCTIVUE_RT_LIST_APPEND,

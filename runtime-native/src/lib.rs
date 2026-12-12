@@ -372,6 +372,38 @@ pub unsafe extern "C" fn noctivue_rt_list_get(list: *const u8, idx: i64) -> i64 
     *(list as *const i64).add(1 + idx as usize)
 }
 
+/// `noctivue_rt_string_char_at(string, idx)` — return the Unicode scalar at
+/// a zero-based character index. Invalid headers and out-of-range indices
+/// trap consistently instead of returning an invalid Char value.
+///
+/// # Safety
+/// `header` must point to a readable Noctivue string header.
+#[no_mangle]
+pub unsafe extern "C" fn noctivue_rt_string_char_at(header: *const u8, idx: i64) -> u32 {
+    let trap = |message: &str| -> ! {
+        eprintln!("noctivue: runtime error: {message}");
+        std::process::exit(NOCTIVUE_TRAP_EXIT_CODE);
+    };
+    if header.is_null() {
+        trap("string index on a null header");
+    }
+    if idx < 0 {
+        trap("string index out of bounds");
+    }
+    let data = *(header as *const *const u8);
+    let len = *(header as *const usize).add(1);
+    if len == 0 || data.is_null() {
+        trap("string index out of bounds");
+    }
+    let bytes = slice::from_raw_parts(data, len);
+    let value = str::from_utf8(bytes).unwrap_or_else(|_| trap("invalid UTF-8 string"));
+    value
+        .chars()
+        .nth(idx as usize)
+        .map(u32::from)
+        .unwrap_or_else(|| trap("string index out of bounds"))
+}
+
 /// `noctivue_rt_list_append(list, value)` — allocate a fresh list and append
 /// one packed i64 slot. Lists use the `[len, element...]` representation.
 ///
@@ -801,6 +833,16 @@ mod tests {
             *(rec as *mut i64).add(2) = 20;
             assert_eq!(noctivue_rt_list_get(rec, 0), 10);
             assert_eq!(noctivue_rt_list_get(rec, 1), 20);
+        }
+    }
+
+    #[test]
+    fn string_char_at_reads_unicode_scalars_by_character_index() {
+        unsafe {
+            let string = make_noct_string("Aé🙂");
+            assert_eq!(noctivue_rt_string_char_at(string, 0), 'A' as u32);
+            assert_eq!(noctivue_rt_string_char_at(string, 1), 'é' as u32);
+            assert_eq!(noctivue_rt_string_char_at(string, 2), '🙂' as u32);
         }
     }
 

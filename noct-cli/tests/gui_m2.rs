@@ -88,6 +88,122 @@ main():
     );
 }
 
+#[cfg(windows)]
+#[test]
+fn ui_m2_font_spec_wrapper_builds_with_cranelift() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+    let example_dir = root.join("examples").join("ui_m2");
+    let source = std::env::temp_dir().join(format!(
+        "noct-ui-font-native-{}.nv",
+        std::process::id()
+    ));
+    let executable = std::env::temp_dir().join(format!(
+        "noct-ui-font-native-{}.exe",
+        std::process::id()
+    ));
+    std::fs::write(
+        &source,
+        r#"import gui::assets as assets
+import gui::fonts as fonts
+
+fn acquire_font() -> Result<Int32, String>:
+    match assets.bundled_font("Noct Sans", "noct-sans", "fonts/noct-sans.ttf", 14, 400, false):
+        Err(error): Err(error)
+        Ok(spec): fonts.acquire(spec)
+
+main():
+    println("font compile contract")
+"#,
+    )
+    .expect("write native font wrapper contract");
+    let output = Command::new(env!("CARGO_BIN_EXE_noct"))
+        .arg("build")
+        .arg("--backend")
+        .arg("cranelift")
+        .arg(&source)
+        .arg("-o")
+        .arg(&executable)
+        .current_dir(&example_dir)
+        .output()
+        .expect("build native font wrapper contract with Cranelift");
+    let _ = std::fs::remove_file(&source);
+
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "Cranelift font wrapper build failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        executable.is_file(),
+        "Cranelift font wrapper executable was not produced"
+    );
+    std::fs::remove_file(executable).expect("remove native font wrapper executable");
+}
+
+#[cfg(windows)]
+#[test]
+fn ui_m2_font_spec_wrapper_builds_with_llvm() {
+    if !Command::new("clang")
+        .arg("--version")
+        .output()
+        .map(|output| output.status.success())
+        .unwrap_or(false)
+    {
+        eprintln!("Skipping native LLVM font wrapper build: clang is not installed");
+        return;
+    }
+
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+    let example_dir = root.join("examples").join("ui_m2");
+    let source = std::env::temp_dir().join(format!(
+        "noct-ui-font-llvm-{}.nv",
+        std::process::id()
+    ));
+    let executable = std::env::temp_dir().join(format!(
+        "noct-ui-font-llvm-{}.exe",
+        std::process::id()
+    ));
+    std::fs::write(
+        &source,
+        r#"import gui::assets as assets
+import gui::fonts as fonts
+
+fn acquire_font() -> Result<Int32, String>:
+    match assets.bundled_font("Noct Sans", "noct-sans", "fonts/noct-sans.ttf", 14, 400, false):
+        Err(error): Err(error)
+        Ok(spec): fonts.acquire(spec)
+
+main():
+    println("font compile contract")
+"#,
+    )
+    .expect("write LLVM font wrapper contract");
+    let output = Command::new(env!("CARGO_BIN_EXE_noct"))
+        .arg("build")
+        .arg("--backend")
+        .arg("llvm")
+        .arg(&source)
+        .arg("-o")
+        .arg(&executable)
+        .current_dir(&example_dir)
+        .output()
+        .expect("build native font wrapper contract with LLVM");
+    let _ = std::fs::remove_file(&source);
+
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "LLVM font wrapper build failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        executable.is_file(),
+        "LLVM font wrapper executable was not produced"
+    );
+    std::fs::remove_file(executable).expect("remove LLVM font wrapper executable");
+}
+
 #[test]
 fn ui_m2_frontend_facade_runs_with_one_import() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");

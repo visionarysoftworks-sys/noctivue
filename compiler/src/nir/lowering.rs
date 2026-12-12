@@ -165,6 +165,7 @@ impl LoweringContext {
         self.add_block_to_current_func(short);
 
         let mut eval_rhs = crate::nir::module::Block::new(eval_rhs_id);
+        let eval_rhs_entry = eval_rhs.id;
         let rhs_val = self.lower_expr(right, &mut eval_rhs);
         let eval_rhs_actual = eval_rhs.id;
         eval_rhs.set_terminator(Instr::Branch { target: merge_id });
@@ -172,12 +173,12 @@ impl LoweringContext {
 
         // `&&`: true takes the eval_rhs branch, false short-circuits.
         // `||`: false takes the eval_rhs branch, true short-circuits.
-        // Uses the re-read block id: lowering `right` may itself split
-        // (nested `?`/`??`/match), swapping the temp's identity.
+        // The condition enters the original RHS block; the Phi uses the
+        // final block after lowering, which may have split the RHS.
         let (then_block, else_block) = if is_and {
-            (eval_rhs_actual, short_id)
+            (eval_rhs_entry, short_id)
         } else {
-            (short_id, eval_rhs_actual)
+            (short_id, eval_rhs_entry)
         };
         nir_block.set_terminator(Instr::CondBranch {
             cond: left_val,

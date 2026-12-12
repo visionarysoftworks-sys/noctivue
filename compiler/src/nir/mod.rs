@@ -8,6 +8,7 @@ pub mod instr;
 pub mod lowering;
 pub mod module;
 pub mod types;
+pub mod verify;
 pub mod vm;
 
 pub use instr::*;

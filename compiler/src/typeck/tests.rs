@@ -46,6 +46,34 @@ fn error_codes(sink: &DiagnosticSink) -> Vec<String> {
         .collect()
 }
 
+#[test]
+fn typeck_string_index_is_char() {
+    let source = r#"
+fn first_char(value: String) -> Char:
+    value[0]
+
+main():
+    let first = first_char("é")
+"#;
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(source, &mut sink);
+    let program = parse(&tokens, &mut sink);
+    let program = resolve(program, &mut sink);
+    let module = typecheck(program, &mut sink);
+
+    assert!(
+        !has_errors(&sink),
+        "unexpected errors: {:?}",
+        sink.diagnostics()
+    );
+    let first_char = module
+        .functions
+        .iter()
+        .find(|function| function.name == "first_char")
+        .expect("first_char function");
+    assert_eq!(first_char.return_ty, Ty::Char);
+}
+
 // ─── structs/basic.nv ────────────────────────────────────────────────────────
 
 #[test]

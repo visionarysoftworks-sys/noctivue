@@ -308,8 +308,9 @@ impl ModuleGraph {
         }
     }
 
-    /// Link the parsed joined program.  Root files retain private items;
-    /// imported files contribute only `export` and `re-export` items.
+    /// Link the parsed joined program. Root files retain private items;
+    /// imported files contribute exports, re-exports, and private functions
+    /// needed to implement those exports.
     pub fn link(&self, mut program: Program) -> Program {
         let mut items = Vec::new();
         for item in program.items {
@@ -347,12 +348,16 @@ impl ModuleGraph {
                     other => items.push(unwrap_export(other)),
                 }
             } else {
-                // Dependency: only keep exported/re-exported items
+                // Keep private functions as implementation details: exported
+                // functions may call them, and the flat linker must preserve
+                // those bodies for type checking and backend lowering.
                 match item {
                     Item::Export(inner) => items.push(unwrap_export(*inner)),
                     Item::Function(function) if function.is_c_abi_export => {
                         items.push(Item::Function(function))
                     }
+                    Item::Function(function) => items.push(Item::Function(function)),
+                    Item::BareDecl(declaration) => items.push(Item::BareDecl(declaration)),
                     Item::ReExport(import) => {
                         if let Some(base) = reexport_base {
                             if let Some(expanded) = self.expand_reexport(base, &import) {
@@ -498,6 +503,7 @@ impl ModuleGraph {
     /// alias continues to identify its own declaration in the flat HIR.
     fn disambiguate_exported_items(&self, program: &mut Program) {
         let mut files_by_name = HashMap::<String, HashSet<PathBuf>>::new();
+        let mut files_by_function = HashMap::<String, HashSet<PathBuf>>::new();
         for file in &self.files {
             for name in file.program.items.iter().filter_map(exported_name) {
                 files_by_name
@@ -505,8 +511,18 @@ impl ModuleGraph {
                     .or_default()
                     .insert(file.path.clone());
             }
+            for name in file.program.items.iter().filter_map(|item| match item {
+                Item::Function(function) => Some(function.name.clone()),
+                _ => None,
+            }) {
+                files_by_function
+                    .entry(name)
+                    .or_default()
+                    .insert(file.path.clone());
+            }
         }
 
+        let mut function_renames = HashMap::<usize, HashMap<String, String>>::new();
         for item in &mut program.items {
             let Some(owner) = self.owner(item_span(item).start) else {
                 continue;
@@ -520,14 +536,65 @@ impl ModuleGraph {
             let Some(name) = item_name_of(item) else {
                 continue;
             };
+            let is_private_function = match item {
+                Item::Function(function) if !function.is_c_abi_export => !file
+                    .program
+                    .items
+                    .iter()
+                    .any(|source_item| exported_name(source_item).as_deref() == Some(&name)),
+                _ => false,
+            };
+            if is_private_function {
+                let linked_name = linked_export_name(owner, &name);
+                if let Some(renamed) = rename_item(item.clone(), &linked_name) {
+                    *item = renamed;
+                    function_renames
+                        .entry(owner)
+                        .or_default()
+                        .insert(name, linked_name);
+                }
+                continue;
+            }
+            if matches!(unwrap_export_ref(item), Item::Function(_))
+                && files_by_function.get(&name).map(HashSet::len).unwrap_or(0) > 1
+                && !self.entry_roots.contains(&file.path)
+            {
+                let linked_name = linked_export_name(owner, &name);
+                if let Some(renamed) = rename_item(item.clone(), &linked_name) {
+                    *item = renamed;
+                    let mut local_renames = ModuleAliases::new();
+                    local_renames.insert(String::new(), HashMap::from([(name, linked_name)]));
+                    rewrite_item(item, &local_renames);
+                }
+                continue;
+            }
             if files_by_name.get(&name).map(HashSet::len).unwrap_or(0) < 2
                 || !renameable_export(item)
             {
                 continue;
             }
-            if let Some(renamed) = rename_item(item.clone(), &linked_export_name(owner, &name)) {
+            let linked_name = linked_export_name(owner, &name);
+            if let Some(renamed) = rename_item(item.clone(), &linked_name) {
                 *item = renamed;
+                if matches!(unwrap_export_ref(item), Item::Function(_)) {
+                    function_renames
+                        .entry(owner)
+                        .or_default()
+                        .insert(name, linked_name);
+                }
             }
+        }
+
+        for item in &mut program.items {
+            let Some(owner) = self.owner(item_span(item).start) else {
+                continue;
+            };
+            let Some(renames) = function_renames.get(&owner) else {
+                continue;
+            };
+            let mut local_renames = ModuleAliases::new();
+            local_renames.insert(String::new(), renames.clone());
+            rewrite_item(item, &local_renames);
         }
     }
 
@@ -2181,6 +2248,7 @@ fn rewrite_stmt(stmt: &mut Stmt, aliases: &ModuleAliases) {
                 }
             }
         }
+        Stmt::Unsafe(block) => rewrite_block(block, aliases),
         Stmt::Function(f) => rewrite_function_decl(f, aliases),
         Stmt::Task(t) => {
             for p in &mut t.params {
@@ -2215,6 +2283,11 @@ fn rewrite_expr(expr: &mut Expr, aliases: &ModuleAliases) {
     match expr {
         Expr::Ident(name, _) => strip_alias_prefix(name, aliases),
         Expr::Call(c) => {
+            if let Expr::Ident(name, _) = c.callee.as_mut() {
+                if let Some(linked_name) = aliases.get("").and_then(|renames| renames.get(name)) {
+                    *name = linked_name.clone();
+                }
+            }
             rewrite_expr(&mut c.callee, aliases);
             for a in &mut c.args {
                 rewrite_expr(&mut a.value, aliases);

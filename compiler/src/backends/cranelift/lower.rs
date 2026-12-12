@@ -100,6 +100,7 @@ pub(crate) fn clif_type_for_with_pointer(ty: &Ty, pointer_type: ClifType) -> Cli
 pub struct RtRefs {
     pub alloc: Option<FuncRef>,
     pub list_get: Option<FuncRef>,
+    pub string_char_at: Option<FuncRef>,
     pub list_append: Option<FuncRef>,
     pub print: Option<FuncRef>,
     pub panic: Option<FuncRef>,
@@ -130,6 +131,7 @@ impl Default for RtRefs {
         Self {
             alloc: None,
             list_get: None,
+            string_char_at: None,
             list_append: None,
             print: None,
             panic: None,
@@ -431,12 +433,9 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
                     let len_val = builder.ins().iconst(clif_types::I64, len);
                     call_one(builder, ctx.rt.str_from_parts, &[ptr, len_val])
                 }
-                ConstValue::Char(_) => {
-                    // Chars are I32 codepoints in principle, but nothing in
-                    // Step 1's category consumes them yet (no char binops,
-                    // no char ToString helper) — Step 2 owns them.
-                    return false;
-                }
+                ConstValue::Char(character) => builder
+                    .ins()
+                    .iconst(clif_types::I32, *character as u32 as i64),
             };
             ctx.set(builder, *dst, v);
         }
@@ -941,14 +940,21 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
             let Some(source_ty) = ctx.value_types.get(src) else {
                 return false;
             };
-            if !matches!(source_ty, Ty::List(_) | Ty::Tuple(_)) {
-                return false;
-            }
             let list = ctx.get(builder, *src);
             let index = ctx.get(builder, *index);
-            let bits = call(builder, ctx.rt.list_get, &[list, index])[0];
-            let Some(value) = load_from_i64(builder, bits, &ty.inner, ctx.pointer_type) else {
-                return false;
+            let value = match source_ty {
+                Ty::List(_) | Ty::Tuple(_) => {
+                    let bits = call(builder, ctx.rt.list_get, &[list, index])[0];
+                    let Some(value) = load_from_i64(builder, bits, &ty.inner, ctx.pointer_type)
+                    else {
+                        return false;
+                    };
+                    value
+                }
+                Ty::String if matches!(ty.inner, Ty::Char) => {
+                    call(builder, ctx.rt.string_char_at, &[list, index])[0]
+                }
+                _ => return false,
             };
             ctx.set(builder, *dst, value);
         }

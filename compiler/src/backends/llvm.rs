@@ -1530,6 +1530,22 @@ impl<'a> FunctionEmitter<'a> {
             .types
             .get(&source_id)
             .ok_or_else(|| llvm_error(format!("value {source_id} has no inferred type")))?;
+        if matches!(source_ty, Ty::String) {
+            if result_ty != &Ty::Char {
+                return Err(llvm_error(format!(
+                    "string index result must be `Char`, not `{result_ty}`"
+                )));
+            }
+            let (_, source) = self.load(source_id)?;
+            let (_, index) = self.load(index_id)?;
+            let result = self.temp();
+            self.line(format!(
+                "  {result} = call i32 {}(i64 {source}, i64 {index})",
+                llvm_name("noctivue_rt_string_char_at")
+            ));
+            self.store(dst, "i32", &result);
+            return Ok(());
+        }
         let element_ty = match source_ty {
             Ty::List(element_ty) => element_ty.as_ref(),
             Ty::Tuple(items) => {

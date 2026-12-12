@@ -175,6 +175,8 @@ pub fn compile(
     module: &NirModule,
     options: &BackendOptions,
 ) -> Result<BackendArtifact, BackendError> {
+    crate::nir::verify::verify_module(module)
+        .map_err(|error| BackendError::new("nir", error))?;
     let has_c_abi_pointer = module.functions.iter().any(|function| {
         (function.is_extern || function.is_exported)
             && (function
