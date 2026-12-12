@@ -1798,6 +1798,18 @@ impl LoweringContext {
                 let dst = ValueId(self.next_local_index);
                 self.next_local_index += 1;
 
+                if matches!(&callee.kind, TypedExprKind::Ident(name) if name == "list_append_builtin")
+                    && arg_vals.len() == 2
+                {
+                    nir_block.add_instr(Instr::ListAppend {
+                        dst,
+                        src: arg_vals[0],
+                        value: arg_vals[1],
+                        element_ty: NirTy::new(args[1].ty.clone(), self.mode),
+                    });
+                    return dst;
+                }
+
                 if let TypedExprKind::Ident(name) = &callee.kind {
                     if matches!(&callee.ty, Ty::Fn(_, _))
                         || matches!(

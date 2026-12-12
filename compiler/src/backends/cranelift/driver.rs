@@ -65,10 +65,10 @@ use super::abi::{
     NOCTIVUE_RT_CHECKED_SDIV, NOCTIVUE_RT_CHECKED_SREM, NOCTIVUE_RT_CHECKED_UDIV,
     NOCTIVUE_RT_CHECKED_UREM, NOCTIVUE_RT_ENV_SET, NOCTIVUE_RT_FREM, NOCTIVUE_RT_FS_EXISTS,
     NOCTIVUE_RT_HTTP_SERVER_REGISTER, NOCTIVUE_RT_HTTP_SERVER_SHUTDOWN, NOCTIVUE_RT_IO_WRITE,
-    NOCTIVUE_RT_IO_WRITELN, NOCTIVUE_RT_LIST_GET, NOCTIVUE_RT_LOG_EMIT, NOCTIVUE_RT_PANIC,
-    NOCTIVUE_RT_PRINT, NOCTIVUE_RT_SLEEP_MS, NOCTIVUE_RT_STRING_EQ, NOCTIVUE_RT_STR_CONCAT,
-    NOCTIVUE_RT_STR_FROM_BOOL, NOCTIVUE_RT_STR_FROM_FLOAT, NOCTIVUE_RT_STR_FROM_INT,
-    NOCTIVUE_RT_STR_FROM_PARTS, RUNTIME_IMPORTS,
+    NOCTIVUE_RT_IO_WRITELN, NOCTIVUE_RT_LIST_APPEND, NOCTIVUE_RT_LIST_GET, NOCTIVUE_RT_LOG_EMIT,
+    NOCTIVUE_RT_PANIC, NOCTIVUE_RT_PRINT, NOCTIVUE_RT_SLEEP_MS, NOCTIVUE_RT_STRING_EQ,
+    NOCTIVUE_RT_STR_CONCAT, NOCTIVUE_RT_STR_FROM_BOOL, NOCTIVUE_RT_STR_FROM_FLOAT,
+    NOCTIVUE_RT_STR_FROM_INT, NOCTIVUE_RT_STR_FROM_PARTS, RUNTIME_IMPORTS,
 };
 use super::lower::{
     clif_type_for_opt_with_pointer, clif_type_for_with_pointer, lower_instr, signature_for,
@@ -134,6 +134,7 @@ impl From<std::io::Error> for CompileError {
 pub struct RtIds {
     pub alloc: ClifFuncId,
     pub list_get: ClifFuncId,
+    pub list_append: ClifFuncId,
     pub print: ClifFuncId,
     pub panic: ClifFuncId,
     pub str_from_parts: ClifFuncId,
@@ -514,6 +515,7 @@ fn declare_runtime_imports(
     Ok(RtIds {
         alloc: get(NOCTIVUE_RT_ALLOC),
         list_get: get(NOCTIVUE_RT_LIST_GET),
+        list_append: get(NOCTIVUE_RT_LIST_APPEND),
         print: get(NOCTIVUE_RT_PRINT),
         panic: get(NOCTIVUE_RT_PANIC),
         str_from_parts: get(NOCTIVUE_RT_STR_FROM_PARTS),
@@ -593,6 +595,7 @@ fn is_supported(instr: &Instr) -> bool {
         | Instr::FieldSet { .. }
         | Instr::ListLen { .. }
         | Instr::ListIndex { .. }
+        | Instr::ListAppend { .. }
         | Instr::EnumTag { .. }
         | Instr::EnumPayload { .. }
         | Instr::EnumNew { .. }
@@ -981,6 +984,11 @@ fn collect_value_types(
                         }
                     }
                 }
+                Instr::ListAppend {
+                    dst, element_ty, ..
+                } => {
+                    types.insert(*dst, Ty::List(Box::new(element_ty.inner.clone())));
+                }
                 Instr::ListLen { dst, .. } => {
                     types.insert(*dst, Ty::Int);
                 }
@@ -1251,6 +1259,7 @@ fn compile_function(
             frem: Some(obj_module.declare_func_in_func(rt_ids.frem, &mut ctx.func)),
             alloc: Some(obj_module.declare_func_in_func(rt_ids.alloc, &mut ctx.func)),
             list_get: Some(obj_module.declare_func_in_func(rt_ids.list_get, &mut ctx.func)),
+            list_append: Some(obj_module.declare_func_in_func(rt_ids.list_append, &mut ctx.func)),
             dashboard_echo: Some(
                 obj_module.declare_func_in_func(rt_ids.dashboard_echo, &mut ctx.func),
             ),

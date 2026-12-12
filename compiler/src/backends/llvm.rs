@@ -841,7 +841,22 @@ impl<'a> FunctionEmitter<'a> {
                 src,
                 index,
                 ty,
-            } => self.emit_list_index(*dst, *src, *index, &ty.inner),
+            } => {
+                let result_ty = if matches!(ty.inner, Ty::Unknown) {
+                    self.types.get(dst).cloned().ok_or_else(|| {
+                        llvm_error(format!("ListIndex result {dst} has no inferred type"))
+                    })?
+                } else {
+                    ty.inner.clone()
+                };
+                self.emit_list_index(*dst, *src, *index, &result_ty)
+            }
+            Instr::ListAppend {
+                dst,
+                src,
+                value,
+                element_ty,
+            } => self.emit_list_append(*dst, *src, *value, &element_ty.inner),
             Instr::Print { val, newline } => {
                 let (_, value) = self.load(*val)?;
                 let helper = if *newline {
@@ -1546,6 +1561,45 @@ impl<'a> FunctionEmitter<'a> {
         Ok(())
     }
 
+    fn emit_list_append(
+        &mut self,
+        dst: ValueId,
+        source_id: ValueId,
+        value_id: ValueId,
+        element_ty: &Ty,
+    ) -> Result<(), BackendError> {
+        let source_ty = self
+            .types
+            .get(&source_id)
+            .ok_or_else(|| llvm_error(format!("value {source_id} has no inferred type")))?;
+        match source_ty {
+            Ty::List(source_element)
+                if matches!(source_element.as_ref(), Ty::Unknown)
+                    || source_element.as_ref() == element_ty => {}
+            Ty::List(_) => {
+                return Err(llvm_error(
+                    "ListAppend element type does not match its source list",
+                ))
+            }
+            other => return Err(llvm_error(format!("ListAppend does not support `{other}`"))),
+        }
+        if self.types.get(&value_id) != Some(element_ty) {
+            return Err(llvm_error(
+                "ListAppend value type does not match its element type",
+            ));
+        }
+        let (_, source) = self.load(source_id)?;
+        let (_, value) = self.load(value_id)?;
+        let packed = self.encode_i64(element_ty, &value)?;
+        let result = self.temp();
+        self.line(format!(
+            "  {result} = call i64 {}(i64 {source}, i64 {packed})",
+            llvm_name("noctivue_rt_list_append")
+        ));
+        self.store(dst, "i64", &result);
+        Ok(())
+    }
+
     fn extend_integer_to_i64(&mut self, ty: &Ty, value: &str) -> Result<String, BackendError> {
         let width = ty
             .integer_width()
@@ -1976,6 +2030,7 @@ fn collect_value_types(function: &NirFunction) -> Result<HashMap<ValueId, Ty>, B
     let mut types = HashMap::new();
     let mut pending_moves = Vec::new();
     let mut pending_phis = Vec::new();
+    let mut pending_list_indexes = Vec::new();
     for (index, block) in function.blocks.iter().enumerate() {
         for (id, ty) in &block.params {
             types.insert(*id, ty.inner.clone());
@@ -2039,8 +2094,21 @@ fn collect_value_types(function: &NirFunction) -> Result<HashMap<ValueId, Ty>, B
                 Instr::ListLen { dst, .. } => {
                     types.insert(*dst, Ty::Int);
                 }
-                Instr::ListIndex { dst, ty, .. } => {
-                    types.insert(*dst, ty.inner.clone());
+                Instr::ListIndex { dst, src, ty, .. } => {
+                    if matches!(ty.inner, Ty::Unknown) {
+                        if let Some(Ty::List(element_ty)) = types.get(src) {
+                            types.insert(*dst, element_ty.as_ref().clone());
+                        } else {
+                            pending_list_indexes.push((*dst, *src));
+                        }
+                    } else {
+                        types.insert(*dst, ty.inner.clone());
+                    }
+                }
+                Instr::ListAppend {
+                    dst, element_ty, ..
+                } => {
+                    types.insert(*dst, Ty::List(Box::new(element_ty.inner.clone())));
                 }
                 Instr::EnumTag { dst, .. } => {
                     types.insert(*dst, Ty::Int);
@@ -2086,8 +2154,9 @@ fn collect_value_types(function: &NirFunction) -> Result<HashMap<ValueId, Ty>, B
             }
         }
     }
-    while !pending_moves.is_empty() || !pending_phis.is_empty() {
-        let before = pending_moves.len() + pending_phis.len();
+    while !pending_moves.is_empty() || !pending_phis.is_empty() || !pending_list_indexes.is_empty()
+    {
+        let before = pending_moves.len() + pending_phis.len() + pending_list_indexes.len();
         pending_moves.retain(|(dst, src)| {
             if let Some(ty) = types.get(src).cloned() {
                 types.entry(*dst).or_insert(ty);
@@ -2121,10 +2190,23 @@ fn collect_value_types(function: &NirFunction) -> Result<HashMap<ValueId, Ty>, B
                 true
             }
         });
-        if pending_moves.len() + pending_phis.len() == before {
+        pending_list_indexes.retain(|(dst, src)| {
+            if let Some(Ty::List(element_ty)) = types.get(src) {
+                types.insert(*dst, element_ty.as_ref().clone());
+                false
+            } else {
+                true
+            }
+        });
+        if pending_moves.len() + pending_phis.len() + pending_list_indexes.len() == before {
             if let Some((dst, _)) = pending_moves.first() {
                 return Err(llvm_error(format!(
                     "cannot infer type of Move destination {dst} from its source"
+                )));
+            }
+            if let Some((dst, _)) = pending_list_indexes.first() {
+                return Err(llvm_error(format!(
+                    "cannot infer type of ListIndex destination {dst} from its source"
                 )));
             }
             let (dst, _) = &pending_phis[0];
@@ -2170,6 +2252,7 @@ fn is_supported(instr: &Instr) -> bool {
             | Instr::FieldSet { .. }
             | Instr::ListLen { .. }
             | Instr::ListIndex { .. }
+            | Instr::ListAppend { .. }
             | Instr::Print { .. }
             | Instr::Phi { .. }
             | Instr::Branch { .. }
@@ -2417,9 +2500,17 @@ fn llvm_aggregate_issue(
                 None => Some(format!("value {src} has no inferred type")),
             }
         }
-        Instr::ListIndex { src, ty, .. } => {
+        Instr::ListIndex { dst, src, ty, .. } => {
             let Some(source_ty) = types.get(src) else {
                 return Some(format!("value {src} has no inferred type"));
+            };
+            let result_ty = if matches!(ty.inner, Ty::Unknown) {
+                let Some(inferred) = types.get(dst) else {
+                    return Some(format!("value {dst} has no inferred type"));
+                };
+                inferred
+            } else {
+                &ty.inner
             };
             let item_types = match source_ty {
                 Ty::List(item) => vec![item.as_ref()],
@@ -2429,8 +2520,30 @@ fn llvm_aggregate_issue(
                 Ty::Tuple(items) => items.iter().collect(),
                 other => return Some(format!("ListIndex does not support `{other}`")),
             };
-            if item_types.iter().any(|item| *item != &ty.inner) {
+            if item_types.iter().any(|item| *item != result_ty) {
                 return Some("ListIndex result type does not match its element type".to_string());
+            }
+            return None;
+        }
+        Instr::ListAppend {
+            src,
+            value,
+            element_ty,
+            ..
+        } => {
+            let Some(source_ty) = types.get(src) else {
+                return Some(format!("value {src} has no inferred type"));
+            };
+            let Ty::List(source_element) = source_ty else {
+                return Some(format!("ListAppend does not support `{source_ty}`"));
+            };
+            if !matches!(source_element.as_ref(), Ty::Unknown)
+                && source_element.as_ref() != &element_ty.inner
+            {
+                return Some("ListAppend element type does not match its source list".to_string());
+            }
+            if types.get(value) != Some(&element_ty.inner) {
+                return Some("ListAppend value type does not match its element type".to_string());
             }
             return None;
         }

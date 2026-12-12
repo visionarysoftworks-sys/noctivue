@@ -211,6 +211,13 @@ pub enum Instr {
         index: ValueId,
         ty: NirTy,
     },
+    /// `%dst = list_append %src, %value` — allocate a fresh list with the value appended.
+    ListAppend {
+        dst: ValueId,
+        src: ValueId,
+        value: ValueId,
+        element_ty: NirTy,
+    },
     /// `%dst = enum_tag %src` — get enum variant tag
     EnumTag { dst: ValueId, src: ValueId },
     /// `%dst = enum_payload %src[i]` — get enum payload field `i`
@@ -573,6 +580,9 @@ impl fmt::Display for Instr {
             Instr::ListIndex {
                 dst, src, index, ..
             } => write!(f, "{} = list_index {}, {}", dst, src, index),
+            Instr::ListAppend {
+                dst, src, value, ..
+            } => write!(f, "{} = list_append {}, {}", dst, src, value),
             Instr::EnumTag { dst, src } => write!(f, "{} = enum_tag {}", dst, src),
             Instr::EnumPayload {
                 dst,

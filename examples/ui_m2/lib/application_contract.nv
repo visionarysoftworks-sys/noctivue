@@ -1,6 +1,9 @@
 import gui::application as application
 import gui::canvas as canvas
 import gui::events as events
+import gui::layout as layout
+import gui::pipeline as pipeline
+import gui::retained as retained
 import gui::widget as widget
 
 fn update_on_activate(event: events::GuiEvent, widgets: [widget::Widget]) -> Result<[widget::Widget], String>:
@@ -14,6 +17,13 @@ fn update_on_activate(event: events::GuiEvent, widgets: [widget::Widget]) -> Res
 
 fn reject_event(event: events::GuiEvent, widgets: [widget::Widget]) -> Result<[widget::Widget], String>:
     Err("handler failure")
+
+fn invalidate_on_activate(event: events::GuiEvent, tree: retained::RetainedTree) -> Result<retained::RetainedTree, String>:
+    match event:
+        ControlActivated(_):
+            retained.invalidate_subtree(tree, 1, pipeline.paint_dirty())
+        _:
+            Ok(tree)
 
 main():
     let bounds = canvas.rect(0, 0, 100, 40)
@@ -47,6 +57,37 @@ main():
                     assert(false, "handler errors must propagate")
                 Err(message):
                     assert(message == "handler failure", "handler error should be preserved")
+        Err(message):
+            assert(false, "activation event decoding failed: {message}")
+
+    let constraints = layout.box_constraints(0, 1000, 0, 1000)
+    var tree = retained.empty()
+    match retained.add_node(tree, 1, 0, initial, layout.vertical_layout(0, 0), constraints):
+        Ok(next):
+            tree = next
+        Err(message):
+            assert(false, "retained root should be added: {message}")
+    match retained.resolve_retained_layout(tree, canvas.rect(0, 0, 200, 80)):
+        Ok(next):
+            tree = next
+        Err(message):
+            assert(false, "retained layout should resolve: {message}")
+    match retained.build_retained_draw_list(tree):
+        Ok(frame):
+            tree = frame.tree
+        Err(message):
+            assert(false, "retained draw list should build: {message}")
+    assert(!retained.frame_needs_render(tree, canvas.rect(0, 0, 200, 80)), "clean retained tree should not request a frame")
+    assert(retained.frame_needs_render(tree, canvas.rect(0, 0, 240, 80)), "resizing should request a retained frame")
+    match events.decode_native_event(5, 1, 0, 0, ""):
+        Ok(event):
+            match application.dispatch_retained_event(event, tree, invalidate_on_activate):
+                Ok(Some(updated)):
+                    assert(retained.frame_needs_render(updated, canvas.rect(0, 0, 200, 80)), "invalidated retained tree should request a frame")
+                Ok(None):
+                    assert(false, "activation should continue the retained UI loop")
+                Err(message):
+                    assert(false, "retained handler should invalidate successfully: {message}")
         Err(message):
             assert(false, "activation event decoding failed: {message}")
     println("ui-m2 application contract ok")

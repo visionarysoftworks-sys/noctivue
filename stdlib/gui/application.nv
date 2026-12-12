@@ -2,7 +2,9 @@
 
 import gui::events as events_api
 import gui::canvas as canvas
+import gui::retained as retained_api
 import gui::widget as widget_api
+import gui::window as window_api
 import gui::windows as windows_api
 
 export struct Application:
@@ -56,6 +58,17 @@ export fn run_with_handler(title: String, width: Int, height: Int, widgets: [wid
             Ok(_):
                 close_with_result(run_handler_loop(widgets, background, on_event))
 
+export fn run_retained_with_handler(title: String, width: Int, height: Int, tree: retained_api::RetainedTree, background: canvas::Color, on_event: (GuiEvent, retained_api::RetainedTree) -> Result<retained_api::RetainedTree, String>) -> Result<Bool, String>:
+    let open_status = windows_api::open(title, width, height)
+    if open_status != 0:
+        Err("GUI window open failed ({open_status})")
+    else:
+        match render_retained(tree, width, height, background):
+            Err(error):
+                close_with_result(Err(error))
+            Ok(initial_tree):
+                close_with_result(run_retained_loop(initial_tree, width, height, background, on_event))
+
 export fn dispatch_event(event: GuiEvent, widgets: [widget_api::Widget], on_event: (GuiEvent, [widget_api::Widget]) -> Result<[widget_api::Widget], String>) -> Result<Option<[widget_api::Widget]>, String>:
     if should_close(event):
         Ok(None)
@@ -63,6 +76,14 @@ export fn dispatch_event(event: GuiEvent, widgets: [widget_api::Widget], on_even
         match on_event(event, widgets):
             Err(error): Err(error)
             Ok(updated_widgets): Ok(Some(updated_widgets))
+
+export fn dispatch_retained_event(event: GuiEvent, tree: retained_api::RetainedTree, on_event: (GuiEvent, retained_api::RetainedTree) -> Result<retained_api::RetainedTree, String>) -> Result<Option<retained_api::RetainedTree>, String>:
+    if should_close(event):
+        Ok(None)
+    else:
+        match on_event(event, tree):
+            Err(error): Err(error)
+            Ok(updated_tree): Ok(Some(updated_tree))
 
 fn close_with_result(result: Result<Bool, String>) -> Result<Bool, String>:
     let close_status = windows_api::close()
@@ -72,6 +93,83 @@ fn close_with_result(result: Result<Bool, String>) -> Result<Bool, String>:
             Ok(_): Err("GUI cleanup failed ({close_status})")
     else:
         result
+
+fn render_retained(tree: retained_api::RetainedTree, width: Int, height: Int, background: canvas::Color) -> Result<retained_api::RetainedTree, String>:
+    let root_area = canvas::rect(0, 0, width, height)
+    match retained_api::resolve_retained_layout(tree, root_area):
+        Err(error): Err(error)
+        Ok(layout_tree):
+            match retained_api::build_retained_draw_list(layout_tree):
+                Err(error): Err(error)
+                Ok(frame):
+                    match windows_api::render_draw_commands(frame.commands, width, height, background):
+                        Err(error): Err(error)
+                        Ok(_): Ok(frame.tree)
+
+fn run_retained_loop(tree: retained_api::RetainedTree, width: Int, height: Int, background: canvas::Color, on_event: (GuiEvent, retained_api::RetainedTree) -> Result<retained_api::RetainedTree, String>) -> Result<Bool, String>:
+    var current_tree = tree
+    var current_width = width
+    var current_height = height
+    var running = true
+    var failure = ""
+    while running:
+        match windows_api::wait_event():
+            Err(error):
+                failure = error
+                running = false
+            Ok(next):
+                match next:
+                    None:
+                        running = true
+                    Some(event):
+                        match dispatch_retained_event(event, current_tree, on_event):
+                            Err(error):
+                                failure = error
+                                running = false
+                            Ok(updated):
+                                match updated:
+                                    None:
+                                        running = false
+                                    Some(updated_tree):
+                                        let dimensions = dimensions_after_event(event, current_width, current_height)
+                                        let next_width = dimensions.width
+                                        let next_height = dimensions.height
+                                        let root_area = canvas::rect(0, 0, next_width, next_height)
+                                        if event_requires_repaint(event) || retained_api::frame_needs_render(updated_tree, root_area):
+                                            match render_retained(updated_tree, next_width, next_height, background):
+                                                Err(error):
+                                                    failure = error
+                                                    running = false
+                                                Ok(rendered_tree):
+                                                    current_tree = rendered_tree
+                                                    current_width = next_width
+                                                    current_height = next_height
+                                        else:
+                                            current_tree = updated_tree
+                                            current_width = next_width
+                                            current_height = next_height
+    if failure != "":
+        Err(failure)
+    else:
+        Ok(true)
+
+fn dimensions_after_event(event: GuiEvent, width: Int, height: Int) -> window_api::WindowSize:
+    match event:
+        Window(window_event):
+            match window_event:
+                Resized(size): size
+                _: window_api::window_size(width, height)
+        _:
+            window_api::window_size(width, height)
+
+fn event_requires_repaint(event: GuiEvent) -> Bool:
+    match event:
+        Window(window_event):
+            match window_event:
+                ScaleChanged(_): true
+                _: false
+        _:
+            false
 
 fn run_handler_loop(widgets: [widget_api::Widget], background: canvas::Color, on_event: (GuiEvent, [widget_api::Widget]) -> Result<[widget_api::Widget], String>) -> Result<Bool, String>:
     var current_widgets = widgets

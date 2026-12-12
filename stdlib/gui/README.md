@@ -5,7 +5,7 @@ programs.
 
 | Module | Responsibility |
 | --- | --- |
-| `application.nv` | Managed static-window lifecycle and close-event handling |
+| `application.nv` | Managed window lifecycle, event handlers, and retained-tree loop |
 | `window.nv` | Window configuration and state |
 | `events.nv` | Window, keyboard, text, and pointer events |
 | `canvas.nv` | Colors, geometry, retained draw commands, and clip scopes |
@@ -39,8 +39,12 @@ and closes on a close event. `application.run_with_handler(...)` delivers
 decoded events to a named function, threads the current widget list through
 updates, redraws the returned list, and propagates handler errors while closing
 the window. The handler API supports named, non-capturing functions and
-widget-list state; general closure captures and arbitrary application-state
-types are not supported yet. The first adapter supports one native window per process;
+widget-list state. `application.run_retained_with_handler(...)` accepts a
+`RetainedTree`, resolves layout after size changes, reuses cached per-node draw
+commands, and skips presentation when events leave the tree unchanged. It
+redraws the cached full command stream after invalidation. The handler API
+supports named, non-capturing functions; general closure captures and arbitrary
+application-state types are not supported yet. The first adapter supports one native window per process;
 operations return zero on success and a nonzero Win32 status on failure. Other
 platform adapters are not implemented yet.
 
@@ -55,14 +59,17 @@ Backspace/Delete. Range-based slider, number-field, and progress-bar
 constructors return `Result`; inverted ranges are explicit errors and values
 outside a valid range are clamped.
 
-The retained-tree cache currently has headless contract coverage, but is not
-connected to the managed Windows loop. Private fonts and BMP images have
-explicit Windows ownership APIs; broader image formats and cross-platform
-resource backends remain open. Live interactive Win64 acceptance—especially
-DPI changes and active IME composition—has not been performed.
+The retained-tree cache is connected to the managed Windows loop and has
+headless invalidation plus native-build coverage. Private fonts and BMP images
+have explicit Windows ownership APIs; bundled-resource lifetime integration,
+broader image formats, and cross-platform resource backends remain open. Live
+interactive Win64 acceptance—especially DPI changes and active IME
+composition—has not been performed.
 
 `examples/ui_m2/lib/main.nv` is a runnable Windows app that renders a themed
-screen and updates it after a native button event.
+screen and updates it after a native button event. `orbit_desk.nv` is a
+retained-tree sample: press Space to send a simulated uplink ping, or Enter to
+reset its status.
 `examples/ui_m2/lib/contract.nv` exercises the platform-neutral accessibility
 contract without opening a native window. `library_contract.nv` is the
 acceptance fixture for the broader widget and platform-neutral model APIs;

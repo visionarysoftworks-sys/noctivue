@@ -173,6 +173,16 @@ fn lowers_tuple_list_indexing_and_lengths() {
 }
 
 #[test]
+fn lowers_list_append_to_checked_runtime_helper() {
+    let module = lower(
+        "main():\n    let source = [10, 20]\n    let extended = list_append_builtin(source, 30)\n    let answer = extended[2]\n",
+    );
+    let ir = emit_llvm_ir(&module, &BackendOptions::default()).expect("emit list append IR");
+    assert!(ir.contains("declare i64 @noctivue_rt_list_append(i64, i64)"));
+    assert!(ir.contains("call i64 @noctivue_rt_list_append"));
+}
+
+#[test]
 fn lowers_enums_options_and_results() {
     let module = lower(
         "enum Shape:\n    Rectangle(Float, Int)\n    Empty\n\nfn rectangle() -> Shape:\n    Rectangle(2.5, 4)\n\nfn good() -> Result<Float, String>:\n    Ok(2.5)\n\nfn bad() -> Result<Float, String>:\n    Err(\"bad\")\n\nmain():\n    let shape = rectangle()\n    match shape:\n        Rectangle(radius, count): print(\"{radius}{count}\")\n        Empty: print(\"empty\")\n    let present = Some(1.5) ?? 0.5\n    let absent = None ?? 3.5\n    print(\"{present}{absent}\")\n    let good_result = good()\n    let bad_result = bad()\n    match good_result:\n        Ok(value): print(\"{value}\")\n        Err(message): print(message)\n    match bad_result:\n        Ok(value): print(\"{value}\")\n        Err(message): print(message)\n",

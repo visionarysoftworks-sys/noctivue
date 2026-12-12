@@ -100,6 +100,7 @@ pub(crate) fn clif_type_for_with_pointer(ty: &Ty, pointer_type: ClifType) -> Cli
 pub struct RtRefs {
     pub alloc: Option<FuncRef>,
     pub list_get: Option<FuncRef>,
+    pub list_append: Option<FuncRef>,
     pub print: Option<FuncRef>,
     pub panic: Option<FuncRef>,
     pub str_from_parts: Option<FuncRef>,
@@ -129,6 +130,7 @@ impl Default for RtRefs {
         Self {
             alloc: None,
             list_get: None,
+            list_append: None,
             print: None,
             panic: None,
             str_from_parts: None,
@@ -949,6 +951,30 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
                 return false;
             };
             ctx.set(builder, *dst, value);
+        }
+        Instr::ListAppend {
+            dst,
+            src,
+            value,
+            element_ty,
+        } => {
+            let Some(Ty::List(list_element_ty)) = ctx.value_types.get(src) else {
+                return false;
+            };
+            if !matches!(list_element_ty.as_ref(), Ty::Unknown)
+                && list_element_ty.as_ref() != &element_ty.inner
+            {
+                return false;
+            }
+            let list = ctx.get(builder, *src);
+            let value = ctx.get(builder, *value);
+            let Some(packed_value) =
+                store_as_i64(builder, value, &element_ty.inner, ctx.pointer_type)
+            else {
+                return false;
+            };
+            let appended = call(builder, ctx.rt.list_append, &[list, packed_value])[0];
+            ctx.set(builder, *dst, appended);
         }
 
         Instr::EnumTag { dst, src } => {

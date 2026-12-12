@@ -119,22 +119,22 @@ export fn resolve_retained_layout(tree: RetainedTree, root_area: canvas::Rect) -
         var failure_message = ""
         var failed = false
         for node in tree.nodes:
-            if !failed && (invalidate_all || node.dirty.layout || !node.has_layout_cache):
-                match node_bounds(nodes, tree.nodes, node.id, node.parent_id, node.constraints, root_area):
-                    Err(message):
-                        failure_message = message
-                        failed = true
-                    Ok(bounds):
-                        let updated_widget = widget_api::with_bounds(node.widget, bounds)
-                        let updated_dirty = pipeline::layout_resolved(node.dirty)
-                        nodes = list_append_builtin(nodes, replace_node(node, updated_widget, updated_dirty, node.cached_commands, true, node.has_paint_cache))
-                        passes = passes + 1
+            if failed:
+                nodes = list_append_builtin(nodes, node)
             else:
-                if !failed:
-                    nodes = list_append_builtin(nodes, node)
-                    hits = hits + 1
+                if invalidate_all || node.dirty.layout || !node.has_layout_cache:
+                    match node_bounds(nodes, tree.nodes, node.id, node.parent_id, node.constraints, root_area):
+                        Err(message):
+                            failure_message = message
+                            failed = true
+                        Ok(bounds):
+                            let updated_widget = widget_api::with_bounds(node.widget, bounds)
+                            let updated_dirty = pipeline::layout_resolved(node.dirty)
+                            nodes = list_append_builtin(nodes, replace_node(node, updated_widget, updated_dirty, node.cached_commands, true, node.has_paint_cache))
+                            passes = passes + 1
                 else:
                     nodes = list_append_builtin(nodes, node)
+                    hits = hits + 1
         if failed:
             Err(failure_message)
         else:
@@ -148,36 +148,38 @@ export fn build_retained_draw_list(tree: RetainedTree) -> Result<RetainedFrame, 
     var failure_message = ""
     var failed = false
     for node in tree.nodes:
-        if !failed && (node.dirty.layout || !node.has_layout_cache):
-            failure_message = "retained layout must be resolved before building draw commands"
-            failed = true
+        if failed:
+            nodes = list_append_builtin(nodes, node)
         else:
-            if !failed && (node.dirty.paint || node.dirty.style || node.dirty.text || !node.has_paint_cache):
-                match renderer::commands_for_widget(node.widget):
-                    Err(message):
-                        failure_message = message
-                        failed = true
-                    Ok(draw_commands):
-                        let updated = replace_node(
-                        node,
-                        node.widget,
-                        pipeline::DirtyFlags { layout: false, style: false, paint: false, text: false },
-                        draw_commands,
-                        node.has_layout_cache,
-                        true,
-                    )
-                        rebuilds = rebuilds + 1
-                        nodes = list_append_builtin(nodes, updated)
-                        for command in draw_commands:
-                            commands = list_append_builtin(commands, command)
+            if node.dirty.layout || !node.has_layout_cache:
+                failure_message = "retained layout must be resolved before building draw commands"
+                failed = true
+                nodes = list_append_builtin(nodes, node)
             else:
-                if !failed:
+                if node.dirty.paint || node.dirty.style || node.dirty.text || !node.has_paint_cache:
+                    match renderer::commands_for_widget(node.widget):
+                        Err(message):
+                            failure_message = message
+                            failed = true
+                            nodes = list_append_builtin(nodes, node)
+                        Ok(draw_commands):
+                            let updated = replace_node(
+                            node,
+                            node.widget,
+                            pipeline::DirtyFlags { layout: false, style: false, paint: false, text: false },
+                            draw_commands,
+                            node.has_layout_cache,
+                            true,
+                        )
+                            rebuilds = rebuilds + 1
+                            nodes = list_append_builtin(nodes, updated)
+                            for command in draw_commands:
+                                commands = list_append_builtin(commands, command)
+                else:
                     hits = hits + 1
                     nodes = list_append_builtin(nodes, node)
                     for command in node.cached_commands:
                         commands = list_append_builtin(commands, command)
-        if failed:
-            nodes = list_append_builtin(nodes, node)
     if failed:
         Err(failure_message)
     else:
@@ -186,6 +188,16 @@ export fn build_retained_draw_list(tree: RetainedTree) -> Result<RetainedFrame, 
 
 export fn node_count(tree: RetainedTree) -> Int:
     tree.nodes.length
+
+export fn frame_needs_render(tree: RetainedTree, root_area: canvas::Rect) -> Bool:
+    if !geometry::valid_rect(root_area) || !tree.has_root_area || tree.root_area.origin.x != root_area.origin.x || tree.root_area.origin.y != root_area.origin.y || tree.root_area.width != root_area.width || tree.root_area.height != root_area.height:
+        true
+    else:
+        var dirty = false
+        for node in tree.nodes:
+            if node.dirty.layout || node.dirty.style || node.dirty.paint || node.dirty.text || !node.has_layout_cache || !node.has_paint_cache:
+                dirty = true
+        dirty
 
 fn node_bounds(nodes: [RetainedNode], all_nodes: [RetainedNode], node_id: Int, parent_id: Int, constraints: layout_api::BoxConstraints, root_area: canvas::Rect) -> Result<canvas::Rect, String>:
     if parent_id == 0:

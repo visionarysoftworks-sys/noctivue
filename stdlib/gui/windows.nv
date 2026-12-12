@@ -189,7 +189,7 @@ export fn draw_image(image_id: Int32, x: Int, y: Int, width: Int, height: Int) -
         status = noctivue_gui_draw_image(image_id, x, y, width, height)
     status
 
-export fn begin_frame(red: Int, green: Int, blue: Int) -> Int32:
+export fn begin_frame_rgb(red: Int, green: Int, blue: Int) -> Int32:
     var status: Int32 = 0
     unsafe:
         status = noctivue_gui_begin_frame(red, green, blue)
@@ -242,7 +242,7 @@ export fn present() -> Int32:
     status
 
 export fn render_widgets(widgets: [widget_api::Widget], background: canvas::Color) -> Result<Bool, String>:
-    var status = begin_frame(background.red, background.green, background.blue)
+    var status = begin_native_frame(background)
     if status != 0:
         Err("GUI frame begin failed ({status})")
     else:
@@ -294,6 +294,65 @@ export fn render_widgets(widgets: [widget_api::Widget], background: canvas::Colo
                             status = pop_status
         if status != 0:
             Err("GUI widget rendering failed ({status})")
+        else:
+            let present_status = present()
+            if present_status != 0:
+                Err("GUI frame presentation failed ({present_status})")
+            else:
+                Ok(true)
+
+export fn render_draw_commands(commands: [canvas::DrawCommand], width: Int, height: Int, background: canvas::Color) -> Result<Bool, String>:
+    var status = begin_native_frame(background)
+    if status != 0:
+        Err("GUI frame begin failed ({status})")
+    else:
+        var clip_depth = 0
+        for command in commands:
+            if status == 0:
+                match command:
+                    Clear(color):
+                        if clip_depth != 0 || !geometry::valid_hit_rect(canvas::rect(0, 0, width, height)):
+                            status = -1
+                        else:
+                            status = fill_rect(0, 0, width, height, color.red, color.green, color.blue)
+                    FillRect(area, color):
+                        if !geometry::valid_hit_rect(area):
+                            status = -1
+                        else:
+                            status = fill_rect(area.origin.x, area.origin.y, area.width, area.height, color.red, color.green, color.blue)
+                    Text(position, text, color):
+                        status = draw_text(position.x, position.y, text, color.red, color.green, color.blue)
+                    PushClip(area):
+                        if !geometry::valid_hit_rect(area):
+                            status = -1
+                        else:
+                            status = push_clip(area.origin.x, area.origin.y, area.width, area.height)
+                            if status == 0:
+                                clip_depth = clip_depth + 1
+                    PopClip:
+                        if clip_depth <= 0:
+                            status = -1
+                        else:
+                            status = pop_clip()
+                            if status == 0:
+                                clip_depth = clip_depth - 1
+        if status != 0 || clip_depth != 0:
+            var cleanup_status: Int32 = 0
+            while clip_depth > 0:
+                let pop_status = pop_clip()
+                if pop_status != 0 && cleanup_status == 0:
+                    cleanup_status = pop_status
+                clip_depth = clip_depth - 1
+            if cleanup_status != 0:
+                if status != 0:
+                    Err("GUI draw command failed ({status}); clip cleanup failed ({cleanup_status})")
+                else:
+                    Err("GUI draw commands left unbalanced clip scopes; cleanup failed ({cleanup_status})")
+            else:
+                if status != 0:
+                    Err("GUI draw command failed ({status})")
+                else:
+                    Err("GUI draw commands contain unbalanced clip scopes")
         else:
             let present_status = present()
             if present_status != 0:

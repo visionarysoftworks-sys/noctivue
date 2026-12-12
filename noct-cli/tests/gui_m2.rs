@@ -124,6 +124,36 @@ fn ui_m2_windows_example_builds_as_a_native_executable() {
 
 #[cfg(windows)]
 #[test]
+fn ui_m2_orbit_desk_builds_as_a_native_executable() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+    let example_dir = root.join("examples").join("ui_m2");
+    let executable =
+        std::env::temp_dir().join(format!("noct-orbit-desk-{}.exe", std::process::id()));
+    let output = Command::new(env!("CARGO_BIN_EXE_noct"))
+        .arg("build")
+        .arg("lib/orbit_desk.nv")
+        .arg("-o")
+        .arg(&executable)
+        .current_dir(&example_dir)
+        .output()
+        .expect("build Orbit Desk Windows application");
+
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "Orbit Desk build failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        executable.is_file(),
+        "Orbit Desk executable was not produced at {}",
+        executable.display()
+    );
+    std::fs::remove_file(executable).expect("remove temporary Orbit Desk executable");
+}
+
+#[cfg(windows)]
+#[test]
 fn ui_m2_managed_runner_accepts_named_event_handlers() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
     let example_dir = root.join("examples").join("ui_m2");
@@ -132,7 +162,7 @@ fn ui_m2_managed_runner_accepts_named_event_handlers() {
     let executable = temp.join(format!("noct-ui-handler-{}.exe", std::process::id()));
     std::fs::write(
         &source,
-        "import gui::application as application\nimport gui::canvas as canvas\nimport gui::events as events\nimport gui::widget as widget\n\nfn on_event(event: events::GuiEvent, widgets: [widget::Widget]) -> Result<[widget::Widget], String>:\n    match event:\n        ControlActivated(_):\n            if widgets.length == 0:\n                Err(\"no widget state\")\n            else:\n                Ok([widget.with_text(widgets[0], \"Activated\")])\n        _: Ok(widgets)\n\nmain():\n    let button = widget.button(canvas.rect(0, 0, 100, 40), \"Save\")\n    let title = \"Callback test\"\n    let width = 320\n    let height = 200\n    let widgets = [button]\n    let background = canvas.rgb(24, 26, 30)\n    let result = application.run_with_handler(title, width, height, widgets, background, on_event)\n    match result:\n        Ok(_): println(\"closed\")\n        Err(error): println(error)\n",
+        "import gui::application as application\nimport gui::canvas as canvas\nimport gui::events as events\nimport gui::retained as retained\nimport gui::widget as widget\n\nfn on_event(event: events::GuiEvent, widgets: [widget::Widget]) -> Result<[widget::Widget], String>:\n    match event:\n        ControlActivated(_):\n            if widgets.length == 0:\n                Err(\"no widget state\")\n            else:\n                Ok([widget.with_text(widgets[0], \"Activated\")])\n        _: Ok(widgets)\n\nfn on_retained_event(event: events::GuiEvent, tree: retained::RetainedTree) -> Result<retained::RetainedTree, String>:\n    Ok(tree)\n\nmain():\n    let button = widget.button(canvas.rect(0, 0, 100, 40), \"Save\")\n    let title = \"Callback test\"\n    let width = 320\n    let height = 200\n    let widgets = [button]\n    let background = canvas.rgb(24, 26, 30)\n    let result = application.run_with_handler(title, width, height, widgets, background, on_event)\n    let retained_result = application.run_retained_with_handler(title, width, height, retained.empty(), background, on_retained_event)\n    match result:\n        Ok(_): println(\"closed\")\n        Err(error): println(error)\n",
     )
     .expect("write managed UI handler fixture");
 

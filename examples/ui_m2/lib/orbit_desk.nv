@@ -1,0 +1,85 @@
+import gui::application as application
+import gui::canvas as canvas
+import gui::design as design
+import gui::events as events
+import gui::layout as layout
+import gui::retained as retained
+import gui::widget as widget
+
+fn append_dashboard_node(tree: retained::RetainedTree, id: Int, parent_id: Int, item: widget::Widget, spec: layout::LayoutSpec, constraints: layout::BoxConstraints) -> Result<retained::RetainedTree, String>:
+    retained.add_node(tree, id, parent_id, item, spec, constraints)
+
+fn build_dashboard() -> Result<retained::RetainedTree, String>:
+    let tokens = design.dark_tokens()
+    let base_style = design.widget_style(tokens)
+    let primary_style = design.with_emphasis(base_style, Primary, tokens)
+    let quiet_style = design.with_emphasis(base_style, Quiet, tokens)
+    let root_constraints = layout.box_constraints(600, 1200, 360, 1000)
+    let child_constraints = layout.box_constraints(480, 1100, 36, 140)
+    let root = widget.with_style(widget.panel(canvas.rect(0, 0, 1, 1)), base_style)
+    match append_dashboard_node(retained.empty(), 1, 0, root, layout.vertical_layout(24, 12), root_constraints):
+        Err(error):
+            Err(error)
+        Ok(initial):
+            let heading = widget.with_style(widget.heading(canvas.rect(0, 0, 1, 1), "ORBIT DESK  /  MISSION CONTROL"), primary_style)
+            let card = widget.with_style(widget.card(canvas.rect(0, 0, 1, 1), "UPLINK 07  /  READY"), quiet_style)
+            let status = widget.with_style(widget.label(canvas.rect(0, 0, 1, 1), "All systems are quiet. Your next signal is one key away."), base_style)
+            let action = widget.with_style(widget.button(canvas.rect(0, 0, 1, 1), "SPACE  /  TRANSMIT PING"), primary_style)
+            let hint = widget.with_style(widget.label(canvas.rect(0, 0, 1, 1), "ENTER resets the console   ·   Esc closes the window"), quiet_style)
+            let items = [heading, card, status, action, hint]
+            var tree = initial
+            var failed = false
+            var failure = ""
+            for item in items:
+                if !failed:
+                    let id = tree.nodes.length + 1
+                    match append_dashboard_node(tree, id, 1, item, layout.vertical_layout(0, 0), child_constraints):
+                        Err(error):
+                            failed = true
+                            failure = error
+                        Ok(next):
+                            tree = next
+            if failed:
+                Err(failure)
+            else:
+                Ok(tree)
+
+fn set_status(tree: retained::RetainedTree, message: String) -> Result<retained::RetainedTree, String>:
+    let current = tree.nodes[3].widget
+    retained.replace_widget(tree, 4, widget.with_text(current, message))
+
+fn on_event(event: events::GuiEvent, tree: retained::RetainedTree) -> Result<retained::RetainedTree, String>:
+    match event:
+        Input(input):
+            match input:
+                KeyDown(key):
+                    if key == "Space":
+                        set_status(tree, "PING SENT  /  UPLINK 07 CONFIRMED")
+                    else:
+                        if key == "Enter":
+                            set_status(tree, "CONSOLE RESET  /  ALL SYSTEMS NOMINAL")
+                        else:
+                            Ok(tree)
+                _:
+                    Ok(tree)
+        _:
+            Ok(tree)
+
+main():
+    match build_dashboard():
+        Err(error):
+            println("Orbit Desk setup failed: {error}")
+        Ok(tree):
+            let result = application.run_retained_with_handler(
+            "Orbit Desk",
+            820,
+            560,
+            tree,
+            canvas.rgb(13, 18, 31),
+            on_event,
+        )
+            match result:
+                Err(error):
+                    println("Orbit Desk stopped: {error}")
+                Ok(_):
+                    println("Orbit Desk closed cleanly")

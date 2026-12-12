@@ -1352,6 +1352,25 @@ impl Vm {
                 };
                 frame.locals[dst.0 as usize] = result;
             }
+            Instr::ListAppend {
+                dst, src, value, ..
+            } => {
+                let source = self.get_value(frame, *src)?;
+                let value = self.get_value(frame, *value)?;
+                let result = match source {
+                    VmValue::List(items) => {
+                        let mut appended = items;
+                        appended.push(value);
+                        VmValue::List(appended)
+                    }
+                    other => {
+                        return Err(VmError::TypeMismatch(format!(
+                            "list append expected a list, found {other:?}"
+                        )))
+                    }
+                };
+                frame.locals[dst.0 as usize] = result;
+            }
             Instr::EnumTag { dst, src } => {
                 let src_val = self.get_value(frame, *src)?;
                 let tag = match src_val {

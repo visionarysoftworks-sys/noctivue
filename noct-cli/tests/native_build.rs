@@ -306,6 +306,21 @@ fn native_named_function_values_can_be_passed_and_called() {
 }
 
 #[test]
+fn native_list_append_builtin_preserves_the_source_list() {
+    let output = build_and_run(
+        "list_append_builtin",
+        "main():\n    let source: [Int] = [10, 20]\n    let extended: [Int] = list_append_builtin(source, 30)\n    print(\"{source.length}:{extended.length}:{extended[2]}\")\n",
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "native list append failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.stdout, b"2:3:30");
+}
+
+#[test]
 fn freestanding_object_emits_without_runtime_imports() {
     let _guard = BUILD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (src, _) = write_case(

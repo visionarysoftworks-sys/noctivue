@@ -372,6 +372,50 @@ pub unsafe extern "C" fn noctivue_rt_list_get(list: *const u8, idx: i64) -> i64 
     *(list as *const i64).add(1 + idx as usize)
 }
 
+/// `noctivue_rt_list_append(list, value)` — allocate a fresh list and append
+/// one packed i64 slot. Lists use the `[len, element...]` representation.
+///
+/// # Safety
+/// `list` must point to a readable record whose first slot holds a valid
+/// nonnegative element count and whose following slots contain that many i64s.
+#[no_mangle]
+pub unsafe extern "C" fn noctivue_rt_list_append(list: *const u8, value: i64) -> *mut u8 {
+    if list.is_null() {
+        eprintln!("noctivue: runtime error: cannot append to a null list");
+        std::process::exit(NOCTIVUE_TRAP_EXIT_CODE);
+    }
+    let len = *(list as *const i64);
+    let Some(new_len) = len.checked_add(1) else {
+        eprintln!("noctivue: runtime error: list length overflow");
+        std::process::exit(NOCTIVUE_TRAP_EXIT_CODE);
+    };
+    if len < 0 {
+        eprintln!("noctivue: runtime error: invalid list length");
+        std::process::exit(NOCTIVUE_TRAP_EXIT_CODE);
+    }
+    let Some(bytes) = new_len
+        .checked_add(1)
+        .and_then(|slots| slots.checked_mul(std::mem::size_of::<i64>() as i64))
+        .and_then(|bytes| {
+            usize::try_from(bytes)
+                .ok()
+                .filter(|size| *size <= isize::MAX as usize)
+        })
+    else {
+        eprintln!("noctivue: runtime error: list allocation size overflow");
+        std::process::exit(NOCTIVUE_TRAP_EXIT_CODE);
+    };
+    let appended = noctivue_rt_alloc(bytes);
+    if appended.is_null() {
+        eprintln!("noctivue: runtime error: list allocation failed");
+        std::process::exit(NOCTIVUE_TRAP_EXIT_CODE);
+    }
+    std::ptr::copy_nonoverlapping(list, appended, bytes - std::mem::size_of::<i64>());
+    *(appended as *mut i64) = new_len;
+    *((appended as *mut i64).add(new_len as usize)) = value;
+    appended
+}
+
 /// `noctivue_rt_strlen(ptr)` — NUL scan for the FFI round trip
 /// (Phase 3 exit criterion). No platform `libc` dependency: "scan
 /// for NUL" is the whole implementation. Null header/data pointer
@@ -757,6 +801,22 @@ mod tests {
             *(rec as *mut i64).add(2) = 20;
             assert_eq!(noctivue_rt_list_get(rec, 0), 10);
             assert_eq!(noctivue_rt_list_get(rec, 1), 20);
+        }
+    }
+
+    #[test]
+    fn list_append_copies_prior_values_and_adds_one_slot() {
+        unsafe {
+            let original = noctivue_rt_alloc(24);
+            *(original as *mut i64) = 2;
+            *((original as *mut i64).add(1)) = 10;
+            *((original as *mut i64).add(2)) = 20;
+            let appended = noctivue_rt_list_append(original, 30);
+            assert_eq!(*(appended as *const i64), 3);
+            assert_eq!(noctivue_rt_list_get(appended, 0), 10);
+            assert_eq!(noctivue_rt_list_get(appended, 1), 20);
+            assert_eq!(noctivue_rt_list_get(appended, 2), 30);
+            assert_eq!(*(original as *const i64), 2);
         }
     }
 

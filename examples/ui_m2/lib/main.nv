@@ -4,7 +4,7 @@ import gui::theme as gui_theme
 import gui::windows as gui_windows
 
 fn render(message: String, theme: gui_theme::Theme) -> Int32:
-    let clear = gui_windows.begin_frame(theme.background.red, theme.background.green, theme.background.blue)
+    let clear = gui_windows.begin_native_frame(theme.background)
     if clear != 0:
         return clear
     let panel = gui_windows.fill_rect(24, 24, 420, 160, 34, 38, 44)

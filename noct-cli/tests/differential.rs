@@ -117,6 +117,14 @@ fn check_source(name: &str, source: &str) {
     check_paths(name, &path, true);
 }
 
+#[test]
+fn list_append_builtin_matches_interpreter_and_nir_vm() {
+    check_source(
+        "list_append_builtin",
+        "main():\n    let source = [10, 20]\n    let extended = list_append_builtin(source, 30)\n    print(\"{source.length}:{extended.length}:{extended[2]}\")\n",
+    );
+}
+
 /// Multi-file variant: write `lib_source` + `main_source` as two temp
 /// files and run both CLIs with both paths (libraries first, entry last
 /// — the pre-module concatenation convention). Covers the multi-file
