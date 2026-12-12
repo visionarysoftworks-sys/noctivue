@@ -1,0 +1,83 @@
+//! Checked geometry arithmetic shared by layout, clipping, and hit-testing.
+
+import gui::canvas as canvas
+
+export struct RectEdges:
+    left: Int
+    top: Int
+    right: Int
+    bottom: Int
+
+export fn checked_add(first: Int, second: Int) -> Result<Int, String>:
+    let maximum = 9223372036854775807
+    let minimum = -9223372036854775807 - 1
+    if second > 0 && first > maximum - second:
+        Err("integer addition overflow")
+    else:
+        if second < 0 && first < minimum - second:
+            Err("integer addition overflow")
+        else:
+            Ok(first + second)
+
+export fn checked_multiply(first: Int, second: Int) -> Result<Int, String>:
+    let maximum = 9223372036854775807
+    let minimum = -9223372036854775807 - 1
+    if first == 0 || second == 0:
+        Ok(0)
+    else:
+        if first > 0:
+            if second > 0 && first > maximum / second:
+                Err("integer multiplication overflow")
+            else:
+                if second < 0 && second < minimum / first:
+                    Err("integer multiplication overflow")
+                else:
+                    Ok(first * second)
+        else:
+            if second > 0:
+                if first < minimum / second:
+                    Err("integer multiplication overflow")
+                else:
+                    Ok(first * second)
+            else:
+                if first < maximum / second:
+                    Err("integer multiplication overflow")
+                else:
+                    Ok(first * second)
+
+export fn rect_edges(area: canvas::Rect) -> Result<RectEdges, String>:
+    if area.width < 0 || area.height < 0:
+        Err("rectangle dimensions cannot be negative")
+    else:
+        match checked_add(area.origin.x, area.width):
+            Err(error): Err(error)
+            Ok(right):
+                match checked_add(area.origin.y, area.height):
+                    Err(error): Err(error)
+                    Ok(bottom):
+                        Ok(
+    RectEdges {
+    left: area.origin.x,
+    top: area.origin.y,
+    right: right,
+    bottom: bottom,
+},
+)
+
+export fn valid_rect(area: canvas::Rect) -> Bool:
+    match rect_edges(area):
+        Ok(_): true
+        Err(_): false
+
+export fn valid_hit_rect(area: canvas::Rect) -> Bool:
+    area.width > 0 && area.height > 0 && valid_rect(area)
+
+export fn checked_subtract(first: Int, second: Int) -> Result<Int, String>:
+    let minimum = -9223372036854775807 - 1
+    if second == minimum:
+        if first >= 0:
+            Err("integer subtraction overflow")
+        else:
+            Ok(first - second)
+    else:
+        checked_add(first, -second)

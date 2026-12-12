@@ -5,6 +5,8 @@ import gui::events as events_api
 import gui::hit_test as hit_test_api
 import gui::accessibility as access_api
 import strings::pop as string_pop_api
+import strings::format as string_format_api
+import strings::string as string_api
 
 export struct ButtonState:
     bounds: canvas::Rect
@@ -12,6 +14,7 @@ export struct ButtonState:
     focused: Bool
     hovered: Bool
     pressed: Bool
+    pressed_button_id: Int
 
 export struct ButtonTransition:
     state: ButtonState
@@ -23,6 +26,7 @@ export struct ToggleState:
     focused: Bool
     hovered: Bool
     pressed: Bool
+    pressed_button_id: Int
     checked: Bool
 
 export struct ToggleTransition:
@@ -32,6 +36,7 @@ export struct ToggleTransition:
 export struct TextInputState:
     value: String
     composition: String
+    cursor: Int
     enabled: Bool
     focused: Bool
     changed: Bool
@@ -80,7 +85,7 @@ export fn tab_focus(targets: [access_api::FocusTarget], current_id: Int, reverse
         None
 
 export fn control_button(bounds: canvas::Rect, enabled: Bool) -> ButtonState:
-    ButtonState { bounds: bounds, enabled: enabled, focused: false, hovered: false, pressed: false }
+    ButtonState { bounds: bounds, enabled: enabled, focused: false, hovered: false, pressed: false, pressed_button_id: 0 }
 
 export fn focus_button(state: ButtonState, focused: Bool) -> ButtonState:
     ButtonState {
@@ -89,27 +94,32 @@ export fn focus_button(state: ButtonState, focused: Bool) -> ButtonState:
     focused: focused,
     hovered: state.hovered,
     pressed: state.pressed,
+    pressed_button_id: state.pressed_button_id,
 }
 
 export fn control_button_event(state: ButtonState, event: events_api::InputEvent) -> ButtonTransition:
-    var hovered = state.hovered; var pressed = state.pressed; var activated = false
+    var hovered = state.hovered; var pressed = state.pressed; var pressed_button_id = state.pressed_button_id; var activated = false
     match event:
         PointerMoved(x, y):
             hovered = state.enabled && hit_test_api.contains(state.bounds, x, y)
-        PointerDown(x, y):
+        PointerDown(x, y, button):
             hovered = state.enabled && hit_test_api.contains(state.bounds, x, y)
-            if hovered:
-                pressed = true
-        PointerUp(x, y):
+            if hovered && events_api::pointer_button_code(button) == 1:
+                pressed = true; pressed_button_id = 1
+            else:
+                pressed = false; pressed_button_id = 0
+        PointerUp(x, y, button):
             hovered = state.enabled && hit_test_api.contains(state.bounds, x, y)
-            activated = state.enabled && state.pressed && hovered; pressed = false
+            if state.pressed && state.pressed_button_id == events_api::pointer_button_code(button):
+                activated = state.enabled && hovered
+                pressed = false; pressed_button_id = 0
         PointerCancelled:
-            pressed = false
+            pressed = false; pressed_button_id = 0
         KeyDown(key):
             if state.enabled && state.focused && (key == "Enter" || key == "Space"):
-                pressed = true
+                pressed = true; pressed_button_id = 0
         KeyUp(key):
-            if state.enabled && state.focused && state.pressed && (key == "Enter" || key == "Space"):
+            if state.enabled && state.focused && state.pressed && state.pressed_button_id == 0 && (key == "Enter" || key == "Space"):
                 activated = true; pressed = false
         _:
             pressed = state.pressed
@@ -120,6 +130,7 @@ export fn control_button_event(state: ButtonState, event: events_api::InputEvent
     focused: state.focused,
     hovered: hovered,
     pressed: pressed,
+    pressed_button_id: pressed_button_id,
 },
     activated: activated,
 }
@@ -131,6 +142,7 @@ export fn control_toggle(bounds: canvas::Rect, enabled: Bool, checked: Bool) -> 
     focused: false,
     hovered: false,
     pressed: false,
+    pressed_button_id: 0,
     checked: checked,
 }
 
@@ -141,6 +153,7 @@ export fn control_toggle_event(state: ToggleState, event: events_api::InputEvent
     focused: state.focused,
     hovered: state.hovered,
     pressed: state.pressed,
+    pressed_button_id: state.pressed_button_id,
 }
     let transition = control_button_event(current_button, event); var checked = state.checked
     if transition.activated:
@@ -152,45 +165,88 @@ export fn control_toggle_event(state: ToggleState, event: events_api::InputEvent
     focused: transition.state.focused,
     hovered: transition.state.hovered,
     pressed: transition.state.pressed,
+    pressed_button_id: transition.state.pressed_button_id,
     checked: checked,
 },
     changed: transition.activated,
 }
 
 export fn text_input(value: String, enabled: Bool) -> TextInputState:
-    TextInputState { value: value, composition: "", enabled: enabled, focused: false, changed: false }
+    TextInputState { value: value, composition: "", cursor: string_api::string_len(value), enabled: enabled, focused: false, changed: false }
 
 export fn focus_text_input(state: TextInputState, focused: Bool) -> TextInputState:
     TextInputState {
     value: state.value,
     composition: "",
+    cursor: state.cursor,
     enabled: state.enabled,
     focused: focused,
     changed: state.changed,
 }
 
 export fn text_input_event(state: TextInputState, event: events_api::InputEvent) -> TextInputState:
-    var value = state.value; var composition = state.composition; var changed = false
+    var value = state.value; var composition = state.composition; var cursor = state.cursor; var changed = false
+    let value_length = string_api::string_len(value)
+    if cursor < 0:
+        cursor = 0
+    if cursor > value_length:
+        cursor = value_length
     match event:
         TextInput(text):
             if state.enabled && state.focused:
-                value = value + text; composition = ""; changed = true
+                let before = text_prefix(value, cursor)
+                let after = text_suffix(value, cursor)
+                value = before + text + after
+                cursor = cursor + string_api::string_len(text)
+                composition = ""; changed = true
         ImeComposition(text):
             if state.enabled && state.focused:
                 composition = text
         KeyDown(key):
-            if state.enabled && state.focused && key == "Backspace":
-                if value.length > 0:
-                    value = string_pop_api.string_prefix_without_last(value); changed = true
+            if state.enabled && state.focused:
+                if key == "Left":
+                    if cursor > 0:
+                        cursor = cursor - 1
+                if key == "Right":
+                    if cursor < value_length:
+                        cursor = cursor + 1
+                if key == "Home":
+                    cursor = 0
+                if key == "End":
+                    cursor = value_length
+                if key == "Backspace" && cursor > 0:
+                    value = text_prefix(value, cursor - 1) + text_suffix(value, cursor)
+                    cursor = cursor - 1; changed = true
+                if key == "Delete" && cursor < value_length:
+                    value = text_prefix(value, cursor) + text_suffix(value, cursor + 1)
+                    changed = true
+                if key == "Escape":
+                    composition = ""
         _:
             changed = false
     TextInputState {
     value: value,
     composition: composition,
+    cursor: cursor,
     enabled: state.enabled,
     focused: state.focused,
     changed: changed,
 }
+
+fn text_prefix(value: String, length: Int) -> String:
+    var result = ""; var index = 0
+    while index < length:
+        result = result + string_format_api::format_char(value[index])
+        index = index + 1
+    result
+
+fn text_suffix(value: String, start: Int) -> String:
+    let length = string_api::string_len(value)
+    var result = ""; var index = start
+    while index < length:
+        result = result + string_format_api::format_char(value[index])
+        index = index + 1
+    result
 
 export fn control_modal(title: String, body: String, dismissible: Bool) -> ModalState:
     ModalState { title: title, body: body, open: false, dismissible: dismissible, outcome: "" }

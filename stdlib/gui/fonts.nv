@@ -1,0 +1,44 @@
+//! Explicit system-font ownership over the active Windows GUI window.
+
+import gui::assets as assets_api
+import gui::windows as windows_api
+import strings::string as string_api
+
+export fn acquire(spec: assets_api::FontSpec) -> Result<Int32, String>:
+    if spec.source == System:
+        windows_api::create_font(spec.family, spec.size, spec.weight, spec.italic)
+    else:
+        if !supports_native_font_file(spec.path):
+            Err("Windows bundled fonts support TrueType (.ttf) and OpenType (.otf) files only")
+        else:
+            windows_api::create_bundled_font(spec.family, spec.path, spec.size, spec.weight, spec.italic)
+
+export fn release(font_id: Int32) -> Result<Bool, String>:
+    let status = windows_api::release_font(font_id)
+    if status == 0:
+        Ok(true)
+    else:
+        Err("native font release failed ({status})")
+
+export fn draw(font_id: Int32, x: Int, y: Int, text: String, red: Int, green: Int, blue: Int) -> Result<Bool, String>:
+    let status = windows_api::draw_text_with_font(x, y, text, red, green, blue, font_id)
+    if status == 0:
+        Ok(true)
+    else:
+        Err("native font draw failed ({status})")
+
+fn supports_native_font_file(path: String) -> Bool:
+    ends_with(path, ".ttf") || ends_with(path, ".otf") || ends_with(path, ".TTF") || ends_with(path, ".OTF")
+
+fn ends_with(value: String, suffix: String) -> Bool:
+    let value_length = string_api::string_len(value)
+    let suffix_length = string_api::string_len(suffix)
+    if value_length < suffix_length:
+        false
+    else:
+        var index = 0; var matches = true
+        while index < suffix_length:
+            if value[value_length - suffix_length + index] != suffix[index]:
+                matches = false
+            index = index + 1
+        matches

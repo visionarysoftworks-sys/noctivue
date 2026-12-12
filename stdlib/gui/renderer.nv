@@ -1,0 +1,70 @@
+//! Theme-aware drawing for the platform-neutral widget catalog.
+
+import gui::canvas as canvas
+import gui::geometry as geometry
+import gui::widget as widget_api
+
+export fn commands_for_widget(widget: widget_api::Widget) -> Result<[canvas::DrawCommand], String>:
+    if !widget.state.visible:
+        Ok([])
+    else:
+        if !geometry::valid_hit_rect(widget.bounds):
+            Err("cannot render a widget with invalid or empty bounds")
+        else:
+            match text_position(widget):
+                Err(error): Err(error)
+                Ok(position): build_widget_commands(widget, position)
+
+fn build_widget_commands(widget: widget_api::Widget, position: canvas::Point) -> Result<[canvas::DrawCommand], String>:
+    var commands = [PushClip(widget.bounds)]
+    let surface = !is_text_role(widget.role)
+    if surface:
+        commands = list_append_builtin(commands, FillRect(widget.bounds, widget.style.background))
+        let right = widget.bounds.origin.x + widget.bounds.width - 1
+        let bottom = widget.bounds.origin.y + widget.bounds.height - 1
+        commands = list_append_builtin(commands, FillRect(canvas::rect(widget.bounds.origin.x, widget.bounds.origin.y, widget.bounds.width, 1), widget.style.border))
+        commands = list_append_builtin(commands, FillRect(canvas::rect(widget.bounds.origin.x, bottom, widget.bounds.width, 1), widget.style.border))
+        commands = list_append_builtin(commands, FillRect(canvas::rect(widget.bounds.origin.x, widget.bounds.origin.y, 1, widget.bounds.height), widget.style.border))
+        commands = list_append_builtin(commands, FillRect(canvas::rect(right, widget.bounds.origin.y, 1, widget.bounds.height), widget.style.border))
+    if is_toggle_role(widget.role):
+        let marker_x = widget.bounds.origin.x + 4
+        let marker_y = widget.bounds.origin.y + 4
+        var marker_color = widget.style.border
+        if widget.state.checked:
+            marker_color = widget.style.foreground
+        commands = list_append_builtin(commands, FillRect(canvas::rect(marker_x, marker_y, 8, 8), marker_color))
+    let label = display_text(widget)
+    if label != "":
+        commands = list_append_builtin(commands, Text(position, label, widget.style.foreground))
+    commands = list_append_builtin(commands, PopClip)
+    Ok(commands)
+
+fn text_position(widget: widget_api::Widget) -> Result<canvas::Point, String>:
+    match geometry::checked_add(widget.bounds.origin.x, widget.style.padding.left):
+        Err(error): Err(error)
+        Ok(x):
+            match geometry::checked_add(widget.bounds.origin.y, widget.style.padding.top):
+                Err(error): Err(error)
+                Ok(y): Ok(canvas::point(x, y))
+
+fn is_text_role(role: widget_api::AccessibilityRole) -> Bool:
+    match role:
+        StaticText: true
+        HeadingRole: true
+        _: false
+
+fn is_toggle_role(role: widget_api::AccessibilityRole) -> Bool:
+    match role:
+        CheckBoxRole: true
+        RadioButtonRole: true
+        SwitchRole: true
+        _: false
+
+fn display_text(widget: widget_api::Widget) -> String:
+    if widget.text != "":
+        widget.text
+    else:
+        if widget.state.value != "":
+            widget.state.value
+        else:
+            widget.state.placeholder
