@@ -1,0 +1,46 @@
+//! Owned BMP image resources for the Windows GDI backend.
+//! Paths are relative to the process working directory; PNG, JPEG, and other
+//! formats are not supported by this backend.
+
+import gui::assets as assets_api
+import gui::windows as windows_api
+import strings::string as string_api
+
+export fn acquire(asset: assets_api::Asset) -> Result<Int32, String>:
+    if asset.kind != Image:
+        Err("Windows image acquisition requires an image asset")
+    else:
+        if asset.source != Bundled:
+            Err("Windows image acquisition requires a bundled image asset")
+        else:
+            if !ends_with(asset.path, ".bmp") && !ends_with(asset.path, ".BMP"):
+                Err("Windows bundled images support BMP files only")
+            else:
+                windows_api::load_image(asset.path)
+
+export fn release(image_id: Int32) -> Result<Bool, String>:
+    let status = windows_api::release_image(image_id)
+    if status == 0:
+        Ok(true)
+    else:
+        Err("native image release failed ({status})")
+
+export fn draw(image_id: Int32, x: Int, y: Int, width: Int, height: Int) -> Result<Bool, String>:
+    let status = windows_api::draw_image(image_id, x, y, width, height)
+    if status == 0:
+        Ok(true)
+    else:
+        Err("native image draw failed ({status})")
+
+fn ends_with(value: String, suffix: String) -> Bool:
+    let value_length = string_api::string_len(value)
+    let suffix_length = string_api::string_len(suffix)
+    if value_length < suffix_length:
+        false
+    else:
+        var index = 0; var matches = true
+        while index < suffix_length:
+            if value[value_length - suffix_length + index] != suffix[index]:
+                matches = false
+            index = index + 1
+        matches

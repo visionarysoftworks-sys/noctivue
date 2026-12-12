@@ -1,3 +1,5 @@
+import gui::application as gui_application
+import gui::events as gui_events
 import gui::theme as gui_theme
 import gui::windows as gui_windows
 
@@ -14,6 +16,9 @@ fn render(message: String, theme: gui_theme::Theme) -> Int32:
     let status = gui_windows.draw_text(48, 92, message, 180, 190, 202)
     if status != 0:
         return status
+    let field_label = gui_windows.draw_text(48, 178, "Name", 180, 190, 202)
+    if field_label != 0:
+        return field_label
     gui_windows.present()
 
 main():
@@ -25,22 +30,51 @@ main():
     if button != 0:
         println("ui-m2: button creation failed ({button})"); gui_windows.close()
         return
+    let input = gui_windows.add_text_input(2, 48, 198, 280, 32, "")
+    if input != 0:
+        println("ui-m2: text input creation failed ({input})"); gui_windows.close()
+        return
+    let focused = gui_windows.focus_control(2)
+    if focused != 0:
+        println("ui-m2: text input focus failed ({focused})"); gui_windows.close()
+        return
     let first_frame = render("Ready - click Save or close the window", theme)
     if first_frame != 0:
         println("ui-m2: initial frame failed ({first_frame})"); gui_windows.close()
         return
-    var running = true; var saved = false; var event: Int32 = 0
+    var running = true; var saved = false
     while running:
-        event = gui_windows.poll_event()
-        if event == -1:
-            running = false
-        else if event == 1:
-            if !saved:
-                let frame = render("Saved - native button input received", theme)
-                if frame != 0:
-                    println("ui-m2: redraw failed ({frame})"); running = false
-                else:
-                    saved = true
-        else if event == -2:
-            println("ui-m2: native event loop failed"); running = false
+        match gui_windows.poll_event():
+            Err(error):
+                println("ui-m2: native event loop failed: {error}"); running = false
+            Ok(result):
+                match result:
+                    None:
+                        running = true
+                    Some(event):
+                        if gui_application.should_close(event):
+                            running = false
+                        else:
+                            match gui_events.activated_control_id(event):
+                                Some(id):
+                                    if id == 1 && !saved:
+                                        match gui_windows.text_input_value(2):
+                                            Ok(value):
+                                                let hidden = gui_windows.set_control_visible(2, false)
+                                                if hidden != 0:
+                                                    println("ui-m2: text input hide failed ({hidden})"); running = false
+                                                else:
+                                                    let disabled = gui_windows.set_control_enabled(1, false)
+                                                    if disabled != 0:
+                                                        println("ui-m2: save button disable failed ({disabled})"); running = false
+                                                    else:
+                                                        let frame = render("Saved: {value}", theme)
+                                                        if frame != 0:
+                                                            println("ui-m2: redraw failed ({frame})"); running = false
+                                                        else:
+                                                            saved = true
+                                            Err(error):
+                                                println("ui-m2: text input read failed: {error}"); running = false
+                                None:
+                                    running = true
     gui_windows.close()

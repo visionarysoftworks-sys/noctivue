@@ -5,10 +5,10 @@ programs.
 
 | Module | Responsibility |
 | --- | --- |
-| `application.nv` | Application lifecycle and close-event handling |
+| `application.nv` | Managed static-window lifecycle and close-event handling |
 | `window.nv` | Window configuration and state |
 | `events.nv` | Window, keyboard, text, and pointer events |
-| `canvas.nv` | Colors, geometry, and retained draw commands |
+| `canvas.nv` | Colors, geometry, retained draw commands, and clip scopes |
 | `layout.nv` | Constraints, flex sizing, insets, and deterministic linear slots |
 | `hit_test.nv` | Clipping intersections, topmost pointer targeting, and DPI conversion |
 | `controls.nv` | Button/toggle/text-input/modal state transitions and keyboard focus order |
@@ -24,27 +24,39 @@ programs.
 | `accessibility.nv` | Focus-target checks and app-wide accessibility preferences |
 | `data.nv` | Sorting and pagination state |
 | `assets.nv` | Asset catalog plus system/bundled font specifications |
-| `windows.nv` | Windows-native window, drawing, button, and event-loop adapter |
+| `fonts.nv` | Explicit system-font acquire, draw, and release on Windows |
+| `windows.nv` | Windows-native window, widget drawing, blocking event wait, and controls |
+| `renderer.nv` | Platform-neutral widget-to-draw-command generation |
+| `retained.nv` | Parent-ordered retained nodes with cached layout and draw lists |
 
 The platform-neutral modules describe GUI state and intent; they are not a
-claim that every catalogued widget is currently rendered or interactive. The
-GUI standard-library prerequisite, including dirty-state/layout caching,
-ownership rules, and acceptance gates before remaining UI-M2 adapters, is
-tracked in `docs/IMPLEMENTATION_PLAN.md` §11 and `docs/UI_SPEC.md` §7. On
-Windows,
-`windows.nv` connects to the native runtime backend: GDI renders retained
-rectangles and text, while standard Win32 push buttons provide native
-accessibility and keyboard focus. The event loop reports button IDs and window
-closure. The first adapter supports one native window per process; operations
-return zero on success and a nonzero Win32 status on failure. Other platform
-adapters are not implemented yet.
+claim that every catalogued widget is currently rendered or interactive.
+`renderer.nv` creates clipped basic surfaces, borders, labels, and toggle
+markers. `retained.nv` caches layout and draw lists and supports subtree
+invalidation. Windows `render_widgets` submits those basic visuals through GDI;
+the static `application.run(...)` opens a window, renders once, waits without
+busy-spinning, and closes on a close event. It does not yet expose an
+application event callback, rerender on state changes, or make the whole widget
+catalog interactive. The first adapter supports one native window per process;
+operations return zero on success and a nonzero Win32 status on failure. Other
+platform adapters are not implemented yet.
 
-The current core has headless layout/hit-test/control/pipeline models, not a
-retained widget-tree layout cache or subtree invalidation engine. Resource
-catalog entries are descriptions rather than acquired native resources, and
-the Windows adapter still requires an explicit application loop; `ui.run(...)`,
-deterministic native-resource ownership, and broader normalized OS input remain
-open stdlib gates.
+The Windows drawing API supports nested `push_clip` / `pop_clip` scopes.
+Unbalanced scopes are explicit frame errors and are never silently discarded.
+Geometry and layout APIs validate rectangles, constrain overflow-prone math,
+and expose checked hit-testing and clipping operations.
+The frame model consumes layout invalidation after layout resolution while
+preserving the resulting paint invalidation. Text-input state supports a
+character-indexed caret, insertion, Left/Right/Home/End navigation, and
+Backspace/Delete. Range-based slider, number-field, and progress-bar
+constructors return `Result`; inverted ranges are explicit errors and values
+outside a valid range are clamped.
+
+The retained-tree cache currently has headless contract coverage, but is not
+connected to the managed Windows loop. Private fonts and BMP images have
+explicit Windows ownership APIs; broader image formats and cross-platform
+resource backends remain open. Live interactive Win64 acceptance—especially
+DPI changes and active IME composition—has not been performed.
 
 `examples/ui_m2/lib/main.nv` is a runnable Windows app that renders a themed
 screen and updates it after a native button event.

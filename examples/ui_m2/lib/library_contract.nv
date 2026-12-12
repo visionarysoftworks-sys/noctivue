@@ -4,7 +4,9 @@ import gui::canvas as gui_canvas
 import gui::controls as controls
 import gui::data as data
 import gui::design as design
+import gui::events as gui_events
 import gui::feedback as feedback_api
+import gui::geometry as geometry
 import gui::forms as gui_forms
 import gui::hit_test as hit_test_api
 import gui::layout as layout_api
@@ -12,6 +14,8 @@ import gui::motion as motion_api
 import gui::navigation as gui_navigation
 import gui::pipeline as pipeline
 import gui::responsive as gui_responsive
+import gui::renderer as gui_renderer
+import gui::retained as retained
 import gui::widget as gui_widget
 
 main():
@@ -89,10 +93,43 @@ main():
     gui_widget.accessibility_name(widget_search) == "Search",
     "search constructor should expose its label",
 )
-    assert(widget_slider.state.value == "4", "slider should retain its selected value")
-    assert(widget_number.state.value == "2", "number field should retain its selected value")
-    assert(widget_progress.state.value == "50", "progress bar should retain its value")
+    match widget_slider:
+        Ok(widget):
+            assert(widget.state.value == "4", "slider should retain its selected value")
+        Err(message):
+            assert(false, "valid slider range was rejected: {message}")
+    match widget_number:
+        Ok(widget):
+            assert(widget.state.value == "2", "number field should retain its selected value")
+        Err(message):
+            assert(false, "valid number range was rejected: {message}")
+    match widget_progress:
+        Ok(widget):
+            assert(widget.state.value == "50", "progress bar should retain its value")
+        Err(message):
+            assert(false, "valid progress range was rejected: {message}")
+    match gui_widget.slider(bounds, "Invalid", 10, 0, 4):
+        Ok(_):
+            assert(false, "an invalid widget range must not silently construct")
+        Err(_):
+            assert(true, "an invalid widget range should return an error")
     assert(widget_column.text == "Name", "table column should retain its heading")
+    match gui_renderer.commands_for_widget(widget_button):
+        Ok(commands):
+            assert(commands.length == 8, "button widgets should produce clipped fill, border, and text commands")
+        Err(message):
+            assert(false, "button rendering should succeed: {message}")
+    let hidden_widget = gui_widget.with_visible(widget_button, false)
+    match gui_renderer.commands_for_widget(hidden_widget):
+        Ok(commands):
+            assert(commands.length == 0, "hidden widgets should not emit draw commands")
+        Err(message):
+            assert(false, "hidden widgets should render as an empty draw list: {message}")
+    match gui_renderer.commands_for_widget(gui_widget.button(gui_canvas.rect(0, 0, 0, 10), "Invalid")):
+        Ok(_):
+            assert(false, "invalid widget geometry must fail rendering")
+        Err(_):
+            assert(true, "invalid widget geometry should return an error")
     assert(
     widget_key_value.text == "Status: Ready",
     "key-value widget should combine its label and value",
@@ -124,25 +161,110 @@ main():
             assert(size == 125, "flex growth should use the declared weight")
         Err(message):
             assert(false, "valid flex size failed: {message}")
-    let clipped = hit_test_api.intersection(gui_canvas.rect(0, 0, 10, 10), gui_canvas.rect(5, 5, 10, 10))
-    assert(
+    match hit_test_api.intersection(gui_canvas.rect(0, 0, 10, 10), gui_canvas.rect(5, 5, 10, 10)):
+        Ok(clipped):
+            assert(
     clipped.origin.x == 5 && clipped.origin.y == 5 && clipped.width == 5 && clipped.height == 5,
     "clip intersection should use shared geometry",
 )
+        Err(message):
+            assert(false, "valid clip intersection failed: {message}")
+    assert(
+    !geometry::valid_rect(gui_canvas.rect(9223372036854775807, 0, 1, 1)),
+    "rectangles whose right edge overflows should be rejected",
+)
+    match layout_api.linear_slot(gui_canvas.rect(0, 0, 100, 20), Horizontal, 9223372036854775807, 3, 0):
+        Ok(_):
+            assert(false, "overflowing layout gaps should be rejected")
+        Err(_):
+            assert(true, "overflowing layout gaps should be rejected")
     assert(
     hit_test_api.contains(gui_canvas.rect(0, 0, 10, 10), 0, 0) && !hit_test_api.contains(gui_canvas.rect(0, 0, 10, 10), 10, 5),
     "hit testing should include top-left and exclude right/bottom edges",
 )
+    match gui_events.decode_native_event(21, 12, 34, 1, ""):
+        Ok(event):
+            assert(
+    gui_events.event_name(event) == "input.pointer_down",
+    "native pointer events should decode to their typed event names",
+)
+            match gui_events.pointer_button(event):
+                Some(button):
+                    assert(gui_events.pointer_button_name(button) == "primary", "native pointer button identity should be preserved")
+                None:
+                    assert(false, "pointer-down event should preserve its button identity")
+        Err(message):
+            assert(false, "pointer event decoding failed: {message}")
+    match gui_events.decode_native_event(22, 12, 34, 3, ""):
+        Ok(event):
+            match gui_events.pointer_button(event):
+                Some(button):
+                    assert(gui_events.pointer_button_name(button) == "middle", "middle-button releases should retain their button identity")
+                None:
+                    assert(false, "pointer-up event should preserve its button identity")
+        Err(message):
+            assert(false, "middle-button event decoding failed: {message}")
+    match gui_events.decode_native_event(21, 12, 34, 99, ""):
+        Ok(_):
+            assert(false, "unknown native pointer buttons should be rejected")
+        Err(_):
+            assert(true, "unknown native pointer buttons should be rejected")
+    match gui_events.decode_native_event(3, 800, 600, 0, ""):
+        Ok(event):
+            assert(
+    gui_events.event_name(event) == "window.resized",
+    "native resize events should decode to typed window events",
+)
+        Err(message):
+            assert(false, "resize event decoding failed: {message}")
+    match gui_events.decode_native_event(14, 0, 0, 0, "compose"):
+        Ok(event):
+            assert(
+    gui_events.event_name(event) == "input.ime_composition",
+    "IME composition should be preserved as a typed input event",
+)
+        Err(message):
+            assert(false, "IME event decoding failed: {message}")
+    match gui_events.decode_native_event(5, 7, 0, 0, ""):
+        Ok(event):
+            match gui_events.activated_control_id(event):
+                Some(id):
+                    assert(id == 7, "native control activation should preserve its id")
+                None:
+                    assert(false, "control activation should expose its id")
+        Err(message):
+            assert(false, "control event decoding failed: {message}")
+    match gui_events.decode_native_event(6, 8, 0, 0, ""):
+        Ok(event):
+            match gui_events.changed_control_id(event):
+                Some(id):
+                    assert(id == 8, "native text changes should identify their control")
+                None:
+                    assert(false, "text change should expose its control id")
+        Err(message):
+            assert(false, "text change decoding failed: {message}")
+    match gui_events.decode_native_event(2, 0, 0, 0, ""):
+        Ok(event):
+            assert(gui_events.is_closed(event), "native close events should request shutdown")
+        Err(message):
+            assert(false, "close event decoding failed: {message}")
+    match gui_events.decode_native_event(99, 0, 0, 0, ""):
+        Ok(_):
+            assert(false, "unknown native event kinds should be rejected")
+        Err(_):
+            assert(true, "unknown native event kinds should return an error")
     let regions = [
     HitRegion { id: 1, bounds: gui_canvas.rect(0, 0, 30, 30), z_index: 1, enabled: true },
     HitRegion { id: 2, bounds: gui_canvas.rect(10, 10, 30, 30), z_index: 2, enabled: true },
     HitRegion { id: 3, bounds: gui_canvas.rect(10, 10, 30, 30), z_index: 3, enabled: false },
 ]
-    match hit_test_api.topmost(regions, 15, 15):
-        Some(id):
+    match hit_test_api.topmost_checked(regions, 15, 15):
+        Ok(Some(id)):
             assert(id == 2, "hit-testing should pick the enabled topmost region")
-        None:
+        Ok(None):
             assert(false, "hit-testing missed an enabled region")
+        Err(message):
+            assert(false, "valid hit-test failed: {message}")
     match hit_test_api.logical_to_physical(96, 144):
         Ok(value):
             assert(value == 144, "DPI conversion should map logical units to physical pixels")
@@ -153,10 +275,21 @@ main():
             assert(false, "invalid DPI should be rejected")
         Err(_):
             assert(true, "invalid DPI should be rejected")
+    match hit_test_api.logical_to_physical(9223372036854775807, 768):
+        Ok(_):
+            assert(false, "DPI conversion overflow should be rejected")
+        Err(_):
+            assert(true, "DPI conversion overflow should be rejected")
     let button_start = controls.control_button(bounds, true)
-    let button_down = controls.control_button_event(button_start, PointerDown(20, 20))
-    let button_up = controls.control_button_event(button_down.state, PointerUp(20, 20))
+    let button_down = controls.control_button_event(button_start, PointerDown(20, 20, gui_events::primary_pointer_button()))
+    let button_up = controls.control_button_event(button_down.state, PointerUp(20, 20, gui_events::primary_pointer_button()))
     assert(button_up.activated, "pointer down/up on an enabled button should activate it")
+    let secondary_down = controls.control_button_event(button_start, PointerDown(20, 20, gui_events::secondary_pointer_button()))
+    let secondary_up = controls.control_button_event(secondary_down.state, PointerUp(20, 20, gui_events::secondary_pointer_button()))
+    assert(!secondary_up.activated, "secondary pointer buttons must not activate push buttons")
+    let primary_down = controls.control_button_event(button_start, PointerDown(20, 20, gui_events::primary_pointer_button()))
+    let mismatched_up = controls.control_button_event(primary_down.state, PointerUp(20, 20, gui_events::secondary_pointer_button()))
+    assert(!mismatched_up.activated && mismatched_up.state.pressed, "a different button release must not complete the active press")
     let keyboard_button = controls.focus_button(controls.control_button(bounds, true), true)
     let key_down = controls.control_button_event(keyboard_button, KeyDown("Enter"))
     let key_up = controls.control_button_event(key_down.state, KeyUp("Enter"))
@@ -187,8 +320,8 @@ main():
         None:
             assert(true, "empty focus traversal should be explicit")
     let toggle_start = controls.control_toggle(bounds, true, false)
-    let toggle_down = controls.control_toggle_event(toggle_start, PointerDown(20, 20))
-    let toggle_up = controls.control_toggle_event(toggle_down.state, PointerUp(20, 20))
+    let toggle_down = controls.control_toggle_event(toggle_start, PointerDown(20, 20, gui_events::primary_pointer_button()))
+    let toggle_up = controls.control_toggle_event(toggle_down.state, PointerUp(20, 20, gui_events::primary_pointer_button()))
     assert(
     toggle_up.state.checked && toggle_up.changed,
     "toggle activation should update checked state",
@@ -200,6 +333,20 @@ main():
     editor_erased.value == "a" && editor_erased.changed,
     "text input should accept text and delete one character",
 )
+    let editor_middle = controls.text_input_event(
+    controls.focus_text_input(controls.text_input("ac", true), true),
+    KeyDown("Left"),
+)
+    let editor_inserted = controls.text_input_event(
+    editor_middle,
+    TextInput("b"),
+)
+    assert(
+    editor_inserted.value == "abc" && editor_inserted.cursor == 2,
+    "text input should insert at the caret",
+)
+    let editor_deleted = controls.text_input_event(editor_inserted, KeyDown("Delete"))
+    assert(editor_deleted.value == "ab", "Delete should remove the character after the caret")
     let modal_start = controls.show_modal(controls.control_modal("Confirm", "Proceed?", true))
     match controls.confirm_modal(modal_start, "callback failed"):
         Err(message):
@@ -247,6 +394,7 @@ main():
             frame = next
         Err(message):
             assert(false, "layout resolution failed: {message}")
+    assert(!frame.dirty.layout && frame.dirty.paint, "resolved layout should clear layout dirtiness but retain paint invalidation")
     match pipeline.build_draw_list(frame):
         Ok(next):
             frame = next
@@ -389,4 +537,67 @@ main():
             assert(true, "ordinary filenames containing adjacent dots should be accepted")
         Err(message):
             assert(false, "ordinary dotted filenames should be accepted: {message}")
+    let node_constraints = layout_api.box_constraints(0, 1000, 0, 1000)
+    var tree = retained.empty()
+    match retained.add_node(
+    tree,
+    1,
+    0,
+    gui_widget.panel(bounds),
+    layout_api.horizontal_layout(4, 2),
+    node_constraints,
+):
+        Ok(next):
+            tree = next
+        Err(message):
+            assert(false, "retained root should be added: {message}")
+    match retained.add_node(
+    tree,
+    2,
+    1,
+    gui_widget.button(bounds, "Cached"),
+    layout_api.horizontal_layout(0, 0),
+    node_constraints,
+):
+        Ok(next):
+            tree = next
+        Err(message):
+            assert(false, "retained child should be added after its parent: {message}")
+    match retained.resolve_retained_layout(tree, gui_canvas.rect(0, 0, 200, 80)):
+        Ok(next):
+            tree = next
+        Err(message):
+            assert(false, "retained layout should resolve: {message}")
+    assert(tree.layout_passes == 2, "initial retained layout should compute root and child")
+    match retained.resolve_retained_layout(tree, gui_canvas.rect(0, 0, 200, 80)):
+        Ok(next):
+            tree = next
+        Err(message):
+            assert(false, "clean retained layout should resolve from cache: {message}")
+    assert(tree.layout_passes == 2 && tree.layout_cache_hits == 2, "unchanged retained nodes should reuse cached layout")
+    var retained_command_count = 0
+    match retained.build_retained_draw_list(tree):
+        Ok(frame):
+            retained_command_count = frame.commands.length
+            tree = frame.tree
+        Err(message):
+            assert(false, "retained draw list should build: {message}")
+    assert(tree.draw_rebuilds == 2 && retained_command_count > 0, "initial retained draw list should cache each node")
+    match retained.build_retained_draw_list(tree):
+        Ok(frame):
+            tree = frame.tree
+        Err(message):
+            assert(false, "cached retained draw list should rebuild: {message}")
+    assert(tree.draw_rebuilds == 2 && tree.draw_cache_hits == 2, "unchanged retained draw commands should be reused")
+    match retained.invalidate_subtree(tree, 1, pipeline.paint_dirty()):
+        Ok(next):
+            tree = next
+        Err(message):
+            assert(false, "retained subtree invalidation should find its root: {message}")
+    match retained.build_retained_draw_list(tree):
+        Ok(frame):
+            tree = frame.tree
+        Err(message):
+            assert(false, "dirty retained draw commands should rebuild: {message}")
+    assert(tree.draw_rebuilds == 4, "invalidating a parent should invalidate and rebuild its descendants")
     println("ui-m2 library contract ok")

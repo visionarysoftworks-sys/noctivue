@@ -1,5 +1,10 @@
 //! Windows-native GUI adapter backed by the runtime's Win32/GDI host.
 
+import gui::events as events_api
+import gui::canvas as canvas
+import gui::geometry as geometry
+import gui::widget as widget_api
+
 fn noctivue_rt_string_to_cstr(value: String) -> Ptr<Char>:
 
 fn noctivue_rt_cstr_free(value: Ptr<Char>):
@@ -8,15 +13,55 @@ fn noctivue_gui_window_open(title: Ptr<Char>, width: Int, height: Int) -> Int32:
 
 fn noctivue_gui_add_button(id: Int32, x: Int, y: Int, width: Int, height: Int, label: Ptr<Char>) -> Int32:
 
+fn noctivue_gui_add_text_input(id: Int32, x: Int, y: Int, width: Int, height: Int, initial: Ptr<Char>) -> Int32:
+
+fn noctivue_gui_set_control_visible(id: Int32, visible: Int32) -> Int32:
+
+fn noctivue_gui_set_control_enabled(id: Int32, enabled: Int32) -> Int32:
+
+fn noctivue_gui_focus_control(id: Int32) -> Int32:
+
+fn noctivue_gui_set_control_bounds(id: Int32, x: Int, y: Int, width: Int, height: Int) -> Int32:
+
+fn noctivue_gui_text_input_value(id: Int32) -> String:
+
+fn noctivue_gui_text_input_error() -> Int32:
+
+fn noctivue_gui_font_create(family: Ptr<Char>, size: Int, weight: Int, italic: Int32) -> Int32:
+
+fn noctivue_gui_font_create_bundled(family: Ptr<Char>, path: Ptr<Char>, size: Int, weight: Int, italic: Int32) -> Int32:
+
+fn noctivue_gui_font_release(id: Int32) -> Int32:
+
+fn noctivue_gui_image_load(path: Ptr<Char>) -> Int32:
+
+fn noctivue_gui_image_release(id: Int32) -> Int32:
+
+fn noctivue_gui_draw_image(id: Int32, x: Int, y: Int, width: Int, height: Int) -> Int32:
+
 fn noctivue_gui_begin_frame(red: Int, green: Int, blue: Int) -> Int32:
+
+fn noctivue_gui_push_clip(x: Int, y: Int, width: Int, height: Int) -> Int32:
+
+fn noctivue_gui_pop_clip() -> Int32:
 
 fn noctivue_gui_fill_rect(x: Int, y: Int, width: Int, height: Int, red: Int, green: Int, blue: Int) -> Int32:
 
 fn noctivue_gui_draw_text(x: Int, y: Int, text: Ptr<Char>, red: Int, green: Int, blue: Int) -> Int32:
 
+fn noctivue_gui_draw_text_with_font(x: Int, y: Int, text: Ptr<Char>, red: Int, green: Int, blue: Int, font_id: Int32) -> Int32:
+
 fn noctivue_gui_present() -> Int32:
 
-fn noctivue_gui_poll_event() -> Int32:
+fn noctivue_gui_poll_event() -> Int:
+
+fn noctivue_gui_wait_message() -> Int32:
+
+fn noctivue_gui_event_value(index: Int) -> Int:
+
+fn noctivue_gui_event_text() -> String:
+
+fn noctivue_gui_event_error() -> Int32:
 
 fn noctivue_gui_window_close() -> Int32:
 
@@ -36,10 +81,136 @@ export fn add_button(id: Int32, x: Int, y: Int, width: Int, height: Int, label: 
         noctivue_rt_cstr_free(label_cstr)
     status
 
+export fn add_text_input(id: Int32, x: Int, y: Int, width: Int, height: Int, initial: String) -> Int32:
+    var status: Int32 = 0
+    unsafe:
+        let initial_cstr = noctivue_rt_string_to_cstr(initial)
+        status = noctivue_gui_add_text_input(id, x, y, width, height, initial_cstr)
+        noctivue_rt_cstr_free(initial_cstr)
+    status
+
+export fn set_control_visible(id: Int32, visible: Bool) -> Int32:
+    var native_visible: Int32 = 0
+    if visible:
+        native_visible = 1
+    var status: Int32 = 0
+    unsafe:
+        status = noctivue_gui_set_control_visible(id, native_visible)
+    status
+
+export fn set_control_enabled(id: Int32, enabled: Bool) -> Int32:
+    var native_enabled: Int32 = 0
+    if enabled:
+        native_enabled = 1
+    var status: Int32 = 0
+    unsafe:
+        status = noctivue_gui_set_control_enabled(id, native_enabled)
+    status
+
+export fn focus_control(id: Int32) -> Int32:
+    var status: Int32 = 0
+    unsafe:
+        status = noctivue_gui_focus_control(id)
+    status
+
+export fn set_control_bounds(id: Int32, x: Int, y: Int, width: Int, height: Int) -> Int32:
+    var status: Int32 = 0
+    unsafe:
+        status = noctivue_gui_set_control_bounds(id, x, y, width, height)
+    status
+
+export fn text_input_value(id: Int32) -> Result<String, String>:
+    var value: String = ""
+    var error: Int32 = 0
+    unsafe:
+        value = noctivue_gui_text_input_value(id)
+        error = noctivue_gui_text_input_error()
+    if error != 0:
+        Err("native text input read failed ({error})")
+    else:
+        Ok(value)
+
+export fn create_font(family: String, size: Int, weight: Int, italic: Bool) -> Result<Int32, String>:
+    var native_italic: Int32 = 0
+    if italic:
+        native_italic = 1
+    var font_id: Int32 = 0
+    unsafe:
+        let family_cstr = noctivue_rt_string_to_cstr(family)
+        font_id = noctivue_gui_font_create(family_cstr, size, weight, native_italic)
+        noctivue_rt_cstr_free(family_cstr)
+    if font_id < 0:
+        Err("native font creation failed ({font_id})")
+    else:
+        Ok(font_id)
+
+export fn create_bundled_font(family: String, path: String, size: Int, weight: Int, italic: Bool) -> Result<Int32, String>:
+    var native_italic: Int32 = 0
+    if italic:
+        native_italic = 1
+    var font_id: Int32 = 0
+    unsafe:
+        let family_cstr = noctivue_rt_string_to_cstr(family)
+        let path_cstr = noctivue_rt_string_to_cstr(path)
+        font_id = noctivue_gui_font_create_bundled(family_cstr, path_cstr, size, weight, native_italic)
+        noctivue_rt_cstr_free(family_cstr)
+        noctivue_rt_cstr_free(path_cstr)
+    if font_id < 0:
+        Err("bundled font acquisition failed ({font_id})")
+    else:
+        Ok(font_id)
+
+export fn release_font(font_id: Int32) -> Int32:
+    var status: Int32 = 0
+    unsafe:
+        status = noctivue_gui_font_release(font_id)
+    status
+
+export fn load_image(path: String) -> Result<Int32, String>:
+    var image_id: Int32 = 0
+    unsafe:
+        let path_cstr = noctivue_rt_string_to_cstr(path)
+        image_id = noctivue_gui_image_load(path_cstr)
+        noctivue_rt_cstr_free(path_cstr)
+    if image_id < 0:
+        Err("bundled image acquisition failed ({image_id})")
+    else:
+        Ok(image_id)
+
+export fn release_image(image_id: Int32) -> Int32:
+    var status: Int32 = 0
+    unsafe:
+        status = noctivue_gui_image_release(image_id)
+    status
+
+export fn draw_image(image_id: Int32, x: Int, y: Int, width: Int, height: Int) -> Int32:
+    var status: Int32 = 0
+    unsafe:
+        status = noctivue_gui_draw_image(image_id, x, y, width, height)
+    status
+
 export fn begin_frame(red: Int, green: Int, blue: Int) -> Int32:
     var status: Int32 = 0
     unsafe:
         status = noctivue_gui_begin_frame(red, green, blue)
+    status
+
+export fn begin_native_frame(color: canvas::Color) -> Int32:
+    var status: Int32 = 0
+    unsafe:
+        status = noctivue_gui_begin_frame(color.red, color.green, color.blue)
+    status
+
+export fn push_clip(x: Int, y: Int, width: Int, height: Int) -> Int32:
+    var status: Int32 = 0
+    unsafe:
+        status = noctivue_gui_push_clip(x, y, width, height)
+    status
+
+export fn pop_clip() -> Int32:
+    var status: Int32 = 0
+    unsafe:
+        status = noctivue_gui_pop_clip()
     status
 
 export fn fill_rect(x: Int, y: Int, width: Int, height: Int, red: Int, green: Int, blue: Int) -> Int32:
@@ -56,17 +227,126 @@ export fn draw_text(x: Int, y: Int, text: String, red: Int, green: Int, blue: In
         noctivue_rt_cstr_free(text_cstr)
     status
 
+export fn draw_text_with_font(x: Int, y: Int, text: String, red: Int, green: Int, blue: Int, font_id: Int32) -> Int32:
+    var status: Int32 = 0
+    unsafe:
+        let text_cstr = noctivue_rt_string_to_cstr(text)
+        status = noctivue_gui_draw_text_with_font(x, y, text_cstr, red, green, blue, font_id)
+        noctivue_rt_cstr_free(text_cstr)
+    status
+
 export fn present() -> Int32:
     var status: Int32 = 0
     unsafe:
         status = noctivue_gui_present()
     status
 
-export fn poll_event() -> Int32:
-    var event: Int32 = 0
+export fn render_widgets(widgets: [widget_api::Widget], background: canvas::Color) -> Result<Bool, String>:
+    var status = begin_frame(background.red, background.green, background.blue)
+    if status != 0:
+        Err("GUI frame begin failed ({status})")
+    else:
+        for widget in widgets:
+            if status == 0 && widget.state.visible:
+                let area = widget.bounds
+                if !geometry::valid_hit_rect(area):
+                    status = -1
+                else:
+                    status = push_clip(area.origin.x, area.origin.y, area.width, area.height)
+                    if status == 0:
+                        let surface = role_has_surface(widget.role)
+                        if surface:
+                            status = fill_rect(area.origin.x, area.origin.y, area.width, area.height, widget.style.background.red, widget.style.background.green, widget.style.background.blue)
+                        if status == 0 && surface:
+                            let right = area.origin.x + area.width - 1
+                            let bottom = area.origin.y + area.height - 1
+                            status = fill_rect(area.origin.x, area.origin.y, area.width, 1, widget.style.border.red, widget.style.border.green, widget.style.border.blue)
+                            if status == 0:
+                                status = fill_rect(area.origin.x, bottom, area.width, 1, widget.style.border.red, widget.style.border.green, widget.style.border.blue)
+                            if status == 0:
+                                status = fill_rect(area.origin.x, area.origin.y, 1, area.height, widget.style.border.red, widget.style.border.green, widget.style.border.blue)
+                            if status == 0:
+                                status = fill_rect(right, area.origin.y, 1, area.height, widget.style.border.red, widget.style.border.green, widget.style.border.blue)
+                        let toggle = role_is_toggle(widget.role)
+                        if status == 0 && toggle:
+                            var marker = widget.style.border
+                            if widget.state.checked:
+                                marker = widget.style.foreground
+                            status = fill_rect(area.origin.x + 4, area.origin.y + 4, 8, 8, marker.red, marker.green, marker.blue)
+                        var label = widget.text
+                        if label == "":
+                            if widget.state.value != "":
+                                label = widget.state.value
+                            else:
+                                label = widget.state.placeholder
+                        if status == 0 && label != "":
+                            match geometry::checked_add(area.origin.x, widget.style.padding.left):
+                                Err(_):
+                                    status = -1
+                                Ok(text_x):
+                                    match geometry::checked_add(area.origin.y, widget.style.padding.top):
+                                        Err(_):
+                                            status = -1
+                                        Ok(text_y):
+                                            status = draw_text(text_x, text_y, label, widget.style.foreground.red, widget.style.foreground.green, widget.style.foreground.blue)
+                        let pop_status = pop_clip()
+                        if status == 0:
+                            status = pop_status
+        if status != 0:
+            Err("GUI widget rendering failed ({status})")
+        else:
+            let present_status = present()
+            if present_status != 0:
+                Err("GUI frame presentation failed ({present_status})")
+            else:
+                Ok(true)
+
+fn role_has_surface(role: widget_api::AccessibilityRole) -> Bool:
+    match role:
+        StaticText: false
+        HeadingRole: false
+        _: true
+
+fn role_is_toggle(role: widget_api::AccessibilityRole) -> Bool:
+    match role:
+        CheckBoxRole: true
+        RadioButtonRole: true
+        SwitchRole: true
+        _: false
+
+export fn poll_event() -> Result<Option<events_api::GuiEvent>, String>:
+    var kind: Int = 0
     unsafe:
-        event = noctivue_gui_poll_event()
-    event
+        kind = noctivue_gui_poll_event()
+    if kind == 0:
+        Ok(None)
+    else:
+        if kind < 0:
+            Err("native event polling failed ({kind})")
+        else:
+            var first: Int = 0; var second: Int = 0; var third: Int = 0
+            var text: String = ""; var query_error: Int32 = 0
+            unsafe:
+                first = noctivue_gui_event_value(0)
+                second = noctivue_gui_event_value(1)
+                third = noctivue_gui_event_value(2)
+                text = noctivue_gui_event_text()
+                query_error = noctivue_gui_event_error()
+            if query_error != 0:
+                Err("native event payload query failed ({query_error})")
+            else:
+                match events_api::decode_native_event(kind, first, second, third, text):
+                    Ok(event): Ok(Some(event))
+                    Err(error): Err(error)
+
+export fn wait_event() -> Result<Option<events_api::GuiEvent>, String>:
+    var status: Int32 = 0
+    unsafe:
+        status = noctivue_gui_wait_message()
+    if status != 0:
+        Err("native event wait failed ({status})")
+    else:
+        poll_event()
 
 export fn close() -> Int32:
     var status: Int32 = 0

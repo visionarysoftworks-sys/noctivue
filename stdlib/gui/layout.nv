@@ -3,6 +3,8 @@
 //! Layout is represented as plain geometry so a backend or widget system can
 //! choose its own measurement algorithm without exposing native handles.
 
+import gui::geometry as geometry
+
 export enum LayoutDirection:
     Horizontal()
     Vertical()
@@ -45,8 +47,8 @@ export fn constrain_rect(area: Rect, constraints: BoxConstraints) -> Result<Rect
     if !valid_box_constraints(constraints):
         Err("invalid box constraints")
     else:
-        if area.width < 0 || area.height < 0:
-            Err("layout area dimensions cannot be negative")
+        if !geometry::valid_rect(area):
+            Err("layout area is not a valid rectangle")
         else:
             var width = area.width; var height = area.height
             if width < constraints.minimum_width:
@@ -60,46 +62,81 @@ export fn constrain_rect(area: Rect, constraints: BoxConstraints) -> Result<Rect
             Ok(Rect { origin: area.origin, width: width, height: height })
 
 export fn linear_slot(area: Rect, direction: LayoutDirection, gap: Int, count: Int, index: Int) -> Result<Rect, String>:
-    if gap < 0 || count <= 0 || index < 0 || index >= count:
+    if !geometry::valid_rect(area) || gap < 0 || count <= 0 || index < 0 || index >= count:
         Err("invalid linear layout slot")
     else:
-        if direction == Horizontal:
-            let total_gap = gap * (count - 1); let available = area.width - total_gap
-            if area.width < 0 || area.height < 0 || available < 0:
-                Err("linear layout gaps exceed available width")
-            else:
-                let base = available / count; let remainder = available % count
-                var extra = remainder; var width = base
-                if index < remainder:
-                    extra = index; width = width + 1
-                let offset = index * base + extra
-                Ok(
+        match geometry::checked_multiply(gap, count - 1):
+            Err(error): Err(error)
+            Ok(total_gap):
+                if direction == Horizontal:
+                    match geometry::checked_subtract(area.width, total_gap):
+                        Err(error): Err(error)
+                        Ok(available):
+                            if available < 0:
+                                Err("linear layout gaps exceed available width")
+                            else:
+                                let base = available / count; let remainder = available % count
+                                var width = base
+                                if index < remainder:
+                                    width = width + 1
+                                match geometry::checked_multiply(index, base):
+                                    Err(error): Err(error)
+                                    Ok(base_offset):
+                                        match geometry::checked_multiply(index, gap):
+                                            Err(error): Err(error)
+                                            Ok(gap_offset):
+                                                match geometry::checked_add(base_offset, gap_offset):
+                                                    Err(error): Err(error)
+                                                    Ok(offset):
+                                                        match geometry::checked_add(area.origin.x, offset):
+                                                            Err(error): Err(error)
+                                                            Ok(x):
+                                                                match geometry::checked_add(x, width):
+                                                                    Err(error): Err(error)
+                                                                    Ok(_):
+                                                                        Ok(
     Rect {
-    origin: point(area.origin.x + offset + index * gap, area.origin.y),
+    origin: point(x, area.origin.y),
     width: width,
     height: area.height,
 },
 )
-        else:
-            let total_gap = gap * (count - 1); let available = area.height - total_gap
-            if area.width < 0 || area.height < 0 || available < 0:
-                Err("linear layout gaps exceed available height")
-            else:
-                let base = available / count; let remainder = available % count
-                var extra = remainder; var height = base
-                if index < remainder:
-                    extra = index; height = height + 1
-                let offset = index * base + extra
-                Ok(
+                else:
+                    match geometry::checked_subtract(area.height, total_gap):
+                        Err(error): Err(error)
+                        Ok(available):
+                            if available < 0:
+                                Err("linear layout gaps exceed available height")
+                            else:
+                                let base = available / count; let remainder = available % count
+                                var height = base
+                                if index < remainder:
+                                    height = height + 1
+                                match geometry::checked_multiply(index, base):
+                                    Err(error): Err(error)
+                                    Ok(base_offset):
+                                        match geometry::checked_multiply(index, gap):
+                                            Err(error): Err(error)
+                                            Ok(gap_offset):
+                                                match geometry::checked_add(base_offset, gap_offset):
+                                                    Err(error): Err(error)
+                                                    Ok(offset):
+                                                        match geometry::checked_add(area.origin.y, offset):
+                                                            Err(error): Err(error)
+                                                            Ok(y):
+                                                                match geometry::checked_add(y, height):
+                                                                    Err(error): Err(error)
+                                                                    Ok(_):
+                                                                        Ok(
     Rect {
-    origin: point(area.origin.x, area.origin.y + offset + index * gap),
+    origin: point(area.origin.x, y),
     width: area.width,
     height: height,
 },
 )
 
 export fn flex_size(available: Int, preferred: Int, minimum: Int, maximum: Int, grow_weight: Int, total_grow_weight: Int, shrink_weight: Int, total_shrink_weight: Int) -> Result<Int, String>:
-    if minimum < 0 || preferred < minimum || maximum < preferred || maximum < minimum:
+    if available < 0 || minimum < 0 || preferred < minimum || maximum < preferred || maximum < minimum:
         Err("invalid flex size constraints")
     else:
         if grow_weight < 0 || total_grow_weight < grow_weight || shrink_weight < 0 || total_shrink_weight < shrink_weight:
@@ -109,20 +146,30 @@ export fn flex_size(available: Int, preferred: Int, minimum: Int, maximum: Int, 
                 if total_grow_weight == 0:
                     Ok(preferred)
                 else:
-                    let candidate = preferred + (available - preferred) * grow_weight / total_grow_weight
-                    if candidate > maximum:
-                        Ok(maximum)
-                    else:
-                        Ok(candidate)
+                    match geometry::checked_multiply(available - preferred, grow_weight):
+                        Err(error): Err(error)
+                        Ok(weighted_growth):
+                            match geometry::checked_add(preferred, weighted_growth / total_grow_weight):
+                                Err(error): Err(error)
+                                Ok(candidate):
+                                    if candidate > maximum:
+                                        Ok(maximum)
+                                    else:
+                                        Ok(candidate)
             else:
                 if total_shrink_weight == 0:
                     Ok(preferred)
                 else:
-                    let candidate = preferred - (preferred - available) * shrink_weight / total_shrink_weight
-                    if candidate < minimum:
-                        Ok(minimum)
-                    else:
-                        Ok(candidate)
+                    match geometry::checked_multiply(preferred - available, shrink_weight):
+                        Err(error): Err(error)
+                        Ok(weighted_shrink):
+                            match geometry::checked_subtract(preferred, weighted_shrink / total_shrink_weight):
+                                Err(error): Err(error)
+                                Ok(candidate):
+                                    if candidate < minimum:
+                                        Ok(minimum)
+                                    else:
+                                        Ok(candidate)
 
 export fn horizontal_layout(padding: Int, gap: Int) -> LayoutSpec:
     LayoutSpec { direction: Horizontal, padding: insets(padding), gap: gap }
@@ -130,15 +177,37 @@ export fn horizontal_layout(padding: Int, gap: Int) -> LayoutSpec:
 export fn vertical_layout(padding: Int, gap: Int) -> LayoutSpec:
     LayoutSpec { direction: Vertical, padding: insets(padding), gap: gap }
 
-export fn inset_rect(area: Rect, padding: Insets) -> Rect:
-    var width = area.width - padding.left - padding.right
-    var height = area.height - padding.top - padding.bottom
-    if width < 0:
-        width = 0
-    if height < 0:
-        height = 0
+export fn inset_rect(area: Rect, padding: Insets) -> Result<Rect, String>:
+    if !geometry::valid_rect(area) || !valid_insets(padding):
+        Err("invalid rectangle or inset padding")
+    else:
+        match geometry::checked_add(area.origin.x, padding.left):
+            Err(error): Err(error)
+            Ok(x):
+                match geometry::checked_add(area.origin.y, padding.top):
+                    Err(error): Err(error)
+                    Ok(y):
+                        match geometry::checked_subtract(area.width, padding.left):
+                            Err(error): Err(error)
+                            Ok(width_after_left):
+                                match geometry::checked_subtract(width_after_left, padding.right):
+                                    Err(error): Err(error)
+                                    Ok(width):
+                                        match geometry::checked_subtract(area.height, padding.top):
+                                            Err(error): Err(error)
+                                            Ok(height_after_top):
+                                                match geometry::checked_subtract(height_after_top, padding.bottom):
+                                                    Err(error): Err(error)
+                                                    Ok(height):
+                                                        var final_width = width; var final_height = height
+                                                        if final_width < 0:
+                                                            final_width = 0
+                                                        if final_height < 0:
+                                                            final_height = 0
+                                                        Ok(
     Rect {
-    origin: point(area.origin.x + padding.left, area.origin.y + padding.top),
-    width: width,
-    height: height,
-}
+    origin: point(x, y),
+    width: final_width,
+    height: final_height,
+},
+)

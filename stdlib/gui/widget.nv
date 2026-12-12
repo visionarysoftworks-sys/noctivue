@@ -201,10 +201,10 @@ export fn radio_button(bounds: canvas::Rect, label_text: String) -> Widget:
 export fn switch(bounds: canvas::Rect, label_text: String) -> Widget:
     make_widget(SwitchKind, bounds, label_text, SwitchRole, true)
 
-export fn slider(bounds: canvas::Rect, label_text: String, minimum: Int, maximum: Int, value: Int) -> Widget:
+export fn slider(bounds: canvas::Rect, label_text: String, minimum: Int, maximum: Int, value: Int) -> Result<Widget, String>:
     with_range(make_widget(SliderKind, bounds, label_text, SliderRole, true), minimum, maximum, value)
 
-export fn number_field(bounds: canvas::Rect, label_text: String, minimum: Int, maximum: Int, value: Int) -> Widget:
+export fn number_field(bounds: canvas::Rect, label_text: String, minimum: Int, maximum: Int, value: Int) -> Result<Widget, String>:
     with_range(
     make_widget(NumberField, bounds, label_text, EditableText, true),
     minimum,
@@ -266,7 +266,7 @@ export fn badge(bounds: canvas::Rect, text: String) -> Widget:
 export fn chip(bounds: canvas::Rect, text: String) -> Widget:
     make_widget(Chip, bounds, text, StaticText, false)
 
-export fn progress_bar(bounds: canvas::Rect, label_text: String, minimum: Int, maximum: Int, value: Int) -> Widget:
+export fn progress_bar(bounds: canvas::Rect, label_text: String, minimum: Int, maximum: Int, value: Int) -> Result<Widget, String>:
     with_range(
     make_widget(ProgressBar, bounds, label_text, ProgressIndicator, false),
     minimum,
@@ -607,14 +607,17 @@ export fn with_selected_index(widget: Widget, selected_index: Int) -> Widget:
     widget.style,
 )
 
-fn with_range(widget: Widget, minimum: Int, maximum: Int, value: Int) -> Widget:
-    var clamped = value
-    if value < minimum:
-        clamped = minimum
+fn with_range(widget: Widget, minimum: Int, maximum: Int, value: Int) -> Result<Widget, String>:
+    if minimum > maximum:
+        Err("widget minimum must not exceed its maximum")
     else:
-        if value > maximum:
-            clamped = maximum
-    let state = WidgetState {
+        var clamped = value
+        if value < minimum:
+            clamped = minimum
+        else:
+            if value > maximum:
+                clamped = maximum
+        let state = WidgetState {
     value: "{clamped}",
     placeholder: widget.state.placeholder,
     checked: widget.state.checked,
@@ -624,7 +627,7 @@ fn with_range(widget: Widget, minimum: Int, maximum: Int, value: Int) -> Widget:
     minimum: minimum,
     maximum: maximum,
 }
-    rebuild(
+        Ok(rebuild(
     widget,
     widget.bounds,
     widget.text,
@@ -633,7 +636,7 @@ fn with_range(widget: Widget, minimum: Int, maximum: Int, value: Int) -> Widget:
     widget.focusable,
     state,
     widget.style,
-)
+))
 
 export fn with_style(widget: Widget, style: design::WidgetStyle) -> Widget:
     rebuild(

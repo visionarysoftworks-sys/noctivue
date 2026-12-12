@@ -41,6 +41,14 @@ export fn paint_dirty() -> DirtyFlags:
 export fn text_dirty() -> DirtyFlags:
     DirtyFlags { layout: false, style: false, paint: true, text: true }
 
+export fn layout_resolved(dirty: DirtyFlags) -> DirtyFlags:
+    DirtyFlags {
+    layout: false,
+    style: dirty.style,
+    paint: dirty.paint || dirty.layout,
+    text: dirty.text,
+}
+
 export fn merge_dirty(first: DirtyFlags, second: DirtyFlags) -> DirtyFlags:
     DirtyFlags {
     layout: first.layout || second.layout,
@@ -104,7 +112,7 @@ export fn resolve_layout(state: FrameState) -> Result<FrameState, String>:
         Ok(
     FrameState {
     phase: FrameBuildingDrawList,
-    dirty: state.dirty,
+    dirty: layout_resolved(state.dirty),
     event_count: state.event_count,
     presented_frames: state.presented_frames,
 },

@@ -1,0 +1,281 @@
+//! Parent-ordered retained widget tree with cached layout and draw commands.
+
+import gui::canvas as canvas
+import gui::geometry as geometry
+import gui::layout as layout_api
+import gui::pipeline as pipeline
+import gui::renderer as renderer
+import gui::widget as widget_api
+
+export struct RetainedNode:
+    id: Int
+    parent_id: Int
+    widget: widget_api::Widget
+    layout: layout_api::LayoutSpec
+    constraints: layout_api::BoxConstraints
+    dirty: pipeline::DirtyFlags
+    cached_commands: [canvas::DrawCommand]
+    has_layout_cache: Bool
+    has_paint_cache: Bool
+
+export struct RetainedTree:
+    nodes: [RetainedNode]
+    root_area: canvas::Rect
+    has_root_area: Bool
+    layout_passes: Int
+    layout_cache_hits: Int
+    draw_rebuilds: Int
+    draw_cache_hits: Int
+
+export struct RetainedFrame:
+    tree: RetainedTree
+    commands: [canvas::DrawCommand]
+
+export fn empty() -> RetainedTree:
+    RetainedTree {
+    nodes: [],
+    root_area: canvas::rect(0, 0, 0, 0),
+    has_root_area: false,
+    layout_passes: 0,
+    layout_cache_hits: 0,
+    draw_rebuilds: 0,
+    draw_cache_hits: 0,
+}
+
+export fn add_node(tree: RetainedTree, id: Int, parent_id: Int, widget: widget_api::Widget, layout: layout_api::LayoutSpec, constraints: layout_api::BoxConstraints) -> Result<RetainedTree, String>:
+    if id <= 0:
+        Err("retained node ids must be positive")
+    else:
+        if find_index(tree.nodes, id) >= 0:
+            Err("duplicate retained node id: {id}")
+        else:
+            if parent_id != 0 && find_index(tree.nodes, parent_id) < 0:
+                Err("retained parent must be added before its children")
+            else:
+                if layout.gap < 0 || !layout_api::valid_box_constraints(constraints):
+                    Err("invalid retained layout configuration")
+                else:
+                    let node = RetainedNode {
+                    id: id,
+                    parent_id: parent_id,
+                    widget: widget,
+                    layout: layout,
+                    constraints: constraints,
+                    dirty: pipeline::layout_dirty(),
+                    cached_commands: [],
+                    has_layout_cache: false,
+                    has_paint_cache: false,
+                }
+                    Ok(
+                    RetainedTree {
+                    nodes: list_append_builtin(tree.nodes, node),
+                    root_area: tree.root_area,
+                    has_root_area: tree.has_root_area,
+                    layout_passes: tree.layout_passes,
+                    layout_cache_hits: tree.layout_cache_hits,
+                    draw_rebuilds: tree.draw_rebuilds,
+                    draw_cache_hits: tree.draw_cache_hits,
+                },
+                )
+
+export fn invalidate_subtree(tree: RetainedTree, id: Int, dirty: pipeline::DirtyFlags) -> Result<RetainedTree, String>:
+    if find_index(tree.nodes, id) < 0:
+        Err("cannot invalidate an unknown retained node")
+    else:
+        var nodes: [RetainedNode] = []
+        for node in tree.nodes:
+            if node.id == id || is_descendant(tree.nodes, node.parent_id, id):
+                nodes = list_append_builtin(nodes, replace_node(node, node.widget, pipeline::merge_dirty(node.dirty, dirty), node.cached_commands, node.has_layout_cache, node.has_paint_cache))
+            else:
+                nodes = list_append_builtin(nodes, node)
+        Ok(copy_tree(tree, nodes, tree.root_area, tree.has_root_area, tree.layout_passes, tree.layout_cache_hits, tree.draw_rebuilds, tree.draw_cache_hits))
+
+export fn replace_widget(tree: RetainedTree, id: Int, widget: widget_api::Widget) -> Result<RetainedTree, String>:
+    let index = find_index(tree.nodes, id)
+    if index < 0:
+        Err("cannot update an unknown retained node")
+    else:
+        let old = tree.nodes[index]
+        let changed = pipeline::merge_dirty(pipeline::layout_dirty(), pipeline::paint_dirty())
+        var nodes: [RetainedNode] = []
+        for node in tree.nodes:
+            if node.id == id:
+                nodes = list_append_builtin(nodes, replace_node(node, widget, changed, node.cached_commands, node.has_layout_cache, node.has_paint_cache))
+            else:
+                if is_descendant(tree.nodes, node.parent_id, id):
+                    nodes = list_append_builtin(nodes, replace_node(node, node.widget, pipeline::merge_dirty(node.dirty, pipeline::layout_dirty()), node.cached_commands, node.has_layout_cache, node.has_paint_cache))
+                else:
+                    nodes = list_append_builtin(nodes, node)
+        Ok(copy_tree(tree, nodes, tree.root_area, tree.has_root_area, tree.layout_passes, tree.layout_cache_hits, tree.draw_rebuilds, tree.draw_cache_hits))
+
+export fn resolve_retained_layout(tree: RetainedTree, root_area: canvas::Rect) -> Result<RetainedTree, String>:
+    if !geometry::valid_rect(root_area):
+        Err("retained root area is invalid")
+    else:
+        let invalidate_all = !tree.has_root_area || tree.root_area.origin.x != root_area.origin.x || tree.root_area.origin.y != root_area.origin.y || tree.root_area.width != root_area.width || tree.root_area.height != root_area.height
+        var nodes: [RetainedNode] = []
+        var passes = tree.layout_passes
+        var hits = tree.layout_cache_hits
+        var failure_message = ""
+        var failed = false
+        for node in tree.nodes:
+            if !failed && (invalidate_all || node.dirty.layout || !node.has_layout_cache):
+                match node_bounds(nodes, tree.nodes, node.id, node.parent_id, node.constraints, root_area):
+                    Err(message):
+                        failure_message = message
+                        failed = true
+                    Ok(bounds):
+                        let updated_widget = widget_api::with_bounds(node.widget, bounds)
+                        let updated_dirty = pipeline::layout_resolved(node.dirty)
+                        nodes = list_append_builtin(nodes, replace_node(node, updated_widget, updated_dirty, node.cached_commands, true, node.has_paint_cache))
+                        passes = passes + 1
+            else:
+                if !failed:
+                    nodes = list_append_builtin(nodes, node)
+                    hits = hits + 1
+                else:
+                    nodes = list_append_builtin(nodes, node)
+        if failed:
+            Err(failure_message)
+        else:
+            Ok(copy_tree(tree, nodes, root_area, true, passes, hits, tree.draw_rebuilds, tree.draw_cache_hits))
+
+export fn build_retained_draw_list(tree: RetainedTree) -> Result<RetainedFrame, String>:
+    var nodes: [RetainedNode] = []
+    var commands: [canvas::DrawCommand] = []
+    var rebuilds = tree.draw_rebuilds
+    var hits = tree.draw_cache_hits
+    var failure_message = ""
+    var failed = false
+    for node in tree.nodes:
+        if !failed && (node.dirty.layout || !node.has_layout_cache):
+            failure_message = "retained layout must be resolved before building draw commands"
+            failed = true
+        else:
+            if !failed && (node.dirty.paint || node.dirty.style || node.dirty.text || !node.has_paint_cache):
+                match renderer::commands_for_widget(node.widget):
+                    Err(message):
+                        failure_message = message
+                        failed = true
+                    Ok(draw_commands):
+                        let updated = replace_node(
+                        node,
+                        node.widget,
+                        pipeline::DirtyFlags { layout: false, style: false, paint: false, text: false },
+                        draw_commands,
+                        node.has_layout_cache,
+                        true,
+                    )
+                        rebuilds = rebuilds + 1
+                        nodes = list_append_builtin(nodes, updated)
+                        for command in draw_commands:
+                            commands = list_append_builtin(commands, command)
+            else:
+                if !failed:
+                    hits = hits + 1
+                    nodes = list_append_builtin(nodes, node)
+                    for command in node.cached_commands:
+                        commands = list_append_builtin(commands, command)
+        if failed:
+            nodes = list_append_builtin(nodes, node)
+    if failed:
+        Err(failure_message)
+    else:
+        let next_tree = copy_tree(tree, nodes, tree.root_area, tree.has_root_area, tree.layout_passes, tree.layout_cache_hits, rebuilds, hits)
+        Ok(RetainedFrame { tree: next_tree, commands: commands })
+
+export fn node_count(tree: RetainedTree) -> Int:
+    tree.nodes.length
+
+fn node_bounds(nodes: [RetainedNode], all_nodes: [RetainedNode], node_id: Int, parent_id: Int, constraints: layout_api::BoxConstraints, root_area: canvas::Rect) -> Result<canvas::Rect, String>:
+    if parent_id == 0:
+        layout_api::constrain_rect(root_area, constraints)
+    else:
+        let parent_index = find_index(nodes, parent_id)
+        if parent_index < 0:
+            Err("retained node references a missing parent")
+        else:
+            let parent = nodes[parent_index]
+            let siblings = sibling_count(all_nodes, parent.id)
+            let child_index = sibling_index(all_nodes, node_id, parent.id)
+            match layout_api::inset_rect(parent.widget.bounds, parent.layout.padding):
+                Err(error): Err(error)
+                Ok(content):
+                    match layout_api::linear_slot(content, parent.layout.direction, parent.layout.gap, siblings, child_index):
+                        Err(error): Err(error)
+                        Ok(slot): layout_api::constrain_rect(slot, constraints)
+
+fn sibling_count(nodes: [RetainedNode], parent_id: Int) -> Int:
+    var count = 0
+    for node in nodes:
+        if node.parent_id == parent_id:
+            count = count + 1
+    count
+
+fn sibling_index(nodes: [RetainedNode], id: Int, parent_id: Int) -> Int:
+    var position = 0
+    var result = -1
+    for node in nodes:
+        if node.parent_id == parent_id:
+            if node.id == id:
+                result = position
+            position = position + 1
+    result
+
+fn invalidate_descendants(tree: RetainedTree, parent_id: Int, dirty: pipeline::DirtyFlags) -> Result<RetainedTree, String>:
+    var nodes: [RetainedNode] = []
+    for node in tree.nodes:
+        if is_descendant(tree.nodes, node.parent_id, parent_id):
+            nodes = list_append_builtin(nodes, replace_node(node, node.widget, pipeline::merge_dirty(node.dirty, dirty), node.cached_commands, node.has_layout_cache, node.has_paint_cache))
+        else:
+            nodes = list_append_builtin(nodes, node)
+    Ok(copy_tree(tree, nodes, tree.root_area, tree.has_root_area, tree.layout_passes, tree.layout_cache_hits, tree.draw_rebuilds, tree.draw_cache_hits))
+
+fn is_descendant(nodes: [RetainedNode], node_parent_id: Int, ancestor_id: Int) -> Bool:
+    var parent_id = node_parent_id
+    var found = false
+    var remaining = nodes.length
+    while parent_id != 0 && !found && remaining > 0:
+        if parent_id == ancestor_id:
+            found = true
+        else:
+            let parent_index = find_index(nodes, parent_id)
+            if parent_index >= 0:
+                parent_id = nodes[parent_index].parent_id
+            else:
+                parent_id = 0
+        remaining = remaining - 1
+    found
+
+fn find_index(nodes: [RetainedNode], id: Int) -> Int:
+    var index = 0
+    var found = -1
+    while index < nodes.length && found < 0:
+        if nodes[index].id == id:
+            found = index
+        index = index + 1
+    found
+
+fn replace_node(node: RetainedNode, widget: widget_api::Widget, dirty: pipeline::DirtyFlags, commands: [canvas::DrawCommand], has_layout: Bool, has_paint: Bool) -> RetainedNode:
+    RetainedNode {
+    id: node.id,
+    parent_id: node.parent_id,
+    widget: widget,
+    layout: node.layout,
+    constraints: node.constraints,
+    dirty: dirty,
+    cached_commands: commands,
+    has_layout_cache: has_layout,
+    has_paint_cache: has_paint,
+}
+
+fn copy_tree(tree: RetainedTree, nodes: [RetainedNode], root_area: canvas::Rect, has_root_area: Bool, layout_passes: Int, layout_hits: Int, draw_rebuilds: Int, draw_hits: Int) -> RetainedTree:
+    RetainedTree {
+    nodes: nodes,
+    root_area: root_area,
+    has_root_area: has_root_area,
+    layout_passes: layout_passes,
+    layout_cache_hits: layout_hits,
+    draw_rebuilds: draw_rebuilds,
+    draw_cache_hits: draw_hits,
+}

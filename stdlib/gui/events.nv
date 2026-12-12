@@ -1,10 +1,17 @@
 //! Platform-neutral GUI input and lifecycle events.
 
+import gui::window as window_api
+
 export enum WindowEvent:
     Opened()
     Closed()
     Resized(WindowSize)
     ScaleChanged(Int)
+
+export enum PointerButton:
+    PointerPrimary()
+    PointerSecondary()
+    PointerMiddle()
 
 export enum InputEvent:
     KeyDown(String)
@@ -13,14 +20,16 @@ export enum InputEvent:
     TextInput(String)
     ImeComposition(String)
     PointerMoved(Int, Int)
-    PointerDown(Int, Int)
-    PointerUp(Int, Int)
+    PointerDown(Int, Int, PointerButton)
+    PointerUp(Int, Int, PointerButton)
     PointerCancelled()
     PointerWheel(Int, Int, Int)
 
 export enum GuiEvent:
     Window(WindowEvent)
     Input(InputEvent)
+    ControlActivated(Int)
+    ControlChanged(Int)
 
 export struct EventBatch:
     events: [GuiEvent]
@@ -31,17 +40,116 @@ export fn event_batch(events: [GuiEvent]) -> EventBatch:
 
 export fn event_name(event: GuiEvent) -> String:
     match event:
-        Window(Opened): "window.opened"
-        Window(Closed): "window.closed"
-        Window(Resized(size)): "window.resized"
-        Window(ScaleChanged(dpi)): "window.scale_changed"
-        Input(KeyDown(key)): "input.key_down"
-        Input(KeyRepeat(key)): "input.key_repeat"
-        Input(KeyUp(key)): "input.key_up"
-        Input(TextInput(text)): "input.text"
-        Input(ImeComposition(text)): "input.ime_composition"
-        Input(PointerMoved(x, y)): "input.pointer_moved"
-        Input(PointerDown(x, y)): "input.pointer_down"
-        Input(PointerUp(x, y)): "input.pointer_up"
-        Input(PointerCancelled): "input.pointer_cancelled"
-        Input(PointerWheel(x, y, delta)): "input.pointer_wheel"
+        Window(window_event): window_event_name(window_event)
+        Input(input_event): input_event_name(input_event)
+        ControlActivated(id): "control.activated"
+        ControlChanged(id): "control.changed"
+
+fn window_event_name(event: WindowEvent) -> String:
+    match event:
+        Opened: "window.opened"
+        Closed: "window.closed"
+        Resized(size): "window.resized"
+        ScaleChanged(dpi): "window.scale_changed"
+
+fn input_event_name(event: InputEvent) -> String:
+    match event:
+        KeyDown(key): "input.key_down"
+        KeyRepeat(key): "input.key_repeat"
+        KeyUp(key): "input.key_up"
+        TextInput(text): "input.text"
+        ImeComposition(text): "input.ime_composition"
+        PointerMoved(x, y): "input.pointer_moved"
+        PointerDown(x, y, button): "input.pointer_down"
+        PointerUp(x, y, button): "input.pointer_up"
+        PointerCancelled: "input.pointer_cancelled"
+        PointerWheel(x, y, delta): "input.pointer_wheel"
+
+export fn decode_native_event(kind: Int, first: Int, second: Int, third: Int, text: String) -> Result<GuiEvent, String>:
+    match kind:
+        1: Ok(Window(Opened))
+        2: Ok(Window(Closed))
+        3: Ok(Window(Resized(window_api::window_size(first, second))))
+        4: Ok(Window(ScaleChanged(first)))
+        5: Ok(ControlActivated(first))
+        6: Ok(ControlChanged(first))
+        10: Ok(Input(KeyDown(text)))
+        11: Ok(Input(KeyRepeat(text)))
+        12: Ok(Input(KeyUp(text)))
+        13: Ok(Input(TextInput(text)))
+        14: Ok(Input(ImeComposition(text)))
+        20: Ok(Input(PointerMoved(first, second)))
+        21: decode_pointer_down(first, second, third)
+        22: decode_pointer_up(first, second, third)
+        23: Ok(Input(PointerCancelled))
+        24: Ok(Input(PointerWheel(first, second, third)))
+        _: Err("unknown native GUI event kind")
+
+fn decode_pointer_down(x: Int, y: Int, button_id: Int) -> Result<GuiEvent, String>:
+    match decode_pointer_button(button_id):
+        Ok(button): Ok(Input(PointerDown(x, y, button)))
+        Err(error): Err(error)
+
+fn decode_pointer_up(x: Int, y: Int, button_id: Int) -> Result<GuiEvent, String>:
+    match decode_pointer_button(button_id):
+        Ok(button): Ok(Input(PointerUp(x, y, button)))
+        Err(error): Err(error)
+
+fn decode_pointer_button(button_id: Int) -> Result<PointerButton, String>:
+    match button_id:
+        1: Ok(PointerPrimary)
+        2: Ok(PointerSecondary)
+        3: Ok(PointerMiddle)
+        _: Err("unknown native pointer button")
+
+export fn window_event_is_closed(event: WindowEvent) -> Bool:
+    match event:
+        Closed: true
+        _: false
+
+export fn is_closed(event: GuiEvent) -> Bool:
+    match event:
+        Window(window_event): window_event_is_closed(window_event)
+        _: false
+
+export fn activated_control_id(event: GuiEvent) -> Option<Int>:
+    match event:
+        ControlActivated(id): Some(id)
+        _: None
+
+export fn changed_control_id(event: GuiEvent) -> Option<Int>:
+    match event:
+        ControlChanged(id): Some(id)
+        _: None
+
+export fn pointer_button(event: GuiEvent) -> Option<PointerButton>:
+    match event:
+        Input(input_event): input_pointer_button(input_event)
+        _: None
+
+export fn pointer_button_name(button: PointerButton) -> String:
+    match button:
+        PointerPrimary: "primary"
+        PointerSecondary: "secondary"
+        PointerMiddle: "middle"
+
+export fn pointer_button_code(button: PointerButton) -> Int:
+    match button:
+        PointerPrimary: 1
+        PointerSecondary: 2
+        PointerMiddle: 3
+
+export fn primary_pointer_button() -> PointerButton:
+    PointerPrimary
+
+export fn secondary_pointer_button() -> PointerButton:
+    PointerSecondary
+
+export fn middle_pointer_button() -> PointerButton:
+    PointerMiddle
+
+fn input_pointer_button(event: InputEvent) -> Option<PointerButton>:
+    match event:
+        PointerDown(x, y, button): Some(button)
+        PointerUp(x, y, button): Some(button)
+        _: None

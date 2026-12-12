@@ -1,5 +1,10 @@
 //! Minimal application lifecycle contract for GUI programs.
 
+import gui::events as events_api
+import gui::canvas as canvas
+import gui::widget as widget_api
+import gui::windows as windows_api
+
 export struct Application:
     name: String
     running: Bool
@@ -11,6 +16,51 @@ export fn stop(application_state: Application) -> Application:
     Application { name: application_state.name, running: false }
 
 export fn should_close(event: GuiEvent) -> Bool:
-    match event:
-        Window(Closed): true
-        _: false
+    events_api::is_closed(event)
+
+export fn run(title: String, width: Int, height: Int, widgets: [widget_api::Widget], background: canvas::Color) -> Result<Bool, String>:
+    let open_status = windows_api::open(title, width, height)
+    if open_status != 0:
+        Err("GUI window open failed ({open_status})")
+    else:
+        match windows_api::render_widgets(widgets, background):
+            Err(error):
+                let close_status = windows_api::close()
+                if close_status != 0:
+                    Err("{error}; GUI cleanup failed ({close_status})")
+                else:
+                    Err(error)
+            Ok(_):
+                match wait_until_closed():
+                    Err(error):
+                        let close_status = windows_api::close()
+                        if close_status != 0:
+                            Err("{error}; GUI cleanup failed ({close_status})")
+                        else:
+                            Err(error)
+                    Ok(_):
+                        let close_status = windows_api::close()
+                        if close_status != 0:
+                            Err("GUI cleanup failed ({close_status})")
+                        else:
+                            Ok(true)
+
+fn wait_until_closed() -> Result<Bool, String>:
+    var running = true
+    var failure = ""
+    while running:
+        match windows_api::wait_event():
+            Err(error):
+                failure = error
+                running = false
+            Ok(next):
+                match next:
+                    None:
+                        running = true
+                    Some(event):
+                        if should_close(event):
+                            running = false
+    if failure != "":
+        Err(failure)
+    else:
+        Ok(true)

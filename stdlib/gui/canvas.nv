@@ -22,6 +22,8 @@ export enum DrawCommand:
     Clear(Color)
     FillRect(Rect, Color)
     Text(Point, String, Color)
+    PushClip(Rect)
+    PopClip()
 
 export fn rgb(red: Int, green: Int, blue: Int) -> Color:
     Color { red: red, green: green, blue: blue, alpha: 255 }
