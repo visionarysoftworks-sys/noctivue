@@ -1,0 +1,36 @@
+import gui::canvas as canvas
+import gui::theme as gui_theme
+import gui::widget as gui_widget
+
+main():
+    let dark = gui_theme.dark_theme()
+    let save = gui_widget.button(canvas.rect(16, 16, 120, 40), "Save")
+    let search = gui_widget.with_accessible_name(gui_widget.editor(canvas.rect(16, 72, 240, 36), ""), "Search tasks")
+    let unnamed_editor = gui_widget.editor(canvas.rect(16, 120, 240, 36), "")
+    let disabled_save = gui_widget.with_enabled(save, false)
+    assert(
+    gui_widget.accessibility_name(save) == "Save",
+    "button text should provide its default accessible name",
+)
+    assert(
+    gui_widget.accessibility_name(search) == "Search tasks",
+    "editors should accept an explicit accessible name",
+)
+    assert(dark.background.red == 24, "theme tokens should be available to the same app model")
+    assert(gui_widget.is_focusable(save), "buttons should be keyboard focusable")
+    assert(gui_widget.is_focusable(search), "editors should be keyboard focusable")
+    assert(!gui_widget.is_focusable(disabled_save), "disabled controls should not enter keyboard focus")
+    assert(gui_widget.has_accessible_name(search), "interactive editor needs an accessible name")
+    assert(
+    !gui_widget.has_accessible_name(unnamed_editor),
+    "unnamed editors should be detectable as inaccessible",
+)
+    assert(
+    gui_widget.accessibility_role_name(gui_widget.accessibility_role(save)) == "PushButton",
+    "button role should be exposed",
+)
+    assert(
+    gui_widget.accessibility_role_name(gui_widget.accessibility_role(search)) == "EditableText",
+    "editor role should be exposed",
+)
+    println("ui-m2 accessibility contract ok")
