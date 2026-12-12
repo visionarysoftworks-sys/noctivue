@@ -183,6 +183,18 @@ fn fmt_v2_refuses_tabs_and_inline_block_comments() {
 }
 
 #[test]
+fn fmt_v2_preserves_unsafe_statement_ast() {
+    let output = fmt_v2_ok(
+        "unsafe",
+        b"fn main():\n    unsafe:\n        foreign_call()\n",
+    );
+    assert_eq!(
+        output,
+        b"fn main():\n    unsafe:\n        foreign_call()\n".to_vec()
+    );
+}
+
+#[test]
 fn fmt_v2_check_and_semicolons() {
     // `;`-joined statements expand to one per line (D3) unless the
     // density heuristic rejoins them (tiny, uncommented, fits).
