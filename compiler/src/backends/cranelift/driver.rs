@@ -711,6 +711,7 @@ pub fn support_issue(module: &NirModule) -> Option<String> {
                         | Ty::Char
                         | Ty::String
                         | Ty::Unit
+                        | Ty::Fn(_, _)
                         | Ty::Named(_, _)
                         | Ty::List(_)
                         | Ty::Tuple(_)

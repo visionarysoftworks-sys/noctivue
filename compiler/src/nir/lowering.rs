@@ -1751,10 +1751,12 @@ impl LoweringContext {
             TypedExprKind::Ident(name) => {
                 if let Some(&val) = self.local_values.get(name) {
                     val
-                } else if matches!(
-                    &expr.ty,
-                    Ty::Named(c_fn, args) if c_fn == "CFunction" && args.len() == 1
-                ) {
+                } else if matches!(&expr.ty, Ty::Fn(_, _))
+                    || matches!(
+                        &expr.ty,
+                        Ty::Named(c_fn, args) if c_fn == "CFunction" && args.len() == 1
+                    )
+                {
                     if let Some(func) = self
                         .func_infos
                         .iter()
@@ -1797,10 +1799,12 @@ impl LoweringContext {
                 self.next_local_index += 1;
 
                 if let TypedExprKind::Ident(name) = &callee.kind {
-                    if matches!(
-                        &callee.ty,
-                        Ty::Named(c_fn, args) if c_fn == "CFunction" && args.len() == 1
-                    ) {
+                    if matches!(&callee.ty, Ty::Fn(_, _))
+                        || matches!(
+                            &callee.ty,
+                            Ty::Named(c_fn, args) if c_fn == "CFunction" && args.len() == 1
+                        )
+                    {
                         if let Some(func_ptr) = self.local_values.get(name).copied() {
                             nir_block.add_instr(Instr::CallIndirect {
                                 dst,

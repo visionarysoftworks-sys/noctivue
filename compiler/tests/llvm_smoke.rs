@@ -97,6 +97,17 @@ fn lowers_explicit_c_callbacks_to_function_pointers_and_indirect_calls() {
 }
 
 #[test]
+fn lowers_named_function_values_to_internal_function_pointers() {
+    let module = lower(
+        "fn add_one(value: Int) -> Int:\n    value + 1\n\nfn apply(callback: (Int) -> Int, value: Int) -> Int:\n    callback(value)\n\nmain():\n    let answer = apply(add_one, 41)\n",
+    );
+    let ir = emit_llvm_ir(&module, &BackendOptions::default())
+        .expect("emit named function-value LLVM IR");
+    assert!(ir.contains("store ptr @add_one"));
+    assert!(ir.contains("call i64 %t"));
+}
+
+#[test]
 fn repr_c_struct_pointer_fields_use_target_pointer_layout() {
     let module = lower(
         "#[repr(C)]\nstruct PointerPair:\n    tag: Int32\n    value: Ptr<Char>\n\nfn make_pair(tag: Int32, value: Ptr<Char>) -> PointerPair:\n    PointerPair { tag: tag, value: value }\n\nmain():\n    return\n",
