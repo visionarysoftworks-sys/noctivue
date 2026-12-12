@@ -1,0 +1,5 @@
+package:
+    name: ui_m2
+    version: 0.1.0
+    description: UI-M2 renderer and accessibility acceptance app
+    license: MIT

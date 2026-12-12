@@ -721,8 +721,9 @@ criteria.
 
 ## 11. Phase 8 — M7: Cross-Ecosystem Package Interop and UI-M2 Delivery
 
-**Status (in progress):** M6's scoped exit gates are closed. The first M7
-implementation slice adds provider-owned integration metadata to package
+**Status (UI-M2 in progress):** M6's scoped exit gates are closed, and M7's
+package-interop acceptance passed in hosted run `48955672807` on Ubuntu and
+Windows/MSVC. The first M7 implementation slice adds provider-owned integration metadata to package
 manifests, propagates it through path/registry resolution into locks, and
 includes explicitly declared provider files in publish archives with path,
 file-type, and artifact-hash checks. `noct build` now resolves path and
@@ -743,26 +744,29 @@ C++ header mismatches, unsupported WIT imports, lock drift, malformed
 bindings, and tampered stored trees; it also checks that frozen/offline builds
 leave the verified store unchanged. Required Ubuntu/Clang-ASan and
 Windows/MSVC mixed-tier CI gates passed in hosted run `48939955866`. The
-durable `examples/m7-interop/` application now demonstrates tiers 1–5 with
-frozen/offline builds and has local Windows GNU/MinGW execution evidence;
-dedicated Linux and Windows/MSVC hosted app gates are configured. The hosted
+durable `examples/m7-interop/` application demonstrates tiers 1–5 with
+frozen/offline builds, passed its hosted Linux and Windows/MSVC gates in run
+`48955672807`, and has local Windows GNU/MinGW execution evidence. The hosted
 npm `semver@7.7.2` gate passed in run `48939955866`: it queried npm metadata,
 verified the published tarball integrity, packaged the package, and invoked
 its API. This is npm-registry evidence, not publication through Noctivue's own
 registry. A combined real-provider gate is now configured to resolve cJSON
 1.7.18 and nlohmann-json 3.12.0 through a pinned vcpkg registry baseline,
 semver through npm, and the WIT component from its pinned upstream source;
-each provider is then repackaged through the signed local Noct index. Its
-first hosted receipt is still pending. The `wasmtime-rb` component fixture
+each provider is then repackaged through the signed local Noct index. Both
+the vcpkg acquisitions and combined signed-index tests passed on Ubuntu and
+Windows/MSVC in hosted run `48955672807`. The `wasmtime-rb` component fixture
 validates Tier 4 compatibility but is not registry-package evidence. The
 dependency trust-tier names, lock/audit foundations, and opt-in rules are not
 by themselves evidence that every ecosystem integration works.
 Per the 2026-12-08 owner direction, M7's exit scope also includes full UI-M2
 delivery on Windows desktop, browser, and Android. The shared build graph and
-watch/restart lifecycle are in TOOLCHAIN.md §2.5. The initial package-level
-`noct build` graph is implemented; fine-grained compiler/framework nodes and
-`noct dev` remain planned, as do all three platform renderers. Windows-native
-rendering is the first UI adapter.
+watch/restart lifecycle are in TOOLCHAIN.md §2.5. The initial package-level `noct build` graph is implemented; fine-grained
+compiler/framework nodes and `noct dev` remain planned, as do all three
+platform renderers. The first UI-M2 API slice adds accessibility roles,
+default/explicit names, and keyboard focusability to the platform-neutral GUI
+widget model, covered by `examples/ui_m2/`. Pixel rendering and the native
+Windows adapter remain the immediate implementation work.
 
 **Preconditions:** M6's scoped hosted gates pass (closed by CI run
 `47547611965` on `d379557`). The M6 WASM host ABI is provisional core-WASM,
@@ -826,11 +830,10 @@ already supplied by the M6 backend.
    fixture indexes for CI, but do not count a repository-local mock or
    hand-authored stand-in as the real-dependency exit evidence.
 
-### M7 interop closure before the full UI-M2 implementation
+### M7 interop closure — passed in hosted run `48955672807`
 
-The remaining package-interop work is the final implementation gate before
-the full UI-M2 renderer/dev-lifecycle push. UI-M2 remains part of M7's exit
-criteria; this sequence only fixes the order of work.
+The package-interop prerequisite is closed; UI-M2 implementation is now
+underway and remains part of M7's exit criteria.
 
 1. **Native-shim host coverage — passed.** Hosted run `48939955866` passed
    the Linux C++17/ASan package gate and Windows/MSVC package and mixed-tier
@@ -853,24 +856,24 @@ criteria; this sequence only fixes the order of work.
    headers, WIT imports, malformed bindings, and tampered stored content.
    `noct audit` and `noct doc` are checked against the lock. Hosted evidence
    is run `48939955866`.
-5. **Durable mixed-tier application — local pass; hosted run pending.**
-   `examples/m7-interop/` now builds offline and runs locally on Windows
-   GNU/MinGW with expected output `4242foreign-ok`. Linux and Windows/MSVC
-   build-and-run CI gates are configured; record their first hosted receipts.
-6. **Real-upstream provider evidence — implementation added; hosted receipt
-   pending.** Resolve cJSON 1.7.18 and nlohmann-json 3.12.0 from the pinned
-   vcpkg registry baseline, semver 7.7.2 from npm, and the upstream WIT
-   component from its pinned source. Repackage them through a signed local
-   Noct index, then prove resolution/fetch, lock provenance, package build,
-   invocation, audit/doc reporting, and relevant failure behavior from a
-   clean store. The combined test and Linux/Windows CI acquisition steps are
-   implemented; record their first hosted receipts before marking this gate
-   closed. Acceptance uses external ecosystem registries plus a signed local
+5. **Durable mixed-tier application — passed.** Hosted run `48955672807`
+   passed the Linux and Windows/MSVC build-and-run gates.
+   `examples/m7-interop/` also builds offline and runs locally on Windows
+   GNU/MinGW with expected output `4242foreign-ok`.
+6. **Real-upstream provider evidence — passed.** Hosted run `48955672807`
+   passed on Ubuntu and Windows/MSVC. It resolved cJSON 1.7.18 and
+   nlohmann-json 3.12.0 from the pinned vcpkg registry baseline, semver 7.7.2
+   from npm, and the upstream WIT component from its pinned source; the
+   providers were repackaged through a signed local Noct index. The test
+   verified resolution/fetch, lock provenance, package build/invocation,
+   audit/doc reporting, and failure behavior from a clean store. Both
+   platform acquisitions and combined build/call/provenance checks passed.
+   Acceptance uses external ecosystem registries plus a signed local
    Noct index; public publication through Noctivue's own registry is not
    required. Do not describe the local signed-index fixture as a public
    registry publication.
 
-### UI-M2 delivery sequence (plan now; implement after interop closure)
+### UI-M2 delivery sequence (implementation underway)
 
 The deliverable is one ordinary Noctivue application on all three platforms,
 using a shared UI-facing API and the existing artifact-prefix/build-graph
@@ -880,7 +883,7 @@ basic input, accessible controls, development rebuild/restart, and a
 release-package build. Restart/refresh is the initial development contract;
 hot reload is not implied.
 
-1. **U0 — Freeze the contract before renderer code (scope decided).** Build
+1. **U0 — Freeze the contract before renderer code (complete).** Build
    a dedicated UI-M2 example rather than expanding `examples/ui_demo`.
    Native targets must expose platform semantics, keyboard/focus, and
    screen-reader behavior; the browser target must meet WCAG 2.2 AA. Use a

@@ -13,7 +13,8 @@ The first platform-neutral GUI contract now lives in `stdlib/gui/`:
 - `canvas.nv` defines colors, geometry, and basic retained draw commands.
 - `layout.nv` defines direction, insets, spacing, and content rectangles.
 - `theme.nv` defines reusable light and dark color palettes.
-- `widget.nv` defines the first editor-oriented widget descriptions.
+- `widget.nv` defines editor-oriented widget descriptions with semantic
+  accessibility roles, accessible names, and keyboard-focusability.
 - `application.nv` defines application state and close-event handling.
 
 These modules are deliberately backend-neutral. They model the data that a

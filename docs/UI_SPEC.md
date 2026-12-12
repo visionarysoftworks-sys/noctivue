@@ -157,5 +157,23 @@ The UI-M2 gate uses a dedicated example app, not an expansion of
 keyboard/focus, and screen-reader behavior; the browser target must meet
 WCAG 2.2 AA. The first Windows release artifact is a portable directory/ZIP.
 Android acceptance produces an APK for CI/sideloading and an AAB for
-distribution. Renderer APIs remain platform-specific decisions to research
-and record before each adapter is implemented.
+distribution. U0 records the platform boundary before renderer work. Windows
+uses the message-driven Win32 window/event model; GDI provides a baseline 2D
+pixel API, but custom pixels alone do not expose accessible controls.
+Interactive widgets should map to standard Win32 controls, whose providers
+expose them to UI Automation; custom controls need their own providers.
+Browser output uses semantic HTML controls as the
+accessible source of truth; Canvas may be used for decorative/custom pixels
+but not as the only representation of meaningful controls. Android may use
+native Views/Canvas for custom drawing, but custom controls must implement
+accessibility nodes, events, keyboard, and directional input; prefer standard
+platform controls where they fit. These are adapter constraints, not a shared
+drawing API.
+
+Platform references: [Win32 messages and queues](https://learn.microsoft.com/en-us/windows/win32/winmsg/about-messages-and-message-queues),
+[Windows GDI](https://learn.microsoft.com/en-us/windows/win32/gdi/windows-gdi),
+[UI Automation provider overview](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-providersoverview),
+[Android custom-view accessibility](https://developer.android.com/guide/topics/ui/accessibility/views/custom-views),
+[Android custom drawing](https://developer.android.com/develop/ui/views/layout/custom-views/custom-drawing),
+[MDN Canvas accessibility concerns](https://developer.mozilla.org/en-US/docs/Web/API/Canvas_API#accessibility_concerns),
+and [MDN ARIA guidance](https://developer.mozilla.org/en-US/docs/Web/Accessibility/ARIA).

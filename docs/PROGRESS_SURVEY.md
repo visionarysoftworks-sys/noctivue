@@ -67,11 +67,11 @@ what the documentation still claims, and ends with a gated next-step list.
 | **M5** — Production/enterprise hardening | ✅ Exit gates closed 2026-12-03 (owner-approved AI surrogate) | Hosted Docker deployment/telemetry and signed audit gates passed; clean-context onboarding surrogate created a D: project, changed/live-tested a route, and validated a fresh CI scaffold. No human second-team sign-off is claimed; resilience integration in the reference app remains follow-up work. |
 | **Phase 6.5** — Foundation reconciliation | ⚠ Mostly closed, docs stale | Import resolution, re-exports, managed-mode mirror and ARC ownership landed; `IMPLEMENTATION_PLAN.md` §9 still carries the older NO-GO verdict while §13 calls M6 unblocked |
 | **M6** — Multi-target + interop | ✅ Scoped exit gates closed 2026-12-05 | Native control-flow/aggregate lowering, borrow checking, source-level C FFI, and capability-aware planning are implemented. LLVM covers the current tested slice: named structs, tuple/list operations, enum tags/payloads, `Option`/`Result`, `??`, and `?` propagation (`EarlyReturn`). Aggregate-by-value C ABI signatures and cross-target final linking are explicitly deferred, not M6 closure gates. The bounded native C ABI v1 includes target-aware layout, scalar/pointer calls, callbacks, fixed-width integers/floats, and explicit rejection of unsupported by-value layouts. REPL persistence, scoped workspace support, and the freestanding v1 object profile are complete. Hosted run `47547611965` on `d379557` passed workspace tests including Linux C++ shim ASan, WASM Node build/parity tests, and Playwright browser smoke. The WASM host ABI remains provisional; the browser dashboard uses scalar exports and JS DOM glue, not `libs/ui`. |
-| **M7** — Cross-ecosystem package interop + UI-M2 | 🟡 In progress | Local C/C++ package fixtures execute packaged calls; Tier 4 invokes direct scalar WIT functions, rejects missing exports/signature mismatches, and executes a pinned upstream `wasmtime-rb` component. The hosted npm `semver@7.7.2` gate and required frozen/offline mixed-tier acceptance passed in run `48939955866`. A combined real-provider test now exercises cJSON/nlohmann-json from a pinned vcpkg registry baseline, semver from npm, and the pinned WIT component through a signed local Noct index; local execution passes, while registry-acquisition and combined hosted receipts are pending. The durable `examples/m7-interop/` app covers tiers 1–5 and runs locally on Windows GNU/MinGW; Linux and Windows/MSVC hosted app gates await their first run. All three UI-M2 renderers remain open. The initial package-level shared build graph is implemented for standalone and workspace `noct build`; fine-grained compiler/framework nodes and `noct dev` remain open. |
+| **M7** — Cross-ecosystem package interop + UI-M2 | 🟡 In progress (UI-M2) | Hosted run `48955672807` passed the durable mixed-tier app and real-provider signed-index gates on Ubuntu and Windows/MSVC, including pinned vcpkg acquisition of cJSON/nlohmann-json. Package interop is closed; UI-M2 is now active. No production renderer is implemented yet. |
 | **UI-S0** — ARC runtime prototype | ✅ | ARC runtime + managed builtins reachable from `.nv`, interpreter and VM |
 | **UI-S1** — Widget-tree prototype | ✅ | Validator, ownership, identity-diff, and re-render suites pass; `examples/ui_demo` dogfoods a 57-node dashboard |
 | **UI-M1** — Promotion of bounded prototype | ✅ Gate closed 2026-12-05 | ARC/lifetime evidence, immutable cycle-safe widget graph, 5 ms optimized 1,000-node one-change diff, and executable dashboard dogfood; not a production-readiness claim |
-| **UI-M2** — Enterprise UI | 🟡 Planned for M7 | No production rendering target is implemented. M7 requires accessible, themeable, stateful pixel-rendering and release packaging on Windows desktop, browser, and Android; Windows-native rendering is first. Browser rendering needs an explicit managed-UI host boundary rather than assuming `Arc<Widget>` runs directly on core WASM. |
+| **UI-M2** — Enterprise UI | In progress (Windows first) | UI-M2 follows the hosted M7 interop closure. The dedicated app must deliver accessible, themeable, stateful pixel rendering and release packaging on Windows desktop, browser, and Android. Windows uses a message-driven native host; pixels alone do not satisfy accessibility. Browser rendering needs an explicit managed-UI host boundary and semantic DOM, not `Arc<Widget>` on core WASM or canvas-only content. Android custom views need explicit accessibility nodes/events; prefer platform-native controls where possible. |
 
 ## 3. What is actually in the tree
 
@@ -166,16 +166,18 @@ what the documentation still claims, and ends with a gated next-step list.
     Tier 5 and mixed-tier/offline acceptance pass locally; hosted Ubuntu/
     Clang-ASan and Windows/MSVC gates passed in run `48939955866`. The
     upstream npm `semver@7.7.2` tarball-integrity/package-call gate passed in
-    that run. The durable example now runs locally, with its new hosted app
-    gates pending. Real-upstream C/C++ coverage and UI-M2 remain open. Tier 4
-    has local mismatch and pinned upstream-fixture acceptance, but the fixture
-    is not the required published dependency. The owner-directed M7 scope
-    includes UI-M2 on Windows, browser, and Android.
+    that run. The durable example and combined real-upstream provider gates
+    passed in run `48955672807` on Ubuntu and Windows/MSVC. The signed local
+    Noct index consumed pinned vcpkg cJSON/nlohmann-json, npm semver, and the
+    pinned WIT component; this is upstream-provider evidence, not publication
+    through Noctivue's public registry. UI-M2 implementation is now active,
+    Windows first, with browser and Android targets still open.
 
-## 5. What's next — recommended order before going deep on UI/libraries
+## 5. What's next — UI-M2 implementation
 
-These are gates, not a wish list. Do them in order; each one makes the next
-cheaper.
+The package-interop prerequisite is closed. Continue the owner-directed
+Windows-first UI-M2 sequence while keeping the remaining build-graph and
+development lifecycle work visible.
 
 1. **Reconcile the docs to the code (done 2026-12-02).** Updated
    `IMPLEMENTATION_PLAN.md` §9's stale demo/gate verdicts and its Go/No-Go,
@@ -218,7 +220,10 @@ cheaper.
    `.noct/artifacts/<profile>/<target>/<backend>/<product>/<package>/` prefix.
    Add fine-grained compiler/framework stages, atomic output placement, and the
    watch/rebuild/restart lifecycle described in `TOOLCHAIN.md` §2.5.
-9. **Deliver UI-M2 Windows-first within M7.** Build the Noctivue-owned
+9. **Deliver UI-M2 Windows-first within M7 (active).** The first
+   platform-neutral accessibility model is now in `stdlib/gui/widget.nv` and
+   covered by `examples/ui_m2/`; pixel rendering remains the immediate
+   implementation goal. Build the Noctivue-owned
    Windows-native renderer against the shared UI API and graph, then the
    browser host/renderer boundary, then Android. Validate pixel output,
    basic input, accessibility, themes/state, development restart, and

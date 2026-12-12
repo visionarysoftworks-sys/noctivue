@@ -186,7 +186,7 @@ embedded targets, and multi-package workspace support for large
 codebases. Full detail: IMPLEMENTATION_PLAN.md Phase 7.
 
 ### M7 — Cross-Ecosystem Package Interop and UI-M2 Delivery (ADR-015)
-**Implementation underway; M7 acceptance remains open.** Provider-owned
+**Interop acceptance passed; UI-M2 underway.** Provider-owned
 integration metadata flows through package resolution and locks, and
 explicitly declared provider files are checked and packaged. Local executable
 C/C++ package fixtures now pass, and the first Tier 4 slice invokes direct
@@ -203,10 +203,10 @@ artifact mismatch, C++ header mismatch, unsupported WIT imports, lock drift,
 malformed bindings, and tampered stored content. A combined real-provider
 gate now resolves cJSON and nlohmann-json through a pinned vcpkg registry
 baseline, semver through npm, and the WIT component from pinned upstream
-source, then builds and invokes them through a signed local Noct index. The
-source-pinned test passes locally; vcpkg acquisition and combined hosted
-receipts are pending. The durable `examples/m7-interop/` app now runs locally
-and has Linux and Windows/MSVC CI gates awaiting their first hosted run. Tier 4 also
+source, then builds and invokes them through a signed local Noct index.
+Hosted run `48955672807` passed provider acquisition, combined signed-index,
+and durable-app gates on Ubuntu and Windows/MSVC. The durable
+`examples/m7-interop/` app also runs locally. Tier 4 also
 tests missing-export and signature-mismatch
 rejection and runs a `wasmtime-rb` component fixture pinned to an upstream
 commit. M7 still does not transpile packages or cover every ecosystem package.
