@@ -1,67 +1,28 @@
-//! UI Demo — Operations Dashboard
-//!
-//! Demonstrates both import styles supported by the `ui` package and
-//! dogfoods its current tree, state-cell, and frame APIs with a dashboard
-//! layout built only from the package's executable primitives.
-//!
-//! Run from this directory: `noct run lib/main.nv`.
+//! Northstar Operations Deck, built through the single-import `@ui` facade.
 
 import @ui
-import @ui::widget
-import @ui::state::Cell
 
-managed fn metric(label: String, value: String, change: String) -> Arc<Widget>:
-    container(padded(column([text(label), text(value), text(change)]), no_edges()))
+fn dashboard() -> [ui::widget::Widget]:
+    [
+        ui.text(ui.canvas.rect(24, 20, 420, 32), "Northstar / Operations"),
+        ui.text(ui.canvas.rect(24, 68, 420, 28), "Service health: nominal"),
+        ui.button(ui.canvas.rect(24, 112, 160, 40), "Refresh status"),
+    ]
 
-managed fn summary() -> Arc<Widget>:
-    row([
-        metric("Revenue", "$128,430", "+12.8% vs prior period"),
-        metric("Active users", "8,294", "+6.2% vs prior period"),
-        metric("Conversion", "4.82%", "+0.4% vs prior period"),
-        metric("Orders", "1,392", "-2.1% vs prior period"),
-    ])
+fn on_event(event: ui::events::GuiEvent, widgets: [ui::widget::Widget]) -> Result<[ui::widget::Widget], String>:
+    Ok(widgets)
 
-managed fn traffic() -> Arc<Widget>:
-    container(padded(column([
-        text("Traffic sources"),
-        row([text("Direct 42%"), text("Search 31%")]),
-        row([text("Referral 17%"), text("Social 10%")]),
-    ]), no_edges()))
+fn launch(widgets: [ui::widget::Widget]) -> Result<Bool, String>:
+    ui.run_with_handler(
+        "Northstar Operations Deck",
+        800,
+        480,
+        widgets,
+        ui.canvas.rgb(20, 25, 34),
+        on_event,
+    )
 
-managed fn activity() -> Arc<Widget>:
-    container(padded(column([
-        text("Recent activity"),
-        text("09:42  Order #1842 completed  $240.00"),
-        text("09:37  New account  acme@example.com"),
-        text("09:21  Refund issued  Order #1831"),
-        text("09:05  Subscription renewed  Northwind"),
-    ]), no_edges()))
-
-managed fn build() -> Arc<Widget>:
-    column([
-        container(padded(row([
-            column([text("Northstar Analytics"), text("Overview / Last 30 days")]),
-            widget.row([widget.button("Today"), widget.button("30 days"), widget.button("90 days")]),
-        ]), no_edges())),
-        summary(),
-        row([traffic(), activity()]),
-        center(text("All systems operational")),
-    ])
-
-fn main():
-    let root: Arc<Widget> = build()
-    let period: Cell = text_cell("30 days")
-    let alerts: Cell = count_cell(0)
-    let cells: [Cell] = [period, alerts]
-    println("--- dashboard ---")
-    match describe_tree(root):
-        Ok(drawing): println(drawing)
-        Err(problem): println("malformed dashboard: {problem}")
-    println("--- initial frame ---")
-    match frame(root, cells):
-        Ok(report): println(report)
-        Err(problem): println("cannot draw dashboard: {problem}")
-    let updated_alerts: Cell = set_count(cells[1], 1)
-    let updated: [Cell] = [cells[0], updated_alerts]
-    println("--- after one alert ---")
-    println(status(root, updated))
+main():
+    let widgets = dashboard()
+    assert(widgets.length == 3, "the dashboard should expose three controls")
+    println("single-import ui facade ok")

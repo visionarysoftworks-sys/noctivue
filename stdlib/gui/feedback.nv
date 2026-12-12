@@ -3,8 +3,8 @@
 export enum OverlayKind:
     ModalOverlay()
     DialogOverlay()
-    Drawer()
-    Popover()
+    DrawerOverlay()
+    PopoverOverlay()
 
 export enum FeedbackLevel:
     Informational()

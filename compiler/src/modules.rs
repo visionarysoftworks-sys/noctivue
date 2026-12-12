@@ -1966,13 +1966,36 @@ fn collect_bound_pattern(pattern: &ast::Pattern, bound: &mut HashSet<String>) {
 /// when `alias` names a linked module. Plain names pass through, so
 /// this is a no-op for programs without qualified references.
 fn strip_alias_prefix(name: &mut String, aliases: &ModuleAliases) {
-    if let Some((head, rest)) = name.split_once("::") {
-        if let Some(exports) = aliases.get(head) {
-            *name = exports
-                .get(rest)
-                .cloned()
-                .unwrap_or_else(|| name[head.len() + 2..].to_string());
-        }
+    let segments: Vec<&str> = name.split("::").collect();
+    let Some(head) = segments.first() else {
+        return;
+    };
+    if !aliases.contains_key(*head) || segments.len() < 2 {
+        return;
+    }
+
+    let mut namespace = (*head).to_string();
+    let mut consumed = 1;
+    while consumed < segments.len() {
+        let Some(next) = aliases
+            .get(&namespace)
+            .and_then(|exports| exports.get(segments[consumed]))
+        else {
+            break;
+        };
+        namespace = next.clone();
+        consumed += 1;
+    }
+
+    if consumed == 1 {
+        *name = segments[1..].join("::");
+    } else {
+        let remainder = segments[consumed..].join("::");
+        *name = if remainder.is_empty() {
+            namespace
+        } else {
+            format!("{namespace}::{remainder}")
+        };
     }
 }
 

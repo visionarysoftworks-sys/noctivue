@@ -1,2 +1,5 @@
+export struct Widget:
+    value: String
+
 export fn text(c: String) -> String:
     c

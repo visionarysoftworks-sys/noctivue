@@ -89,6 +89,29 @@ main():
 }
 
 #[test]
+fn ui_m2_frontend_facade_runs_with_one_import() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+    let example_dir = root.join("examples").join("ui_demo");
+    let output = Command::new(env!("CARGO_BIN_EXE_noct"))
+        .arg("run")
+        .arg("lib/main.nv")
+        .current_dir(&example_dir)
+        .output()
+        .expect("run the single-import UI facade example");
+
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "single-import UI facade failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "single-import ui facade ok\n"
+    );
+}
+
+#[test]
 fn ui_m2_application_handler_contract_runs() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
     let example_dir = root.join("examples").join("ui_m2");
