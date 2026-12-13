@@ -1,0 +1,55 @@
+//! FNV-1a 32 contract: known-answer vectors, determinism, byte masking and
+//! the documented char encoding.
+
+import hash
+
+fn test_algorithm_identity():
+    assert(hash::algorithm_id() == "fnv1a32", "algorithm id")
+    assert(hash::offset_basis() == 2166136261, "offset basis")
+    assert(hash::prime() == 16777619, "prime")
+    println("algorithm identity: ok")
+
+fn test_known_answers():
+    // Values computed independently from the published FNV-1a 32 definition.
+    assert(hash::hash_string("") == 2166136261, "empty string is the offset basis")
+    assert(hash::hash_string("a") == 3826002220, "vector a")
+    assert(hash::hash_string("foobar") == 3214735720, "vector foobar")
+    assert(hash::hash_string("noctivue") == 4260033308, "vector noctivue")
+    assert(hash::hash_string("hash") == 3469047761, "vector hash")
+    assert(hash::hash_string("map") == 3751997361, "vector map")
+    println("known answers: ok")
+
+fn test_determinism():
+    assert(hash::hash_string("same") == hash::hash_string("same"), "strings are deterministic")
+    assert(hash::hash_bytes([1, 2, 3]) == hash::hash_bytes([1, 2, 3]), "bytes are deterministic")
+    assert(hash::hash_string("a") != hash::hash_string("b"), "distinct inputs differ")
+    println("determinism: ok")
+
+fn test_byte_masking():
+    assert(hash::hash_bytes([-1]) == hash::hash_bytes([255]), "negative byte masks to low byte")
+    assert(hash::hash_bytes([256 + 97]) == hash::hash_bytes([97]), "high bits are masked")
+    println("byte masking: ok")
+
+fn test_string_encoding():
+    assert(hash::hash_string("abc") == hash::hash_bytes([97, 98, 99]), "ASCII is UTF-8")
+    let e_acute = hash::hash_string("\u{e9}")
+    assert(e_acute == hash::hash_string("\u{e9}"), "non-ASCII is deterministic")
+    assert(e_acute != hash::hash_string("e"), "non-ASCII differs from ASCII e")
+    println("string encoding: ok")
+
+fn test_range():
+    let samples = ["", "a", "noctivue", "\u{e9}", "a longer key with spaces"]
+    for sample in samples:
+        let value = hash::hash_string(sample)
+        assert(value >= 0, "hash is non-negative")
+        assert(value < 4294967296, "hash fits in 32 bits")
+    println("range: ok")
+
+fn main():
+    test_algorithm_identity()
+    test_known_answers()
+    test_determinism()
+    test_byte_masking()
+    test_string_encoding()
+    test_range()
+    println("hash tests passed")

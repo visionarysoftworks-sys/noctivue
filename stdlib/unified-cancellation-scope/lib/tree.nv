@@ -1,0 +1,55 @@
+//! tree - joining, counting and disposing registered children.
+//!
+//! The children of a scope are ids stored in [`scope::CancellationScope`].
+//! These operations treat the scope as a small tree snapshot: count it, join a
+//! set of children, or dispose of every child at once. Everything is pure:
+//! no task is actually waited on, the snapshot is the whole datum.
+
+import scope
+
+/// Join the listed child ids.
+///
+/// `Err` with the scope's reason when the scope is already cancelled - a
+/// cancelled group cannot be joined - and `Err` naming the first id that is
+/// not registered under `item`. `Ok(())` otherwise. In a runtime this is the
+/// point where the caller would wait; here it is the validation barrier.
+export fn join(item: scope::CancellationScope, children: [Int]) -> Result<(), String>:
+    let cancelled = item.cancelled
+    let why = item.reason
+    let scope_id = item.id
+    let known = item.children
+    if cancelled:
+        Err(why)
+    else:
+        var missing = -1
+        var i = 0
+        while i < children.length:
+            let wanted = children[i]
+            if !scope::contains_int(known, wanted):
+                if missing < 0:
+                    missing = wanted
+            i = i + 1
+        if missing >= 0:
+            Err("scope {missing} is not a child of scope {scope_id}")
+        else:
+            Ok(unit_value())
+
+/// Number of scopes in the snapshot: the scope itself plus its children.
+export fn scope_count(item: scope::CancellationScope) -> Int:
+    1 + item.children.length
+
+/// Drop every registered child, keeping identity, cancellation and deadline.
+///
+/// This is the explicit cleanup step: Noctivue has no destructors, so a scope
+/// is disposed when the caller says so.
+export fn dispose(item: scope::CancellationScope) -> scope::CancellationScope:
+    let updated = scope::CancellationScope { id: item.id, cancelled: item.cancelled, reason: item.reason, deadline: item.deadline, children: [] }
+    updated
+
+/// The registered child ids, in registration order.
+export fn child_ids(item: scope::CancellationScope) -> [Int]:
+    item.children
+
+/// Internal: the unit value for `Result<(), String>` success paths.
+fn unit_value() -> ():
+    let nothing = 0

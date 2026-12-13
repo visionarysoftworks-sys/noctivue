@@ -1,0 +1,25 @@
+//! Barrel contract: `lib/main.nv` exposes flat items and module namespaces.
+
+import main
+
+fn schema() -> main::spec::Specs:
+    var items: [main::spec::ArgSpec] = []
+    items = list_append_builtin(items, main::spec::ArgSpec { name: "x", short: "x", long: "extra", takes_value: false, required: false })
+    main::spec::specs(items)
+
+fn main():
+    // Nested namespace access.
+    assert(main::spec::spec_count(schema()) == 1, "spec count through the barrel")
+
+    // Flat re-export: `parse` and `flag` are available unqualified.
+    match parse(["--extra"], schema()):
+        Ok(parsed):
+            let has = flag(parsed, "x")
+            assert(has, "flat parse and flag through the barrel")
+        Err(e): panic("unexpected error: {e.kind}: {e.message}")
+
+    assert(main::api::package_name() == "cli-arguments", "package name through the barrel")
+    let caps = main::api::capabilities()
+    assert(caps.length == main::api::capability_count(), "capability count")
+
+    println("barrel tests passed")

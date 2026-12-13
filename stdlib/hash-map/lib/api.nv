@@ -1,8 +1,8 @@
-//! Hash Map - declared foundation surface.
+//! `hash-map` package metadata and implemented surface.
 //!
-//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
-//! planned primitive list; implementations land here module by module and the
-//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+//! The implementation lives in `map` (table) and `hash` (local FNV-1a 32);
+//! this module only describes the package so the contract in
+//! `docs/STDLIB_FOUNDATION.md` has a machine-readable counterpart.
 
 export fn package_name() -> String:
     "hash-map"
@@ -10,17 +10,25 @@ export fn package_name() -> String:
 export fn package_priority() -> String:
     "P2 - Post-launch / specialist"
 
-/// Planned primitives, in contract order.
+/// Implemented entry points, in contract order.
 export fn capabilities() -> [String]:
     [
-        "HashMap<K, V>",
-        "insert / get / remove",
-        "contains_key",
-        "length / is_empty",
-        "keys / values / entries",
+        "HashMap",
+        "new",
         "with_capacity",
+        "insert",
+        "get",
+        "remove",
+        "contains_key",
+        "length",
+        "is_empty",
+        "capacity",
+        "keys",
+        "values",
+        "entries",
         "clear",
-        "collision statistics"
+        "collisions",
+        "default_capacity"
     ]
 
 export fn capability_count() -> Int:

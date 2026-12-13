@@ -1,0 +1,32 @@
+//! Minimal `unicode-normalization` usage: the four forms, quick check
+//! and the documented subset boundary.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import form
+import normalization
+
+fn show(text: String, tag: String, label: String):
+    match form::form_from_name(tag):
+        Ok(target):
+            let check = normalization::quick_check(text, target)
+            match normalization::normalize(text, target):
+                Ok(value):
+                    println("{label} [{tag}]: `{value}` (quick check: {check})")
+                Err(e):
+                    println("{label} [{tag}]: error: {e}")
+        Err(e):
+            println("{label}: bad form name: {e}")
+
+fn main():
+    show("e\u{301}", "NFC", "e + acute")
+    show("\u{e9}", "NFD", "e-acute")
+    show("A\u{301}\u{327}", "NFC", "out of order marks")
+    show("\u{fb01}", "NFKC", "fi ligature")
+    show("\u{fb01}", "NFC", "fi ligature")
+    show("\u{65e5}", "NFC", "unsupported CJK")
+
+    let sample = "caf\u{e9}"
+    let required = normalization::normalization_required(sample)
+    println("normalization required for caf\u{e9}: {required}")
+    let normalized = normalization::is_normalized(sample, form::NFC)
+    println("caf\u{e9} is NFC: {normalized}")

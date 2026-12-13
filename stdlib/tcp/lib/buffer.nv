@@ -1,0 +1,102 @@
+//! buffer - a pure byte-buffer model for `read` / `write` / `read_exact`.
+//!
+//! This is NOT a connection: it is the local half a socket backend would
+//! hand bytes to. It exists so the read/write/read-exact semantics are
+//! implemented and tested without pretending a peer is present.
+//!
+//! `ByteBuffer` carries a list, so it is move-only: every operation
+//! consumes its input and returns the advanced buffer in `BufferRead.rest`.
+
+import error
+
+/// Bytes plus the read cursor.
+export struct ByteBuffer:
+    bytes: [Int]
+    position: Int
+
+/// The outcome of a read: the chunk and the advanced buffer.
+export struct BufferRead:
+    chunk: [Int]
+    rest: ByteBuffer
+
+/// An empty buffer.
+export fn buffer_empty() -> ByteBuffer:
+    ByteBuffer { bytes: [], position: 0 }
+
+/// A buffer over `bytes` with the cursor at the start.
+export fn buffer_new(bytes: [Int]) -> ByteBuffer:
+    ByteBuffer { bytes: bytes, position: 0 }
+
+/// The read cursor.
+export fn buffer_position(buffer: ByteBuffer) -> Int:
+    buffer.position
+
+/// Total bytes in the buffer.
+export fn buffer_length(buffer: ByteBuffer) -> Int:
+    buffer.bytes.length
+
+/// Unread bytes.
+export fn buffer_remaining(buffer: ByteBuffer) -> Int:
+    buffer.bytes.length - buffer.position
+
+/// True when nothing is left to read.
+export fn buffer_is_empty(buffer: ByteBuffer) -> Bool:
+    buffer.position >= buffer.bytes.length
+
+/// Read at most `max_bytes` from the cursor.
+///
+/// A non-positive `max_bytes` returns an empty chunk and an unchanged
+/// cursor; asking for more than remains returns everything that remains.
+export fn buffer_read(buffer: ByteBuffer, max_bytes: Int) -> BufferRead:
+    let total = buffer.bytes.length
+    let start = buffer.position
+    var stop = start + max_bytes
+    if max_bytes <= 0:
+        stop = start
+    if stop > total:
+        stop = total
+    var chunk: [Int] = []
+    var index = start
+    while index < stop:
+        chunk = list_append_builtin(chunk, buffer.bytes[index])
+        index = index + 1
+    let rest = ByteBuffer { bytes: buffer.bytes, position: stop }
+    BufferRead { chunk: chunk, rest: rest }
+
+/// Read exactly `count` bytes, or fail without consuming anything.
+export fn buffer_read_exact(buffer: ByteBuffer, count: Int) -> Result<BufferRead, error::TcpError>:
+    if count < 0:
+        Err(buffer_error("requested byte count must be non-negative: {count}"))
+    else:
+        let remaining = buffer.bytes.length - buffer.position
+        if count > remaining:
+            Err(buffer_error("requested {count} bytes, only {remaining} available"))
+        else:
+            Ok(buffer_read(buffer, count))
+
+/// Append `bytes` at the end, keeping the cursor.
+///
+/// The values are stored as given; a socket backend only ever supplies
+/// `0..=255`.
+export fn buffer_write(buffer: ByteBuffer, bytes: [Int]) -> ByteBuffer:
+    let position = buffer.position
+    var out = buffer.bytes
+    var index = 0
+    while index < bytes.length:
+        out = list_append_builtin(out, bytes[index])
+        index = index + 1
+    ByteBuffer { bytes: out, position: position }
+
+/// A copy of the backing bytes.
+export fn buffer_bytes(buffer: ByteBuffer) -> [Int]:
+    buffer.bytes
+
+/// Stable one-line summary.
+export fn buffer_describe(buffer: ByteBuffer) -> String:
+    let position = buffer.position
+    let total = buffer.bytes.length
+    "ByteBuffer \{ position: {position}, length: {total} \}"
+
+/// INTERNAL - a buffer-stage error.
+export fn buffer_error(message: String) -> error::TcpError:
+    error::tcp_error(error::stage_buffer(), message)

@@ -1,0 +1,42 @@
+//! Minimal `secure-random` usage: a deterministic test source, a uniform
+//! roll, and the explicit system-source error.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import draw
+import source
+
+fn fill_or_panic(entropy_source: source::EntropySource, count: Int) -> draw::Entropy:
+    match draw::fill(entropy_source, count):
+        Ok(value): value
+        Err(message): panic(message)
+
+fn int_or_panic(entropy_source: source::EntropySource, minimum: Int, maximum: Int) -> draw::IntDraw:
+    match draw::random_int(entropy_source, minimum, maximum):
+        Ok(value): value
+        Err(message): panic(message)
+
+fn bytes_text(bytes: [Int]) -> String:
+    var out = ""
+    for byte in bytes:
+        if out != "":
+            out = out + " "
+        out = out + "{byte}"
+    out
+
+fn main():
+    let system = source::system_source()
+    println("system source: {source::describe_source(system)}")
+
+    let test = source::test_source(42)
+    let drawn = fill_or_panic(test, 8)
+    let rendered = bytes_text(drawn.bytes)
+    println("deterministic bytes: {rendered}")
+
+    let roll = int_or_panic(drawn.source, 1, 6)
+    println("roll 1..=6: {roll.value}")
+
+    match draw::random_bytes(4):
+        Ok(_):
+            println("random_bytes: unexpected success")
+        Err(message):
+            println("random_bytes: {message}")

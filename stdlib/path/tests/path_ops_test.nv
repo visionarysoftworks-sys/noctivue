@@ -1,0 +1,149 @@
+//! join / parent / file_name / stem / extension / with_extension /
+//! is_absolute / separator contract.
+
+import path_core
+import path_ops
+
+fn p(text: String) -> path_core::Path:
+    match path_core::new(text):
+        Ok(value): value
+        Err(e): panic("expected {text} to be valid: {e}")
+
+fn check_join(base: String, child: String, want: String):
+    let left = p(base)
+    let right = p(child)
+    let joined = path_ops::join(left, right)
+    assert(joined.text == want, "join({base}, {child}) = {joined.text}, want {want}")
+
+fn check_parent(input: String, want: String):
+    let path = p(input)
+    match path_ops::parent(path):
+        Some(value): assert(value.text == want, "parent({input}) = {value.text}, want {want}")
+        None: assert(false, "parent({input}) unexpectedly absent")
+
+fn check_no_parent(input: String):
+    let path = p(input)
+    match path_ops::parent(path):
+        Some(value): assert(false, "parent({input}) unexpectedly {value.text}")
+        None: assert(true, "no parent")
+
+fn check_file_name(input: String, want: String):
+    let path = p(input)
+    match path_ops::file_name(path):
+        Some(value): assert(value.text == want, "file_name({input}) = {value.text}, want {want}")
+        None: assert(false, "file_name({input}) unexpectedly absent")
+
+fn check_no_file_name(input: String):
+    let path = p(input)
+    match path_ops::file_name(path):
+        Some(value): assert(false, "file_name({input}) unexpectedly {value.text}")
+        None: assert(true, "no file name")
+
+fn check_stem(input: String, want: String):
+    let path = p(input)
+    match path_ops::stem(path):
+        Some(value): assert(value.text == want, "stem({input}) = {value.text}, want {want}")
+        None: assert(false, "stem({input}) unexpectedly absent")
+
+fn check_extension(input: String, want: String):
+    let path = p(input)
+    match path_ops::extension(path):
+        Some(value): assert(value == want, "extension({input}) = {value}, want {want}")
+        None: assert(false, "extension({input}) unexpectedly absent")
+
+fn check_no_extension(input: String):
+    let path = p(input)
+    match path_ops::extension(path):
+        Some(value): assert(false, "extension({input}) unexpectedly {value}")
+        None: assert(true, "no extension")
+
+fn check_with_extension(input: String, extension: String, want: String):
+    let path = p(input)
+    match path_ops::with_extension(path, extension):
+        Ok(value): assert(value.text == want, "with_extension({input}, {extension}) = {value.text}, want {want}")
+        Err(e): assert(false, "with_extension({input}, {extension}) failed: {e}")
+
+fn check_with_extension_err(input: String, extension: String):
+    let path = p(input)
+    match path_ops::with_extension(path, extension):
+        Ok(value): assert(false, "with_extension({input}, {extension}) unexpectedly {value.text}")
+        Err(message): assert(message.length > 0, "with_extension error explains itself")
+
+fn check_absolute(input: String, want: Bool):
+    let path = p(input)
+    let got = path_ops::is_absolute(path)
+    assert(got == want, "is_absolute({input}) = {got}, want {want}")
+
+fn main():
+    // ── join ────────────────────────────────────────────────────────────
+    check_join("a", "b", "a/b")
+    check_join("a/", "b", "a/b")
+    check_join("a//", "b", "a/b")
+    check_join("a", "/b", "/b")
+    check_join("/", "a", "/a")
+    check_join("/", "/a", "/a")
+    check_join("C:", "a", "C:/a")
+    check_join("C:\\", "a", "C:/a")
+    check_join("a", ".", "a")
+    check_join(".", "a", "./a")
+
+    // ── separator ───────────────────────────────────────────────────────
+    let separator = path_ops::separator()
+    assert(separator == "/", "canonical separator is /")
+    let alternate = path_ops::alternate_separator()
+    assert(alternate == "\\", "alternate separator is backslash")
+
+    // ── absolute / relative ─────────────────────────────────────────────
+    check_absolute("/a", true)
+    check_absolute("\\a", true)
+    check_absolute("C:/a", true)
+    check_absolute("C:\\a", true)
+    check_absolute("C:a", false)
+    check_absolute("a/b", false)
+    check_absolute(".", false)
+    let relative = p("a/b")
+    assert(path_ops::is_relative(relative), "a/b is relative")
+    let absolute = p("/a")
+    assert(!path_ops::is_relative(absolute), "/a is not relative")
+
+    // ── parent ──────────────────────────────────────────────────────────
+    check_parent("a/b", "a")
+    check_parent("a/b/", "a")
+    check_parent("/a", "/")
+    check_parent("C:/a", "C:/")
+    check_parent("a/b/c.txt", "a/b")
+    check_no_parent("a")
+    check_no_parent("/")
+    check_no_parent("C:")
+
+    // ── file_name ───────────────────────────────────────────────────────
+    check_file_name("a/b.txt", "b.txt")
+    check_file_name("a/b/", "b")
+    check_file_name("/a", "a")
+    check_no_file_name("/")
+    check_no_file_name("C:/")
+    check_no_file_name("C:")
+
+    // ── stem / extension ────────────────────────────────────────────────
+    check_stem("a/b.txt", "b")
+    check_stem("a/b.tar.gz", "b.tar")
+    check_stem("a/.gitignore", ".gitignore")
+    check_stem("a/b.", "b")
+    check_extension("a/b.txt", "txt")
+    check_extension("a/b.tar.gz", "gz")
+    check_extension("a/b.", "")
+    check_no_extension("a/b")
+    check_no_extension("a/.gitignore")
+
+    // ── with_extension ──────────────────────────────────────────────────
+    check_with_extension("a/b.txt", "md", "a/b.md")
+    check_with_extension("a/b.txt", ".md", "a/b.md")
+    check_with_extension("a/b", "md", "a/b.md")
+    check_with_extension("a/b.txt", "", "a/b")
+    check_with_extension("a/b.tar.gz", "xz", "a/b.tar.xz")
+    check_with_extension("a/b/", "md", "a/b.md")
+    check_with_extension_err("/", "md")
+    check_with_extension_err("C:", "md")
+    check_with_extension_err("a/b", "x/y")
+
+    println("path ops: ok")

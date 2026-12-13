@@ -5,67 +5,71 @@ import gui::canvas as canvas
 import gui::geometry as geometry
 import gui::widget as widget_api
 
-extern "C" fn noctivue_rt_string_to_cstr(value: String) -> Ptr<Char>
+fn noctivue_rt_string_to_cstr(value: String) -> Ptr<Char>:
 
-extern "C" fn noctivue_rt_cstr_free(value: Ptr<Char>)
+fn noctivue_rt_cstr_free(value: Ptr<Char>):
 
-extern "C" fn noctivue_gui_window_open(title: Ptr<Char>, width: Int, height: Int) -> Int32
+fn noctivue_gui_window_open(title: Ptr<Char>, width: Int, height: Int) -> Int32:
 
-extern "C" fn noctivue_gui_add_button(id: Int32, x: Int, y: Int, width: Int, height: Int, label: Ptr<Char>) -> Int32
+fn noctivue_gui_add_button(id: Int32, x: Int, y: Int, width: Int, height: Int, label: Ptr<Char>) -> Int32:
 
-extern "C" fn noctivue_gui_add_text_input(id: Int32, x: Int, y: Int, width: Int, height: Int, initial: Ptr<Char>) -> Int32
+fn noctivue_gui_add_text_input(id: Int32, x: Int, y: Int, width: Int, height: Int, initial: Ptr<Char>) -> Int32:
 
-extern "C" fn noctivue_gui_set_control_visible(id: Int32, visible: Int32) -> Int32
+fn noctivue_gui_set_control_visible(id: Int32, visible: Int32) -> Int32:
 
-extern "C" fn noctivue_gui_set_control_enabled(id: Int32, enabled: Int32) -> Int32
+fn noctivue_gui_set_control_enabled(id: Int32, enabled: Int32) -> Int32:
 
-extern "C" fn noctivue_gui_focus_control(id: Int32) -> Int32
+fn noctivue_gui_focus_control(id: Int32) -> Int32:
 
-extern "C" fn noctivue_gui_set_control_bounds(id: Int32, x: Int, y: Int, width: Int, height: Int) -> Int32
+fn noctivue_gui_set_control_bounds(id: Int32, x: Int, y: Int, width: Int, height: Int) -> Int32:
 
-extern "C" fn noctivue_gui_text_input_value(id: Int32) -> String
+fn noctivue_gui_text_input_value(id: Int32) -> String:
 
-extern "C" fn noctivue_gui_text_input_error() -> Int32
+fn noctivue_gui_text_input_error() -> Int32:
 
-extern "C" fn noctivue_gui_font_create(family: Ptr<Char>, size: Int, weight: Int, italic: Int32) -> Int32
+fn noctivue_gui_font_create(family: Ptr<Char>, size: Int, weight: Int, italic: Int32) -> Int32:
 
-extern "C" fn noctivue_gui_font_create_bundled(family: Ptr<Char>, path: Ptr<Char>, size: Int, weight: Int, italic: Int32) -> Int32
+fn noctivue_gui_font_create_bundled(family: Ptr<Char>, path: Ptr<Char>, size: Int, weight: Int, italic: Int32) -> Int32:
 
-extern "C" fn noctivue_gui_font_release(id: Int32) -> Int32
+fn noctivue_gui_font_release(id: Int32) -> Int32:
 
-extern "C" fn noctivue_gui_image_load(path: Ptr<Char>) -> Int32
+fn noctivue_gui_image_load(path: Ptr<Char>) -> Int32:
 
-extern "C" fn noctivue_gui_image_release(id: Int32) -> Int32
+fn noctivue_gui_image_release(id: Int32) -> Int32:
 
-extern "C" fn noctivue_gui_draw_image(id: Int32, x: Int, y: Int, width: Int, height: Int) -> Int32
+fn noctivue_gui_draw_image(id: Int32, x: Int, y: Int, width: Int, height: Int) -> Int32:
 
-extern "C" fn noctivue_gui_begin_frame(red: Int, green: Int, blue: Int) -> Int32
+fn noctivue_gui_begin_frame(red: Int, green: Int, blue: Int) -> Int32:
 
-extern "C" fn noctivue_gui_push_clip(x: Int, y: Int, width: Int, height: Int) -> Int32
+fn noctivue_gui_push_clip(x: Int, y: Int, width: Int, height: Int) -> Int32:
 
-extern "C" fn noctivue_gui_pop_clip() -> Int32
+fn noctivue_gui_pop_clip() -> Int32:
 
-extern "C" fn noctivue_gui_fill_rect(x: Int, y: Int, width: Int, height: Int, red: Int, green: Int, blue: Int) -> Int32
+fn noctivue_gui_fill_rect(x: Int, y: Int, width: Int, height: Int, red: Int, green: Int, blue: Int) -> Int32:
 
-extern "C" fn noctivue_gui_draw_text(x: Int, y: Int, text: Ptr<Char>, red: Int, green: Int, blue: Int) -> Int32
+fn noctivue_gui_draw_text(x: Int, y: Int, text: Ptr<Char>, red: Int, green: Int, blue: Int) -> Int32:
 
-extern "C" fn noctivue_gui_draw_text_with_font(x: Int, y: Int, text: Ptr<Char>, red: Int, green: Int, blue: Int, font_id: Int32) -> Int32
+fn noctivue_gui_draw_text_with_font(x: Int, y: Int, text: Ptr<Char>, red: Int, green: Int, blue: Int, font_id: Int32) -> Int32:
 
-extern "C" fn noctivue_gui_present() -> Int32
+fn noctivue_gui_present() -> Int32:
 
-extern "C" fn noctivue_gui_present_region(x: Int, y: Int, width: Int, height: Int) -> Int32
+fn noctivue_gui_present_region(x: Int, y: Int, width: Int, height: Int) -> Int32:
 
-extern "C" fn noctivue_gui_poll_event() -> Int
+fn noctivue_gui_poll_event() -> Int:
 
-extern "C" fn noctivue_gui_wait_message() -> Int32
+fn noctivue_gui_wait_message() -> Int32:
 
-extern "C" fn noctivue_gui_event_value(index: Int) -> Int
+fn noctivue_gui_wait_message_timeout(timeout_ms: Int) -> Int32:
 
-extern "C" fn noctivue_gui_event_text() -> String
+fn noctivue_gui_monotonic_time_ms() -> Int:
 
-extern "C" fn noctivue_gui_event_error() -> Int32
+fn noctivue_gui_event_value(index: Int) -> Int:
 
-extern "C" fn noctivue_gui_window_close() -> Int32
+fn noctivue_gui_event_text() -> String:
+
+fn noctivue_gui_event_error() -> Int32:
+
+fn noctivue_gui_window_close() -> Int32:
 
 export fn open(title: String, width: Int, height: Int) -> Int32:
     var status: Int32 = 0
@@ -122,11 +126,9 @@ export fn set_control_bounds(id: Int32, x: Int, y: Int, width: Int, height: Int)
     status
 
 export fn text_input_value(id: Int32) -> Result<String, String>:
-    var value: String = ""
-    var error: Int32 = 0
+    var value: String = ""; var error: Int32 = 0
     unsafe:
-        value = noctivue_gui_text_input_value(id)
-        error = noctivue_gui_text_input_error()
+        value = noctivue_gui_text_input_value(id); error = noctivue_gui_text_input_error()
     if error != 0:
         Err("native text input read failed ({error})")
     else:
@@ -155,8 +157,7 @@ export fn create_bundled_font(family: String, path: String, size: Int, weight: I
         let family_cstr = noctivue_rt_string_to_cstr(family)
         let path_cstr = noctivue_rt_string_to_cstr(path)
         font_id = noctivue_gui_font_create_bundled(family_cstr, path_cstr, size, weight, native_italic)
-        noctivue_rt_cstr_free(family_cstr)
-        noctivue_rt_cstr_free(path_cstr)
+        noctivue_rt_cstr_free(family_cstr); noctivue_rt_cstr_free(path_cstr)
     if font_id < 0:
         Err("bundled font acquisition failed ({font_id})")
     else:
@@ -172,8 +173,7 @@ export fn load_image(path: String) -> Result<Int32, String>:
     var image_id: Int32 = 0
     unsafe:
         let path_cstr = noctivue_rt_string_to_cstr(path)
-        image_id = noctivue_gui_image_load(path_cstr)
-        noctivue_rt_cstr_free(path_cstr)
+        image_id = noctivue_gui_image_load(path_cstr); noctivue_rt_cstr_free(path_cstr)
     if image_id < 0:
         Err("bundled image acquisition failed ({image_id})")
     else:
@@ -244,11 +244,11 @@ export fn present() -> Int32:
     status
 
 export fn present_region(area: canvas::Rect) -> Int32:
-        var status: Int32 = -1
-        if geometry::valid_hit_rect(area):
-        unsafe:
-            status = noctivue_gui_present_region(area.origin.x, area.origin.y, area.width, area.height)
-        status
+    var status: Int32 = -1
+    if geometry::valid_hit_rect(area):
+    unsafe:
+        status = noctivue_gui_present_region(area.origin.x, area.origin.y, area.width, area.height)
+    status
 
 export fn render_widgets(widgets: [widget_api::Widget], background: canvas::Color) -> Result<Bool, String>:
     var status = begin_native_frame(background)
@@ -265,17 +265,57 @@ export fn render_widgets(widgets: [widget_api::Widget], background: canvas::Colo
                     if status == 0:
                         let surface = role_has_surface(widget.role)
                         if surface:
-                            status = fill_rect(area.origin.x, area.origin.y, area.width, area.height, widget.style.background.red, widget.style.background.green, widget.style.background.blue)
+                            status = fill_rect(
+    area.origin.x,
+    area.origin.y,
+    area.width,
+    area.height,
+    widget.style.background.red,
+    widget.style.background.green,
+    widget.style.background.blue,
+)
                         if status == 0 && surface:
                             let right = area.origin.x + area.width - 1
                             let bottom = area.origin.y + area.height - 1
-                            status = fill_rect(area.origin.x, area.origin.y, area.width, 1, widget.style.border.red, widget.style.border.green, widget.style.border.blue)
+                            status = fill_rect(
+    area.origin.x,
+    area.origin.y,
+    area.width,
+    1,
+    widget.style.border.red,
+    widget.style.border.green,
+    widget.style.border.blue,
+)
                             if status == 0:
-                                status = fill_rect(area.origin.x, bottom, area.width, 1, widget.style.border.red, widget.style.border.green, widget.style.border.blue)
+                                status = fill_rect(
+    area.origin.x,
+    bottom,
+    area.width,
+    1,
+    widget.style.border.red,
+    widget.style.border.green,
+    widget.style.border.blue,
+)
                             if status == 0:
-                                status = fill_rect(area.origin.x, area.origin.y, 1, area.height, widget.style.border.red, widget.style.border.green, widget.style.border.blue)
+                                status = fill_rect(
+    area.origin.x,
+    area.origin.y,
+    1,
+    area.height,
+    widget.style.border.red,
+    widget.style.border.green,
+    widget.style.border.blue,
+)
                             if status == 0:
-                                status = fill_rect(right, area.origin.y, 1, area.height, widget.style.border.red, widget.style.border.green, widget.style.border.blue)
+                                status = fill_rect(
+    right,
+    area.origin.y,
+    1,
+    area.height,
+    widget.style.border.red,
+    widget.style.border.green,
+    widget.style.border.blue,
+)
                         let toggle = role_is_toggle(widget.role)
                         if status == 0 && toggle:
                             var marker = widget.style.border
@@ -297,7 +337,14 @@ export fn render_widgets(widgets: [widget_api::Widget], background: canvas::Colo
                                         Err(_):
                                             status = -1
                                         Ok(text_y):
-                                            status = draw_text(text_x, text_y, label, widget.style.foreground.red, widget.style.foreground.green, widget.style.foreground.blue)
+                                            status = draw_text(
+    text_x,
+    text_y,
+    label,
+    widget.style.foreground.red,
+    widget.style.foreground.green,
+    widget.style.foreground.blue,
+)
                         let pop_status = pop_clip()
                         if status == 0:
                             status = pop_status
@@ -311,7 +358,14 @@ export fn render_widgets(widgets: [widget_api::Widget], background: canvas::Colo
                 Ok(true)
 
 export fn render_draw_commands(commands: [canvas::DrawCommand], width: Int, height: Int, background: canvas::Color) -> Result<Bool, String>:
-    render_draw_commands_with_damage(commands, width, height, background, canvas::rect(0, 0, width, height), true)
+    render_draw_commands_with_damage(
+    commands,
+    width,
+    height,
+    background,
+    canvas::rect(0, 0, width, height),
+    true,
+)
 
 export fn render_draw_commands_in_region(commands: [canvas::DrawCommand], width: Int, height: Int, background: canvas::Color, damage: canvas::Rect) -> Result<Bool, String>:
     if !geometry::valid_hit_rect(damage):
@@ -412,13 +466,11 @@ export fn poll_event() -> Result<Option<events_api::GuiEvent>, String>:
         if kind < 0:
             Err("native event polling failed ({kind})")
         else:
-            var first: Int = 0; var second: Int = 0; var third: Int = 0
-            var text: String = ""; var query_error: Int32 = 0
+            var first: Int = 0; var second: Int = 0; var third: Int = 0; var text: String = ""
+            var query_error: Int32 = 0
             unsafe:
-                first = noctivue_gui_event_value(0)
-                second = noctivue_gui_event_value(1)
-                third = noctivue_gui_event_value(2)
-                text = noctivue_gui_event_text()
+                first = noctivue_gui_event_value(0); second = noctivue_gui_event_value(1)
+                third = noctivue_gui_event_value(2); text = noctivue_gui_event_text()
                 query_error = noctivue_gui_event_error()
             if query_error != 0:
                 Err("native event payload query failed ({query_error})")
@@ -441,6 +493,30 @@ export fn wait_event() -> Result<Option<events_api::GuiEvent>, String>:
                         Err("native event wait failed ({status})")
                     else:
                         poll_event()
+
+export fn wait_event_timeout(timeout_ms: Int) -> Result<Option<events_api::GuiEvent>, String>:
+    if timeout_ms < 0 || timeout_ms > 1000:
+        Err("GUI event wait timeout must be within 0..=1000 ms")
+    else:
+        match poll_event():
+            Err(error): Err(error)
+            Ok(result):
+                match result:
+                    Some(event): Ok(Some(event))
+                    None:
+                        var status: Int32 = 0
+                        unsafe:
+                            status = noctivue_gui_wait_message_timeout(timeout_ms)
+                        if status != 0:
+                            Err("native timed event wait failed ({status})")
+                        else:
+                            poll_event()
+
+export fn monotonic_time_ms() -> Int:
+    var reading: Int = 0
+    unsafe:
+        reading = noctivue_gui_monotonic_time_ms()
+    reading
 
 export fn close() -> Int32:
     var status: Int32 = 0

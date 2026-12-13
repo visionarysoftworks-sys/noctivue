@@ -1,0 +1,14 @@
+//! The `main` barrel forwards the `source` and `token` namespaces.
+
+import main
+
+fn main():
+    match main::source::source(1):
+        Ok(src):
+            let pair = main::token::cancel(src)
+            assert(main::source::is_source_cancelled(pair.source), "barrel source")
+            assert(main::token::is_cancelled(pair.token), "barrel token")
+            let shown = main::token::describe_pair(pair)
+            assert(shown.length > 0, "barrel describe")
+        Err(e): panic("barrel source: {e}")
+    assert(main::package_name() == "cancellation", "barrel api")

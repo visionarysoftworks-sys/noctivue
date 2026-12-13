@@ -1,0 +1,67 @@
+//! listener - `TcpListener` as a capability-checked value.
+//!
+//! `bind` validates the address and then reports that no socket builtin
+//! exists. No listener is ever bound, and `accept` never returns a stream.
+
+import address
+import capability
+import error
+import stream
+
+/// A TCP listener value.
+export struct TcpListener:
+    state: String
+
+/// The listener is bound. Never produced on this runtime.
+export fn listener_state_bound() -> String:
+    "bound"
+
+/// A listener that is not bound.
+export fn unavailable_listener() -> TcpListener:
+    TcpListener { state: stream::state_unavailable() }
+
+/// Bind to `target`.
+///
+/// Validates the address first, then returns the capability error: no
+/// `tcp_bind` builtin exists here.
+export fn bind(target: address::TcpAddress) -> Result<TcpListener, error::TcpError>:
+    match address::validate_address(target):
+        Ok(_): Err(capability::capability_error("bind"))
+        Err(failure): Err(failure)
+
+/// Build an address from `host` and `port`, then [`bind`].
+export fn bind_host(host: String, port: Int) -> Result<TcpListener, error::TcpError>:
+    match address::new_address(host, port):
+        Ok(target): bind(target)
+        Err(failure): Err(failure)
+
+/// Accept the next connection.
+///
+/// A closed listener is a state error; otherwise this is the capability
+/// error. It never returns a stream.
+export fn accept(listener: TcpListener) -> Result<stream::TcpStream, error::TcpError>:
+    if listener.state == stream::state_closed():
+        Err(error::tcp_error(error::stage_state(), "accept on a closed listener"))
+    else:
+        Err(capability::capability_error("accept"))
+
+/// The lifecycle state.
+export fn listener_state(listener: TcpListener) -> String:
+    listener.state
+
+/// True only for a bound listener.
+export fn listener_is_bound(listener: TcpListener) -> Bool:
+    listener.state == listener_state_bound()
+
+/// The local address. Always `None` here: no listener can be bound.
+export fn listener_local_addr(listener: TcpListener) -> Option<address::TcpAddress>:
+    None
+
+/// Close the listener. Idempotent.
+export fn listener_close(listener: TcpListener) -> TcpListener:
+    TcpListener { state: stream::state_closed() }
+
+/// Stable one-line summary.
+export fn describe_listener(listener: TcpListener) -> String:
+    let state = listener.state
+    "TcpListener \{ state: {state} \}"

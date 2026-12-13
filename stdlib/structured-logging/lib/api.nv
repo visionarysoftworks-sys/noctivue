@@ -1,8 +1,10 @@
-//! Structured Logging - declared foundation surface.
+//! `structured-logging` package metadata.
 //!
-//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
-//! planned primitive list; implementations land here module by module and the
-//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+//! Levels live in `level.nv`, events in `event.nv`, fields in `field.nv`,
+//! the in-memory sink and counts in `sink.nv`, filtering in `filter.nv` and
+//! the two export formats in `render.nv`; `main.nv` is the barrel. This
+//! file only describes the package, so the contract in
+//! `docs/STDLIB_FOUNDATION.md` has a machine-readable counterpart.
 
 export fn package_name() -> String:
     "structured-logging"
@@ -10,16 +12,18 @@ export fn package_name() -> String:
 export fn package_priority() -> String:
     "P0 - Launch critical"
 
-/// Planned primitives, in contract order.
+/// Implemented primitives, in contract order.
 export fn capabilities() -> [String]:
     [
-        "Level (trace, debug, info, warn, error)",
+        "Level (Trace, Debug, Info, Warn, Error)",
+        "level_name / level_rank / level_from_name / at_least",
         "Event \{ level, message, fields, timestamp \}",
-        "emit / log",
-        "Field(key, value) / with_field",
-        "filter(min_level)",
-        "render_text / render_json",
-        "Sink"
+        "event / event_at validated",
+        "Field \{ key, value \} / with_field",
+        "emit / Sink",
+        "filter(events, minimum)",
+        "render_text / render_json (escaped)",
+        "count_by_level / count_at"
     ]
 
 export fn capability_count() -> Int:

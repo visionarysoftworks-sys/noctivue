@@ -1,7 +1,21 @@
-//! `json` public surface. Import this barrel, not `api` directly.
+//! `json` public surface: a JSON tree, parser, renderer and accessors.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! One import exposes the flat names and three namespaces:
+//!
+//! - `value` - `Value`, `Field`, the constructors (`null_value`,
+//!   `bool_value`, `number_value`, `string_value`, `array`, `object`,
+//!   `field`), `get`, `index`, `stringify`, `validate`, `equals`,
+//!   `kind_name`;
+//! - `parser` - `parse`;
+//! - `parse_error` - `ParseError`, `parse_error`, `describe`;
+//! - `api` - package metadata and the capability list.
+//!
+//! No renderer, platform adapter, or global state lives here: every
+//! operation is a pure function of its arguments.
 
 import api
+import parse_error
+import parser
+import value
 
 export *

@@ -1,0 +1,48 @@
+//! effect - the five effect kinds a Noctivue function can perform.
+//!
+//! An `Effect` names *what* a computation touches, not how: `Io` is the
+//! filesystem and console, `Network` is sockets and HTTP, `Time` is clocks and
+//! sleeping, `Random` is entropy, and `Process` is spawning or inspecting
+//! child processes.
+//!
+//! Variants are declared `Name()` but used BARE (`Io`, not `Io()`), as the
+//! language requires for unit variants.
+
+/// A side effect a function may perform.
+export enum Effect:
+    Io()
+    Network()
+    Time()
+    Random()
+    Process()
+
+/// Lowercase wire name: `io`, `network`, `time`, `random` or `process`.
+///
+/// This is the stable spelling stored in `EffectSet`, so it is also the
+/// spelling used in manifests, logs and tests.
+export fn effect_name(value: Effect) -> String:
+    match value:
+        Io: "io"
+        Network: "network"
+        Time: "time"
+        Random: "random"
+        Process: "process"
+
+/// True when `name` is one of the five canonical effect names.
+///
+/// `EffectSet` stores names as strings; this predicate is how a hand-built
+/// set is checked against the closed vocabulary.
+export fn is_known_effect(name: String) -> Bool:
+    if name == "io":
+        true
+    else:
+        if name == "network":
+            true
+        else:
+            if name == "time":
+                true
+            else:
+                if name == "random":
+                    true
+                else:
+                    name == "process"

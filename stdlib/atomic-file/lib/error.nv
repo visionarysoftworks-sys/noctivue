@@ -1,0 +1,56 @@
+//! error - the structured failure of an atomic write.
+//!
+//! `AtomicError` records WHERE a plan or a host write failed and WHY, so a
+//! caller can decide whether the temporary file must be cleaned up. It is
+//! plain data; no exception is thrown and no global state is touched.
+
+/// One atomic-write failure.
+///
+/// `stage` is one of the `stage_*` names below; `message` is a
+/// human-readable explanation and is never empty for a constructed value.
+export struct AtomicError:
+    stage: String
+    message: String
+
+/// The plan could not be built.
+export fn stage_plan() -> String:
+    "plan"
+
+/// The plan failed validation.
+export fn stage_validate() -> String:
+    "validate"
+
+/// The host replace step was attempted.
+export fn stage_replace() -> String:
+    "replace"
+
+/// The parent-directory sync step was attempted.
+export fn stage_sync() -> String:
+    "sync"
+
+/// A temporary file needs cleanup.
+export fn stage_cleanup() -> String:
+    "cleanup"
+
+/// Build an error from a stage and a message.
+export fn atomic_error(stage: String, message: String) -> AtomicError:
+    AtomicError { stage: stage, message: message }
+
+/// The stage that failed.
+export fn error_stage(error: AtomicError) -> String:
+    error.stage
+
+/// The explanation.
+export fn error_message(error: AtomicError) -> String:
+    error.message
+
+/// Stable one-line rendering for logs and exact test assertions.
+export fn error_describe(error: AtomicError) -> String:
+    let stage_name = error.stage
+    let detail = error.message
+    "atomic_file[{stage_name}]: {detail}"
+
+/// True when the failure is a missing host capability rather than bad
+/// input or an OS error.
+export fn error_is_capability(error: AtomicError) -> Bool:
+    error.stage == stage_replace() || error.stage == stage_sync()

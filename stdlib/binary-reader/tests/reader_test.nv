@@ -1,0 +1,49 @@
+//! Reader cursor: construction, position, remaining, EOF, byte order, seek.
+
+import endian
+import reader
+
+fn main():
+    let fresh = reader::new([1, 2, 3, 4])
+    assert(reader::position(fresh) == 0, "new reader starts at 0")
+    assert(reader::remaining(fresh) == 4, "remaining counts the buffer")
+    assert(!reader::is_eof(fresh), "a non-empty buffer is not EOF at 0")
+    assert(reader::current_endian(fresh) == endian::Little, "new reader is little-endian")
+
+    let empty = reader::new([])
+    assert(reader::remaining(empty) == 0, "empty buffer has nothing left")
+    assert(reader::is_eof(empty), "empty buffer is EOF")
+
+    let big = reader::new_with_endian([1, 2], endian::Big)
+    assert(reader::current_endian(big) == endian::Big, "explicit big endian")
+    let switched = reader::set_endian(big, endian::Little)
+    assert(reader::current_endian(switched) == endian::Little, "set_endian changes the order")
+    assert(reader::position(switched) == 0, "set_endian keeps the position")
+    assert(reader::remaining(switched) == 2, "set_endian keeps the buffer")
+
+    match reader::seek(reader::new([1, 2, 3, 4]), 2):
+        Ok(moved):
+            assert(reader::position(moved) == 2, "seek moves the cursor")
+            assert(reader::remaining(moved) == 2, "seek updates remaining")
+        Err(e):
+            panic("seek 2 failed: " + e)
+    match reader::seek(reader::new([1, 2]), 2):
+        Ok(moved): assert(reader::is_eof(moved), "seeking to the end is allowed")
+        Err(e): panic("seek to end failed: " + e)
+    match reader::seek(reader::new([1, 2]), 3):
+        Ok(_): panic("seek past the end accepted")
+        Err(e): assert(e.length > 0, "seek past the end explains itself")
+    match reader::seek(reader::new([1, 2]), 0 - 1):
+        Ok(_): panic("negative seek accepted")
+        Err(e): assert(e.length > 0, "negative seek explains itself")
+
+    assert(endian::endian_name(endian::Little) == "little", "little name")
+    assert(endian::endian_name(endian::Big) == "big", "big name")
+    match endian::endian_from_name("big"):
+        Ok(parsed): assert(parsed == endian::Big, "parse big")
+        Err(e): panic("parse big failed: " + e)
+    match endian::endian_from_name("middle"):
+        Ok(_): panic("unknown endian name accepted")
+        Err(e): assert(e.length > 0, "unknown endian explains itself")
+    assert(endian::native_endian() == endian::Little, "documented platform rule")
+    println("reader: ok")

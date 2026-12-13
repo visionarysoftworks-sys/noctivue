@@ -1,0 +1,46 @@
+//! TaskState and Task: predicates, names, ranks and descriptions.
+
+import tasks
+
+fn main():
+    assert(tasks::is_pending(tasks::pending()), "pending predicate")
+    assert(!tasks::is_pending(tasks::running()), "running is not pending")
+    assert(tasks::is_running(tasks::running()), "running predicate")
+    assert(tasks::is_done(tasks::done()), "done predicate")
+    assert(tasks::is_cancelled_state(tasks::cancelled()), "cancelled predicate")
+
+    assert(!tasks::is_terminal(tasks::pending()), "pending is not terminal")
+    assert(!tasks::is_terminal(tasks::running()), "running is not terminal")
+    assert(tasks::is_terminal(tasks::done()), "done is terminal")
+    assert(tasks::is_terminal(tasks::cancelled()), "cancelled is terminal")
+
+    assert(tasks::task_state_name(tasks::pending()) == "pending", "pending name")
+    assert(tasks::task_state_name(tasks::running()) == "running", "running name")
+    assert(tasks::task_state_name(tasks::done()) == "done", "done name")
+    assert(tasks::task_state_name(tasks::cancelled()) == "cancelled", "cancelled name")
+
+    assert(tasks::state_from_name("pending") == tasks::Pending, "pending round trip")
+    assert(tasks::state_from_name("running") == tasks::Running, "running round trip")
+    assert(tasks::state_from_name("done") == tasks::Done, "done round trip")
+    assert(tasks::state_from_name("cancelled") == tasks::Cancelled, "cancelled round trip")
+    assert(tasks::state_from_name("unknown") == tasks::Pending, "unknown defaults to pending")
+
+    assert(tasks::task_state_rank(tasks::pending()) == 0, "pending rank")
+    assert(tasks::task_state_rank(tasks::running()) == 1, "running rank")
+    assert(tasks::task_state_rank(tasks::done()) == 2, "done rank")
+    assert(tasks::task_state_rank(tasks::cancelled()) == 3, "cancelled rank")
+
+    let created = tasks::new_task(1, 42)
+    assert(created.id == 1, "new task id")
+    assert(created.result == 42, "new task result")
+    let created_name = tasks::task_state_name(created.state)
+    assert(created_name == "pending", "new tasks are pending")
+
+    let explicit = tasks::task_with(2, tasks::running(), 0 - 5)
+    assert(tasks::is_running(explicit.state), "task_with sets the state")
+    assert(explicit.result == 0 - 5, "task_with keeps the result")
+
+    let shown = tasks::describe_task(tasks::task_with(3, tasks::done(), 9))
+    assert(shown == "task 3: done (result 9)", "describe task")
+
+    println("tasks tests passed")

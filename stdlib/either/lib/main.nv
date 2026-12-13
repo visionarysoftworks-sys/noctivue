@@ -1,7 +1,15 @@
-//! `either` public surface. Import this barrel, not `api` directly.
+//! `either` public surface. Import this barrel, not a module directly.
+//!
+//! - `value`: the `Either` and `SwappedEither` types, constructors,
+//!   predicates, checked projections and canonical text;
+//! - `combinators`: `map_left_int`, `map_right_string`, the two folds and
+//!   `swap`;
+//! - `api`: package metadata and the machine-readable surface.
 //!
 //! No renderer, platform adapter, or global state lives here.
 
 import api
+import combinators
+import value
 
 export *

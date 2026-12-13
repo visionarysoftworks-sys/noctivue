@@ -1,0 +1,29 @@
+//! Version contract: strict parsing, canonical rendering and precedence.
+
+import version
+
+fn main():
+    // Parse and render.
+    match version::parse_version("1.2.3"):
+        Ok(v):
+            assert(v.major == 1 && v.minor == 2 && v.patch == 3, "fields")
+            assert(version::render_version(v) == "1.2.3", "round trip")
+        Err(e): panic("1.2.3 must parse: {e}")
+
+    // Precedence.
+    let a = version::Version { major: 1, minor: 2, patch: 3 }
+    let b = version::Version { major: 1, minor: 10, patch: 0 }
+    assert(version::compare(a, b) < 0, "minor compares numerically")
+    assert(version::compare(b, a) > 0, "reverse")
+    assert(version::compare(a, version::Version { major: 1, minor: 2, patch: 3 }) == 0, "equal")
+
+    // Rejected spellings.
+    let bad: [String] = ["", "1", "1.2", "1.2.3.4", "1.2.x", "01.2.3", "1.2.-1", "v1.2.3"]
+    var i = 0
+    while i < bad.length:
+        match version::parse_version(bad[i]):
+            Ok(_): panic("must reject `{bad[i]}`")
+            Err(_): assert(true, "rejected")
+        i = i + 1
+
+    println("version tests passed")

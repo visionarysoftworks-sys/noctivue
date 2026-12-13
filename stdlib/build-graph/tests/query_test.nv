@@ -1,0 +1,41 @@
+//! Neighbour queries: dependency and dependent directions, order, and the
+//! quiet unknown-node case.
+
+import model
+import query
+
+fn expect_ok(result: Result<model::BuildGraph, String>) -> model::BuildGraph:
+    match result:
+        Ok(graph): graph
+        Err(e): panic("unexpected error: {e}")
+
+fn build() -> model::BuildGraph:
+    let a = expect_ok(model::add_node(model::empty_graph(), "app"))
+    let b = expect_ok(model::add_node(a, "lib"))
+    let c = expect_ok(model::add_node(b, "core"))
+    let d = expect_ok(model::add_edge(c, "app", "lib"))
+    let e = expect_ok(model::add_edge(d, "lib", "core"))
+    expect_ok(model::add_edge(e, "app", "core"))
+
+fn main():
+    // Outgoing edges are dependencies, in insertion order.
+    let app_deps = query::dependencies(build(), "app")
+    assert(app_deps.length == 2, "app has two dependencies")
+    assert(app_deps[0] == "lib" && app_deps[1] == "core", "dependency order")
+
+    // Incoming edges are dependents.
+    let core_dependents = query::dependents(build(), "core")
+    assert(core_dependents.length == 2, "core has two dependents")
+    assert(core_dependents[0] == "lib" && core_dependents[1] == "app", "dependent order")
+
+    // Leaves and roots.
+    let core_deps = query::dependencies(build(), "core")
+    assert(core_deps.length == 0, "core has no dependencies")
+    let app_dependents = query::dependents(build(), "app")
+    assert(app_dependents.length == 0, "app has no dependents")
+
+    // Unknown nodes are quiet.
+    let unknown = query::dependencies(build(), "nope")
+    assert(unknown.length == 0, "unknown node has no dependencies")
+
+    println("query tests passed")

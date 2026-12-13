@@ -1,0 +1,31 @@
+//! utf8/decode - byte list to code points.
+
+import error
+import scan
+
+/// Decode `bytes` into code points.
+///
+/// On success the result is the code point for each sequence, in order.
+/// On failure the value is the first [`error::Utf8Error`]: the code
+/// points before `offset` were decoded, but nothing after it is
+/// returned. Validation rules are exactly [`scan::scan_one`]'s.
+export fn decode(bytes: [Int]) -> Result<[Int], error::Utf8Error>:
+    var out: [Int] = []
+    var i = 0
+    var failed = false
+    var failure_offset = 0
+    var failure_reason = ""
+    while i < bytes.length && !failed:
+        match scan::scan_one(bytes, i):
+            Ok(step):
+                out = list_append_builtin(out, step.codepoint)
+                i = i + step.width
+            Err(e):
+                failed = true
+                failure_offset = e.offset
+                failure_reason = e.reason
+    if failed:
+        let failure = error::utf8_error(failure_offset, failure_reason)
+        Err(failure)
+    else:
+        Ok(out)

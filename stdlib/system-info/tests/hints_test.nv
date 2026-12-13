@@ -1,0 +1,79 @@
+//! Environment hints: pure decision logic, malformed hints, the thin read.
+
+import hints
+import system_info
+
+fn expect_ok(input: hints::HintValues) -> system_info::SystemInfo:
+    match hints::from_hint_values(input):
+        Ok(info): info
+        Err(e): panic("expected system info: {e}")
+
+fn expect_err(input: hints::HintValues, label: String):
+    match hints::from_hint_values(input):
+        Ok(_): panic("expected an error for {label}")
+        Err(e): assert(e.length > 0, "error message for {label}")
+
+fn main():
+    let empty = hints::empty_hints()
+    let nothing = expect_ok(empty)
+    match system_info::cpu_count(nothing):
+        Ok(_): assert(false, "empty hints reported a cpu count")
+        Err(e): assert(e.length > 0, "empty hints cpu message")
+
+    let with_cpu = hints::hints(Some("8"), None, None, None, None, None)
+    let cpu_info = expect_ok(with_cpu)
+    match system_info::cpu_count(cpu_info):
+        Ok(value): assert(value == 8, "cpu hint")
+        Err(e): panic("cpu hint: {e}")
+
+    let malformed = hints::hints(Some("eight"), None, None, None, None, None)
+    expect_err(malformed, "malformed cpu hint")
+
+    let negative = hints::hints(Some("0 - 1"), None, None, None, None, None)
+    expect_err(negative, "negative cpu hint")
+
+    let memory = hints::hints(None, Some("1024"), Some("512"), None, None, None)
+    let memory_info = expect_ok(memory)
+    match system_info::total_memory(memory_info):
+        Ok(value): assert(value == 1024, "total memory hint")
+        Err(e): panic("total memory hint: {e}")
+    match system_info::available_memory(memory_info):
+        Ok(value): assert(value == 512, "available memory hint")
+        Err(e): panic("available memory hint: {e}")
+
+    let overcommitted = hints::hints(None, Some("100"), Some("200"), None, None, None)
+    expect_err(overcommitted, "available exceeds total")
+
+    let text = hints::hints(None, None, None, Some("11.0"), Some("box"), Some("90"))
+    let text_info = expect_ok(text)
+    match system_info::os_version(text_info):
+        Ok(value): assert(value == "11.0", "os version hint")
+        Err(e): panic("os version hint: {e}")
+    match system_info::hostname(text_info):
+        Ok(value): assert(value == "box", "hostname hint")
+        Err(e): panic("hostname hint: {e}")
+    match system_info::uptime(text_info):
+        Ok(value): assert(value == 90, "uptime hint")
+        Err(e): panic("uptime hint: {e}")
+
+    match hints::first_present(Some("primary"), Some("fallback")):
+        Some(value): assert(value == "primary", "primary wins")
+        None: assert(false, "primary lost")
+    match hints::first_present(None, Some("fallback")):
+        Some(value): assert(value == "fallback", "fallback used")
+        None: assert(false, "fallback lost")
+    match hints::first_present(None, None):
+        Some(_): assert(false, "both absent produced a value")
+        None: assert(true, "both absent")
+
+    let names = hints::host_variable_names()
+    assert(names.length > 0, "host variable names are listed")
+
+    match hints::from_hints():
+        Ok(info):
+            match system_info::validate(info):
+                Ok(_): assert(true, "host hints validate")
+                Err(e): panic("host hints are invalid: {e}")
+        Err(e):
+            assert(e.length > 0, "host hint error message")
+    println("hints: ok")

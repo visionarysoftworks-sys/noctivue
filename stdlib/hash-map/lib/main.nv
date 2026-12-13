@@ -1,7 +1,13 @@
-//! `hash-map` public surface. Import this barrel, not `api` directly.
+//! `hash-map` public surface. Import this barrel, not a module directly.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! - `map`: the `String -> Int` `HashMap` and its operations.
+//! - `hash`: the documented local FNV-1a 32 hash.
+//! - `api`: package metadata and the implemented capability list.
+//!
+//! Every operation is a pure value transform: no global state lives here.
 
 import api
+import hash
+import map
 
 export *

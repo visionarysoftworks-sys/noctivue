@@ -1,0 +1,31 @@
+//! Minimal `unit-testing` tour. Run from the package directory:
+//!
+//!     noct run examples/minimal.nv
+
+import case
+import report
+import suite
+import temp
+
+fn make(name: String, passed: Bool) -> case::TestCase:
+    match case::test_case(name, passed):
+        Ok(item): item
+        Err(e): panic("invalid case: {e}")
+
+fn add_ok(value: suite::TestSuite, item: case::TestCase) -> suite::TestSuite:
+    match suite::add(value, item):
+        Ok(next): next
+        Err(e): panic("unexpected duplicate: {e}")
+
+fn main():
+    var built = suite::empty_suite()
+    built = add_ok(built, make("adds numbers", true))
+    built = add_ok(built, make("rejects duplicates", false))
+    built = add_ok(built, case::skip("network fetch", "offline machine"))
+    let full = report::run_suite(built)
+    println(report::summarize(full))
+    let filtered = report::run_filtered(built, "adds")
+    println(report::summarize(filtered))
+    match temp::temporary_directory("demo"):
+        Ok(path): println("scratch directory (caller creates/cleans): {path}")
+        Err(e): println("bad scratch name: {e}")

@@ -1,0 +1,56 @@
+//! Internal, character-aware string helpers for the harness.
+//!
+//! `String.length` counts UTF-8 bytes while `String[i]` indexes Unicode
+//! scalar values, so byte arithmetic would desynchronise on non-ASCII test
+//! names. These helpers walk characters exactly like the stdlib `strings`
+//! module documents.
+//!
+//! Exported because the linker drops private items of dependency files;
+//! `char_count`, `text_contains` and `text_starts_with` are internal.
+
+/// Number of Unicode scalar values in `text`.
+export fn char_count(text: String) -> Int:
+    var count = 0
+    var index = 0
+    var consumed = 0
+    while consumed < text.length:
+        let c = text[index]
+        consumed = consumed + "{c}".length
+        index = index + 1
+        count = count + 1
+    count
+
+/// True when `part` occurs in `text`; the empty part matches everywhere.
+export fn text_contains(text: String, part: String) -> Bool:
+    let part_count = char_count(part)
+    if part_count == 0:
+        true
+    else:
+        let text_count = char_count(text)
+        var start = 0
+        var found = false
+        while start + part_count <= text_count && !found:
+            var offset = 0
+            var matched = true
+            while offset < part_count && matched:
+                if text[start + offset] != part[offset]:
+                    matched = false
+                offset = offset + 1
+            if matched:
+                found = true
+            start = start + 1
+        found
+
+/// True when `text` begins with `prefix`; the empty prefix matches.
+export fn text_starts_with(text: String, prefix: String) -> Bool:
+    let prefix_count = char_count(prefix)
+    if prefix_count > char_count(text):
+        false
+    else:
+        var index = 0
+        var matched = true
+        while index < prefix_count && matched:
+            if text[index] != prefix[index]:
+                matched = false
+            index = index + 1
+        matched

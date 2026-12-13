@@ -1,0 +1,21 @@
+//! The effect vocabulary: names, and the closed-set predicate.
+
+import effect
+
+fn main():
+    assert(effect::effect_name(effect::Io) == "io", "io name")
+    assert(effect::effect_name(effect::Network) == "network", "network name")
+    assert(effect::effect_name(effect::Time) == "time", "time name")
+    assert(effect::effect_name(effect::Random) == "random", "random name")
+    assert(effect::effect_name(effect::Process) == "process", "process name")
+
+    assert(effect::is_known_effect("io"), "io is known")
+    assert(effect::is_known_effect("network"), "network is known")
+    assert(effect::is_known_effect("time"), "time is known")
+    assert(effect::is_known_effect("random"), "random is known")
+    assert(effect::is_known_effect("process"), "process is known")
+    assert(!effect::is_known_effect(""), "empty name is unknown")
+    assert(!effect::is_known_effect("IO"), "names are case-sensitive")
+    assert(!effect::is_known_effect("filesystem"), "unknown name")
+
+    println("effect tests passed")

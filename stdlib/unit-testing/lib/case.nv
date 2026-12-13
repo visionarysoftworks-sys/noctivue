@@ -1,0 +1,66 @@
+//! Test cases and the skip convention.
+//!
+//! `TestCase` carries a name and a pass/fail bit only. There is no skip
+//! flag, so a skipped case is a PASSING case whose name starts with the
+//! reserved marker `"[skip] "`; `run` classifies it as skipped instead of
+//! passed. `test_case` rejects names that start with the marker, so the
+//! classification is unambiguous.
+
+import text
+
+/// One named test outcome.
+export struct TestCase:
+    name: String
+    passed: Bool
+
+/// The reserved prefix that marks a case as skipped.
+export fn skip_marker() -> String:
+    "[skip] "
+
+/// True when `item` is a skip (its name carries the reserved marker).
+export fn is_skipped(item: TestCase) -> Bool:
+    text::text_starts_with(item.name, skip_marker())
+
+/// Validate a case name and pair it with `passed`.
+///
+/// The name must be non-empty and must not start with the reserved skip
+/// marker; the marker is reserved for `skip`.
+export fn test_case(name: String, passed: Bool) -> Result<TestCase, String>:
+    if name.length == 0:
+        Err("test case name must not be empty")
+    else:
+        if text::text_starts_with(name, skip_marker()):
+            Err("test case name must not start with the reserved skip marker `[skip] `")
+        else:
+            let item = TestCase { name: name, passed: passed }
+            Ok(item)
+
+/// The problem with a `skip` call, or `None` when it is valid.
+///
+/// Exported as an internal predicate so the rejected cases stay testable:
+/// a panic cannot be caught in Noctivue 0.0.1.
+export fn skip_problem(name: String, reason: String) -> Option<String>:
+    if name.length == 0:
+        Some("skip name must not be empty")
+    else:
+        if reason.length == 0:
+            Some("skip reason must not be empty")
+        else:
+            if text::text_starts_with(name, skip_marker()):
+                Some("skip name must not start with the reserved skip marker `[skip] `")
+            else:
+                None
+
+/// Mark a case as skipped.
+///
+/// `TestCase` has no skip flag, so the result is a PASSING case named
+/// `"[skip] <name>: <reason>"`; `run` counts it as skipped, never as
+/// passed. Both `name` and `reason` must be non-empty (see
+/// `skip_problem`).
+export fn skip(name: String, reason: String) -> TestCase:
+    match skip_problem(name, reason):
+        Some(problem): panic(problem)
+        None:
+            let marked = skip_marker() + name + ": " + reason
+            let item = TestCase { name: marked, passed: true }
+            item

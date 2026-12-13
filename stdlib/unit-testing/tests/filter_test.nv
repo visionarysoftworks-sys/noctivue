@@ -1,0 +1,58 @@
+//! Filter contract: substring matching over the stored name, the empty
+//! filter, and no-match runs.
+
+import case
+import report
+import suite
+
+fn make(name: String, passed: Bool) -> case::TestCase:
+    match case::test_case(name, passed):
+        Ok(item): item
+        Err(e): panic("expected a valid case: {e}")
+
+fn add_ok(value: suite::TestSuite, item: case::TestCase) -> suite::TestSuite:
+    match suite::add(value, item):
+        Ok(next): next
+        Err(e): panic("expected the add to succeed: {e}")
+
+fn sample() -> suite::TestSuite:
+    var built = suite::empty_suite()
+    built = add_ok(built, make("adds numbers", true))
+    built = add_ok(built, make("adds strings", false))
+    built = add_ok(built, make("removes entries", true))
+    built = add_ok(built, case::skip("adds network", "offline"))
+    built
+
+fn test_substring():
+    let value = report::run_filtered(sample(), "adds")
+    assert(value.passed == 1, "one matching pass")
+    assert(value.failed == 1, "one matching failure")
+    assert(value.skipped == 1, "one matching skip")
+    assert(value.failures.length == 1, "one matching failure name")
+    assert(value.failures[0] == "adds strings", "the failing match is named")
+
+fn test_empty_filter():
+    let value = report::run_filtered(sample(), "")
+    assert(value.passed == 2, "everything matches the empty filter")
+    assert(value.failed == 1, "including the failure")
+    assert(value.skipped == 1, "and the skip")
+
+fn test_no_match():
+    let value = report::run_filtered(sample(), "zzz")
+    assert(value.passed == 0, "no passes")
+    assert(value.failed == 0, "no failures")
+    assert(value.skipped == 0, "no skips")
+    assert(value.failures.length == 0, "no failure names")
+    assert(report::is_success(value), "a no-match run succeeds")
+
+fn test_skip_marker_is_part_of_the_name():
+    let value = report::run_filtered(sample(), "[skip]")
+    assert(value.skipped == 1, "the marker is searchable")
+    assert(value.passed == 0, "nothing else matches the marker")
+
+fn main():
+    test_substring()
+    test_empty_filter()
+    test_no_match()
+    test_skip_marker_is_part_of_the_name()
+    println("filter tests passed")

@@ -1,7 +1,9 @@
-//! `clock` public surface. Import this barrel, not `api` directly.
+//! `clock` public surface. Import this barrel, not `clock` directly.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! The barrel re-exports the `clock` module namespace and the `api`
+//! metadata. No OS adapter or global state lives here: a clock is a value.
 
 import api
+import clock
 
 export *

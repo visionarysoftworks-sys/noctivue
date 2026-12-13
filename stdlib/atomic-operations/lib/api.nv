@@ -1,8 +1,8 @@
-//! Atomic Operations - declared foundation surface.
+//! Atomic Operations package metadata.
 //!
-//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
-//! planned primitive list; implementations land here module by module and the
-//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+//! The implementation lives in `atomic.nv` (the value cells and their
+//! operations) and `order.nv` (the `MemoryOrder` vocabulary). `main.nv` is the
+//! barrel. This is a semantics model, not hardware atomics; see the README.
 
 export fn package_name() -> String:
     "atomic-operations"
@@ -10,15 +10,15 @@ export fn package_name() -> String:
 export fn package_priority() -> String:
     "P2 - Post-launch / specialist"
 
-/// Planned primitives, in contract order.
+/// Implemented primitives, in contract order.
 export fn capabilities() -> [String]:
     [
-        "AtomicInt / AtomicBool",
+        "AtomicInt / AtomicBool value cells",
         "load / store",
         "fetch_add / fetch_sub",
         "compare_exchange",
         "swap",
-        "MemoryOrder (relaxed, acquire, release, seq_cst)"
+        "MemoryOrder (Relaxed, Acquire, Release, SeqCst) + order_name"
     ]
 
 export fn capability_count() -> Int:

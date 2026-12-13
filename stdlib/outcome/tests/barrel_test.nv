@@ -1,0 +1,17 @@
+//! The `main` barrel forwards the `api`, `value` and `combinators`
+//! namespaces.
+
+import main
+
+fn main():
+    assert(main::api::package_name() == "outcome", "package name through the barrel")
+    assert(main::api::package_priority() == "P0 - Launch critical", "priority through the barrel")
+    let caps = main::api::capabilities()
+    assert(caps.length == main::api::capability_count(), "capability count through the barrel")
+
+    assert(main::value::is_success(main::value::success(1)), "value through the barrel")
+    match main::value::message(main::value::failure(2, "boom")):
+        Some(text): assert(text == "boom", "message through the barrel")
+        None: assert(false, "barrel message")
+    assert(main::combinators::unwrap_or(main::value::partial(3, "n"), 0) == 3, "combinators through the barrel")
+    println("barrel: ok")

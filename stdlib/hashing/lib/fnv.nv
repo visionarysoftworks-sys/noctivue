@@ -1,0 +1,94 @@
+//! FNV-1a 64-bit hashing, returned as an 8-byte big-endian digest.
+//!
+//! FNV-1a is fast, stable and reproducible, and is **not cryptography**:
+//! it is unsuitable for passwords, signatures or authentication. It is
+//! offered here for checksums, cache keys and tests, and is the only
+//! non-cryptographic member of [`HashAlgorithm`](algorithm.nv).
+//!
+//! ## Algorithm
+//!
+//! - offset basis: `0xcbf29ce484222325`
+//! - prime: `0x100000001b3`
+//! - for each byte `b`: `hash = (hash XOR b) * prime mod 2^64`
+//!
+//! ## Overflow safety
+//!
+//! `Int` overflow is not guaranteed to wrap, so the 64-bit state is kept as
+//! two 32-bit limbs (`FnvState.hi` / `FnvState.lo`) and every operation is
+//! bounded: a 32x32 product is split into 16-bit limbs, and the prime
+//! `0x100000001b3` is applied as
+//! `lo * 0x1b3 + (hi * 0x1b3 + lo * 0x100) * 2^32`.
+//! Every intermediate is below `2^42`, so the code is exact on the 64-bit
+//! native backend and on the wider interpreter.
+//!
+//! ## Digest representation
+//!
+//! The result is 8 bytes, most significant first: the four bytes of the
+//! high limb followed by the four bytes of the low limb. `hex::to_hex`
+//! renders it as 16 lowercase hex digits and matches the canonical FNV-1a
+//! test vectors for ASCII input.
+
+import bits
+
+/// Internal 64-bit hash state as two 32-bit limbs in `[0, 2^32)`.
+struct FnvState:
+    hi: Int
+    lo: Int
+
+/// Internal 32x32 -> 64-bit product as two 32-bit limbs.
+struct Mul32:
+    hi: Int
+    lo: Int
+
+/// Hash a byte list with FNV-1a 64. Each element is reduced to its low
+/// byte (floor modulo 256), so any `Int` is accepted.
+export fn fnv1a64(bytes: [Int]) -> [Int]:
+    var store = offset()
+    for byte in bytes:
+        store = update(store, byte)
+    let hi = store.hi
+    let lo = store.lo
+    [
+        hi / 16777216,
+        (hi / 65536) % 256,
+        (hi / 256) % 256,
+        hi % 256,
+        lo / 16777216,
+        (lo / 65536) % 256,
+        (lo / 256) % 256,
+        lo % 256
+    ]
+
+/// The FNV-1a 64 offset basis `0xcbf29ce484222325` as two limbs.
+fn offset() -> FnvState:
+    FnvState { hi: 3421674724, lo: 2216829733 }
+
+/// One FNV-1a step: XOR the low byte, then multiply by `0x100000001b3`.
+fn update(store: FnvState, byte: Int) -> FnvState:
+    var hi = store.hi
+    var lo = store.lo
+    let b = bits::byte_value(byte)
+    let low = lo % 256
+    let target = bits::xor_byte(low, b)
+    lo = lo + target - low
+    if lo >= 4294967296:
+        lo = lo - 4294967296
+        hi = (hi + 1) % 4294967296
+    let product = mul32(lo, 435)
+    let next_hi = (product.hi + hi * 435 + lo * 256) % 4294967296
+    FnvState { hi: next_hi, lo: product.lo }
+
+/// 32x32 -> 64-bit product, exact with 16-bit limbs.
+fn mul32(a: Int, b: Int) -> Mul32:
+    let a0 = a % 65536
+    let a1 = a / 65536
+    let b0 = b % 65536
+    let b1 = b / 65536
+    let p0 = a0 * b0
+    let p1 = a0 * b1 + a1 * b0
+    let p2 = a1 * b1
+    let mid = p0 + (p1 % 65536) * 65536
+    let lo = mid % 4294967296
+    let carry = mid / 4294967296
+    let hi = (p2 + p1 / 65536 + carry) % 4294967296
+    Mul32 { hi: hi, lo: lo }

@@ -1,8 +1,8 @@
-//! Effect Tracking - declared foundation surface.
+//! Effect Tracking package metadata.
 //!
-//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
-//! planned primitive list; implementations land here module by module and the
-//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+//! The implementation lives in `effect.nv` (the closed effect vocabulary) and
+//! `effect_set.nv` (marks, checks, unions and differences). `main.nv` is the
+//! barrel.
 
 export fn package_name() -> String:
     "effect-tracking"
@@ -10,15 +10,16 @@ export fn package_name() -> String:
 export fn package_priority() -> String:
     "P1 - Launch differentiator"
 
-/// Planned primitives, in contract order.
+/// Implemented primitives, in contract order.
 export fn capabilities() -> [String]:
     [
         "Effect (io, network, time, random, process)",
-        "EffectSet",
-        "mark / has",
-        "describe",
-        "require(effect)",
-        "merge / difference"
+        "effect_name / is_known_effect",
+        "EffectSet \{ effects \}",
+        "empty / mark / has",
+        "describe / require",
+        "merge / difference",
+        "validate / effect_names"
     ]
 
 export fn capability_count() -> Int:

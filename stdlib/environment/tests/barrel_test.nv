@@ -1,0 +1,23 @@
+//! Barrel contract: `lib/main.nv` re-exports the modules and their items.
+
+import main
+
+fn main():
+    assert(main::api::package_name() == "environment", "package name through the barrel")
+    assert(main::api::package_priority() == "P0 - Launch critical", "priority")
+    let caps = main::api::capabilities()
+    assert(caps.length == main::api::capability_count(), "capability count matches the list")
+
+    let env = main::environment::empty()
+    assert(main::environment::variable_count(env) == 0, "environment through the barrel")
+
+    match main::environment::set(env, "K", "V"):
+        Ok(next):
+            match main::environment::get(next, "K"):
+                Some(value): assert(value == "V", "get through the barrel")
+                None: assert(false, "barrel set lost the value")
+        Err(e):
+            panic("barrel set: {e}")
+
+    assert(main::host::host_variable_names().length > 0, "host through the barrel")
+    println("barrel: ok")

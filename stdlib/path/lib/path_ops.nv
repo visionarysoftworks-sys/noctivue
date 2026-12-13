@@ -1,0 +1,307 @@
+//! path_ops - separator-aware lexical operations on `Path`.
+//!
+//! Every operation accepts both `/` and `\` on input and emits the
+//! canonical `/` separator. Nothing here touches the filesystem.
+//!
+//! Byte offsets are produced by `path_text` walks, so multi-byte
+//! characters are never split.
+
+import path_core
+import path_text
+
+/// The canonical separator this package emits: `/`.
+///
+/// Both separators are accepted on input; see [`alternate_separator`].
+export fn separator() -> String:
+    "/"
+
+/// The other accepted input separator: `\`.
+export fn alternate_separator() -> String:
+    "\\"
+
+/// True when the path starts at a root: a leading separator, or a drive
+/// prefix immediately followed by a separator (`C:/`, `C:\`).
+///
+/// `C:foo` is drive-relative on Windows and is therefore NOT absolute.
+export fn is_absolute(path: path_core::Path) -> Bool:
+    let text = path.text
+    if path_text::pt_starts_with_separator(text):
+        true
+    else:
+        let drive = path_text::pt_drive_prefix_length(text)
+        if drive > 0 && text.length > drive && path_text::pt_is_separator(text[drive]):
+            true
+        else:
+            false
+
+/// The negation of [`is_absolute`].
+export fn is_relative(path: path_core::Path) -> Bool:
+    is_absolute(path) == false
+
+/// Append `child` to `base` with exactly one separator between them.
+///
+/// - an absolute `child` replaces `base` (the usual path-join rule);
+/// - `child == "."` returns `base` unchanged;
+/// - trailing separators of `base` and leading separators of `child`
+///   are collapsed, so `join("a//", "//b")` is `"a/b"` and
+///   `join("/", "a")` is `"/a"`;
+/// - a drive-only base keeps its colon: `join("C:", "a")` is `"C:/a"`.
+export fn join(base: path_core::Path, child: path_core::Path) -> path_core::Path:
+    if is_absolute(child):
+        child
+    else:
+        if child.text == ".":
+            base
+        else:
+            let base_text = path_text::pt_trim_trailing_separators(base.text)
+            let child_text = path_text::pt_strip_leading_separators(child.text)
+            if child_text.length == 0:
+                path_core::from_valid(base_text)
+            else:
+                if path_text::pt_ends_with_separator(base_text):
+                    path_core::from_valid(base_text + child_text)
+                else:
+                    path_core::from_valid(base_text + "/" + child_text)
+
+/// The directory containing the final component.
+///
+/// `"a/b"` -> `"a"`, `"/a"` -> `"/"`, `"C:/a"` -> `"C:/"`. A root, a
+/// drive-only path, and a single relative component have no parent
+/// (`None`), because trailing slashes are trimmed before the search.
+export fn parent(path: path_core::Path) -> Option<path_core::Path>:
+    let trimmed = path_text::pt_trim_trailing_separators(path.text)
+    if trimmed.length == 0:
+        None
+    else:
+        if path_text::pt_strip_leading_separators(trimmed).length == 0:
+            None
+        else:
+            let last = path_text::pt_last_separator(trimmed)
+            if last < 0:
+                None
+            else:
+                if last == 0:
+                    Some(path_core::from_valid("/"))
+                else:
+                    let drive = path_text::pt_drive_prefix_length(trimmed)
+                    if drive > 0 && last == drive:
+                        Some(path_core::from_valid(path_text::pt_slice_bytes(trimmed, 0, drive + 1)))
+                    else:
+                        Some(path_core::from_valid(path_text::pt_slice_bytes(trimmed, 0, last)))
+
+/// The final component, or `None` for a root or a drive-only path.
+export fn file_name(path: path_core::Path) -> Option<path_core::Path>:
+    let trimmed = path_text::pt_trim_trailing_separators(path.text)
+    if trimmed.length == 0:
+        None
+    else:
+        let last = path_text::pt_last_separator(trimmed)
+        var start = 0
+        if last >= 0:
+            start = last + 1
+        let name = path_text::pt_slice_bytes(trimmed, start, trimmed.length)
+        if name.length == 0:
+            None
+        else:
+            let drive = path_text::pt_drive_prefix_length(trimmed)
+            if drive > 0 && name == path_text::pt_slice_bytes(trimmed, 0, drive):
+                None
+            else:
+                match path_core::new(name):
+                    Ok(value): Some(value)
+                    Err(_): None
+
+/// The file name without its final extension.
+///
+/// A leading dot is not an extension separator: `.gitignore` has the
+/// stem `.gitignore`. `a.tar.gz` has the stem `a.tar`.
+export fn stem(path: path_core::Path) -> Option<path_core::Path>:
+    match file_name(path):
+        Some(name):
+            let name_text = name.text
+            let dot = po_last_dot(name_text)
+            if dot > 0:
+                let stem_text = path_text::pt_slice_bytes(name_text, 0, dot)
+                match path_core::new(stem_text):
+                    Ok(value): Some(value)
+                    Err(_): None
+            else:
+                Some(path_core::from_valid(name_text))
+        None:
+            None
+
+/// The final extension without its dot, or `None`.
+///
+/// `.gitignore` -> `None`; `a.tar.gz` -> `Some("gz")`; `a.` ->
+/// `Some("")`.
+export fn extension(path: path_core::Path) -> Option<String>:
+    match file_name(path):
+        Some(name):
+            let name_text = name.text
+            let dot = po_last_dot(name_text)
+            if dot <= 0:
+                None
+            else:
+                Some(path_text::pt_slice_bytes(name_text, dot + 1, name_text.length))
+        None:
+            None
+
+/// Replace the final extension.
+///
+/// `extension` is the new extension WITHOUT a required leading dot:
+/// both `"md"` and `".md"` produce `file.md`. The empty string removes
+/// the extension. Separators and control characters are rejected, as is
+/// a path with no file name (a root or bare drive).
+export fn with_extension(path: path_core::Path, extension: String) -> Result<path_core::Path, String>:
+    if path_text::pt_contains_control(extension):
+        Err("extension must not contain control characters")
+    else:
+        if po_contains_separator(extension):
+            Err("extension must not contain a path separator")
+        else:
+            let trimmed = path_text::pt_trim_trailing_separators(path.text)
+            let last = path_text::pt_last_separator(trimmed)
+            var start = 0
+            if last >= 0:
+                start = last + 1
+            let name = path_text::pt_slice_bytes(trimmed, start, trimmed.length)
+            let drive = path_text::pt_drive_prefix_length(trimmed)
+            if name.length == 0:
+                Err("cannot set an extension on a root path")
+            else:
+                if drive > 0 && name == path_text::pt_slice_bytes(trimmed, 0, drive):
+                    Err("cannot set an extension on a drive-only path")
+                else:
+                    let dot = po_last_dot(name)
+                    var stem_end = name.length
+                    if dot > 0:
+                        stem_end = dot
+                    let normalized = po_strip_leading_dots(extension)
+                    var suffix = ""
+                    if normalized.length > 0:
+                        suffix = "." + normalized
+                    let new_name = path_text::pt_slice_bytes(name, 0, stem_end) + suffix
+                    let prefix = path_text::pt_slice_bytes(trimmed, 0, start)
+                    path_core::new(prefix + new_name)
+
+/// Lexically normalize a path.
+///
+/// - empty components and `.` are dropped;
+/// - `x/..` collapses to nothing;
+/// - for an absolute or drive-rooted path, `..` never rises above the
+///   root (`/../a` -> `/a`);
+/// - for a relative path, leading `..` are preserved because they carry
+///   meaning (`../../a` stays `../../a`);
+/// - an empty relative result becomes `.`, and a bare root keeps its
+///   root spelling (`/`, `//`, `C:/`).
+export fn normalize(path: path_core::Path) -> path_core::Path:
+    let text = path.text
+    let root = po_root_prefix(text)
+    let rest = path_text::pt_slice_bytes(text, root.length, text.length)
+    let parts = path_text::pt_split_parts(rest)
+    var stack: [String] = []
+    var index = 0
+    while index < parts.length:
+        let part = parts[index]
+        if part == "..":
+            if stack.length == 0:
+                if root.length == 0:
+                    stack = list_append_builtin(stack, part)
+            else:
+                let previous = stack[stack.length - 1]
+                if previous == "..":
+                    if root.length == 0:
+                        stack = list_append_builtin(stack, part)
+                else:
+                    stack = path_text::pt_drop_last(stack)
+        else:
+            stack = list_append_builtin(stack, part)
+        index = index + 1
+    let body = path_text::pt_join_parts(stack, "/")
+    if root.length > 0:
+        if body.length == 0:
+            path_core::from_valid(root)
+        else:
+            if path_text::pt_ends_with_separator(root):
+                path_core::from_valid(root + body)
+            else:
+                path_core::from_valid(root + "/" + body)
+    else:
+        if body.length == 0:
+            path_core::from_valid(".")
+        else:
+            path_core::from_valid(body)
+
+/// The lexical components of a path.
+///
+/// Empty parts and `.` are dropped; `..` is kept. The root marker is not
+/// a component, so `/a/b` is `["a", "b"]`; a drive prefix IS kept as the
+/// first part, so `C:/a` is `["C:", "a"]`.
+export fn components(path: path_core::Path) -> [String]:
+    path_text::pt_split_parts(path.text)
+
+// ── internal helpers ─────────────────────────────────────────────────────
+//
+// Exported only because the linker drops private items of dependency
+// files. Application code should not import them.
+
+/// INTERNAL - byte position of the last `.`, or -1.
+export fn po_last_dot(text: String) -> Int:
+    var index = 0
+    var position = 0
+    var found = 0 - 1
+    while position < text.length:
+        let c = text[index]
+        if c == '.':
+            found = position
+        position = position + "{c}".length
+        index = index + 1
+    found
+
+/// INTERNAL - remove every leading dot: `.md` -> `md`, `...` -> ``.
+export fn po_strip_leading_dots(text: String) -> String:
+    var index = 0
+    var position = 0
+    var started = false
+    while position < text.length && started == false:
+        let c = text[index]
+        let width = "{c}".length
+        if c == '.':
+            position = position + width
+            index = index + 1
+        else:
+            started = true
+    if position >= text.length:
+        ""
+    else:
+        path_text::pt_slice_bytes(text, position, text.length)
+
+/// INTERNAL - true when `text` contains `/` or `\`.
+export fn po_contains_separator(text: String) -> Bool:
+    var index = 0
+    var position = 0
+    var found = false
+    while position < text.length && found == false:
+        let c = text[index]
+        if path_text::pt_is_separator(c):
+            found = true
+        position = position + "{c}".length
+        index = index + 1
+    found
+
+/// INTERNAL - the root prefix of `text`: `""`, `/`, `//`, `C:` or `C:/`.
+export fn po_root_prefix(text: String) -> String:
+    let drive = path_text::pt_drive_prefix_length(text)
+    if drive > 0:
+        if text.length > drive && path_text::pt_is_separator(text[drive]):
+            path_text::pt_slice_bytes(text, 0, drive) + "/"
+        else:
+            path_text::pt_slice_bytes(text, 0, drive)
+    else:
+        if path_text::pt_starts_with_separator(text):
+            if text.length > 1 && path_text::pt_is_separator(text[1]):
+                "//"
+            else:
+                "/"
+        else:
+            ""

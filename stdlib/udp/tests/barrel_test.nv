@@ -1,0 +1,47 @@
+//! Barrel contract: `lib/main.nv` exposes both the flat items and the
+//! module namespaces.
+
+import main
+
+fn main():
+    match parse_address("example.com:53"):
+        Ok(address):
+            let shown = render_address(address)
+            assert(shown == "example.com:53", "flat parse/render")
+        Err(e):
+            let why = e.message
+            assert(false, "barrel parse failed: {why}")
+
+    match main::address::parse_address("[::1]:53"):
+        Ok(address):
+            assert(address.host == "::1", "nested address host")
+        Err(e):
+            let why = e.message
+            assert(false, "nested parse failed: {why}")
+
+    assert(!socket_available(), "flat capability predicate")
+    let missing = main::capability::missing_socket_builtins()
+    assert(missing.length > 0, "nested capability list")
+
+    match parse_address("h:53"):
+        Ok(target):
+            let socket_value = unavailable_socket()
+            match send_to(socket_value, [1], target):
+                Ok(_): assert(false, "barrel send_to claimed bytes")
+                Err(e): assert(e.stage == "capability", "barrel send_to reports the capability")
+        Err(e):
+            let why = e.message
+            assert(false, "target parse failed: {why}")
+
+    let receiver = unavailable_socket()
+    match recv_from(receiver, 16):
+        Ok(_): assert(false, "barrel recv_from returned data")
+        Err(e): assert(e.stage == "capability", "barrel recv_from reports the capability")
+
+    let name = main::api::package_name()
+    assert(name == "udp", "package name through the barrel")
+    let caps = main::api::capabilities()
+    let count = main::api::capability_count()
+    assert(caps.length == count, "capability count")
+
+    println("udp barrel: ok")

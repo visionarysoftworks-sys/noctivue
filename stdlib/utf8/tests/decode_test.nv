@@ -1,0 +1,36 @@
+//! Decode contract: code point values and error propagation.
+
+import decode
+
+fn expect_codes(bytes: [Int], wanted: [Int], label: String):
+    match decode::decode(bytes):
+        Ok(codes):
+            assert(codes.length == wanted.length, "{label}: length")
+            var i = 0
+            while i < codes.length:
+                assert(codes[i] == wanted[i], "{label}: index {i}")
+                i = i + 1
+        Err(e):
+            panic("{label}: unexpected error at {e.offset}: {e.reason}")
+
+fn expect_error(bytes: [Int], offset: Int, label: String):
+    match decode::decode(bytes):
+        Ok(_): panic("{label}: expected an error")
+        Err(e):
+            assert(e.offset == offset, "{label}: expected offset {offset}, got {e.offset}")
+
+fn main():
+    expect_codes([], [], "empty")
+    expect_codes([0x41, 0x42, 0x43], [65, 66, 67], "ascii")
+    expect_codes([0xC2, 0x80], [128], "2-byte")
+    expect_codes([0xE2, 0x82, 0xAC], [8364], "euro")
+    expect_codes([0xF0, 0x9F, 0x98, 0x80], [128512], "emoji")
+    expect_codes([0xC3, 0xA9, 0x41], [233, 65], "mixed")
+    // Maximum scalar value.
+    expect_codes([0xF4, 0x8F, 0xBF, 0xBF], [1114111], "max")
+
+    expect_error([0x80], 0, "stray continuation")
+    expect_error([0x41, 0xE2, 0x28], 1, "bad continuation offset")
+    expect_error([0xC3], 0, "truncated")
+    expect_error([0xED, 0xA0, 0x80], 0, "surrogate")
+    println("decode tests passed")

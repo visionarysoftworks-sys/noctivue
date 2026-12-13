@@ -1,0 +1,52 @@
+//! AtomicInt: load, store, fetch arithmetic, compare-and-exchange and swap.
+//!
+//! Every operation returns a fresh cell; the input cell is never mutated.
+
+import atomic
+
+fn main():
+    let cell = atomic::atomic_int(10)
+    assert(atomic::load(cell) == 10, "load the initial value")
+
+    let stored = atomic::store(cell, 20)
+    assert(atomic::load(stored) == 20, "store replaces the value")
+    assert(atomic::load(cell) == 10, "store leaves the input unchanged")
+
+    let added = atomic::fetch_add(stored, 5)
+    let added_previous = added.previous
+    let added_value = added.value
+    assert(added_previous == 20, "fetch_add reports the previous value")
+    assert(atomic::load(added_value) == 25, "fetch_add applies the delta")
+
+    let subtracted = atomic::fetch_sub(added_value, 7)
+    let sub_previous = subtracted.previous
+    let sub_value = subtracted.value
+    assert(sub_previous == 25, "fetch_sub reports the previous value")
+    assert(atomic::load(sub_value) == 18, "fetch_sub applies the delta")
+
+    let negative = atomic::fetch_add(sub_value, 0 - 3)
+    assert(negative.previous == 18, "negative delta previous")
+    assert(atomic::load(negative.value) == 15, "negative delta result")
+
+    let swapped_in = atomic::compare_exchange(atomic::atomic_int(3), 3, 9)
+    assert(swapped_in.swapped, "compare_exchange swaps on a match")
+    assert(swapped_in.previous == 3, "successful exchange reports expected")
+    assert(atomic::load(swapped_in.value) == 9, "successful exchange stores next")
+
+    let swapped_out = atomic::compare_exchange(swapped_in.value, 4, 1)
+    assert(!swapped_out.swapped, "compare_exchange rejects a mismatch")
+    assert(swapped_out.previous == 9, "failed exchange reports the observed value")
+    assert(atomic::load(swapped_out.value) == 9, "failed exchange keeps the value")
+
+    let exchanged = atomic::swap(atomic::atomic_int(5), 8)
+    assert(exchanged.swapped, "swap always exchanges")
+    assert(exchanged.previous == 5, "swap reports the previous value")
+    assert(atomic::load(exchanged.value) == 8, "swap stores the new value")
+
+    assert(atomic::equals(atomic::atomic_int(1), atomic::atomic_int(1)), "equal cells")
+    assert(!atomic::equals(atomic::atomic_int(1), atomic::atomic_int(2)), "unequal cells")
+
+    assert(atomic::describe(atomic::atomic_int(7)) == "AtomicInt(7)", "describe")
+    assert(atomic::describe(atomic::atomic_int(0 - 2)) == "AtomicInt(-2)", "describe negative")
+
+    println("atomic int tests passed")

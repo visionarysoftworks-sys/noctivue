@@ -1,4 +1,4 @@
-//! Scaffold contract: the declared surface is present, ordered and unique.
+//! Surface contract: the declared surface is present, ordered and unique.
 
 import api
 

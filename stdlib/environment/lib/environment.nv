@@ -1,0 +1,237 @@
+//! environment - the process environment as an explicit, inspectable value.
+//!
+//! The language exposes no ambient environment object. `Environment` is plain
+//! data:
+//!
+//! - `vars` - ordered `[name, value]` pairs (`[[String]]`; a pair is a
+//!   2-element list because tuple values are unimplemented);
+//! - `cwd` - the current directory, or `""` when it is not known.
+//!
+//! Every function here is pure: `set`, `remove` and `set_current_dir` return a
+//! *fresh* `Environment` and never mutate their input or the host process.
+//! Host reads and writes live in `host.nv` and are documented there.
+//!
+//! Variable names are validated: a name must be non-empty and must not
+//! contain `=` (the separator a host environment block uses). Values are
+//! unrestricted strings; a host may reject a NUL byte, which this package
+//! does not synthesize.
+//!
+//! `args()` has no host builtin in this runtime (the CLI argument contract is
+//! still reserved), so it returns a documented `Err` instead of inventing
+//! arguments.
+
+/// The process environment as an explicit value.
+///
+/// A hand-built value may contain duplicate names or malformed pairs; every
+/// query is defensive and only considers 2-element pairs, with the first
+/// match winning.
+export struct Environment:
+    vars: [[String]]
+    cwd: String
+
+/// Nothing observed: no variables and an unknown current directory.
+export fn empty() -> Environment:
+    Environment { vars: [], cwd: "" }
+
+/// Build an environment from explicit pairs and a current directory.
+///
+/// No validation happens here because a snapshot of a real host may contain
+/// names this package would reject; use [`validate_key`] before writing one
+/// back.
+export fn new(vars: [[String]], cwd: String) -> Environment:
+    Environment { vars: vars, cwd: cwd }
+
+/// Check a variable name for use with [`get`], [`set`] and [`remove`].
+///
+/// Rules: non-empty, and no `=` character. On success the name is returned
+/// unchanged; on failure the message says which rule failed.
+export fn validate_key(key: String) -> Result<String, String>:
+    if key.length == 0:
+        Err("environment variable name must not be empty")
+    else:
+        var has_separator = false
+        var i = 0
+        while i < key.length:
+            if key[i] == '=':
+                has_separator = true
+            i = i + 1
+        if has_separator:
+            Err("environment variable name must not contain `=`")
+        else:
+            Ok(key)
+
+/// True when [`validate_key`] accepts `key`.
+export fn is_valid_key(key: String) -> Bool:
+    match validate_key(key):
+        Ok(_): true
+        Err(_): false
+
+/// The first value bound to `key`, or `None`.
+///
+/// Duplicates keep the first occurrence, matching how a host environment
+/// block is conventionally read. Malformed pairs (length other than 2) are
+/// ignored.
+export fn get(env: Environment, key: String) -> Option<String>:
+    var found: Option<String> = None
+    var done = false
+    var i = 0
+    let pairs = env.vars
+    while i < pairs.length:
+        let pair = pairs[i]
+        if pair.length == 2 && pair[0] == key && !done:
+            found = Some(pair[1])
+            done = true
+        i = i + 1
+    found
+
+/// Bind `key` to `value`, replacing the first occurrence in place or
+/// appending a new pair.
+///
+/// `Err` when [`validate_key`] rejects the name. Duplicate occurrences of
+/// `key` after the first are left untouched; use [`remove`] to clear them.
+export fn set(env: Environment, key: String, value: String) -> Result<Environment, String>:
+    match validate_key(key):
+        Ok(_):
+            var out: [[String]] = []
+            var replaced = false
+            for pair in env.vars:
+                if pair.length == 2 && pair[0] == key && !replaced:
+                    let updated = [key, value]
+                    out = list_append_builtin(out, updated)
+                    replaced = true
+                else:
+                    out = list_append_builtin(out, pair)
+            if !replaced:
+                let added = [key, value]
+                out = list_append_builtin(out, added)
+            let next = Environment { vars: out, cwd: env.cwd }
+            Ok(next)
+        Err(e):
+            Err(e)
+
+/// Remove every pair bound to `key`.
+///
+/// `Err` when [`validate_key`] rejects the name. Removing an absent name is
+/// `Ok` with an unchanged environment.
+export fn remove(env: Environment, key: String) -> Result<Environment, String>:
+    match validate_key(key):
+        Ok(_):
+            var out: [[String]] = []
+            for pair in env.vars:
+                if pair.length != 2 || pair[0] != key:
+                    out = list_append_builtin(out, pair)
+            let next = Environment { vars: out, cwd: env.cwd }
+            Ok(next)
+        Err(e):
+            Err(e)
+
+/// The ordered `[name, value]` pairs of `env`.
+export fn variables(env: Environment) -> [[String]]:
+    env.vars
+
+/// The number of variable pairs (including duplicates and malformed pairs).
+export fn variable_count(env: Environment) -> Int:
+    env.vars.length
+
+/// The recorded current directory, or `""` when it is unknown.
+export fn current_dir(env: Environment) -> String:
+    env.cwd
+
+/// Return a copy of `env` with `cwd` replaced.
+///
+/// `Err` for an empty directory: use [`empty`] when the directory is simply
+/// not known, so an empty string is never mistaken for a real path.
+export fn set_current_dir(env: Environment, cwd: String) -> Result<Environment, String>:
+    if cwd.length == 0:
+        Err("current directory must not be empty")
+    else:
+        let next = Environment { vars: env.vars, cwd: cwd }
+        Ok(next)
+
+/// Process arguments.
+///
+/// This runtime exposes no argument builtin (the CLI argument ownership
+/// contract is reserved), so this is an explicit, documented error rather
+/// than a guess at the host's argv.
+///
+/// A list cannot appear inside a generic argument in this language
+/// (`Result<[String], String>` is a parse error), hence the `Arguments`
+/// wrapper.
+export struct Arguments:
+    values: [String]
+
+export fn args() -> Result<Arguments, String>:
+    Err("process arguments are not available: this runtime exposes no argument builtin")
+
+/// The home directory recorded in `env`: `HOME` first, then `USERPROFILE`.
+///
+/// An empty value counts as absent. `None` means neither variable is set -
+/// never a synthesized path.
+export fn home_dir(env: Environment) -> Option<String>:
+    let home = non_empty(get(env, "HOME"))
+    match home:
+        Some(path):
+            Some(path)
+        None:
+            non_empty(get(env, "USERPROFILE"))
+
+/// INTERNAL - collapse `Some("")` to `None`.
+///
+/// Exported only because the linker drops private items of dependency
+/// files; application code should not import it.
+export fn non_empty(value: Option<String>) -> Option<String>:
+    match value:
+        Some(text):
+            if text.length == 0:
+                None
+            else:
+                Some(text)
+        None:
+            None
+
+/// An independent copy of `env`.
+///
+/// The pairs are rebuilt one by one, so later list operations on either
+/// value cannot alias the other.
+export fn snapshot(env: Environment) -> Environment:
+    var copied: [[String]] = []
+    for pair in env.vars:
+        copied = list_append_builtin(copied, pair)
+    let saved = Environment { vars: copied, cwd: env.cwd }
+    saved
+
+/// The explicit-state restore point for a saved snapshot.
+///
+/// Returns a fresh copy of `saved`. Restoring onto a host is a separate,
+/// impure step: see `host::apply`.
+export fn restore(saved: Environment) -> Environment:
+    snapshot(saved)
+
+/// Field-complete structural equality (pairs in order, then `cwd`).
+export fn equal(a: Environment, b: Environment) -> Bool:
+    var same = a.cwd == b.cwd
+    if a.vars.length != b.vars.length:
+        same = false
+    else:
+        var i = 0
+        while i < a.vars.length:
+            let left = a.vars[i]
+            let right = b.vars[i]
+            if left.length != right.length:
+                same = false
+            else:
+                var j = 0
+                while j < left.length:
+                    if left[j] != right[j]:
+                        same = false
+                    j = j + 1
+            i = i + 1
+    same
+
+/// Stable description for logs and exact test assertions.
+export fn describe(env: Environment) -> String:
+    let directory = env.cwd
+    let count = env.vars.length
+    "Environment \{ cwd: `{directory}`, variables: {count} \}"
+
+export *

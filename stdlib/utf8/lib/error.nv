@@ -1,0 +1,23 @@
+//! utf8/error - the structured validation error.
+//!
+//! One error value describes the first byte position that cannot be part
+//! of valid UTF-8. `offset` is the start of the invalid sequence, so the
+//! prefix `bytes[0..offset]` is always well-formed (the same invariant
+//! Rust's `Utf8Error::valid_up_to` exposes). `reason` is a human-readable
+//! diagnosis that names the rule that was broken.
+
+/// First invalid byte position and why the input is not UTF-8.
+///
+/// Construct with [`utf8_error`]; the fields are public so a caller can
+/// pattern-match the value out of a `Result`.
+export struct Utf8Error:
+    offset: Int
+    reason: String
+
+/// Build an error at `offset` with `reason`.
+export fn utf8_error(offset: Int, reason: String) -> Utf8Error:
+    Utf8Error { offset: offset, reason: reason }
+
+/// One-line rendering: `invalid UTF-8 at byte 3: truncated sequence`.
+export fn describe(e: Utf8Error) -> String:
+    "invalid UTF-8 at byte {e.offset}: {e.reason}"

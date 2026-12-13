@@ -1,0 +1,30 @@
+//! Barrel contract: `lib/main.nv` exposes flat items and module namespaces.
+
+import main
+
+fn main():
+    // Nested namespaces.
+    match main::jsonrpc::request("1", "m", ""):
+        Ok(r): assert(main::jsonrpc::render_request(r) == "\{\"jsonrpc\":\"2.0\",\"id\":\"1\",\"method\":\"m\"\}", "jsonrpc namespace")
+        Err(e): panic("unexpected error: {e}")
+    match main::framing::parse_frame(main::framing::frame("x")):
+        Ok(f): assert(f.message == "x", "framing namespace")
+        Err(e): panic("unexpected error: {e}")
+    let caps = main::server::capabilities()
+    assert(caps.length > 0, "server namespace")
+
+    // Flat re-exports.
+    match request("2", "m", ""):
+        Ok(r): assert(r.id == "2", "flat request")
+        Err(e): panic("unexpected error: {e}")
+    match parse_frame(frame("y")):
+        Ok(f): assert(f.message == "y", "flat framing")
+        Err(e): panic("unexpected error: {e}")
+    assert(capabilities().length > 0, "flat capabilities")
+
+    // Metadata.
+    assert(main::api::package_name() == "language-server-protocol", "package name through the barrel")
+    let listed = main::api::package_capabilities()
+    assert(listed.length == main::api::capability_count(), "capability count")
+
+    println("barrel tests passed")

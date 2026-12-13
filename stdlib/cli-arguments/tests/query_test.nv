@@ -1,0 +1,40 @@
+//! Query contract: absent options are quiet, and out-of-range positionals
+//! are `None` rather than an error.
+
+import parse
+import query
+import spec
+
+fn schema() -> spec::Specs:
+    var items: [spec::ArgSpec] = []
+    items = list_append_builtin(items, spec::ArgSpec { name: "name", short: "n", long: "name", takes_value: true, required: false })
+    items = list_append_builtin(items, spec::ArgSpec { name: "verbose", short: "v", long: "verbose", takes_value: false, required: false })
+    spec::specs(items)
+
+fn parsed_from(args: [String]) -> parse::Parsed:
+    match parse::parse(args, schema()):
+        Ok(parsed): parsed
+        Err(e): panic("unexpected error: {e.kind}: {e.message}")
+
+fn main():
+    // Absent flag is false; absent value is None.
+    assert(!query::flag(parsed_from([]), "verbose"), "absent flag is false")
+    match query::value(parsed_from([]), "name"):
+        Some(_): panic("absent value must be None")
+        None: assert(true, "absent value is None")
+
+    // Out-of-range and negative positionals are None.
+    match query::positional(parsed_from([]), 0):
+        Some(_): panic("missing positional must be None")
+        None: assert(true, "missing positional is None")
+    match query::positional(parsed_from(["a"]), -1):
+        Some(_): panic("negative index must be None")
+        None: assert(true, "negative index is None")
+
+    // Counts reflect what was actually parsed.
+    let counts = parsed_from(["-v", "a", "b"])
+    assert(query::flag_count(counts) == 1, "one flag")
+    assert(query::positional_count(parsed_from(["-v", "a", "b"])) == 2, "two positionals")
+    assert(query::value_count(parsed_from(["-v", "a", "b"])) == 0, "no values")
+
+    println("query tests passed")

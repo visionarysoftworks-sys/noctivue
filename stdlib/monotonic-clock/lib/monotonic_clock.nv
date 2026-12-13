@@ -1,0 +1,81 @@
+//! monotonic_clock - a clock reading that never moves backwards.
+//!
+//! `MonotonicClock` is a single `ticks` value: an opaque, non-negative
+//! counter. The contract is *durations between readings*, never a wall-clock
+//! date: the epoch is arbitrary and only differences are meaningful.
+//!
+//! There is no OS call here. A host adapter owns the real clock and feeds
+//! readings through [`from_ticks`]; [`advance`] is the deterministic test
+//! driver, so tests never sleep and never read the machine.
+//!
+//! Monotonicity is a guarantee of the type, not a hope: `ticks` never
+//! decreases because `advance` rejects a negative delta and there is no other
+//! way to change a reading. `elapsed_since` is clamped at zero so even a
+//! hand-built out-of-order pair cannot produce a negative elapsed time.
+
+/// One reading of a monotonic clock: an opaque non-negative tick count.
+export struct MonotonicClock:
+    ticks: Int
+
+/// Largest tick value; `Int` is signed 64-bit.
+export fn max_ticks() -> Int:
+    9223372036854775807
+
+/// The origin reading, at tick 0.
+export fn new() -> MonotonicClock:
+    MonotonicClock { ticks: 0 }
+
+/// Build a reading at an existing tick count.
+///
+/// `Err` when `ticks` is negative: a monotonic clock is never before its own
+/// origin.
+export fn from_ticks(ticks: Int) -> Result<MonotonicClock, String>:
+    if ticks < 0:
+        Err("monotonic ticks must be non-negative, got {ticks}")
+    else:
+        let reading = MonotonicClock { ticks: ticks }
+        Ok(reading)
+
+/// The tick count of a reading.
+export fn now_ticks(clock: MonotonicClock) -> Int:
+    clock.ticks
+
+/// Ticks elapsed since `start`.
+///
+/// Clamped at zero: when `start` is ahead of the clock (only possible with a
+/// hand-built reading, because ticks never decrease) the answer is 0 rather
+/// than a negative span.
+export fn elapsed_since(clock: MonotonicClock, start: Int) -> Int:
+    if start > clock.ticks:
+        0
+    else:
+        clock.ticks - start
+
+/// Tick resolution: one tick, the finest unit this value can express.
+///
+/// A host adapter with a coarser clock rounds its readings up to whole ticks
+/// and documents its own resolution; the value type itself is exact.
+export fn resolution() -> Int:
+    1
+
+/// True: the clock's contract is that ticks never decrease.
+///
+/// This is a statement about the type, not a runtime probe. An adapter that
+/// wraps an OS clock must preserve it; `advance` is the only mutator here and
+/// it refuses negative deltas.
+export fn is_monotonic() -> Bool:
+    true
+
+/// Move a reading forward by `delta` ticks - the deterministic test driver.
+///
+/// `Err` when `delta` is negative (that would move backwards) or when the
+/// sum would overflow `Int`. Returns a fresh value; the input is unchanged.
+export fn advance(clock: MonotonicClock, delta: Int) -> Result<MonotonicClock, String>:
+    if delta < 0:
+        Err("monotonic clock cannot move backwards by {delta} ticks")
+    else:
+        if clock.ticks > max_ticks() - delta:
+            Err("monotonic clock overflows after {delta} ticks")
+        else:
+            let moved = MonotonicClock { ticks: clock.ticks + delta }
+            Ok(moved)

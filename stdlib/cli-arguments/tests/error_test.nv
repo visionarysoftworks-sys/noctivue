@@ -1,0 +1,50 @@
+//! Error contract: one case per `kind`, with the offending spelling named
+//! in the message.
+
+import parse
+import spec
+
+fn schema() -> spec::Specs:
+    var items: [spec::ArgSpec] = []
+    items = list_append_builtin(items, spec::ArgSpec { name: "name", short: "n", long: "name", takes_value: true, required: false })
+    items = list_append_builtin(items, spec::ArgSpec { name: "verbose", short: "v", long: "verbose", takes_value: false, required: false })
+    items = list_append_builtin(items, spec::ArgSpec { name: "output", short: "o", long: "output", takes_value: true, required: true })
+    spec::specs(items)
+
+fn expect_err(result: Result<parse::Parsed, parse::ParseError>) -> parse::ParseError:
+    match result:
+        Ok(_): panic("expected a parse error")
+        Err(e): e
+
+fn main():
+    // Unknown long option.
+    let unknown_long = expect_err(parse::parse(["--nope"], schema()))
+    assert(unknown_long.kind == "unknown-argument", "unknown long kind")
+    assert(unknown_long.message == "unknown option `--nope`", "unknown long message")
+
+    // Unknown short option.
+    let unknown_short = expect_err(parse::parse(["-z"], schema()))
+    assert(unknown_short.kind == "unknown-argument", "unknown short kind")
+    assert(unknown_short.message == "unknown option `-z`", "unknown short message")
+
+    // A value option at the end of the line has no value.
+    let missing_value = expect_err(parse::parse(["--name"], schema()))
+    assert(missing_value.kind == "missing-value", "missing value kind")
+    assert(missing_value.message == "option `--name` requires a value", "missing value message")
+
+    // A flag given an inline value is rejected.
+    let unexpected = expect_err(parse::parse(["--verbose=yes"], schema()))
+    assert(unexpected.kind == "unexpected-value", "unexpected value kind")
+    assert(unexpected.message == "option `--verbose` does not take a value", "unexpected value message")
+
+    // A required option that never appears is reported last.
+    let missing_required = expect_err(parse::parse(["-v"], schema()))
+    assert(missing_required.kind == "missing-required", "missing required kind")
+    assert(missing_required.message == "missing required argument `output`", "missing required message")
+
+    // The same line is fine once the required option is present.
+    match parse::parse(["-v", "--output", "out.txt"], schema()):
+        Ok(_): assert(true, "required option accepted")
+        Err(e): panic("unexpected error: {e.kind}: {e.message}")
+
+    println("error tests passed")

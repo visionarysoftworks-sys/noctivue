@@ -1,7 +1,12 @@
 //! `effect-tracking` public surface. Import this barrel, not `api` directly.
 //!
+//! - `effect`: the `Effect` vocabulary and its wire names.
+//! - `effect_set`: ordered effect sets and the operations over them.
+//!
 //! No renderer, platform adapter, or global state lives here.
 
 import api
+import effect
+import effect_set
 
 export *

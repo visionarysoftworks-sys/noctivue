@@ -1,0 +1,225 @@
+//! Bounds-checked integer, byte and string reads.
+//!
+//! Every read starts by validating the whole range `[position, position +
+//! count)`, so a failure never advances the cursor and always names the byte
+//! offsets:
+//!
+//! - a short buffer: `read_u16: need 2 bytes at offset 5, buffer length 3`;
+//! - a negative count: `read_bytes: count -1 is negative`;
+//! - a non-byte element: `read_u32: byte at offset 2 is -1, expected 0..255`;
+//! - an unsigned 64-bit value with the top bit set: the error says the byte
+//!   overflows `Int`, never a wrapped negative number.
+//!
+//! `Int` is signed 64-bit, so the unsigned 64-bit reads cover
+//! `0..=9223372036854775807`; the signed reads cover the full `Int` range.
+
+import ascii
+import endian
+import reader
+
+/// The result of an integer read: the value and the advanced reader.
+export struct IntRead:
+    value: Int
+    rest: reader::BinaryReader
+
+/// The result of [`read_bytes`]: the raw bytes and the advanced reader.
+export struct BytesRead:
+    value: [Int]
+    rest: reader::BinaryReader
+
+/// The result of [`read_string`]: the decoded text and the advanced reader.
+export struct StringRead:
+    value: String
+    rest: reader::BinaryReader
+
+/// INTERNAL - a validated byte range and the reader past it.
+export struct ByteSlice:
+    value: [Int]
+    rest: reader::BinaryReader
+
+/// INTERNAL - take `count` validated bytes at the cursor.
+///
+/// Returns the bytes and the advanced reader, or the first problem of the
+/// whole range (bounds first, then each byte's `0..=255` domain).
+export fn take(r: reader::BinaryReader, count: Int, label: String) -> Result<ByteSlice, String>:
+    if count < 0:
+        Err("{label}: count {count} is negative")
+    else:
+        let start = r.position
+        let available = r.bytes.length - start
+        if available < count:
+            Err("{label}: need {count} bytes at offset {start}, buffer length {r.bytes.length}")
+        else:
+            var out: [Int] = []
+            var i = start
+            var failed = false
+            var message = ""
+            while i < start + count && !failed:
+                let b = r.bytes[i]
+                if b < 0 || b > 255:
+                    failed = true
+                    message = "{label}: byte at offset {i} is {b}, expected 0..255"
+                else:
+                    out = list_append_builtin(out, b)
+                i = i + 1
+            if failed:
+                Err(message)
+            else:
+                let rest = reader::BinaryReader { bytes: r.bytes, position: start + count, endian: r.endian }
+                let slice = ByteSlice { value: out, rest: rest }
+                Ok(slice)
+
+/// Read `count` unsigned bytes (each validated as `0..=255`).
+export fn read_bytes(r: reader::BinaryReader, count: Int) -> Result<BytesRead, String>:
+    match take(r, count, "read_bytes"):
+        Err(e): Err(e)
+        Ok(slice):
+            let step = BytesRead { value: slice.value, rest: slice.rest }
+            Ok(step)
+
+/// INTERNAL - read `count` bytes as an unsigned integer in the reader's byte
+/// order, failing instead of overflowing `Int`.
+export fn read_unsigned(r: reader::BinaryReader, count: Int, label: String) -> Result<IntRead, String>:
+    match take(r, count, label):
+        Err(e): Err(e)
+        Ok(slice):
+            var value = 0
+            var i = 0
+            var failed = false
+            var message = ""
+            let order = slice.rest.endian
+            if order == endian::Little:
+                while i < count && !failed:
+                    let index = count - 1 - i
+                    let b = slice.value[index]
+                    if value > (9223372036854775807 - b) / 256:
+                        failed = true
+                        message = "{label}: byte at offset {index} overflows Int (unsigned value exceeds 9223372036854775807)"
+                    else:
+                        value = value * 256 + b
+                    i = i + 1
+            else:
+                while i < count && !failed:
+                    let b = slice.value[i]
+                    if value > (9223372036854775807 - b) / 256:
+                        failed = true
+                        message = "{label}: byte at offset {i} overflows Int (unsigned value exceeds 9223372036854775807)"
+                    else:
+                        value = value * 256 + b
+                    i = i + 1
+            if failed:
+                Err(message)
+            else:
+                let step = IntRead { value: value, rest: slice.rest }
+                Ok(step)
+
+/// Unsigned 8-bit read.
+export fn read_u8(r: reader::BinaryReader) -> Result<IntRead, String>:
+    read_unsigned(r, 1, "read_u8")
+
+/// Unsigned 16-bit read.
+export fn read_u16(r: reader::BinaryReader) -> Result<IntRead, String>:
+    read_unsigned(r, 2, "read_u16")
+
+/// Unsigned 32-bit read.
+export fn read_u32(r: reader::BinaryReader) -> Result<IntRead, String>:
+    read_unsigned(r, 4, "read_u32")
+
+/// Unsigned 64-bit read.
+///
+/// `Int` is signed 64-bit, so values with the top bit set cannot be returned:
+/// they are an error, never a wrapped negative number.
+export fn read_u64(r: reader::BinaryReader) -> Result<IntRead, String>:
+    read_unsigned(r, 8, "read_u64")
+
+/// Signed 8-bit read (two's complement).
+export fn read_i8(r: reader::BinaryReader) -> Result<IntRead, String>:
+    match take(r, 1, "read_i8"):
+        Err(e): Err(e)
+        Ok(slice):
+            let b = slice.value[0]
+            var value = b
+            if b >= 128:
+                value = b - 256
+            let step = IntRead { value: value, rest: slice.rest }
+            Ok(step)
+
+/// Signed 16-bit read (two's complement).
+export fn read_i16(r: reader::BinaryReader) -> Result<IntRead, String>:
+    match read_unsigned(r, 2, "read_i16"):
+        Err(e): Err(e)
+        Ok(step):
+            var value = step.value
+            if value >= 32768:
+                value = value - 65536
+            let signed = IntRead { value: value, rest: step.rest }
+            Ok(signed)
+
+/// Signed 32-bit read (two's complement).
+export fn read_i32(r: reader::BinaryReader) -> Result<IntRead, String>:
+    match read_unsigned(r, 4, "read_i32"):
+        Err(e): Err(e)
+        Ok(step):
+            var value = step.value
+            if value >= 2147483648:
+                value = value - 4294967296
+            let signed = IntRead { value: value, rest: step.rest }
+            Ok(signed)
+
+/// Signed 64-bit read (two's complement), covering the full `Int` range.
+///
+/// The most significant byte is interpreted as signed and the remaining seven
+/// bytes as a magnitude below 2^56, so the arithmetic never overflows - not
+/// even for `-9223372036854775808`.
+export fn read_i64(r: reader::BinaryReader) -> Result<IntRead, String>:
+    match take(r, 8, "read_i64"):
+        Err(e): Err(e)
+        Ok(slice):
+            let order = slice.rest.endian
+            var first_index = 0
+            if order == endian::Little:
+                first_index = 7
+            let first = slice.value[first_index]
+            var signed_first = first
+            if first >= 128:
+                signed_first = first - 256
+            var rest = 0
+            var i = 1
+            while i < 8:
+                var index = i
+                if order == endian::Little:
+                    index = 8 - 1 - i
+                rest = rest * 256 + slice.value[index]
+                i = i + 1
+            let value = signed_first * 72057594037927936 + rest
+            let step = IntRead { value: value, rest: slice.rest }
+            Ok(step)
+
+/// Read `length` bytes and decode them as ASCII text.
+///
+/// Only bytes `0..=127` are accepted: without a code point to char
+/// conversion the language cannot construct a char above U+007F, so a
+/// non-ASCII byte is a named error with its offset, never a replacement char.
+export fn read_string(r: reader::BinaryReader, length: Int) -> Result<StringRead, String>:
+    match take(r, length, "read_string"):
+        Err(e): Err(e)
+        Ok(slice):
+            let start = slice.rest.position - length
+            var text = ""
+            var failed = false
+            var message = ""
+            var i = 0
+            while i < slice.value.length && !failed:
+                let b = slice.value[i]
+                if b > 127:
+                    failed = true
+                    message = "read_string: byte at offset {start + i} is {b}, outside ASCII 0..127"
+                else:
+                    let ch = ascii::ascii_char(b)
+                    text = text + "{ch}"
+                i = i + 1
+            if failed:
+                Err(message)
+            else:
+                let step = StringRead { value: text, rest: slice.rest }
+                Ok(step)

@@ -1,0 +1,35 @@
+//! Minimal `language-server-protocol` usage: build a request, render it,
+//! frame it, parse the frame back, answer a handshake, and build a
+//! diagnostics notification.
+//!
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import framing
+import jsonrpc
+import server
+
+fn main():
+    match jsonrpc::request("1", "initialize", "\{\"capabilities\":\{\}\}"):
+        Ok(r):
+            let rendered = jsonrpc::render_request(r)
+            println("request: {rendered}")
+            let wire = framing::frame(rendered)
+            match framing::parse_frame(wire):
+                Ok(f):
+                    println("parsed:  {f.message}")
+                    println("rest:    `{f.rest}`")
+                Err(e):
+                    println("frame error: {e}")
+            let handshake = server::initialize("\{\}")
+            let reply = jsonrpc::render_response(handshake)
+            println("reply:   {reply}")
+        Err(e):
+            println("request error: {e}")
+
+    let diag = server::publish_diagnostics("file:///src/main.nv", "[\{\"message\":\"unused variable\",\"severity\":2\}]")
+    let note = jsonrpc::render_request(diag)
+    println("notify:  {note}")
+
+    match jsonrpc::request("x", "bad method", ""):
+        Ok(_): println("unexpected success")
+        Err(e): println("rejected: {e}")

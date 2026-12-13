@@ -1,0 +1,39 @@
+//! package-resolver/lock - the deterministic lock text.
+//!
+//! Format (one line per resolved package, first-requirement order):
+//!
+//! ```text
+//! # package-resolver lock v1
+//! app 1.4.2
+//! core 0.9.0
+//! ```
+//!
+//! The header carries the format version. Each entry is
+//! `name SPACE version`, easy to split and diff. No trailing newline is
+//! emitted, matching the other renderers in the stdlib.
+
+import resolve
+import version
+
+/// Join `items` with `separator` between neighbours.
+export fn lock_join(items: [String], separator: String) -> String:
+    var out = ""
+    var i = 0
+    while i < items.length:
+        if i > 0:
+            out = out + separator
+        out = out + items[i]
+        i = i + 1
+    out
+
+/// Render a resolved set as lock text.
+export fn render_lock(resolved: [resolve::Resolved]) -> String:
+    var lines: [String] = []
+    lines = list_append_builtin(lines, "# package-resolver lock v1")
+    var i = 0
+    while i < resolved.length:
+        let item = resolved[i]
+        let v = version::render_version(item.version)
+        lines = list_append_builtin(lines, item.name + " " + v)
+        i = i + 1
+    lock_join(lines, "\n")

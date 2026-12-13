@@ -1,0 +1,42 @@
+//! Minimal mutex usage: acquire, reject a second owner, release, then model a
+//! poisoned section and recover.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import mutex
+
+fn main():
+    let cell = mutex::new_mutex()
+    println("fresh:      {mutex::describe(cell)}")
+
+    match mutex::lock(cell, 1):
+        Ok(acquired):
+            let held = acquired.mutex
+            println("locked:     {mutex::describe(held)}")
+
+            match mutex::try_lock(held, 2):
+                Ok(_): println("second:     unexpectedly acquired")
+                Err(e): println("second:     refused ({e})")
+
+            match mutex::unlock(held, acquired.guard):
+                Ok(released):
+                    println("released:   {mutex::describe(released)}")
+
+                    let reacquired = mutex::lock(released, 1)
+                    match reacquired:
+                        Ok(again):
+                            let poisoned = mutex::poison(again.mutex)
+                            println("poisoned:   {mutex::describe(poisoned)}")
+                            match mutex::lock(poisoned, 2):
+                                Ok(_): println("relock:     unexpectedly acquired")
+                                Err(e): println("relock:     refused ({e})")
+                            let clean = mutex::clear_poison(poisoned)
+                            println("recovered:  {mutex::describe(clean)}")
+                        Err(e):
+                            println("reacquire failed: {e}")
+                Err(e):
+                    println("unlock failed: {e}")
+        Err(e):
+            println("lock failed: {e}")
+
+    let note = mutex::lock_timeout_note()
+    println("timeout:    {note}")

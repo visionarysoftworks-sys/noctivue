@@ -1,0 +1,84 @@
+//! TcpAddress parsing, rendering and validation.
+
+import address
+
+fn expect(text: String) -> address::TcpAddress:
+    match address::parse_address(text):
+        Ok(value): value
+        Err(e):
+            let why = e.message
+            panic("expected {text} to parse: {why}")
+
+fn check_err(text: String):
+    match address::parse_address(text):
+        Ok(value):
+            let shown = address::render_address(value)
+            assert(false, "expected {text} to be rejected, got {shown}")
+        Err(e):
+            assert(e.message.length > 0, "rejection explains itself")
+            assert(e.stage == "address", "rejection is an address error")
+
+fn main():
+    // ── parsing and rendering ──────────────────────────────────────────
+    let plain = expect("example.com:80")
+    assert(plain.host == "example.com", "host parsed")
+    assert(plain.port == 80, "port parsed")
+    let plain_rendered = address::render_address(plain)
+    assert(plain_rendered == "example.com:80", "plain rendering")
+
+    let v6 = expect("[::1]:443")
+    assert(v6.host == "::1", "bracketed host parsed")
+    assert(v6.port == 443, "bracketed port parsed")
+    let v6_rendered = address::render_address(v6)
+    assert(v6_rendered == "[::1]:443", "IPv6 rendering keeps brackets")
+
+    let ipv4 = expect("127.0.0.1:8080")
+    assert(ipv4.host == "127.0.0.1", "IPv4 host")
+    assert(ipv4.port == 8080, "IPv4 port")
+
+    let ephemeral = expect("localhost:0")
+    assert(address::address_is_ephemeral(ephemeral), "port 0 is ephemeral")
+    assert(!address::address_is_connectable(ephemeral), "port 0 is not connectable")
+    let connectable = expect("localhost:1")
+    assert(address::address_is_connectable(connectable), "port 1 is connectable")
+
+    let padded = expect("host:0080")
+    assert(padded.port == 80, "leading zeros are decimal")
+
+    // ── equality ───────────────────────────────────────────────────────
+    let a = expect("h:1")
+    let b = expect("h:1")
+    let c = expect("h:2")
+    assert(address::address_equals(a, b), "same fields are equal")
+    assert(!address::address_equals(b, c), "different ports differ")
+
+    // ── constructors ──────────────────────────────────────────────────
+    match address::new_address("h", 70000):
+        Ok(value):
+            let shown = address::render_address(value)
+            assert(false, "port 70000 accepted: {shown}")
+        Err(e): assert(e.stage == "address", "out-of-range port is an address error")
+    match address::new_address("h", 0 - 1):
+        Ok(_): assert(false, "negative port accepted")
+        Err(e): assert(e.message.length > 0, "negative port explains itself")
+
+    // ── rejected spellings ────────────────────────────────────────────
+    check_err("")
+    check_err("no-port")
+    check_err(":80")
+    check_err("host:")
+    check_err("host:abc")
+    check_err("host:65536")
+    check_err("host:-1")
+    check_err("host: 80")
+    check_err("bad host:80")
+    check_err("ho\nst:80")
+    check_err("[::1]")
+
+    // ── hand-built address re-validation ──────────────────────────────
+    let invalid = address::TcpAddress { host: "", port: 80 }
+    match address::validate_address(invalid):
+        Ok(_): assert(false, "empty host accepted by validate")
+        Err(e): assert(e.stage == "address", "validate rejects empty host")
+
+    println("tcp address: ok")

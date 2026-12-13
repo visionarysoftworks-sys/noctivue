@@ -1,0 +1,37 @@
+//! Minimal `code-formatter` usage: format a messy snippet, show the
+//! changed lines, and confirm the result is idempotent.
+//!
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import diff
+import format
+import rules
+
+fn messy() -> String:
+    "\tlet name = \"noct  \"   # keep the trailing spaces inside  \n\n\n"
+
+fn main():
+    let source = messy()
+    println("before:")
+    println(source)
+
+    let formatted = format::format_default(source)
+    println("after:")
+    println(formatted)
+
+    let changed = diff::diff(source, formatted)
+    var i = 0
+    while i < changed.length:
+        println("  {changed[i]}")
+        i = i + 1
+
+    let stable = format::is_idempotent(source, rules::default_rules())
+    println("idempotent: {stable}")
+
+    let names = rules::rule_names(rules::default_rules())
+    var line = "rules:"
+    var j = 0
+    while j < names.length:
+        line = line + " " + names[j]
+        j = j + 1
+    println(line)

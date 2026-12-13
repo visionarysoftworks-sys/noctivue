@@ -1,7 +1,17 @@
-//! `environment` public surface. Import this barrel, not `api` directly.
+//! `environment` public surface. Import this barrel, not a module directly.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! - `environment` - the explicit `Environment` value and every pure
+//!   operation (`get`, `set`, `remove`, `variables`, `current_dir`,
+//!   `set_current_dir`, `args`, `home_dir`, `snapshot`, `restore`);
+//! - `host` - the only impure entry points (`host_from_builtin`,
+//!   `host_home_dir`, `apply`), backed by the environment builtins this
+//!   runtime actually exposes;
+//! - `api` - package metadata.
+//!
+//! No global state lives here: an `Environment` is a value the caller owns.
 
 import api
+import environment
+import host
 
 export *

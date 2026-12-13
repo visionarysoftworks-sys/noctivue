@@ -1,6 +1,6 @@
 package:
     name: cli_arguments
     version: 0.0.1
-    description: Provide cli arguments tooling for reproducible, secure and ergonomic development workflows, with machine-readable output.
+    description: Declarative command-line parsing - ArgSpec schemas, long/short/inline spellings, typed ParseError kinds, queries and deterministic help text.
     license: MIT
     x-repository: https://github.com/visionarysoftworks-sys/noctivue

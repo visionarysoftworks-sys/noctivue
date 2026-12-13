@@ -1,0 +1,131 @@
+//! TcpStream: capability-checked connect, read, write, read_exact,
+//! timeout, addresses and close. No connection is ever fabricated.
+
+import address
+import stream
+
+fn contains(text: String, needle: String) -> Bool:
+    if needle.length > text.length:
+        false
+    else:
+        var index = 0
+        var position = 0
+        var found = false
+        while position + needle.length <= text.length && found == false:
+            var same = true
+            var offset = 0
+            var needle_position = 0
+            while needle_position < needle.length && same:
+                if text[index + offset] != needle[offset]:
+                    same = false
+                else:
+                    needle_position = needle_position + "{needle[offset]}".length
+                    offset = offset + 1
+            if same:
+                found = true
+            position = position + "{text[index]}".length
+            index = index + 1
+        found
+
+fn expect(text: String) -> address::TcpAddress:
+    match address::parse_address(text):
+        Ok(value): value
+        Err(e):
+            let why = e.message
+            panic("expected {text} to parse: {why}")
+
+fn main():
+    // ── connect never pretends ────────────────────────────────────────
+    let target = expect("example.com:80")
+    match stream::connect(target):
+        Ok(_): assert(false, "connect claimed a connection")
+        Err(e):
+            assert(e.stage == "capability", "connect is a capability error")
+            assert(contains(e.message, "socket"), "connect names the missing socket")
+
+    let invalid = address::TcpAddress { host: "", port: 80 }
+    match stream::connect(invalid):
+        Ok(_): assert(false, "connect accepted an invalid address")
+        Err(e): assert(e.stage == "address", "address validation comes first")
+
+    match stream::connect_host("h", 70000):
+        Ok(_): assert(false, "connect_host accepted port 70000")
+        Err(e): assert(e.stage == "address", "connect_host validates the port")
+    match stream::connect_host("h", 80):
+        Ok(_): assert(false, "connect_host claimed a connection")
+        Err(e): assert(e.stage == "capability", "connect_host reports the capability")
+
+    // ── read / write / read_exact never return data ───────────────────
+    let reader = stream::unavailable_stream()
+    match stream::read(reader, 4):
+        Ok(_): assert(false, "read returned bytes")
+        Err(e): assert(e.stage == "capability", "read reports the capability")
+
+    let bad_limit = stream::unavailable_stream()
+    match stream::read(bad_limit, 0 - 1):
+        Ok(_): assert(false, "negative read limit accepted")
+        Err(e): assert(e.stage == "buffer", "negative limit is a buffer error")
+
+    let writer = stream::unavailable_stream()
+    match stream::write(writer, [1, 2, 3]):
+        Ok(_): assert(false, "write claimed bytes")
+        Err(e): assert(e.stage == "capability", "write reports the capability")
+
+    let bad_byte = stream::unavailable_stream()
+    match stream::write(bad_byte, [256]):
+        Ok(_): assert(false, "write accepted byte 256")
+        Err(e): assert(e.stage == "buffer", "bad byte is a buffer error")
+
+    let exact = stream::unavailable_stream()
+    match stream::read_exact(exact, 8):
+        Ok(_): assert(false, "read_exact returned bytes")
+        Err(e): assert(e.stage == "capability", "read_exact reports the capability")
+
+    let bad_count = stream::unavailable_stream()
+    match stream::read_exact(bad_count, 0 - 1):
+        Ok(_): assert(false, "negative read_exact count accepted")
+        Err(e): assert(e.stage == "buffer", "negative count is a buffer error")
+
+    // ── timeout is pure configuration ─────────────────────────────────
+    let configurable = stream::unavailable_stream()
+    match stream::set_timeout(configurable, 250):
+        Ok(updated): assert(updated.timeout_millis == 250, "timeout stored")
+        Err(e):
+            let why = e.message
+            assert(false, "set_timeout failed: {why}")
+
+    let negative_timeout = stream::unavailable_stream()
+    match stream::set_timeout(negative_timeout, 0 - 1):
+        Ok(_): assert(false, "negative timeout accepted")
+        Err(e): assert(e.stage == "timeout", "negative timeout is a timeout error")
+
+    // ── close and lifecycle ──────────────────────────────────────────
+    let open = stream::unavailable_stream()
+    let closed = stream::close(open)
+    assert(stream::stream_is_closed(closed), "close marks the stream closed")
+    let closed_again = stream::close(stream::unavailable_stream())
+    match stream::read(closed_again, 1):
+        Ok(_): assert(false, "read on a closed stream returned bytes")
+        Err(e): assert(e.stage == "state", "read on closed is a state error")
+    let closed_timeout = stream::close(stream::unavailable_stream())
+    match stream::set_timeout(closed_timeout, 10):
+        Ok(_): assert(false, "set_timeout on closed succeeded")
+        Err(e): assert(e.stage == "state", "set_timeout on closed is a state error")
+
+    let fresh = stream::unavailable_stream()
+    assert(!stream::stream_is_connected(fresh), "an unavailable stream is not connected")
+
+    // ── addresses are absent ─────────────────────────────────────────
+    let addressless = stream::unavailable_stream()
+    match stream::local_addr(addressless):
+        Some(_): assert(false, "local_addr invented an address")
+        None: assert(true, "no local address")
+    let peerless = stream::unavailable_stream()
+    match stream::peer_addr(peerless):
+        Some(_): assert(false, "peer_addr invented an address")
+        None: assert(true, "no peer address")
+
+    let described = stream::describe_stream(stream::unavailable_stream())
+    assert(described.length > 0, "describe is not empty")
+
+    println("tcp stream: ok")

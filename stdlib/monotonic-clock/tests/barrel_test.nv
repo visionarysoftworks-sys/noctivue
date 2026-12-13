@@ -1,0 +1,19 @@
+//! Barrel contract: `lib/main.nv` exposes the module namespace and the
+//! metadata, so a consumer can use either.
+
+import main
+
+fn main():
+    let start = main::monotonic_clock::new()
+    match main::monotonic_clock::advance(start, 5):
+        Ok(later):
+            let elapsed = main::monotonic_clock::elapsed_since(later, 0)
+            assert(elapsed == 5, "elapsed through the barrel")
+        Err(e):
+            assert(false, "barrel advance failed: {e}")
+    let name = main::api::package_name()
+    assert(name == "monotonic-clock", "package name through the barrel")
+    let caps = main::api::capabilities()
+    let count = main::api::capability_count()
+    assert(caps.length == count, "capability count")
+    println("barrel: ok")

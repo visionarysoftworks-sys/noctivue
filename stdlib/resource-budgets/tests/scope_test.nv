@@ -1,0 +1,55 @@
+//! Budget scopes: carving a child allowance and reading both halves.
+
+import budget
+import scope
+
+fn main():
+    var pool = budget::Budget { memory: 0, time: 0, handles: 0 }
+    match budget::budget(10, 10, 2):
+        Ok(created):
+            pool = created
+        Err(e):
+            panic("expected a valid budget: {e}")
+
+    var requested = budget::Budget { memory: 0, time: 0, handles: 0 }
+    match budget::budget(4, 6, 1):
+        Ok(created):
+            requested = created
+        Err(e):
+            panic("expected a valid budget: {e}")
+
+    var pair = scope::BudgetScope { parent: pool, child: requested }
+    match scope::with_budget(pool, requested):
+        Ok(created):
+            pair = created
+        Err(e):
+            panic("expected a valid carve: {e}")
+
+    let rest = scope::parent_of(pair)
+    assert(rest.memory == 6, "parent keeps the remainder")
+    assert(rest.time == 4, "parent time remainder")
+    assert(rest.handles == 1, "parent handle remainder")
+
+    let carved = scope::child_of(pair)
+    assert(carved.memory == 4, "child gets the request")
+    assert(carved.time == 6, "child time")
+    assert(carved.handles == 1, "child handles")
+
+    let shown = scope::describe_pair(pair)
+    assert(shown == "BudgetScope(parent=Budget(memory=6, time=4, handles=1), child=Budget(memory=4, time=6, handles=1))", "pair rendering")
+
+    let oversized = budget::Budget { memory: 11, time: 0, handles: 0 }
+    match scope::with_budget(pool, oversized):
+        Ok(_):
+            panic("a request larger than the parent must be rejected")
+        Err(e):
+            assert(e.length > 0, "oversized request message")
+
+    let invalid = budget::Budget { memory: -1, time: 0, handles: 0 }
+    match scope::with_budget(pool, invalid):
+        Ok(_):
+            panic("an invalid request must be rejected")
+        Err(e):
+            assert(e.length > 0, "invalid request message")
+
+    println("scope tests passed")

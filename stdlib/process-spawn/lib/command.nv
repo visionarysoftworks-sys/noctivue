@@ -1,0 +1,86 @@
+//! command - a process invocation as an explicit value.
+//!
+//! `Command` is plain data: the program, its arguments, extra environment
+//! pairs and a working directory. Building a command never starts a process.
+//!
+//! `env` pairs use the same `[name, value]` list shape as the `environment`
+//! package (a pair is a 2-element list because tuple values are
+//! unimplemented). Names are validated when they are added: non-empty and no
+//! `=`.
+//!
+//! `cwd` is `""` when the child should inherit the parent directory.
+
+/// A process invocation, fully described before anything runs.
+export struct Command:
+    program: String
+    args: [String]
+    env: [[String]]
+    cwd: String
+
+/// A bare command for `program`: no arguments, no environment overrides and
+/// an inherited working directory.
+export fn new(program: String) -> Command:
+    Command { program: program, args: [], env: [], cwd: "" }
+
+/// Return a copy with `arg` appended (an empty argument is legal).
+export fn with_arg(command: Command, arg: String) -> Command:
+    let args = list_append_builtin(command.args, arg)
+    let next = Command { program: command.program, args: args, env: command.env, cwd: command.cwd }
+    next
+
+/// Return a copy with an environment override added.
+///
+/// `Err` for an empty name or a name containing `=`; an existing name is
+/// appended (the host decides which duplicate wins), so callers that need
+/// replacement should build the list themselves.
+export fn with_env(command: Command, key: String, value: String) -> Result<Command, String>:
+    match validate_env_key(key):
+        Ok(_):
+            let pair = [key, value]
+            let env = list_append_builtin(command.env, pair)
+            let next = Command { program: command.program, args: command.args, env: env, cwd: command.cwd }
+            Ok(next)
+        Err(e):
+            Err(e)
+
+/// Return a copy with a working directory. `""` clears it (inherit).
+export fn with_cwd(command: Command, cwd: String) -> Command:
+    let next = Command { program: command.program, args: command.args, env: command.env, cwd: cwd }
+    next
+
+/// Check an environment variable name: non-empty and no `=`.
+export fn validate_env_key(key: String) -> Result<String, String>:
+    if key.length == 0:
+        Err("environment variable name must not be empty")
+    else:
+        var has_separator = false
+        var i = 0
+        while i < key.length:
+            if key[i] == '=':
+                has_separator = true
+            i = i + 1
+        if has_separator:
+            Err("environment variable name must not contain `=`")
+        else:
+            Ok(key)
+
+/// Check that a command can be attempted.
+///
+/// Rules: `program` must not be empty. Arguments, environment pairs and the
+/// working directory are not restricted here; the host reports their
+/// problems when the process actually runs.
+export fn validate(command: Command) -> Result<Command, String>:
+    if command.program.length == 0:
+        Err("command program must not be empty")
+    else:
+        Ok(command)
+
+/// Stable description for logs and exact test assertions.
+export fn describe(command: Command) -> String:
+    let program = command.program
+    let args = command.args.length
+    let env = command.env.length
+    let cwd = command.cwd
+    "Command \{ program: `{program}`, args: {args}, env: {env}, cwd: `{cwd}` \}"
+
+export *

@@ -1,0 +1,12 @@
+//! The `main` barrel forwards the `budget` and `scope` namespaces.
+
+import main
+
+fn main():
+    let allowance = main::budget::Budget { memory: 5, time: 5, handles: 1 }
+    let shown = main::budget::snapshot(allowance)
+    assert(shown == "Budget(memory=5, time=5, handles=1)", "barrel budget")
+    let pair = main::scope::BudgetScope { parent: allowance, child: allowance }
+    let pair_shown = main::scope::describe_pair(pair)
+    assert(pair_shown.length > 0, "barrel scope")
+    assert(main::api::package_name() == "resource-budgets", "barrel api")

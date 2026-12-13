@@ -1,0 +1,53 @@
+//! CType descriptors and Ownership rules: names, predicates, equality.
+
+import ownership
+import types
+
+fn test_ctype_names():
+    assert(types::describe_ctype(types::CInt) == "int", "int")
+    assert(types::describe_ctype(types::CLong) == "long", "long")
+    assert(types::describe_ctype(types::CPointer) == "pointer", "pointer")
+    assert(types::describe_ctype(types::CString) == "string", "string")
+    assert(types::describe_ctype(types::CStruct) == "struct", "struct")
+    println("ctype names: ok")
+
+fn test_ctype_predicates():
+    assert(types::is_pointer(types::CPointer), "pointer is a pointer")
+    assert(!types::is_pointer(types::CInt), "int is not a pointer")
+    assert(!types::is_pointer(types::CString), "string is not an untyped pointer")
+
+    assert(types::is_address(types::CPointer), "pointer carries an address")
+    assert(types::is_address(types::CString), "string carries an address")
+    assert(!types::is_address(types::CLong), "long does not carry an address")
+    assert(!types::is_address(types::CStruct), "struct does not carry an address")
+    println("ctype predicates: ok")
+
+fn test_ctype_equality():
+    assert(types::equals_ctype(types::CInt, types::CInt), "same type")
+    assert(types::equals_ctype(types::CStruct, types::CStruct), "same struct type")
+    assert(!types::equals_ctype(types::CInt, types::CLong), "different types")
+    assert(!types::equals_ctype(types::CPointer, types::CString), "pointer vs string")
+    println("ctype equality: ok")
+
+fn test_ownership():
+    assert(
+        ownership::describe_ownership(ownership::CallerOwned) == "caller-owned (the caller must release it)",
+        "caller-owned description"
+    )
+    assert(
+        ownership::describe_ownership(ownership::CalleeOwned) == "callee-owned (the callee retains it)",
+        "callee-owned description"
+    )
+    assert(ownership::is_caller_owned(ownership::CallerOwned), "caller-owned predicate")
+    assert(!ownership::is_caller_owned(ownership::CalleeOwned), "callee is not caller-owned")
+    assert(ownership::is_callee_owned(ownership::CalleeOwned), "callee-owned predicate")
+    assert(!ownership::is_callee_owned(ownership::CallerOwned), "caller is not callee-owned")
+    assert(ownership::equals_ownership(ownership::CallerOwned, ownership::CallerOwned), "same ownership")
+    assert(!ownership::equals_ownership(ownership::CallerOwned, ownership::CalleeOwned), "different ownership")
+    println("ownership: ok")
+
+fn main():
+    test_ctype_names()
+    test_ctype_predicates()
+    test_ctype_equality()
+    test_ownership()

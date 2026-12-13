@@ -1,7 +1,10 @@
-//! `monotonic-clock` public surface. Import this barrel, not `api` directly.
+//! `monotonic-clock` public surface. Import this barrel, not
+//! `monotonic_clock` directly.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! The barrel re-exports the `monotonic_clock` module namespace and the `api`
+//! metadata. No OS adapter or global state lives here: a reading is a value.
 
 import api
+import monotonic_clock
 
 export *

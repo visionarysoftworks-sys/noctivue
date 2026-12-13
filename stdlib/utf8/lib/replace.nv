@@ -1,0 +1,99 @@
+//! utf8/replace - lossy repair of a byte list.
+//!
+//! Each **maximal ill-formed subsequence** is replaced by one U+FFFD
+//! (`EF BF BD`), the convention of the Unicode standard and of
+//! `String::from_utf8_lossy`:
+//!
+//! - a valid sequence is copied unchanged;
+//! - a truncated sequence replaces its whole prefix with one U+FFFD;
+//! - a bad continuation replaces the prefix up to (not including) the
+//!   bad byte, so the bad byte is examined again on its own;
+//! - an invalid lead byte (stray continuation, `0xC0`/`0xC1`, `0xF5..`)
+//!   is replaced by itself.
+//!
+//! The result is always valid UTF-8.
+
+/// Append one U+FFFD (`EF BF BD`).
+fn append_replacement(out: [Int]) -> [Int]:
+    var result = out
+    result = list_append_builtin(result, 239)
+    result = list_append_builtin(result, 191)
+    result = list_append_builtin(result, 189)
+    result
+
+/// Expected width for a lead byte, or -1 when `b` cannot start a
+/// sequence (continuation byte, overlong lead `0xC0`/`0xC1`, `0xF5..0xFF`,
+/// or a value outside `0..255`).
+fn lead_width(b: Int) -> Int:
+    if b >= 0 && b <= 127:
+        1
+    else:
+        if b >= 194 && b <= 223:
+            2
+        else:
+            if b >= 224 && b <= 239:
+                3
+            else:
+                if b >= 240 && b <= 244:
+                    4
+                else:
+                    0 - 1
+
+/// True when `b` is a legal continuation at `position` of a sequence
+/// that started with `lead`. The second byte is constrained for `0xE0`
+/// (no overlong), `0xED` (no surrogate), `0xF0` (no overlong) and
+/// `0xF4` (no value above `U+10FFFF`).
+fn continuation_ok(lead: Int, position: Int, b: Int) -> Bool:
+    if b < 128 || b > 191:
+        false
+    else:
+        if position == 1 && lead == 224:
+            b >= 160
+        else:
+            if position == 1 && lead == 237:
+                b <= 159
+            else:
+                if position == 1 && lead == 240:
+                    b >= 144
+                else:
+                    if position == 1 && lead == 244:
+                        b <= 143
+                    else:
+                        true
+
+/// Replace every ill-formed subsequence of `bytes` with U+FFFD.
+///
+/// Byte elements outside `0..255` are treated as invalid and replaced.
+export fn replace_invalid(bytes: [Int]) -> [Int]:
+    var out: [Int] = []
+    var i = 0
+    while i < bytes.length:
+        let b = bytes[i]
+        let width = lead_width(b)
+        if width < 0:
+            out = append_replacement(out)
+            i = i + 1
+        else:
+            var position = 1
+            var keep = true
+            var done = false
+            while position < width && keep && !done:
+                if i + position >= bytes.length:
+                    out = append_replacement(out)
+                    i = bytes.length
+                    done = true
+                else:
+                    let next = bytes[i + position]
+                    if continuation_ok(b, position, next):
+                        position = position + 1
+                    else:
+                        out = append_replacement(out)
+                        i = i + position
+                        keep = false
+            if keep && !done:
+                var k = 0
+                while k < width:
+                    out = list_append_builtin(out, bytes[i + k])
+                    k = k + 1
+                i = i + width
+    out

@@ -1,0 +1,187 @@
+//! Range-checked integer, byte and string writes.
+//!
+//! Every write validates its value before touching the buffer, so a failure
+//! returns the original writer unchanged (in the `Err`) and never truncates:
+//!
+//! - `write_u8: value 256 is outside 0..255`;
+//! - `write_i8: value 128 is outside -128..127`;
+//! - `write_u64: value -1 is negative; Int cannot represent unsigned values above 9223372036854775807`;
+//! - `write_bytes: byte at offset 1 is 256, expected 0..255`.
+//!
+//! `Int` is signed 64-bit: the unsigned writers cover the non-negative values
+//! an `Int` can hold, and `write_i64` covers the full range by emitting the
+//! two's complement bytes.
+
+import ascii
+import endian
+import writer
+
+/// INTERNAL - append `values` to the buffer, keeping the byte order.
+export fn append(cursor: writer::BinaryWriter, values: [Int]) -> writer::BinaryWriter:
+    var out = cursor.bytes
+    for b in values:
+        out = list_append_builtin(out, b)
+    let order = cursor.endian
+    let next = writer::BinaryWriter { bytes: out, endian: order }
+    next
+
+/// INTERNAL - reverse a byte list (little-endian to big-endian).
+export fn reverse(values: [Int]) -> [Int]:
+    var out: [Int] = []
+    var i = values.length - 1
+    while i >= 0:
+        out = list_append_builtin(out, values[i])
+        i = i - 1
+    out
+
+/// INTERNAL - `width` bytes of `value` (assumed in range), least significant
+/// byte first, in the requested order.
+export fn encode_unsigned(value: Int, width: Int, order: endian::Endian) -> [Int]:
+    var little: [Int] = []
+    var rest = value
+    var i = 0
+    while i < width:
+        little = list_append_builtin(little, rest % 256)
+        rest = rest / 256
+        i = i + 1
+    if order == endian::Little:
+        little
+    else:
+        reverse(little)
+
+/// Unsigned 8-bit write.
+export fn write_u8(cursor: writer::BinaryWriter, value: Int) -> Result<writer::BinaryWriter, String>:
+    if value < 0 || value > 255:
+        Err("write_u8: value {value} is outside 0..255")
+    else:
+        let order = writer::current_endian(cursor)
+        let encoded = encode_unsigned(value, 1, order)
+        Ok(append(cursor, encoded))
+
+/// Unsigned 16-bit write.
+export fn write_u16(cursor: writer::BinaryWriter, value: Int) -> Result<writer::BinaryWriter, String>:
+    if value < 0 || value > 65535:
+        Err("write_u16: value {value} is outside 0..65535")
+    else:
+        let order = writer::current_endian(cursor)
+        let encoded = encode_unsigned(value, 2, order)
+        Ok(append(cursor, encoded))
+
+/// Unsigned 32-bit write.
+export fn write_u32(cursor: writer::BinaryWriter, value: Int) -> Result<writer::BinaryWriter, String>:
+    if value < 0 || value > 4294967295:
+        Err("write_u32: value {value} is outside 0..4294967295")
+    else:
+        let order = writer::current_endian(cursor)
+        let encoded = encode_unsigned(value, 4, order)
+        Ok(append(cursor, encoded))
+
+/// Unsigned 64-bit write, limited to the values an `Int` can hold.
+export fn write_u64(cursor: writer::BinaryWriter, value: Int) -> Result<writer::BinaryWriter, String>:
+    if value < 0:
+        Err("write_u64: value {value} is negative; Int cannot represent unsigned values above 9223372036854775807")
+    else:
+        let order = writer::current_endian(cursor)
+        let encoded = encode_unsigned(value, 8, order)
+        Ok(append(cursor, encoded))
+
+/// Signed 8-bit write (two's complement).
+export fn write_i8(cursor: writer::BinaryWriter, value: Int) -> Result<writer::BinaryWriter, String>:
+    if value < 0 - 128 || value > 127:
+        Err("write_i8: value {value} is outside -128..127")
+    else:
+        var raw = value
+        if value < 0:
+            raw = value + 256
+        let order = writer::current_endian(cursor)
+        let encoded = encode_unsigned(raw, 1, order)
+        Ok(append(cursor, encoded))
+
+/// Signed 16-bit write (two's complement).
+export fn write_i16(cursor: writer::BinaryWriter, value: Int) -> Result<writer::BinaryWriter, String>:
+    if value < 0 - 32768 || value > 32767:
+        Err("write_i16: value {value} is outside -32768..32767")
+    else:
+        var raw = value
+        if value < 0:
+            raw = value + 65536
+        let order = writer::current_endian(cursor)
+        let encoded = encode_unsigned(raw, 2, order)
+        Ok(append(cursor, encoded))
+
+/// Signed 32-bit write (two's complement).
+export fn write_i32(cursor: writer::BinaryWriter, value: Int) -> Result<writer::BinaryWriter, String>:
+    if value < 0 - 2147483648 || value > 2147483647:
+        Err("write_i32: value {value} is outside -2147483648..2147483647")
+    else:
+        var raw = value
+        if value < 0:
+            raw = value + 4294967296
+        let order = writer::current_endian(cursor)
+        let encoded = encode_unsigned(raw, 4, order)
+        Ok(append(cursor, encoded))
+
+/// Signed 64-bit write (two's complement), covering the full `Int` range.
+///
+/// Each byte is the floor remainder of the remaining value, and the next
+/// remaining value is the exact division `(remaining - byte) / 256`, so the
+/// signed value never needs a bitwise shift.
+export fn write_i64(cursor: writer::BinaryWriter, value: Int) -> Result<writer::BinaryWriter, String>:
+    var little: [Int] = []
+    var remaining = value
+    var i = 0
+    while i < 8:
+        var b = remaining % 256
+        if b < 0:
+            b = b + 256
+        little = list_append_builtin(little, b)
+        remaining = (remaining - b) / 256
+        i = i + 1
+    let order = writer::current_endian(cursor)
+    if order == endian::Big:
+        let big = reverse(little)
+        Ok(append(cursor, big))
+    else:
+        Ok(append(cursor, little))
+
+/// Append raw bytes; every element must be in `0..=255`.
+export fn write_bytes(cursor: writer::BinaryWriter, values: [Int]) -> Result<writer::BinaryWriter, String>:
+    var bad = false
+    var bad_at = 0
+    var bad_value = 0
+    var i = 0
+    while i < values.length:
+        if values[i] < 0 || values[i] > 255:
+            if !bad:
+                bad = true
+                bad_at = i
+                bad_value = values[i]
+        i = i + 1
+    if bad:
+        Err("write_bytes: byte at offset {bad_at} is {bad_value}, expected 0..255")
+    else:
+        Ok(append(cursor, values))
+
+/// Append `text` as ASCII bytes.
+///
+/// Only ASCII is accepted: the language has no code point to char conversion,
+/// so a char above U+007F cannot be turned into its UTF-8 bytes. A non-ASCII
+/// char is a named error with its index, never a truncated or replacement byte.
+export fn write_string(cursor: writer::BinaryWriter, text: String) -> Result<writer::BinaryWriter, String>:
+    var encoded: [Int] = []
+    var bad = false
+    var bad_at = 0
+    var index = 0
+    for c in text:
+        let code = ascii::ascii_code(c)
+        if code < 0:
+            if !bad:
+                bad = true
+                bad_at = index
+        else:
+            encoded = list_append_builtin(encoded, code)
+        index = index + 1
+    if bad:
+        Err("write_string: char at index {bad_at} is non-ASCII; the language cannot encode it to UTF-8 bytes")
+    else:
+        Ok(append(cursor, encoded))

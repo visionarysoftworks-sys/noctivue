@@ -1,0 +1,34 @@
+//! AtomicBool: load, store, compare-and-exchange and swap.
+
+import atomic
+
+fn main():
+    let cell = atomic::atomic_bool(false)
+    assert(!atomic::load_bool(cell), "load the initial value")
+
+    let stored = atomic::store_bool(cell, true)
+    assert(atomic::load_bool(stored), "store replaces the value")
+    assert(!atomic::load_bool(cell), "store leaves the input unchanged")
+
+    let exchanged = atomic::compare_exchange_bool(stored, true, false)
+    assert(exchanged.swapped, "compare_exchange_bool swaps on a match")
+    assert(exchanged.previous, "successful exchange reports expected")
+    assert(!atomic::load_bool(exchanged.value), "successful exchange stores next")
+
+    let rejected = atomic::compare_exchange_bool(exchanged.value, true, true)
+    assert(!rejected.swapped, "compare_exchange_bool rejects a mismatch")
+    assert(!rejected.previous, "failed exchange reports the observed value")
+    assert(!atomic::load_bool(rejected.value), "failed exchange keeps the value")
+
+    let swapped = atomic::swap_bool(rejected.value, true)
+    assert(swapped.swapped, "swap_bool always exchanges")
+    assert(!swapped.previous, "swap_bool reports the previous value")
+    assert(atomic::load_bool(swapped.value), "swap_bool stores the new value")
+
+    assert(atomic::equals_bool(atomic::atomic_bool(true), atomic::atomic_bool(true)), "equal cells")
+    assert(!atomic::equals_bool(atomic::atomic_bool(true), atomic::atomic_bool(false)), "unequal cells")
+
+    assert(atomic::describe_bool(atomic::atomic_bool(true)) == "AtomicBool(true)", "describe true")
+    assert(atomic::describe_bool(atomic::atomic_bool(false)) == "AtomicBool(false)", "describe false")
+
+    println("atomic bool tests passed")

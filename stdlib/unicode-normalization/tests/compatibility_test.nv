@@ -1,0 +1,30 @@
+//! Compatibility normalization: NFKC / NFKD collapse presentation forms.
+
+import form
+import normalization
+
+fn expect(input: String, target: form::NormalizationForm, wanted: String, label: String):
+    match normalization::normalize(input, target):
+        Ok(actual):
+            assert(actual == wanted, "{label}: expected `{wanted}`, got `{actual}`")
+        Err(e):
+            panic("{label}: unexpected error: {e}")
+
+fn main():
+    expect("\u{fb01}", form::NFKC, "fi", "fi ligature NFKC")
+    expect("\u{fb02}", form::NFKD, "fl", "fl ligature NFKD")
+    expect("\u{2460}", form::NFKC, "1", "circled one NFKC")
+    expect("\u{ff21}", form::NFKC, "A", "fullwidth A NFKC")
+    expect("\u{a0}", form::NFKC, " ", "no-break space NFKC")
+    expect("\u{2160}", form::NFKD, "I", "roman one NFKD")
+
+    // Compatibility mappings do not apply to NFC/NFD.
+    expect("\u{fb01}", form::NFC, "\u{fb01}", "ligature stays in NFC")
+    expect("\u{a0}", form::NFD, "\u{a0}", "nbsp stays in NFD")
+
+    // Compatibility + canonical compose together.
+    expect("\u{fb01}\u{301}", form::NFKC, "f\u{ed}", "compat then compose")
+
+    assert(normalization::is_normalized("fi", form::NFKC), "fi is NFKC")
+    assert(!normalization::is_normalized("\u{fb01}", form::NFKC), "ligature is not NFKC")
+    println("compatibility tests passed")

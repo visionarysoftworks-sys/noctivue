@@ -1,0 +1,35 @@
+//! Canonical lowercase hex rendering of digests.
+//!
+//! A digest is a byte list (`[Int]`, each element reduced to its low byte),
+//! so rendering is independent of any signed `Int` representation: every
+//! byte becomes exactly two hex digits, most significant first.
+
+import bits
+
+fn hex_digit(digit: Int) -> String:
+    match digit:
+        0: "0"
+        1: "1"
+        2: "2"
+        3: "3"
+        4: "4"
+        5: "5"
+        6: "6"
+        7: "7"
+        8: "8"
+        9: "9"
+        10: "a"
+        11: "b"
+        12: "c"
+        13: "d"
+        14: "e"
+        15: "f"
+        _: "?"
+
+/// Render a byte list as lowercase hex, two digits per byte.
+export fn to_hex(bytes: [Int]) -> String:
+    var out = ""
+    for byte in bytes:
+        let value = bits::byte_value(byte)
+        out = out + hex_digit(value / 16) + hex_digit(value % 16)
+    out

@@ -1,6 +1,6 @@
 package:
     name: instant
     version: 0.0.1
-    description: Provide instant operations with timezone/version awareness, injectable clocks and deterministic test support where relevant.
+    description: A point on a monotonic timeline in nanosecond ticks, with checked span arithmetic, elapsed durations and ordering.
     license: MIT
     x-repository: https://github.com/visionarysoftworks-sys/noctivue

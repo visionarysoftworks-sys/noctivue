@@ -1,0 +1,83 @@
+//! Parsing contract: every accepted spelling, repeats, positionals and the
+//! `--` terminator.
+//!
+//! Each query re-parses: `Parsed` contains lists, and list-containing
+//! values are moved by a call, so a helper that returns a fresh parse per
+//! assertion is the reliable shape.
+
+import parse
+import query
+import spec
+
+fn expect_ok(result: Result<parse::Parsed, parse::ParseError>) -> parse::Parsed:
+    match result:
+        Ok(parsed): parsed
+        Err(e): panic("unexpected error: {e.kind}: {e.message}")
+
+fn schema() -> spec::Specs:
+    var items: [spec::ArgSpec] = []
+    items = list_append_builtin(items, spec::ArgSpec { name: "name", short: "n", long: "name", takes_value: true, required: false })
+    items = list_append_builtin(items, spec::ArgSpec { name: "verbose", short: "v", long: "verbose", takes_value: false, required: false })
+    items = list_append_builtin(items, spec::ArgSpec { name: "output", short: "o", long: "output", takes_value: true, required: false })
+    spec::specs(items)
+
+fn parsed_from(args: [String]) -> parse::Parsed:
+    expect_ok(parse::parse(args, schema()))
+
+fn main():
+    // Long option with a following value, a short flag, then positionals.
+    let mixed = parsed_from(["--name", "noct", "-v", "file.nv", "other.nv"])
+    assert(query::flag(mixed, "verbose"), "short flag is recorded by stable name")
+    assert(query::positional_count(parsed_from(["--name", "noct", "-v", "file.nv", "other.nv"])) == 2, "two positionals")
+
+    // Long option with an inline value.
+    let inline = query::value(parsed_from(["--name=noct"]), "name")
+    match inline:
+        Some(text): assert(text == "noct", "inline long value")
+        None: panic("inline long value is missing")
+
+    // Short option with a separate value.
+    let short = query::value(parsed_from(["-n", "noct"]), "name")
+    match short:
+        Some(text): assert(text == "noct", "short separate value")
+        None: panic("short separate value is missing")
+
+    // Short option with an attached value.
+    let attached = query::value(parsed_from(["-nnoct"]), "name")
+    match attached:
+        Some(text): assert(text == "noct", "short attached value")
+        None: panic("short attached value is missing")
+
+    // Short option with `=`.
+    let equals = query::value(parsed_from(["-n=noct"]), "name")
+    match equals:
+        Some(text): assert(text == "noct", "short equals value")
+        None: panic("short equals value is missing")
+
+    // Repeats keep order; `value` returns the first.
+    let repeated = parsed_from(["--name", "first", "--name", "second"])
+    assert(query::value_count(repeated) == 2, "two value occurrences")
+    let first = query::value(parsed_from(["--name", "first", "--name", "second"]), "name")
+    match first:
+        Some(text): assert(text == "first", "value returns the first occurrence")
+        None: panic("first value is missing")
+
+    // The `--` terminator turns the rest into positionals.
+    let terminated = parsed_from(["--name", "x", "--", "-v"])
+    assert(!query::flag(terminated, "verbose"), "nothing after -- is an option")
+    let after = query::positional(parsed_from(["--name", "x", "--", "-v"]), 0)
+    match after:
+        Some(text): assert(text == "-v", "post-terminator positional")
+        None: panic("post-terminator positional is missing")
+
+    // A lone `-` is a positional.
+    let dash = query::positional(parsed_from(["-"]), 0)
+    match dash:
+        Some(text): assert(text == "-", "lone dash is positional")
+        None: panic("lone dash is missing")
+
+    // Repeating a flag records every occurrence.
+    let twice = parsed_from(["-v", "--verbose"])
+    assert(query::flag_count(twice) == 2, "flag repeats are kept")
+
+    println("parse tests passed")

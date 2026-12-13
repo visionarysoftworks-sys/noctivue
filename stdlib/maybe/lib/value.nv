@@ -1,0 +1,123 @@
+//! The `Maybe` optional value, concretely instantiated over `Int` and
+//! `String`.
+//!
+//! `Maybe` is a sentinel-friendly optional: it can be built from a sentinel
+//! value ([`from_sentinel_int`], [`from_sentinel_string`]) and rendered back
+//! to one ([`to_sentinel_int`], [`to_sentinel_string`]), while the tagged
+//! forms ([`some_int`], [`some_string`], [`none_int`], [`none_string`]) keep
+//! "absent" distinct from any payload value.
+//!
+//! The blueprint declares `Maybe<T>`, but Noctivue 0.0.1 does not reliably
+//! monomorphise generic enums: a generic variant constructor keeps the bare
+//! enum type and fails payload checking. One concrete enum covers the two
+//! scalar payloads the foundation needs, with per-scalar functions where the
+//! payload type matters. Unit variants are declared `Nothing()` and used
+//! bare, per the language convention.
+//!
+//! Values are move-only: every function consumes its `Maybe` and returns a
+//! fresh one.
+
+/// An optional `Int` or `String`.
+export enum Maybe:
+    Nothing()
+    SomeInt(Int)
+    SomeString(String)
+
+/// A present `Int`.
+export fn some_int(value: Int) -> Maybe:
+    SomeInt(value)
+
+/// An absent `Int`.
+export fn none_int() -> Maybe:
+    Nothing
+
+/// A present `String`.
+export fn some_string(value: String) -> Maybe:
+    SomeString(value)
+
+/// An absent `String`.
+export fn none_string() -> Maybe:
+    Nothing
+
+/// True for both present forms.
+export fn is_some(value: Maybe) -> Bool:
+    match value:
+        Nothing: false
+        SomeInt(_): true
+        SomeString(_): true
+
+/// True only for `Nothing`.
+export fn is_none(value: Maybe) -> Bool:
+    match value:
+        Nothing: true
+        SomeInt(_): false
+        SomeString(_): false
+
+/// Which payload is present: `nothing`, `int`, or `string`.
+export fn kind(value: Maybe) -> String:
+    match value:
+        Nothing: "nothing"
+        SomeInt(_): "int"
+        SomeString(_): "string"
+
+/// The `Int` projection: `SomeInt` becomes `Some`, everything else `None`.
+export fn to_option_int(value: Maybe) -> Option<Int>:
+    match value:
+        SomeInt(inner): Some(inner)
+        _: None
+
+/// The `String` projection: `SomeString` becomes `Some`, everything else
+/// `None`.
+export fn to_option_string(value: Maybe) -> Option<String>:
+    match value:
+        SomeString(inner): Some(inner)
+        _: None
+
+/// Lift an `Option<Int>` into `Maybe`.
+export fn from_option_int(value: Option<Int>) -> Maybe:
+    match value:
+        Some(inner): SomeInt(inner)
+        None: Nothing
+
+/// Lift an `Option<String>` into `Maybe`.
+export fn from_option_string(value: Option<String>) -> Maybe:
+    match value:
+        Some(inner): SomeString(inner)
+        None: Nothing
+
+/// Treat `sentinel` as absent: equal values become `Nothing`, anything else
+/// is a present `Int`.
+export fn from_sentinel_int(value: Int, sentinel: Int) -> Maybe:
+    if value == sentinel:
+        Nothing
+    else:
+        SomeInt(value)
+
+/// Treat `sentinel` as absent: equal values become `Nothing`, anything else
+/// is a present `String`.
+export fn from_sentinel_string(value: String, sentinel: String) -> Maybe:
+    if value == sentinel:
+        Nothing
+    else:
+        SomeString(value)
+
+/// The present `Int`, or `sentinel` when absent (including when a `String`
+/// is present).
+export fn to_sentinel_int(value: Maybe, sentinel: Int) -> Int:
+    match value:
+        SomeInt(inner): inner
+        _: sentinel
+
+/// The present `String`, or `sentinel` when absent (including when an `Int`
+/// is present).
+export fn to_sentinel_string(value: Maybe, sentinel: String) -> String:
+    match value:
+        SomeString(inner): inner
+        _: sentinel
+
+/// Canonical text: `nothing`, `some int <n>`, or `some string <text>`.
+export fn describe(value: Maybe) -> String:
+    match value:
+        Nothing: "nothing"
+        SomeInt(inner): "some int {inner}"
+        SomeString(inner): "some string {inner}"

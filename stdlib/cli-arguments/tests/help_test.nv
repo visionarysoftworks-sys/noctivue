@@ -1,0 +1,20 @@
+//! Help contract: exact, deterministic text derived from the schema order.
+
+import help
+import spec
+
+fn main():
+    var items: [spec::ArgSpec] = []
+    items = list_append_builtin(items, spec::ArgSpec { name: "name", short: "n", long: "name", takes_value: true, required: false })
+    items = list_append_builtin(items, spec::ArgSpec { name: "verbose", short: "v", long: "verbose", takes_value: false, required: true })
+    items = list_append_builtin(items, spec::ArgSpec { name: "quiet", short: "", long: "quiet", takes_value: false, required: false })
+    let text = help::help_text(spec::specs(items))
+    let expected = "Usage: program [options]\n\nOptions:\n  -n, --name <value>\n  -v, --verbose  (required)\n  --quiet"
+    assert(text == expected, "help text is exact")
+
+    // An empty schema still renders the usage header.
+    var none: [spec::ArgSpec] = []
+    let empty_text = help::help_text(spec::specs(none))
+    assert(empty_text == "Usage: program [options]\n\nOptions:", "empty schema help")
+
+    println("help tests passed")

@@ -1,7 +1,24 @@
-//! `build-graph` public surface. Import this barrel, not `api` directly.
+//! `build-graph` public surface. Import this barrel, not a module
+//! directly.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! The barrel re-exports these namespaces and their items:
+//!
+//! - `model` - `BuildGraph`, `empty_graph`, `copy_graph`, `add_node`,
+//!   `add_edge`, `has_node`, `has_edge`, `node_count`, `edge_count`,
+//!   `node_index`;
+//! - `query` - `dependencies`, `dependents`;
+//! - `order` - `topological_order`, `detect_cycles`;
+//! - `render` - `render`;
+//! - `api` - `package_name`, `package_priority`, `capabilities`,
+//!   `capability_count`.
+//!
+//! No filesystem, process, or global state lives here: a graph is a value
+//! and every operation is a pure function of it.
 
 import api
+import model
+import order
+import query
+import render
 
 export *

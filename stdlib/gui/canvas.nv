@@ -1,5 +1,5 @@
 //! Retained render commands for the first GUI backend boundary.
-//!
+//! 
 //! Backends may translate these commands to a native compositor or GPU. The
 //! language-level API intentionally does not expose backend handles yet.
 
@@ -35,3 +35,31 @@ export fn point(x: Int, y: Int) -> Point:
 
 export fn rect(x: Int, y: Int, width: Int, height: Int) -> Rect:
     Rect { origin: point(x, y), width: width, height: height }
+
+fn translate_command_y(command: DrawCommand, offset: Int) -> DrawCommand:
+    match command:
+        Clear(color): Clear(color)
+        FillRect(bounds, color):
+            FillRect(rect(bounds.origin.x, bounds.origin.y + offset, bounds.width, bounds.height), color)
+        Text(position, value, color):
+            Text(point(position.x, position.y + offset), value, color)
+        TextWithFont(position, value, color, font_id):
+            TextWithFont(point(position.x, position.y + offset), value, color, font_id)
+        ImageCommand(image_id, bounds):
+            ImageCommand(image_id, rect(bounds.origin.x, bounds.origin.y + offset, bounds.width, bounds.height))
+        PushClip(bounds):
+            PushClip(rect(bounds.origin.x, bounds.origin.y + offset, bounds.width, bounds.height))
+        PopClip: PopClip
+
+export fn translate_commands_y(commands: [DrawCommand], start: Int, end: Int, offset: Int) -> [DrawCommand]:
+    if offset == 0:
+        commands
+    else:
+        var translated: [DrawCommand] = []; var index: Int = 0
+        for command in commands:
+            if index >= start && index < end:
+                translated = list_append_builtin(translated, translate_command_y(command, offset))
+            else:
+                translated = list_append_builtin(translated, command)
+            index = index + 1
+        translated

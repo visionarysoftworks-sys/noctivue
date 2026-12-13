@@ -1,0 +1,37 @@
+//! Minimal `duration` usage: build spans, do checked arithmetic, compare.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import duration
+
+fn expect(result: Result<duration::Duration, String>) -> duration::Duration:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected a valid duration: {e}")
+
+fn show(label: String, value: duration::Duration):
+    let shown = duration::describe(value)
+    let millis = duration::as_millis(value)
+    println("{label}: {shown} ({millis} ms)")
+
+fn main():
+    let one_and_a_half = expect(duration::from_millis(1500))
+    let quarter = expect(duration::from_nanos(250_000_000))
+    show("1.5s", one_and_a_half)
+    show("250ms", quarter)
+
+    let sum = expect(duration::add(one_and_a_half, quarter))
+    show("sum", sum)
+
+    let triple = expect(duration::multiply(quarter, 3))
+    show("250ms * 3", triple)
+
+    let order = duration::compare(one_and_a_half, quarter)
+    println("1.5s vs 250ms compares as {order}")
+
+    let difference = duration::subtract(quarter, one_and_a_half)
+    match difference:
+        Ok(_): println("unexpected: subtraction succeeded")
+        Err(e): println("subtraction rejected: {e}")
+
+    let saturated = duration::saturating_add(duration::max_duration(), one_and_a_half)
+    show("saturated", saturated)

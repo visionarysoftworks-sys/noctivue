@@ -1,0 +1,57 @@
+//! CancellationToken: derivation, checks, callback registration and
+//! description.
+
+import source
+import token
+
+fn expect_source(id: Int) -> source::CancellationSource:
+    match source::source(id):
+        Ok(src): src
+        Err(e): panic("expected a valid source: {e}")
+
+fn expect_cancelled_source(id: Int, why: String) -> source::CancellationSource:
+    match source::source(id):
+        Ok(src):
+            match source::cancel_source(src, why):
+                Ok(done): done
+                Err(e): panic("cancel: {e}")
+        Err(e): panic("source: {e}")
+
+fn main():
+    let tok = token::token(expect_source(1))
+    assert(!token::is_cancelled(tok), "a fresh token is active")
+    assert(token::reason(tok) == "", "an active reason is empty")
+    assert(token::describe_token(tok) == "token 1: active", "describe active")
+    match token::throw_if_cancelled(tok):
+        Ok(_): assert(true, "an active token does not throw")
+        Err(e): panic("unexpected cancellation: {e}")
+
+    let with_cb = token::register(token::token(expect_source(2)), 10)
+    let with_two = token::register(with_cb, 20)
+    let ids = token::callback_ids(with_two)
+    assert(ids.length == 2, "two callbacks registered")
+    assert(ids[0] == 10, "registration order: first")
+    assert(ids[1] == 20, "registration order: second")
+
+    let registered = token::register(token::token(expect_source(3)), 7)
+    assert(token::has_callback(registered, 7), "has_callback finds a registered id")
+    let not_registered = token::register(token::token(expect_source(4)), 8)
+    assert(!token::has_callback(not_registered, 9), "has_callback rejects an unknown id")
+
+    let one = token::register(token::token(expect_source(5)), 5)
+    let duplicate = token::register(one, 5)
+    let duplicate_ids = token::callback_ids(duplicate)
+    assert(duplicate_ids.length == 1, "a duplicate registration is a no-op")
+
+    let negative = token::register(token::token(expect_source(6)), 0 - 1)
+    let negative_ids = token::callback_ids(negative)
+    assert(negative_ids.length == 0, "a negative callback id is a no-op")
+
+    let cancelled_tok = token::token(expect_cancelled_source(7, "timeout"))
+    assert(token::is_cancelled(cancelled_tok), "a cancelled source yields a cancelled token")
+    assert(token::describe_token(cancelled_tok) == "token 7: cancelled (timeout)", "describe cancelled")
+    match token::throw_if_cancelled(cancelled_tok):
+        Ok(_): panic("a cancelled token must throw")
+        Err(e): assert(e == "timeout", "the reason is the error")
+
+    println("token tests passed")

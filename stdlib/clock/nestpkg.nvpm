@@ -1,6 +1,6 @@
 package:
     name: clock
     version: 0.0.1
-    description: Provide clock operations with timezone/version awareness, injectable clocks and deterministic test support where relevant.
+    description: A deterministic injectable clock value - monotonic nanosecond ticks plus Unix seconds, fake clocks and span-based advancing for tests.
     license: MIT
     x-repository: https://github.com/visionarysoftworks-sys/noctivue

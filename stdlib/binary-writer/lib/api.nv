@@ -1,8 +1,8 @@
-//! Binary Writer - declared foundation surface.
+//! Binary Writer - package metadata and implemented surface.
 //!
-//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
-//! planned primitive list; implementations land here module by module and the
-//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+//! The contract is frozen in `docs/STDLIB_FOUNDATION.md`; the implementation
+//! lives in `writer` (the buffer), `write` (range-checked writes), `endian`
+//! (the byte order value) and `ascii` (char to byte), re-exported by `main`.
 
 export fn package_name() -> String:
     "binary-writer"
@@ -10,7 +10,7 @@ export fn package_name() -> String:
 export fn package_priority() -> String:
     "P2 - Post-launch / specialist"
 
-/// Planned primitives, in contract order.
+/// Implemented primitives, in contract order.
 export fn capabilities() -> [String]:
     [
         "BinaryWriter",

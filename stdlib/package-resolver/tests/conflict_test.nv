@@ -1,0 +1,50 @@
+//! Conflict reporting: every problem at once, in first-requirement order,
+//! with exactly the messages `resolve` returns.
+
+import requirement
+import resolve
+import version
+
+fn v(text: String) -> version::Version:
+    match version::parse_version(text):
+        Ok(value): value
+        Err(e): panic("bad version {text}: {e}")
+
+fn req(name: String, kind: String, text: String) -> requirement::Requirement:
+    requirement::Requirement { name: name, kind: kind, version: v(text) }
+
+fn cand(name: String, text: String) -> requirement::Candidate:
+    requirement::Candidate { name: name, version: v(text) }
+
+fn candidates() -> [requirement::Candidate]:
+    var out: [requirement::Candidate] = []
+    out = list_append_builtin(out, cand("app", "1.0.0"))
+    out = list_append_builtin(out, cand("app", "1.5.0"))
+    out
+
+fn good() -> [requirement::Requirement]:
+    var out: [requirement::Requirement] = []
+    out = list_append_builtin(out, req("app", "^", "1.0.0"))
+    out
+
+fn bad() -> [requirement::Requirement]:
+    var out: [requirement::Requirement] = []
+    out = list_append_builtin(out, req("app", "^", "2.0.0"))
+    out = list_append_builtin(out, req("ghost", "=", "1.0.0"))
+    out
+
+fn main():
+    let none = resolve::conflicts(good(), candidates())
+    assert(none.length == 0, "resolvable requirements report nothing")
+
+    let problems = resolve::conflicts(bad(), candidates())
+    assert(problems.length == 2, "one message per broken package")
+    assert(problems[0] == "conflict for package `app`: no candidate satisfies every requirement", "conflict first")
+    assert(problems[1] == "unknown package `ghost`", "unknown second")
+
+    // The messages match resolve's own error for the same input.
+    match resolve::resolve(bad(), candidates()):
+        Ok(_): panic("bad input must fail")
+        Err(e): assert(e == problems[0], "resolve reports the first conflict")
+
+    println("conflict tests passed")

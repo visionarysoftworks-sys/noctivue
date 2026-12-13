@@ -1,0 +1,77 @@
+//! Mutex: acquisition, release, poisoning and description.
+
+import mutex
+import guard
+
+fn expect_guard(owner: Int) -> guard::Guard:
+    match guard::guard(owner):
+        Ok(held): held
+        Err(e): panic("expected a valid guard: {e}")
+
+fn expect_locked(cell: mutex::Mutex, owner: Int) -> mutex::Locked:
+    match mutex::lock(cell, owner):
+        Ok(acquired): acquired
+        Err(e): panic("expected the mutex to be free: {e}")
+
+fn main():
+    let cell = mutex::new_mutex()
+    assert(!mutex::is_locked(cell), "a fresh mutex is unlocked")
+    assert(!mutex::is_poisoned(cell), "a fresh mutex is not poisoned")
+    assert(mutex::describe(cell) == "Mutex(unlocked)", "describe unlocked")
+    match mutex::owner_of(cell):
+        Some(_): panic("an unlocked mutex has no owner")
+        None: assert(true, "no owner while unlocked")
+
+    let acquired = expect_locked(cell, 7)
+    let held = acquired.mutex
+    assert(mutex::is_locked(held), "lock marks the mutex locked")
+    assert(mutex::describe(held) == "Mutex(locked by 7)", "describe locked")
+    match mutex::owner_of(held):
+        Some(owner): assert(owner == 7, "the owner is recorded")
+        None: panic("a locked mutex has an owner")
+
+    match mutex::lock(held, 8):
+        Ok(_): panic("a double lock must fail")
+        Err(e): assert(e.length > 0, "double lock message")
+    match mutex::try_lock(held, 8):
+        Ok(_): panic("try_lock on a locked mutex must fail")
+        Err(e): assert(e.length > 0, "try_lock message")
+
+    let intruder = expect_guard(8)
+    match mutex::unlock(held, intruder):
+        Ok(_): panic("a foreign guard must not unlock")
+        Err(e): assert(e.length > 0, "foreign guard message")
+
+    match mutex::unlock(held, acquired.guard):
+        Ok(released):
+            assert(!mutex::is_locked(released), "unlock releases the mutex")
+            assert(mutex::describe(released) == "Mutex(unlocked)", "describe after unlock")
+            match mutex::unlock(released, acquired.guard):
+                Ok(_): panic("a second unlock must fail")
+                Err(e): assert(e.length > 0, "double unlock message")
+
+            let reacquired = expect_locked(released, 9)
+            let held_again = reacquired.mutex
+            let poisoned = mutex::poison(held_again)
+            assert(mutex::is_poisoned(poisoned), "poison marks the mutex")
+            assert(!mutex::is_locked(poisoned), "poison releases the lock")
+            assert(mutex::describe(poisoned) == "Mutex(poisoned)", "describe poisoned")
+
+            match mutex::lock(poisoned, 10):
+                Ok(_): panic("a poisoned mutex must refuse locks")
+                Err(e): assert(e.length > 0, "poisoned lock message")
+            match mutex::try_lock(poisoned, 10):
+                Ok(_): panic("a poisoned mutex must refuse try_lock")
+                Err(e): assert(e.length > 0, "poisoned try_lock message")
+
+            let clean = mutex::clear_poison(poisoned)
+            assert(!mutex::is_poisoned(clean), "clear_poison clears the flag")
+            let final = expect_locked(clean, 10)
+            assert(mutex::is_locked(final.mutex), "a cleared mutex locks again")
+
+            let note = mutex::lock_timeout_note()
+            assert(note.length > 0, "the timeout note is documented")
+        Err(e):
+            panic("expected unlock to succeed: {e}")
+
+    println("mutex tests passed")

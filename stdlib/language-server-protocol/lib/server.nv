@@ -1,0 +1,130 @@
+//! language-server-protocol/server - the LSP server surface.
+//!
+//! (The module is `server`, not `protocol`: `protocol` is a reserved
+//! keyword in this language.)
+//!
+//! ## Initialize handshake
+//!
+//! A client sends `initialize` with its capabilities; the server answers
+//! with its own. [`initialize`] performs the documented server side for
+//! this package: it validates that the client sent a non-empty
+//! capabilities text, and answers with [`capabilities`] as the result.
+//! The response id is the fixed `"initialize"` because the helper takes no
+//! request id; a real transport should echo the client's id by calling
+//! `jsonrpc::response_ok(id, server::capabilities())` directly.
+//!
+//! After the response the client sends `initialized` (a notification) and
+//! normal traffic begins. [`shutdown`] answers a shutdown request: result
+//! `null` and no error, ready for the final `exit` notification.
+//!
+//! ## Advertised capabilities
+//!
+//! [`capabilities`] returns JSON text:
+//!
+//! ```json
+//! {"textDocumentSync":{"openClose":true,"change":1},"diagnosticProvider":true}
+//! ```
+//!
+//! `change: 1` is full sync: the server receives whole documents, which is
+//! what a compiler-backed server wants (it re-analyzes anyway).
+//! [`text_document_sync`] returns just the sync fragment.
+//!
+//! ## Diagnostics
+//!
+//! [`publish_diagnostics`] builds the `textDocument/publishDiagnostics`
+//! notification (no id) whose params carry the document URI and the
+//! diagnostics JSON array text. The diagnostics are opaque JSON: a
+//! compiler or diagnostics package produces them.
+
+import jsonrpc
+import text
+
+/// The server capabilities as JSON text.
+export fn capabilities() -> String:
+    "\{\"textDocumentSync\":\{\"openClose\":true,\"change\":1\},\"diagnosticProvider\":true\}"
+
+/// Just the text-document sync capability fragment.
+export fn text_document_sync() -> String:
+    "\{\"textDocumentSync\":\{\"openClose\":true,\"change\":1\}\}"
+
+/// The initialize response, as described in the module docs.
+///
+/// A bad handshake is answered with a JSON-RPC error response carrying
+/// code -32602 (invalid params) and the fixed id `"initialize"`, because
+/// the helper has no request id to echo.
+export fn initialize(client_capabilities: String) -> jsonrpc::JsonRpcResponse:
+    if client_capabilities == "":
+        jsonrpc::response_error("initialize", 0 - 32602, "initialize requires client capabilities")
+    else:
+        jsonrpc::response_ok("initialize", capabilities())
+
+/// The shutdown response: `null` result, no error.
+export fn shutdown() -> jsonrpc::JsonRpcResponse:
+    jsonrpc::response_ok("shutdown", "null")
+
+/// The `textDocument/publishDiagnostics` notification for `uri`.
+///
+/// `diagnostics` is the JSON array text (e.g. `[{"message":"unused"}]`);
+/// it is shape-checked. A malformed array or empty URI yields params with
+/// an `error` string instead - notifications have no error channel of
+/// their own.
+export fn publish_diagnostics(uri: String, diagnostics: String) -> jsonrpc::JsonRpcRequest:
+    let uri_text = jsonrpc::json_quote(uri)
+    var params = ""
+    if uri == "":
+        params = "\{\"error\":\"publish_diagnostics requires a uri\"\}"
+    else:
+        if !jsonrpc::json_shape_ok(diagnostics):
+            let quoted = jsonrpc::json_quote(diagnostics)
+            params = "\{\"uri\":" + uri_text + ",\"error\":" + quoted + "\}"
+        else:
+            params = "\{\"uri\":" + uri_text + ",\"diagnostics\":" + diagnostics + "\}"
+    jsonrpc::JsonRpcRequest { id: "", method: "textDocument/publishDiagnostics", params: params }
+
+/// The `textDocument/didOpen` notification, carrying the full text.
+///
+/// `language_id` is the LSP language identifier (e.g. `noctivue`).
+export fn did_open(uri: String, language_id: String, version: Int, document_text: String) -> jsonrpc::JsonRpcRequest:
+    let uri_text = jsonrpc::json_quote(uri)
+    let language_text = jsonrpc::json_quote(language_id)
+    let document = jsonrpc::json_quote(document_text)
+    let version_text = "{version}"
+    let item = "\{\"uri\":" + uri_text + ",\"languageId\":" + language_text + ",\"version\":" + version_text + ",\"text\":" + document + "\}"
+    let params = "\{\"textDocument\":" + item + "\}"
+    jsonrpc::JsonRpcRequest { id: "", method: "textDocument/didOpen", params: params }
+
+/// The `textDocument/didChange` notification, carrying the full text
+/// (matching `change: 1`, full sync).
+export fn did_change(uri: String, version: Int, document_text: String) -> jsonrpc::JsonRpcRequest:
+    let uri_text = jsonrpc::json_quote(uri)
+    let document = jsonrpc::json_quote(document_text)
+    let version_text = "{version}"
+    let change = "\{\"text\":" + document + "\}"
+    let changes = "[" + change + "]"
+    let item = "\{\"uri\":" + uri_text + ",\"version\":" + version_text + ",\"contentChanges\":" + changes + "\}"
+    let params = "\{\"textDocument\":" + item + "\}"
+    jsonrpc::JsonRpcRequest { id: "", method: "textDocument/didChange", params: params }
+
+/// The `textDocument/didClose` notification.
+export fn did_close(uri: String) -> jsonrpc::JsonRpcRequest:
+    let uri_text = jsonrpc::json_quote(uri)
+    let params = "\{\"textDocument\":\{\"uri\":" + uri_text + "\}\}"
+    jsonrpc::JsonRpcRequest { id: "", method: "textDocument/didClose", params: params }
+
+/// The `textDocument/didSave` notification, with the document text.
+export fn did_save(uri: String, document_text: String) -> jsonrpc::JsonRpcRequest:
+    let uri_text = jsonrpc::json_quote(uri)
+    let text_text = jsonrpc::json_quote(document_text)
+    let params = "\{\"textDocument\":\{\"uri\":" + uri_text + "\},\"text\":" + text_text + "\}"
+    jsonrpc::JsonRpcRequest { id: "", method: "textDocument/didSave", params: params }
+
+/// True when `uri` looks like an LSP document URI (`scheme:...`).
+export fn is_document_uri(uri: String) -> Bool:
+    let count = text::lsp_char_count(uri)
+    var colon = 0 - 1
+    var i = 0
+    while i < count && colon < 0:
+        if uri[i] == ':':
+            colon = i
+        i = i + 1
+    colon > 0

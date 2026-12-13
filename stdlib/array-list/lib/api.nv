@@ -1,8 +1,8 @@
-//! Array List - declared foundation surface.
+//! `array-list` package metadata and implemented surface.
 //!
-//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
-//! planned primitive list; implementations land here module by module and the
-//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+//! The implementation lives in `array_list`; this module only describes the
+//! package so the contract in `docs/STDLIB_FOUNDATION.md` has a
+//! machine-readable counterpart.
 
 export fn package_name() -> String:
     "array-list"
@@ -10,17 +10,26 @@ export fn package_name() -> String:
 export fn package_priority() -> String:
     "P2 - Post-launch / specialist"
 
-/// Planned primitives, in contract order.
+/// Implemented entry points, in contract order.
 export fn capabilities() -> [String]:
     [
-        "ArrayList<T>",
-        "new / with_capacity",
-        "push / pop",
-        "get / set / insert / remove",
-        "length / capacity",
-        "reserve / shrink",
-        "slice / to_array",
-        "clear"
+        "ArrayList",
+        "new",
+        "with_capacity",
+        "push",
+        "pop",
+        "get",
+        "set",
+        "insert",
+        "remove",
+        "length",
+        "capacity",
+        "reserve",
+        "shrink",
+        "slice",
+        "to_array",
+        "clear",
+        "is_empty"
     ]
 
 export fn capability_count() -> Int:

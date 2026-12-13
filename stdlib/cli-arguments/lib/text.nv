@@ -1,0 +1,79 @@
+//! cli-arguments/text - small ASCII-oriented string helpers.
+//!
+//! The language exposes `.length` (UTF-8 bytes), `s[i]` (character index)
+//! and concatenation, but no substring search or slice builtin. These
+//! helpers work in CHARACTER indices and are exact for ASCII text, which is
+//! what command-line option spellings are. A non-ASCII argument is still
+//! walked one character at a time (never off the end of the string) because
+//! every bound is derived from [`text_char_count`].
+//!
+//! Everything here is `export`ed only because the linker drops private
+//! items of dependency files; application code should use the public
+//! modules instead.
+
+/// Number of characters in `s` (not bytes).
+export fn text_char_count(s: String) -> Int:
+    var bytes = 0
+    var count = 0
+    while bytes < s.length:
+        let c = s[count]
+        let width = "{c}".length
+        bytes = bytes + width
+        count = count + 1
+    count
+
+/// True when `s` starts with the ASCII `prefix`.
+export fn text_starts_with(s: String, prefix: String) -> Bool:
+    let count = text_char_count(s)
+    let prefix_count = text_char_count(prefix)
+    if prefix_count > count:
+        false
+    else:
+        var i = 0
+        var same = true
+        while i < prefix_count:
+            if s[i] != prefix[i]:
+                same = false
+            i = i + 1
+        same
+
+/// Index of the first `ch` at or after character `from`, or -1.
+export fn text_find_char(s: String, ch: Char, from: Int) -> Int:
+    let count = text_char_count(s)
+    var i = from
+    var found = 0 - 1
+    while i < count:
+        if found < 0:
+            if s[i] == ch:
+                found = i
+        i = i + 1
+    found
+
+/// Characters of `s` in `[start, end)`. Out-of-range bounds are clamped,
+/// and an inverted range yields the empty string.
+export fn text_slice(s: String, start: Int, end: Int) -> String:
+    let count = text_char_count(s)
+    var first = start
+    var last = end
+    if first < 0:
+        first = 0
+    if last > count:
+        last = count
+    var out = ""
+    var i = first
+    while i < last:
+        let c = s[i]
+        out = out + "{c}"
+        i = i + 1
+    out
+
+/// Join `items` with `separator` between neighbours.
+export fn text_join(items: [String], separator: String) -> String:
+    var out = ""
+    var i = 0
+    while i < items.length:
+        if i > 0:
+            out = out + separator
+        out = out + items[i]
+        i = i + 1
+    out

@@ -1,0 +1,59 @@
+//! Plan construction and validation.
+//!
+//! `Plan` carries a list, so it is move-only: each check builds a fresh
+//! plan and consumes it once.
+
+import error
+import plan
+
+fn main():
+    // ── naming ──────────────────────────────────────────────────────────
+    let target = "out/report.txt"
+    let temporary = plan::temp_path(target)
+    assert(temporary == "out/report.txt.tmp", "default temp suffix")
+    let tagged = plan::temp_path_with(target, "p42")
+    assert(tagged == "out/report.txt.p42.tmp", "tagged temp suffix")
+
+    // ── fields ──────────────────────────────────────────────────────────
+    let payload = [104, 105]
+    let candidate = plan::write_plan(target, payload)
+    assert(candidate.target == target, "target stored")
+    assert(candidate.temp == temporary, "temp stored")
+    assert(candidate.bytes.length == 2, "bytes stored")
+    let count = plan::plan_byte_count(candidate)
+    assert(count == 2, "byte count")
+
+    let tagged_plan = plan::write_plan_with(target, [1], "x")
+    assert(tagged_plan.temp == "out/report.txt.x.tmp", "tagged plan")
+
+    let described = plan::write_plan("a.txt", [1, 2, 3])
+    let line = plan::describe_plan(described)
+    assert(line.length > 0, "describe is not empty")
+
+    // ── valid plans ─────────────────────────────────────────────────────
+    let good = plan::write_plan("a.txt", [0, 127, 255])
+    match plan::validate_plan(good):
+        Ok(checked): assert(checked.target == "a.txt", "valid plan survives")
+        Err(e):
+            let why = error::error_describe(e)
+            assert(false, "expected a valid plan: {why}")
+
+    // ── invalid plans ──────────────────────────────────────────────────
+    check_invalid(plan::write_plan("", [1]), "empty target")
+    check_invalid(plan::write_plan("a\nb.txt", [1]), "control character in target")
+    check_invalid(plan::write_plan("dir/", [1]), "trailing separator")
+    check_invalid(plan::write_plan("a.txt", [256]), "byte above 255")
+    check_invalid(plan::write_plan("a.txt", [0 - 1]), "negative byte")
+    let same = plan::Plan { temp: "a.txt", target: "a.txt", bytes: [] }
+    check_invalid(same, "temp equals target")
+    let no_temp = plan::Plan { temp: "", target: "a.txt", bytes: [] }
+    check_invalid(no_temp, "empty temp")
+
+    println("atomic plan: ok")
+
+fn check_invalid(candidate: plan::Plan, what: String):
+    match plan::validate_plan(candidate):
+        Ok(_): assert(false, "accepted an invalid plan: {what}")
+        Err(failure):
+            let message = error::error_message(failure)
+            assert(message.length > 0, "rejection explains itself: {what}")

@@ -1,0 +1,17 @@
+//! Barrel contract: `lib/main.nv` re-exports the modules and their items.
+
+import main
+
+fn main():
+    assert(main::api::package_name() == "process-spawn", "package name through the barrel")
+    assert(main::api::package_priority() == "P0 - Launch critical", "priority")
+    let caps = main::api::capabilities()
+    assert(caps.length == main::api::capability_count(), "capability count matches the list")
+
+    let cmd = main::command::with_arg(main::command::new("echo"), "hi")
+    assert(cmd.args.length == 1, "command through the barrel")
+
+    match main::process::process_id(5):
+        Ok(id): assert(main::process::is_valid(id), "process through the barrel")
+        Err(e): panic("barrel process id: {e}")
+    println("barrel: ok")

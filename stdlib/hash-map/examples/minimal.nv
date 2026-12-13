@@ -1,0 +1,29 @@
+//! Minimal `hash-map` usage: insert, replace, read, inspect, remove.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import map
+
+fn main():
+    var m = map::new()
+    m = map::insert(m, "one", 1)
+    m = map::insert(m, "two", 2)
+    m = map::insert(m, "two", 22)
+    let count = map::length(m)
+    println("length {count}")
+    match map::get(m, "two"):
+        Some(v): println("two = {v}")
+        None: println("two missing")
+    match map::get(m, "three"):
+        Some(v): println("three = {v}")
+        None: println("three missing")
+    let stats = map::collisions(m)
+    println("capacity {stats.capacity}, load {stats.load_percent}%")
+    match map::remove(m, "one"):
+        Some(removed):
+            println("removed one = {removed.value}")
+            m = removed.map
+        None: println("one missing")
+    let left = map::length(m)
+    println("entries left {left}")
+    let cleared = map::clear(m)
+    println("after clear {map::length(cleared)}")

@@ -1,0 +1,54 @@
+//! Minimal `path` usage: validate, join, inspect, normalize.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import main
+
+fn path(text: String) -> Path:
+    match new(text):
+        Ok(value): value
+        Err(e): panic("expected {text} to be valid: {e}")
+
+fn show(input: String):
+    match new(input):
+        Ok(value):
+            let shown = display(value)
+            println("valid   {shown}")
+        Err(e):
+            println("invalid {input}: {e}")
+
+fn main():
+    show("a/b.txt")
+    show("")
+    show("a\tb")
+
+    let base = path("work")
+    let child = path("notes.txt")
+    let joined = join(base, child)
+    println("joined: {joined.text}")
+
+    let file = path("work/notes.tar.gz")
+    match parent(file):
+        Some(value): println("parent: {value.text}")
+        None: println("parent: none")
+    let name = path("work/notes.tar.gz")
+    match file_name(name):
+        Some(value): println("file: {value.text}")
+        None: println("file: none")
+    let stem_path = path("work/notes.tar.gz")
+    match stem(stem_path):
+        Some(value): println("stem: {value.text}")
+        None: println("stem: none")
+    let ext_path = path("work/notes.tar.gz")
+    match extension(ext_path):
+        Some(value): println("extension: {value}")
+        None: println("extension: none")
+
+    let messy = path("a/./b/../c")
+    let clean = normalize(messy)
+    println("normalized: {clean.text}")
+    println("separator: {separator()}")
+
+    let renamed = path("work/notes.tar.gz")
+    match with_extension(renamed, "md"):
+        Ok(value): println("renamed: {value.text}")
+        Err(e): println("rename failed: {e}")

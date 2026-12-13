@@ -1,8 +1,8 @@
-//! Monotonic Clock - declared foundation surface.
+//! monotonic-clock/api - package metadata for the `monotonic-clock` stdlib
+//! package.
 //!
-//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
-//! planned primitive list; implementations land here module by module and the
-//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+//! `capabilities` is the machine-readable copy of the implemented primitive
+//! list; the contract is frozen in `docs/STDLIB_FOUNDATION.md`.
 
 export fn package_name() -> String:
     "monotonic-clock"
@@ -10,14 +10,16 @@ export fn package_name() -> String:
 export fn package_priority() -> String:
     "P2 - Post-launch / specialist"
 
-/// Planned primitives, in contract order.
+/// Implemented primitives, in contract order.
 export fn capabilities() -> [String]:
     [
-        "MonotonicClock",
-        "now_ticks()",
-        "elapsed_since(start)",
+        "MonotonicClock \{ ticks \}",
+        "new / from_ticks",
+        "now_ticks(clock)",
+        "elapsed_since(clock, start)",
         "resolution()",
-        "is_monotonic"
+        "is_monotonic()",
+        "advance(clock, delta) for tests"
     ]
 
 export fn capability_count() -> Int:

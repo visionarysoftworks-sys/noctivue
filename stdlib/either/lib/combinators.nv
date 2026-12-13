@@ -1,0 +1,49 @@
+//! Transformations over `value::Either`.
+//!
+//! Every combinator is concrete per scalar: Noctivue 0.0.1 does not
+//! reliably monomorphise generic functions, so `map_left` and `map_right`
+//! exist as `map_left_int` and `map_right_string`. The callback comes first
+//! and the either value second, matching the `option` and `result` packages.
+//!
+//! `swap` is the one operation whose type changes shape: `Either<Int,
+//! String>` becomes `Either<String, Int>`, so it returns
+//! `value::SwappedEither` instead of pretending the payload types are
+//! preserved.
+
+import value
+
+/// Apply `f` to a left `Int`, preserving a right `String` unchanged.
+export fn map_left_int(f: (Int) -> Int, either_value: value::Either) -> value::Either:
+    match either_value:
+        Left(number): Left(f(number))
+        Right(text): Right(text)
+
+/// Apply `f` to a right `String`, preserving a left `Int` unchanged.
+export fn map_right_string(f: (String) -> String, either_value: value::Either) -> value::Either:
+    match either_value:
+        Left(number): Left(number)
+        Right(text): Right(f(text))
+
+/// Collapse both sides to one `Int`: `left_fn` for `Left`, `right_fn` for
+/// `Right`.
+///
+/// The blueprint's `fold` is generic in its result type; this is the `Int`
+/// instantiation. See [`fold_int_string_text`] for the `String` one.
+export fn fold_int_string(left_fn: (Int) -> Int, right_fn: (String) -> Int, either_value: value::Either) -> Int:
+    match either_value:
+        Left(number): left_fn(number)
+        Right(text): right_fn(text)
+
+/// Collapse both sides to one `String`: `left_fn` for `Left`, `right_fn`
+/// for `Right`.
+export fn fold_int_string_text(left_fn: (Int) -> String, right_fn: (String) -> String, either_value: value::Either) -> String:
+    match either_value:
+        Left(number): left_fn(number)
+        Right(text): right_fn(text)
+
+/// Exchange the alternatives: `Left(n)` becomes `SwappedRight(n)` and
+/// `Right(s)` becomes `SwappedLeft(s)`.
+export fn swap(either_value: value::Either) -> value::SwappedEither:
+    match either_value:
+        Left(number): SwappedRight(number)
+        Right(text): SwappedLeft(text)

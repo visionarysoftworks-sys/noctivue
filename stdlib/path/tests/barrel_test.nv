@@ -1,0 +1,36 @@
+//! Barrel contract: `lib/main.nv` exposes both the flat items and the
+//! module namespaces, so a consumer can use either spelling.
+
+import main
+
+fn path(text: String) -> Path:
+    match new(text):
+        Ok(value): value
+        Err(e): panic("expected {text} to be valid: {e}")
+
+fn main():
+    let base = path("a")
+    let child = path("b.txt")
+    let joined = join(base, child)
+    assert(joined.text == "a/b.txt", "flat join through the barrel")
+
+    let nested_base = path("a")
+    let nested_child = path("b.txt")
+    let nested = main::path_ops::join(nested_base, nested_child)
+    assert(nested.text == "a/b.txt", "nested join through the barrel")
+
+    match main::path_core::new("a/b.txt"):
+        Ok(value):
+            let name = main::path_ops::file_name(value)
+            match name:
+                Some(found): assert(found.text == "b.txt", "nested file_name")
+                None: assert(false, "nested file_name absent")
+        Err(e):
+            assert(false, "nested new failed: {e}")
+
+    let name = main::api::package_name()
+    assert(name == "path", "package name through the barrel")
+    let caps = main::api::capabilities()
+    let count = main::api::capability_count()
+    assert(caps.length == count, "capability count")
+    println("path barrel: ok")

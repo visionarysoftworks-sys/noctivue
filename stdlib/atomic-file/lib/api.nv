@@ -1,8 +1,8 @@
-//! Atomic File - declared foundation surface.
+//! atomic_file/api - package metadata for the `atomic-file` stdlib
+//! package.
 //!
-//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
-//! planned primitive list; implementations land here module by module and the
-//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+//! `capabilities` is the machine-readable copy of the public primitive
+//! list; the contract is frozen in `docs/STDLIB_FOUNDATION.md`.
 
 export fn package_name() -> String:
     "atomic-file"
@@ -10,15 +10,17 @@ export fn package_name() -> String:
 export fn package_priority() -> String:
     "P0 - Launch critical"
 
-/// Planned primitives, in contract order.
+/// Public primitives, in contract order.
 export fn capabilities() -> [String]:
     [
-        "write_atomic(path, bytes)",
-        "temp_path(path)",
-        "replace(temp, target)",
-        "sync_parent_dir",
+        "Plan \{ temp, target, bytes \}",
+        "write_plan / write_plan_with",
+        "temp_path / temp_path_with",
+        "validate_plan",
+        "replace (capability-checked host write)",
+        "sync_parent_dir (capability-checked durability step)",
         "cleanup_on_error",
-        "AtomicError"
+        "AtomicError \{ stage, message \}"
     ]
 
 export fn capability_count() -> Int:

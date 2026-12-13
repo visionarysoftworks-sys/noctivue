@@ -1,0 +1,178 @@
+//! budget - remaining allowances for memory, time and handles.
+//!
+//! A [`Budget`] is the *remaining allowance* for three resources. It is plain
+//! value data: every operation returns a fresh budget and nothing here reads a
+//! clock or allocates. The three-field shape is the contract; the original
+//! grant is not retained, so `release` can grow an allowance again while
+//! `reserve` is the explicit overdraft that makes `exceeded` observable.
+//!
+//! All amounts are non-negative `Int`s unless a `reserve` overdraft drove a
+//! field below zero. Arithmetic is range-checked: `Int` overflow is not a
+//! guaranteed wraparound in this language.
+
+/// Remaining allowance for `memory`, `time` and `handles`.
+export struct Budget:
+    memory: Int
+    time: Int
+    handles: Int
+
+/// The largest `Int`, used as the arithmetic ceiling.
+export fn max_int() -> Int:
+    9223372036854775807
+
+/// The arithmetic floor used by `reserve` to detect underflow.
+export fn min_int() -> Int:
+    0 - max_int()
+
+/// Build a budget from three non-negative allowances.
+///
+/// All three are required: `Err` names the first negative field.
+export fn budget(memory_value: Int, time_value: Int, handles_value: Int) -> Result<Budget, String>:
+    if memory_value < 0:
+        Err("memory budget must be non-negative: {memory_value}")
+    else:
+        if time_value < 0:
+            Err("time budget must be non-negative: {time_value}")
+        else:
+            if handles_value < 0:
+                Err("handle budget must be non-negative: {handles_value}")
+            else:
+                Ok(Budget { memory: memory_value, time: time_value, handles: handles_value })
+
+/// True when every allowance is non-negative.
+///
+/// `reserve` can produce a budget with a negative field (an overdraft); this
+/// predicate reports that state. Fields are public, so hand-built budgets are
+/// checked instead of trusted.
+export fn is_valid(allowance: Budget) -> Bool:
+    var valid = allowance.memory >= 0
+    valid = valid && allowance.time >= 0
+    valid = valid && allowance.handles >= 0
+    valid
+
+/// True for the three canonical resource names: `memory`, `time`, `handles`.
+export fn is_resource(name: String) -> Bool:
+    if name == "memory":
+        true
+    else:
+        if name == "time":
+            true
+        else:
+            name == "handles"
+
+/// The remaining allowance for `resource`, or `0` for an unknown name.
+export fn amount_of(allowance: Budget, resource: String) -> Int:
+    if resource == "memory":
+        allowance.memory
+    else:
+        if resource == "time":
+            allowance.time
+        else:
+            if resource == "handles":
+                allowance.handles
+            else:
+                0
+
+/// Rebuild `allowance` with `resource` set to `amount`.
+///
+/// Unknown resource names are treated as `handles`; callers validate with
+/// `is_resource` first.
+export fn with_amount(allowance: Budget, resource: String, amount: Int) -> Budget:
+    if resource == "memory":
+        Budget { memory: amount, time: allowance.time, handles: allowance.handles }
+    else:
+        if resource == "time":
+            Budget { memory: allowance.memory, time: amount, handles: allowance.handles }
+        else:
+            Budget { memory: allowance.memory, time: allowance.time, handles: amount }
+
+/// Spend `amount` of `resource`.
+///
+/// Checked: `Err` for an unknown resource, a negative amount, or an amount
+/// larger than the remaining allowance. A successful spend never goes below
+/// zero.
+export fn consume(allowance: Budget, resource: String, amount: Int) -> Result<Budget, String>:
+    if !is_resource(resource):
+        Err("unknown budget resource: {resource}")
+    else:
+        if amount < 0:
+            Err("amount must be non-negative: {amount}")
+        else:
+            let available = amount_of(allowance, resource)
+            if amount > available:
+                Err("budget exceeded for {resource}: requested {amount}, remaining {available}")
+            else:
+                let next = with_amount(allowance, resource, available - amount)
+                Ok(next)
+
+/// Return `amount` of `resource` to the allowance.
+///
+/// `Err` for an unknown resource, a negative amount, or an addition that would
+/// overflow `Int`. Because the original grant is not stored, release is not
+/// capped at it - a caller that wants a cap keeps the grant itself.
+export fn release(allowance: Budget, resource: String, amount: Int) -> Result<Budget, String>:
+    if !is_resource(resource):
+        Err("unknown budget resource: {resource}")
+    else:
+        if amount < 0:
+            Err("amount must be non-negative: {amount}")
+        else:
+            let available = amount_of(allowance, resource)
+            let top = max_int()
+            if available > top - amount:
+                Err("budget overflow for {resource}")
+            else:
+                let next = with_amount(allowance, resource, available + amount)
+                Ok(next)
+
+/// Remaining allowance for `resource`; `0` for an unknown name.
+export fn remaining(allowance: Budget, resource: String) -> Int:
+    if !is_resource(resource):
+        0
+    else:
+        amount_of(allowance, resource)
+
+/// True when `resource` has no allowance left or is already overdrawn.
+///
+/// Unknown resource names report `true`: there is no allowance for a name the
+/// budget does not model. A field driven negative by `reserve` also reports
+/// `true`.
+export fn exceeded(allowance: Budget, resource: String) -> Bool:
+    if !is_resource(resource):
+        true
+    else:
+        amount_of(allowance, resource) < 0
+
+/// Reserve `amount` of `resource`, allowing an overdraft.
+///
+/// Unlike `consume`, this does not reject an amount larger than the remaining
+/// allowance: the field may go negative so an overrun is recorded and visible
+/// through `exceeded`. `Err` only for an unknown resource, a negative amount,
+/// or an underflow past the `Int` floor.
+export fn reserve(allowance: Budget, resource: String, amount: Int) -> Result<Budget, String>:
+    if !is_resource(resource):
+        Err("unknown budget resource: {resource}")
+    else:
+        if amount < 0:
+            Err("amount must be non-negative: {amount}")
+        else:
+            let available = amount_of(allowance, resource)
+            let floor = min_int()
+            if available < floor + amount:
+                Err("budget overdraft limit reached for {resource}")
+            else:
+                let next = with_amount(allowance, resource, available - amount)
+                Ok(next)
+
+/// Checked reservation: exactly `consume`'s pre-flight form.
+///
+/// `consume` is the everyday spend; `try_reserve` is the name used when a
+/// caller wants to prove an allowance exists before doing work. Both reject an
+/// overrun instead of overdrafting.
+export fn try_reserve(allowance: Budget, resource: String, amount: Int) -> Result<Budget, String>:
+    consume(allowance, resource, amount)
+
+/// Deterministic one-line form:
+/// `Budget(memory=100, time=50, handles=2)`.
+export fn snapshot(allowance: Budget) -> String:
+    "Budget(memory={allowance.memory}, time={allowance.time}, handles={allowance.handles})"

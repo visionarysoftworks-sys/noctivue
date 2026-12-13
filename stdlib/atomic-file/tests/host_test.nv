@@ -1,0 +1,76 @@
+//! Host boundary: explicit capability errors, never a pretend write.
+
+import error
+import host
+import plan
+
+fn contains(text: String, needle: String) -> Bool:
+    if needle.length > text.length:
+        false
+    else:
+        var index = 0
+        var position = 0
+        var found = false
+        while position + needle.length <= text.length && found == false:
+            var same = true
+            var offset = 0
+            while offset < needle.length && same:
+                if text[index + offset] != needle[offset]:
+                    same = false
+                offset = offset + 1
+            if same:
+                found = true
+            position = position + "{text[index]}".length
+            index = index + 1
+        found
+
+fn main():
+    // ── declared capabilities ──────────────────────────────────────────
+    assert(!host::can_replace(), "no rename builtin here")
+    assert(!host::can_sync_parent_dir(), "no directory sync here")
+    assert(!host::can_cleanup(), "no remove builtin here")
+    let available = host::available_builtins()
+    assert(available.length > 0, "some file builtins exist")
+    let required = host::required_builtins()
+    let missing = host::missing_builtins()
+    assert(required.length == missing.length, "none of the required builtins are present")
+
+    // ── replace never pretends ─────────────────────────────────────────
+    let candidate = plan::write_plan("out.txt", [1, 2])
+    match host::replace(candidate):
+        Ok(path): assert(false, "replace claimed success at {path}")
+        Err(message):
+            assert(message.length > 0, "replace error is not empty")
+            assert(contains(message, "capability"), "replace names the capability")
+            assert(contains(message, "fs_rename"), "replace names the missing builtin")
+
+    // A bad plan is rejected before the capability error.
+    let bad = plan::write_plan("", [1])
+    match host::replace(bad):
+        Ok(_): assert(false, "replace accepted an invalid plan")
+        Err(message): assert(contains(message, "target"), "validation is reported first")
+
+    // ── sync_parent_dir never pretends ─────────────────────────────────
+    match host::sync_parent_dir("out.txt"):
+        Ok(_): assert(false, "sync claimed success")
+        Err(message):
+            assert(contains(message, "capability"), "sync names the capability")
+            assert(contains(message, "fs_sync_dir"), "sync names the missing builtin")
+    match host::sync_parent_dir(""):
+        Ok(_): assert(false, "sync accepted an empty target")
+        Err(message): assert(message.length > 0, "empty target explains itself")
+
+    // ── cleanup decision ───────────────────────────────────────────────
+    let cleanup_plan = plan::write_plan("out.txt", [1])
+    let replace_failure = error::atomic_error(error::stage_replace(), "no rename")
+    match host::cleanup_on_error(cleanup_plan, replace_failure):
+        Some(path): assert(path == "out.txt.tmp", "replace failure points at the temp file")
+        None: assert(false, "replace failure should ask for cleanup")
+
+    let validate_plan = plan::write_plan("out.txt", [1])
+    let validate_failure = error::atomic_error(error::stage_validate(), "bad plan")
+    match host::cleanup_on_error(validate_plan, validate_failure):
+        Some(path): assert(false, "validation failure must not ask for cleanup: {path}")
+        None: assert(true, "validation failure leaves no temp file")
+
+    println("atomic host: ok")

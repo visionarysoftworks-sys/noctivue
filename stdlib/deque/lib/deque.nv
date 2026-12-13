@@ -1,0 +1,148 @@
+//! Double-ended queue of `Int`.
+//!
+//! `Deque` is the stdlib foundation deque. Generics are not reliably
+//! monomorphised in this toolchain, so the package is **monomorphic over
+//! `Int`** (`Deque<T>` in the blueprint becomes `Deque` here); the module
+//! carries over to another element type by duplication.
+//!
+//! ## Representation
+//!
+//! A deque is one list in logical order with the **front at index 0** and the
+//! back at the end. `push_back` and `pop_back` are therefore cheap, while
+//! `push_front` and `pop_front` rebuild the list.
+//!
+//! ## Value semantics
+//!
+//! A deque is a plain value: every operation returns a fresh deque and never
+//! changes its input. Pops return a carrier struct ([`Popped`]) because the
+//! language has no tuple destructuring; peeks are total and return
+//! `Option<Int>`.
+//!
+//! ## Complexity
+//!
+//! | operation | cost |
+//! | --- | --- |
+//! | `length`, `is_empty`, `peek_front`, `peek_back`, `to_array` | O(1) |
+//! | `push_back`, `pop_back` | O(n) rebuild in this implementation |
+//! | `push_front`, `pop_front` | O(n) |
+//! | `rotate` | O(n) |
+//!
+//! ## Errors
+//!
+//! `pop_front` and `pop_back` on an empty deque are errors, not sentinel
+//! values: `Err` names the operation. `peek_front` / `peek_back` are total and
+//! return `None` when empty.
+
+/// A double-ended queue of `Int`, front at index 0.
+export struct Deque:
+    items: [Int]
+
+/// The element taken out of a deque, plus the shortened deque.
+export struct Popped:
+    value: Int
+    deque: Deque
+
+/// An empty deque.
+export fn new() -> Deque:
+    Deque { items: [] }
+
+/// A deque holding `values` in order (first element at the front).
+export fn from_array(values: [Int]) -> Deque:
+    Deque { items: values }
+
+/// Number of elements.
+export fn length(deque: Deque) -> Int:
+    deque.items.length
+
+/// True when the deque holds no elements.
+export fn is_empty(deque: Deque) -> Bool:
+    deque.items.length == 0
+
+/// Prepend `value` at the front.
+export fn push_front(deque: Deque, value: Int) -> Deque:
+    var out: [Int] = [value]
+    for item in deque.items:
+        out = list_append_builtin(out, item)
+    Deque { items: out }
+
+/// Append `value` at the back.
+export fn push_back(deque: Deque, value: Int) -> Deque:
+    var items = deque.items
+    items = list_append_builtin(items, value)
+    Deque { items: items }
+
+/// Remove and return the front element. Errors when empty.
+export fn pop_front(deque: Deque) -> Result<Popped, String>:
+    let source = deque.items
+    let count = source.length
+    if count == 0:
+        Err("deque: cannot pop_front from an empty deque")
+    else:
+        let value = source[0]
+        var kept: [Int] = []
+        var i = 1
+        while i < count:
+            kept = list_append_builtin(kept, source[i])
+            i = i + 1
+        let shorter = Deque { items: kept }
+        let popped = Popped { value: value, deque: shorter }
+        Ok(popped)
+
+/// Remove and return the back element. Errors when empty.
+export fn pop_back(deque: Deque) -> Result<Popped, String>:
+    let source = deque.items
+    let count = source.length
+    if count == 0:
+        Err("deque: cannot pop_back from an empty deque")
+    else:
+        let last = count - 1
+        let value = source[last]
+        var kept: [Int] = []
+        var i = 0
+        while i < last:
+            kept = list_append_builtin(kept, source[i])
+            i = i + 1
+        let shorter = Deque { items: kept }
+        let popped = Popped { value: value, deque: shorter }
+        Ok(popped)
+
+/// Front element, or `None` when empty.
+export fn peek_front(deque: Deque) -> Option<Int>:
+    let count = deque.items.length
+    if count == 0:
+        None
+    else:
+        Some(deque.items[0])
+
+/// Back element, or `None` when empty.
+export fn peek_back(deque: Deque) -> Option<Int>:
+    let count = deque.items.length
+    if count == 0:
+        None
+    else:
+        Some(deque.items[count - 1])
+
+/// Rotate left by `steps`: a positive count moves the front towards the back,
+/// a negative count moves the back towards the front. The count is reduced
+/// modulo the length, so rotating by the length (or on an empty deque) is a
+/// no-op.
+export fn rotate(deque: Deque, steps: Int) -> Deque:
+    let source = deque.items
+    let count = source.length
+    if count == 0:
+        Deque { items: [] }
+    else:
+        var offset = steps % count
+        if offset < 0:
+            offset = offset + count
+        var out: [Int] = []
+        var i = 0
+        while i < count:
+            let index = (i + offset) % count
+            out = list_append_builtin(out, source[index])
+            i = i + 1
+        Deque { items: out }
+
+/// All elements from front to back as a plain array.
+export fn to_array(deque: Deque) -> [Int]:
+    deque.items

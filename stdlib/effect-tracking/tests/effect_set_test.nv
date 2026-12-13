@@ -1,0 +1,78 @@
+//! EffectSet: marks, membership, unions, differences and validation.
+//!
+//! The test uses module calls directly: in this toolchain a helper function
+//! that takes an enum or a `Result` payload across a call boundary can trip an
+//! interpreter frame bug, so the sequence is written out explicitly.
+
+import effect
+import effect_set
+
+fn main():
+    var set = effect_set::empty()
+    assert(set.effects.length == 0, "empty set")
+
+    match effect_set::mark(set, effect::Io):
+        Ok(next):
+            set = next
+        Err(e):
+            panic("mark io failed: {e}")
+    assert(effect_set::has(set, effect::Io), "marked io is present")
+    assert(!effect_set::has(set, effect::Network), "unmarked network is absent")
+
+    match effect_set::mark(set, effect::Network):
+        Ok(next):
+            set = next
+        Err(e):
+            panic("mark network failed: {e}")
+    assert(set.effects.length == 2, "two effects")
+
+    match effect_set::mark(set, effect::Io):
+        Ok(next):
+            set = next
+        Err(e):
+            panic("mark io again failed: {e}")
+    assert(set.effects.length == 2, "mark is idempotent")
+
+    let bogus = effect_set::EffectSet { effects: ["bogus"] }
+    match effect_set::mark(bogus, effect::Time):
+        Ok(_): panic("unknown names must be rejected")
+        Err(e): assert(e.length > 0, "unknown name message")
+
+    let malformed = effect_set::EffectSet { effects: ["io", "bogus", "io"] }
+    let problems = effect_set::validate(malformed)
+    assert(problems.length == 2, "one unknown and one duplicate")
+
+    match effect_set::require(set, effect::Network):
+        Ok(value):
+            let check: () = value
+            assert(true, "present effect is required successfully")
+        Err(e): panic("present effect was reported missing: {e}")
+
+    match effect_set::require(set, effect::Process):
+        Ok(_): panic("absent effect must fail")
+        Err(e): assert(e == "missing required effect: process", "missing message")
+
+    var time = effect_set::empty()
+    match effect_set::mark(time, effect::Time):
+        Ok(next):
+            time = next
+        Err(e):
+            panic("mark time failed: {e}")
+
+    let merged = effect_set::merge(set, time)
+    assert(merged.effects.length == 3, "merge is a union")
+
+    let extra = effect_set::difference(merged, set)
+    assert(extra.effects.length == 1, "difference keeps only time")
+    assert(effect_set::has(extra, effect::Time), "difference content")
+
+    let nothing = effect_set::difference(merged, merged)
+    assert(nothing.effects.length == 0, "difference with self is empty")
+
+    assert(effect_set::describe(effect_set::empty()) == "EffectSet(empty)", "describe empty")
+    assert(effect_set::describe(set) == "EffectSet(io, network)", "insertion order")
+    assert(effect_set::describe(merged) == "EffectSet(io, network, time)", "merge order")
+    assert(effect_set::describe(extra) == "EffectSet(time)", "difference order")
+    assert(effect_set::describe(nothing) == "EffectSet(empty)", "empty difference")
+
+    println("effect set tests passed")

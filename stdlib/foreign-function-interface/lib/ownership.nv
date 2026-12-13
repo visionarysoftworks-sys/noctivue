@@ -1,0 +1,52 @@
+//! ownership - who frees a value returned across the FFI boundary.
+//!
+//! Ownership is part of a declaration's contract, not a runtime guess:
+//! a caller must know whether it owns the returned value before it can free
+//! it safely. This module names the two outcomes; attaching one to a
+//! declaration is the adapter's job.
+
+/// Who owns a returned value.
+export enum Ownership:
+    CallerOwned()
+    CalleeOwned()
+
+/// The `CallerOwned` variant as a value (unit variants cannot be reached
+/// through a barrel with more than one qualifier).
+export fn caller_owned() -> Ownership:
+    CallerOwned
+
+/// The `CalleeOwned` variant as a value.
+export fn callee_owned() -> Ownership:
+    CalleeOwned
+
+/// Human-readable name of an ownership rule.
+export fn describe_ownership(value: Ownership) -> String:
+    match value:
+        CallerOwned: "caller-owned (the caller must release it)"
+        CalleeOwned: "callee-owned (the callee retains it)"
+
+/// True for `CallerOwned`.
+export fn is_caller_owned(value: Ownership) -> Bool:
+    match value:
+        CallerOwned: true
+        CalleeOwned: false
+
+/// True for `CalleeOwned`.
+export fn is_callee_owned(value: Ownership) -> Bool:
+    match value:
+        CallerOwned: false
+        CalleeOwned: true
+
+/// Structural equality (both values are consumed; enums are move-only).
+export fn equals_ownership(a: Ownership, b: Ownership) -> Bool:
+    match a:
+        CallerOwned:
+            match b:
+                CallerOwned: true
+                CalleeOwned: false
+        CalleeOwned:
+            match b:
+                CallerOwned: false
+                CalleeOwned: true
+
+export *

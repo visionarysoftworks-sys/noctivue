@@ -1,0 +1,65 @@
+//! Transformations over `value::Maybe`.
+//!
+//! Every combinator is concrete per scalar: Noctivue 0.0.1 does not
+//! reliably monomorphise generic functions, so `map` and `and_then` exist as
+//! `map_int` / `map_string` and `and_then_int` / `and_then_string`.
+//!
+//! `map_int` and `and_then_int` read the `Int` projection only: a present
+//! `String` is treated as absent, which is exactly
+//! `from_option_int(to_option_int(m))` composed with the operation. The
+//! `String` variants are the mirror. `or_else` is payload-agnostic: it keeps
+//! whichever form is present.
+//!
+//! The callback comes first and the maybe value second, matching the
+//! `option` and `result` packages.
+
+import value
+
+/// Apply `f` to a present `Int`; a present `String` or `Nothing` becomes
+/// `Nothing`.
+export fn map_int(f: (Int) -> Int, maybe_value: value::Maybe) -> value::Maybe:
+    match maybe_value:
+        SomeInt(inner): SomeInt(f(inner))
+        _: Nothing
+
+/// Apply `f` to a present `String`; a present `Int` or `Nothing` becomes
+/// `Nothing`.
+export fn map_string(f: (String) -> String, maybe_value: value::Maybe) -> value::Maybe:
+    match maybe_value:
+        SomeString(inner): SomeString(f(inner))
+        _: Nothing
+
+/// Apply a fallible `Int` step to a present `Int`; anything else becomes
+/// `Nothing`.
+export fn and_then_int(f: (Int) -> value::Maybe, maybe_value: value::Maybe) -> value::Maybe:
+    match maybe_value:
+        SomeInt(inner): f(inner)
+        _: Nothing
+
+/// Apply a fallible `String` step to a present `String`; anything else
+/// becomes `Nothing`.
+export fn and_then_string(f: (String) -> value::Maybe, maybe_value: value::Maybe) -> value::Maybe:
+    match maybe_value:
+        SomeString(inner): f(inner)
+        _: Nothing
+
+/// Return `first` when present (either payload), otherwise `second`.
+///
+/// Both arguments are evaluated before the call.
+export fn or_else(first: value::Maybe, second: value::Maybe) -> value::Maybe:
+    match first:
+        Nothing: second
+        SomeInt(inner): SomeInt(inner)
+        SomeString(inner): SomeString(inner)
+
+/// The present `Int`, or `fallback` (also for a present `String`).
+export fn coalesce_int(maybe_value: value::Maybe, fallback: Int) -> Int:
+    match maybe_value:
+        SomeInt(inner): inner
+        _: fallback
+
+/// The present `String`, or `fallback` (also for a present `Int`).
+export fn coalesce_string(maybe_value: value::Maybe, fallback: String) -> String:
+    match maybe_value:
+        SomeString(inner): inner
+        _: fallback

@@ -1,0 +1,78 @@
+//! Minimal `tcp` usage: parse an address, inspect capability, and show
+//! the honest connect/bind/read results.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import main
+
+fn show_address(text: String):
+    match parse_address(text):
+        Ok(address):
+            let shown = render_address(address)
+            let connectable = address_is_connectable(address)
+            println("address {shown} (connectable: {connectable})")
+        Err(e):
+            let why = e.message
+            println("rejected {text}: {why}")
+
+fn main():
+    show_address("example.com:80")
+    show_address("[::1]:443")
+    show_address("host:70000")
+    show_address("no-port")
+
+    let status = socket_status()
+    println("socket status: {status}")
+    let available = socket_available()
+    println("socket available: {available}")
+
+    let target_text = "example.com:80"
+    match parse_address(target_text):
+        Ok(target):
+            match connect(target):
+                Ok(_):
+                    println("connected")
+                Err(e):
+                    let why = e.message
+                    println("connect unavailable: {why}")
+        Err(e):
+            let why = e.message
+            println("bad address: {why}")
+
+    let bind_text = "127.0.0.1:8080"
+    match parse_address(bind_text):
+        Ok(target):
+            match bind(target):
+                Ok(_):
+                    println("bound")
+                Err(e):
+                    let why = e.message
+                    println("bind unavailable: {why}")
+        Err(e):
+            let why = e.message
+            println("bad address: {why}")
+
+    let stream_value = unavailable_stream()
+    match read(stream_value, 16):
+        Ok(_):
+            println("read returned bytes")
+        Err(e):
+            let why = e.message
+            println("read unavailable: {why}")
+
+    let configurable = unavailable_stream()
+    match set_timeout(configurable, 500):
+        Ok(updated):
+            let line = describe_stream(updated)
+            println("configured: {line}")
+        Err(e):
+            let why = e.message
+            println("timeout rejected: {why}")
+
+    let buffer_value = buffer_new([1, 2, 3])
+    let read_result = buffer_read(buffer_value, 2)
+    let count = read_result.chunk.length
+    println("buffer chunk: {count} bytes")
+
+    let closed = close(unavailable_stream())
+    let state = stream_state(closed)
+    println("closed stream state: {state}")

@@ -1,7 +1,19 @@
-//! `locale` public surface. Import this barrel, not `api` directly.
+//! `locale` public surface. Import this barrel, not a module directly.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! - `locale_core` - `Locale`, `parse`, `render`, `validate`,
+//!   `default_locale`, `is_valid`;
+//! - `names` - `language_name`, `region_name`;
+//! - `format` - `format_number`, `grouping_separator`,
+//!   `uses_indian_grouping`;
+//! - `api` - package metadata.
+//!
+//! No renderer, platform adapter, or global state lives here: every
+//! operation is a pure function of its arguments. `default_locale` is a
+//! documented constant because no environment locale is available.
 
 import api
+import format
+import locale_core
+import names
 
 export *

@@ -1,6 +1,6 @@
 package:
     name: async_core
     version: 0.0.1
-    description: Provide async core primitives with explicit cancellation, fairness, memory-ordering and shutdown semantics.
+    description: Task values and a single-threaded executor model with spawn, poll, join, await, cancellation and no-op scheduling primitives.
     license: MIT
     x-repository: https://github.com/visionarysoftworks-sys/noctivue

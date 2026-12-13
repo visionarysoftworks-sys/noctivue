@@ -1,0 +1,26 @@
+//! Guard: ownership validation, lifecycle and description.
+
+import guard
+
+fn main():
+    match guard::guard(0 - 1):
+        Ok(_): panic("a negative owner must be rejected")
+        Err(e): assert(e.length > 0, "negative owner message")
+
+    match guard::guard(3):
+        Ok(held):
+            assert(guard::is_active(held), "a fresh guard is active")
+            let owner = guard::owner_of_guard(held)
+            assert(owner == 3, "owner recorded")
+            assert(guard::describe_guard(held) == "Guard(owner 3, active)", "describe active")
+
+            let released = guard::release(held)
+            assert(!guard::is_active(released), "release deactivates")
+            assert(guard::describe_guard(released) == "Guard(owner 3, released)", "describe released")
+
+            let again = guard::release(released)
+            assert(!guard::is_active(again), "release is idempotent")
+        Err(e):
+            panic("expected a valid guard: {e}")
+
+    println("guard tests passed")

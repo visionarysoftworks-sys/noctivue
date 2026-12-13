@@ -1,0 +1,84 @@
+//! Clock contract: deterministic sources, injectable fake clocks, advancing
+//! and the two readings.
+
+import clock
+
+fn expect_clock(result: Result<clock::Clock, String>, what: String) -> clock::Clock:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected {what} to succeed: {e}")
+
+fn expect_err(result: Result<clock::Clock, String>, what: String):
+    match result:
+        Ok(_): panic("expected {what} to fail")
+        Err(e): assert(e.length > 0, "error message is not empty")
+
+fn span_nanos(nanos: Int) -> clock::Duration:
+    match clock::duration_from_nanos(nanos):
+        Ok(value): value
+        Err(e): panic("expected {nanos}ns to be valid: {e}")
+
+fn test_system_clock():
+    let reading = clock::system_clock()
+    assert(clock::now_ticks(reading) == 0, "documented deterministic ticks")
+    assert(clock::unix_time(reading) == 0, "documented deterministic unix time")
+    println("system_clock: ok")
+
+fn test_fake_clock():
+    let reading = clock::fake_clock(1_700_000_000)
+    assert(clock::now_ticks(reading) == 0, "ticks start at zero")
+    assert(clock::unix_time(reading) == 1_700_000_000, "unix seconds are the start")
+    let negative = clock::fake_clock(-5)
+    assert(clock::unix_time(negative) == -5, "pre-epoch seconds are representable")
+    println("fake_clock: ok")
+
+fn test_advance():
+    let start = clock::fake_clock(100)
+    let later = expect_clock(clock::advance(start, span_nanos(1_500_000_000)), "advance 1.5s")
+    assert(clock::now_ticks(later) == 1_500_000_000, "ticks move by nanoseconds")
+    assert(clock::unix_time(later) == 101, "unix seconds move by whole seconds")
+    assert(clock::now_ticks(start) == 0, "the input is unchanged")
+    let sub_second = expect_clock(clock::advance(start, span_nanos(500_000_000)), "advance 500ms")
+    assert(clock::now_ticks(sub_second) == 500_000_000, "sub-second ticks move")
+    assert(clock::unix_time(sub_second) == 100, "sub-second unix time does not move")
+    let twice = expect_clock(clock::advance(later, span_nanos(500_000_000)), "second advance")
+    assert(clock::now_ticks(twice) == 2_000_000_000, "ticks accumulate")
+    assert(clock::unix_time(twice) == 101, "unix seconds accumulate only whole seconds")
+    println("advance: ok")
+
+fn test_advance_errors():
+    let start = clock::fake_clock(0)
+    let invalid = clock::Duration { seconds: 1, nanos: 1_000_000_000 }
+    expect_err(clock::advance(start, invalid), "invalid span")
+    let near_max = clock::fake_clock(clock::max_int())
+    expect_err(clock::advance(near_max, span_nanos(1_000_000_000)), "unix seconds overflow")
+    println("advance errors: ok")
+
+fn expect_nanos(result: Result<Int, String>, what: String) -> Int:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected {what} to succeed: {e}")
+
+fn test_duration():
+    let half = span_nanos(500_000_000)
+    assert(half.seconds == 0, "whole seconds")
+    assert(half.nanos == 500_000_000, "nanos")
+    let back = expect_nanos(clock::duration_to_nanos(half), "round trip")
+    assert(back == 500_000_000, "round trip")
+    let zero = clock::duration_zero()
+    assert(zero.seconds == 0, "zero seconds")
+    assert(zero.nanos == 0, "zero nanos")
+    println("duration: ok")
+
+fn test_resolution():
+    assert(clock::resolution() == 1, "one nanosecond")
+    println("resolution: ok")
+
+fn main():
+    test_system_clock()
+    test_fake_clock()
+    test_advance()
+    test_advance_errors()
+    test_duration()
+    test_resolution()
+    println("clock tests passed")

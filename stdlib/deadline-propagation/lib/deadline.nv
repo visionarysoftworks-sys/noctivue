@@ -1,0 +1,74 @@
+//! deadline - absolute deadlines on a monotonic tick timeline.
+//!
+//! A `Deadline` is an absolute tick, not a duration: comparing it with the
+//! current tick answers "is there time left?" without knowing when the clock
+//! started. Ticks are non-negative `Int`s; `never()` uses the largest tick so
+//! an unbounded deadline still compares and subtracts safely.
+//!
+//! Everything here is pure value arithmetic: no clock is read, so callers pass
+//! `now` explicitly and tests are deterministic.
+
+/// An absolute point on the monotonic tick timeline.
+export struct Deadline:
+    at: Int
+
+/// The largest representable tick, used by `never`.
+export fn max_tick() -> Int:
+    9223372036854775807
+
+/// A deadline that never expires: the largest tick.
+export fn never() -> Deadline:
+    let top = max_tick()
+    Deadline { at: top }
+
+/// True when `value` is the `never()` deadline.
+export fn is_never(value: Deadline) -> Bool:
+    value.at == max_tick()
+
+/// Build a deadline at `tick`.
+///
+/// `Err` when `tick` is negative: the tick timeline starts at zero.
+export fn at(tick: Int) -> Result<Deadline, String>:
+    if tick < 0:
+        Err("deadline tick must be non-negative: {tick}")
+    else:
+        Ok(Deadline { at: tick })
+
+/// The absolute tick of `value`.
+export fn tick(value: Deadline) -> Int:
+    value.at
+
+/// True once `now` has reached or passed the deadline.
+///
+/// The boundary is inclusive: at exactly the deadline tick there is no time
+/// left. A negative `now` is before every valid deadline.
+export fn expired(value: Deadline, now: Int) -> Bool:
+    now >= value.at
+
+/// Ticks left before the deadline.
+///
+/// `Err` when `now` is negative or the deadline has already expired; a
+/// non-positive remainder is never reported as success, so callers cannot
+/// mistake "no time left" for a positive allowance.
+export fn remaining(value: Deadline, now: Int) -> Result<Int, String>:
+    if now < 0:
+        Err("current tick must be non-negative: {now}")
+    else:
+        if expired(value, now):
+            Err("deadline already expired")
+        else:
+            Ok(value.at - now)
+
+/// The earlier of two deadlines: the tighter bound.
+export fn min_deadline(a: Deadline, b: Deadline) -> Deadline:
+    if a.at <= b.at:
+        Deadline { at: a.at }
+    else:
+        Deadline { at: b.at }
+
+/// Deterministic rendering: `Deadline(never)` or `Deadline(at 100)`.
+export fn describe(value: Deadline) -> String:
+    if is_never(value):
+        "Deadline(never)"
+    else:
+        "Deadline(at {value.at})"

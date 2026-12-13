@@ -1,0 +1,48 @@
+//! map_left_int, map_right_string, the two folds, and swap.
+
+import combinators
+import value
+
+fn double(x: Int) -> Int:
+    x * 2
+
+fn increment(x: Int) -> Int:
+    x + 1
+
+fn exclaim(text: String) -> String:
+    text + "!"
+
+fn text_length(text: String) -> Int:
+    text.length
+
+fn int_text(x: Int) -> String:
+    "{x}"
+
+fn main():
+    match combinators::map_left_int(double, value::left_int(4)):
+        Left(number): assert(number == 8, "map_left_int maps the left")
+        Right(_): assert(false, "map_left_int turned a left into a right")
+    match combinators::map_left_int(double, value::right_string("keep")):
+        Left(_): assert(false, "map_left_int invented a left")
+        Right(text): assert(text == "keep", "map_left_int preserves the right")
+    match combinators::map_right_string(exclaim, value::right_string("hi")):
+        Left(_): assert(false, "map_right_string invented a left")
+        Right(text): assert(text == "hi!", "map_right_string maps the right")
+    match combinators::map_right_string(exclaim, value::left_int(3)):
+        Left(number): assert(number == 3, "map_right_string preserves the left")
+        Right(_): assert(false, "map_right_string turned a left into a right")
+
+    assert(combinators::fold_int_string(increment, text_length, value::left_int(5)) == 6, "fold left to Int")
+    assert(combinators::fold_int_string(increment, text_length, value::right_string("abcd")) == 4, "fold right to Int")
+    assert(combinators::fold_int_string_text(int_text, exclaim, value::left_int(12)) == "12", "fold left to String")
+    assert(combinators::fold_int_string_text(int_text, exclaim, value::right_string("go")) == "go!", "fold right to String")
+
+    assert(value::is_swapped_right(combinators::swap(value::left_int(1))), "swap left becomes swapped right")
+    assert(value::is_swapped_left(combinators::swap(value::right_string("r"))), "swap right becomes swapped left")
+    match value::unwrap_swapped_right(combinators::swap(value::left_int(6))):
+        Ok(number): assert(number == 6, "swap keeps the left payload")
+        Err(_): assert(false, "swap of left must be swapped right")
+    match value::unwrap_swapped_left(combinators::swap(value::right_string("s"))):
+        Ok(text): assert(text == "s", "swap keeps the right payload")
+        Err(_): assert(false, "swap of right must be swapped left")
+    println("combinators: ok")

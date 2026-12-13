@@ -1,0 +1,11 @@
+//! The `main` barrel forwards the `atomic` and `order` namespaces.
+
+import main
+
+fn main():
+    let cell = main::atomic::atomic_int(1)
+    assert(main::atomic::load(cell) == 1, "barrel atomic load")
+    let updated = main::atomic::store(cell, 2)
+    assert(main::atomic::load(updated) == 2, "barrel atomic store")
+    assert(main::order::order_name(main::order::default_order()) == "seq_cst", "barrel order")
+    assert(main::package_name() == "atomic-operations", "barrel api")

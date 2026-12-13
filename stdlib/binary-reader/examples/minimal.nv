@@ -1,0 +1,67 @@
+//! Minimal binary-reader usage: read a little-endian record header, read the
+//! same bytes big-endian, decode text, and show a bounds error.
+//!
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import endian
+import read
+import reader
+
+fn show_u16(bytes: [Int], order: endian::Endian, label: String):
+    match read::read_u16(reader::new_with_endian(bytes, order)):
+        Ok(step):
+            let next = reader::position(step.rest)
+            println(label + ": " + "{step.value}" + " (next position " + "{next}" + ")")
+        Err(e):
+            println(label + ": error: " + e)
+
+fn main():
+    // magic = 0xCAFE, version = 3, length = 0x0102, little-endian.
+    let record = [0xFE, 0xCA, 3, 0x02, 0x01]
+    let cursor = reader::new(record)
+    let left = reader::remaining(cursor)
+    println("buffer length: {left}")
+    show_u16(record, endian::Little, "magic little")
+    show_u16(record, endian::Big, "magic big")
+
+    // Read the version byte and the length, advancing the cursor step by step.
+    match read::read_u8(reader::new(record)):
+        Ok(version_step):
+            let version = version_step.value
+            println("first byte as u8: {version}")
+        Err(e):
+            println("u8 failed: {e}")
+    match read::read_u16(reader::new_with_endian([0x02, 0x01], endian::Little)):
+        Ok(length_step):
+            let length = length_step.value
+            println("length: {length}")
+        Err(e):
+            println("length failed: {e}")
+
+    // Text and raw bytes.
+    match read::read_string(reader::new([78, 111, 99, 116]), 4):
+        Ok(text_step):
+            println("name: " + text_step.value)
+        Err(e):
+            println("string failed: {e}")
+    match read::read_bytes(reader::new([9, 8, 7]), 2):
+        Ok(byte_step):
+            let first = byte_step.value[0]
+            let second = byte_step.value[1]
+            println("bytes: " + "{first}" + ", " + "{second}")
+        Err(e):
+            println("bytes failed: {e}")
+
+    // Errors carry the byte offsets and the buffer length.
+    match reader::seek(reader::new(record), 3):
+        Ok(moved):
+            match read::read_u32(moved):
+                Ok(_): println("unexpected success")
+                Err(e): println("expected error: " + e)
+        Err(e):
+            println("seek failed: " + e)
+
+    // The byte order is part of the reader and can be switched.
+    let big = reader::set_endian(reader::new(record), endian::Big)
+    let name = endian::endian_name(reader::current_endian(big))
+    println("switched endian: {name}")

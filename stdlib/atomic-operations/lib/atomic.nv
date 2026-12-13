@@ -1,0 +1,153 @@
+//! atomic - `AtomicInt` / `AtomicBool` value cells and their operations.
+//!
+//! ## This is a semantics model, not hardware atomics
+//!
+//! Noctivue values are immutable data. An `AtomicInt` is a struct holding one
+//! `Int`; every operation reads it, computes a result, and returns a FRESH
+//! cell. There is no shared memory, no cache coherence, no lock prefix and no
+//! reordering: two calls in a row always observe each other, exactly like
+//! ordinary sequential code.
+//!
+//! The model exists so the semantics of an atomic API - what `fetch_add`
+//! returns, when `compare_exchange` swaps, which value a `swap` reports - can
+//! be written, tested and shared portably. A real adapter backed by hardware
+//! atomics must preserve these rules and supply the memory ordering that
+//! `order::MemoryOrder` names; this package does not.
+//!
+//! ## Arithmetic
+//!
+//! `fetch_add` / `fetch_sub` use the language's signed 64-bit `Int`
+//! arithmetic. Overflow behavior is NOT modeled as two's-complement
+//! wraparound (the language does not guarantee it); callers keep values in
+//! range.
+//!
+//! ## Naming
+//!
+//! The language has one flat namespace per compilation, so a single module
+//! cannot export two functions named `load`. The `AtomicInt` operations keep
+//! the contract names (`load`, `store`, `swap`, ...); the `AtomicBool`
+//! operations carry a `_bool` suffix (`load_bool`, `store_bool`, ...).
+
+/// A modeled atomic integer cell.
+export struct AtomicInt:
+    value: Int
+
+/// A modeled atomic boolean cell.
+export struct AtomicBool:
+    value: Bool
+
+/// Result of `compare_exchange` / `swap` on an `AtomicInt`:
+/// whether the swap happened, the value seen before it, and the cell after.
+export struct ExchangeResult:
+    swapped: Bool
+    previous: Int
+    value: AtomicInt
+
+/// Result of `compare_exchange_bool` / `swap_bool` on an `AtomicBool`.
+export struct BoolExchangeResult:
+    swapped: Bool
+    previous: Bool
+    value: AtomicBool
+
+/// Result of `fetch_add` / `fetch_sub`: the value before the update and the
+/// cell after it. The arithmetic result is `previous + delta`.
+export struct FetchResult:
+    previous: Int
+    value: AtomicInt
+
+/// A cell holding `initial`.
+export fn atomic_int(initial: Int) -> AtomicInt:
+    AtomicInt { value: initial }
+
+/// A cell holding `initial`.
+export fn atomic_bool(initial: Bool) -> AtomicBool:
+    AtomicBool { value: initial }
+
+/// Read the current value. Always sees the latest `store` in this model.
+export fn load(cell: AtomicInt) -> Int:
+    cell.value
+
+/// Read the current value of a boolean cell.
+export fn load_bool(cell: AtomicBool) -> Bool:
+    cell.value
+
+/// Replace the value, returning the updated cell. The input cell is
+/// unchanged (values are immutable).
+export fn store(cell: AtomicInt, value: Int) -> AtomicInt:
+    AtomicInt { value: value }
+
+/// Replace the value of a boolean cell.
+export fn store_bool(cell: AtomicBool, value: Bool) -> AtomicBool:
+    AtomicBool { value: value }
+
+/// Add `delta`, returning the PREVIOUS value and the updated cell.
+///
+/// Equivalent to a real `fetch_add`: the caller learns what was there before
+/// the update (`previous`) and can keep the new cell (`value`).
+export fn fetch_add(cell: AtomicInt, delta: Int) -> FetchResult:
+    let previous = cell.value
+    let updated = AtomicInt { value: previous + delta }
+    FetchResult { previous: previous, value: updated }
+
+/// Subtract `delta`, returning the previous value and the updated cell.
+export fn fetch_sub(cell: AtomicInt, delta: Int) -> FetchResult:
+    let previous = cell.value
+    let updated = AtomicInt { value: previous - delta }
+    FetchResult { previous: previous, value: updated }
+
+/// Strong compare-and-exchange.
+///
+/// Swaps to `next` only when the cell still holds `expected`. The result
+/// always carries the value seen before the attempt, so a failed exchange
+/// tells the caller what the cell holds now:
+///
+/// - success: `swapped` true, `previous == expected`, `value == next`;
+/// - failure: `swapped` false, `previous` is the observed value, `value` is
+///   the unchanged cell.
+export fn compare_exchange(cell: AtomicInt, expected: Int, next: Int) -> ExchangeResult:
+    let observed = cell.value
+    if observed == expected:
+        let updated = AtomicInt { value: next }
+        ExchangeResult { swapped: true, previous: observed, value: updated }
+    else:
+        ExchangeResult { swapped: false, previous: observed, value: cell }
+
+/// Strong compare-and-exchange on a boolean cell.
+export fn compare_exchange_bool(cell: AtomicBool, expected: Bool, next: Bool) -> BoolExchangeResult:
+    let observed = cell.value
+    if observed == expected:
+        let updated = AtomicBool { value: next }
+        BoolExchangeResult { swapped: true, previous: observed, value: updated }
+    else:
+        BoolExchangeResult { swapped: false, previous: observed, value: cell }
+
+/// Exchange unconditionally, reporting the previous value.
+///
+/// `swapped` is always true; the field is kept so `ExchangeResult` has one
+/// shape for `swap` and `compare_exchange`.
+export fn swap(cell: AtomicInt, next: Int) -> ExchangeResult:
+    let previous = cell.value
+    let updated = AtomicInt { value: next }
+    ExchangeResult { swapped: true, previous: previous, value: updated }
+
+/// Exchange a boolean cell unconditionally.
+export fn swap_bool(cell: AtomicBool, next: Bool) -> BoolExchangeResult:
+    let previous = cell.value
+    let updated = AtomicBool { value: next }
+    BoolExchangeResult { swapped: true, previous: previous, value: updated }
+
+/// Structural equality of two cells.
+export fn equals(a: AtomicInt, b: AtomicInt) -> Bool:
+    a.value == b.value
+
+/// Structural equality of two boolean cells.
+export fn equals_bool(a: AtomicBool, b: AtomicBool) -> Bool:
+    a.value == b.value
+
+/// One-line form: `AtomicInt(7)`.
+export fn describe(cell: AtomicInt) -> String:
+    "AtomicInt({cell.value})"
+
+/// One-line form: `AtomicBool(true)`.
+export fn describe_bool(cell: AtomicBool) -> String:
+    "AtomicBool({cell.value})"

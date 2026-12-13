@@ -1,0 +1,50 @@
+//! `BinaryWriter`: an append-only byte list with an explicit byte order.
+//!
+//! The writer is a plain value. Every write in `write` returns the ADVANCED
+//! writer, because Noctivue structs are passed by value:
+//!
+//!     var out = writer::new()
+//!     out = write::write_u16(out, 0x1234)?
+//!
+//! A byte is an `Int` in `0..=255`; a write rejects anything else rather
+//! than silently truncating. `position` is the number of bytes written so
+//! far, and `bytes` hands the accumulated buffer out.
+//!
+//! Parameters are named `cursor`, not `writer`: this file IS the module
+//! `writer`, and a qualified access `writer.bytes` would resolve to the
+//! module member instead of the struct field.
+
+import endian
+
+/// An append-only byte buffer and the byte order multi-byte writes use.
+export struct BinaryWriter:
+    bytes: [Int]
+    endian: endian::Endian
+
+/// An empty writer, little-endian (the native order).
+export fn new() -> BinaryWriter:
+    BinaryWriter { bytes: [], endian: endian::Little }
+
+/// An empty writer with an explicit byte order.
+export fn new_with_endian(order: endian::Endian) -> BinaryWriter:
+    BinaryWriter { bytes: [], endian: order }
+
+/// Number of bytes written so far (the next byte's index).
+export fn position(cursor: BinaryWriter) -> Int:
+    cursor.bytes.length
+
+/// The accumulated bytes, oldest first.
+export fn bytes(cursor: BinaryWriter) -> [Int]:
+    cursor.bytes
+
+/// The same writer with a different byte order; written bytes are kept.
+export fn set_endian(cursor: BinaryWriter, order: endian::Endian) -> BinaryWriter:
+    BinaryWriter { bytes: cursor.bytes, endian: order }
+
+/// The byte order multi-byte writes use.
+export fn current_endian(cursor: BinaryWriter) -> endian::Endian:
+    cursor.endian
+
+/// The same byte order with an empty buffer.
+export fn clear(cursor: BinaryWriter) -> BinaryWriter:
+    BinaryWriter { bytes: [], endian: cursor.endian }

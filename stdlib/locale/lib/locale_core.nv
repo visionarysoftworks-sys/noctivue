@@ -1,0 +1,262 @@
+//! locale/locale_core - the `Locale` value, parsing, rendering and
+//! validation.
+//!
+//! A locale is a BCP-47-shaped tag with at most three subtags:
+//! `language[-script][-region]`. Only that shape is accepted: variants,
+//! extensions and private-use subtags are rejected rather than silently
+//! dropped, because the struct cannot represent them.
+//!
+//! Canonical spelling is enforced: language lowercase (2-3 letters),
+//! script Titlecase (4 letters), region uppercase (2 letters) or
+//! three digits. `parse` accepts any casing and canonicalizes it.
+
+/// A validated locale tag.
+///
+/// Construct with [`parse`]; a raw struct literal is possible but only
+/// [`validate`]d values are guaranteed to be canonical.
+export struct Locale:
+    language: String
+    script: String
+    region: String
+
+/// The unit value for `Result<(), String>` success paths.
+fn unit_value() -> ():
+    let nothing = 0
+
+fn is_ascii_text(s: String) -> Bool:
+    var ok = true
+    var index = 0
+    var budget = s.length
+    while budget > 0:
+        let c = s[index]
+        let cs = "{c}"
+        if cs.length != 1:
+            ok = false
+        budget = budget - cs.length
+        index = index + 1
+    ok
+
+fn is_ascii_letter(c: Char) -> Bool:
+    let s = "{c}"
+    s >= "a" && s <= "z" || s >= "A" && s <= "Z"
+
+fn is_ascii_digit(c: Char) -> Bool:
+    let s = "{c}"
+    s >= "0" && s <= "9"
+
+fn all_letters(s: String) -> Bool:
+    var ok = true
+    var index = 0
+    var budget = s.length
+    while budget > 0:
+        let c = s[index]
+        if !is_ascii_letter(c):
+            ok = false
+        budget = budget - "{c}".length
+        index = index + 1
+    ok
+
+fn all_digits(s: String) -> Bool:
+    var ok = true
+    var index = 0
+    var budget = s.length
+    while budget > 0:
+        let c = s[index]
+        if !is_ascii_digit(c):
+            ok = false
+        budget = budget - "{c}".length
+        index = index + 1
+    ok
+
+fn letter_index(c: Char) -> Int:
+    let alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    var i = 0
+    var found = 0 - 1
+    while i < alphabet.length && found < 0:
+        if alphabet[i] == c:
+            found = i
+        i = i + 1
+    found
+
+fn lower_char(c: Char) -> Char:
+    let index = letter_index(c)
+    if index >= 0:
+        "abcdefghijklmnopqrstuvwxyz"[index]
+    else:
+        c
+
+fn upper_char(c: Char) -> Char:
+    let lower = "abcdefghijklmnopqrstuvwxyz"
+    var i = 0
+    var found = 0 - 1
+    while i < lower.length && found < 0:
+        if lower[i] == c:
+            found = i
+        i = i + 1
+    if found >= 0:
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZ"[found]
+    else:
+        c
+
+fn map_text(s: String, uppercase: Bool) -> String:
+    var out = ""
+    var index = 0
+    var budget = s.length
+    while budget > 0:
+        let c = s[index]
+        if uppercase:
+            let mapped = upper_char(c)
+            out = out + "{mapped}"
+        else:
+            let mapped = lower_char(c)
+            out = out + "{mapped}"
+        budget = budget - "{c}".length
+        index = index + 1
+    out
+
+fn lower_text(s: String) -> String:
+    map_text(s, false)
+
+fn upper_text(s: String) -> String:
+    map_text(s, true)
+
+/// First character uppercase, the rest lowercase.
+fn title_text(s: String) -> String:
+    var out = ""
+    var index = 0
+    var budget = s.length
+    while budget > 0:
+        let c = s[index]
+        if index == 0:
+            let mapped = upper_char(c)
+            out = out + "{mapped}"
+        else:
+            let mapped = lower_char(c)
+            out = out + "{mapped}"
+        budget = budget - "{c}".length
+        index = index + 1
+    out
+
+fn split_subtags(tag: String) -> [String]:
+    var out: [String] = []
+    var current = ""
+    var i = 0
+    while i < tag.length:
+        let c = tag[i]
+        if c == '-':
+            out = list_append_builtin(out, current)
+            current = ""
+        else:
+            current = current + "{c}"
+        i = i + 1
+    out = list_append_builtin(out, current)
+    out
+
+/// Check that `value` is a canonical locale.
+///
+/// Language 2-3 lowercase letters, script empty or 4 Titlecase letters,
+/// region empty or 2 uppercase letters / 3 digits.
+export fn validate(value: Locale) -> Result<(), String>:
+    if value.language.length < 2 || value.language.length > 3 || all_letters(value.language) == false:
+        Err("language must be 2-3 ASCII letters: `{value.language}`")
+    else:
+        if lower_text(value.language) != value.language:
+            Err("language must be lowercase: `{value.language}`")
+        else:
+            if value.script.length != 0 && (value.script.length != 4 || all_letters(value.script) == false):
+                Err("script must be 4 ASCII letters: `{value.script}`")
+            else:
+                if value.script.length != 0 && title_text(value.script) != value.script:
+                    Err("script must be Titlecase: `{value.script}`")
+                else:
+                    if value.region.length != 0 && !((value.region.length == 2 && all_letters(value.region)) || (value.region.length == 3 && all_digits(value.region))):
+                        Err("region must be 2 letters or 3 digits: `{value.region}`")
+                    else:
+                        if value.region.length == 2 && upper_text(value.region) != value.region:
+                            Err("region must be uppercase: `{value.region}`")
+                        else:
+                            Ok(unit_value())
+
+fn parse_parts(parts: [String], original: String) -> Result<Locale, String>:
+    if parts.length == 0 || parts.length > 3:
+        Err("locale `{original}`: expected language[-script][-region]")
+    else:
+        let first = parts[0]
+        if first.length < 2 || first.length > 3 || all_letters(first) == false:
+            Err("locale `{original}`: language must be 2-3 ASCII letters")
+        else:
+            let language = lower_text(first)
+            var script = ""
+            var region = ""
+            var i = 1
+            var failed = false
+            var message = ""
+            while i < parts.length && !failed:
+                let part = parts[i]
+                if part.length == 4 && all_letters(part):
+                    if script.length > 0:
+                        failed = true
+                        message = "locale `{original}`: duplicate script"
+                    else:
+                        if region.length > 0:
+                            failed = true
+                            message = "locale `{original}`: script must precede region"
+                        else:
+                            script = title_text(part)
+                else:
+                    if (part.length == 2 && all_letters(part)) || (part.length == 3 && all_digits(part)):
+                        if region.length > 0:
+                            failed = true
+                            message = "locale `{original}`: duplicate region"
+                        else:
+                            region = upper_text(part)
+                    else:
+                        failed = true
+                        message = "locale `{original}`: unsupported subtag `{part}`"
+                i = i + 1
+            if failed:
+                Err(message)
+            else:
+                let value = Locale { language: language, script: script, region: region }
+                match validate(value):
+                    Ok(_): Ok(value)
+                    Err(e): Err(e)
+
+/// Parse a locale tag such as `"en-US"` or `"zh-Hans-CN"`.
+///
+/// Case is canonicalized (`"EN-us"` -> `en-US`). The empty tag, an empty
+/// subtag (`"en--US"`), a one-letter language, variants/extensions, a
+/// script after a region, a duplicate script or region, and non-ASCII
+/// input are all named errors.
+export fn parse(tag: String) -> Result<Locale, String>:
+    if tag.length == 0:
+        Err("empty locale tag")
+    else:
+        if is_ascii_text(tag) == false:
+            Err("locale tag must be ASCII: `{tag}`")
+        else:
+            let parts = split_subtags(tag)
+            parse_parts(parts, tag)
+
+/// Canonical rendering: `language[-script][-region]`.
+export fn render(value: Locale) -> String:
+    var out = value.language
+    if value.script.length > 0:
+        out = out + "-" + value.script
+    if value.region.length > 0:
+        out = out + "-" + value.region
+    out
+
+/// The default locale.
+///
+/// There is no environment or OS locale available to Noctivue code, so
+/// this is a documented constant: `en-US` (`language: "en"`, no script,
+/// `region: "US"`).
+export fn default_locale() -> Locale:
+    Locale { language: "en", script: "", region: "US" }
+
+/// True when [`parse`] accepts `tag`.
+export fn is_valid(tag: String) -> Bool:
+    match parse(tag):
+        Ok(_): true
+        Err(_): false

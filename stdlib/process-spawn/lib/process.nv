@@ -1,0 +1,147 @@
+//! process - run a `Command` and model the result, with explicit refusals
+//! for capabilities this runtime does not provide.
+//!
+//! ## What the runtime actually exposes
+//!
+//! Checked against the toolchain, not assumed:
+//!
+//! - `process_run_builtin(program, args) -> Result<ProcessOutput, String>`
+//!   exists in the interpreter. It starts a process, waits for it, and
+//!   captures stdout and stderr. `ProcessOutput` carries `status`, `stdout`
+//!   and `stderr`.
+//! - There is **no** spawn, wait, kill, terminate or process-id builtin, and
+//!   the native runtime has no process builtin at all.
+//!
+//! Therefore [`output`] is real, while [`spawn_process`], [`wait`], [`kill`]
+//! and [`terminate`] return documented `Err` refusals instead of pretending.
+//! `Command.env` and `Command.cwd` are carried by the value but are not
+//! applied by [`output`]: the builtin accepts only the program and its
+//! arguments. A host adapter that supports them is future work, not a
+//! silent claim here.
+//!
+//! Signal reporting is not available: [`output`] always records signal `0`.
+//! A negative raw status is an explicit error, never mapped to a guess.
+
+import command
+
+/// A host-assigned process identifier.
+///
+/// Constructing one never starts a process; only a real spawn could do that,
+/// and this runtime cannot spawn.
+export struct ProcessId:
+    value: Int
+
+/// A process id for a positive host value.
+export fn process_id(value: Int) -> Result<ProcessId, String>:
+    if value <= 0:
+        Err("process id must be positive, got {value}")
+    else:
+        Ok(ProcessId { value: value })
+
+/// True for a positive id.
+export fn is_valid(id: ProcessId) -> Bool:
+    id.value > 0
+
+/// The portable outcome of a finished process: an exit code and, when the
+/// host reported one, a signal number (`0` means "no signal").
+export struct ExitStatus:
+    code: Int
+    signal: Int
+
+/// Build a status from a non-negative exit code and signal number.
+///
+/// `Err` for a negative code or signal. A status with both a non-zero code
+/// and a signal is representable because hosts disagree about which they
+/// report; [`succeeded`] treats it as a failure.
+export fn exit_status(code: Int, signal: Int) -> Result<ExitStatus, String>:
+    if code < 0:
+        Err("exit code must be non-negative, got {code}")
+    else:
+        if signal < 0:
+            Err("signal number must be non-negative, got {signal}")
+        else:
+            Ok(ExitStatus { code: code, signal: signal })
+
+/// True only for exit code 0 with no signal.
+export fn succeeded(status: ExitStatus) -> Bool:
+    status.code == 0 && status.signal == 0
+
+/// Stable description of a status.
+export fn describe_status(status: ExitStatus) -> String:
+    let signal = status.signal
+    let code = status.code
+    if signal > 0:
+        "terminated by signal {signal}"
+    else:
+        "exited with code {code}"
+
+/// Captured output of a finished process.
+export struct Output:
+    status: ExitStatus
+    stdout: String
+    stderr: String
+
+/// Run `cmd` to completion and capture its output.
+///
+/// The program and arguments are passed to `process_run_builtin`; `env` and
+/// `cwd` are validated as part of the command but not applied (see the
+/// module documentation). `Err` for an invalid command, a host failure, or
+/// a negative raw status.
+export fn output(cmd: command::Command) -> Result<Output, String>:
+    match command::validate(cmd):
+        Err(e): Err(e)
+        Ok(checked):
+            let raw = process_run_builtin(checked.program, checked.args)
+            match raw:
+                Err(e): Err(e)
+                Ok(captured):
+                    if captured.status < 0:
+                        Err("process terminated without an exit code; signal reporting is not available in this runtime")
+                    else:
+                        let status_result = exit_status(captured.status, 0)
+                        match status_result:
+                            Err(e): Err(e)
+                            Ok(status):
+                                let result = Output { status: status, stdout: captured.stdout, stderr: captured.stderr }
+                                Ok(result)
+
+/// Alias for [`output`] (the contract's `spawn / wait / output` name).
+export fn run_command(cmd: command::Command) -> Result<Output, String>:
+    output(cmd)
+
+/// Start `cmd` without waiting.
+///
+/// Not available: this runtime exposes no spawn builtin, so the only real
+/// operation is the blocking [`output`]. The command is still validated
+/// first, so an empty program is reported as such.
+///
+/// Named `spawn_process` because `spawn` is a reserved keyword in this
+/// language and cannot be a function name.
+export fn spawn_process(cmd: command::Command) -> Result<ProcessId, String>:
+    match command::validate(cmd):
+        Err(e): Err(e)
+        Ok(_): Err("spawn is not available: this runtime exposes no process-spawn builtin (use `output`, which waits for completion)")
+
+/// Wait for a spawned process.
+///
+/// Not available: nothing can be spawned here.
+export fn wait(id: ProcessId) -> Result<ExitStatus, String>:
+    if !is_valid(id):
+        Err("invalid process id")
+    else:
+        Err("wait is not available: this runtime exposes no process-wait builtin")
+
+/// Terminate a spawned process.
+///
+/// Not available: nothing can be spawned here.
+export fn kill(id: ProcessId) -> Result<ExitStatus, String>:
+    if !is_valid(id):
+        Err("invalid process id")
+    else:
+        Err("kill is not available: this runtime exposes no process-control builtin")
+
+/// Graceful alias for [`kill`].
+export fn terminate(id: ProcessId) -> Result<ExitStatus, String>:
+    kill(id)
+
+export *

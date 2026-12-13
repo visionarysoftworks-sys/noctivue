@@ -1,0 +1,73 @@
+//! capability - what the runtime can actually do with UDP sockets.
+//!
+//! This runtime has no UDP socket builtin. The package reports
+//! `unavailable` with the exact missing names and returns capability
+//! errors from every operation that would need one.
+
+import error
+
+/// A snapshot of UDP socket support.
+///
+/// `required` and `missing` carry lists, so a value is move-only.
+export struct SocketCapability:
+    available: Bool
+    required: [String]
+    missing: [String]
+
+/// Builtins a real UDP implementation would need.
+export fn required_socket_builtins() -> [String]:
+    [
+        "udp_bind",
+        "udp_send_to",
+        "udp_recv_from",
+        "udp_set_timeout",
+        "udp_local_addr",
+        "udp_close"
+    ]
+
+/// Socket builtins this runtime exposes: none.
+export fn available_socket_builtins() -> [String]:
+    []
+
+/// Socket builtins this runtime lacks: all of the required ones.
+export fn missing_socket_builtins() -> [String]:
+    required_socket_builtins()
+
+/// True when socket builtins exist. Always false here.
+export fn socket_available() -> Bool:
+    false
+
+/// A short machine-readable status: `unavailable`.
+export fn socket_status() -> String:
+    "unavailable"
+
+/// The full capability snapshot.
+export fn socket_capability() -> SocketCapability:
+    let required = required_socket_builtins()
+    let missing = missing_socket_builtins()
+    SocketCapability { available: false, required: required, missing: missing }
+
+/// Join builtin names with `", "` for a message.
+export fn cap_join_names(names: [String]) -> String:
+    var out = ""
+    var index = 0
+    while index < names.length:
+        if index > 0:
+            out = out + ", "
+        out = out + names[index]
+        index = index + 1
+    out
+
+/// The capability error for one operation (`bind`, `send_to`, ...).
+export fn capability_error(operation: String) -> error::UdpError:
+    let missing = missing_socket_builtins()
+    let joined = cap_join_names(missing)
+    let message = "udp.{operation}: capability unavailable: the runtime exposes no socket builtin (missing: {joined})"
+    error::udp_error(error::stage_capability(), message)
+
+/// Stable one-line rendering of a snapshot.
+export fn describe_capability(capability: SocketCapability) -> String:
+    let available = capability.available
+    let missing = capability.missing
+    let joined = cap_join_names(missing)
+    "SocketCapability \{ available: {available}, missing: {joined} \}"

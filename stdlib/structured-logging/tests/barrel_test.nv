@@ -1,0 +1,23 @@
+//! The barrel (`lib/main.nv`) exposes the modules together.
+
+import main as barrel
+
+fn main():
+    assert(barrel::api::package_name() == "structured-logging", "package name through the barrel")
+    assert(barrel::api::capability_count() == 9, "capabilities are the implemented set")
+
+    let found = barrel::level::level_from_name("info")
+    match found:
+        Some(lvl):
+            assert(barrel::level::level_name(lvl) == "info", "level through the barrel")
+            let built = barrel::event::event(lvl, "through barrel")
+            match built:
+                Ok(item):
+                    let text = barrel::render::render_text(item)
+                    assert(text == "info through barrel", "render through the barrel")
+                    let stored = barrel::sink::emit(barrel::sink::new_sink(), item)
+                    assert(barrel::sink::sink_length(stored) == 1, "sink through the barrel")
+                Err(message):
+                    panic(message)
+        None:
+            panic("info should parse")

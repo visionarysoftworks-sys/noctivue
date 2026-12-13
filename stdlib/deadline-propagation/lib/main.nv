@@ -1,7 +1,12 @@
 //! `deadline-propagation` public surface. Import this barrel, not `api` directly.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! - `deadline`: absolute deadlines, expiry and remaining time.
+//! - `scope`: deadline/scope value pairs, propagation and sub-timeouts.
+//!
+//! No clock is read here; callers pass the current tick.
 
 import api
+import deadline
+import scope
 
 export *

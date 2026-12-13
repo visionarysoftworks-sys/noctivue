@@ -1,0 +1,20 @@
+//! MemoryOrder: names, ranks and the default ordering.
+
+import order
+
+fn main():
+    assert(order::order_name(order::Relaxed) == "relaxed", "relaxed name")
+    assert(order::order_name(order::Acquire) == "acquire", "acquire name")
+    assert(order::order_name(order::Release) == "release", "release name")
+    assert(order::order_name(order::SeqCst) == "seq_cst", "seq_cst name")
+
+    assert(order::order_rank(order::Relaxed) == 0, "relaxed rank")
+    assert(order::order_rank(order::Acquire) == 1, "acquire rank")
+    assert(order::order_rank(order::Release) == 2, "release rank")
+    assert(order::order_rank(order::SeqCst) == 3, "seq_cst rank")
+
+    assert(order::default_order() == order::SeqCst, "default is seq_cst")
+
+    assert(order::describe_order(order::Acquire) == "MemoryOrder(acquire)", "describe")
+
+    println("order tests passed")

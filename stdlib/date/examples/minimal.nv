@@ -1,0 +1,49 @@
+//! Minimal `date` usage: parse, render, weekday, and day arithmetic across
+//! months and years. Run from the package root:
+//! `noct run examples/minimal.nv`.
+
+import date
+
+fn expect_parsed(text: String) -> date::Date:
+    match date::parse(text):
+        Ok(value): value
+        Err(e): panic("expected {text} to parse: {e}")
+
+fn show(label: String, value: date::Date):
+    let shown = date::render(value)
+    let name = date::weekday_name(value)
+    println("{label}: {shown} ({name})")
+
+fn main():
+    let parsed = expect_parsed("2024-02-28")
+    show("parsed", parsed)
+
+    match date::parse("2023-02-29"):
+        Ok(value):
+            let shown = date::render(value)
+            println("unexpected: {shown} exists")
+        Err(e):
+            println("2023-02-29 rejected: {e}")
+
+    let start = expect_parsed("2023-12-31")
+
+    match date::add_days(start, 1):
+        Ok(next): show("one day later", next)
+        Err(e): println("add_days failed: {e}")
+
+    match date::add_days(start, 60):
+        Ok(later): show("sixty days later", later)
+        Err(e): println("add_days failed: {e}")
+
+    match date::add_days(start, -365):
+        Ok(earlier): show("365 days earlier", earlier)
+        Err(e): println("add_days failed: {e}")
+
+    let leap = date::is_leap_year(2024)
+    let february = date::days_in_month(2024, 2)
+    println("2024 is a leap year: {leap}; February has {february} days")
+
+    let first = expect_parsed("2024-01-01")
+    let second = expect_parsed("2024-12-31")
+    let order = date::compare(first, second)
+    println("compare 2024-01-01 vs 2024-12-31: {order}")

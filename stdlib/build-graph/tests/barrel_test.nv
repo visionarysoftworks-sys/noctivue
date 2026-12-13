@@ -1,0 +1,34 @@
+//! Barrel contract: `lib/main.nv` exposes flat items and module namespaces.
+
+import main
+
+fn expect_ok(result: Result<main::model::BuildGraph, String>) -> main::model::BuildGraph:
+    match result:
+        Ok(graph): graph
+        Err(e): panic("unexpected error: {e}")
+
+fn build() -> main::model::BuildGraph:
+    let a = expect_ok(main::model::add_node(main::model::empty_graph(), "app"))
+    let b = expect_ok(main::model::add_node(a, "lib"))
+    expect_ok(main::model::add_edge(b, "app", "lib"))
+
+fn main():
+    // Nested namespaces.
+    assert(main::model::node_count(build()) == 2, "model namespace")
+    let deps = main::query::dependencies(build(), "app")
+    assert(deps.length == 1 && deps[0] == "lib", "query namespace")
+    let text = main::render::render(build())
+    assert(text == "BuildGraph(2 nodes, 1 edge)\n  node: app\n  node: lib\n  edge: app -> lib", "render namespace")
+
+    // Flat re-exports.
+    let count = node_count(build())
+    assert(count == 2, "flat node_count")
+    match topological_order(build()):
+        Ok(seq): assert(seq[0] == "lib" && seq[1] == "app", "flat topological_order")
+        Err(e): panic("unexpected error: {e}")
+
+    assert(main::api::package_name() == "build-graph", "package name through the barrel")
+    let caps = main::api::capabilities()
+    assert(caps.length == main::api::capability_count(), "capability count")
+
+    println("barrel tests passed")

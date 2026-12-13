@@ -1,0 +1,55 @@
+//! Deadline arithmetic: construction, expiry, remaining time and bounds.
+
+import deadline
+
+fn main():
+    let unbounded = deadline::never()
+    assert(deadline::is_never(unbounded), "never is the top tick")
+    assert(!deadline::expired(unbounded, 100), "never does not expire")
+    assert(deadline::describe(unbounded) == "Deadline(never)", "describe never")
+
+    var value = deadline::never()
+    match deadline::at(100):
+        Ok(created):
+            value = created
+        Err(e):
+            panic("expected a valid deadline: {e}")
+
+    assert(deadline::tick(value) == 100, "tick accessor")
+    assert(deadline::describe(value) == "Deadline(at 100)", "describe at")
+    assert(!deadline::expired(value, 99), "before the deadline")
+    assert(deadline::expired(value, 100), "boundary is inclusive")
+    assert(deadline::expired(value, 101), "after the deadline")
+
+    match deadline::remaining(value, 40):
+        Ok(left):
+            assert(left == 60, "remaining ticks")
+        Err(e):
+            panic("expected remaining time: {e}")
+
+    match deadline::remaining(value, 100):
+        Ok(_):
+            panic("expired deadline must not report remaining time")
+        Err(e):
+            assert(e.length > 0, "expired message")
+
+    match deadline::at(-1):
+        Ok(_):
+            panic("negative tick must be rejected")
+        Err(e):
+            assert(e.length > 0, "negative tick message")
+
+    match deadline::remaining(deadline::never(), -5):
+        Ok(_):
+            panic("negative now must be rejected")
+        Err(e):
+            assert(e.length > 0, "negative now message")
+
+    let first = deadline::Deadline { at: 50 }
+    let second = deadline::Deadline { at: 80 }
+    let earlier = deadline::min_deadline(first, second)
+    assert(deadline::tick(earlier) == 50, "min picks the earlier deadline")
+    let same = deadline::min_deadline(second, earlier)
+    assert(deadline::tick(same) == 50, "min is commutative")
+
+    println("deadline tests passed")

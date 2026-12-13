@@ -1,0 +1,41 @@
+//! Minimal `outcome` example. Run from the package directory:
+//!
+//!     noct run examples/minimal.nv
+
+import combinators
+import value
+
+fn double(x: Int) -> Int:
+    x * 2
+
+fn exclaim(text: String) -> String:
+    text + "!"
+
+fn main():
+    println("success: " + value::describe(value::success(7)))
+    println("failure: " + value::describe(value::failure(3, "disk full")))
+    println("cancelled: " + value::describe(value::cancelled(2, "shutdown")))
+    println("partial: " + value::describe(value::partial(4, "two of five")))
+
+    let doubled = combinators::map(double, value::success(21))
+    println("map double: " + value::describe(doubled))
+
+    let explained = combinators::map_error(exclaim, value::failure(1, "timeout"))
+    println("map_error: " + value::describe(explained))
+
+    let kept = combinators::unwrap_or(value::partial(4, "two of five"), 0)
+    println("unwrap_or partial: {kept}")
+    let fell_back = combinators::unwrap_or(value::failure(5, "gone"), 0)
+    println("unwrap_or failure: {fell_back}")
+
+    let merged = combinators::merge(value::partial(1, "half"), value::failure(2, "bad"))
+    println("merge partial+failure: " + value::describe(merged))
+
+    let merged_cancelled = combinators::merge(value::failure(3, "bad"), value::cancelled(4, "user"))
+    println("merge failure+cancelled: " + value::describe(merged_cancelled))
+
+    match value::cancelled(2, "shutdown"):
+        Success(number): println("match: success {number}")
+        Failure(number, error): println("match: failure {number} {error}")
+        Cancelled(number, reason): println("match: cancelled {number} {reason}")
+        Partial(number, note): println("match: partial {number} {note}")

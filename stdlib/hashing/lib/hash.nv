@@ -1,0 +1,28 @@
+//! One-shot hashing over the [`HashAlgorithm`](algorithm.nv) enum.
+//!
+//! Both algorithms return a byte list, so callers can treat a digest
+//! uniformly: render it with `hex::to_hex`, compare it with
+//! `constant_time_eq`, or feed it to another hash.
+
+import algorithm
+import fnv
+import sha256
+import hex
+
+/// Hash a byte list with the selected algorithm.
+///
+/// - `Sha256` returns 32 bytes (a cryptographic digest).
+/// - `Fnv1a64` returns 8 bytes (a non-cryptographic checksum).
+///
+/// Each input element is reduced to its low byte.
+export fn hash(algo: algorithm::HashAlgorithm, bytes: [Int]) -> [Int]:
+    if algo == algorithm::Sha256:
+        sha256::sha256(bytes)
+    else:
+        fnv::fnv1a64(bytes)
+
+/// Lowercase hex rendering of [`hash`]: 64 digits for SHA-256, 16 for
+/// FNV-1a 64.
+export fn hash_hex(algo: algorithm::HashAlgorithm, bytes: [Int]) -> String:
+    let digest = hash(algo, bytes)
+    hex::to_hex(digest)

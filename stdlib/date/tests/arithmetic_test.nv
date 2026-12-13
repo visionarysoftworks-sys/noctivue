@@ -1,0 +1,90 @@
+//! Day arithmetic: add_days normalizes across months, years and leap days;
+//! out-of-range results are errors; dates compare chronologically.
+
+import date
+
+fn date_of(year: Int, month: Int, day: Int) -> date::Date:
+    match date::new(year, month, day):
+        Ok(value): value
+        Err(e): panic("expected {year}-{month}-{day} to be valid: {e}")
+
+fn shifted(year: Int, month: Int, day: Int, days: Int) -> String:
+    let start = date_of(year, month, day)
+    match date::add_days(start, days):
+        Ok(moved): date::render(moved)
+        Err(e): panic("add_days({year}-{month}-{day}, {days}) failed: {e}")
+
+fn expect_parsed(text: String) -> date::Date:
+    match date::parse(text):
+        Ok(value): value
+        Err(e): panic("expected {text} to parse: {e}")
+
+fn expect_next(value: date::Date, days: Int) -> date::Date:
+    match date::add_days(value, days):
+        Ok(moved): moved
+        Err(e): panic("expected the shift to succeed: {e}")
+
+fn expect_shift_err(year: Int, month: Int, day: Int, days: Int):
+    let start = date_of(year, month, day)
+    match date::add_days(start, days):
+        Ok(moved):
+            let shown = date::render(moved)
+            panic("expected the shift to fail, got {shown}")
+        Err(e):
+            assert(e.length > 0, "error message is not empty")
+
+fn test_add_days():
+    assert(shifted(2023, 12, 31, 1) == "2024-01-01", "across a year")
+    assert(shifted(2024, 1, 1, -1) == "2023-12-31", "back across a year")
+    assert(shifted(2024, 2, 28, 1) == "2024-02-29", "into a leap day")
+    assert(shifted(2023, 2, 28, 1) == "2023-03-01", "no leap day")
+    assert(shifted(2024, 2, 29, 1) == "2024-03-01", "out of a leap day")
+    assert(shifted(2024, 1, 31, 1) == "2024-02-01", "across a month")
+    assert(shifted(2024, 1, 1, 365) == "2024-12-31", "leap-year length")
+    assert(shifted(2023, 1, 1, 365) == "2024-01-01", "common-year length")
+    assert(shifted(2024, 6, 15, 0) == "2024-06-15", "zero is identity")
+    assert(shifted(2024, 6, 15, 100) == "2024-09-23", "a hundred days")
+    assert(shifted(2024, 6, 15, -100) == "2024-03-07", "a hundred days back")
+    assert(shifted(1, 1, 1, 0) == "0001-01-01", "first date")
+    assert(shifted(9999, 12, 31, 0) == "9999-12-31", "last date")
+    println("add_days: ok")
+
+fn test_add_days_bounds():
+    expect_shift_err(9999, 12, 31, 1)
+    expect_shift_err(1, 1, 1, -1)
+    expect_shift_err(9999, 12, 1, 31)
+    expect_shift_err(1, 1, 31, -31)
+    println("add_days bounds: ok")
+
+fn test_round_trip():
+    let day = date_of(2024, 1, 1)
+    var current = day
+    var index = 0
+    while index < 400:
+        let shown = date::render(current)
+        let reparsed = expect_parsed(shown)
+        assert(date::equals(current, reparsed), "render/parse round trip")
+        let next = expect_next(current, 1)
+        current = next
+        index = index + 1
+    println("round trip: ok")
+
+fn test_compare():
+    let early = date_of(2023, 12, 31)
+    let late = date_of(2024, 1, 1)
+    assert(date::compare(early, late) == -1, "earlier compares less")
+    assert(date::compare(late, early) == 1, "later compares greater")
+    let same = date_of(2024, 1, 1)
+    assert(date::compare(late, same) == 0, "same day")
+    assert(date::equals(late, same), "equals")
+    assert(!date::equals(early, late), "not equals")
+    let same_year = date_of(2024, 1, 2)
+    assert(date::compare(late, same_year) == -1, "month/day ordering inside a year")
+    println("compare: ok")
+
+fn main():
+    test_add_days()
+    test_add_days_bounds()
+    test_round_trip()
+    test_compare()
+    println("date arithmetic tests passed")

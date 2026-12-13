@@ -1,0 +1,21 @@
+//! Indent contract: tabs expand to 4-column stops, spaces count as
+//! columns, literals are left alone.
+
+import lines
+
+fn main():
+    assert(lines::normalize_indent("\tlet x = 1") == "    let x = 1", "one tab")
+    assert(lines::normalize_indent("  \tlet x = 1") == "    let x = 1", "tab to the next stop")
+    assert(lines::normalize_indent("\t\tx") == "        x", "two tabs")
+    assert(lines::normalize_indent("      x") == "      x", "spaces are columns")
+    assert(lines::normalize_indent("a\tb") == "a\tb", "no leading whitespace, no change")
+    assert(lines::normalize_indent("  a\tb") == "  a\tb", "inner tab untouched")
+
+    // A line continuing a string literal is not re-indented.
+    let continued = "let s = \"open\n\t  inside  \n"
+    assert(lines::normalize_indent(continued) == "let s = \"open\n\t  inside  \n", "literal continuation")
+
+    // Blank lines keep their width but are not an error.
+    assert(lines::normalize_indent("\t\n") == "    \n", "whitespace-only line")
+
+    println("indent tests passed")

@@ -1,0 +1,215 @@
+//! language-server-protocol/jsonrpc - the JSON-RPC message values.
+//!
+//! Three structs, all plain data:
+//!
+//! - [`JsonRpcError`] - `code` plus `message`. Code `0` is the sentinel for
+//!   "no error" (JSON-RPC error codes are non-zero by convention), so a
+//!   [`JsonRpcResponse`] always has an error field and `has_error`
+//!   decides which of `result` / `error` is meaningful.
+//! - [`JsonRpcRequest`] - `id`, `method` and the raw JSON text of
+//!   `params` (empty when the method takes none).
+//! - [`JsonRpcResponse`] - `id`, the raw JSON text of `result`, and the
+//!   error.
+//!
+//! `params` and `result` are opaque JSON text: this package has no JSON
+//! dependency, so it validates their shape (balanced `{}`/`[]`, terminated
+//! strings) instead of pretending to parse them.
+//!
+//! Rendering helpers produce the wire text; `framing` adds the
+//! `Content-Length` header. A literal `{` in a string is written `\{` in
+//! this language, which is why the JSON templates below look dense.
+
+import text
+
+/// A JSON-RPC error. `code` 0 means "no error".
+export struct JsonRpcError:
+    code: Int
+    message: String
+
+/// A JSON-RPC request. `params` is raw JSON text, or "" for none.
+export struct JsonRpcRequest:
+    id: String
+    method: String
+    params: String
+
+/// A JSON-RPC response. Exactly one of `result` / `error` is meaningful:
+/// `has_error` decides.
+export struct JsonRpcResponse:
+    id: String
+    result: String
+    error: JsonRpcError
+
+/// The "no error" sentinel.
+export fn no_error() -> JsonRpcError:
+    JsonRpcError { code: 0, message: "" }
+
+/// A response carrying `result` and no error.
+export fn response_ok(id: String, result: String) -> JsonRpcResponse:
+    JsonRpcResponse { id: id, result: result, error: no_error() }
+
+/// A response carrying `code` / `message` and an empty result.
+export fn response_error(id: String, code: Int, message: String) -> JsonRpcResponse:
+    JsonRpcResponse { id: id, result: "", error: JsonRpcError { code: code, message: message } }
+
+/// True when the response carries an error.
+export fn has_error(response: JsonRpcResponse) -> Bool:
+    response.error.code != 0
+
+/// True when `c` is whitespace the method-name grammar forbids.
+export fn is_name_space(c: Char) -> Bool:
+    if c == ' ':
+        true
+    else:
+        if c == '\t':
+            true
+        else:
+            if c == '\n':
+                true
+            else:
+                c == '\r'
+
+/// True when `s` contains whitespace.
+export fn has_whitespace(s: String) -> Bool:
+    var found = false
+    var i = 0
+    var count = text::lsp_char_count(s)
+    while i < count:
+        if is_name_space(s[i]):
+            found = true
+        i = i + 1
+    found
+
+/// Shape check for raw JSON text: non-empty, starts with `{` or `[`,
+/// balanced `{}`/`[]`, and every `"` string terminated (escapes honoured).
+///
+/// This is NOT a JSON parser: it rejects obviously broken text and accepts
+/// anything structurally balanced. Full validation belongs to a JSON
+/// package.
+export fn json_shape_ok(raw: String) -> Bool:
+    let count = text::lsp_char_count(raw)
+    if count == 0:
+        false
+    else:
+        let first = raw[0]
+        if first != '{' && first != '[':
+            false
+        else:
+            var braces = 0
+            var brackets = 0
+            var in_string = false
+            var escaped = false
+            var ok = true
+            var closed = false
+            var i = 0
+            while i < count:
+                let c = raw[i]
+                if in_string:
+                    if escaped:
+                        escaped = false
+                    else:
+                        if c == '\\':
+                            escaped = true
+                        else:
+                            if c == '"':
+                                in_string = false
+                else:
+                    if c == '"':
+                        in_string = true
+                    else:
+                        if c == '{':
+                            braces = braces + 1
+                        else:
+                            if c == '}':
+                                braces = braces - 1
+                            else:
+                                if c == '[':
+                                    brackets = brackets + 1
+                                else:
+                                    if c == ']':
+                                        brackets = brackets - 1
+                        if braces < 0 || brackets < 0:
+                            ok = false
+                        if closed:
+                            if c != ' ' && c != '\t' && c != '\r' && c != '\n':
+                                ok = false
+                        if braces == 0 && brackets == 0:
+                            closed = true
+                i = i + 1
+            ok && !in_string && closed && braces == 0 && brackets == 0
+
+/// Validate and build a request.
+///
+/// `Err` when the id or method is empty, the method contains whitespace,
+/// or `params` is neither empty nor shape-valid JSON.
+export fn request(id: String, method: String, params: String) -> Result<JsonRpcRequest, String>:
+    if id == "":
+        Err("request id must not be empty")
+    else:
+        if method == "":
+            Err("request method must not be empty")
+        else:
+            if has_whitespace(method):
+                Err("request method must not contain whitespace: `{method}`")
+            else:
+                if params != "" && !json_shape_ok(params):
+                    Err("request params must be empty or balanced JSON: `{params}`")
+                else:
+                    let value = JsonRpcRequest { id: id, method: method, params: params }
+                    Ok(value)
+
+/// Escape `s` for use inside a JSON string.
+export fn json_escape(s: String) -> String:
+    var out = ""
+    var i = 0
+    var count = text::lsp_char_count(s)
+    while i < count:
+        let c = s[i]
+        if c == '"':
+            out = out + "\\\""
+        else:
+            if c == '\\':
+                out = out + "\\\\"
+            else:
+                if c == '\n':
+                    out = out + "\\n"
+                else:
+                    if c == '\r':
+                        out = out + "\\r"
+                    else:
+                        if c == '\t':
+                            out = out + "\\t"
+                        else:
+                            out = out + "{c}"
+        i = i + 1
+    out
+
+/// `s` as a quoted JSON string.
+export fn json_quote(s: String) -> String:
+    "\"" + json_escape(s) + "\""
+
+/// Render an error object as JSON text.
+export fn render_error(e: JsonRpcError) -> String:
+    let code_text = "{e.code}"
+    let message_text = json_quote(e.message)
+    "\{\"code\":" + code_text + ",\"message\":" + message_text + "\}"
+
+/// Render a request as JSON text. An empty `params` is omitted.
+export fn render_request(r: JsonRpcRequest) -> String:
+    let id_text = json_quote(r.id)
+    let method_text = json_quote(r.method)
+    var out = "\{\"jsonrpc\":\"2.0\",\"id\":" + id_text + ",\"method\":" + method_text
+    if r.params != "":
+        out = out + ",\"params\":" + r.params
+    out + "\}"
+
+/// Render a response as JSON text: `result` when there is no error,
+/// otherwise the error object.
+export fn render_response(r: JsonRpcResponse) -> String:
+    let id_text = json_quote(r.id)
+    var out = "\{\"jsonrpc\":\"2.0\",\"id\":" + id_text
+    if has_error(r):
+        let error_text = render_error(r.error)
+        out = out + ",\"error\":" + error_text
+    else:
+        out = out + ",\"result\":" + r.result
+    out + "\}"

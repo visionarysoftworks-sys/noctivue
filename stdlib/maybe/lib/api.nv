@@ -1,8 +1,7 @@
-//! Maybe - declared foundation surface.
+//! Maybe - package metadata and the machine-readable surface.
 //!
-//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
-//! planned primitive list; implementations land here module by module and the
-//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+//! Status: implemented (0.0.1). The contract is frozen in
+//! `docs/STDLIB_FOUNDATION.md`; `value` and `combinators` implement it.
 
 export fn package_name() -> String:
     "maybe"
@@ -10,15 +9,20 @@ export fn package_name() -> String:
 export fn package_priority() -> String:
     "P0 - Launch critical"
 
-/// Planned primitives, in contract order.
+/// Implemented surface, in contract order.
 export fn capabilities() -> [String]:
     [
-        "Maybe<T> sentinel-friendly value",
-        "some / none",
-        "to_option / from_option",
-        "or_else / coalesce",
-        "is_some / is_none",
-        "map / and_then"
+        "Maybe<T> as Maybe (Int and String payloads)",
+        "some_int / none_int / some_string / none_string",
+        "is_some / is_none / kind",
+        "to_option_int / to_option_string",
+        "from_option_int / from_option_string",
+        "or_else / coalesce_int / coalesce_string",
+        "map_int / map_string",
+        "and_then_int / and_then_string",
+        "from_sentinel_int / from_sentinel_string",
+        "to_sentinel_int / to_sentinel_string",
+        "describe"
     ]
 
 export fn capability_count() -> Int:

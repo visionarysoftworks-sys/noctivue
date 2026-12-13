@@ -1,0 +1,26 @@
+//! Render contract: exact, deterministic, line-oriented text.
+
+import model
+import render
+
+fn expect_ok(result: Result<model::BuildGraph, String>) -> model::BuildGraph:
+    match result:
+        Ok(graph): graph
+        Err(e): panic("unexpected error: {e}")
+
+fn sample() -> model::BuildGraph:
+    let a = expect_ok(model::add_node(model::empty_graph(), "app"))
+    let b = expect_ok(model::add_node(a, "lib"))
+    let c = expect_ok(model::add_node(b, "core"))
+    let d = expect_ok(model::add_edge(c, "app", "lib"))
+    expect_ok(model::add_edge(d, "lib", "core"))
+
+fn main():
+    let expected = "BuildGraph(3 nodes, 2 edges)\n  node: app\n  node: lib\n  node: core\n  edge: app -> lib\n  edge: lib -> core"
+    let text = render::render(sample())
+    assert(text == expected, "render is exact")
+
+    let empty = render::render(model::empty_graph())
+    assert(empty == "BuildGraph(0 nodes, 0 edges)", "empty render")
+
+    println("render tests passed")

@@ -1,4 +1,4 @@
-//! Scaffold contract: the declared surface is present, ordered and unique.
+//! Package metadata: the declared surface is present and unique.
 
 import api
 
@@ -14,3 +14,4 @@ fn main():
             assert(caps[i] != caps[j], "duplicate capability")
             j = j + 1
         i = i + 1
+    println("async-core metadata tests passed")

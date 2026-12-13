@@ -1,0 +1,43 @@
+//! Minimal `either` example. Run from the package directory:
+//!
+//!     noct run examples/minimal.nv
+
+import combinators
+import value
+
+fn double(x: Int) -> Int:
+    x * 2
+
+fn exclaim(text: String) -> String:
+    text + "!"
+
+fn text_length(text: String) -> Int:
+    text.length
+
+fn main():
+    let mapped_left = combinators::map_left_int(double, value::left_int(21))
+    match mapped_left:
+        Left(number): println("map_left_int(double, Left(21)) = Left({number})")
+        Right(text): println("map_left_int(double, Left(21)) = Right({text})")
+
+    let mapped_right = combinators::map_right_string(exclaim, value::right_string("ready"))
+    match mapped_right:
+        Left(number): println("map_right_string(exclaim, Right(\"ready\")) = Left({number})")
+        Right(text): println("map_right_string(exclaim, Right(\"ready\")) = Right({text})")
+
+    let folded = combinators::fold_int_string(double, text_length, value::right_string("abcd"))
+    println("fold to Int over Right(\"abcd\"): {folded}")
+
+    let folded_text = combinators::fold_int_string_text(int_text, exclaim, value::left_int(7))
+    println("fold to String over Left(7): {folded_text}")
+
+    match value::unwrap_swapped_right(combinators::swap(value::left_int(5))):
+        Ok(number): println("swap(Left(5)) unwraps right to {number}")
+        Err(text): println("swap(Left(5)) unwraps left to {text}")
+
+    match value::unwrap_left(value::right_string("no int on the right")):
+        Ok(number): println("unwrap_left: {number}")
+        Err(text): println("unwrap_left error: {text}")
+
+fn int_text(x: Int) -> String:
+    "{x}"

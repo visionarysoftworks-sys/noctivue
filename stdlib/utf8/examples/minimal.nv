@@ -1,0 +1,80 @@
+//! Minimal `utf8` usage: validate, decode, encode, measure and repair.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import decode
+import encode
+import replace
+import text
+import validate
+
+fn show_validation(bytes: [Int], label: String):
+    match validate::validate(bytes):
+        Ok(_):
+            println("{label}: valid UTF-8 ({bytes.length} bytes)")
+        Err(e):
+            println("{label}: invalid at byte {e.offset}: {e.reason}")
+
+fn show_decode(bytes: [Int], label: String):
+    match decode::decode(bytes):
+        Ok(codes):
+            var rendered = ""
+            var i = 0
+            while i < codes.length:
+                if i > 0:
+                    rendered = rendered + " "
+                rendered = rendered + "{codes[i]}"
+                i = i + 1
+            println("{label}: [{rendered}]")
+        Err(e):
+            println("{label}: decode failed at byte {e.offset}: {e.reason}")
+
+fn show_encode(codepoints: [Int], label: String):
+    match encode::encode(codepoints):
+        Ok(bytes):
+            var rendered = ""
+            var i = 0
+            while i < bytes.length:
+                if i > 0:
+                    rendered = rendered + " "
+                rendered = rendered + "{bytes[i]}"
+                i = i + 1
+            println("{label}: [{rendered}]")
+        Err(e):
+            println("{label}: encode failed: {e}")
+
+fn main():
+    // "héllo"
+    let hello = [0x68, 0xC3, 0xA9, 0x6C, 0x6C, 0x6F]
+    show_validation(hello, "hello")
+    show_decode(hello, "hello")
+
+    show_validation([0xE2, 0x82], "truncated euro")
+    show_validation([0xED, 0xA0, 0x80], "surrogate")
+    show_validation([0xC0, 0x80], "overlong")
+
+    show_encode([0x68, 0xE9, 0x1F600], "codepoints")
+    show_encode([0x68, 0x110000], "too large")
+
+    let hello_text = "h\u{e9}llo"
+    let hello_length = text::byte_length(hello_text)
+    println("byte length of hello: {hello_length}")
+
+    let boundaries = text::char_boundaries("a\u{e9}\u{1f600}")
+    var rendered = ""
+    var i = 0
+    while i < boundaries.length:
+        if i > 0:
+            rendered = rendered + " "
+        rendered = rendered + "{boundaries[i]}"
+        i = i + 1
+    println("char boundaries of a, e-acute, emoji: [{rendered}]")
+
+    let repaired = replace::replace_invalid([0x41, 0xFF, 0xE1, 0x80, 0x42])
+    var repaired_text = ""
+    var j = 0
+    while j < repaired.length:
+        if j > 0:
+            repaired_text = repaired_text + " "
+        repaired_text = repaired_text + "{repaired[j]}"
+        j = j + 1
+    println("repaired: [{repaired_text}]")

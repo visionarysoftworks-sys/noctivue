@@ -1,0 +1,87 @@
+//! Budget arithmetic: construction, spend, release, overdraft and queries.
+
+import budget
+
+fn main():
+    var allowance = budget::Budget { memory: 0, time: 0, handles: 0 }
+    match budget::budget(100, 50, 2):
+        Ok(created):
+            allowance = created
+        Err(e):
+            panic("expected a valid budget: {e}")
+
+    assert(budget::is_valid(allowance), "fresh budget is valid")
+    assert(budget::snapshot(allowance) == "Budget(memory=100, time=50, handles=2)", "snapshot")
+    assert(budget::remaining(allowance, "memory") == 100, "memory remaining")
+    assert(budget::remaining(allowance, "time") == 50, "time remaining")
+    assert(budget::remaining(allowance, "handles") == 2, "handles remaining")
+    assert(!budget::exceeded(allowance, "memory"), "fresh memory is not exceeded")
+    assert(budget::remaining(allowance, "bogus") == 0, "unknown resource has no allowance")
+    assert(budget::exceeded(allowance, "bogus"), "unknown resource is exceeded")
+
+    match budget::consume(allowance, "memory", 30):
+        Ok(next):
+            allowance = next
+        Err(e):
+            panic("expected a valid spend: {e}")
+    assert(budget::remaining(allowance, "memory") == 70, "spend subtracts")
+
+    match budget::release(allowance, "memory", 10):
+        Ok(next):
+            allowance = next
+        Err(e):
+            panic("expected a valid release: {e}")
+    assert(budget::remaining(allowance, "memory") == 80, "release adds back")
+
+    match budget::consume(allowance, "memory", 1000):
+        Ok(_):
+            panic("overspend must be rejected")
+        Err(e):
+            assert(e.length > 0, "overspend message")
+
+    match budget::consume(allowance, "bogus", 1):
+        Ok(_):
+            panic("unknown resource must be rejected")
+        Err(e):
+            assert(e.length > 0, "unknown resource message")
+
+    match budget::consume(allowance, "time", -1):
+        Ok(_):
+            panic("negative amount must be rejected")
+        Err(e):
+            assert(e.length > 0, "negative amount message")
+
+    match budget::reserve(allowance, "handles", 5):
+        Ok(next):
+            allowance = next
+        Err(e):
+            panic("expected reserve to overdraft: {e}")
+    assert(budget::remaining(allowance, "handles") == -3, "reserve can overdraft")
+    assert(budget::exceeded(allowance, "handles"), "overdraft is exceeded")
+    assert(!budget::is_valid(allowance), "overdraft is not a valid budget")
+
+    match budget::try_reserve(allowance, "handles", 1):
+        Ok(_):
+            panic("try_reserve must reject an overdraft")
+        Err(e):
+            assert(e.length > 0, "try_reserve message")
+
+    match budget::budget(-1, 0, 0):
+        Ok(_):
+            panic("negative memory must be rejected")
+        Err(e):
+            assert(e.length > 0, "negative memory message")
+
+    match budget::budget(0, -1, 0):
+        Ok(_):
+            panic("negative time must be rejected")
+        Err(e):
+            assert(e.length > 0, "negative time message")
+
+    match budget::budget(0, 0, -1):
+        Ok(_):
+            panic("negative handles must be rejected")
+        Err(e):
+            assert(e.length > 0, "negative handles message")
+
+    println("budget tests passed")

@@ -1,0 +1,99 @@
+//! language-server-protocol/text - ASCII scanning helpers.
+//!
+//! The language exposes `.length` (UTF-8 bytes), `s[i]` (character index)
+//! and concatenation, but no substring search or slice builtin. These
+//! helpers work in CHARACTER indices; the protocol grammar (headers,
+//! method names, JSON punctuation) is ASCII, so character and byte
+//! positions coincide on everything we scan. Ranges still spend a byte
+//! budget where it matters, so multi-byte payload text can never be
+//! indexed past its end.
+//!
+//! Everything here is `export`ed only because the linker drops private
+//! items of dependency files; application code should use the public
+//! modules.
+
+/// Number of characters in `s` (not bytes).
+export fn lsp_char_count(s: String) -> Int:
+    var bytes = 0
+    var count = 0
+    while bytes < s.length:
+        let c = s[count]
+        bytes = bytes + "{c}".length
+        count = count + 1
+    count
+
+/// Characters of `s` in `[start, end)`, clamped.
+export fn lsp_slice(s: String, start: Int, end: Int) -> String:
+    let count = lsp_char_count(s)
+    var first = start
+    var last = end
+    if first < 0:
+        first = 0
+    if last > count:
+        last = count
+    var out = ""
+    var i = first
+    while i < last:
+        let c = s[i]
+        out = out + "{c}"
+        i = i + 1
+    out
+
+/// Index of the first occurrence of the ASCII `needle` at or after
+/// character `from`, or -1. An empty needle matches at `from`.
+export fn lsp_find(s: String, needle: String, from: Int) -> Int:
+    let count = lsp_char_count(s)
+    let needle_count = lsp_char_count(needle)
+    if needle_count == 0:
+        if from <= count:
+            from
+        else:
+            0 - 1
+    else:
+        var start = from
+        var found = 0 - 1
+        while start + needle_count <= count && found < 0:
+            var offset = 0
+            var same = true
+            while offset < needle_count:
+                if s[start + offset] != needle[offset]:
+                    same = false
+                offset = offset + 1
+            if same:
+                found = start
+            start = start + 1
+        found
+
+/// Value of an ASCII digit char, or -1.
+export fn lsp_digit_value(c: Char) -> Int:
+    if c == '0':
+        0
+    else:
+        if c == '1':
+            1
+        else:
+            if c == '2':
+                2
+            else:
+                if c == '3':
+                    3
+                else:
+                    if c == '4':
+                        4
+                    else:
+                        if c == '5':
+                            5
+                        else:
+                            if c == '6':
+                                6
+                            else:
+                                if c == '7':
+                                    7
+                                else:
+                                    if c == '8':
+                                        8
+                                    else:
+                                        if c == '9':
+                                            9
+                                        else:
+                                            0 - 1

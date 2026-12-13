@@ -1,0 +1,125 @@
+//! Fixed-capacity ring buffer of `Int`.
+//!
+//! `RingBuffer` is the stdlib foundation circular buffer. Generics are not
+//! reliably monomorphised in this toolchain, so the package is **monomorphic
+//! over `Int`** (`RingBuffer<T>` in the blueprint becomes `RingBuffer` here).
+//!
+//! ## Representation
+//!
+//! The elements are kept in logical order, oldest at index 0 and newest at
+//! the end. The length never exceeds the capacity: pushing into a full buffer
+//! discards the oldest element first, which is the defining ring behaviour.
+//!
+//! ## Value semantics
+//!
+//! A buffer is a plain value: every operation returns a fresh buffer and
+//! never changes its input. `pop` returns a carrier struct ([`Popped`])
+//! because the language has no tuple destructuring.
+//!
+//! ## Complexity
+//!
+//! | operation | cost |
+//! | --- | --- |
+//! | `capacity`, `length`, `is_full`, `is_empty`, `peek`, `oldest`, `newest` | O(1) |
+//! | `push`, `pop`, `to_array` | O(n) rebuild in this implementation |
+//!
+//! The runtime list is a value, so shifting the window copies the kept
+//! elements. That is the cost of persistent semantics on this runtime.
+//!
+//! ## Errors
+//!
+//! `new(capacity)` rejects a non-positive capacity with `Err`. `pop`, `peek`,
+//! `oldest` and `newest` are total: an empty buffer reports `None`.
+
+/// A fixed-capacity ring of `Int`, oldest first.
+export struct RingBuffer:
+    capacity: Int
+    items: [Int]
+
+/// The oldest element taken out of a buffer, plus the shortened buffer.
+export struct Popped:
+    value: Int
+    buffer: RingBuffer
+
+/// A buffer that holds at most `capacity` elements. `capacity` must be
+/// positive.
+export fn new(capacity: Int) -> Result<RingBuffer, String>:
+    if capacity <= 0:
+        Err("ring-buffer: capacity must be positive, got {capacity}")
+    else:
+        Ok(RingBuffer { capacity: capacity, items: [] })
+
+/// Maximum number of elements.
+export fn capacity(buffer: RingBuffer) -> Int:
+    buffer.capacity
+
+/// Current number of elements.
+export fn length(buffer: RingBuffer) -> Int:
+    buffer.items.length
+
+/// True when no element is stored.
+export fn is_empty(buffer: RingBuffer) -> Bool:
+    buffer.items.length == 0
+
+/// True when the buffer holds exactly `capacity` elements.
+export fn is_full(buffer: RingBuffer) -> Bool:
+    buffer.items.length == buffer.capacity
+
+/// Append `value` at the newest end. When the buffer is full the oldest
+/// element is discarded first.
+export fn push(buffer: RingBuffer, value: Int) -> RingBuffer:
+    let limit = buffer.capacity
+    let source = buffer.items
+    let count = source.length
+    var kept: [Int] = []
+    if count < limit:
+        kept = source
+    else:
+        var i = 1
+        while i < count:
+            kept = list_append_builtin(kept, source[i])
+            i = i + 1
+    kept = list_append_builtin(kept, value)
+    RingBuffer { capacity: limit, items: kept }
+
+/// Remove and return the oldest element, or `None` when empty.
+export fn pop(buffer: RingBuffer) -> Option<Popped>:
+    let limit = buffer.capacity
+    let source = buffer.items
+    let count = source.length
+    if count == 0:
+        None
+    else:
+        let value = source[0]
+        var kept: [Int] = []
+        var i = 1
+        while i < count:
+            kept = list_append_builtin(kept, source[i])
+            i = i + 1
+        let shorter = RingBuffer { capacity: limit, items: kept }
+        let popped = Popped { value: value, buffer: shorter }
+        Some(popped)
+
+/// The element `pop` would return, or `None` when empty.
+export fn peek(buffer: RingBuffer) -> Option<Int>:
+    oldest(buffer)
+
+/// The oldest element, or `None` when empty.
+export fn oldest(buffer: RingBuffer) -> Option<Int>:
+    let count = buffer.items.length
+    if count == 0:
+        None
+    else:
+        Some(buffer.items[0])
+
+/// The newest element, or `None` when empty.
+export fn newest(buffer: RingBuffer) -> Option<Int>:
+    let count = buffer.items.length
+    if count == 0:
+        None
+    else:
+        Some(buffer.items[count - 1])
+
+/// All elements from oldest to newest as a plain array.
+export fn to_array(buffer: RingBuffer) -> [Int]:
+    buffer.items

@@ -1,0 +1,64 @@
+//! Encode contract: scalar values, boundary widths, rejection and the
+//! encode/decode round trip.
+
+import decode
+import encode
+
+fn expect_bytes(codepoints: [Int], wanted: [Int], label: String):
+    match encode::encode(codepoints):
+        Ok(bytes):
+            assert(bytes.length == wanted.length, "{label}: length")
+            var i = 0
+            while i < bytes.length:
+                assert(bytes[i] == wanted[i], "{label}: index {i}")
+                i = i + 1
+        Err(e):
+            panic("{label}: unexpected error: {e}")
+
+fn expect_error(codepoints: [Int], label: String):
+    match encode::encode(codepoints):
+        Ok(_): panic("{label}: expected an error")
+        Err(e):
+            assert(e.length > 0, "{label}: message must not be empty")
+
+fn expect_round_trip(codepoints: [Int], label: String):
+    match encode::encode(codepoints):
+        Ok(bytes):
+            match decode::decode(bytes):
+                Ok(back):
+                    assert(back.length == codepoints.length, "{label}: round-trip length")
+                    var i = 0
+                    while i < back.length:
+                        assert(back[i] == codepoints[i], "{label}: round-trip index {i}")
+                        i = i + 1
+                Err(e):
+                    panic("{label}: decode failed: {e.reason}")
+        Err(e):
+            panic("{label}: encode failed: {e}")
+
+fn main():
+    expect_bytes([], [], "empty")
+    expect_bytes([65, 66], [0x41, 0x42], "ascii")
+    expect_bytes([233], [0xC3, 0xA9], "e-acute")
+    expect_bytes([8364], [0xE2, 0x82, 0xAC], "euro")
+    expect_bytes([128512], [0xF0, 0x9F, 0x98, 0x80], "emoji")
+
+    // Width boundaries.
+    expect_bytes([127], [0x7F], "1-byte max")
+    expect_bytes([128], [0xC2, 0x80], "2-byte min")
+    expect_bytes([2047], [0xDF, 0xBF], "2-byte max")
+    expect_bytes([2048], [0xE0, 0xA0, 0x80], "3-byte min")
+    expect_bytes([65535], [0xEF, 0xBF, 0xBF], "3-byte max")
+    expect_bytes([65536], [0xF0, 0x90, 0x80, 0x80], "4-byte min")
+    expect_bytes([1114111], [0xF4, 0x8F, 0xBF, 0xBF], "4-byte max")
+
+    expect_error([0 - 1], "negative")
+    expect_error([1114112], "above max")
+    expect_error([55296], "surrogate low bound")
+    expect_error([57343], "surrogate high bound")
+    expect_error([65, 1114112, 66], "second element invalid")
+
+    expect_round_trip([], "empty")
+    expect_round_trip([0, 65, 127, 128, 2047, 2048, 65535, 65536, 1114111], "boundaries")
+    expect_round_trip([233, 8364, 128512, 10, 32], "mixed")
+    println("encode tests passed")

@@ -1,7 +1,11 @@
-//! `array-list` public surface. Import this barrel, not `api` directly.
+//! `array-list` public surface. Import this barrel, not a module directly.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! - `array_list`: `ArrayList` over `Int` and its operations.
+//! - `api`: package metadata and the implemented capability list.
+//!
+//! Every operation is a pure value transform: no global state lives here.
 
 import api
+import array_list
 
 export *

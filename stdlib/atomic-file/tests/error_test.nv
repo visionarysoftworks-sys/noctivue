@@ -1,0 +1,27 @@
+//! AtomicError construction and rendering.
+
+import error
+
+fn main():
+    let failure = error::atomic_error(error::stage_replace(), "no rename")
+    let stage = error::error_stage(failure)
+    assert(stage == "replace", "stage kept")
+    let message = error::error_message(failure)
+    assert(message == "no rename", "message kept")
+    let rendered = error::error_describe(failure)
+    assert(rendered.length > 0, "describe is not empty")
+    assert(error::error_is_capability(failure), "replace is a capability stage")
+
+    let validation = error::atomic_error(error::stage_validate(), "bad byte")
+    assert(!error::error_is_capability(validation), "validate is not a capability stage")
+
+    let sync_failure = error::atomic_error(error::stage_sync(), "no fsync")
+    assert(error::error_is_capability(sync_failure), "sync is a capability stage")
+
+    assert(error::stage_plan() == "plan", "plan stage name")
+    assert(error::stage_validate() == "validate", "validate stage name")
+    assert(error::stage_replace() == "replace", "replace stage name")
+    assert(error::stage_sync() == "sync", "sync stage name")
+    assert(error::stage_cleanup() == "cleanup", "cleanup stage name")
+
+    println("atomic error: ok")

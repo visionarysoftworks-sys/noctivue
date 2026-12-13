@@ -1,0 +1,55 @@
+//! Minimal `atomic-file` usage: build a plan, validate it, and show the
+//! honest host capability result.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import main
+
+fn main():
+    let candidate = write_plan("data/report.bin", [0, 1, 2, 255])
+    let temporary = candidate.temp
+    let target = candidate.target
+    let count = candidate.bytes.length
+    println("plan: {target}")
+    println("temp: {temporary}")
+    println("bytes: {count}")
+
+    let check = write_plan("data/report.bin", [0, 1])
+    match validate_plan(check):
+        Ok(checked):
+            let again = checked.target
+            println("validated: {again}")
+        Err(e):
+            let why = error_describe(e)
+            println("invalid: {why}")
+
+    let invalid = write_plan("", [0])
+    match validate_plan(invalid):
+        Ok(_):
+            println("invalid: unexpectedly accepted")
+        Err(e):
+            let why = error_describe(e)
+            println("rejected: {why}")
+
+    let to_replace = write_plan("data/report.bin", [0])
+    match replace(to_replace):
+        Ok(path):
+            println("replaced: {path}")
+        Err(message):
+            println("replace unavailable: {message}")
+
+    match sync_parent_dir("data"):
+        Ok(path):
+            println("synced: {path}")
+        Err(message):
+            println("sync unavailable: {message}")
+
+    let cleanup = write_plan("data/report.bin", [0])
+    let failure = atomic_error(stage_replace(), "rename unavailable")
+    match cleanup_on_error(cleanup, failure):
+        Some(path):
+            println("would remove: {path}")
+        None:
+            println("nothing to remove")
+
+    let can = can_replace()
+    println("can replace: {can}")

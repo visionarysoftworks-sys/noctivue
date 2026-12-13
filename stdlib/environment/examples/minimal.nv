@@ -1,0 +1,61 @@
+//! Minimal environment usage: an explicit value, pure updates, host read.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import environment
+import host
+
+fn base() -> environment::Environment:
+    environment::Environment {
+        vars: [["MODE", "dev"], ["HOME", "/home/user"], ["PATH", "/bin"]],
+        cwd: "/project"
+    }
+
+fn show(label: String, env: environment::Environment):
+    let text = environment::describe(env)
+    println("{label}: {text}")
+
+fn main():
+    show("base", base())
+
+    match environment::get(base(), "MODE"):
+        Some(value): println("MODE = {value}")
+        None: println("MODE is absent")
+
+    match environment::set(base(), "MODE", "release"):
+        Ok(next):
+            show("after set", next)
+            match environment::get(next, "MODE"):
+                Some(value): println("MODE now = {value}")
+                None: println("MODE vanished")
+        Err(e): println("set failed: {e}")
+
+    match environment::remove(base(), "PATH"):
+        Ok(next): show("after remove", next)
+        Err(e): println("remove failed: {e}")
+
+    match environment::home_dir(base()):
+        Some(path): println("home = {path}")
+        None: println("home is unknown")
+
+    match environment::set_current_dir(base(), "/elsewhere"):
+        Ok(next):
+            let dir = environment::current_dir(next)
+            println("cwd = {dir}")
+        Err(e): println("set_current_dir failed: {e}")
+
+    match environment::args():
+        Ok(values):
+            let count = values.values.length
+            println("args: {count}")
+        Err(e): println("args unavailable: {e}")
+
+    let taken = environment::snapshot(base())
+    let restored = environment::restore(taken)
+    let same = environment::equal(restored, base())
+    println("snapshot restores exactly: {same}")
+
+    let host_env = host::host_from_builtin()
+    show("host", host_env)
+    match host::host_home_dir():
+        Some(path): println("host home = {path}")
+        None: println("host home is unknown")

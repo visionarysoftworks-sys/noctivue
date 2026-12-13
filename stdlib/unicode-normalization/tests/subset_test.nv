@@ -1,0 +1,40 @@
+//! The documented subset boundary: unsupported code points are errors,
+//! never silent pass-throughs.
+
+import form
+import normalization
+
+fn expect_error(text: String, target: form::NormalizationForm, label: String):
+    match normalization::normalize(text, target):
+        Ok(_): panic("{label}: expected an error for an unsupported code point")
+        Err(e):
+            assert(e.length > 0, "{label}: message must not be empty")
+
+fn main():
+    // CJK is outside the explicit table.
+    expect_error("\u{65e5}", form::NFC, "CJK NFC")
+    expect_error("\u{65e5}", form::NFD, "CJK NFD")
+    expect_error("abc\u{65e5}", form::NFKC, "CJK in text")
+
+    // is_normalized cannot claim normalized when it cannot prove it.
+    assert(!normalization::is_normalized("\u{65e5}", form::NFC), "unsupported is not normalized")
+
+    // ASCII and the known marks are supported.
+    match normalization::normalize("hello world 123", form::NFC):
+        Ok(value): assert(value == "hello world 123", "ascii round trip")
+        Err(e): panic("ascii should be supported: {e}")
+
+    // form helpers.
+    assert(form::form_name(form::NFC) == "NFC", "NFC name")
+    assert(form::form_name(form::NFKD) == "NFKD", "NFKD name")
+    assert(form::is_compatibility(form::NFKC), "NFKC compatibility")
+    assert(!form::is_compatibility(form::NFD), "NFD not compatibility")
+    assert(form::is_decomposed(form::NFD), "NFD decomposed")
+    assert(!form::is_decomposed(form::NFC), "NFC not decomposed")
+    match form::form_from_name("NFKC"):
+        Ok(parsed): assert(form::form_name(parsed) == "NFKC", "parse NFKC")
+        Err(e): panic("NFKC should parse: {e}")
+    match form::form_from_name("nfc"):
+        Ok(_): panic("lowercase form name must be rejected")
+        Err(_): assert(true, "lowercase rejected")
+    println("subset tests passed")

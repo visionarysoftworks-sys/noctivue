@@ -1,0 +1,74 @@
+//! locale/format - locale-aware integer formatting.
+//!
+//! Grouping is a documented, small policy, not CLDR data:
+//!
+//! | Locales | Separator | Grouping |
+//! | --- | --- | --- |
+//! | `de`, `it`, `es`, `pt`, `nl`, `da`, `el` | `.` | 3 |
+//! | `fr`, `sv`, `fi`, `pl`, `cs`, `ru`, `uk`, `tr` | space | 3 |
+//! | `hi`, `bn`, and `en-IN` | `,` | Indian (last 3, then 2) |
+//! | everything else (including `en-US`) | `,` | 3 |
+//!
+//! The sign is kept separate from the digits, so the minimum `Int` is
+//! formatted correctly (its absolute value does not fit in an `Int`).
+
+import locale_core
+
+/// Separator for a locale.
+export fn grouping_separator(value: locale_core::Locale) -> String:
+    let code = value.language
+    if code == "de" || code == "it" || code == "es" || code == "pt" || code == "nl" || code == "da" || code == "el":
+        "."
+    else:
+        if code == "fr" || code == "sv" || code == "fi" || code == "pl" || code == "cs" || code == "ru" || code == "uk" || code == "tr":
+            " "
+        else:
+            ","
+
+/// True when the locale uses Indian digit grouping.
+export fn uses_indian_grouping(value: locale_core::Locale) -> Bool:
+    if value.language == "hi" || value.language == "bn" || value.language == "mr" || value.language == "gu" || value.language == "ta" || value.language == "te" || value.language == "kn" || value.language == "ml" || value.language == "pa" || value.language == "ur":
+        true
+    else:
+        value.language == "en" && value.region == "IN"
+
+fn group_three(digits: String, separator: String) -> String:
+    var out = ""
+    var i = 0
+    while i < digits.length:
+        if i > 0 && (digits.length - i) % 3 == 0:
+            out = out + separator
+        out = out + "{digits[i]}"
+        i = i + 1
+    out
+
+fn group_indian(digits: String, separator: String) -> String:
+    var out = ""
+    var i = 0
+    while i < digits.length:
+        if i > 0:
+            let remaining = digits.length - i
+            if remaining == 3 || (remaining > 3 && (remaining - 3) % 2 == 0):
+                out = out + separator
+        out = out + "{digits[i]}"
+        i = i + 1
+    out
+
+/// Format `value` with the locale's grouping.
+export fn format_number(value: Int, locale: locale_core::Locale) -> String:
+    let text = "{value}"
+    var sign = ""
+    var start = 0
+    if text[0] == '-':
+        sign = "-"
+        start = 1
+    var digits = ""
+    var i = start
+    while i < text.length:
+        digits = digits + "{text[i]}"
+        i = i + 1
+    let separator = grouping_separator(locale)
+    if uses_indian_grouping(locale):
+        sign + group_indian(digits, separator)
+    else:
+        sign + group_three(digits, separator)

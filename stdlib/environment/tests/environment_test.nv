@@ -1,0 +1,205 @@
+//! Environment as an explicit value: key validation, get/set/remove,
+//! directory updates, home lookup, snapshot/restore and rendering.
+
+import environment
+
+fn sample() -> environment::Environment:
+    environment::Environment {
+        vars: [["PATH", "/bin"], ["HOME", "/home/user"], ["MODE", "test"]],
+        cwd: "/work"
+    }
+
+fn expect_key(key: String) -> String:
+    match environment::validate_key(key):
+        Ok(value): value
+        Err(e): panic("expected a valid key: {e}")
+
+fn test_validate_key():
+    assert(environment::is_valid_key("PATH"), "PATH is valid")
+    assert(environment::is_valid_key("A"), "single letter is valid")
+    assert(!environment::is_valid_key(""), "empty is invalid")
+    assert(!environment::is_valid_key("A=B"), "= is invalid")
+
+    match environment::validate_key(""):
+        Ok(_): assert(false, "empty key accepted")
+        Err(e): assert(e.length > 0, "empty key message")
+
+    match environment::validate_key("A=B"):
+        Ok(_): assert(false, "key with = accepted")
+        Err(e): assert(e.length > 0, "= key message")
+
+    assert(expect_key("VALID") == "VALID", "valid key is returned unchanged")
+    println("validate_key: ok")
+
+fn test_get():
+    let env = sample()
+    match environment::get(env, "PATH"):
+        Some(value): assert(value == "/bin", "PATH value")
+        None: assert(false, "PATH missing")
+    match environment::get(env, "MISSING"):
+        Some(_): assert(false, "missing key present")
+        None: assert(true, "missing key absent")
+
+    let duplicate = environment::Environment {
+        vars: [["K", "first"], ["K", "second"]],
+        cwd: ""
+    }
+    match environment::get(duplicate, "K"):
+        Some(value): assert(value == "first", "first duplicate wins")
+        None: assert(false, "duplicate missing")
+
+    let malformed = environment::Environment { vars: [["K"], ["K", "ok"]], cwd: "" }
+    match environment::get(malformed, "K"):
+        Some(value): assert(value == "ok", "malformed pair skipped")
+        None: assert(false, "well-formed pair missing")
+    println("get: ok")
+
+fn test_set():
+    let env = sample()
+    match environment::set(env, "MODE", "release"):
+        Ok(next):
+            assert(environment::variable_count(next) == 3, "replace keeps count")
+            match environment::get(next, "MODE"):
+                Some(value): assert(value == "release", "MODE replaced")
+                None: assert(false, "MODE lost")
+            assert(environment::current_dir(next) == "/work", "cwd preserved")
+        Err(e): panic("set existing failed: {e}")
+
+    let env2 = sample()
+    match environment::set(env2, "NEW", "value"):
+        Ok(next):
+            assert(environment::variable_count(next) == 4, "append grows")
+            match environment::get(next, "NEW"):
+                Some(value): assert(value == "value", "NEW appended")
+                None: assert(false, "NEW lost")
+        Err(e): panic("set new failed: {e}")
+
+    let env3 = sample()
+    match environment::set(env3, "BAD=KEY", "value"):
+        Ok(_): assert(false, "invalid key accepted")
+        Err(e): assert(e.length > 0, "invalid key message")
+    println("set: ok")
+
+fn test_remove():
+    let duplicated = environment::Environment {
+        vars: [["K", "one"], ["J", "keep"], ["K", "two"]],
+        cwd: "/x"
+    }
+    match environment::remove(duplicated, "K"):
+        Ok(next):
+            assert(environment::variable_count(next) == 1, "all K removed")
+            match environment::get(next, "K"):
+                Some(_): assert(false, "K survived")
+                None: assert(true, "K removed")
+            match environment::get(next, "J"):
+                Some(value): assert(value == "keep", "J kept")
+                None: assert(false, "J lost")
+            assert(environment::current_dir(next) == "/x", "cwd preserved")
+        Err(e): panic("remove failed: {e}")
+
+    let env = sample()
+    match environment::remove(env, "ABSENT"):
+        Ok(next): assert(environment::variable_count(next) == 3, "absent removal is a no-op")
+        Err(e): panic("remove absent failed: {e}")
+
+    let env2 = sample()
+    match environment::remove(env2, "A=B"):
+        Ok(_): assert(false, "invalid key accepted")
+        Err(e): assert(e.length > 0, "invalid key message")
+    println("remove: ok")
+
+fn test_variables_and_dir():
+    let env = sample()
+    assert(environment::variables(env).length == 3, "variables")
+    assert(environment::variable_count(env) == 3, "variable count")
+    assert(environment::current_dir(env) == "/work", "current dir")
+
+    match environment::set_current_dir(env, "/next"):
+        Ok(next):
+            assert(environment::current_dir(next) == "/next", "dir updated")
+            assert(environment::variable_count(next) == 3, "vars preserved")
+        Err(e): panic("set_current_dir failed: {e}")
+
+    let env2 = sample()
+    match environment::set_current_dir(env2, ""):
+        Ok(_): assert(false, "empty dir accepted")
+        Err(e): assert(e.length > 0, "empty dir message")
+    println("variables and directory: ok")
+
+fn test_args():
+    match environment::args():
+        Ok(_): assert(false, "args must be an explicit error in this runtime")
+        Err(e): assert(e.length > 0, "args error is documented")
+    println("args: ok")
+
+fn test_home_dir():
+    let both = environment::Environment {
+        vars: [["HOME", "/home/first"], ["USERPROFILE", "C:/Users/second"]],
+        cwd: ""
+    }
+    match environment::home_dir(both):
+        Some(path): assert(path == "/home/first", "HOME wins")
+        None: assert(false, "HOME missing")
+
+    let windows = environment::Environment {
+        vars: [["USERPROFILE", "C:/Users/second"]],
+        cwd: ""
+    }
+    match environment::home_dir(windows):
+        Some(path): assert(path == "C:/Users/second", "USERPROFILE fallback")
+        None: assert(false, "USERPROFILE missing")
+
+    let empty_value = environment::Environment { vars: [["HOME", ""]], cwd: "" }
+    match environment::home_dir(empty_value):
+        Some(_): assert(false, "empty HOME treated as a path")
+        None: assert(true, "empty HOME is absent")
+
+    let none = environment::Environment { vars: [], cwd: "" }
+    match environment::home_dir(none):
+        Some(_): assert(false, "home invented")
+        None: assert(true, "no home")
+    println("home_dir: ok")
+
+fn test_snapshot_restore():
+    let env = sample()
+    let saved = environment::snapshot(env)
+    assert(environment::equal(saved, env), "snapshot equals the source")
+
+    match environment::set(saved, "MODE", "changed"):
+        Ok(changed):
+            assert(!environment::equal(changed, env), "changed differs")
+            match environment::get(env, "MODE"):
+                Some(value): assert(value == "test", "source untouched")
+                None: assert(false, "source MODE lost")
+        Err(e): panic("set on snapshot failed: {e}")
+
+    let env2 = sample()
+    let restored = environment::restore(environment::snapshot(env2))
+    assert(environment::equal(restored, env2), "restore returns the snapshot")
+    println("snapshot/restore: ok")
+
+fn test_equal_and_describe():
+    assert(environment::equal(environment::empty(), environment::empty()), "empty equals empty")
+
+    let a = environment::Environment { vars: [["A", "1"]], cwd: "/x" }
+    let b = environment::Environment { vars: [["A", "1"]], cwd: "/x" }
+    let c = environment::Environment { vars: [["A", "2"]], cwd: "/x" }
+    let d = environment::Environment { vars: [["A", "1"]], cwd: "/y" }
+    assert(environment::equal(a, b), "same values are equal")
+    assert(!environment::equal(b, c), "different values differ")
+    assert(!environment::equal(c, d), "different dirs differ")
+
+    let empty_text = environment::describe(environment::empty())
+    assert(empty_text == "Environment \{ cwd: ``, variables: 0 \}", "empty description")
+    println("equal/describe: ok")
+
+fn main():
+    test_validate_key()
+    test_get()
+    test_set()
+    test_remove()
+    test_variables_and_dir()
+    test_args()
+    test_home_dir()
+    test_snapshot_restore()
+    test_equal_and_describe()

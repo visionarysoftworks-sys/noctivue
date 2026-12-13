@@ -1,0 +1,38 @@
+//! Writer state: construction, position, byte order, buffer and clear.
+
+import endian
+import write
+import writer
+
+fn main():
+    let fresh = writer::new()
+    assert(writer::position(fresh) == 0, "new writer is empty")
+    assert(writer::current_endian(fresh) == endian::Little, "new writer is little-endian")
+    assert(writer::bytes(fresh).length == 0, "new writer has no bytes")
+
+    let big = writer::new_with_endian(endian::Big)
+    assert(writer::current_endian(big) == endian::Big, "explicit big endian")
+    let switched = writer::set_endian(big, endian::Little)
+    assert(writer::current_endian(switched) == endian::Little, "set_endian changes the order")
+
+    match write::write_u8(writer::new(), 7):
+        Ok(after):
+            assert(writer::position(after) == 1, "one byte written")
+            assert(writer::bytes(after).length == 1, "buffer holds the byte")
+            assert(writer::bytes(after)[0] == 7, "buffer holds the value")
+            let cleared = writer::clear(after)
+            assert(writer::position(cleared) == 0, "clear empties the buffer")
+            assert(writer::current_endian(cleared) == endian::Little, "clear keeps the order")
+        Err(e):
+            panic("write_u8 failed: " + e)
+
+    assert(endian::endian_name(endian::Little) == "little", "little name")
+    assert(endian::endian_name(endian::Big) == "big", "big name")
+    match endian::endian_from_name("big"):
+        Ok(parsed): assert(parsed == endian::Big, "parse big")
+        Err(e): panic("parse big failed: " + e)
+    match endian::endian_from_name("middle"):
+        Ok(_): panic("unknown endian name accepted")
+        Err(e): assert(e.length > 0, "unknown endian explains itself")
+    assert(endian::native_endian() == endian::Little, "documented platform rule")
+    println("writer: ok")

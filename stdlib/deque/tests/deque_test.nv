@@ -1,0 +1,126 @@
+//! `Deque` contract: both ends, peeks, rotation, emptiness and the
+//! documented error messages.
+
+import deque
+
+fn sample() -> deque::Deque:
+    var d = deque::new()
+    d = deque::push_back(d, 2)
+    d = deque::push_back(d, 3)
+    d = deque::push_front(d, 1)
+    d
+
+fn test_new():
+    let d = deque::new()
+    assert(deque::length(d) == 0, "new is empty")
+    assert(deque::is_empty(d), "new is empty")
+    assert(deque::to_array(d) == [], "new has no elements")
+    match deque::peek_front(d):
+        Some(_): assert(false, "empty front peek")
+        None: assert(true, "empty front peek is None")
+    match deque::peek_back(d):
+        Some(_): assert(false, "empty back peek")
+        None: assert(true, "empty back peek is None")
+    println("new: ok")
+
+fn test_from_array():
+    let d = deque::from_array([4, 5, 6])
+    assert(deque::length(d) == 3, "from_array keeps every element")
+    assert(deque::to_array(d) == [4, 5, 6], "from_array keeps the order")
+    match deque::peek_front(d):
+        Some(v): assert(v == 4, "first element is the front")
+        None: assert(false, "from_array front missing")
+    println("from_array: ok")
+
+fn test_push_order():
+    let d = sample()
+    assert(deque::to_array(d) == [1, 2, 3], "push_front and push_back compose")
+    assert(deque::length(d) == 3, "three elements")
+    println("push: ok")
+
+fn test_peek():
+    let d = sample()
+    match deque::peek_front(d):
+        Some(v): assert(v == 1, "front is 1")
+        None: assert(false, "front missing")
+    match deque::peek_back(d):
+        Some(v): assert(v == 3, "back is 3")
+        None: assert(false, "back missing")
+    println("peek: ok")
+
+fn test_pop_front():
+    let d = sample()
+    match deque::pop_front(d):
+        Ok(popped):
+            assert(popped.value == 1, "pop_front returns the front")
+            assert(deque::to_array(popped.deque) == [2, 3], "pop_front shortens the front")
+        Err(e): panic("pop_front failed: {e}")
+    match deque::pop_front(deque::new()):
+        Ok(_): assert(false, "pop_front on empty must fail")
+        Err(e): assert(e == "deque: cannot pop_front from an empty deque", "pop_front error message")
+    println("pop_front: ok")
+
+fn test_pop_back():
+    let d = sample()
+    match deque::pop_back(d):
+        Ok(popped):
+            assert(popped.value == 3, "pop_back returns the back")
+            assert(deque::to_array(popped.deque) == [1, 2], "pop_back shortens the back")
+        Err(e): panic("pop_back failed: {e}")
+    match deque::pop_back(deque::new()):
+        Ok(_): assert(false, "pop_back on empty must fail")
+        Err(e): assert(e == "deque: cannot pop_back from an empty deque", "pop_back error message")
+    println("pop_back: ok")
+
+fn test_drain():
+    var d = deque::from_array([1, 2, 3])
+    var front = 0
+    var back = 0
+    while !deque::is_empty(d):
+        match deque::pop_front(d):
+            Ok(popped):
+                front = front + popped.value
+                d = popped.deque
+            Err(e): panic("drain failed: {e}")
+    assert(front == 6, "drained everything from the front")
+    var e = deque::from_array([1, 2, 3])
+    while !deque::is_empty(e):
+        match deque::pop_back(e):
+            Ok(popped):
+                back = back + popped.value
+                e = popped.deque
+            Err(err): panic("drain failed: {err}")
+    assert(back == 6, "drained everything from the back")
+    println("drain: ok")
+
+fn test_rotate():
+    let d = deque::from_array([1, 2, 3, 4, 5])
+    assert(deque::to_array(deque::rotate(d, 2)) == [3, 4, 5, 1, 2], "rotate left by 2")
+    assert(deque::to_array(deque::rotate(d, -1)) == [5, 1, 2, 3, 4], "rotate right by 1")
+    assert(deque::to_array(deque::rotate(d, 0)) == [1, 2, 3, 4, 5], "rotate by 0 is a no-op")
+    assert(deque::to_array(deque::rotate(d, 5)) == [1, 2, 3, 4, 5], "rotate by length is a no-op")
+    assert(deque::to_array(deque::rotate(d, 7)) == [3, 4, 5, 1, 2], "rotate reduces modulo length")
+    assert(deque::to_array(deque::rotate(deque::new(), 3)) == [], "rotate on empty is empty")
+    println("rotate: ok")
+
+fn test_values_are_persistent():
+    let original = sample()
+    let pushed = deque::push_front(original, 0)
+    assert(deque::length(pushed) == 4, "the pushed copy is longer")
+    assert(deque::length(original) == 3, "the input is unchanged")
+    let rotated = deque::rotate(original, 1)
+    assert(deque::to_array(rotated) == [2, 3, 1], "the rotated copy")
+    assert(deque::to_array(original) == [1, 2, 3], "rotate leaves the input unchanged")
+    println("persistent values: ok")
+
+fn main():
+    test_new()
+    test_from_array()
+    test_push_order()
+    test_peek()
+    test_pop_front()
+    test_pop_back()
+    test_drain()
+    test_rotate()
+    test_values_are_persistent()
+    println("deque tests passed")

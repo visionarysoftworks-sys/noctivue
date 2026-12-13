@@ -1,0 +1,10 @@
+//! The `main` barrel forwards the `effect` and `effect_set` namespaces.
+
+import main
+
+fn main():
+    assert(main::effect::is_known_effect("io"), "barrel predicate")
+    let empty = main::effect_set::empty()
+    let shown = main::effect_set::describe(empty)
+    assert(shown == "EffectSet(empty)", "barrel describe")
+    assert(main::api::package_name() == "effect-tracking", "barrel api")

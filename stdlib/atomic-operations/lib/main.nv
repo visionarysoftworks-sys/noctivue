@@ -1,7 +1,16 @@
 //! `atomic-operations` public surface. Import this barrel, not `api` directly.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! - `atomic`: `AtomicInt` / `AtomicBool` cells, load/store, arithmetic,
+//!   compare-and-exchange and swap.
+//! - `order`: the `MemoryOrder` vocabulary and its names.
+//! - `api`: package metadata.
+//!
+//! This is a SEMANTICS MODEL, not hardware atomics: values are immutable and
+//! every operation returns a fresh cell. No shared memory or reordering is
+//! modeled. See `atomic.nv` and the README.
 
 import api
+import order
+import atomic
 
 export *

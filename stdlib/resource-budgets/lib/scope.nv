@@ -1,0 +1,52 @@
+//! scope - carving a child budget out of a parent.
+//!
+//! There is no ambient budget and no mutation, so `with_budget` returns a
+//! **value pair**: the parent with the child's allowance deducted, and the
+//! child budget that may now be spent. When the child is done, the caller can
+//! `release` what it did not use back into the parent.
+
+import budget
+
+/// The two budgets produced by `with_budget`: what the parent has left and
+/// what the child may spend.
+export struct BudgetScope:
+    parent: budget::Budget
+    child: budget::Budget
+
+/// Carve `limit` out of `parent`.
+///
+/// Checked per resource: both budgets must be valid (non-negative) and every
+/// requested field must fit in the parent's remaining allowance. On success
+/// the parent is returned with exactly `limit` deducted and the child holds
+/// exactly `limit`.
+export fn with_budget(parent: budget::Budget, limit: budget::Budget) -> Result<BudgetScope, String>:
+    if !budget::is_valid(parent):
+        Err("parent budget is invalid")
+    else:
+        if !budget::is_valid(limit):
+            Err("requested budget is invalid")
+        else:
+            var fits = parent.memory >= limit.memory
+            fits = fits && parent.time >= limit.time
+            fits = fits && parent.handles >= limit.handles
+            if !fits:
+                Err("requested budget exceeds the parent's remaining allowance")
+            else:
+                let rest = budget::Budget { memory: parent.memory - limit.memory, time: parent.time - limit.time, handles: parent.handles - limit.handles }
+                let child = budget::Budget { memory: limit.memory, time: limit.time, handles: limit.handles }
+                Ok(BudgetScope { parent: rest, child: child })
+
+/// The parent budget after the child's allowance was deducted.
+export fn parent_of(pair: BudgetScope) -> budget::Budget:
+    pair.parent
+
+/// The child budget that may be spent.
+export fn child_of(pair: BudgetScope) -> budget::Budget:
+    pair.child
+
+/// Deterministic rendering:
+/// `BudgetScope(parent=Budget(...), child=Budget(...))`.
+export fn describe_pair(pair: BudgetScope) -> String:
+    let parent_text = budget::snapshot(pair.parent)
+    let child_text = budget::snapshot(pair.child)
+    "BudgetScope(parent={parent_text}, child={child_text})"

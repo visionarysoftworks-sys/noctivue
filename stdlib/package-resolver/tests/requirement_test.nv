@@ -1,0 +1,40 @@
+//! Requirement contract: exact and caret matching, including the 0.x
+//! caret rules, and the quiet unknown-kind case.
+
+import requirement
+import version
+
+fn v(text: String) -> version::Version:
+    match version::parse_version(text):
+        Ok(value): value
+        Err(e): panic("bad version {text}: {e}")
+
+fn req(name: String, kind: String, text: String) -> requirement::Requirement:
+    requirement::Requirement { name: name, kind: kind, version: v(text) }
+
+fn main():
+    // Exact.
+    assert(requirement::satisfies(v("1.2.3"), req("a", "=", "1.2.3")), "exact match")
+    assert(!requirement::satisfies(v("1.2.4"), req("a", "=", "1.2.3")), "exact mismatch")
+
+    // Caret on a non-zero major.
+    assert(requirement::satisfies(v("1.9.0"), req("a", "^", "1.2.3")), "caret admits later minor")
+    assert(!requirement::satisfies(v("2.0.0"), req("a", "^", "1.2.3")), "caret stops before next major")
+    assert(!requirement::satisfies(v("1.2.2"), req("a", "^", "1.2.3")), "caret is inclusive at the base")
+
+    // Caret on 0.x caps the minor; on 0.0.x it is effectively exact.
+    assert(requirement::satisfies(v("0.2.9"), req("a", "^", "0.2.3")), "0.x caret same minor")
+    assert(!requirement::satisfies(v("0.3.0"), req("a", "^", "0.2.3")), "0.x caret stops at next minor")
+    assert(requirement::satisfies(v("0.0.1"), req("a", "^", "0.0.1")), "0.0.x caret exact match")
+    assert(!requirement::satisfies(v("0.0.2"), req("a", "^", "0.0.1")), "0.0.x caret stops at next patch")
+
+    // An unsupported kind matches nothing.
+    assert(!requirement::satisfies(v("1.2.3"), req("a", "~", "1.2.3")), "unknown kind is false")
+
+    // Rendering.
+    let text = requirement::requirement_text(req("app", "^", "1.2.3"))
+    assert(text == "app ^1.2.3", "requirement text")
+    let cand = requirement::Candidate { name: "app", version: v("1.5.0") }
+    assert(requirement::candidate_text(cand) == "app 1.5.0", "candidate text")
+
+    println("requirement tests passed")

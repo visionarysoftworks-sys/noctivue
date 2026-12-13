@@ -1,0 +1,222 @@
+//! Growable, indexable sequence of `Int`.
+//!
+//! `ArrayList` is the stdlib foundation dynamic array. The language does not
+//! reliably monomorphise generic functions, so this package is deliberately
+//! **monomorphic over `Int`** (`ArrayList<T>` in the blueprint becomes
+//! `ArrayList` here). The same design carries over to any concrete element
+//! type by duplicating the module, which is the pattern used elsewhere in the
+//! stdlib.
+//!
+//! ## Value semantics
+//!
+//! An `ArrayList` is a plain value: every operation returns a fresh list and
+//! never changes its input. Operations that both produce a value and shorten
+//! the list return a small carrier struct ([`Removed`]) instead of a tuple,
+//! because the language has no tuple destructuring.
+//!
+//! ## Capacity
+//!
+//! `capacity` is the list's tracked logical capacity, not an observable
+//! property of the runtime list. `push` doubles it when full (starting at 1),
+//! `reserve` raises it to at least `length + additional`, `shrink` sets it to
+//! `length`, and `clear` keeps it. A user can rely on
+//! `capacity >= length` after every operation.
+//!
+//! ## Complexity
+//!
+//! | operation | cost |
+//! | --- | --- |
+//! | `length`, `capacity`, `get`, `set` | O(1) |
+//! | `push`, `pop` | O(n) rebuild in this implementation |
+//! | `insert`, `remove`, `slice`, `to_array` | O(n) |
+//! | `reserve`, `shrink`, `clear` | O(1) |
+//!
+//! The runtime list is a value, so a "rebuild" copies the kept elements. That
+//! is the cost of persistent semantics on this runtime; it keeps every
+//! operation free of aliasing surprises.
+//!
+//! ## Errors
+//!
+//! `get` and `pop` are total and report absence with `None`.
+//! `set`, `insert`, `remove` and `slice` reject invalid indexes with an `Err`
+//! that names the operation, the index and the length. Negative indexes are
+//! always invalid; `insert` additionally accepts `index == length` (an
+//! append).
+
+/// A growable sequence of `Int`.
+export struct ArrayList:
+    items: [Int]
+    capacity: Int
+
+/// The element taken out of a list, plus the shortened list.
+export struct Removed:
+    value: Int
+    list: ArrayList
+
+/// An empty list with capacity 0.
+export fn new() -> ArrayList:
+    ArrayList { items: [], capacity: 0 }
+
+/// An empty list that can hold `capacity` elements before the first growth.
+/// A negative request is treated as 0.
+export fn with_capacity(capacity: Int) -> ArrayList:
+    var requested = capacity
+    if requested < 0:
+        requested = 0
+    ArrayList { items: [], capacity: requested }
+
+/// Number of elements.
+export fn length(list: ArrayList) -> Int:
+    list.items.length
+
+/// True when the list holds no elements.
+export fn is_empty(list: ArrayList) -> Bool:
+    list.items.length == 0
+
+/// Tracked logical capacity. Always at least `length`.
+export fn capacity(list: ArrayList) -> Int:
+    list.capacity
+
+/// Append `value`, growing the capacity (doubling, starting at 1) when full.
+export fn push(list: ArrayList, value: Int) -> ArrayList:
+    let current_capacity = list.capacity
+    let current_length = list.items.length
+    var items = list.items
+    var next_capacity = current_capacity
+    if current_length >= current_capacity:
+        next_capacity = grow(current_capacity)
+    items = list_append_builtin(items, value)
+    ArrayList { items: items, capacity: next_capacity }
+
+/// Remove and return the last element, or `None` when empty.
+export fn pop(list: ArrayList) -> Option<Removed>:
+    let current_capacity = list.capacity
+    let source = list.items
+    let current_length = source.length
+    if current_length == 0:
+        None
+    else:
+        let value = source[current_length - 1]
+        var kept: [Int] = []
+        var i = 0
+        while i < current_length - 1:
+            kept = list_append_builtin(kept, source[i])
+            i = i + 1
+        Some(Removed { value: value, list: ArrayList { items: kept, capacity: current_capacity } })
+
+/// Element at `index`, or `None` when the index is negative or past the end.
+export fn get(list: ArrayList, index: Int) -> Option<Int>:
+    if index < 0:
+        None
+    else:
+        if index >= list.items.length:
+            None
+        else:
+            Some(list.items[index])
+
+/// Replace the element at `index`. Errors on an invalid index.
+export fn set(list: ArrayList, index: Int, value: Int) -> Result<ArrayList, String>:
+    let current_capacity = list.capacity
+    let source = list.items
+    let current_length = source.length
+    if index < 0 || index >= current_length:
+        Err(out_of_range("set", index, current_length))
+    else:
+        var items = source
+        items[index] = value
+        Ok(ArrayList { items: items, capacity: current_capacity })
+
+/// Insert `value` before `index`. `index == length` appends. Errors on an
+/// invalid index.
+export fn insert(list: ArrayList, index: Int, value: Int) -> Result<ArrayList, String>:
+    let current_capacity = list.capacity
+    let source = list.items
+    let current_length = source.length
+    if index < 0 || index > current_length:
+        Err(out_of_range("insert", index, current_length))
+    else:
+        var items: [Int] = []
+        var i = 0
+        while i < current_length:
+            if i == index:
+                items = list_append_builtin(items, value)
+            items = list_append_builtin(items, source[i])
+            i = i + 1
+        if index == current_length:
+            items = list_append_builtin(items, value)
+        var next_capacity = current_capacity
+        if current_length >= current_capacity:
+            next_capacity = grow(current_capacity)
+        Ok(ArrayList { items: items, capacity: next_capacity })
+
+/// Remove the element at `index`, returning it with the shortened list.
+/// Errors on an invalid index.
+export fn remove(list: ArrayList, index: Int) -> Result<Removed, String>:
+    let current_capacity = list.capacity
+    let source = list.items
+    let current_length = source.length
+    if index < 0 || index >= current_length:
+        Err(out_of_range("remove", index, current_length))
+    else:
+        let value = source[index]
+        var kept: [Int] = []
+        var i = 0
+        while i < current_length:
+            if i != index:
+                kept = list_append_builtin(kept, source[i])
+            i = i + 1
+        Ok(Removed { value: value, list: ArrayList { items: kept, capacity: current_capacity } })
+
+/// Ensure room for `additional` more elements. Negative requests do nothing.
+export fn reserve(list: ArrayList, additional: Int) -> ArrayList:
+    let current_capacity = list.capacity
+    let current_length = list.items.length
+    var next_capacity = current_capacity
+    if additional > 0:
+        let target = current_length + additional
+        if target > current_capacity:
+            next_capacity = target
+    ArrayList { items: list.items, capacity: next_capacity }
+
+/// Drop spare capacity: the result's capacity equals its length.
+export fn shrink(list: ArrayList) -> ArrayList:
+    let current_length = list.items.length
+    ArrayList { items: list.items, capacity: current_length }
+
+/// Copy of the elements in `start .. end` (end exclusive).
+/// Errors when `start < 0`, `end > length` or `start > end`.
+export fn slice(list: ArrayList, start: Int, end: Int) -> Result<[Int], String>:
+    let source = list.items
+    let current_length = source.length
+    if start < 0 || end > current_length || start > end:
+        Err(invalid_range(start, end, current_length))
+    else:
+        var out: [Int] = []
+        var i = start
+        while i < end:
+            out = list_append_builtin(out, source[i])
+            i = i + 1
+        Ok(out)
+
+/// All elements as a plain array.
+export fn to_array(list: ArrayList) -> [Int]:
+    list.items
+
+/// Remove every element, keeping the capacity.
+export fn clear(list: ArrayList) -> ArrayList:
+    let current_capacity = list.capacity
+    ArrayList { items: [], capacity: current_capacity }
+
+// ── internals ───────────────────────────────────────────────────────────────
+
+fn grow(current: Int) -> Int:
+    if current == 0:
+        1
+    else:
+        current * 2
+
+fn out_of_range(operation: String, index: Int, current_length: Int) -> String:
+    "array-list: {operation} index {index} is out of range for length {current_length}"
+
+fn invalid_range(start: Int, end: Int, current_length: Int) -> String:
+    "array-list: slice {start}..{end} is invalid for length {current_length}"

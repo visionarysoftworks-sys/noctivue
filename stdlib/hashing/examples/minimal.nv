@@ -1,0 +1,25 @@
+//! Minimal `hashing` usage: the same input through both algorithms.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import algorithm
+import hash
+import text
+
+fn bytes(text_value: String) -> [Int]:
+    match text::ascii_bytes(text_value):
+        Ok(value): value
+        Err(message): panic(message)
+
+fn show(label: String, algo: algorithm::HashAlgorithm, input: String):
+    let digest = hash::hash_hex(algo, bytes(input))
+    println("{label}: {digest}")
+
+fn main():
+    let sha_name = algorithm::algorithm_name(algorithm::Sha256)
+    let fnv_name = algorithm::algorithm_name(algorithm::Fnv1a64)
+    println("algorithms: {sha_name}, {fnv_name}")
+
+    show("sha256 empty", algorithm::Sha256, "")
+    show("sha256 abc", algorithm::Sha256, "abc")
+    show("fnv empty", algorithm::Fnv1a64, "")
+    show("fnv abc", algorithm::Fnv1a64, "abc")

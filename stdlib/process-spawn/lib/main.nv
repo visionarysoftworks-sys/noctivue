@@ -1,7 +1,14 @@
-//! `process-spawn` public surface. Import this barrel, not `api` directly.
+//! `process-spawn` public surface. Import this barrel, not a module directly.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! - `command` - `Command` as an explicit value with validated builders;
+//! - `process` - `ProcessId`, `ExitStatus`, `Output`, the real blocking
+//!   `output`, and documented refusals for spawn/wait/kill/terminate;
+//! - `api` - package metadata.
+//!
+//! No OS handle or global state lives here.
 
 import api
+import command
+import process
 
 export *

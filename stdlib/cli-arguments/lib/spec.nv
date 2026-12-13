@@ -1,0 +1,64 @@
+//! cli-arguments/spec - the declarative option schema.
+//!
+//! An [`ArgSpec`] describes one option. [`Specs`] is the ordered schema a
+//! parser is given; order is preserved everywhere (help text, lookups) so
+//! two runs of the same program produce identical output.
+//!
+//! An option is matched by its `long` name (`--name`) or its `short` name
+//! (`-n`). Both are plain strings: an empty `short` means "long only". The
+//! `name` field is the stable key stored in parse results and used by
+//! `flag` / `value` queries; it is independent of the spellings so an
+//! option can be renamed on the command line without breaking callers.
+
+export struct ArgSpec:
+    name: String
+    short: String
+    long: String
+    takes_value: Bool
+    required: Bool
+
+/// An ordered option schema.
+export struct Specs:
+    specs: [ArgSpec]
+
+/// Wrap an ordered list of specs.
+export fn specs(items: [ArgSpec]) -> Specs:
+    Specs { specs: items }
+
+/// Number of declared options.
+export fn spec_count(value: Specs) -> Int:
+    value.specs.length
+
+/// The spec whose `long` spelling is `long`, if any.
+export fn find_long(value: Specs, long: String) -> Option<ArgSpec>:
+    var found: Option<ArgSpec> = None
+    var i = 0
+    while i < value.specs.length:
+        let item = value.specs[i]
+        if item.long == long:
+            found = Some(item)
+        i = i + 1
+    found
+
+/// The spec whose `short` spelling is `short`, if any. An empty `short`
+/// never matches.
+export fn find_short(value: Specs, short: String) -> Option<ArgSpec>:
+    var found: Option<ArgSpec> = None
+    var i = 0
+    while i < value.specs.length:
+        let item = value.specs[i]
+        if short != "" && item.short == short:
+            found = Some(item)
+        i = i + 1
+    found
+
+/// The spec whose stable `name` is `name`, if any.
+export fn find_name(value: Specs, name: String) -> Option<ArgSpec>:
+    var found: Option<ArgSpec> = None
+    var i = 0
+    while i < value.specs.length:
+        let item = value.specs[i]
+        if item.name == name:
+            found = Some(item)
+        i = i + 1
+    found

@@ -1,8 +1,8 @@
-//! Deadline Propagation - declared foundation surface.
+//! Deadline Propagation package metadata.
 //!
-//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
-//! planned primitive list; implementations land here module by module and the
-//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+//! The implementation lives in `deadline.nv` (absolute deadlines and their
+//! arithmetic) and `scope.nv` (scope pairs, propagation and sub-timeouts).
+//! `main.nv` is the barrel.
 
 export fn package_name() -> String:
     "deadline-propagation"
@@ -10,15 +10,16 @@ export fn package_name() -> String:
 export fn package_priority() -> String:
     "P0 - Launch critical"
 
-/// Planned primitives, in contract order.
+/// Implemented primitives, in contract order.
 export fn capabilities() -> [String]:
     [
-        "Deadline",
-        "expired(deadline)",
-        "remaining(deadline)",
-        "with_deadline(scope, deadline)",
-        "propagate(parent, child)",
-        "sub_timeout(deadline, duration)"
+        "Deadline \{ at \}",
+        "never / at / tick / is_never",
+        "expired / remaining",
+        "with_deadline (DeadlineScope value pair)",
+        "propagate (child = min parent/child)",
+        "sub_timeout (checked)",
+        "min_deadline / describe"
     ]
 
 export fn capability_count() -> Int:

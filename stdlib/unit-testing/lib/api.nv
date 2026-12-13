@@ -1,8 +1,5 @@
-//! Unit Testing - declared foundation surface.
-//!
-//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
-//! planned primitive list; implementations land here module by module and the
-//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+//! unit-testing/api - package metadata and the implemented primitive
+//! surface. The contract is frozen in `docs/STDLIB_FOUNDATION.md`.
 
 export fn package_name() -> String:
     "unit-testing"
@@ -10,16 +7,19 @@ export fn package_name() -> String:
 export fn package_priority() -> String:
     "P0 - Launch critical"
 
-/// Planned primitives, in contract order.
+/// Implemented primitives, in contract order.
 export fn capabilities() -> [String]:
     [
-        "TestSuite",
-        "test_case(name, body)",
-        "run / run_filtered",
-        "TestReport \{ passed, failed, skipped \}",
-        "assert helpers",
-        "temporary_directory",
-        "deterministic output"
+        "TestCase(name, passed) / test_case(name, passed) -> Result<TestCase, String>",
+        "TestSuite(cases) / empty_suite() / add(suite, case) -> Result<TestSuite, String>",
+        "TestReport(passed, failed, skipped, failures)",
+        "run(suite) -> TestReport (contract name; call run_suite - the builtin run shadows it)",
+        "run_suite(suite) -> TestReport",
+        "run_filtered(suite, filter) -> TestReport",
+        "summarize(report) -> String",
+        "is_success(report) -> Bool",
+        "temporary_directory(name) -> Result<String, String>",
+        "skip(name, reason) -> TestCase (a passing case marked `[skip] `)"
     ]
 
 export fn capability_count() -> Int:

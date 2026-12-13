@@ -1,7 +1,23 @@
-//! `structured-logging` public surface. Import this barrel, not `api` directly.
+//! `structured-logging` public surface. Import this barrel, not a module
+//! directly.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! - `level`: `Level`, names, ranks and parsing.
+//! - `field`: `Field` and accessors.
+//! - `event`: `Event`, validated construction and `with_field`.
+//! - `sink`: the accumulating `Sink` and `count_by_level`.
+//! - `filter`: severity filtering.
+//! - `render`: deterministic text and escaped JSON.
+//! - `api`: package metadata and the implemented capability list.
+//!
+//! No clock, environment or global sink lives here: timestamps are values
+//! supplied by the caller, so output is deterministic.
 
 import api
+import event
+import field
+import filter
+import level
+import render
+import sink
 
 export *

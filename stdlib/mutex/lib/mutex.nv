@@ -1,0 +1,159 @@
+//! mutex - the modeled mutual-exclusion cell.
+//!
+//! ## A value model, not an OS lock
+//!
+//! `Mutex` is plain data: `{ locked, poison, owner }`. `lock` does not block -
+//! it either acquires immediately or returns `Err`. There is no wait queue, no
+//! fairness policy and no thread. A real adapter owns those concerns and must
+//! preserve the rules modeled here:
+//!
+//! - only one owner holds the mutex at a time;
+//! - only the holder's guard can unlock it;
+//! - a poisoned mutex refuses new locks until it is cleared.
+//!
+//! ## Poison
+//!
+//! A mutex is poisoned when its holder failed while holding it. `poison`
+//! models that: it marks the mutex poisoned and releases the lock (the
+//! holder's guard is gone). Every later `lock` / `try_lock` fails until
+//! `clear_poison` is called, so the next owner consciously accepts the
+//! possibly inconsistent state guarded by the mutex.
+//!
+//! ## Timeouts
+//!
+//! `lock_timeout` is an adapter concern: a value model never waits. See
+//! `lock_timeout_note`.
+
+import guard
+
+/// A modeled mutex: whether it is held, whether it is poisoned, and by whom.
+///
+/// `owner` is `-1` while unlocked.
+export struct Mutex:
+    locked: Bool
+    poison: Bool
+    owner: Int
+
+/// A successful acquisition: the guard that authorizes unlocking, plus the
+/// locked mutex that must be threaded forward.
+export struct Locked:
+    guard: guard::Guard
+    mutex: Mutex
+
+/// A fresh unlocked, unpoisoned mutex.
+export fn new_mutex() -> Mutex:
+    Mutex { locked: false, poison: false, owner: 0 - 1 }
+
+/// Acquire the mutex for `owner`.
+///
+/// Fails when the owner is negative, when the mutex is poisoned, or when it is
+/// already locked (`lock` would wait in a real adapter; the value model has
+/// nothing to wait for, so it reports the current owner instead).
+export fn lock(cell: Mutex, owner: Int) -> Result<Locked, String>:
+    if owner < 0:
+        Err("mutex owner must be non-negative: {owner}")
+    else:
+        if cell.poison:
+            Err("mutex is poisoned; clear the poison before locking")
+        else:
+            if cell.locked:
+                Err("mutex is already locked by owner {cell.owner}")
+            else:
+                match guard::guard(owner):
+                    Ok(held):
+                        let locked_cell = Mutex { locked: true, poison: false, owner: owner }
+                        let acquired = Locked { guard: held, mutex: locked_cell }
+                        Ok(acquired)
+                    Err(e):
+                        Err(e)
+
+/// Acquire the mutex only if it is free right now.
+///
+/// Never waits, by definition: a locked or poisoned mutex is an error. The
+/// rules are otherwise identical to `lock`.
+export fn try_lock(cell: Mutex, owner: Int) -> Result<Locked, String>:
+    if owner < 0:
+        Err("mutex owner must be non-negative: {owner}")
+    else:
+        if cell.poison:
+            Err("mutex is poisoned; clear the poison before locking")
+        else:
+            if cell.locked:
+                Err("mutex is locked; try_lock does not wait")
+            else:
+                match guard::guard(owner):
+                    Ok(held):
+                        let locked_cell = Mutex { locked: true, poison: false, owner: owner }
+                        let acquired = Locked { guard: held, mutex: locked_cell }
+                        Ok(acquired)
+                    Err(e):
+                        Err(e)
+
+/// Release the mutex held by `held`.
+///
+/// Fails when the guard is inactive, when the mutex is not locked, or when the
+/// guard's owner is not the current owner. The poison flag is preserved: an
+/// unlock never hides a poisoned section.
+export fn unlock(cell: Mutex, held: guard::Guard) -> Result<Mutex, String>:
+    let held_owner = held.owner
+    let active = guard::is_active(held)
+    if !active:
+        Err("guard is not active")
+    else:
+        if !cell.locked:
+            Err("mutex is not locked")
+        else:
+            if held_owner != cell.owner:
+                Err("guard owner {held_owner} does not match mutex owner {cell.owner}")
+            else:
+                let released = Mutex { locked: false, poison: cell.poison, owner: 0 - 1 }
+                Ok(released)
+
+/// True while the mutex is held.
+export fn is_locked(cell: Mutex) -> Bool:
+    cell.locked
+
+/// True when the mutex is poisoned.
+export fn is_poisoned(cell: Mutex) -> Bool:
+    cell.poison
+
+/// The current owner, or `None` while unlocked.
+export fn owner_of(cell: Mutex) -> Option<Int>:
+    if cell.locked:
+        Some(cell.owner)
+    else:
+        None
+
+/// Mark the mutex poisoned and release it, modeling a holder that failed.
+///
+/// Idempotent: poisoning an already poisoned mutex returns an equal value.
+export fn poison(cell: Mutex) -> Mutex:
+    Mutex { locked: false, poison: true, owner: 0 - 1 }
+
+/// Clear the poison flag, keeping the lock state unchanged.
+export fn clear_poison(cell: Mutex) -> Mutex:
+    Mutex { locked: cell.locked, poison: false, owner: cell.owner }
+
+/// One-line form:
+/// `Mutex(unlocked)`, `Mutex(locked by 3)`, `Mutex(poisoned)` or
+/// `Mutex(poisoned, locked by 3)`.
+export fn describe(cell: Mutex) -> String:
+    if cell.poison:
+        if cell.locked:
+            "Mutex(poisoned, locked by {cell.owner})"
+        else:
+            "Mutex(poisoned)"
+    else:
+        if cell.locked:
+            "Mutex(locked by {cell.owner})"
+        else:
+            "Mutex(unlocked)"
+
+/// Why `lock_timeout` is not a function here.
+///
+/// A timeout needs something to wait on. This value model has no scheduler
+/// and no threads, so a timeout would be a no-op that lies. A real adapter
+/// implements it by waiting at most `timeout_ticks` for the lock and then
+/// returning an error without acquiring.
+export fn lock_timeout_note() -> String:
+    "lock_timeout is an adapter concern: the value model never waits"

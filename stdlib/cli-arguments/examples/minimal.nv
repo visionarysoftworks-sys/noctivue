@@ -1,0 +1,49 @@
+//! Minimal `cli-arguments` usage: declare a schema, parse a line, query it,
+//! and print the generated help.
+//!
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import help
+import parse
+import query
+import spec
+
+fn schema() -> spec::Specs:
+    var items: [spec::ArgSpec] = []
+    items = list_append_builtin(items, spec::ArgSpec { name: "verbose", short: "v", long: "verbose", takes_value: false, required: false })
+    items = list_append_builtin(items, spec::ArgSpec { name: "output", short: "o", long: "output", takes_value: true, required: false })
+    spec::specs(items)
+
+fn args() -> [String]:
+    ["--output", "build/app", "-v", "src/main.nv"]
+
+fn main():
+    match parse::parse(args(), schema()):
+        Ok(parsed):
+            let verbose = query::flag(parsed, "verbose")
+            println("verbose: {verbose}")
+        Err(e):
+            println("error: {e.kind}: {e.message}")
+
+    match parse::parse(args(), schema()):
+        Ok(parsed):
+            match query::value(parsed, "output"):
+                Some(text): println("output:  {text}")
+                None: println("output:  (not given)")
+        Err(e):
+            println("error: {e.kind}: {e.message}")
+
+    match parse::parse(args(), schema()):
+        Ok(parsed):
+            match query::positional(parsed, 0):
+                Some(text): println("input:   {text}")
+                None: println("input:   (none)")
+        Err(e):
+            println("error: {e.kind}: {e.message}")
+
+    match parse::parse(["--nope"], schema()):
+        Ok(_): println("unexpected success")
+        Err(e): println("rejected: {e.message}")
+
+    let help_lines = help::help_text(schema())
+    println(help_lines)

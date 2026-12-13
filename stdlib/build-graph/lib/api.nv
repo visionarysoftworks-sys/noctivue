@@ -1,8 +1,7 @@
-//! Build Graph - declared foundation surface.
+//! build-graph/api - package metadata.
 //!
-//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
-//! planned primitive list; implementations land here module by module and the
-//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+//! `capabilities` is the machine-readable copy of the public primitive
+//! list; the contract is frozen in `docs/STDLIB_FOUNDATION.md`.
 
 export fn package_name() -> String:
     "build-graph"
@@ -10,15 +9,15 @@ export fn package_name() -> String:
 export fn package_priority() -> String:
     "P1 - Launch differentiator"
 
-/// Planned primitives, in contract order.
+/// Public primitives, in contract order.
 export fn capabilities() -> [String]:
     [
-        "BuildGraph",
+        "BuildGraph \{ nodes, edges \}",
         "add_node / add_edge",
         "topological_order",
         "detect_cycles",
         "dependents / dependencies",
-        "node_count",
+        "node_count / edge_count",
         "render"
     ]
 

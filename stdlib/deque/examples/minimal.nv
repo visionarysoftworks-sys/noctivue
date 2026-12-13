@@ -1,0 +1,41 @@
+//! Minimal `deque` usage: both ends, peeks, rotation and empty errors.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import deque
+
+fn join_ints(values: [Int]) -> String:
+    var text = ""
+    var i = 0
+    while i < values.length:
+        if i > 0:
+            text = text + ", "
+        let value = values[i]
+        text = text + "{value}"
+        i = i + 1
+    text
+
+fn main():
+    var d = deque::new()
+    d = deque::push_back(d, 2)
+    d = deque::push_back(d, 3)
+    d = deque::push_front(d, 1)
+    let count = deque::length(d)
+    println("length {count}")
+    println("deque [{join_ints(deque::to_array(d))}]")
+    match deque::peek_front(d):
+        Some(v): println("front {v}")
+        None: println("front none")
+    match deque::peek_back(d):
+        Some(v): println("back {v}")
+        None: println("back none")
+    match deque::pop_front(d):
+        Ok(popped):
+            println("popped front {popped.value}")
+            d = popped.deque
+        Err(e):
+            println(e)
+    let rotated = deque::rotate(d, -1)
+    println("rotated [{join_ints(deque::to_array(rotated))}]")
+    match deque::pop_back(deque::new()):
+        Ok(_): println("unexpected success")
+        Err(e): println("expected error: {e}")

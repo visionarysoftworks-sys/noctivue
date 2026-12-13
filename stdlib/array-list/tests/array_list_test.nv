@@ -1,0 +1,178 @@
+//! `ArrayList` contract: construction, growth, indexing, structural edits,
+//! slicing, capacity management and the documented error messages.
+
+import array_list
+
+fn sample() -> array_list::ArrayList:
+    var list = array_list::new()
+    list = array_list::push(list, 10)
+    list = array_list::push(list, 20)
+    list = array_list::push(list, 30)
+    list
+
+fn test_new():
+    let list = array_list::new()
+    assert(array_list::length(list) == 0, "new is empty")
+    assert(array_list::capacity(list) == 0, "new has no capacity")
+    assert(array_list::is_empty(list), "new is empty")
+    assert(array_list::to_array(list) == [], "new has no elements")
+    println("new: ok")
+
+fn test_with_capacity():
+    let sized = array_list::with_capacity(4)
+    assert(array_list::length(sized) == 0, "with_capacity is empty")
+    assert(array_list::capacity(sized) == 4, "with_capacity keeps the hint")
+    let negative = array_list::with_capacity(-3)
+    assert(array_list::capacity(negative) == 0, "negative capacity clamps to zero")
+    println("with_capacity: ok")
+
+fn test_push_grows():
+    var list = array_list::new()
+    list = array_list::push(list, 1)
+    assert(array_list::capacity(list) == 1, "first push grows to 1")
+    list = array_list::push(list, 2)
+    assert(array_list::capacity(list) == 2, "second push doubles")
+    list = array_list::push(list, 3)
+    assert(array_list::capacity(list) == 4, "third push doubles again")
+    assert(array_list::length(list) == 3, "three elements")
+    assert(array_list::to_array(list) == [1, 2, 3], "push preserves order")
+    println("push growth: ok")
+
+fn test_get():
+    let list = sample()
+    match array_list::get(list, 0):
+        Some(value): assert(value == 10, "first element")
+        None: assert(false, "first element missing")
+    match array_list::get(list, 2):
+        Some(value): assert(value == 30, "last element")
+        None: assert(false, "last element missing")
+    match array_list::get(list, 3):
+        Some(_): assert(false, "past the end is not present")
+        None: assert(true, "past the end is None")
+    match array_list::get(list, -1):
+        Some(_): assert(false, "negative index is not present")
+        None: assert(true, "negative index is None")
+    println("get: ok")
+
+fn test_set():
+    let list = sample()
+    match array_list::set(list, 1, 99):
+        Ok(updated):
+            assert(array_list::to_array(updated) == [10, 99, 30], "set replaces in place")
+            assert(array_list::length(updated) == 3, "set keeps the length")
+        Err(e): panic("set failed: {e}")
+    match array_list::set(sample(), 3, 0):
+        Ok(_): assert(false, "set past the end must fail")
+        Err(e): assert(e == "array-list: set index 3 is out of range for length 3", "set error message")
+    match array_list::set(sample(), -1, 0):
+        Ok(_): assert(false, "set with a negative index must fail")
+        Err(e): assert(e.length > 0, "negative set has a message")
+    println("set: ok")
+
+fn test_insert():
+    let list = sample()
+    match array_list::insert(list, 0, 5):
+        Ok(updated): assert(array_list::to_array(updated) == [5, 10, 20, 30], "insert at the front")
+        Err(e): panic("insert front failed: {e}")
+    match array_list::insert(sample(), 1, 15):
+        Ok(updated): assert(array_list::to_array(updated) == [10, 15, 20, 30], "insert in the middle")
+        Err(e): panic("insert middle failed: {e}")
+    match array_list::insert(sample(), 3, 40):
+        Ok(updated): assert(array_list::to_array(updated) == [10, 20, 30, 40], "insert at the end")
+        Err(e): panic("insert end failed: {e}")
+    match array_list::insert(sample(), 4, 0):
+        Ok(_): assert(false, "insert past the end must fail")
+        Err(e): assert(e == "array-list: insert index 4 is out of range for length 3", "insert error message")
+    println("insert: ok")
+
+fn test_remove():
+    let list = sample()
+    match array_list::remove(list, 1):
+        Ok(removed):
+            assert(removed.value == 20, "remove returns the element")
+            assert(array_list::to_array(removed.list) == [10, 30], "remove keeps the rest")
+        Err(e): panic("remove failed: {e}")
+    match array_list::remove(sample(), 0):
+        Ok(removed): assert(array_list::to_array(removed.list) == [20, 30], "remove at the front")
+        Err(e): panic("remove front failed: {e}")
+    match array_list::remove(sample(), 3):
+        Ok(_): assert(false, "remove past the end must fail")
+        Err(e): assert(e == "array-list: remove index 3 is out of range for length 3", "remove error message")
+    println("remove: ok")
+
+fn test_pop():
+    let list = sample()
+    match array_list::pop(list):
+        Some(popped):
+            assert(popped.value == 30, "pop returns the last element")
+            assert(array_list::to_array(popped.list) == [10, 20], "pop shortens the list")
+            assert(array_list::capacity(popped.list) == array_list::capacity(list), "pop keeps capacity")
+        None: assert(false, "pop on a non-empty list")
+    match array_list::pop(array_list::new()):
+        Some(_): assert(false, "pop on empty must be None")
+        None: assert(true, "pop on empty is None")
+    println("pop: ok")
+
+fn test_slice():
+    let list = sample()
+    match array_list::slice(list, 0, 2):
+        Ok(part): assert(part == [10, 20], "slice from the front")
+        Err(e): panic("slice failed: {e}")
+    match array_list::slice(list, 2, 3):
+        Ok(part): assert(part == [30], "slice at the end")
+        Err(e): panic("slice tail failed: {e}")
+    match array_list::slice(list, 1, 1):
+        Ok(part): assert(part == [], "empty slice")
+        Err(e): panic("empty slice failed: {e}")
+    match array_list::slice(list, -1, 2):
+        Ok(_): assert(false, "negative start must fail")
+        Err(e): assert(e == "array-list: slice -1..2 is invalid for length 3", "slice error message")
+    match array_list::slice(list, 0, 4):
+        Ok(_): assert(false, "end past the length must fail")
+        Err(e): assert(e.length > 0, "slice end error has a message")
+    match array_list::slice(list, 2, 1):
+        Ok(_): assert(false, "start after end must fail")
+        Err(e): assert(e.length > 0, "slice order error has a message")
+    println("slice: ok")
+
+fn test_reserve_shrink_clear():
+    var list = array_list::with_capacity(2)
+    list = array_list::push(list, 7)
+    list = array_list::reserve(list, 5)
+    assert(array_list::capacity(list) == 6, "reserve covers length plus additional")
+    assert(array_list::length(list) == 1, "reserve keeps the elements")
+    list = array_list::reserve(list, 0)
+    assert(array_list::capacity(list) == 6, "reserve of zero is a no-op")
+    list = array_list::reserve(list, -2)
+    assert(array_list::capacity(list) == 6, "negative reserve is a no-op")
+    list = array_list::shrink(list)
+    assert(array_list::capacity(list) == 1, "shrink matches the length")
+    list = array_list::clear(list)
+    assert(array_list::length(list) == 0, "clear empties the list")
+    assert(array_list::capacity(list) == 1, "clear keeps the capacity")
+    println("reserve/shrink/clear: ok")
+
+fn test_values_are_persistent():
+    let original = sample()
+    let longer = array_list::push(original, 40)
+    assert(array_list::length(longer) == 4, "the pushed copy is longer")
+    assert(array_list::length(original) == 3, "the input is unchanged")
+    match array_list::remove(original, 0):
+        Ok(removed): assert(array_list::length(removed.list) == 2, "the removed copy is shorter")
+        Err(e): panic("remove failed: {e}")
+    assert(array_list::length(original) == 3, "remove leaves the input unchanged")
+    println("persistent values: ok")
+
+fn main():
+    test_new()
+    test_with_capacity()
+    test_push_grows()
+    test_get()
+    test_set()
+    test_insert()
+    test_remove()
+    test_pop()
+    test_slice()
+    test_reserve_shrink_clear()
+    test_values_are_persistent()
+    println("array-list tests passed")

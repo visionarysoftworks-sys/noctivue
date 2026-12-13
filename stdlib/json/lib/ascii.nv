@@ -1,0 +1,153 @@
+//! ASCII helpers for the JSON codec.
+//!
+//! Noctivue has no `Char -> Int` conversion, so the code of a char is
+//! recovered by scanning [`ascii_table`], which holds exactly one char per
+//! ASCII code point in order. The table is written with `\u{...}` escapes,
+//! which the lexer resolves at compile time.
+//!
+//! INTERNAL module: the JSON parser and renderer use it; application code
+//! should import the `json` barrel.
+
+/// The 128 ASCII chars in code point order.
+export fn ascii_table() -> String:
+    "\u{0}\u{1}\u{2}\u{3}\u{4}\u{5}\u{6}\u{7}\u{8}\u{9}\u{a}\u{b}\u{c}\u{d}\u{e}\u{f}\u{10}\u{11}\u{12}\u{13}\u{14}\u{15}\u{16}\u{17}\u{18}\u{19}\u{1a}\u{1b}\u{1c}\u{1d}\u{1e}\u{1f} !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz\{|\}~\u{7f}"
+
+/// The ASCII code of `c` (`0..=127`), or -1 when `c` is not ASCII.
+export fn ascii_code(c: Char) -> Int:
+    let table = ascii_table()
+    var code = 0 - 1
+    var i = 0
+    for t in table:
+        if t == c:
+            code = i
+        i = i + 1
+    code
+
+/// The char for an ASCII `code`.
+///
+/// The range is not validated here: callers that decode `\uXXXX` check
+/// `0 <= code <= 127` first. An out-of-range code yields `'?'`.
+export fn ascii_char(code: Int) -> Char:
+    let table = ascii_table()
+    if code < 0 || code > 127:
+        '?'
+    else:
+        table[code]
+
+/// Number of `Char` values in `text`.
+///
+/// `String.length` counts UTF-8 bytes while `text[i]` indexes chars, so the
+/// walk spends a byte budget by each char's encoded width.
+export fn char_count(text: String) -> Int:
+    var index = 0
+    var bytes = 0
+    while bytes < text.length:
+        let c = text[index]
+        let width = "{c}".length
+        bytes = bytes + width
+        index = index + 1
+    index
+
+/// True for the four JSON whitespace chars: space, tab, newline, carriage
+/// return.
+export fn is_space(c: Char) -> Bool:
+    c == ' ' || c == '\t' || c == '\n' || c == '\r'
+
+/// Value of an ASCII digit char, or -1 when `c` is not a digit.
+export fn digit_value(c: Char) -> Int:
+    if c == '0':
+        0
+    else:
+        if c == '1':
+            1
+        else:
+            if c == '2':
+                2
+            else:
+                if c == '3':
+                    3
+                else:
+                    if c == '4':
+                        4
+                    else:
+                        if c == '5':
+                            5
+                        else:
+                            if c == '6':
+                                6
+                            else:
+                                if c == '7':
+                                    7
+                                else:
+                                    if c == '8':
+                                        8
+                                    else:
+                                        if c == '9':
+                                            9
+                                        else:
+                                            0 - 1
+
+/// Value of a hex digit char (`0-9`, `a-f`, `A-F`), or -1.
+export fn hex_value(c: Char) -> Int:
+    let digit = digit_value(c)
+    if digit >= 0:
+        digit
+    else:
+        if c == 'a':
+            10
+        else:
+            if c == 'b':
+                11
+            else:
+                if c == 'c':
+                    12
+                else:
+                    if c == 'd':
+                        13
+                    else:
+                        if c == 'e':
+                            14
+                        else:
+                            if c == 'f':
+                                15
+                            else:
+                                if c == 'A':
+                                    10
+                                else:
+                                    if c == 'B':
+                                        11
+                                    else:
+                                        if c == 'C':
+                                            12
+                                        else:
+                                            if c == 'D':
+                                                13
+                                            else:
+                                                if c == 'E':
+                                                    14
+                                                else:
+                                                    if c == 'F':
+                                                        15
+                                                    else:
+                                                        0 - 1
+
+/// Lowercase hex digit for `value` in `0..=15`; `?` outside that range.
+export fn hex_digit(value: Int) -> String:
+    match value:
+        0: "0"
+        1: "1"
+        2: "2"
+        3: "3"
+        4: "4"
+        5: "5"
+        6: "6"
+        7: "7"
+        8: "8"
+        9: "9"
+        10: "a"
+        11: "b"
+        12: "c"
+        13: "d"
+        14: "e"
+        15: "f"
+        _: "?"

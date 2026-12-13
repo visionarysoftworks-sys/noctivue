@@ -1,0 +1,45 @@
+//! code-formatter/format - the formatting pipeline.
+//!
+//! `format_source` applies a rule list in order. Rules are converted to
+//! their stable names first, so the pipeline is one string transform per
+//! name and the enum never needs matching outside `rules`.
+//!
+//! The result is deterministic and idempotent for the default rules:
+//! `format_default(format_default(text)) == format_default(text)`.
+
+import lines
+import rules
+
+/// Apply rule names in order.
+export fn format_named(source: String, names: [String]) -> String:
+    var current = source
+    var i = 0
+    while i < names.length:
+        let name = names[i]
+        if name == "trim-trailing":
+            current = lines::trim_trailing(current)
+        else:
+            if name == "normalize-indent":
+                current = lines::normalize_indent(current)
+            else:
+                if name == "one-trailing-newline":
+                    current = lines::one_trailing_newline(current)
+        i = i + 1
+    current
+
+/// Apply `format_rules` to `source`, in order.
+export fn format_source(source: String, format_rules: [rules::FormatRule]) -> String:
+    let names = rules::rule_names(format_rules)
+    format_named(source, names)
+
+/// Apply the default rules: trim trailing, normalize indent, exactly one
+/// trailing newline.
+export fn format_default(source: String) -> String:
+    format_source(source, rules::default_rules())
+
+/// True when formatting twice changes nothing beyond formatting once.
+export fn is_idempotent(source: String, format_rules: [rules::FormatRule]) -> Bool:
+    let names = rules::rule_names(format_rules)
+    let once = format_named(source, names)
+    let twice = format_named(once, names)
+    once == twice

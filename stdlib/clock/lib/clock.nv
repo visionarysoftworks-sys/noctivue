@@ -1,0 +1,137 @@
+//! clock - a deterministic, injectable clock value.
+//!
+//! A `Clock` is a snapshot with two readings:
+//!
+//! - `now_ticks` - a monotonic counter in **nanoseconds** (one tick = one
+//!   nanosecond), for measuring elapsed time;
+//! - `unix_seconds` - whole seconds since the Unix epoch, for wall time.
+//!
+//! ## Where readings come from
+//!
+//! This language has no wall-clock builtin. Its only time builtin is a
+//! VM-only monotonic millisecond reading (`time_mono_ms_builtin`), which is
+//! neither portable to native builds nor a Unix time. So `system_clock()`
+//! returns a **documented deterministic value source**:
+//!
+//!     Clock { now_ticks: 0, unix_seconds: 0 }
+//!
+//! A host adapter injects real time by building a Clock from its own OS
+//! readings, or by starting from `fake_clock(start)` and calling `advance`.
+//! Nothing in this package reads the machine, so tests and examples are
+//! reproducible byte for byte.
+//!
+//! ## Self-contained by design
+//!
+//! Stdlib packages carry no dependencies, so this package defines its own
+//! `Duration { seconds, nanos }` mirror with the same layout and invariants as
+//! `duration::Duration`. Values cross by fields; importing `clock` and
+//! `duration` in one program collides on the type name (a known flat-namespace
+//! limitation).
+
+/// A non-negative span: whole seconds plus nanoseconds (`0 <= nanos < 1e9`).
+///
+/// Mirrors `duration::Duration`; see the module note on why it is local.
+export struct Duration:
+    seconds: Int
+    nanos: Int
+
+/// A clock snapshot: monotonic nanoseconds plus Unix whole seconds.
+export struct Clock:
+    now_ticks: Int
+    unix_seconds: Int
+
+/// Nanoseconds in one second.
+export fn nanos_per_second() -> Int:
+    1_000_000_000
+
+/// Largest `Int`; `Int` is signed 64-bit.
+export fn max_int() -> Int:
+    9223372036854775807
+
+/// The zero span.
+export fn duration_zero() -> Duration:
+    Duration { seconds: 0, nanos: 0 }
+
+/// Build a span from whole seconds.
+///
+/// `Err` when `seconds` is negative.
+export fn duration_from_seconds(seconds: Int) -> Result<Duration, String>:
+    if seconds < 0:
+        Err("duration seconds must be non-negative, got {seconds}")
+    else:
+        let value = Duration { seconds: seconds, nanos: 0 }
+        Ok(value)
+
+/// Build a span from whole nanoseconds.
+///
+/// `Err` when `nanos` is negative.
+export fn duration_from_nanos(nanos: Int) -> Result<Duration, String>:
+    if nanos < 0:
+        Err("duration nanoseconds must be non-negative, got {nanos}")
+    else:
+        let seconds = nanos / nanos_per_second()
+        let remainder = nanos % nanos_per_second()
+        let value = Duration { seconds: seconds, nanos: remainder }
+        Ok(value)
+
+/// Total nanoseconds, checked: `Err` for a negative/invalid span or one that
+/// does not fit in `Int`.
+export fn duration_to_nanos(value: Duration) -> Result<Int, String>:
+    if value.seconds < 0:
+        Err("duration seconds must be non-negative, got {value.seconds}")
+    else:
+        if value.nanos < 0 || value.nanos >= nanos_per_second():
+            Err("duration nanos must be in 0..999999999, got {value.nanos}")
+        else:
+            if value.seconds > max_int() / nanos_per_second():
+                Err("duration overflows Int nanoseconds: {value.seconds}s")
+            else:
+                let base = value.seconds * nanos_per_second()
+                if base > max_int() - value.nanos:
+                    Err("duration overflows Int nanoseconds: {value.seconds}s {value.nanos}ns")
+                else:
+                    Ok(base + value.nanos)
+
+/// The documented deterministic system clock of this package.
+///
+/// Returns `Clock { now_ticks: 0, unix_seconds: 0 }`: the language has no
+/// wall-clock builtin, so a pure package cannot read the machine. An adapter
+/// injects real time; see the module documentation.
+export fn system_clock() -> Clock:
+    Clock { now_ticks: 0, unix_seconds: 0 }
+
+/// A deterministic clock starting at `start_unix_seconds` with monotonic
+/// ticks at 0.
+export fn fake_clock(start_unix_seconds: Int) -> Clock:
+    Clock { now_ticks: 0, unix_seconds: start_unix_seconds }
+
+/// The monotonic nanosecond reading.
+export fn now_ticks(reading: Clock) -> Int:
+    reading.now_ticks
+
+/// The Unix whole-second reading.
+export fn unix_time(reading: Clock) -> Int:
+    reading.unix_seconds
+
+/// Resolution of the monotonic reading: one nanosecond.
+///
+/// `unix_time` is coarser by contract - it reports whole seconds.
+export fn resolution() -> Int:
+    1
+
+/// Move a clock forward by a span.
+///
+/// `now_ticks` advances by the span in nanoseconds and `unix_seconds` by its
+/// whole seconds, so a sub-second span moves only the monotonic reading.
+/// `Err` when the span is invalid or either reading would overflow `Int`.
+/// Returns a fresh value; the input is unchanged.
+export fn advance(reading: Clock, span: Duration) -> Result<Clock, String>:
+    let delta = duration_to_nanos(span)?
+    if reading.now_ticks > max_int() - delta:
+        Err("clock ticks overflow after {delta}ns")
+    else:
+        if span.seconds > 0 && reading.unix_seconds > max_int() - span.seconds:
+            Err("clock unix seconds overflow after {span.seconds}s")
+        else:
+            let moved = Clock { now_ticks: reading.now_ticks + delta, unix_seconds: reading.unix_seconds + span.seconds }
+            Ok(moved)

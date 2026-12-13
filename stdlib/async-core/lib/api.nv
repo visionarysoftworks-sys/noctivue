@@ -1,8 +1,8 @@
-//! Async Core - declared foundation surface.
+//! Async Core package metadata.
 //!
-//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
-//! planned primitive list; implementations land here module by module and the
-//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+//! The implementation lives in `tasks.nv` (the task value and state
+//! vocabulary) and `executor.nv` (the single-threaded driver). `main.nv` is
+//! the barrel. There is no real scheduler: see the README.
 
 export fn package_name() -> String:
     "async-core"
@@ -10,16 +10,17 @@ export fn package_name() -> String:
 export fn package_priority() -> String:
     "P0 - Launch critical"
 
-/// Planned primitives, in contract order.
+/// Implemented primitives, in contract order.
 export fn capabilities() -> [String]:
     [
-        "Task<T>",
-        "Executor",
-        "spawn / join / await",
-        "yield_now / sleep(duration)",
+        "Task (id, state, result) with TaskState Pending/Running/Done/Cancelled",
+        "Executor (tasks, next_id)",
+        "spawn_task / poll / poll_all",
+        "join / join_keep / await_task",
+        "yield_now / sleep (no-op in the value model)",
         "block_on",
-        "cancel a task",
-        "task state (pending, running, done, cancelled)"
+        "cancel_task",
+        "task_state_name / state_from_name"
     ]
 
 export fn capability_count() -> Int:

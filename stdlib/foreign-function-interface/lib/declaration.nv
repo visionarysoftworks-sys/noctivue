@@ -1,0 +1,92 @@
+//! declaration - a declarative `extern fn` descriptor.
+//!
+//! `ExternDecl` is data: a name, argument types and a result type. It is
+//! validated as a shape, never called. Real invocation belongs to a runtime
+//! adapter.
+//!
+//! Validation rules:
+//!
+//! - the name is non-empty and contains no whitespace, `(` or `)`;
+//! - the arity (argument count) is at most [`max_arity`]. Zero arguments is
+//!   legal (e.g. `getpid`); the upper bound is this package's documented
+//!   limit, not a C limit.
+
+import types
+
+/// One foreign function declaration.
+export struct ExternDecl:
+    name: String
+    args: [types::CType]
+    result: types::CType
+
+/// Build a declaration value without validating it.
+export fn new_decl(name: String, args: [types::CType], result: types::CType) -> ExternDecl:
+    ExternDecl { name: name, args: args, result: result }
+
+/// The documented upper bound on argument count.
+export fn max_arity() -> Int:
+    16
+
+/// Number of declared arguments.
+export fn arity(decl: ExternDecl) -> Int:
+    decl.args.length
+
+/// True when `name` is non-empty and free of whitespace and parentheses.
+export fn is_valid_name(name: String) -> Bool:
+    if name.length == 0:
+        false
+    else:
+        var ok = true
+        var i = 0
+        while i < name.length:
+            let c = name[i]
+            if c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '(' || c == ')':
+                ok = false
+            i = i + 1
+        ok
+
+/// Check a declaration's shape.
+///
+/// On success the same value is returned; `Err` names the failed rule.
+export fn validate_decl(decl: ExternDecl) -> Result<ExternDecl, String>:
+    if decl.name.length == 0:
+        Err("extern declaration name must not be empty")
+    else:
+        if !is_valid_name(decl.name):
+            Err("extern declaration name must not contain whitespace or parentheses")
+        else:
+            if decl.args.length > max_arity():
+                Err("extern declaration has too many arguments: {decl.args.length} (max {max_arity()})")
+            else:
+                Ok(decl)
+
+/// INTERNAL - join strings with `separator`.
+///
+/// Exported only because the linker drops private items of dependency
+/// files; application code should not import it.
+export fn join_text(items: [String], separator: String) -> String:
+    var out = ""
+    var i = 0
+    while i < items.length:
+        if i > 0:
+            out = out + separator
+        out = out + items[i]
+        i = i + 1
+    out
+
+/// Render a declaration as C-shaped prose, e.g.
+/// `extern fn puts(string) -> int`.
+export fn describe_decl(decl: ExternDecl) -> String:
+    let name = decl.name
+    var rendered: [String] = []
+    var i = 0
+    while i < decl.args.length:
+        let item = decl.args[i]
+        let text = types::describe_ctype(item)
+        rendered = list_append_builtin(rendered, text)
+        i = i + 1
+    let joined = join_text(rendered, ", ")
+    let result = types::describe_ctype(decl.result)
+    "extern fn {name}({joined}) -> {result}"
+
+export *

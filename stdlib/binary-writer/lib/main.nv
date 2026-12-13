@@ -1,7 +1,20 @@
-//! `binary-writer` public surface. Import this barrel, not `api` directly.
+//! `binary-writer` public surface: a byte buffer and checked writes.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! One import exposes the flat names and four namespaces:
+//!
+//! - `writer` - `BinaryWriter`, `new`, `new_with_endian`, `position`,
+//!   `bytes`, `set_endian`, `current_endian`, `clear`;
+//! - `write` - `write_u8/u16/u32/u64`, `write_i8/i16/i32/i64`,
+//!   `write_bytes`, `write_string`;
+//! - `endian` - `Endian`, `endian_name`, `endian_from_name`, `native_endian`;
+//! - `api` - package metadata and the capability list.
+//!
+//! No file descriptor or global state is involved: every write is a pure
+//! function of the writer value.
 
 import api
+import endian
+import write
+import writer
 
 export *

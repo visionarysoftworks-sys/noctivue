@@ -1,7 +1,14 @@
 //! `mutex` public surface. Import this barrel, not `api` directly.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! - `mutex`: `Mutex`, `Locked`, acquisition, release, poison and description.
+//! - `guard`: the `Guard` proof and its lifecycle.
+//! - `api`: package metadata.
+//!
+//! This is a value model, not an OS lock: nothing waits, nothing is shared
+//! between threads, and a guard never unlocks implicitly. See `mutex.nv`.
 
 import api
+import guard
+import mutex
 
 export *

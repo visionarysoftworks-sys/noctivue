@@ -1,7 +1,24 @@
-//! `cli-arguments` public surface. Import this barrel, not `api` directly.
+//! `cli-arguments` public surface. Import this barrel, not a module
+//! directly.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! The barrel re-exports these namespaces and their items:
+//!
+//! - `spec` - `ArgSpec`, `Specs`, `specs`, `spec_count`, `find_long`,
+//!   `find_short`, `find_name`;
+//! - `parse` - `Parsed`, `ParseError`, `parse`, `parse_error`;
+//! - `query` - `flag`, `value`, `positional`, `positional_count`,
+//!   `flag_count`, `value_count`;
+//! - `help` - `help_text`;
+//! - `api` - `package_name`, `package_priority`, `capabilities`,
+//!   `capability_count`.
+//!
+//! No process, terminal, or global state lives here: parsing is a pure
+//! function of the argument list and the schema.
 
 import api
+import help
+import parse
+import query
+import spec
 
 export *

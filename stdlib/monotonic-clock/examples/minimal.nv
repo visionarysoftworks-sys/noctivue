@@ -1,0 +1,33 @@
+//! Minimal `monotonic-clock` usage: take readings, advance the test clock,
+//! measure elapsed ticks. Run from the package root:
+//! `noct run examples/minimal.nv`.
+
+import monotonic_clock
+
+fn expect(result: Result<monotonic_clock::MonotonicClock, String>) -> monotonic_clock::MonotonicClock:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected a valid clock reading: {e}")
+
+fn main():
+    let start = monotonic_clock::new()
+    let start_ticks = monotonic_clock::now_ticks(start)
+    println("start ticks: {start_ticks}")
+
+    let after_work = expect(monotonic_clock::advance(start, 120))
+    let after_ticks = monotonic_clock::now_ticks(after_work)
+    println("after 120 ticks: {after_ticks}")
+
+    let elapsed = monotonic_clock::elapsed_since(after_work, start_ticks)
+    println("elapsed since start: {elapsed}")
+
+    let resolution = monotonic_clock::resolution()
+    println("resolution: {resolution} tick(s)")
+
+    let monotonic = monotonic_clock::is_monotonic()
+    println("ticks never decrease: {monotonic}")
+
+    let backwards = monotonic_clock::advance(after_work, -1)
+    match backwards:
+        Ok(_): println("unexpected: moved backwards")
+        Err(e): println("backwards rejected: {e}")

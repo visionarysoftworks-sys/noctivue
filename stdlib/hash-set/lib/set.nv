@@ -1,0 +1,251 @@
+//! Hash set of `String` values with open addressing.
+//!
+//! Generics are not reliably monomorphised in this toolchain, so the package
+//! is **monomorphic over `String`** (`HashSet<T>` in the blueprint becomes
+//! `HashSet` here). The package is self-contained: it implements its own
+//! table logic and its own documented hash ([`hash`](hash.nv), FNV-1a 32)
+//! instead of importing a sibling stdlib package.
+//!
+//! ## Layout
+//!
+//! A set is a flat list of slots. Each slot is either empty or holds the full
+//! 32-bit hash and the element. An element is placed at `hash % capacity`; on
+//! a collision the table probes linearly (`index + 1 mod capacity`) until it
+//! finds the element or an empty slot.
+//!
+//! ## Value semantics
+//!
+//! A set is a plain value: every operation returns a fresh set and never
+//! changes its input. Membership is a plain `Bool`; there is no sentinel.
+//!
+//! ## Growth and deletion
+//!
+//! The table starts at 8 slots and doubles when an insert would exceed a 75%
+//! load factor. Deletion rebuilds the table at the same capacity from the
+//! surviving elements (no tombstones), so probe chains never accumulate
+//! deleted markers.
+//!
+//! ## Iteration
+//!
+//! `to_array` walks slots in order: deterministic for a given operation
+//! history, but not insertion order and not part of the contract.
+//!
+//! ## Complexity
+//!
+//! | operation | average | worst |
+//! | --- | --- | --- |
+//! | `insert`, `contains`, `remove` | O(1) | O(n) |
+//! | `length`, `is_empty`, `capacity` | O(1) | O(1) |
+//! | `union`, `intersection`, `difference`, `is_subset`, `to_array` | O(n) | O(n * m) |
+//!
+//! The empty string `""` is a valid element like any other.
+
+import hash
+
+/// One table slot: empty, or an occupied element with its cached hash.
+export struct Slot:
+    occupied: Bool
+    hash: Int
+    key: String
+
+/// A set of `String` values.
+export struct HashSet:
+    slots: [Slot]
+
+/// Capacity used when none is requested.
+export fn default_capacity() -> Int:
+    8
+
+/// An empty set at `capacity`, or at the default capacity when the request
+/// is smaller than 8.
+export fn with_capacity(capacity: Int) -> HashSet:
+    var requested = capacity
+    if requested < default_capacity():
+        requested = default_capacity()
+    HashSet { slots: empty_slots(requested) }
+
+/// An empty set at the default capacity.
+export fn new() -> HashSet:
+    with_capacity(default_capacity())
+
+/// Build a set from a list, dropping duplicates.
+export fn from_array(values: [String]) -> HashSet:
+    var result = new()
+    for value in values:
+        result = insert(result, value)
+    result
+
+/// Number of stored elements.
+export fn length(set: HashSet) -> Int:
+    occupied_count(set.slots)
+
+/// True when no element is stored.
+export fn is_empty(set: HashSet) -> Bool:
+    length(set) == 0
+
+/// Number of slots (the capacity).
+export fn capacity(set: HashSet) -> Int:
+    set.slots.length
+
+/// Insert `value`. Inserting an existing element is a no-op.
+export fn insert(set: HashSet, value: String) -> HashSet:
+    let slots = set.slots
+    let slot_count = slots.length
+    let value_hash = hash::hash_string(value)
+    if find_index(slots, value_hash, value) >= 0:
+        set
+    else:
+        let count = occupied_count(slots)
+        var next_capacity = slot_count
+        if (count + 1) * 4 > slot_count * 3:
+            next_capacity = slot_count * 2
+        var grown = rebuild(slots, next_capacity)
+        let target = free_index(grown, value_hash % next_capacity)
+        grown[target] = Slot { occupied: true, hash: value_hash, key: value }
+        HashSet { slots: grown }
+
+/// True when `value` is stored.
+export fn contains(set: HashSet, value: String) -> Bool:
+    let slots = set.slots
+    let slot_count = slots.length
+    let value_hash = hash::hash_string(value)
+    find_index(slots, value_hash, value) >= 0
+
+/// Remove `value`. Removing an absent element is a no-op.
+export fn remove(set: HashSet, value: String) -> HashSet:
+    let slots = set.slots
+    let slot_count = slots.length
+    let value_hash = hash::hash_string(value)
+    let index = find_index(slots, value_hash, value)
+    if index < 0:
+        set
+    else:
+        var remaining: [Slot] = []
+        var i = 0
+        while i < slot_count:
+            if i != index:
+                remaining = list_append_builtin(remaining, slots[i])
+            i = i + 1
+        HashSet { slots: rebuild(remaining, slot_count) }
+
+/// Every element of either set.
+export fn union(a: HashSet, b: HashSet) -> HashSet:
+    var result = a
+    let values = to_array(b)
+    for value in values:
+        result = insert(result, value)
+    result
+
+/// Every element present in both sets.
+export fn intersection(a: HashSet, b: HashSet) -> HashSet:
+    let other = to_array(b)
+    var result = new()
+    let mine = to_array(a)
+    for value in mine:
+        if has_string(other, value):
+            result = insert(result, value)
+    result
+
+/// Every element of `a` that is not in `b`.
+export fn difference(a: HashSet, b: HashSet) -> HashSet:
+    let other = to_array(b)
+    var result = new()
+    let mine = to_array(a)
+    for value in mine:
+        if !has_string(other, value):
+            result = insert(result, value)
+    result
+
+/// True when every element of `a` is also in `b`.
+export fn is_subset(a: HashSet, b: HashSet) -> Bool:
+    let other = to_array(b)
+    let mine = to_array(a)
+    var subset = true
+    for value in mine:
+        if !has_string(other, value):
+            subset = false
+    subset
+
+/// Every element, in slot order.
+export fn to_array(set: HashSet) -> [String]:
+    var out: [String] = []
+    for slot in set.slots:
+        if slot.occupied:
+            out = list_append_builtin(out, slot.key)
+    out
+
+// ── internals ───────────────────────────────────────────────────────────────
+
+fn empty_slot() -> Slot:
+    Slot { occupied: false, hash: 0, key: "" }
+
+fn empty_slots(count: Int) -> [Slot]:
+    var slots: [Slot] = []
+    var i = 0
+    while i < count:
+        slots = list_append_builtin(slots, empty_slot())
+        i = i + 1
+    slots
+
+fn occupied_count(slots: [Slot]) -> Int:
+    var count = 0
+    for slot in slots:
+        if slot.occupied:
+            count = count + 1
+    count
+
+/// Index of `value` in the probe chain, or -1.
+fn find_index(slots: [Slot], value_hash: Int, value: String) -> Int:
+    let slot_count = slots.length
+    var index = value_hash % slot_count
+    var probe = 0
+    var done = false
+    var found = -1
+    while !done && probe < slot_count:
+        let slot = slots[index]
+        if !slot.occupied:
+            done = true
+        else:
+            if slot.key == value:
+                found = index
+                done = true
+            else:
+                index = (index + 1) % slot_count
+                probe = probe + 1
+    found
+
+/// First empty slot at or after `start`, wrapping around.
+fn free_index(slots: [Slot], start: Int) -> Int:
+    let slot_count = slots.length
+    var index = start
+    var placed = false
+    while !placed:
+        if !slots[index].occupied:
+            placed = true
+        else:
+            index = (index + 1) % slot_count
+    index
+
+/// Reinsert every occupied slot into a fresh table of `capacity` slots.
+fn rebuild(slots: [Slot], capacity: Int) -> [Slot]:
+    var fresh = empty_slots(capacity)
+    for slot in slots:
+        if slot.occupied:
+            let value_hash = slot.hash
+            var index = value_hash % capacity
+            var placed = false
+            while !placed:
+                if !fresh[index].occupied:
+                    placed = true
+                else:
+                    index = (index + 1) % capacity
+            fresh[index] = Slot { occupied: true, hash: value_hash, key: slot.key }
+    fresh
+
+/// True when `needle` occurs in `values`.
+fn has_string(values: [String], needle: String) -> Bool:
+    var found = false
+    for value in values:
+        if value == needle:
+            found = true
+    found

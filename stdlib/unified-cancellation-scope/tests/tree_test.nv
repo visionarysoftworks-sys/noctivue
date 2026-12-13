@@ -1,0 +1,58 @@
+//! Tree operations: join, count and dispose.
+
+import scope
+import tree
+
+fn main():
+    var root = scope::CancellationScope { id: 0, cancelled: false, reason: "", deadline: None, children: [] }
+    match scope::root_scope(10):
+        Ok(created):
+            root = created
+        Err(e):
+            panic("expected a valid root scope: {e}")
+
+    match scope::child(root, 11):
+        Ok(registered):
+            root = registered
+        Err(e):
+            panic("expected a valid child: {e}")
+    match scope::child(root, 12):
+        Ok(registered):
+            root = registered
+        Err(e):
+            panic("expected a valid child: {e}")
+
+    assert(tree::scope_count(root) == 3, "root plus two children")
+    assert(tree::child_ids(root).length == 2, "child ids")
+
+    let known = [11, 12]
+    match tree::join(root, known):
+        Ok(value):
+            let check: () = value
+            assert(true, "join of registered children succeeds")
+        Err(e):
+            panic("expected join to succeed: {e}")
+
+    let unknown = [11, 99]
+    match tree::join(root, unknown):
+        Ok(_):
+            panic("an unregistered child must be rejected")
+        Err(e):
+            assert(e.length > 0, "unregistered child message")
+
+    let stopped = scope::cancel_all(root, "stop")
+    match tree::join(stopped, known):
+        Ok(_):
+            panic("a cancelled scope cannot be joined")
+        Err(e):
+            assert(e == "stop", "join carries the cancellation reason")
+
+    let disposed = tree::dispose(root)
+    assert(tree::scope_count(disposed) == 1, "dispose drops the children")
+    assert(tree::child_ids(disposed).length == 0, "no child ids after dispose")
+    assert(disposed.id == root.id, "dispose keeps identity")
+    match disposed.deadline:
+        None: assert(true, "dispose keeps the empty deadline")
+        Some(_): panic("dispose must not invent a deadline")
+
+    println("tree tests passed")

@@ -1,0 +1,73 @@
+//! scope - attaching deadlines to cancellation scopes and propagating them.
+//!
+//! Noctivue has no references or hidden thread-local state, so
+//! `with_deadline` returns a **value pair**: the scope identity plus the
+//! deadline it carries. A caller threads that pair forward, and every hop that
+//! receives it can tighten the deadline but never extend it.
+//!
+//! `propagate` is the tightening rule: a child's effective deadline is
+//! `min(parent, child)`. `sub_timeout` derives an earlier deadline from a
+//! duration with checked arithmetic.
+
+import deadline
+
+/// A scope identity paired with the deadline it carries.
+///
+/// The pair is plain data: `scope` is an opaque caller-owned identity (the id
+/// of a cancellation scope) and `deadline` is the absolute bound for work done
+/// under it.
+export struct DeadlineScope:
+    scope: Int
+    deadline: deadline::Deadline
+
+/// Pair `scope` with `value`.
+///
+/// This is the value-pair form of "set the deadline on a scope": there is no
+/// mutation, so the result must be threaded to the work that should observe
+/// it.
+export fn with_deadline(scope: Int, value: deadline::Deadline) -> DeadlineScope:
+    DeadlineScope { scope: scope, deadline: value }
+
+/// The scope identity of a pair.
+export fn scope_of(pair: DeadlineScope) -> Int:
+    pair.scope
+
+/// The deadline carried by a pair.
+export fn deadline_of(pair: DeadlineScope) -> deadline::Deadline:
+    pair.deadline
+
+/// The effective deadline for a child: the earlier of the parent's and the
+/// child's own deadline.
+///
+/// `now` is the current tick. It is used to recognize an already-expired
+/// parent: the inherited bound is still the minimum, so propagation can only
+/// tighten a deadline, never extend it.
+export fn propagate(parent: deadline::Deadline, child: deadline::Deadline, now: Int) -> deadline::Deadline:
+    let inherited = deadline::min_deadline(parent, child)
+    let parent_expired = deadline::expired(parent, now)
+    if parent_expired:
+        let pinned = deadline::Deadline { at: inherited.at }
+        pinned
+    else:
+        inherited
+
+/// Derive a deadline `duration` ticks earlier than `value`.
+///
+/// Checked: a negative duration and an underflow below tick zero are errors,
+/// not wraparound. Subtracting from `never()` stays bounded for every
+/// non-negative duration.
+export fn sub_timeout(value: deadline::Deadline, duration: Int) -> Result<deadline::Deadline, String>:
+    if duration < 0:
+        Err("duration must be non-negative: {duration}")
+    else:
+        let target = value.at - duration
+        if target < 0:
+            Err("deadline underflow: {value.at} - {duration}")
+        else:
+            let shortened = deadline::Deadline { at: target }
+            Ok(shortened)
+
+/// Deterministic rendering of a pair: `DeadlineScope(3, Deadline(at 100))`.
+export fn describe_pair(pair: DeadlineScope) -> String:
+    let shown = deadline::describe(pair.deadline)
+    "DeadlineScope({pair.scope}, {shown})"

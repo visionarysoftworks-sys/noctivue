@@ -1,7 +1,9 @@
-//! `date` public surface. Import this barrel, not `api` directly.
+//! `date` public surface. Import this barrel, not `date` directly.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! The barrel re-exports the `date` module namespace and the `api` metadata.
+//! No clock, timezone or global state lives here: a date is a pure value.
 
 import api
+import date
 
 export *

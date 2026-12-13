@@ -4,7 +4,7 @@ import api
 
 fn main():
     assert(api::package_name() == "language-server-protocol", "package name")
-    let caps = api::capabilities()
+    let caps = api::package_capabilities()
     assert(caps.length == api::capability_count(), "count matches the list")
     assert(caps.length > 0, "the surface is not empty")
     var i = 0

@@ -1,0 +1,90 @@
+//! host - the explicit host-write boundary of an atomic replacement.
+//!
+//! This runtime exposes text file reads and writes (`fs_read_text`,
+//! `fs_write_text`, `fs_exists`, directory listing and mtime) but NO
+//! atomic rename, file removal, or directory sync. A correct atomic
+//! replace needs a rename; silently degrading to "write the target
+//! directly" would lose the whole guarantee, and writing the temporary
+//! file without being able to rename or remove it would leak it.
+//!
+//! So [`replace`] and [`sync_parent_dir`] return an explicit capability
+//! error instead of pretending. [`cleanup_on_error`] is the pure decision a
+//! caller uses once a removal primitive exists. When the runtime grows
+//! `fs_rename` / `fs_remove_file` / `fs_sync_dir`, this module is where the
+//! real calls belong.
+
+import error
+import plan
+
+/// Host file builtins this runtime actually exposes.
+export fn available_builtins() -> [String]:
+    [
+        "fs_read_text",
+        "fs_write_text",
+        "fs_exists",
+        "fs_list_dir_builtin",
+        "fs_modified_millis_builtin"
+    ]
+
+/// Builtins a correct atomic replace would need.
+export fn required_builtins() -> [String]:
+    ["fs_rename", "fs_remove_file", "fs_sync_dir"]
+
+/// Required builtins that are absent here: all of them.
+export fn missing_builtins() -> [String]:
+    required_builtins()
+
+/// True when the runtime can atomically rename a temporary file over the
+/// target. Always false on this runtime.
+export fn can_replace() -> Bool:
+    false
+
+/// True when the runtime can sync a directory entry. Always false here.
+export fn can_sync_parent_dir() -> Bool:
+    false
+
+/// True when the runtime can remove a stale temporary file.
+export fn can_cleanup() -> Bool:
+    false
+
+/// Atomically move the planned temporary file over the target.
+///
+/// Validates the plan first, then returns the capability error: this
+/// runtime has no `fs_rename`, and a non-atomic overwrite is deliberately
+/// not offered as a fallback. On success the return value would be the
+/// target path.
+export fn replace(candidate: plan::Plan) -> Result<String, String>:
+    match plan::validate_plan(candidate):
+        Ok(checked):
+            let target = checked.target
+            Err("atomic_file.replace: capability unavailable: the runtime exposes no atomic rename builtin (fs_rename); refusing to overwrite {target} non-atomically")
+        Err(failure):
+            Err(error::error_describe(failure))
+
+/// Flush the parent directory entry so a completed rename is durable.
+///
+/// Not available: there is no directory-sync builtin. Returns a
+/// capability error naming the target.
+export fn sync_parent_dir(target: String) -> Result<String, String>:
+    if target.length == 0:
+        Err("atomic_file.sync_parent_dir: target must not be empty")
+    else:
+        Err("atomic_file.sync_parent_dir: capability unavailable: the runtime exposes no directory-sync builtin (fs_sync_dir) for {target}")
+
+/// Decide whether a failed attempt left a temporary file to remove.
+///
+/// `Some(path)` means the host should remove `path`; `None` means the
+/// temporary file was never created (a plan or validation failure).
+///
+/// This is the decision only. This runtime has no file-removal builtin
+/// (`can_cleanup()` is false), so the caller cannot act on it here; the
+/// function stays pure so the policy is testable.
+export fn cleanup_on_error(candidate: plan::Plan, failure: error::AtomicError) -> Option<String>:
+    let stage = failure.stage
+    if stage == error::stage_plan():
+        None
+    else:
+        if stage == error::stage_validate():
+            None
+        else:
+            Some(candidate.temp)

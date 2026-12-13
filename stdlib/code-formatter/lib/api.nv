@@ -1,8 +1,7 @@
-//! Code Formatter - declared foundation surface.
+//! code-formatter/api - package metadata.
 //!
-//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
-//! planned primitive list; implementations land here module by module and the
-//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+//! `capabilities` is the machine-readable copy of the public primitive
+//! list; the contract is frozen in `docs/STDLIB_FOUNDATION.md`.
 
 export fn package_name() -> String:
     "code-formatter"
@@ -10,14 +9,14 @@ export fn package_name() -> String:
 export fn package_priority() -> String:
     "P0 - Launch critical"
 
-/// Planned primitives, in contract order.
+/// Public primitives, in contract order.
 export fn capabilities() -> [String]:
     [
-        "FormatRule",
-        "format_source(text, rules)",
-        "indent / normalize_whitespace / trailing_newline",
-        "idempotent(format)",
-        "FormatDiff",
+        "FormatRule (TrimTrailing, NormalizeIndent, OneTrailingNewline)",
+        "format_source(text, rules) / format_default(text)",
+        "trim_trailing / normalize_indent / one_trailing_newline",
+        "is_idempotent(text, rules)",
+        "diff(original, formatted)",
         "preserve strings and comments"
     ]
 

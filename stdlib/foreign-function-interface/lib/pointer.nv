@@ -1,0 +1,78 @@
+//! pointer - a checked wrapper around a foreign address.
+//!
+//! A raw address is just an integer; `SafePointer` pairs it with a validity
+//! flag so a null or nonsensical address cannot be mistaken for a real one.
+//!
+//! Rules:
+//!
+//! - address `0` is null and never valid;
+//! - a negative address is never valid (it is not a host address);
+//! - a positive address is valid until the adapter marks it otherwise;
+//! - `require_pointer` is the only way to get the raw address out, and it
+//!   refuses an invalid wrapper with an explicit `Err`.
+
+/// A foreign address with an explicit validity flag.
+export struct SafePointer:
+    address: Int
+    valid: Bool
+
+/// The null pointer: address 0, invalid.
+export fn null_pointer() -> SafePointer:
+    SafePointer { address: 0, valid: false }
+
+/// Wrap a raw address. Positive addresses are valid; zero and negative ones
+/// are kept for diagnostics but marked invalid.
+export fn from_address(address: Int) -> SafePointer:
+    if address > 0:
+        SafePointer { address: address, valid: true }
+    else:
+        SafePointer { address: address, valid: false }
+
+/// A wrapper for an address the adapter established is valid.
+///
+/// `Err` for a non-positive address, so validity can never be forced onto
+/// null.
+export fn checked_pointer(address: Int) -> Result<SafePointer, String>:
+    if address <= 0:
+        Err("pointer address must be positive, got {address}")
+    else:
+        let pointer = SafePointer { address: address, valid: true }
+        Ok(pointer)
+
+/// True when the wrapper is marked invalid.
+export fn is_dangling(pointer: SafePointer) -> Bool:
+    !pointer.valid
+
+/// True when the address is exactly zero.
+export fn is_null(pointer: SafePointer) -> Bool:
+    pointer.address == 0
+
+/// The raw address, or `Err` when the wrapper is null/invalid.
+///
+/// This is the null check every call site must go through: an invalid
+/// handle is an error, never a silently passed address.
+export fn require_pointer(pointer: SafePointer) -> Result<Int, String>:
+    if !pointer.valid:
+        Err("pointer is not valid (null or unknown address)")
+    else:
+        if pointer.address <= 0:
+            Err("pointer address must be positive, got {pointer.address}")
+        else:
+            Ok(pointer.address)
+
+/// Mark a wrapper invalid (for example after the callee frees it). Returns a
+/// fresh value with the same address.
+export fn invalidate(pointer: SafePointer) -> SafePointer:
+    SafePointer { address: pointer.address, valid: false }
+
+/// Stable description for logs and exact assertions.
+export fn describe(pointer: SafePointer) -> String:
+    let address = pointer.address
+    let valid = pointer.valid
+    "SafePointer \{ address: {address}, valid: {valid} \}"
+
+/// Address and validity must both agree.
+export fn equal_pointer(a: SafePointer, b: SafePointer) -> Bool:
+    a.address == b.address && a.valid == b.valid
+
+export *

@@ -1,8 +1,7 @@
-//! Clock - declared foundation surface.
+//! clock/api - package metadata for the `clock` stdlib package.
 //!
-//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
-//! planned primitive list; implementations land here module by module and the
-//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+//! `capabilities` is the machine-readable copy of the implemented primitive
+//! list; the contract is frozen in `docs/STDLIB_FOUNDATION.md`.
 
 export fn package_name() -> String:
     "clock"
@@ -10,16 +9,15 @@ export fn package_name() -> String:
 export fn package_priority() -> String:
     "P0 - Launch critical"
 
-/// Planned primitives, in contract order.
+/// Implemented primitives, in contract order.
 export fn capabilities() -> [String]:
     [
-        "Clock",
-        "now() -> Instant",
-        "unix_time()",
-        "monotonic_now()",
-        "fake_clock(start)",
-        "advance(duration)",
-        "resolution()"
+        "Clock \{ now_ticks, unix_seconds \}",
+        "system_clock() (documented deterministic source)",
+        "fake_clock(start) / advance(clock, duration)",
+        "now_ticks / unix_time",
+        "resolution()",
+        "local Duration mirror + checked nanosecond conversion"
     ]
 
 export fn capability_count() -> Int:

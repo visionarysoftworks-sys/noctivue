@@ -1,0 +1,104 @@
+//! language-server-protocol/framing - the base protocol.
+//!
+//! LSP messages travel as:
+//!
+//! ```text
+//! Content-Length: <bytes>\r\n
+//! \r\n
+//! <message>
+//! ```
+//!
+//! [`frame`] writes exactly that; `Content-Length` is the BYTE length of
+//! the message (`String.length` in this language counts UTF-8 bytes, so
+//! it is used directly - no character walk).
+//!
+//! [`parse_frame`] reads one frame off the front of a buffer and returns
+//! [`Frame`] with the message and the remaining text (a stream may hold
+//! several frames). The body is taken by BYTE count, walking characters
+//! and spending each one's encoded width, so a multi-byte payload is
+//! never split or over-read. Both `\r\n\r\n` and `\n\n` header
+//! terminators are accepted on input; `frame` always writes `\r\n`.
+
+import text
+
+/// One parsed frame plus the unconsumed tail.
+export struct Frame:
+    message: String
+    rest: String
+
+/// The wire text of one message.
+export fn frame(message: String) -> String:
+    let size = message.length
+    "Content-Length: {size}\r\n\r\n" + message
+
+/// Parse a `Content-Length` value out of a header block.
+///
+/// The header name is matched exactly (`Content-Length:`); surrounding
+/// spaces and tabs are allowed, the value is decimal digits up to the
+/// end of that header line. `Err` names the problem when the header is
+/// missing, empty or not a number.
+export fn content_length(headers: String) -> Result<Int, String>:
+    let at = text::lsp_find(headers, "Content-Length:", 0)
+    if at < 0:
+        Err("missing Content-Length header")
+    else:
+        let count = text::lsp_char_count(headers)
+        var start = at + 15
+        while start < count && (headers[start] == ' ' || headers[start] == '\t'):
+            start = start + 1
+        var value = 0
+        var digits = 0
+        var bad = false
+        var i = start
+        while i < count && headers[i] != '\r' && headers[i] != '\n':
+            let d = text::lsp_digit_value(headers[i])
+            if d < 0:
+                bad = true
+            else:
+                value = value * 10 + d
+                digits = digits + 1
+            i = i + 1
+        if bad:
+            Err("invalid Content-Length value")
+        else:
+            if digits == 0:
+                Err("empty Content-Length value")
+            else:
+                Ok(value)
+
+/// Parse one frame from the front of `data`.
+///
+/// `Ok` carries the message and the rest. `Err` is returned for a missing
+/// header terminator, a missing/invalid `Content-Length`, or a body that
+/// is incomplete (the error reports how many bytes were available) or
+/// whose declared length cuts a character.
+export fn parse_frame(data: String) -> Result<Frame, String>:
+    var header_end = text::lsp_find(data, "\r\n\r\n", 0)
+    var separator = 4
+    if header_end < 0:
+        header_end = text::lsp_find(data, "\n\n", 0)
+        separator = 2
+    if header_end < 0:
+        Err("incomplete frame: no header terminator")
+    else:
+        let headers = text::lsp_slice(data, 0, header_end)
+        match content_length(headers):
+            Err(e): Err(e)
+            Ok(wanted):
+                let total = text::lsp_char_count(data)
+                let body_start = header_end + separator
+                var bytes = 0
+                var i = body_start
+                while i < total && bytes < wanted:
+                    let c = data[i]
+                    bytes = bytes + "{c}".length
+                    i = i + 1
+                if bytes == wanted:
+                    let message = text::lsp_slice(data, body_start, i)
+                    let rest = text::lsp_slice(data, i, total)
+                    Ok(Frame { message: message, rest: rest })
+                else:
+                    if bytes > wanted:
+                        Err("incomplete frame: Content-Length {wanted} cuts a character")
+                    else:
+                        Err("incomplete frame: Content-Length {wanted}, only {bytes} bytes available")

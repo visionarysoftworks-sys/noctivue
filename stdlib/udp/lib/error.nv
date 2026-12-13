@@ -1,0 +1,52 @@
+//! error - the structured failure of a UDP operation.
+//!
+//! Capability failures are never disguised as I/O errors:
+//! `error_is_capability` is true exactly when the runtime lacks the
+//! socket primitive.
+
+/// One UDP failure.
+export struct UdpError:
+    stage: String
+    message: String
+
+/// Address parsing or validation failed.
+export fn stage_address() -> String:
+    "address"
+
+/// The runtime has no socket builtin.
+export fn stage_capability() -> String:
+    "capability"
+
+/// The socket is in the wrong lifecycle state.
+export fn stage_state() -> String:
+    "state"
+
+/// A timeout value or timeout event.
+export fn stage_timeout() -> String:
+    "timeout"
+
+/// A datagram (size, byte value, buffer) problem.
+export fn stage_datagram() -> String:
+    "datagram"
+
+/// Build an error from a stage and a message.
+export fn udp_error(stage: String, message: String) -> UdpError:
+    UdpError { stage: stage, message: message }
+
+/// The stage that failed.
+export fn error_stage(error: UdpError) -> String:
+    error.stage
+
+/// The explanation.
+export fn error_message(error: UdpError) -> String:
+    error.message
+
+/// Stable one-line rendering for logs and exact test assertions.
+export fn error_describe(error: UdpError) -> String:
+    let stage_name = error.stage
+    let detail = error.message
+    "udp[{stage_name}]: {detail}"
+
+/// True when the failure is a missing host capability.
+export fn error_is_capability(error: UdpError) -> Bool:
+    error.stage == stage_capability()

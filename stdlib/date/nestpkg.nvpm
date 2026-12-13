@@ -1,6 +1,6 @@
 package:
     name: date
     version: 0.0.1
-    description: Provide date operations with timezone/version awareness, injectable clocks and deterministic test support where relevant.
+    description: Proleptic-Gregorian civil dates - validation, leap years, YYYY-MM-DD parse/render, weekday and normalized day arithmetic.
     license: MIT
     x-repository: https://github.com/visionarysoftworks-sys/noctivue

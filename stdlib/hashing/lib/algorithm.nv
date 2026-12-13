@@ -1,0 +1,33 @@
+//! Hash algorithm identity.
+//!
+//! `HashAlgorithm` is a closed set: adding an algorithm is a source change
+//! here, never a string passed around at run time. The name mapping
+//! ([`algorithm_name`]) is the stable, documented spelling used in logs and
+//! in test vectors.
+
+/// The supported hash algorithms.
+///
+/// Variants are declared `Name()` but used bare (`Sha256`), per the
+/// language's unit-variant rule.
+export enum HashAlgorithm:
+    Sha256()
+    Fnv1a64()
+
+/// Canonical lowercase name: `"sha256"` or `"fnv1a64"`.
+export fn algorithm_name(algorithm: HashAlgorithm) -> String:
+    match algorithm:
+        Sha256: "sha256"
+        Fnv1a64: "fnv1a64"
+
+/// Parse a canonical name back into an algorithm.
+///
+/// `None` for anything that is not exactly `"sha256"` or `"fnv1a64"`;
+/// matching is case-sensitive.
+export fn algorithm_from_name(name: String) -> Option<HashAlgorithm>:
+    if name == "sha256":
+        Some(Sha256)
+    else:
+        if name == "fnv1a64":
+            Some(Fnv1a64)
+        else:
+            None

@@ -1,0 +1,63 @@
+//! package-resolver/requirement - what a package asks for, and what is
+//! available.
+//!
+//! [`Requirement`] is `name`, `kind` and a base [`version::Version`].
+//! Two kinds are understood:
+//!
+//! - `"="` - exact: the candidate must equal the base;
+//! - `"^"` - caret: the candidate must be at least the base and below
+//!   the next breaking version (`major + 1` when major is non-zero,
+//!   else `minor + 1` when minor is non-zero, else `patch + 1`).
+//!
+//! Any other kind matches nothing: a hand-built requirement cannot
+//! promise a spelling this package does not implement. [`satisfies`] is
+//! total and returns `false` there rather than guessing.
+//!
+//! [`Candidate`] is one available release of a package.
+
+import version
+
+/// One package requirement.
+export struct Requirement:
+    name: String
+    kind: String
+    version: version::Version
+
+/// One available package release.
+export struct Candidate:
+    name: String
+    version: version::Version
+
+/// Human spelling: `name ^1.2.3`.
+export fn requirement_text(r: Requirement) -> String:
+    let v = version::render_version(r.version)
+    "{r.name} {r.kind}{v}"
+
+/// Human spelling: `name 1.2.3`.
+export fn candidate_text(c: Candidate) -> String:
+    let v = version::render_version(c.version)
+    "{c.name} {v}"
+
+/// The exclusive upper bound a caret requirement admits.
+export fn caret_upper_bound(base: version::Version) -> version::Version:
+    if base.major > 0:
+        version::Version { major: base.major + 1, minor: 0, patch: 0 }
+    else:
+        if base.minor > 0:
+            version::Version { major: 0, minor: base.minor + 1, patch: 0 }
+        else:
+            version::Version { major: 0, minor: 0, patch: base.patch + 1 }
+
+/// Does `v` satisfy `r`?
+export fn satisfies(v: version::Version, r: Requirement) -> Bool:
+    if r.kind == "=":
+        version::compare(v, r.version) == 0
+    else:
+        if r.kind == "^":
+            if version::compare(v, r.version) < 0:
+                false
+            else:
+                let upper = caret_upper_bound(r.version)
+                version::compare(v, upper) < 0
+        else:
+            false

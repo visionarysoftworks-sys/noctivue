@@ -1,0 +1,85 @@
+//! Resolution contract: highest satisfying per name, first-requirement
+//! order, and the two error kinds.
+
+import requirement
+import resolve
+import version
+
+fn v(text: String) -> version::Version:
+    match version::parse_version(text):
+        Ok(value): value
+        Err(e): panic("bad version {text}: {e}")
+
+fn req(name: String, kind: String, text: String) -> requirement::Requirement:
+    requirement::Requirement { name: name, kind: kind, version: v(text) }
+
+fn cand(name: String, text: String) -> requirement::Candidate:
+    requirement::Candidate { name: name, version: v(text) }
+
+fn requirements() -> [requirement::Requirement]:
+    var out: [requirement::Requirement] = []
+    out = list_append_builtin(out, req("app", "^", "1.2.0"))
+    out = list_append_builtin(out, req("core", "=", "0.4.0"))
+    out
+
+fn candidates() -> [requirement::Candidate]:
+    var out: [requirement::Candidate] = []
+    out = list_append_builtin(out, cand("app", "1.0.0"))
+    out = list_append_builtin(out, cand("app", "1.5.0"))
+    out = list_append_builtin(out, cand("app", "2.0.0"))
+    out = list_append_builtin(out, cand("core", "0.4.0"))
+    out = list_append_builtin(out, cand("core", "0.5.0"))
+    out
+
+fn conflicting_requirements() -> [requirement::Requirement]:
+    var out: [requirement::Requirement] = []
+    out = list_append_builtin(out, req("app", "^", "2.0.0"))
+    out = list_append_builtin(out, req("app", "^", "1.0.0"))
+    out
+
+fn unknown_requirements() -> [requirement::Requirement]:
+    var out: [requirement::Requirement] = []
+    out = list_append_builtin(out, req("ghost", "^", "1.0.0"))
+    out
+
+fn main():
+    // Happy path: app picks 1.5.0 (highest below 2.0.0), core is pinned.
+    match resolve::resolve(requirements(), candidates()):
+        Ok(resolved):
+            assert(resolved.length == 2, "one entry per required name")
+            assert(resolved[0].name == "app", "first requirement order")
+            assert(version::render_version(resolved[0].version) == "1.5.0", "highest satisfying")
+            assert(resolved[1].name == "core", "second requirement order")
+            assert(version::render_version(resolved[1].version) == "0.4.0", "exact pin")
+        Err(e): panic("expected success: {e}")
+
+    // No requirements resolves to nothing.
+    var none: [requirement::Requirement] = []
+    match resolve::resolve(none, candidates()):
+        Ok(resolved): assert(resolved.length == 0, "empty resolution")
+        Err(e): panic("empty must succeed: {e}")
+
+    // Intersection: two carets for the same package must both hold.
+    let both = list_append_builtin(requirements(), req("app", "^", "1.4.0"))
+    match resolve::resolve(both, candidates()):
+        Ok(resolved):
+            assert(version::render_version(resolved[0].version) == "1.5.0", "intersection keeps the highest")
+        Err(e): panic("intersection must succeed: {e}")
+
+    // A real conflict names the package.
+    match resolve::resolve(conflicting_requirements(), candidates()):
+        Ok(_): panic("conflict must fail")
+        Err(e): assert(e == "conflict for package `app`: no candidate satisfies every requirement", "conflict message")
+
+    // An absent package is an unknown-package error.
+    match resolve::resolve(unknown_requirements(), candidates()):
+        Ok(_): panic("unknown package must fail")
+        Err(e): assert(e == "unknown package `ghost`", "unknown message")
+
+    // Resolved entries render deterministically.
+    match resolve::resolve(requirements(), candidates()):
+        Ok(resolved):
+            assert(resolve::resolved_text(resolved[0]) == "app 1.5.0", "resolved text")
+        Err(e): panic("expected success: {e}")
+
+    println("resolve tests passed")

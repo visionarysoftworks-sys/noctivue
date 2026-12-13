@@ -1,0 +1,44 @@
+//! Minimal `locale` usage: parse, render, name and format.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import format
+import locale_core
+import names
+
+fn show(tag: String):
+    match locale_core::parse(tag):
+        Ok(value):
+            let rendered = locale_core::render(value)
+            let language = names::language_name(value)
+            let region = names::region_name(value)
+            println("{tag} -> {rendered} ({language} / {region})")
+        Err(e):
+            println("{tag}: rejected: {e}")
+
+fn show_number(tag: String, amount: Int):
+    match locale_core::parse(tag):
+        Ok(value):
+            let formatted = format::format_number(amount, value)
+            println("{tag}: {formatted}")
+        Err(e):
+            println("{tag}: rejected: {e}")
+
+fn main():
+    show("en-US")
+    show("zh-Hans-CN")
+    show("sr-Latn-RS")
+    show("es-419")
+    show("en_US")
+
+    show_number("en-US", 1234567)
+    show_number("de-DE", 1234567)
+    show_number("fr-FR", 1234567)
+    show_number("en-IN", 1234567)
+    show_number("hi-IN", 12345678)
+    show_number("ja-JP", 0 - 1234567)
+
+    let fallback = locale_core::default_locale()
+    let fallback_tag = locale_core::render(fallback)
+    println("default locale: {fallback_tag}")
+    let valid = locale_core::is_valid("en-US")
+    println("en-US is valid: {valid}")

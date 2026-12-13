@@ -1,6 +1,6 @@
 package:
     name: package_resolver
     version: 0.0.1
-    description: Provide package resolver tooling for reproducible, secure and ergonomic development workflows, with machine-readable output.
+    description: Dependency resolution - strict three-field versions, exact/caret requirements, highest-satisfying selection, conflict reporting and a deterministic lock format.
     license: MIT
     x-repository: https://github.com/visionarysoftworks-sys/noctivue

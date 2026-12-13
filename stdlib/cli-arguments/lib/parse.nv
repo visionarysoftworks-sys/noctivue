@@ -1,0 +1,183 @@
+//! cli-arguments/parse - the argument parser.
+//!
+//! ## Accepted spellings
+//!
+//! - `--name value` - long option with a following value;
+//! - `--name=value` - long option with an inline value;
+//! - `-n value` - short option with a following value;
+//! - `-n=value` / `-nVALUE` - short option with an attached value;
+//! - `--name` - a flag (an option that does not take a value);
+//! - anything else - a positional, in order;
+//! - `--` - end of options: every later argument is positional, even one
+//!   that starts with `-`.
+//!
+//! A lone `-` is a positional (the conventional "stdin" spelling).
+//!
+//! ## Results
+//!
+//! [`Parsed`] keeps three ordered lists:
+//!
+//! - `flags` - the stable `name` of every flag that was given, in order and
+//!   including repeats;
+//! - `values` - one `[name, value]` pair per value option, in order;
+//! - `positionals` - the leftover arguments, in order.
+//!
+//! ## Errors
+//!
+//! Parsing stops at the first problem and returns a [`ParseError`] whose
+//! `kind` is one of `unknown-argument`, `missing-value`,
+//! `unexpected-value` or `missing-required`. The message names the
+//! offending spelling so a user can fix it.
+
+import spec
+import text
+
+/// The result of a successful parse.
+export struct Parsed:
+    flags: [String]
+    values: [[String]]
+    positionals: [String]
+
+/// A rejected command line. `kind` is a stable machine key; `message` is
+/// the human sentence.
+export struct ParseError:
+    kind: String
+    message: String
+
+/// Build a `ParseError`.
+export fn parse_error(kind: String, message: String) -> ParseError:
+    ParseError { kind: kind, message: message }
+
+/// A `[name, value]` pair for the `values` list.
+export fn name_value_pair(name: String, value: String) -> [String]:
+    var pair: [String] = []
+    pair = list_append_builtin(pair, name)
+    pair = list_append_builtin(pair, value)
+    pair
+
+/// True for `--name...` (a `--` terminator is handled before this).
+export fn is_long_option(arg: String) -> Bool:
+    let count = text::text_char_count(arg)
+    count > 2 && text::text_starts_with(arg, "--")
+
+/// True for `-n...` but not `--...` and not a lone `-`.
+export fn is_short_option(arg: String) -> Bool:
+    let count = text::text_char_count(arg)
+    count > 1 && arg[0] == '-' && arg[1] != '-'
+
+/// Split an option body (`name=value`, `name`) into its parts.
+export fn split_inline(body: String) -> [[String]]:
+    let eq = text::text_find_char(body, '=', 0)
+    var parts: [String] = []
+    if eq >= 0:
+        parts = list_append_builtin(parts, text::text_slice(body, 0, eq))
+        parts = list_append_builtin(parts, text::text_slice(body, eq + 1, text::text_char_count(body)))
+    else:
+        parts = list_append_builtin(parts, body)
+    var wrapped: [[String]] = []
+    wrapped = list_append_builtin(wrapped, parts)
+    wrapped
+
+/// Parse `args` against `all_specs`.
+///
+/// See the module documentation for the accepted spellings and the error
+/// kinds. Required options are checked after the whole line is consumed,
+/// so a missing required option is reported only when the line is
+/// otherwise well-formed.
+export fn parse(args: [String], all_specs: spec::Specs) -> Result<Parsed, ParseError>:
+    var flags: [String] = []
+    var values: [[String]] = []
+    var positionals: [String] = []
+    var i = 0
+    var options_done = false
+    while i < args.length:
+        let arg = args[i]
+        if options_done:
+            positionals = list_append_builtin(positionals, arg)
+        else:
+            if arg == "--":
+                options_done = true
+            else:
+                if is_long_option(arg):
+                    let body = text::text_slice(arg, 2, text::text_char_count(arg))
+                    let parts = split_inline(body)
+                    let name = parts[0][0]
+                    var has_inline = false
+                    var inline_value = ""
+                    if parts[0].length > 1:
+                        has_inline = true
+                        inline_value = parts[0][1]
+                    match spec::find_long(all_specs, name):
+                        None:
+                            return Err(parse_error("unknown-argument", "unknown option `--{name}`"))
+                        Some(item):
+                            if item.takes_value:
+                                if has_inline:
+                                    values = list_append_builtin(values, name_value_pair(item.name, inline_value))
+                                else:
+                                    if i + 1 < args.length:
+                                        i = i + 1
+                                        values = list_append_builtin(values, name_value_pair(item.name, args[i]))
+                                    else:
+                                        return Err(parse_error("missing-value", "option `--{name}` requires a value"))
+                            else:
+                                if has_inline:
+                                    return Err(parse_error("unexpected-value", "option `--{name}` does not take a value"))
+                                else:
+                                    flags = list_append_builtin(flags, item.name)
+                else:
+                    if is_short_option(arg):
+                        let body = text::text_slice(arg, 1, text::text_char_count(arg))
+                        let eq = text::text_find_char(body, '=', 0)
+                        var name = body
+                        var has_inline = false
+                        var inline_value = ""
+                        if eq >= 0:
+                            name = text::text_slice(body, 0, eq)
+                            inline_value = text::text_slice(body, eq + 1, text::text_char_count(body))
+                            has_inline = true
+                        else:
+                            if text::text_char_count(body) > 1:
+                                name = text::text_slice(body, 0, 1)
+                                inline_value = text::text_slice(body, 1, text::text_char_count(body))
+                                has_inline = true
+                        match spec::find_short(all_specs, name):
+                            None:
+                                return Err(parse_error("unknown-argument", "unknown option `-{name}`"))
+                            Some(item):
+                                if item.takes_value:
+                                    if has_inline:
+                                        values = list_append_builtin(values, name_value_pair(item.name, inline_value))
+                                    else:
+                                        if i + 1 < args.length:
+                                            i = i + 1
+                                            values = list_append_builtin(values, name_value_pair(item.name, args[i]))
+                                        else:
+                                            return Err(parse_error("missing-value", "option `-{name}` requires a value"))
+                                else:
+                                    if has_inline:
+                                        return Err(parse_error("unexpected-value", "option `-{name}` does not take a value"))
+                                    else:
+                                        flags = list_append_builtin(flags, item.name)
+                    else:
+                        positionals = list_append_builtin(positionals, arg)
+        i = i + 1
+    var si = 0
+    while si < all_specs.specs.length:
+        let item = all_specs.specs[si]
+        if item.required:
+            var present = false
+            var fi = 0
+            while fi < flags.length:
+                if flags[fi] == item.name:
+                    present = true
+                fi = fi + 1
+            var vi = 0
+            while vi < values.length:
+                if values[vi][0] == item.name:
+                    present = true
+                vi = vi + 1
+            if !present:
+                return Err(parse_error("missing-required", "missing required argument `{item.name}`"))
+        si = si + 1
+    Ok(Parsed { flags: flags, values: values, positionals: positionals })

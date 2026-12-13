@@ -1,0 +1,136 @@
+//! hints - environment-derived system facts, kept separate from decisions.
+//!
+//! [`from_hint_values`] is pure: it takes the raw strings a caller injected.
+//! [`from_hints`] is the only function that reads the process environment,
+//! through the language's explicit `env_get_builtin`, and delegates to the
+//! pure path so tests exercise the same decision code.
+//!
+//! Only these variables are read (nothing is inferred from unrelated ones):
+//!
+//! - `NUMBER_OF_PROCESSORS` - CPU count;
+//! - `NOCTIVUE_TOTAL_MEMORY` - total bytes, an adapter-provided hint;
+//! - `NOCTIVUE_AVAILABLE_MEMORY` - available bytes, an adapter hint;
+//! - `OS_VERSION` - OS version text, an adapter hint (`OS` is a name, not a
+//!   version, so it is deliberately not used);
+//! - `HOSTNAME`, then `COMPUTERNAME` - hostname;
+//! - `NOCTIVUE_UPTIME_SECONDS` - uptime, an adapter hint.
+//!
+//! A missing hint stays unknown (`0` / `""`). A present but malformed hint is
+//! an `Err`, never silently dropped or guessed.
+
+import system_info
+
+/// Raw environment strings, injected by the caller. Every field is optional
+/// because every variable is optional.
+export struct HintValues:
+    cpu_count: Option<String>
+    total_memory: Option<String>
+    available_memory: Option<String>
+    os_version: Option<String>
+    hostname: Option<String>
+    uptime: Option<String>
+
+/// Hints with nothing observed.
+export fn empty_hints() -> HintValues:
+    HintValues {
+        cpu_count: None,
+        total_memory: None,
+        available_memory: None,
+        os_version: None,
+        hostname: None,
+        uptime: None,
+    }
+
+/// Build hints from explicit optional strings.
+export fn hints(
+    cpu_count: Option<String>,
+    total_memory: Option<String>,
+    available_memory: Option<String>,
+    os_version: Option<String>,
+    hostname: Option<String>,
+    uptime: Option<String>,
+) -> HintValues:
+    HintValues {
+        cpu_count: cpu_count,
+        total_memory: total_memory,
+        available_memory: available_memory,
+        os_version: os_version,
+        hostname: hostname,
+        uptime: uptime,
+    }
+
+/// INTERNAL - parse one numeric hint: absent is `0`, malformed is an error.
+///
+/// Exported only because the linker drops private items of dependency
+/// files; application code should not import it.
+export fn parse_count(hint: Option<String>, label: String) -> Result<Int, String>:
+    match hint:
+        Some(text):
+            match to_int(text):
+                Some(value): Ok(value)
+                None: Err("{label} hint is not an integer: {text}")
+        None:
+            Ok(0)
+
+/// INTERNAL - an absent text hint becomes `""`; present text is kept.
+export fn parse_text(hint: Option<String>) -> String:
+    match hint:
+        Some(text): text
+        None: ""
+
+/// Decide the system info from injected hints.
+///
+/// Numeric hints must parse as integers (negative values are then rejected by
+/// `system_info::validate`). Text hints are kept verbatim; empty means
+/// unknown.
+export fn from_hint_values(input: HintValues) -> Result<system_info::SystemInfo, String>:
+    let cpu = parse_count(input.cpu_count, "cpu_count")?
+    let total = parse_count(input.total_memory, "total_memory")?
+    let available = parse_count(input.available_memory, "available_memory")?
+    let uptime_value = parse_count(input.uptime, "uptime")?
+    let version = parse_text(input.os_version)
+    let host = parse_text(input.hostname)
+    system_info::from_fields(cpu, total, available, version, host, uptime_value)
+
+/// The variables [`from_hints`] reads, in order.
+export fn host_variable_names() -> [String]:
+    [
+        "NUMBER_OF_PROCESSORS",
+        "NOCTIVUE_TOTAL_MEMORY",
+        "NOCTIVUE_AVAILABLE_MEMORY",
+        "OS_VERSION",
+        "HOSTNAME",
+        "COMPUTERNAME",
+        "NOCTIVUE_UPTIME_SECONDS"
+    ]
+
+/// Read the documented host variables and decide.
+///
+/// This is the only impure entry point. `HOSTNAME` wins over `COMPUTERNAME`;
+/// every other name is read as-is.
+export fn from_hints() -> Result<system_info::SystemInfo, String>:
+    let cpu = env_get_builtin("NUMBER_OF_PROCESSORS")
+    let total = env_get_builtin("NOCTIVUE_TOTAL_MEMORY")
+    let available = env_get_builtin("NOCTIVUE_AVAILABLE_MEMORY")
+    let version = env_get_builtin("OS_VERSION")
+    let host_name = env_get_builtin("HOSTNAME")
+    let computer_name = env_get_builtin("COMPUTERNAME")
+    let uptime_hint = env_get_builtin("NOCTIVUE_UPTIME_SECONDS")
+    let host = first_present(host_name, computer_name)
+    let input = HintValues {
+        cpu_count: cpu,
+        total_memory: total,
+        available_memory: available,
+        os_version: version,
+        hostname: host,
+        uptime: uptime_hint,
+    }
+    from_hint_values(input)
+
+/// INTERNAL - the first present option, else the second.
+export fn first_present(primary: Option<String>, fallback: Option<String>) -> Option<String>:
+    match primary:
+        Some(value): Some(value)
+        None: fallback
+
+export *

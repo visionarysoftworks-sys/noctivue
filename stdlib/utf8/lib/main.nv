@@ -1,7 +1,27 @@
-//! `utf8` public surface. Import this barrel, not `api` directly.
+//! `utf8` public surface. Import this barrel, not a module directly.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! The barrel re-exports these namespaces and their items:
+//!
+//! - `error` - `Utf8Error`, `utf8_error`, `describe`;
+//! - `scan` - `Step`, `scan_one`, `is_continuation`;
+//! - `validate` - `validate`, `is_ascii`;
+//! - `decode` - `decode`;
+//! - `encode` - `encode`;
+//! - `text` - `byte_length`, `char_boundaries`;
+//! - `replace` - `replace_invalid`;
+//! - `api` - `package_name`, `package_priority`, `capabilities`,
+//!   `capability_count`.
+//!
+//! No renderer, platform adapter, or global state lives here: every
+//! operation is a pure function of its arguments.
 
 import api
+import decode
+import encode
+import error
+import replace
+import scan
+import text
+import validate
 
 export *

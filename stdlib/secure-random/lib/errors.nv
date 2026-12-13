@@ -1,0 +1,28 @@
+//! Entropy error messages and request limits.
+//!
+//! Errors are plain `String`s, the foundation convention
+//! (`Result<T, String>`), and are produced in exactly three shapes:
+//! unavailable, exhausted, and invalid request. Callers can compare them
+//! to these helpers or just surface them.
+
+/// Largest single request accepted by [`draw::fill`](draw.nv), to bound
+/// allocation. One mebibyte.
+export fn max_request_bytes() -> Int:
+    1048576
+
+/// No OS entropy provider is exposed by this runtime.
+export fn error_unavailable() -> String:
+    "entropy unavailable: no OS entropy provider is exposed by this runtime"
+
+/// The source budget cannot satisfy the request.
+export fn error_exhausted() -> String:
+    "entropy exhausted: request exceeds the source budget"
+
+/// The requested byte count is negative or above the limit.
+export fn error_invalid_count(count: Int) -> String:
+    let limit = max_request_bytes()
+    "invalid entropy count {count}: expected 0..={limit}"
+
+/// An inverted or too-wide integer range.
+export fn error_invalid_range(minimum: Int, maximum: Int) -> String:
+    "invalid entropy range {minimum}..={maximum}: minimum must not exceed maximum and the span must fit in 32 bits"

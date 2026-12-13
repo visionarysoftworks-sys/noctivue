@@ -1,0 +1,190 @@
+//! unicode-normalization/normalization - decompose, reorder, compose.
+//!
+//! The algorithms are the standard Unicode ones, restricted to the
+//! explicit table in `tables`:
+//!
+//! 1. **decompose** every character (canonical always, compatibility
+//!    only for NFKC/NFKD);
+//! 2. **canonical order**: a stable bubble over combining marks so a
+//!    mark with a lower combining class never follows one with a higher
+//!    class;
+//! 3. for NFC/NFKC **compose** a starter with an unblocked mark (a mark
+//!    is blocked when a previous mark has class `0` or a class greater
+//!    than or equal to its own).
+//!
+//! See the README for the exact supported subset and what happens
+//! outside it.
+
+import form
+import tables
+
+/// Split a string into one-character strings.
+export fn chars_of(s: String) -> [String]:
+    var out: [String] = []
+    var index = 0
+    var budget = s.length
+    while budget > 0:
+        let c = s[index]
+        let cs = "{c}"
+        out = list_append_builtin(out, cs)
+        budget = budget - cs.length
+        index = index + 1
+    out
+
+/// Concatenate one-character strings.
+export fn join(parts: [String]) -> String:
+    var out = ""
+    var i = 0
+    while i < parts.length:
+        out = out + parts[i]
+        i = i + 1
+    out
+
+/// Decompose every character of `text`.
+export fn decompose_all(text: String, compatibility: Bool) -> Result<String, String>:
+    let parts = chars_of(text)
+    var out = ""
+    var i = 0
+    while i < parts.length:
+        let decomposed = tables::decompose(parts[i], compatibility)?
+        out = out + decomposed
+        i = i + 1
+    Ok(out)
+
+/// Canonical ordering of combining marks.
+export fn reorder(text: String) -> String:
+    var parts = chars_of(text)
+    var i = 1
+    while i < parts.length:
+        let current = tables::combining_class(parts[i])
+        if current > 0:
+            var j = i
+            var moving = true
+            while j > 0 && moving:
+                let previous = tables::combining_class(parts[j - 1])
+                if previous > current:
+                    let held = parts[j - 1]
+                    parts[j - 1] = parts[j]
+                    parts[j] = held
+                    j = j - 1
+                else:
+                    moving = false
+        i = i + 1
+    join(parts)
+
+/// Canonical composition of a canonically ordered string.
+export fn compose(text: String) -> String:
+    let parts = chars_of(text)
+    var out: [String] = []
+    var starter_index = 0 - 1
+    var last_class = 0
+    var i = 0
+    while i < parts.length:
+        let cs = parts[i]
+        let current = tables::combining_class(cs)
+        var composed = false
+        if starter_index >= 0 && current > 0 && (last_class == 0 || last_class < current):
+            let starter = out[starter_index]
+            match tables::compose_pair(starter, cs):
+                Some(composite):
+                    out[starter_index] = composite
+                    composed = true
+                None:
+                    composed = false
+        if !composed:
+            if current == 0:
+                starter_index = out.length
+                last_class = 0
+            else:
+                last_class = current
+            out = list_append_builtin(out, cs)
+        i = i + 1
+    join(out)
+
+/// Normalize `text` to `form`.
+///
+/// Returns a documented `Err` when the text contains a code point
+/// outside the supported subset (see the README); nothing is passed
+/// through silently.
+export fn normalize(text: String, form: NormalizationForm) -> Result<String, String>:
+    let compatibility = form::is_compatibility(form)
+    let decomposed_form = form::is_decomposed(form)
+    let decomposed = decompose_all(text, compatibility)?
+    let ordered = reorder(decomposed)
+    if decomposed_form:
+        Ok(ordered)
+    else:
+        Ok(compose(ordered))
+
+/// True when `normalize(text, form)` would return `text` unchanged.
+///
+/// An unsupported code point makes this `false`: the package cannot
+/// prove the text is normalized, so it does not claim it is.
+export fn is_normalized(text: String, form: NormalizationForm) -> Bool:
+    match normalize(text, form):
+        Ok(normalized):
+            normalized == text
+        Err(_):
+            false
+
+/// Fast tri-state check: `"yes"`, `"no"` or `"maybe"`.
+///
+/// - `"no"`: a character has a decomposition for this form, or a
+///   combining mark is out of canonical order - the text is definitely
+///   not normalized;
+/// - `"maybe"`: a combining mark could compose (NFC/NFKC), or an
+///   unsupported code point leaves the answer open;
+/// - `"yes"`: everything checked is stable, so the text is normalized.
+export fn quick_check(text: String, form: NormalizationForm) -> String:
+    let compatibility = form::is_compatibility(form)
+    let decomposed_form = form::is_decomposed(form)
+    var result = "yes"
+    var previous_class = 0
+    var index = 0
+    var budget = text.length
+    while budget > 0 && result != "no":
+        let c = text[index]
+        let cs = "{c}"
+        let current = tables::combining_class(cs)
+        if current > 0 && previous_class > current:
+            result = "no"
+        else:
+            match tables::decompose(cs, compatibility):
+                Ok(decomposed):
+                    if decomposed != cs:
+                        result = "no"
+                    else:
+                        if current > 0 && !decomposed_form && result == "yes":
+                            result = "maybe"
+                Err(_):
+                    if result == "yes":
+                        result = "maybe"
+        previous_class = current
+        budget = budget - cs.length
+        index = index + 1
+    result
+
+/// True when `text` contains anything normalization could change.
+///
+/// That is: a character with a decomposition, a combining mark, or an
+/// unsupported code point (treated conservatively as "could change",
+/// since the subset cannot prove otherwise).
+export fn normalization_required(text: String) -> Bool:
+    var required = false
+    var index = 0
+    var budget = text.length
+    while budget > 0 && !required:
+        let c = text[index]
+        let cs = "{c}"
+        if tables::combining_class(cs) > 0:
+            required = true
+        else:
+            match tables::decompose(cs, true):
+                Ok(decomposed):
+                    if decomposed != cs:
+                        required = true
+                Err(_):
+                    required = true
+        budget = budget - cs.length
+        index = index + 1
+    required

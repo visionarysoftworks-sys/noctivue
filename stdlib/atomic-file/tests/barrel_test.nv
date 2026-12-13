@@ -1,0 +1,29 @@
+//! Barrel contract: `lib/main.nv` exposes both the flat items and the
+//! module namespaces.
+
+import main
+
+fn main():
+    let temporary = temp_path("a.txt")
+    assert(temporary == "a.txt.tmp", "flat temp_path")
+
+    let candidate = write_plan("a.txt", [1, 2])
+    match validate_plan(candidate):
+        Ok(checked): assert(checked.target == "a.txt", "flat validate")
+        Err(e):
+            let why = error_describe(e)
+            assert(false, "expected a valid plan: {why}")
+
+    let nested = main::plan::temp_path_with("a.txt", "t")
+    assert(nested == "a.txt.t.tmp", "nested temp_path_with")
+
+    let failure = atomic_error(stage_replace(), "no rename")
+    assert(error_is_capability(failure), "flat capability predicate")
+
+    let name = main::api::package_name()
+    assert(name == "atomic-file", "package name through the barrel")
+    let caps = main::api::capabilities()
+    let count = main::api::capability_count()
+    assert(caps.length == count, "capability count")
+
+    println("atomic barrel: ok")

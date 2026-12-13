@@ -1,0 +1,61 @@
+//! Maybe values: construction, predicates, option and sentinel conversions.
+
+import value
+
+fn main():
+    assert(value::is_some(value::some_int(3)), "some_int is some")
+    assert(!value::is_none(value::some_int(3)), "some_int is not none")
+    assert(value::is_some(value::some_string("x")), "some_string is some")
+    assert(value::is_none(value::none_int()), "none_int is none")
+    assert(value::is_none(value::none_string()), "none_string is none")
+    assert(!value::is_some(value::none_int()), "none_int is not some")
+
+    assert(value::kind(value::none_int()) == "nothing", "kind of none")
+    assert(value::kind(value::some_int(1)) == "int", "kind of some_int")
+    assert(value::kind(value::some_string("s")) == "string", "kind of some_string")
+
+    match value::to_option_int(value::some_int(5)):
+        Some(number): assert(number == 5, "to_option_int keeps the int")
+        None: assert(false, "to_option_int of some_int must be Some")
+    match value::to_option_int(value::some_string("s")):
+        Some(_): assert(false, "to_option_int ignores a string")
+        None: assert(true, "to_option_int ignores a string")
+    match value::to_option_string(value::some_string("t")):
+        Some(text): assert(text == "t", "to_option_string keeps the string")
+        None: assert(false, "to_option_string of some_string must be Some")
+    match value::to_option_string(value::some_int(1)):
+        Some(_): assert(false, "to_option_string ignores an int")
+        None: assert(true, "to_option_string ignores an int")
+
+    match value::from_option_int(Some(7)):
+        SomeInt(number): assert(number == 7, "from_option_int keeps the int")
+        _: assert(false, "from_option_int of Some must be SomeInt")
+    match value::from_option_int(None):
+        Nothing: assert(true, "from_option_int of None is Nothing")
+        _: assert(false, "from_option_int of None must be Nothing")
+    match value::from_option_string(Some("lifted")):
+        SomeString(text): assert(text == "lifted", "from_option_string keeps the string")
+        _: assert(false, "from_option_string of Some must be SomeString")
+
+    match value::from_sentinel_int(0, 0):
+        Nothing: assert(true, "a sentinel value is absent")
+        _: assert(false, "a sentinel value must be absent")
+    match value::from_sentinel_int(5, 0):
+        SomeInt(number): assert(number == 5, "a non-sentinel is present")
+        _: assert(false, "a non-sentinel must be present")
+    match value::from_sentinel_string("", ""):
+        Nothing: assert(true, "an empty sentinel string is absent")
+        _: assert(false, "an empty sentinel string must be absent")
+    match value::from_sentinel_string("kept", ""):
+        SomeString(text): assert(text == "kept", "a non-sentinel string is present")
+        _: assert(false, "a non-sentinel string must be present")
+
+    assert(value::to_sentinel_int(value::none_int(), 0) == 0, "to_sentinel_int fallback")
+    assert(value::to_sentinel_int(value::some_int(9), 0) == 9, "to_sentinel_int keeps the int")
+    assert(value::to_sentinel_string(value::none_string(), "?") == "?", "to_sentinel_string fallback")
+    assert(value::to_sentinel_string(value::some_string("ok"), "?") == "ok", "to_sentinel_string keeps the string")
+
+    assert(value::describe(value::none_int()) == "nothing", "describe nothing")
+    assert(value::describe(value::some_int(2)) == "some int 2", "describe int")
+    assert(value::describe(value::some_string("z")) == "some string z", "describe string")
+    println("value: ok")

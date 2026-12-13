@@ -1,0 +1,28 @@
+//! Barrel contract: `lib/main.nv` exposes both the flat items and the
+//! module namespaces, so a consumer can use either spelling.
+
+import main
+
+fn bytes_of_first(cursor: main::writer::BinaryWriter) -> Int:
+    let raw = main::writer::bytes(cursor)
+    raw[0]
+
+fn main():
+    let base = main::writer::new_with_endian(main::Big)
+    match main::write::write_u16(base, 0x1234):
+        Ok(cursor):
+            let raw = main::writer::bytes(cursor)
+            assert(raw[0] == 0x12 && raw[1] == 0x34, "nested namespace write")
+        Err(e):
+            panic("nested write failed: " + e)
+    match main::write_u8(main::new(), 7):
+        Ok(cursor):
+            assert(main::bytes_of_first(cursor) == 7, "flat write through the barrel")
+        Err(e):
+            panic("flat write failed: " + e)
+    assert(main::current_endian(main::new()) == main::Little, "endian variants through the barrel")
+    assert(main::api::package_name() == "binary-writer", "package name through the barrel")
+    let caps = main::api::capabilities()
+    let count = main::api::capability_count()
+    assert(caps.length == count, "capability count")
+    println("barrel: ok")

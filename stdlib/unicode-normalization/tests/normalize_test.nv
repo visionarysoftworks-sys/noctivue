@@ -1,0 +1,50 @@
+//! Canonical normalization: NFD decomposition, NFC composition and
+//! canonical ordering.
+
+import form
+import normalization
+
+fn expect(input: String, target: form::NormalizationForm, wanted: String, label: String):
+    match normalization::normalize(input, target):
+        Ok(actual):
+            assert(actual == wanted, "{label}: expected `{wanted}`, got `{actual}`")
+        Err(e):
+            panic("{label}: unexpected error: {e}")
+
+fn main():
+    // Precomposed -> decomposed (NFD).
+    expect("\u{e9}", form::NFD, "e\u{301}", "e-acute NFD")
+    expect("\u{c0}", form::NFD, "A\u{300}", "A-grave NFD")
+    expect("\u{f1}", form::NFD, "n\u{303}", "n-tilde NFD")
+    expect("\u{100}", form::NFD, "A\u{304}", "A-macron NFD")
+
+    // Decomposed -> precomposed (NFC).
+    expect("e\u{301}", form::NFC, "\u{e9}", "e + acute NFC")
+    expect("A\u{300}", form::NFC, "\u{c0}", "A + grave NFC")
+    expect("n\u{303}", form::NFC, "\u{f1}", "n + tilde NFC")
+    expect("A\u{30a}", form::NFC, "\u{c5}", "A + ring NFC")
+
+    // Canonical ordering: cedilla (class 202) sorts before acute (230).
+    expect("a\u{301}\u{327}", form::NFD, "a\u{327}\u{301}", "reorder marks")
+    expect("a\u{327}\u{301}", form::NFD, "a\u{327}\u{301}", "already ordered")
+
+    // Compatibility mappings also decompose in NFD? No: only NFKD.
+    expect("\u{fb01}", form::NFD, "\u{fb01}", "ligature stays in NFD")
+
+    // Idempotence.
+    let once = normalization::normalize("A\u{301}\u{327}", form::NFC)
+    match once:
+        Ok(value):
+            match normalization::normalize(value, form::NFC):
+                Ok(again): assert(again == value, "NFC idempotent")
+                Err(e): panic("second NFC failed: {e}")
+        Err(e):
+            panic("first NFC failed: {e}")
+
+    // is_normalized agrees with normalize.
+    assert(normalization::is_normalized("abc", form::NFC), "ascii is NFC")
+    assert(normalization::is_normalized("\u{e9}", form::NFC), "precomposed is NFC")
+    assert(!normalization::is_normalized("e\u{301}", form::NFC), "decomposed is not NFC")
+    assert(normalization::is_normalized("e\u{301}", form::NFD), "decomposed is NFD")
+    assert(!normalization::is_normalized("\u{e9}", form::NFD), "precomposed is not NFD")
+    println("normalize tests passed")

@@ -1,7 +1,13 @@
-//! `unified-cancellation-scope` public surface. Import this barrel, not `api` directly.
+//! `unified-cancellation-scope` public surface. Import this barrel, not `api`
+//! directly.
+//!
+//! - `scope`: the `CancellationScope` value, cancellation and deadlines.
+//! - `tree`: joining, counting and disposing registered children.
 //!
 //! No renderer, platform adapter, or global state lives here.
 
 import api
+import scope
+import tree
 
 export *

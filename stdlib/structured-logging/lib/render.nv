@@ -1,0 +1,120 @@
+//! Deterministic text and JSON rendering.
+//!
+//! Both renderers are pure functions of the event: no clock, no locale, no
+//! environment. Text is the human form; JSON is the machine form with
+//! correct escaping.
+//!
+//! - `render_text`: `"[<timestamp>] "` prefix when the timestamp is not
+//!   `0`, then `"<level> <message>"`, then `" <key>=<value>"` per field in
+//!   attachment order. Values are not quoted, so a value containing spaces
+//!   is ambiguous by design - use JSON when that matters.
+//! - `render_json`: a fixed key order
+//!   `{"level":...,"message":...,"timestamp":...,"fields":{...}}`, with
+//!   `"`, `\`, newline, tab, carriage return and other control characters
+//!   escaped. Field order is preserved; duplicate keys are the caller's
+//!   responsibility (`event::validate_event` reports them).
+
+import event
+import field
+import level
+
+fn hex_digit(digit: Int) -> String:
+    match digit:
+        0: "0"
+        1: "1"
+        2: "2"
+        3: "3"
+        4: "4"
+        5: "5"
+        6: "6"
+        7: "7"
+        8: "8"
+        9: "9"
+        10: "a"
+        11: "b"
+        12: "c"
+        13: "d"
+        14: "e"
+        15: "f"
+        _: "?"
+
+/// ASCII code of `c`, or `-1` outside U+0000..U+007F. The language has no
+/// `Char -> Int` conversion, so this walks a table in code point order.
+fn ascii_code(c: Char) -> Int:
+    let table = "\u{0}\u{1}\u{2}\u{3}\u{4}\u{5}\u{6}\u{7}\u{8}\u{9}\u{a}\u{b}\u{c}\u{d}\u{e}\u{f}\u{10}\u{11}\u{12}\u{13}\u{14}\u{15}\u{16}\u{17}\u{18}\u{19}\u{1a}\u{1b}\u{1c}\u{1d}\u{1e}\u{1f} !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz\{|\}~\u{7f}"
+    var code = 0 - 1
+    var i = 0
+    for t in table:
+        if t == c:
+            code = i
+        i = i + 1
+    code
+
+/// JSON string contents: escape quote, backslash, the named controls and
+/// every other control char as `\u00XX`. Non-ASCII text passes through
+/// unchanged (JSON is UTF-8).
+export fn escape_json(text: String) -> String:
+    var out = ""
+    for c in text:
+        if c == '"':
+            out = out + "\\\""
+        else:
+            if c == '\\':
+                out = out + "\\\\"
+            else:
+                if c == '\n':
+                    out = out + "\\n"
+                else:
+                    if c == '\t':
+                        out = out + "\\t"
+                    else:
+                        if c == '\r':
+                            out = out + "\\r"
+                        else:
+                            let code = ascii_code(c)
+                            if code >= 0:
+                                if code < 32:
+                                    out = out + "\\u00" + hex_digit(code / 16) + hex_digit(code % 16)
+                                else:
+                                    out = out + c
+                            else:
+                                out = out + c
+    out
+
+/// One-line human-readable form.
+export fn render_text(item: event::Event) -> String:
+    let severity = item.level
+    let message = item.message
+    let timestamp = item.timestamp
+    let fields = item.fields
+    let name = level::level_name(severity)
+    var out = ""
+    if timestamp != 0:
+        out = "[{timestamp}] "
+    out = out + name + " " + message
+    for f in fields:
+        out = out + " " + f.key + "=" + f.value
+    out
+
+/// Fields as a JSON object body (no braces), preserving order.
+fn render_fields_json(fields: [field::Field]) -> String:
+    var out = ""
+    var i = 0
+    while i < fields.length:
+        if i > 0:
+            out = out + ","
+        let item = fields[i]
+        out = out + "\"" + escape_json(item.key) + "\":\"" + escape_json(item.value) + "\""
+        i = i + 1
+    out
+
+/// One-line JSON object with a fixed key order.
+export fn render_json(item: event::Event) -> String:
+    let severity = item.level
+    let message = item.message
+    let timestamp = item.timestamp
+    let fields = item.fields
+    let name = level::level_name(severity)
+    let stamp = "{timestamp}"
+    let body = render_fields_json(fields)
+    "\{\"level\":\"" + name + "\",\"message\":\"" + escape_json(message) + "\",\"timestamp\":" + stamp + ",\"fields\":\{" + body + "\}\}"

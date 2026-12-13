@@ -1,0 +1,47 @@
+//! Temporary-directory contract: relative-path validation and the
+//! deterministic `noct-test-tmp/<name>` result. Nothing is created.
+
+import temp
+
+fn expect_ok(name: String) -> String:
+    match temp::temporary_directory(name):
+        Ok(path): path
+        Err(e): panic("expected `{name}` to be accepted: {e}")
+
+fn expect_err(name: String) -> String:
+    match temp::temporary_directory(name):
+        Ok(path): panic("expected `{name}` to be rejected, got `{path}`")
+        Err(e): e
+
+fn test_valid():
+    assert(expect_ok("scratch") == "noct-test-tmp/scratch", "a simple name")
+    assert(expect_ok("a/b") == "noct-test-tmp/a/b", "nested segments")
+    assert(expect_ok("a\\b") == "noct-test-tmp/a\\b", "backslash segments are preserved")
+    assert(expect_ok("with space") == "noct-test-tmp/with space", "spaces are allowed")
+    assert(expect_ok("...") == "noct-test-tmp/...", "only `.` and `..` are rejected, not every dot segment")
+
+fn test_invalid():
+    assert(expect_err("").length > 0, "empty")
+    assert(expect_err("/abs").length > 0, "unix absolute")
+    assert(expect_err("\\abs").length > 0, "windows absolute")
+    assert(expect_err("C:\\abs").length > 0, "drive absolute")
+    assert(expect_err("..").length > 0, "parent")
+    assert(expect_err("a/../b").length > 0, "embedded parent")
+    assert(expect_err(".").length > 0, "current")
+    assert(expect_err("a//b").length > 0, "empty segment")
+    assert(expect_err("a/").length > 0, "trailing separator")
+    assert(expect_err("a:b").length > 0, "colon")
+
+fn test_name_problem():
+    match temp::name_problem("ok/name"):
+        Some(_): panic("a valid name must have no problem")
+        None: assert(true, "valid name")
+    match temp::name_problem("bad//name"):
+        Some(problem): assert(problem.length > 0, "invalid name has a message")
+        None: panic("an empty segment must be rejected")
+
+fn main():
+    test_valid()
+    test_invalid()
+    test_name_problem()
+    println("temp tests passed")

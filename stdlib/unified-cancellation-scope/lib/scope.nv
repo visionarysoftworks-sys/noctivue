@@ -1,0 +1,152 @@
+//! scope - the shared cancellation scope value.
+//!
+//! A [`CancellationScope`] is one cancellation group shared by async tasks,
+//! HTTP, database, filesystem and GUI calls. It is plain value data: no
+//! global registry, no hidden mutation. The scope records its identity, its
+//! cancellation state (the first reason wins), an optional absolute deadline,
+//! and the ids of the children registered under it.
+//!
+//! Cancelling a scope covers every registered child: the children are ids
+//! inside the group, so one `cancel_all` propagates to all of them. Operations
+//! return fresh snapshots; a caller threads the snapshot forward.
+
+/// One cancellation group: identity, state, deadline and child ids.
+///
+/// `deadline` is an absolute tick (`None` means unbounded) and `children`
+/// holds the ids registered under this scope, in registration order.
+export struct CancellationScope:
+    id: Int
+    cancelled: Bool
+    reason: String
+    deadline: Option<Int>
+    children: [Int]
+
+/// Start an active root scope with identity `id`.
+///
+/// `Err` when `id` is negative: scope ids are non-negative, caller-owned
+/// labels. Uniqueness is not enforced because there is no global registry.
+export fn root_scope(id: Int) -> Result<CancellationScope, String>:
+    if id < 0:
+        Err("scope id must be non-negative: {id}")
+    else:
+        Ok(CancellationScope { id: id, cancelled: false, reason: "", deadline: None, children: [] })
+
+/// Register `id` as a child of `item` and return the updated scope snapshot.
+///
+/// The child is covered by the parent's cancellation and deadline. `Err` when
+/// `id` is negative, equals the parent's id, or is already registered.
+export fn child(item: CancellationScope, id: Int) -> Result<CancellationScope, String>:
+    let parent_id = item.id
+    let known = item.children
+    let already = item.cancelled
+    let first_reason = item.reason
+    let at = item.deadline
+    if id < 0:
+        Err("child scope id must be non-negative: {id}")
+    else:
+        if id == parent_id:
+            Err("scope {id} cannot be its own child")
+        else:
+            if contains_int(known, id):
+                Err("scope {id} is already a child of scope {parent_id}")
+            else:
+                let next = list_append_builtin(known, id)
+                let updated = CancellationScope { id: parent_id, cancelled: already, reason: first_reason, deadline: at, children: next }
+                Ok(updated)
+
+/// Internal helper: linear membership test over scope ids.
+export fn contains_int(ids: [Int], wanted: Int) -> Bool:
+    var found = false
+    var i = 0
+    while i < ids.length:
+        if ids[i] == wanted:
+            found = true
+        i = i + 1
+    found
+
+/// Cancel the scope and, through it, every registered child.
+///
+/// Idempotent, and the first reason wins: an already-cancelled scope is
+/// returned unchanged and `why` is ignored. A blank reason on an active scope
+/// is recorded as `cancelled`, so a cancelled scope always explains itself.
+export fn cancel_all(item: CancellationScope, why: String) -> CancellationScope:
+    let already = item.cancelled
+    let first_reason = item.reason
+    let at = item.deadline
+    let known = item.children
+    let scope_id = item.id
+    if already:
+        CancellationScope { id: scope_id, cancelled: true, reason: first_reason, deadline: at, children: known }
+    else:
+        var recorded = why
+        if is_blank(recorded):
+            recorded = "cancelled"
+        CancellationScope { id: scope_id, cancelled: true, reason: recorded, deadline: at, children: known }
+
+/// True when the scope has been cancelled.
+export fn is_cancelled(item: CancellationScope) -> Bool:
+    item.cancelled
+
+/// The cancellation reason, or the empty string while the scope is active.
+export fn reason(item: CancellationScope) -> String:
+    item.reason
+
+/// The absolute deadline tick, or `None` when the scope is unbounded.
+export fn deadline(item: CancellationScope) -> Option<Int>:
+    item.deadline
+
+/// Attach (or replace) the absolute deadline of `item`.
+///
+/// `Err` when `tick` is negative. Child scopes registered under the scope are
+/// covered by the deadline because they are ids inside the group.
+export fn with_deadline(item: CancellationScope, tick: Int) -> Result<CancellationScope, String>:
+    if tick < 0:
+        Err("deadline tick must be non-negative: {tick}")
+    else:
+        let at = Some(tick)
+        let updated = CancellationScope { id: item.id, cancelled: item.cancelled, reason: item.reason, deadline: at, children: item.children }
+        Ok(updated)
+
+/// True when the scope's deadline has passed at `now`.
+///
+/// An unbounded scope never expires. The boundary is inclusive, matching
+/// `deadline-propagation`: at exactly the deadline tick there is no time left.
+export fn expired(item: CancellationScope, now: Int) -> Bool:
+    match item.deadline:
+        Some(at): now >= at
+        None: false
+
+/// Deterministic one-line rendering, e.g.
+/// `Scope(1, cancelled, children=2, deadline=at 100, reason=shutdown)`.
+export fn describe(item: CancellationScope) -> String:
+    let scope_id = item.id
+    let at = item.deadline
+    let count = item.children.length
+    let why = item.reason
+    var status_text = "active"
+    if item.cancelled:
+        status_text = "cancelled"
+    let at_text = render_deadline(at)
+    let why_text = render_reason(why)
+    "Scope({scope_id}, {status_text}, children={count}, deadline={at_text}{why_text})"
+
+/// Internal: render an optional deadline tick.
+fn render_deadline(at: Option<Int>) -> String:
+    match at:
+        Some(tick): "at {tick}"
+        None: "none"
+
+/// Internal: render a non-empty reason suffix.
+fn render_reason(why: String) -> String:
+    if why.length == 0:
+        ""
+    else:
+        ", reason={why}"
+
+/// Internal: true when `text` is empty or only ASCII whitespace.
+fn is_blank(text: String) -> Bool:
+    var seen = false
+    for c in text:
+        if c != ' ' && c != '\t' && c != '\n' && c != '\r':
+            seen = true
+    !seen

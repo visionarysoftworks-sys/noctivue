@@ -1,7 +1,11 @@
-//! `ring-buffer` public surface. Import this barrel, not `api` directly.
+//! `ring-buffer` public surface. Import this barrel, not a module directly.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! - `ring_buffer`: `RingBuffer` over `Int` and its operations.
+//! - `api`: package metadata and the implemented capability list.
+//!
+//! Every operation is a pure value transform: no global state lives here.
 
 import api
+import ring_buffer
 
 export *

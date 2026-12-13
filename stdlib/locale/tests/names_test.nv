@@ -1,0 +1,40 @@
+//! Display-name contract for languages and regions.
+
+import locale_core
+import names
+
+fn parse_or_panic(tag: String) -> locale_core::Locale:
+    match locale_core::parse(tag):
+        Ok(value): value
+        Err(e): panic("parse {tag}: {e}")
+
+fn main():
+    let us = parse_or_panic("en-US")
+    assert(names::language_name(us) == "English", "English")
+    assert(names::region_name(us) == "United States", "United States")
+
+    let cn = parse_or_panic("zh-Hans-CN")
+    assert(names::language_name(cn) == "Chinese", "Chinese")
+    assert(names::region_name(cn) == "China", "China")
+
+    let jp = parse_or_panic("ja-JP")
+    assert(names::language_name(jp) == "Japanese", "Japanese")
+    assert(names::region_name(jp) == "Japan", "Japan")
+
+    let de = parse_or_panic("de-DE")
+    assert(names::language_name(de) == "German", "German")
+    assert(names::region_name(de) == "Germany", "Germany")
+
+    let no_region = parse_or_panic("fr")
+    assert(names::language_name(no_region) == "French", "French")
+    assert(names::region_name(no_region) == "", "empty region name")
+
+    // Unknown subtags fall back to the canonical code.
+    let unknown = parse_or_panic("xx-ZZ")
+    assert(names::language_name(unknown) == "xx", "unknown language code")
+    assert(names::region_name(unknown) == "ZZ", "unknown region code")
+
+    // Three-digit regions are named too.
+    let latin = parse_or_panic("es-419")
+    assert(names::region_name(latin) == "Latin America", "419 name")
+    println("names tests passed")

@@ -1,0 +1,263 @@
+//! executor - the single-threaded task driver and its value operations.
+//!
+//! ## No real scheduler
+//!
+//! An `Executor` is a list of tasks and the next id to hand out. `poll` runs
+//! exactly one pending task by marking it done: in the value model a task's
+//! result is already known, so there is nothing to wait for and no future to
+//! drive. `Running` is the state a real adapter sets while a task executes on
+//! a thread; the model accepts it and never produces it itself.
+//!
+//! `sleep` consumes no time, `yield_now` yields nothing, and `block_on`
+//! completes a task instead of blocking. A real adapter owns time, threads
+//! and wakeups; it must preserve the state machine and results modeled here.
+//!
+//! ## Ownership
+//!
+//! `Executor` contains a list of tasks, so it is move-only: every operation
+//! takes it and returns it (inside a result struct) rather than sharing it.
+//! Functions that inspect a task work from the stable state names in
+//! `tasks.nv`, because a foreign enum cannot be matched on here.
+
+import tasks
+
+/// A single-threaded task queue plus the next id to assign.
+export struct Executor:
+    tasks: [tasks::Task]
+    next_id: Int
+
+/// Result of `spawn_task`: the updated executor and the new task id.
+export struct Spawned:
+    executor: Executor
+    id: Int
+
+/// Result of `poll`: the updated executor, whether a task ran, and its id
+/// (`-1` when nothing was pending).
+export struct PollOutcome:
+    executor: Executor
+    ran: Bool
+    id: Int
+
+/// Result of `join_keep`: the executor handed back plus the join result.
+export struct JoinOutcome:
+    executor: Executor
+    result: Result<Int, String>
+
+/// What `yield_now` reports: the caller offered control and is ready to
+/// resume. An adapter decides what that means.
+export struct YieldPoint:
+    ready: Bool
+
+/// An empty executor.
+export fn new_executor() -> Executor:
+    Executor { tasks: [], next_id: 0 }
+
+/// Number of tasks, in every state.
+export fn task_count(executor: Executor) -> Int:
+    executor.tasks.length
+
+/// Queue a task that will yield `result`, assigning the next id.
+export fn spawn_task(executor: Executor, result: Int) -> Spawned:
+    let id = executor.next_id
+    let created = tasks::new_task(id, result)
+    let items = list_append_builtin(executor.tasks, created)
+    let next = Executor { tasks: items, next_id: id + 1 }
+    let spawned = Spawned { executor: next, id: id }
+    spawned
+
+/// Run the first pending task, marking it done.
+///
+/// Tasks in other states are left exactly as they are. When nothing is
+/// pending the executor is returned unchanged with `ran: false`.
+export fn poll(executor: Executor) -> PollOutcome:
+    var ran = false
+    var ran_id = 0 - 1
+    var out: [tasks::Task] = []
+    var i = 0
+    while i < executor.tasks.length:
+        let item = executor.tasks[i]
+        let item_id = item.id
+        let item_result = item.result
+        let item_state = tasks::task_state_name(item.state)
+        if !ran && item_state == "pending":
+            ran = true
+            ran_id = item_id
+            let finished = tasks::task_with(item_id, tasks::done(), item_result)
+            out = list_append_builtin(out, finished)
+        else:
+            let restored = tasks::state_from_name(item_state)
+            let kept = tasks::task_with(item_id, restored, item_result)
+            out = list_append_builtin(out, kept)
+        i = i + 1
+    let next = Executor { tasks: out, next_id: executor.next_id }
+    let outcome = PollOutcome { executor: next, ran: ran, id: ran_id }
+    outcome
+
+/// Poll until no pending task remains, returning the executor.
+export fn poll_all(executor: Executor) -> Executor:
+    var current = executor
+    var working = true
+    while working:
+        let outcome = poll(current)
+        let ran = outcome.ran
+        current = outcome.executor
+        if !ran:
+            working = false
+    current
+
+/// Join a finished task, keeping the executor.
+///
+/// `Ok(result)` for a done task. A cancelled task, a task still pending or
+/// running, and an unknown id are all errors - the executor comes back either
+/// way so the caller can keep polling or inspect the rest.
+export fn join_keep(executor: Executor, id: Int) -> JoinOutcome:
+    var found = false
+    var state_name = ""
+    var result_value = 0
+    var i = 0
+    while i < executor.tasks.length:
+        if executor.tasks[i].id == id:
+            found = true
+            state_name = tasks::task_state_name(executor.tasks[i].state)
+            result_value = executor.tasks[i].result
+        i = i + 1
+    if !found:
+        let missing = JoinOutcome { executor: executor, result: Err("unknown task id {id}") }
+        missing
+    else:
+        if state_name == "done":
+            let finished = JoinOutcome { executor: executor, result: Ok(result_value) }
+            finished
+        else:
+            if state_name == "cancelled":
+                let stopped = JoinOutcome { executor: executor, result: Err("task {id} was cancelled") }
+                stopped
+            else:
+                let waiting = JoinOutcome { executor: executor, result: Err("task {id} is not finished ({state_name})") }
+                waiting
+
+/// Join a finished task, consuming the executor.
+export fn join(executor: Executor, id: Int) -> Result<Int, String>:
+    let outcome = join_keep(executor, id)
+    match outcome.result:
+        Ok(value): Ok(value)
+        Err(e): Err(e)
+
+/// Poll until task `id` is terminal, then join it.
+///
+/// An unknown id is an error immediately. A task that is already terminal is
+/// joined without polling. The executor is consumed.
+export fn await_task(executor: Executor, id: Int) -> Result<Int, String>:
+    var current = executor
+    var known = false
+    var i = 0
+    while i < current.tasks.length:
+        if current.tasks[i].id == id:
+            known = true
+        i = i + 1
+    if !known:
+        Err("unknown task id {id}")
+    else:
+        var waiting = true
+        while waiting:
+            var state_name = ""
+            var j = 0
+            while j < current.tasks.length:
+                if current.tasks[j].id == id:
+                    state_name = tasks::task_state_name(current.tasks[j].state)
+                j = j + 1
+            if state_name == "done" || state_name == "cancelled":
+                waiting = false
+            else:
+                let outcome = poll(current)
+                current = outcome.executor
+        join(current, id)
+
+/// Cancel task `id`, keeping the executor.
+///
+/// A pending or running task becomes cancelled and keeps its recorded result
+/// (which `join` will not deliver). Cancelling a done task, or an unknown id,
+/// is an error. Cancelling an already cancelled task succeeds and changes
+/// nothing.
+export fn cancel_task(executor: Executor, id: Int) -> Result<Executor, String>:
+    var found = false
+    var state_name = ""
+    var i = 0
+    while i < executor.tasks.length:
+        if executor.tasks[i].id == id:
+            found = true
+            state_name = tasks::task_state_name(executor.tasks[i].state)
+        i = i + 1
+    if !found:
+        Err("unknown task id {id}")
+    else:
+        if state_name == "done":
+            Err("task {id} is already done")
+        else:
+            var out: [tasks::Task] = []
+            var j = 0
+            while j < executor.tasks.length:
+                let item = executor.tasks[j]
+                let item_id = item.id
+                let item_result = item.result
+                if item_id == id:
+                    let stopped = tasks::task_with(item_id, tasks::cancelled(), item_result)
+                    out = list_append_builtin(out, stopped)
+                else:
+                    let item_state = tasks::task_state_name(item.state)
+                    let restored = tasks::state_from_name(item_state)
+                    let kept = tasks::task_with(item_id, restored, item_result)
+                    out = list_append_builtin(out, kept)
+                j = j + 1
+            let next = Executor { tasks: out, next_id: executor.next_id }
+            Ok(next)
+
+/// Block on a task, returning its result.
+///
+/// There is no concurrent work in the value model, so blocking on a pending
+/// or running task simply completes it. A done task returns its result; a
+/// cancelled task is an error. A real adapter polls until the task is ready.
+export fn block_on(item: tasks::Task) -> Result<Int, String>:
+    let id = item.id
+    let result_value = item.result
+    let state_name = tasks::task_state_name(item.state)
+    if state_name == "done":
+        Ok(result_value)
+    else:
+        if state_name == "cancelled":
+            Err("task {id} was cancelled")
+        else:
+            Ok(result_value)
+
+/// Offer control to the executor. The value model records only that the
+/// caller is ready to resume; nothing is scheduled.
+export fn yield_now() -> YieldPoint:
+    YieldPoint { ready: true }
+
+/// True when a `yield_now` point can resume.
+export fn is_ready(point: YieldPoint) -> Bool:
+    point.ready
+
+/// Model sleeping for `duration_ticks`.
+///
+/// A value model has no clock, so no time passes and the executor is returned
+/// unchanged. A negative duration is treated as zero. Real sleeping is an
+/// adapter concern.
+export fn sleep(executor: Executor, duration_ticks: Int) -> Executor:
+    executor
+
+/// One-line summary: `Executor(2 tasks: pending, done; next id 2)`.
+export fn describe_executor(executor: Executor) -> String:
+    let total = executor.tasks.length
+    if total == 0:
+        "Executor(0 tasks; next id {executor.next_id})"
+    else:
+        var text = "Executor({total} tasks: "
+        var i = 0
+        while i < total:
+            if i > 0:
+                text = text + ", "
+            let name = tasks::task_state_name(executor.tasks[i].state)
+            text = text + name
+            i = i + 1
+        text + "; next id {executor.next_id})"

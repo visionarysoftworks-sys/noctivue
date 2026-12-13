@@ -1,0 +1,15 @@
+//! Field values and structural equality.
+
+import field
+
+fn main():
+    let user = field::field("user", "42")
+    assert(field::field_key(user) == "user", "key accessor")
+    assert(field::field_value(user) == "42", "value accessor")
+
+    let same = field::field("user", "42")
+    let different_value = field::field("user", "43")
+    let different_key = field::field("account", "42")
+    assert(field::same_field(user, same), "same key and value")
+    assert(!field::same_field(user, different_value), "value differs")
+    assert(!field::same_field(user, different_key), "key differs")

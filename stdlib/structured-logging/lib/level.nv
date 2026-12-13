@@ -1,0 +1,62 @@
+//! Log severity levels and their ordering.
+//!
+//! `Level` is a closed set ordered from least to most severe:
+//! `Trace < Debug < Info < Warn < Error`. [`level_rank`] is the numeric
+//! order used by filtering and counting; never compare names
+//! lexicographically for severity.
+
+/// The five severity levels.
+///
+/// Variants are declared `Name()` but used bare (`Info`), per the
+/// language's unit-variant rule.
+export enum Level:
+    Trace()
+    Debug()
+    Info()
+    Warn()
+    Error()
+
+/// Canonical lowercase name: `trace`, `debug`, `info`, `warn`, `error`.
+export fn level_name(level: Level) -> String:
+    match level:
+        Trace: "trace"
+        Debug: "debug"
+        Info: "info"
+        Warn: "warn"
+        Error: "error"
+
+/// Severity order, `0` (trace) to `4` (error).
+export fn level_rank(level: Level) -> Int:
+    match level:
+        Trace: 0
+        Debug: 1
+        Info: 2
+        Warn: 3
+        Error: 4
+
+/// Parse a lowercase name back into a level.
+///
+/// `None` for anything else; matching is case-sensitive.
+export fn level_from_name(name: String) -> Option<Level>:
+    if name == "trace":
+        Some(Trace)
+    else:
+        if name == "debug":
+            Some(Debug)
+        else:
+            if name == "info":
+                Some(Info)
+            else:
+                if name == "warn":
+                    Some(Warn)
+                else:
+                    if name == "error":
+                        Some(Error)
+                    else:
+                        None
+
+/// Whether `level` is at least as severe as `minimum`.
+export fn at_least(level: Level, minimum: Level) -> Bool:
+    let rank = level_rank(level)
+    let threshold = level_rank(minimum)
+    rank >= threshold

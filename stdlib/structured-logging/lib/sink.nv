@@ -1,0 +1,88 @@
+//! An in-memory sink and per-level counting.
+//!
+//! `Sink` is a value: `emit` appends and returns a new sink, so two sinks
+//! never share hidden state and a test can keep intermediate snapshots.
+//! Real exporters (stderr, files, JSON lines) are a future concern; this
+//! package models the data and the standard rendering formats only.
+
+import event
+import level
+
+/// Accumulated events, in emission order.
+export struct Sink:
+    events: [event::Event]
+
+/// An empty sink.
+export fn new_sink() -> Sink:
+    Sink { events: [] }
+
+/// Append one event, keeping order.
+export fn emit(sink: Sink, item: event::Event) -> Sink:
+    var events = sink.events
+    events = list_append_builtin(events, item)
+    Sink { events: events }
+
+/// The events in the sink, in emission order.
+export fn sink_events(sink: Sink) -> [event::Event]:
+    sink.events
+
+/// Number of events in the sink.
+export fn sink_length(sink: Sink) -> Int:
+    sink.events.length
+
+/// A fresh empty sink; the old value is unchanged.
+export fn clear(sink: Sink) -> Sink:
+    Sink { events: [] }
+
+/// Counts per severity.
+export struct LevelCounts:
+    trace: Int
+    debug: Int
+    info: Int
+    warn: Int
+    error: Int
+
+/// Count events by severity in one pass.
+export fn count_by_level(events: [event::Event]) -> LevelCounts:
+    var trace = 0
+    var debug = 0
+    var info = 0
+    var warn = 0
+    var error = 0
+    for item in events:
+        let rank = level::level_rank(item.level)
+        if rank == 0:
+            trace = trace + 1
+        else:
+            if rank == 1:
+                debug = debug + 1
+            else:
+                if rank == 2:
+                    info = info + 1
+                else:
+                    if rank == 3:
+                        warn = warn + 1
+                    else:
+                        error = error + 1
+    LevelCounts { trace: trace, debug: debug, info: info, warn: warn, error: error }
+
+/// The count for one level.
+export fn count_at(counts: LevelCounts, lvl: level::Level) -> Int:
+    let rank = level::level_rank(lvl)
+    if rank == 0:
+        counts.trace
+    else:
+        if rank == 1:
+            counts.debug
+        else:
+            if rank == 2:
+                counts.info
+            else:
+                if rank == 3:
+                    counts.warn
+                else:
+                    counts.error
+
+/// Total events counted.
+export fn counted_total(counts: LevelCounts) -> Int:
+    counts.trace + counts.debug + counts.info + counts.warn + counts.error

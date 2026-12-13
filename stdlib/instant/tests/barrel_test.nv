@@ -1,0 +1,23 @@
+//! Barrel contract: `lib/main.nv` exposes the module namespace and the
+//! metadata, so a consumer can use either.
+
+import main
+
+fn main():
+    match main::instant::duration_from_nanos(1_000_000_000):
+        Ok(span):
+            let start = main::instant::from_ticks(5)
+            match main::instant::add(start, span):
+                Ok(reading):
+                    let count = main::instant::ticks(reading)
+                    assert(count == 1_000_000_005, "ticks through the barrel")
+                Err(e):
+                    assert(false, "barrel add failed: {e}")
+        Err(e):
+            assert(false, "barrel from_nanos failed: {e}")
+    let name = main::api::package_name()
+    assert(name == "instant", "package name through the barrel")
+    let caps = main::api::capabilities()
+    let count = main::api::capability_count()
+    assert(caps.length == count, "capability count")
+    println("barrel: ok")

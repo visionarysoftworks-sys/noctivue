@@ -1,0 +1,32 @@
+//! quick_check and normalization_required contracts.
+
+import form
+import normalization
+
+fn main():
+    // Definitely normalized.
+    assert(normalization::quick_check("abc", form::NFC) == "yes", "ascii NFC yes")
+    assert(normalization::quick_check("", form::NFC) == "yes", "empty NFC yes")
+    assert(normalization::quick_check("abc", form::NFD) == "yes", "ascii NFD yes")
+
+    // Definitely not normalized: a decomposition exists.
+    assert(normalization::quick_check("\u{e9}", form::NFC) == "no", "precomposed NFC no")
+    assert(normalization::quick_check("\u{e9}", form::NFD) == "no", "precomposed NFD no")
+    assert(normalization::quick_check("\u{fb01}", form::NFKC) == "no", "ligature NFKC no")
+
+    // Maybe: a mark could compose for NFC, but NFD is already fine.
+    assert(normalization::quick_check("e\u{301}", form::NFC) == "maybe", "mark NFC maybe")
+    assert(normalization::quick_check("e\u{301}", form::NFD) == "yes", "mark NFD yes")
+
+    // Out-of-order marks are definitely not normalized.
+    assert(normalization::quick_check("a\u{301}\u{327}", form::NFD) == "no", "out of order NFD no")
+
+    // Unsupported code points are "maybe": the subset cannot decide.
+    assert(normalization::quick_check("\u{65e5}", form::NFC) == "maybe", "unsupported maybe")
+
+    // normalization_required: decomposition, marks, unsupported.
+    assert(!normalization::normalization_required("abc"), "ascii stable")
+    assert(normalization::normalization_required("\u{e9}"), "precomposed requires")
+    assert(normalization::normalization_required("e\u{301}"), "mark requires")
+    assert(normalization::normalization_required("\u{65e5}"), "unsupported conservatively requires")
+    println("quick check tests passed")

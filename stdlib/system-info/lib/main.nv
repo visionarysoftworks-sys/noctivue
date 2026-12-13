@@ -1,7 +1,15 @@
-//! `system-info` public surface. Import this barrel, not `api` directly.
+//! `system-info` public surface. Import this barrel, not a module directly.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! - `system_info` - the `SystemInfo` value, validated constructors,
+//!   explicit accessors and rendering;
+//! - `hints` - injectable hints, the pure decision, and the single
+//!   environment read;
+//! - `api` - package metadata.
+//!
+//! No global state and no machine probe live here.
 
 import api
+import hints
+import system_info
 
 export *

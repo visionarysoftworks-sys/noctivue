@@ -1,8 +1,7 @@
-//! UTF-8 - declared foundation surface.
+//! utf8/api - package metadata for the `utf8` stdlib package.
 //!
-//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
-//! planned primitive list; implementations land here module by module and the
-//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+//! `capabilities` is the machine-readable copy of the implemented
+//! surface; the contract is frozen in `docs/STDLIB_FOUNDATION.md`.
 
 export fn package_name() -> String:
     "utf8"
@@ -10,12 +9,12 @@ export fn package_name() -> String:
 export fn package_priority() -> String:
     "P0 - Launch critical"
 
-/// Planned primitives, in contract order.
+/// Implemented primitives, in contract order.
 export fn capabilities() -> [String]:
     [
         "validate(bytes) -> Result<(), Utf8Error>",
-        "decode(bytes) -> Result<[Int] codepoints, Utf8Error>",
-        "encode(codepoints) -> [Int]",
+        "decode(bytes) -> Result<[Int], Utf8Error>",
+        "encode(codepoints) -> Result<[Int], String>",
         "byte_length(text)",
         "char_boundaries(text)",
         "replace_invalid(bytes)",

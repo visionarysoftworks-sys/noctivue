@@ -1,0 +1,52 @@
+//! Minimal unified-cancellation-scope usage: build a scope, register children,
+//! attach a deadline, cancel it and dispose of the tree.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import scope
+import tree
+
+fn main():
+    var root = scope::CancellationScope { id: 0, cancelled: false, reason: "", deadline: None, children: [] }
+    match scope::root_scope(1):
+        Ok(created):
+            root = created
+        Err(e):
+            panic("unexpected error: {e}")
+
+    match scope::child(root, 2):
+        Ok(registered):
+            root = registered
+        Err(e):
+            panic("unexpected error: {e}")
+    match scope::child(root, 3):
+        Ok(registered):
+            root = registered
+        Err(e):
+            panic("unexpected error: {e}")
+
+    match scope::with_deadline(root, 250):
+        Ok(updated):
+            root = updated
+        Err(e):
+            panic("unexpected error: {e}")
+
+    let root_shown = scope::describe(root)
+    let count = tree::scope_count(root)
+    println("root:     {root_shown}")
+    println("count:    {count}")
+
+    let stopped = scope::cancel_all(root, "shutdown")
+    let stopped_shown = scope::describe(stopped)
+    println("stopped:  {stopped_shown}")
+
+    let ids = tree::child_ids(stopped)
+    match tree::join(stopped, ids):
+        Ok(value):
+            let check: () = value
+            println("join:     ok")
+        Err(e):
+            println("join:     {e}")
+
+    let disposed = tree::dispose(root)
+    let disposed_shown = scope::describe(disposed)
+    println("disposed: {disposed_shown}")

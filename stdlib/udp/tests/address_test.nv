@@ -1,0 +1,74 @@
+//! UdpAddress parsing, rendering and validation.
+
+import address
+
+fn expect(text: String) -> address::UdpAddress:
+    match address::parse_address(text):
+        Ok(value): value
+        Err(e):
+            let why = e.message
+            panic("expected {text} to parse: {why}")
+
+fn check_err(text: String):
+    match address::parse_address(text):
+        Ok(value):
+            let shown = address::render_address(value)
+            assert(false, "expected {text} to be rejected, got {shown}")
+        Err(e):
+            assert(e.message.length > 0, "rejection explains itself")
+            assert(e.stage == "address", "rejection is an address error")
+
+fn main():
+    // ── parsing and rendering ──────────────────────────────────────────
+    let plain = expect("example.com:53")
+    assert(plain.host == "example.com", "host parsed")
+    assert(plain.port == 53, "port parsed")
+    let plain_rendered = address::render_address(plain)
+    assert(plain_rendered == "example.com:53", "plain rendering")
+
+    let v6 = expect("[::1]:53")
+    assert(v6.host == "::1", "bracketed host parsed")
+    let v6_rendered = address::render_address(v6)
+    assert(v6_rendered == "[::1]:53", "IPv6 rendering keeps brackets")
+
+    let ephemeral = expect("localhost:0")
+    assert(address::address_is_ephemeral(ephemeral), "port 0 is ephemeral")
+    assert(!address::address_is_sendable(ephemeral), "port 0 is not sendable")
+    let sendable = expect("localhost:1")
+    assert(address::address_is_sendable(sendable), "port 1 is sendable")
+
+    // ── equality ───────────────────────────────────────────────────────
+    let a = expect("h:1")
+    let b = expect("h:1")
+    let c = expect("h:2")
+    assert(address::address_equals(a, b), "same fields are equal")
+    assert(!address::address_equals(b, c), "different ports differ")
+
+    // ── constructors ──────────────────────────────────────────────────
+    match address::new_address("h", 70000):
+        Ok(_): assert(false, "port 70000 accepted")
+        Err(e): assert(e.stage == "address", "out-of-range port is an address error")
+    match address::new_address("h", 0 - 1):
+        Ok(_): assert(false, "negative port accepted")
+        Err(e): assert(e.message.length > 0, "negative port explains itself")
+
+    // ── rejected spellings ────────────────────────────────────────────
+    check_err("")
+    check_err("no-port")
+    check_err(":53")
+    check_err("host:")
+    check_err("host:abc")
+    check_err("host:65536")
+    check_err("host:-1")
+    check_err("host: 53")
+    check_err("bad host:53")
+    check_err("ho\nst:53")
+    check_err("[::1]")
+
+    // ── hand-built address re-validation ──────────────────────────────
+    let invalid = address::UdpAddress { host: "", port: 53 }
+    match address::validate_address(invalid):
+        Ok(_): assert(false, "empty host accepted by validate")
+        Err(e): assert(e.stage == "address", "validate rejects empty host")
+
+    println("udp address: ok")

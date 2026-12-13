@@ -1,0 +1,226 @@
+//! system_info - host system facts as an explicit, validated value.
+//!
+//! The language exposes no system-info builtin (no CPU count, memory,
+//! hostname or uptime probe), so nothing here pretends to inspect the
+//! machine. `SystemInfo` records what a caller or an environment-derived
+//! adapter has *established*:
+//!
+//! - `cpu_count` - logical processors, `0` when unknown;
+//! - `total_memory` / `available_memory` - bytes, `0` when unknown;
+//! - `os_version` - `""` when unknown (an OS *name* is not a version);
+//! - `hostname` - `""` when unknown;
+//! - `uptime` - seconds, `0` when unknown.
+//!
+//! Zero and the empty string are the documented "unknown" sentinels. The
+//! accessors (`cpu_count`, `total_memory`, …) turn them into explicit
+//! `Err`s, so an unsupported field is never silently reported as a guess.
+
+/// A validated description of one host.
+export struct SystemInfo:
+    cpu_count: Int
+    total_memory: Int
+    available_memory: Int
+    os_version: String
+    hostname: String
+    uptime: Int
+
+/// The explicit "nothing is known" value: every number is 0 and every text
+/// field is empty. It is a real value, not an error sentinel, and it passes
+/// [`validate`].
+export fn unknown() -> SystemInfo:
+    SystemInfo {
+        cpu_count: 0,
+        total_memory: 0,
+        available_memory: 0,
+        os_version: "",
+        hostname: "",
+        uptime: 0,
+    }
+
+/// Build a value from explicit fields.
+///
+/// `Err` when any count is negative, when `available_memory` exceeds
+/// `total_memory` (both known), or when available memory is known while
+/// total memory is not. See [`validate`].
+export fn from_fields(
+    cpu_count: Int,
+    total_memory: Int,
+    available_memory: Int,
+    os_version: String,
+    hostname: String,
+    uptime: Int,
+) -> Result<SystemInfo, String>:
+    let info = SystemInfo {
+        cpu_count: cpu_count,
+        total_memory: total_memory,
+        available_memory: available_memory,
+        os_version: os_version,
+        hostname: hostname,
+        uptime: uptime,
+    }
+    validate(info)
+
+/// Re-check a hand-built value.
+///
+/// Rules: every numeric field is `>= 0`; when both memories are known,
+/// `available_memory <= total_memory`; available memory cannot be known while
+/// total memory is unknown. Text fields are unrestricted (empty = unknown).
+/// On success the same value is returned.
+export fn validate(info: SystemInfo) -> Result<SystemInfo, String>:
+    if info.cpu_count < 0:
+        Err("cpu_count must be non-negative, got {info.cpu_count}")
+    else:
+        if info.total_memory < 0:
+            Err("total_memory must be non-negative, got {info.total_memory}")
+        else:
+            if info.available_memory < 0:
+                Err("available_memory must be non-negative, got {info.available_memory}")
+            else:
+                if info.uptime < 0:
+                    Err("uptime must be non-negative, got {info.uptime}")
+                else:
+                    if info.available_memory > 0 && info.total_memory == 0:
+                        Err("available_memory is known but total_memory is not")
+                    else:
+                        if info.total_memory > 0 && info.available_memory > info.total_memory:
+                            Err("available_memory must not exceed total_memory")
+                        else:
+                            Ok(info)
+
+/// Replace the CPU count. `Err` for a negative count.
+export fn with_cpu_count(info: SystemInfo, cpu_count: Int) -> Result<SystemInfo, String>:
+    let next = SystemInfo {
+        cpu_count: cpu_count,
+        total_memory: info.total_memory,
+        available_memory: info.available_memory,
+        os_version: info.os_version,
+        hostname: info.hostname,
+        uptime: info.uptime,
+    }
+    validate(next)
+
+/// Replace both memory figures (bytes). `Err` for negative values or
+/// available exceeding total.
+export fn with_memory(info: SystemInfo, total_memory: Int, available_memory: Int) -> Result<SystemInfo, String>:
+    let next = SystemInfo {
+        cpu_count: info.cpu_count,
+        total_memory: total_memory,
+        available_memory: available_memory,
+        os_version: info.os_version,
+        hostname: info.hostname,
+        uptime: info.uptime,
+    }
+    validate(next)
+
+/// Replace the OS version and hostname text (empty = unknown).
+export fn with_identity(info: SystemInfo, os_version: String, hostname: String) -> SystemInfo:
+    SystemInfo {
+        cpu_count: info.cpu_count,
+        total_memory: info.total_memory,
+        available_memory: info.available_memory,
+        os_version: os_version,
+        hostname: hostname,
+        uptime: info.uptime,
+    }
+
+/// Replace the uptime in seconds. `Err` for a negative value.
+export fn with_uptime(info: SystemInfo, uptime: Int) -> Result<SystemInfo, String>:
+    let next = SystemInfo {
+        cpu_count: info.cpu_count,
+        total_memory: info.total_memory,
+        available_memory: info.available_memory,
+        os_version: info.os_version,
+        hostname: info.hostname,
+        uptime: uptime,
+    }
+    validate(next)
+
+// ── accessors: unknown fields are explicit errors ──────────────────────────
+
+/// The CPU count, or `Err` when it was never established.
+export fn cpu_count(info: SystemInfo) -> Result<Int, String>:
+    if info.cpu_count <= 0:
+        Err("cpu_count is not available from this host")
+    else:
+        Ok(info.cpu_count)
+
+/// Total memory in bytes, or `Err` when unknown.
+export fn total_memory(info: SystemInfo) -> Result<Int, String>:
+    if info.total_memory <= 0:
+        Err("total_memory is not available from this host")
+    else:
+        Ok(info.total_memory)
+
+/// Available memory in bytes, or `Err` when unknown.
+export fn available_memory(info: SystemInfo) -> Result<Int, String>:
+    if info.available_memory <= 0:
+        Err("available_memory is not available from this host")
+    else:
+        Ok(info.available_memory)
+
+/// The OS version text, or `Err` when unknown.
+export fn os_version(info: SystemInfo) -> Result<String, String>:
+    if info.os_version.length == 0:
+        Err("os_version is not available from this host")
+    else:
+        Ok(info.os_version)
+
+/// The hostname, or `Err` when unknown.
+export fn hostname(info: SystemInfo) -> Result<String, String>:
+    if info.hostname.length == 0:
+        Err("hostname is not available from this host")
+    else:
+        Ok(info.hostname)
+
+/// Uptime in seconds, or `Err` when unknown.
+export fn uptime(info: SystemInfo) -> Result<Int, String>:
+    if info.uptime <= 0:
+        Err("uptime is not available from this host")
+    else:
+        Ok(info.uptime)
+
+// ── rendering ──────────────────────────────────────────────────────────────
+
+/// INTERNAL - `"unknown"` for the zero sentinel, else `"<value> <unit>"`.
+///
+/// Exported only because the linker drops private items of dependency
+/// files; application code should not import it.
+export fn count_text(value: Int, unit: String) -> String:
+    if value <= 0:
+        "unknown"
+    else:
+        "{value} {unit}"
+
+/// INTERNAL - `"unknown"` for the empty sentinel, else the text itself.
+export fn text_value(value: String) -> String:
+    if value.length == 0:
+        "unknown"
+    else:
+        value
+
+/// Stable, field-complete description for logs and exact assertions.
+export fn describe(info: SystemInfo) -> String:
+    let cpu = count_text(info.cpu_count, "cpus")
+    let total = count_text(info.total_memory, "bytes total")
+    let available = count_text(info.available_memory, "bytes available")
+    let version = text_value(info.os_version)
+    let host = text_value(info.hostname)
+    let up = count_text(info.uptime, "seconds up")
+    "SystemInfo \{ cpu_count: {cpu}, total_memory: {total}, available_memory: {available}, os_version: {version}, hostname: {host}, uptime: {up} \}"
+
+/// Field-by-field structural equality.
+export fn equal(a: SystemInfo, b: SystemInfo) -> Bool:
+    var same = a.cpu_count == b.cpu_count
+    if a.total_memory != b.total_memory:
+        same = false
+    if a.available_memory != b.available_memory:
+        same = false
+    if a.os_version != b.os_version:
+        same = false
+    if a.hostname != b.hostname:
+        same = false
+    if a.uptime != b.uptime:
+        same = false
+    same
+
+export *

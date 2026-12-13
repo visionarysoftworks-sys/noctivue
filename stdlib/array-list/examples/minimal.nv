@@ -1,0 +1,46 @@
+//! Minimal `array-list` usage: build, index, edit and inspect a list.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import array_list
+
+fn join_ints(values: [Int]) -> String:
+    var text = ""
+    var i = 0
+    while i < values.length:
+        if i > 0:
+            text = text + ", "
+        let value = values[i]
+        text = text + "{value}"
+        i = i + 1
+    text
+
+fn main():
+    var list = array_list::with_capacity(2)
+    list = array_list::push(list, 10)
+    list = array_list::push(list, 20)
+    list = array_list::push(list, 30)
+    let count = array_list::length(list)
+    let room = array_list::capacity(list)
+    println("length {count}, capacity {room}")
+    match array_list::get(list, 1):
+        Some(value): println("index 1 = {value}")
+        None: println("index 1 is missing")
+    match array_list::insert(list, 1, 15):
+        Ok(updated):
+            list = updated
+        Err(e):
+            println(e)
+    match array_list::remove(list, 0):
+        Ok(removed):
+            println("removed {removed.value}")
+            list = removed.list
+        Err(e):
+            println(e)
+    let values = array_list::to_array(list)
+    println("values [{join_ints(values)}]")
+    match array_list::slice(list, 0, 2):
+        Ok(head): println("head [{join_ints(head)}]")
+        Err(e): println(e)
+    match array_list::set(list, 9, 0):
+        Ok(_): println("unexpected success")
+        Err(e): println("expected error: {e}")

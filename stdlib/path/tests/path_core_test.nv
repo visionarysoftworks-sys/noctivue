@@ -1,0 +1,57 @@
+//! Path validation contract: non-empty, control-free, round-tripped.
+
+import path_core
+
+fn expect(text: String) -> path_core::Path:
+    match path_core::new(text):
+        Ok(value): value
+        Err(e): panic("expected {text} to be valid: {e}")
+
+fn check_control(text: String):
+    match path_core::new(text):
+        Ok(_): assert(false, "control character accepted")
+        Err(message): assert(message.length > 0, "control character explains itself")
+
+fn main():
+    // ── accepted text ───────────────────────────────────────────────────
+    match path_core::new("a/b.txt"):
+        Ok(value):
+            let shown = path_core::display(value)
+            assert(shown == "a/b.txt", "display is the stored text")
+            let raw = path_core::text(value)
+            assert(raw == "a/b.txt", "text accessor")
+        Err(e):
+            assert(false, "expected a/b.txt to be valid: {e}")
+    match path_core::new("/"):
+        Ok(_): assert(true, "root is a valid path")
+        Err(e): assert(false, "root rejected: {e}")
+    match path_core::new("C:\\Users\\x"):
+        Ok(_): assert(true, "windows spelling is accepted")
+        Err(e): assert(false, "windows spelling rejected: {e}")
+    match path_core::new("héllo/файл"):
+        Ok(_): assert(true, "non-ASCII text is accepted")
+        Err(e): assert(false, "non-ASCII rejected: {e}")
+
+    // ── rejected text ───────────────────────────────────────────────────
+    match path_core::new(""):
+        Ok(_): assert(false, "empty text accepted")
+        Err(message): assert(message.length > 0, "empty text explains itself")
+    check_control("\n")
+    check_control("a\tb")
+    check_control("a\u{0}b")
+    check_control("a\u{7f}b")
+
+    // ── predicates and equality ─────────────────────────────────────────
+    assert(path_core::is_valid("a"), "a is valid")
+    assert(!path_core::is_valid(""), "empty is invalid")
+    assert(!path_core::is_valid("a\nb"), "newline is invalid")
+    let a = expect("x/y")
+    let b = expect("x/y")
+    let c = expect("x/z")
+    assert(path_core::equals(a, b), "same text is equal")
+    assert(!path_core::equals(b, c), "different text differs")
+    match path_core::validate(c):
+        Ok(value): assert(value.text == "x/z", "validate keeps the text")
+        Err(e): assert(false, "validate rejected its own value: {e}")
+
+    println("path core: ok")

@@ -1,0 +1,40 @@
+//! Minimal cancellation usage: derive a token, register callbacks, cancel,
+//! inherit in a child and link scopes.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import source
+import token
+
+fn main():
+    match source::source(1):
+        Ok(parent):
+            let parent_shown = source::describe_source(parent)
+            println("parent:        {parent_shown}")
+
+            var parent_token = token::token(parent)
+            parent_token = token::register(parent_token, 100)
+            parent_token = token::register(parent_token, 200)
+            let callbacks = token::callback_ids(parent_token)
+            println("callbacks:     {callbacks.length}")
+
+            let pair = token::cancel(parent)
+            let pair_source = pair.source
+            let pair_shown = token::describe_pair(pair)
+            println("cancelled:     {pair_shown}")
+
+            match source::child(pair_source, 2):
+                Ok(child_src):
+                    let child = token::token(child_src)
+                    let child_shown = token::describe_token(child)
+                    println("child:         {child_shown}")
+                    match token::throw_if_cancelled(child):
+                        Ok(_): println("child:         does not throw")
+                        Err(e): println("child throws:  {e}")
+                Err(e):
+                    println("child failed:  {e}")
+
+            let linked = source::link(pair_source, parent)
+            let linked_shown = source::describe_source(linked)
+            println("linked:        {linked_shown}")
+        Err(e):
+            println("source failed: {e}")

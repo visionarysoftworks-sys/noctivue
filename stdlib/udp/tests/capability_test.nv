@@ -1,0 +1,31 @@
+//! UDP socket capability reporting: unavailable, with the exact missing
+//! names.
+
+import capability
+
+fn main():
+    assert(!capability::socket_available(), "no socket builtin here")
+    assert(capability::socket_status() == "unavailable", "status is unavailable")
+
+    let required = capability::required_socket_builtins()
+    assert(required.length > 0, "some builtins would be required")
+    let available = capability::available_socket_builtins()
+    assert(available.length == 0, "none are available")
+    let missing = capability::missing_socket_builtins()
+    assert(missing.length == required.length, "all required builtins are missing")
+
+    let snapshot = capability::socket_capability()
+    assert(!snapshot.available, "snapshot says unavailable")
+    let snapshot_missing = snapshot.missing
+    assert(snapshot_missing.length == required.length, "snapshot lists the missing set")
+    let described = capability::describe_capability(capability::socket_capability())
+    assert(described.length > 0, "description is not empty")
+
+    let failure = capability::capability_error("bind")
+    assert(failure.stage == "capability", "capability stage")
+    assert(failure.message.length > 0, "capability message is not empty")
+
+    let joined = capability::cap_join_names(["a", "b"])
+    assert(joined == "a, b", "names joined with comma-space")
+
+    println("udp capability: ok")

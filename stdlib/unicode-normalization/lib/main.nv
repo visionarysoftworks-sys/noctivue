@@ -1,7 +1,20 @@
-//! `unicode-normalization` public surface. Import this barrel, not `api` directly.
+//! `unicode-normalization` public surface. Import this barrel, not a
+//! module directly.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! - `form` - `NormalizationForm`, `form_name`, `form_from_name`,
+//!   `is_compatibility`, `is_decomposed`;
+//! - `normalization` - `normalize`, `is_normalized`, `quick_check`,
+//!   `normalization_required`;
+//! - `tables` - the documented subset: `Mapping`, `decompose`,
+//!   `compose_pair`, `combining_class` and the two tables;
+//! - `api` - package metadata.
+//!
+//! No renderer, platform adapter, or global state lives here: every
+//! operation is a pure function of its arguments.
 
 import api
+import form
+import normalization
+import tables
 
 export *

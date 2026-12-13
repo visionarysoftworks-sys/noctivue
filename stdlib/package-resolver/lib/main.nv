@@ -1,7 +1,22 @@
-//! `package-resolver` public surface. Import this barrel, not `api` directly.
+//! `package-resolver` public surface. Import this barrel, not a module
+//! directly.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! The barrel re-exports these namespaces and their items:
+//!
+//! - `version` - `Version`, `parse_version`, `render_version`, `compare`;
+//! - `requirement` - `Requirement`, `Candidate`, `satisfies`;
+//! - `resolve` - `Resolved`, `resolve`, `conflicts`;
+//! - `lock` - `render_lock`;
+//! - `api` - `package_name`, `package_priority`, `capabilities`,
+//!   `capability_count`.
+//!
+//! No network, registry, or global state lives here: resolution is a pure
+//! function of the requirements and the candidate list.
 
 import api
+import lock
+import requirement
+import resolve
+import version
 
 export *

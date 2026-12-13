@@ -1,0 +1,105 @@
+//! host - the only impure part of the `environment` package.
+//!
+//! What this runtime actually exposes (checked against the toolchain, not
+//! assumed):
+//!
+//! - `env_get_builtin(name) -> Option<String>` and
+//!   `env_set_builtin(name, value)` exist in the interpreter;
+//! - there is **no** enumeration builtin, no argument builtin, no
+//!   current-directory builtin and no remove-variable builtin;
+//! - the native runtime currently implements only environment *mutation*
+//!   (`noctivue_rt_env_set`); reads are interpreter-backed.
+//!
+//! [`host_from_builtin`] therefore reads a documented list of variables
+//! rather than pretending to snapshot the whole host environment, and takes
+//! the current directory from `PWD` when the host sets it (`""` otherwise).
+//! [`apply`] writes variables back but cannot remove them or change the
+//! current directory - those operations are explicit refusals, not silent
+//! no-ops.
+
+import environment
+
+/// The variables [`host_from_builtin`] reads, in order.
+///
+/// This is a documented subset chosen because the runtime has no
+/// enumeration builtin. It covers the conventional home, path, temporary,
+/// platform and identity spellings on Windows and Unix.
+export fn host_variable_names() -> [String]:
+    [
+        "PATH",
+        "HOME",
+        "USERPROFILE",
+        "HOMEDRIVE",
+        "HOMEPATH",
+        "PWD",
+        "SHELL",
+        "COMSPEC",
+        "TEMP",
+        "TMP",
+        "OS",
+        "USERNAME",
+        "USER",
+        "HOSTNAME",
+        "COMPUTERNAME",
+        "NUMBER_OF_PROCESSORS",
+        "PROCESSOR_ARCHITECTURE",
+        "SYSTEMROOT",
+        "WINDIR"
+    ]
+
+/// INTERNAL - append `[name, value]` when the value is present.
+///
+/// Exported only because the linker drops private items of dependency
+/// files; application code should not import it.
+export fn append_variable(vars: [[String]], name: String, value: Option<String>) -> [[String]]:
+    match value:
+        Some(text):
+            let pair = [name, text]
+            list_append_builtin(vars, pair)
+        None:
+            vars
+
+/// Read the documented host variables into an explicit `Environment`.
+///
+/// Missing variables are simply absent. `cwd` is `PWD` when set, else `""`:
+/// this runtime has no current-directory builtin, so an absent `PWD` is
+/// reported as unknown rather than guessed.
+export fn host_from_builtin() -> environment::Environment:
+    var vars: [[String]] = []
+    for name in host_variable_names():
+        let value = env_get_builtin(name)
+        vars = append_variable(vars, name, value)
+    let pwd = env_get_builtin("PWD")
+    var directory = ""
+    match pwd:
+        Some(text):
+            directory = text
+        None:
+            directory = ""
+    let env = environment::Environment { vars: vars, cwd: directory }
+    env
+
+/// The host home directory: `HOME`, then `USERPROFILE`.
+///
+/// Reads exactly those two variables through the environment builtin and
+/// applies the same empty-means-absent rule as `environment::home_dir`.
+export fn host_home_dir() -> Option<String>:
+    let env = host_from_builtin()
+    environment::home_dir(env)
+
+/// Write every well-formed pair of `env` to the host process environment.
+///
+/// Returns how many pairs were applied. Malformed pairs and names rejected
+/// by `environment::validate_key` are skipped. The current directory is not
+/// applied: this runtime exposes no set-current-directory builtin, so the
+/// refusal is documented here instead of being faked.
+export fn apply(env: environment::Environment) -> Int:
+    var applied = 0
+    for pair in env.vars:
+        if pair.length == 2:
+            if environment::is_valid_key(pair[0]):
+                env_set_builtin(pair[0], pair[1])
+                applied = applied + 1
+    applied
+
+export *

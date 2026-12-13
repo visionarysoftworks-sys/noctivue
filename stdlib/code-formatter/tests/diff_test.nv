@@ -1,0 +1,26 @@
+//! Diff contract: marker-prefixed changed lines only.
+
+import diff
+
+fn main():
+    let changed = diff::diff("a\nb\nc\n", "a\nB\nc\n")
+    assert(changed.length == 2, "one changed line is two entries")
+    assert(changed[0] == "-b", "removed marker")
+    assert(changed[1] == "+B", "added marker")
+
+    let same = diff::diff("a\nb\n", "a\nb\n")
+    assert(same.length == 0, "no changes, no entries")
+    assert(diff::is_unchanged("a\nb\n", "a\nb\n"), "is_unchanged true")
+    assert(!diff::is_unchanged("a\n", "a"), "is_unchanged false")
+
+    // A missing line on one side emits its single marker.
+    let shorter = diff::diff("a\nb\n", "a\n")
+    assert(shorter.length == 1 && shorter[0] == "-b", "removed tail")
+
+    // The final terminator is not a line: a trailing-newline-only change
+    // has no entries, but is still a change of text.
+    let newline = diff::diff("a", "a\n")
+    assert(newline.length == 0, "trailing newline is not a line")
+    assert(!diff::is_unchanged("a", "a\n"), "but the texts differ")
+
+    println("diff tests passed")

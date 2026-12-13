@@ -1,0 +1,14 @@
+//! The `main` barrel forwards the `tasks` and `executor` namespaces.
+
+import main
+
+fn main():
+    let spawned = main::executor::spawn_task(main::executor::new_executor(), 4)
+    let polled = main::executor::poll(spawned.executor)
+    assert(polled.ran, "barrel poll")
+    match main::executor::join(polled.executor, spawned.id):
+        Ok(value): assert(value == 4, "barrel join")
+        Err(e): panic("barrel join: {e}")
+    let name = main::tasks::task_state_name(main::tasks::done())
+    assert(name == "done", "barrel task state name")
+    assert(main::package_name() == "async-core", "barrel api")

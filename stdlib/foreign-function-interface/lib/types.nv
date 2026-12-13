@@ -1,0 +1,113 @@
+//! types - declarative C type descriptors and ownership rules.
+//!
+//! This package describes foreign declarations; it never performs a call.
+//! Real native invocation is a runtime adapter concern (see the README).
+//!
+//! The `CType` variants are prefixed with `C` because bare `Int`/`String`
+//! would read as the language's own types:
+//!
+//! - `CInt` - C `int`
+//! - `CLong` - C `long`
+//! - `CPointer` - an untyped pointer
+//! - `CString` - `char *` / NUL-terminated string
+//! - `CStruct` - an opaque struct (its layout is the adapter's business)
+
+/// A C-level type in a declaration. Unit variants are used bare.
+export enum CType:
+    CInt()
+    CLong()
+    CPointer()
+    CString()
+    CStruct()
+
+/// The `CInt` variant as a value.
+///
+/// Unit variants cannot be reached through a barrel with more than one
+/// qualifier (`main::types::CInt`), so each variant has a constructor.
+export fn ctype_int() -> CType:
+    CInt
+
+/// The `CLong` variant as a value.
+export fn ctype_long() -> CType:
+    CLong
+
+/// The `CPointer` variant as a value.
+export fn ctype_pointer() -> CType:
+    CPointer
+
+/// The `CString` variant as a value.
+export fn ctype_string() -> CType:
+    CString
+
+/// The `CStruct` variant as a value.
+export fn ctype_struct() -> CType:
+    CStruct
+
+/// The C spelling of a type, for diagnostics.
+export fn describe_ctype(value: CType) -> String:
+    match value:
+        CInt: "int"
+        CLong: "long"
+        CPointer: "pointer"
+        CString: "string"
+        CStruct: "struct"
+
+/// True for `CPointer` only.
+export fn is_pointer(value: CType) -> Bool:
+    match value:
+        CInt: false
+        CLong: false
+        CPointer: true
+        CString: false
+        CStruct: false
+
+/// True for types that carry an address (`CPointer` and `CString`).
+export fn is_address(value: CType) -> Bool:
+    match value:
+        CInt: false
+        CLong: false
+        CPointer: true
+        CString: true
+        CStruct: false
+
+/// Structural equality. Enums are move-only, so both values are consumed;
+/// build fresh values when a comparison must be repeated.
+export fn equals_ctype(a: CType, b: CType) -> Bool:
+    match a:
+        CInt:
+            match b:
+                CInt: true
+                CLong: false
+                CPointer: false
+                CString: false
+                CStruct: false
+        CLong:
+            match b:
+                CInt: false
+                CLong: true
+                CPointer: false
+                CString: false
+                CStruct: false
+        CPointer:
+            match b:
+                CInt: false
+                CLong: false
+                CPointer: true
+                CString: false
+                CStruct: false
+        CString:
+            match b:
+                CInt: false
+                CLong: false
+                CPointer: false
+                CString: true
+                CStruct: false
+        CStruct:
+            match b:
+                CInt: false
+                CLong: false
+                CPointer: false
+                CString: false
+                CStruct: true
+
+export *

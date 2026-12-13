@@ -1,0 +1,49 @@
+//! Scope pairs: attaching, reading, propagating and deriving deadlines.
+
+import deadline
+import scope
+
+fn main():
+    let parent = deadline::Deadline { at: 200 }
+    let child = deadline::Deadline { at: 500 }
+    let pair = scope::with_deadline(7, parent)
+    assert(scope::scope_of(pair) == 7, "pair keeps the scope id")
+    assert(deadline::tick(scope::deadline_of(pair)) == 200, "pair keeps the deadline")
+    assert(scope::describe_pair(pair) == "DeadlineScope(7, Deadline(at 200))", "pair rendering")
+
+    let tightened = scope::propagate(parent, child, 10)
+    assert(deadline::tick(tightened) == 200, "parent tightens the child")
+
+    let loose_child = deadline::Deadline { at: 100 }
+    let tighter = scope::propagate(parent, loose_child, 10)
+    assert(deadline::tick(tighter) == 100, "child can be tighter than the parent")
+
+    let expired_parent = deadline::Deadline { at: 5 }
+    let after = scope::propagate(expired_parent, child, 50)
+    assert(deadline::tick(after) == 5, "an expired parent still pins the minimum")
+
+    match scope::sub_timeout(parent, 50):
+        Ok(shortened):
+            assert(deadline::tick(shortened) == 150, "sub_timeout subtracts")
+        Err(e):
+            panic("expected a shorter deadline: {e}")
+
+    match scope::sub_timeout(parent, -1):
+        Ok(_):
+            panic("negative duration must be rejected")
+        Err(e):
+            assert(e.length > 0, "negative duration message")
+
+    match scope::sub_timeout(deadline::Deadline { at: 10 }, 20):
+        Ok(_):
+            panic("underflow must be rejected")
+        Err(e):
+            assert(e.length > 0, "underflow message")
+
+    match scope::sub_timeout(deadline::never(), 1000):
+        Ok(shortened):
+            assert(!deadline::is_never(shortened), "never minus a duration is bounded")
+        Err(e):
+            panic("never must stay representable: {e}")
+
+    println("scope tests passed")

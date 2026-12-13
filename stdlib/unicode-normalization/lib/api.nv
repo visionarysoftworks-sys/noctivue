@@ -1,8 +1,4 @@
-//! Unicode Normalization - declared foundation surface.
-//!
-//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
-//! planned primitive list; implementations land here module by module and the
-//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+//! unicode-normalization/api - package metadata.
 
 export fn package_name() -> String:
     "unicode-normalization"
@@ -10,14 +6,15 @@ export fn package_name() -> String:
 export fn package_priority() -> String:
     "P1 - Launch differentiator"
 
-/// Planned primitives, in contract order.
+/// Implemented primitives, in contract order.
 export fn capabilities() -> [String]:
     [
         "NormalizationForm (NFC, NFD, NFKC, NFKD)",
         "normalize(text, form)",
         "is_normalized(text, form)",
         "quick_check(text, form)",
-        "normalization_required(text)"
+        "normalization_required(text)",
+        "form_name / form_from_name"
     ]
 
 export fn capability_count() -> Int:

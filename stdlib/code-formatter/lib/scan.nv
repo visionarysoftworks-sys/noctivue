@@ -1,0 +1,88 @@
+//! code-formatter/scan - the line scanner that protects strings and
+//! comments.
+//!
+//! Formatting must never rewrite the contents of a string literal, a
+//! character literal, or a `#` comment. This module walks a line once and
+//! reports:
+//!
+//! - `keep`: how many leading characters are safe to keep when trimming
+//!   trailing whitespace. Whitespace inside a literal or comment is
+//!   content, so it is kept; whitespace after the last code token is
+//!   trimmed;
+//! - `end_state`: whether the line ended inside a `"` string or `'` char
+//!   literal (escapes are honoured), so the next line knows not to touch
+//!   its leading whitespace.
+//!
+//! A `#` comment runs to the end of the line, so it never leaks into the
+//! next line's state. (The field is not called `state`: `state` is a
+//! contextual keyword in this language.)
+
+/// Scanner state carried from one line to the next.
+export struct ScanState:
+    in_string: Bool
+    in_char: Bool
+
+/// What one line scan produced.
+export struct ScanResult:
+    keep: Int
+    end_state: ScanState
+
+/// The state at the start of the first line.
+export fn scan_start() -> ScanState:
+    ScanState { in_string: false, in_char: false }
+
+/// Scan one line from `entry`.
+export fn scan_line(line: String, entry: ScanState) -> ScanResult:
+    var in_string = entry.in_string
+    var in_char = entry.in_char
+    var in_comment = false
+    var escaped = false
+    var keep = 0
+    var i = 0
+    var bytes = 0
+    while bytes < line.length:
+        let c = line[i]
+        let width = "{c}".length
+        if in_comment:
+            keep = i + 1
+        else:
+            if in_string:
+                keep = i + 1
+                if escaped:
+                    escaped = false
+                else:
+                    if c == '\\':
+                        escaped = true
+                    else:
+                        if c == '"':
+                            in_string = false
+            else:
+                if in_char:
+                    keep = i + 1
+                    if escaped:
+                        escaped = false
+                    else:
+                        if c == '\\':
+                            escaped = true
+                        else:
+                            if c == '\'':
+                                in_char = false
+                else:
+                    if c == '#':
+                        in_comment = true
+                        keep = i + 1
+                    else:
+                        if c == '"':
+                            in_string = true
+                            keep = i + 1
+                        else:
+                            if c == '\'':
+                                in_char = true
+                                keep = i + 1
+                            else:
+                                if c != ' ' && c != '\t':
+                                    keep = i + 1
+        bytes = bytes + width
+        i = i + 1
+    let final_state = ScanState { in_string: in_string, in_char: in_char }
+    ScanResult { keep: keep, end_state: final_state }

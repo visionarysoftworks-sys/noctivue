@@ -1,0 +1,102 @@
+//! package-resolver/version - the three-field version this package
+//! resolves over.
+//!
+//! `MAJOR.MINOR.PATCH`, digits only, no leading zeros, at most `Int`
+//! range. The rules are implemented locally (no dependency on the
+//! `version` package) so this package stays self-contained.
+//!
+//! Pre-release and build metadata are intentionally not representable:
+//! resolution compares release versions only, which keeps "highest
+//! satisfying" a total order with no pre-release policy to explain.
+
+import text
+
+/// A parsed `MAJOR.MINOR.PATCH`.
+export struct Version:
+    major: Int
+    minor: Int
+    patch: Int
+
+/// The zero version.
+export fn zero_version() -> Version:
+    Version { major: 0, minor: 0, patch: 0 }
+
+/// INTERNAL - value of the field `s[start..end)`, validating digits,
+/// emptiness and leading zeros.
+export fn field_value(s: String, start: Int, end: Int) -> Result<Int, String>:
+    if end <= start:
+        Err("empty version field in `{s}`")
+    else:
+        if s[start] == '0' && end - start > 1:
+            Err("leading zero in version field of `{s}`")
+        else:
+            var acc = 0
+            var i = start
+            var budget = end - start
+            var bad = false
+            while budget > 0:
+                let c = s[i]
+                let cs = "{c}"
+                let d = text::digit_value(c)
+                if d < 0:
+                    bad = true
+                else:
+                    acc = acc * 10 + d
+                budget = budget - cs.length
+                i = i + 1
+            if bad:
+                Err("non-digit in version field of `{s}`")
+            else:
+                Ok(acc)
+
+/// Parse `MAJOR.MINOR.PATCH`.
+export fn parse_version(s: String) -> Result<Version, String>:
+    if s.length == 0:
+        Err("empty version")
+    else:
+        if !text::is_ascii(s):
+            Err("non-ASCII character in version `{s}`")
+        else:
+            let first = text::index_of_char(s, '.', 0, s.length)
+            if first < 0:
+                Err("expected MAJOR.MINOR.PATCH, got `{s}`")
+            else:
+                let second = text::index_of_char(s, '.', first + 1, s.length)
+                if second < 0:
+                    Err("expected MAJOR.MINOR.PATCH, got `{s}`")
+                else:
+                    if text::index_of_char(s, '.', second + 1, s.length) >= 0:
+                        Err("too many fields, expected MAJOR.MINOR.PATCH: `{s}`")
+                    else:
+                        let major = field_value(s, 0, first)?
+                        let minor = field_value(s, first + 1, second)?
+                        let patch = field_value(s, second + 1, s.length)?
+                        let v = Version { major: major, minor: minor, patch: patch }
+                        Ok(v)
+
+/// Canonical rendering.
+export fn render_version(v: Version) -> String:
+    "{v.major}.{v.minor}.{v.patch}"
+
+/// Precedence: -1 when `a` precedes `b`, 0 when equal, 1 when `a`
+/// follows `b`.
+export fn compare(a: Version, b: Version) -> Int:
+    if a.major != b.major:
+        if a.major < b.major:
+            0 - 1
+        else:
+            1
+    else:
+        if a.minor != b.minor:
+            if a.minor < b.minor:
+                0 - 1
+            else:
+                1
+        else:
+            if a.patch < b.patch:
+                0 - 1
+            else:
+                if a.patch > b.patch:
+                    1
+                else:
+                    0

@@ -1,0 +1,198 @@
+//! `HashMap` contract: insert/replace, lookup, deletion, growth, iteration,
+//! clearing, collision statistics, the empty key and persistence.
+
+import map
+
+fn filled() -> map::HashMap:
+    var m = map::new()
+    m = map::insert(m, "alpha", 1)
+    m = map::insert(m, "beta", 2)
+    m = map::insert(m, "gamma", 3)
+    m
+
+fn has_string(values: [String], needle: String) -> Bool:
+    var found = false
+    for value in values:
+        if value == needle:
+            found = true
+    found
+
+fn has_int(values: [Int], needle: Int) -> Bool:
+    var found = false
+    for value in values:
+        if value == needle:
+            found = true
+    found
+
+fn test_new():
+    let m = map::new()
+    assert(map::length(m) == 0, "new is empty")
+    assert(map::is_empty(m), "new is empty")
+    assert(map::capacity(m) == map::default_capacity(), "new uses the default capacity")
+    assert(map::keys(m) == [], "new has no keys")
+    assert(map::values(m) == [], "new has no values")
+    assert(map::entries(m) == [], "new has no entries")
+    println("new: ok")
+
+fn test_with_capacity():
+    let small = map::with_capacity(2)
+    assert(map::capacity(small) == 8, "small requests clamp to the default")
+    let large = map::with_capacity(32)
+    assert(map::capacity(large) == 32, "large requests are kept")
+    assert(map::length(large) == 0, "with_capacity is empty")
+    println("with_capacity: ok")
+
+fn test_insert_and_get():
+    let m = filled()
+    assert(map::length(m) == 3, "three entries")
+    assert(!map::is_empty(m), "not empty")
+    match map::get(m, "beta"):
+        Some(v): assert(v == 2, "beta is 2")
+        None: assert(false, "beta missing")
+    match map::get(m, "missing"):
+        Some(_): assert(false, "missing key must be None")
+        None: assert(true, "missing key is None")
+    println("insert/get: ok")
+
+fn test_insert_replaces():
+    var m = filled()
+    m = map::insert(m, "beta", 20)
+    assert(map::length(m) == 3, "replace keeps the length")
+    match map::get(m, "beta"):
+        Some(v): assert(v == 20, "replacement wins")
+        None: assert(false, "beta lost")
+    println("insert replaces: ok")
+
+fn test_contains_key():
+    let m = filled()
+    assert(map::contains_key(m, "alpha"), "alpha is present")
+    assert(!map::contains_key(m, "delta"), "delta is absent")
+    println("contains_key: ok")
+
+fn test_remove():
+    let m = filled()
+    match map::remove(m, "beta"):
+        Some(removed):
+            assert(removed.value == 2, "remove returns the value")
+            assert(map::length(removed.map) == 2, "remove shortens the map")
+            assert(!map::contains_key(removed.map, "beta"), "removed key is gone")
+            assert(map::contains_key(removed.map, "alpha"), "other keys survive")
+        None: assert(false, "remove of a present key")
+    match map::remove(filled(), "missing"):
+        Some(_): assert(false, "remove of a missing key must be None")
+        None: assert(true, "remove of a missing key is None")
+    println("remove: ok")
+
+fn test_empty_key():
+    var m = map::new()
+    m = map::insert(m, "", 42)
+    assert(map::length(m) == 1, "the empty key is a key")
+    match map::get(m, ""):
+        Some(v): assert(v == 42, "the empty key reads back")
+        None: assert(false, "the empty key was lost")
+    println("empty key: ok")
+
+fn test_growth():
+    var m = map::new()
+    var i = 0
+    while i < 40:
+        let key = "key{i}"
+        m = map::insert(m, key, i)
+        i = i + 1
+    assert(map::length(m) == 40, "forty entries")
+    assert(map::capacity(m) > map::default_capacity(), "the table grew")
+    var j = 0
+    var all_found = true
+    while j < 40:
+        let key = "key{j}"
+        match map::get(m, key):
+            Some(v):
+                if v != j:
+                    all_found = false
+            None:
+                all_found = false
+        j = j + 1
+    assert(all_found, "every entry reads back after growth")
+    println("growth: ok")
+
+fn test_remove_after_growth():
+    var m = map::new()
+    var i = 0
+    while i < 40:
+        let key = "key{i}"
+        m = map::insert(m, key, i)
+        i = i + 1
+    match map::remove(m, "key17"):
+        Some(removed):
+            m = removed.map
+            assert(removed.value == 17, "the right value was removed")
+        None: assert(false, "key17 was present")
+    assert(map::length(m) == 39, "one entry removed")
+    assert(!map::contains_key(m, "key17"), "key17 is gone")
+    assert(map::contains_key(m, "key16") && map::contains_key(m, "key18"), "neighbours survive")
+    println("remove after growth: ok")
+
+fn test_iteration():
+    let m = filled()
+    let collected_keys = map::keys(m)
+    let collected_values = map::values(m)
+    let collected_entries = map::entries(m)
+    assert(collected_keys.length == 3, "three keys")
+    assert(collected_values.length == 3, "three values")
+    assert(collected_entries.length == 3, "three entries")
+    assert(has_string(collected_keys, "alpha"), "alpha is iterated")
+    assert(has_string(collected_keys, "gamma"), "gamma is iterated")
+    assert(has_int(collected_values, 2), "2 is iterated")
+    var entry_sum = 0
+    for entry in collected_entries:
+        entry_sum = entry_sum + entry.value
+    assert(entry_sum == 6, "every value appears exactly once")
+    println("iteration: ok")
+
+fn test_clear():
+    let m = filled()
+    let cleared = map::clear(m)
+    assert(map::length(cleared) == 0, "clear empties the map")
+    assert(map::capacity(cleared) == map::capacity(m), "clear keeps the capacity")
+    println("clear: ok")
+
+fn test_collisions():
+    // "k0" and "k8" share bucket 6 of an 8-slot table (FNV-1a 32).
+    var m = map::new()
+    m = map::insert(m, "k0", 10)
+    m = map::insert(m, "k8", 80)
+    let stats = map::collisions(m)
+    assert(stats.capacity == 8, "eight slots")
+    assert(stats.length == 2, "two entries")
+    assert(stats.colliding_keys == 1, "one key was displaced")
+    assert(stats.total_probe_distance == 1, "one slot of total displacement")
+    assert(stats.max_probe_distance == 1, "longest chain is one")
+    assert(stats.load_percent == 25, "2 of 8 slots")
+    println("collisions: ok")
+
+fn test_values_are_persistent():
+    let original = filled()
+    let extended = map::insert(original, "delta", 4)
+    assert(map::length(extended) == 4, "the inserted copy is larger")
+    assert(map::length(original) == 3, "the input is unchanged")
+    match map::remove(original, "alpha"):
+        Some(removed): assert(map::length(removed.map) == 2, "the removed copy is smaller")
+        None: assert(false, "alpha was present")
+    assert(map::length(original) == 3, "remove leaves the input unchanged")
+    println("persistent values: ok")
+
+fn main():
+    test_new()
+    test_with_capacity()
+    test_insert_and_get()
+    test_insert_replaces()
+    test_contains_key()
+    test_remove()
+    test_empty_key()
+    test_growth()
+    test_remove_after_growth()
+    test_iteration()
+    test_clear()
+    test_collisions()
+    test_values_are_persistent()
+    println("hash-map tests passed")

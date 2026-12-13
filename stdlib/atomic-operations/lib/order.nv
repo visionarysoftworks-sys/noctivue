@@ -1,0 +1,53 @@
+//! order - the memory-ordering vocabulary of the atomic model.
+//!
+//! `MemoryOrder` names the four orderings a real atomic API exposes. In this
+//! package it is plain data: every operation on an `AtomicInt` or `AtomicBool`
+//! behaves as `SeqCst` (the strongest ordering), and the enum exists so code
+//! can carry an ordering choice to an adapter that maps it onto a hardware or
+//! runtime primitive. Nothing here makes any operation reorderable or cheaper.
+//!
+//! Unit variants are declared `Name()` and used bare, per the language
+//! convention.
+
+/// The memory ordering an operation may be given.
+///
+/// - `Relaxed` - no ordering guarantees beyond atomicity of the access;
+/// - `Acquire` - a load that prevents later operations moving before it;
+/// - `Release` - a store that prevents earlier operations moving after it;
+/// - `SeqCst` - a single total order across all sequentially consistent
+///   operations.
+export enum MemoryOrder:
+    Relaxed()
+    Acquire()
+    Release()
+    SeqCst()
+
+/// Stable lowercase name: `"relaxed"`, `"acquire"`, `"release"`, `"seq_cst"`.
+export fn order_name(mode: MemoryOrder) -> String:
+    match mode:
+        Relaxed: "relaxed"
+        Acquire: "acquire"
+        Release: "release"
+        SeqCst: "seq_cst"
+
+/// Strength rank, weakest first: `Relaxed` = 0, `Acquire` = 1,
+/// `Release` = 2, `SeqCst` = 3.
+///
+/// `Acquire` and `Release` order different directions (load vs store), so the
+/// rank is a documentation aid, not a total order of guarantees; only
+/// `SeqCst` is strictly stronger than both.
+export fn order_rank(mode: MemoryOrder) -> Int:
+    match mode:
+        Relaxed: 0
+        Acquire: 1
+        Release: 2
+        SeqCst: 3
+
+/// The ordering every operation in this package behaves as: `SeqCst`.
+export fn default_order() -> MemoryOrder:
+    SeqCst
+
+/// One-line form: `MemoryOrder(seq_cst)`, `MemoryOrder(relaxed)`, ...
+export fn describe_order(mode: MemoryOrder) -> String:
+    let name = order_name(mode)
+    "MemoryOrder({name})"

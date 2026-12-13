@@ -1,7 +1,27 @@
-//! `code-formatter` public surface. Import this barrel, not `api` directly.
+//! `code-formatter` public surface. Import this barrel, not a module
+//! directly.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! The barrel re-exports these namespaces and their items:
+//!
+//! - `rules` - `FormatRule`, `rule_name`, `rule_from_name`, `rule_names`,
+//!   `default_rules`;
+//! - `lines` - `trim_trailing`, `normalize_indent`, `one_trailing_newline`;
+//! - `format` - `format_source`, `format_named`, `format_default`,
+//!   `is_idempotent`;
+//! - `diff` - `diff`, `is_unchanged`;
+//! - `api` - `package_name`, `package_priority`, `capabilities`,
+//!   `capability_count`.
+//!
+//! The `scan` and `text` modules are internal plumbing (exported for the
+//! linker) and are deliberately not part of the barrel.
+//!
+//! No filesystem access and no global state lives here: formatting is a
+//! pure function of the text and the rule list.
 
 import api
+import diff
+import format
+import lines
+import rules
 
 export *

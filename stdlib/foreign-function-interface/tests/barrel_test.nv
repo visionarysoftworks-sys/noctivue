@@ -1,0 +1,21 @@
+//! Barrel contract: `lib/main.nv` re-exports the modules and their items.
+
+import main
+
+fn main():
+    assert(main::api::package_name() == "foreign-function-interface", "package name through the barrel")
+    assert(main::api::package_priority() == "P0 - Launch critical", "priority")
+    let caps = main::api::capabilities()
+    assert(caps.length == main::api::capability_count(), "capability count matches the list")
+
+    assert(main::declaration::max_arity() > 0, "declaration through the barrel")
+
+    let null = main::pointer::null_pointer()
+    assert(main::pointer::is_null(null), "pointer through the barrel")
+
+    let caller = main::ownership::describe_ownership(main::ownership::caller_owned())
+    assert(caller.length > 0, "ownership description through the barrel")
+
+    let pointer_name = main::types::describe_ctype(main::types::ctype_pointer())
+    assert(pointer_name == "pointer", "types through the barrel")
+    println("barrel: ok")

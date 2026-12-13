@@ -1,0 +1,20 @@
+//! Barrel contract: `lib/main.nv` exposes the module namespace and the
+//! metadata, so a consumer can use either.
+
+import main
+
+fn main():
+    match main::date::parse("2024-02-29"):
+        Ok(value):
+            let shown = main::date::render(value)
+            assert(shown == "2024-02-29", "render through the barrel")
+            let name = main::date::weekday_name(value)
+            assert(name == "Thursday", "weekday through the barrel")
+        Err(e):
+            assert(false, "barrel parse failed: {e}")
+    let name = main::api::package_name()
+    assert(name == "date", "package name through the barrel")
+    let caps = main::api::capabilities()
+    let count = main::api::capability_count()
+    assert(caps.length == count, "capability count")
+    println("barrel: ok")

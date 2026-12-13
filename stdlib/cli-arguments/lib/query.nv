@@ -1,0 +1,57 @@
+//! cli-arguments/query - read a [`parse::Parsed`] result.
+//!
+//! Queries never fail: an option that was not given is simply absent, so
+//! callers decide whether that is acceptable. `positional` returns
+//! `Option` for the same reason - an out-of-range index is not an error.
+
+import parse
+
+/// True when the flag `name` was given at least once.
+export fn flag(parsed: parse::Parsed, name: String) -> Bool:
+    var found = false
+    var i = 0
+    while i < parsed.flags.length:
+        if parsed.flags[i] == name:
+            found = true
+        i = i + 1
+    found
+
+/// The first value given for the option `name`, if any. Repeats keep
+/// their order; use the raw `parsed.values` list to see all of them.
+export fn value(parsed: parse::Parsed, name: String) -> Option<String>:
+    var found = false
+    var text = ""
+    var i = 0
+    while i < parsed.values.length:
+        let entry = parsed.values[i]
+        if !found:
+            if entry[0] == name:
+                found = true
+                text = entry[1]
+        i = i + 1
+    if found:
+        Some(text)
+    else:
+        None
+
+/// The positional at `index`, if it exists.
+export fn positional(parsed: parse::Parsed, index: Int) -> Option<String>:
+    if index < 0:
+        None
+    else:
+        if index < parsed.positionals.length:
+            Some(parsed.positionals[index])
+        else:
+            None
+
+/// Number of positionals.
+export fn positional_count(parsed: parse::Parsed) -> Int:
+    parsed.positionals.length
+
+/// Number of flag occurrences (repeats included).
+export fn flag_count(parsed: parse::Parsed) -> Int:
+    parsed.flags.length
+
+/// Number of value occurrences (repeats included).
+export fn value_count(parsed: parse::Parsed) -> Int:
+    parsed.values.length

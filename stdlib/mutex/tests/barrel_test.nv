@@ -1,0 +1,18 @@
+//! The `main` barrel forwards the `mutex` and `guard` namespaces.
+
+import main
+
+fn main():
+    let cell = main::mutex::new_mutex()
+    assert(!main::mutex::is_locked(cell), "barrel mutex")
+    match main::mutex::lock(cell, 2):
+        Ok(acquired):
+            assert(main::mutex::is_locked(acquired.mutex), "barrel lock")
+            match main::mutex::unlock(acquired.mutex, acquired.guard):
+                Ok(released): assert(!main::mutex::is_locked(released), "barrel unlock")
+                Err(e): panic("barrel unlock: {e}")
+        Err(e): panic("barrel lock: {e}")
+    match main::guard::guard(1):
+        Ok(held): assert(main::guard::is_active(held), "barrel guard")
+        Err(e): panic("barrel guard: {e}")
+    assert(main::package_name() == "mutex", "barrel api")

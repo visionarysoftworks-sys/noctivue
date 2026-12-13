@@ -1,0 +1,62 @@
+//! TcpListener: capability-checked bind and accept, never bound.
+
+import address
+import listener
+
+fn expect(text: String) -> address::TcpAddress:
+    match address::parse_address(text):
+        Ok(value): value
+        Err(e):
+            let why = e.message
+            panic("expected {text} to parse: {why}")
+
+fn main():
+    // ── bind never pretends ────────────────────────────────────────────
+    let target = expect("127.0.0.1:8080")
+    match listener::bind(target):
+        Ok(_): assert(false, "bind claimed a listener")
+        Err(e): assert(e.stage == "capability", "bind is a capability error")
+
+    let invalid = address::TcpAddress { host: "", port: 80 }
+    match listener::bind(invalid):
+        Ok(_): assert(false, "bind accepted an invalid address")
+        Err(e): assert(e.stage == "address", "address validation comes first")
+
+    match listener::bind_host("h", 0 - 1):
+        Ok(_): assert(false, "bind_host accepted a negative port")
+        Err(e): assert(e.stage == "address", "bind_host validates the port")
+    match listener::bind_host("h", 80):
+        Ok(_): assert(false, "bind_host claimed a listener")
+        Err(e): assert(e.stage == "capability", "bind_host reports the capability")
+
+    // ── accept never pretends ─────────────────────────────────────────
+    let unbound = listener::unavailable_listener()
+    match listener::accept(unbound):
+        Ok(_): assert(false, "accept returned a stream")
+        Err(e): assert(e.stage == "capability", "accept reports the capability")
+
+    // ── lifecycle ─────────────────────────────────────────────────────
+    let available = listener::unavailable_listener()
+    assert(!listener::listener_is_bound(available), "nothing is bound")
+    assert(listener::listener_state(listener::unavailable_listener()) == "unavailable", "starts unavailable")
+
+    let closed = listener::listener_close(listener::unavailable_listener())
+    assert(listener::listener_state(closed) == "closed", "close marks it closed")
+    let closed_for_accept = listener::listener_close(listener::unavailable_listener())
+    match listener::accept(closed_for_accept):
+        Ok(_): assert(false, "accept on closed returned a stream")
+        Err(e): assert(e.stage == "state", "accept on closed is a state error")
+
+    let bound_name = listener::listener_state_bound()
+    assert(bound_name == "bound", "bound state name")
+
+    // ── address is absent ─────────────────────────────────────────────
+    let addressless = listener::unavailable_listener()
+    match listener::listener_local_addr(addressless):
+        Some(_): assert(false, "listener_local_addr invented an address")
+        None: assert(true, "no local address")
+
+    let described = listener::describe_listener(listener::unavailable_listener())
+    assert(described.length > 0, "describe is not empty")
+
+    println("tcp listener: ok")

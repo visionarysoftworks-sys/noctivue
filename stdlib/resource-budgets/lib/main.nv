@@ -1,7 +1,12 @@
 //! `resource-budgets` public surface. Import this barrel, not `api` directly.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! - `budget`: the allowance value and its checked arithmetic.
+//! - `scope`: carving a child budget out of a parent.
+//!
+//! No global budget or platform adapter lives here.
 
 import api
+import budget
+import scope
 
 export *

@@ -1,0 +1,30 @@
+//! Text contract: byte length and character boundaries.
+
+import text
+
+fn expect_ints(actual: [Int], wanted: [Int], label: String):
+    assert(actual.length == wanted.length, "{label}: length")
+    var i = 0
+    while i < actual.length:
+        assert(actual[i] == wanted[i], "{label}: index {i}")
+        i = i + 1
+
+fn main():
+    assert(text::byte_length("") == 0, "empty byte length")
+    assert(text::byte_length("abc") == 3, "ascii byte length")
+    assert(text::byte_length("\u{e9}") == 2, "2-byte char")
+    assert(text::byte_length("\u{20ac}") == 3, "3-byte char")
+    assert(text::byte_length("\u{1f600}") == 4, "4-byte char")
+    assert(text::byte_length("a\u{e9}\u{1f600}") == 7, "mixed byte length")
+
+    expect_ints(text::char_boundaries(""), [0], "empty boundaries")
+    expect_ints(text::char_boundaries("abc"), [0, 1, 2, 3], "ascii boundaries")
+    expect_ints(text::char_boundaries("a\u{e9}"), [0, 1, 3], "2-byte boundary")
+    expect_ints(text::char_boundaries("\u{1f600}a"), [0, 4, 5], "4-byte boundary")
+    expect_ints(text::char_boundaries("\u{e9}\u{20ac}\u{1f600}"), [0, 2, 5, 9], "mixed boundaries")
+
+    // The last boundary is always the byte length.
+    let sample = "h\u{e9}llo \u{1f600}"
+    let boundaries = text::char_boundaries(sample)
+    assert(boundaries[boundaries.length - 1] == text::byte_length(sample), "last boundary")
+    println("text tests passed")

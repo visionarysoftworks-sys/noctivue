@@ -1,0 +1,170 @@
+//! plan - the pure half of an atomic write.
+//!
+//! A `Plan` is data: where the payload will be written temporarily, which
+//! target it will replace, and the bytes themselves. Building a plan does
+//! not touch the filesystem, create a file, or reserve the temporary name.
+//! The host half lives in `host`.
+
+import error
+
+/// A staged replacement.
+///
+/// - `temp` is the temporary path, in the same directory as `target` so a
+///   future rename stays on one filesystem;
+/// - `target` is the final path;
+/// - `bytes` is the payload, each element a byte value `0..=255`.
+export struct Plan:
+    temp: String
+    target: String
+    bytes: [Int]
+
+/// The temporary path for `target`: the target plus `.tmp`.
+///
+/// The suffix is deterministic, not unique. Two writers targeting the same
+/// path in the same directory would choose the same temporary name; use
+/// [`temp_path_with`] with distinct tags when that matters.
+export fn temp_path(target: String) -> String:
+    target + ".tmp"
+
+/// A tagged temporary path: `target.tag.tmp`.
+///
+/// `tag` should be unique per writer (a process id, a counter, a random
+/// token chosen by the caller).
+export fn temp_path_with(target: String, tag: String) -> String:
+    target + "." + tag + ".tmp"
+
+/// Build the plan for `target` with the default temporary suffix.
+///
+/// The payload and target are stored as given; call [`validate_plan`]
+/// before handing the plan to a host.
+export fn write_plan(target: String, bytes: [Int]) -> Plan:
+    Plan { temp: temp_path(target), target: target, bytes: bytes }
+
+/// Build the plan with a tagged temporary path.
+export fn write_plan_with(target: String, bytes: [Int], tag: String) -> Plan:
+    Plan { temp: temp_path_with(target, tag), target: target, bytes: bytes }
+
+/// The target path of a plan.
+export fn plan_target(plan: Plan) -> String:
+    plan.target
+
+/// The temporary path of a plan.
+export fn plan_temp(plan: Plan) -> String:
+    plan.temp
+
+/// The payload of a plan.
+export fn plan_bytes(plan: Plan) -> [Int]:
+    plan.bytes
+
+/// Number of payload bytes.
+export fn plan_byte_count(plan: Plan) -> Int:
+    plan.bytes.length
+
+/// Stable one-line rendering. The payload is summarized, not dumped.
+export fn describe_plan(plan: Plan) -> String:
+    let temporary = plan.temp
+    let target = plan.target
+    let count = plan.bytes.length
+    "Plan \{ temp: {temporary}, target: {target}, bytes: {count} \}"
+
+/// Re-check a plan and return it unchanged on success.
+///
+/// Rules:
+///
+/// - `target` is non-empty, control-free, and does not end with a
+///   separator (it names a file, not a directory);
+/// - `temp` is non-empty, control-free, and different from `target`;
+/// - every byte is in `0..=255`.
+export fn validate_plan(plan: Plan) -> Result<Plan, error::AtomicError>:
+    let target = plan.target
+    let temporary = plan.temp
+    let bytes = plan.bytes
+    var bad_value = 0
+    var has_bad = false
+    var index = 0
+    while index < bytes.length && has_bad == false:
+        let value = bytes[index]
+        if value < 0 || value > 255:
+            has_bad = true
+            bad_value = value
+        index = index + 1
+    if target.length == 0:
+        Err(error::atomic_error(error::stage_validate(), "target must not be empty"))
+    else:
+        if af_contains_control(target):
+            Err(error::atomic_error(error::stage_validate(), "target must not contain control characters"))
+        else:
+            if af_ends_with_separator(target):
+                Err(error::atomic_error(error::stage_validate(), "target must name a file, not a directory"))
+            else:
+                if temporary.length == 0:
+                    Err(error::atomic_error(error::stage_validate(), "temporary path must not be empty"))
+                else:
+                    if af_contains_control(temporary):
+                        Err(error::atomic_error(error::stage_validate(), "temporary path must not contain control characters"))
+                    else:
+                        if temporary == target:
+                            Err(error::atomic_error(error::stage_validate(), "temporary path must differ from the target"))
+                        else:
+                            if has_bad:
+                                Err(error::atomic_error(error::stage_validate(), "byte outside 0..=255: {bad_value}"))
+                            else:
+                                let checked = Plan { temp: temporary, target: target, bytes: bytes }
+                                Ok(checked)
+
+// ── internal helpers ─────────────────────────────────────────────────────
+//
+// Exported only because the linker drops private items of dependency
+// files. Application code should not import them.
+
+/// INTERNAL - index of the first byte outside `0..=255`, or `None`.
+export fn af_first_bad_byte(bytes: [Int]) -> Option<Int>:
+    var index = 0
+    var found = 0 - 1
+    while index < bytes.length && found < 0:
+        let value = bytes[index]
+        if value < 0 || value > 255:
+            found = index
+        index = index + 1
+    if found < 0:
+        None
+    else:
+        Some(found)
+
+/// INTERNAL - every ASCII control character, C0 plus DEL.
+export fn af_control_chars() -> String:
+    "\u{0}\u{1}\u{2}\u{3}\u{4}\u{5}\u{6}\u{7}\u{8}\u{9}\u{a}\u{b}\u{c}\u{d}\u{e}\u{f}\u{10}\u{11}\u{12}\u{13}\u{14}\u{15}\u{16}\u{17}\u{18}\u{19}\u{1a}\u{1b}\u{1c}\u{1d}\u{1e}\u{1f}\u{7f}"
+
+/// INTERNAL - true when `text` contains a control character.
+export fn af_contains_control(text: String) -> Bool:
+    let controls = af_control_chars()
+    var index = 0
+    var position = 0
+    var found = false
+    while position < text.length && found == false:
+        let c = text[index]
+        var control_index = 0
+        while control_index < controls.length && found == false:
+            if controls[control_index] == c:
+                found = true
+            control_index = control_index + 1
+        position = position + "{c}".length
+        index = index + 1
+    found
+
+/// INTERNAL - true when the last character is `/` or `\`.
+export fn af_ends_with_separator(text: String) -> Bool:
+    if text.length == 0:
+        false
+    else:
+        var index = 0
+        var position = 0
+        var last = text[0]
+        while position < text.length:
+            last = text[index]
+            position = position + "{last}".length
+            index = index + 1
+        if last == '/':
+            true
+        else:
+            last == '\\'

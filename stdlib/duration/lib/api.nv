@@ -1,8 +1,7 @@
-//! Duration - declared foundation surface.
+//! duration/api - package metadata for the `duration` stdlib package.
 //!
-//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
-//! planned primitive list; implementations land here module by module and the
-//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+//! `capabilities` is the machine-readable copy of the implemented primitive
+//! list; the contract is frozen in `docs/STDLIB_FOUNDATION.md`.
 
 export fn package_name() -> String:
     "duration"
@@ -10,16 +9,15 @@ export fn package_name() -> String:
 export fn package_priority() -> String:
     "P2 - Post-launch / specialist"
 
-/// Planned primitives, in contract order.
+/// Implemented primitives, in contract order.
 export fn capabilities() -> [String]:
     [
         "Duration \{ seconds, nanos \}",
-        "from_seconds / from_millis / from_nanos",
-        "add / subtract / multiply",
-        "compare",
-        "as_millis / as_seconds",
-        "zero()",
-        "saturating operations"
+        "from_seconds / from_millis / from_nanos / zero",
+        "add / subtract / multiply (checked)",
+        "compare / equals",
+        "as_millis / as_seconds / is_zero",
+        "saturating_add / max_duration"
     ]
 
 export fn capability_count() -> Int:

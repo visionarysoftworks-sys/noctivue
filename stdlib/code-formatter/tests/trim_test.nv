@@ -1,0 +1,33 @@
+//! Trim contract: only code whitespace goes, literals and comments stay.
+
+import lines
+
+fn main():
+    // Plain trailing whitespace is removed.
+    let plain = "fn main():   \n    println(\"hi\")  \t\n"
+    assert(lines::trim_trailing(plain) == "fn main():\n    println(\"hi\")\n", "code trailing")
+
+    // Whitespace inside a string literal is content.
+    let string_case = "let s = \"a  \"   \n"
+    assert(lines::trim_trailing(string_case) == "let s = \"a  \"\n", "string content kept")
+
+    // Whitespace inside a comment is content.
+    let comment_case = "x = 1  # note  \n"
+    assert(lines::trim_trailing(comment_case) == "x = 1  # note  \n", "comment content kept")
+
+    // A `#` inside a string does not start a comment.
+    let hash_in_string = "let s = \"# not a comment  \"   \n"
+    assert(lines::trim_trailing(hash_in_string) == "let s = \"# not a comment  \"\n", "hash inside string")
+
+    // Escaped quotes do not end the string.
+    let escaped = "let s = \"a \\\" b  \"   \n"
+    assert(lines::trim_trailing(escaped) == "let s = \"a \\\" b  \"\n", "escaped quote")
+
+    // A whitespace-only line becomes empty.
+    assert(lines::trim_trailing("   \t \n") == "\n", "blank line")
+
+    // A line continuing an unterminated string keeps its trailing space.
+    let continued = "let s = \"still open  \n   more  \n"
+    assert(lines::trim_trailing(continued) == "let s = \"still open  \n   more  \n", "unterminated string")
+
+    println("trim tests passed")

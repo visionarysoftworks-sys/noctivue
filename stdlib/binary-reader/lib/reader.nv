@@ -1,0 +1,70 @@
+//! `BinaryReader`: a cursor over a byte list with an explicit byte order.
+//!
+//! The reader is a plain value. Every read in `read` returns a step holding
+//! the payload plus the ADVANCED reader, because Noctivue structs are passed
+//! by value:
+//!
+//!     var cursor = reader::new(bytes)
+//!     let step = read::read_u16(cursor)
+//!     cursor = step.rest
+//!
+//! A byte is an `Int` in `0..=255`; a read rejects anything else rather than
+//! silently truncating. `position` is the index of the next byte and
+//! `remaining` is how many bytes are left.
+//!
+//! Parameters are named `cursor`, not `reader`: this file IS the module
+//! `reader`, and a qualified access `reader.position` would resolve to the
+//! module member instead of the struct field.
+
+import endian
+
+/// A cursor over `bytes` at `position`, reading multi-byte values in
+/// `endian`.
+export struct BinaryReader:
+    bytes: [Int]
+    position: Int
+    endian: endian::Endian
+
+/// A reader at the start of `bytes`, little-endian (the native order).
+export fn new(bytes: [Int]) -> BinaryReader:
+    BinaryReader { bytes: bytes, position: 0, endian: endian::Little }
+
+/// A reader at the start of `bytes` with an explicit byte order.
+export fn new_with_endian(bytes: [Int], order: endian::Endian) -> BinaryReader:
+    BinaryReader { bytes: bytes, position: 0, endian: order }
+
+/// Index of the next byte to read.
+export fn position(cursor: BinaryReader) -> Int:
+    cursor.position
+
+/// Bytes left before the end (never negative).
+export fn remaining(cursor: BinaryReader) -> Int:
+    let left = cursor.bytes.length - cursor.position
+    if left < 0:
+        0
+    else:
+        left
+
+/// True when the position is at or past the end.
+export fn is_eof(cursor: BinaryReader) -> Bool:
+    cursor.position >= cursor.bytes.length
+
+/// The same reader with a different byte order.
+export fn set_endian(cursor: BinaryReader, order: endian::Endian) -> BinaryReader:
+    BinaryReader { bytes: cursor.bytes, position: cursor.position, endian: order }
+
+/// The byte order multi-byte reads use.
+export fn current_endian(cursor: BinaryReader) -> endian::Endian:
+    cursor.endian
+
+/// Move the cursor to `target`, rejecting a negative or past-the-end
+/// position. Seeking to the end is allowed (the next read is a bounds error).
+export fn seek(cursor: BinaryReader, target: Int) -> Result<BinaryReader, String>:
+    if target < 0:
+        Err("seek: position {target} is negative")
+    else:
+        if target > cursor.bytes.length:
+            Err("seek: position {target} is past the end, buffer length {cursor.bytes.length}")
+        else:
+            let moved = BinaryReader { bytes: cursor.bytes, position: target, endian: cursor.endian }
+            Ok(moved)

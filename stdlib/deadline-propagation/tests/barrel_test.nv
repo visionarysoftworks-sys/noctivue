@@ -1,0 +1,10 @@
+//! The `main` barrel forwards the `deadline` and `scope` namespaces.
+
+import main
+
+fn main():
+    let value = main::deadline::Deadline { at: 25 }
+    assert(main::deadline::tick(value) == 25, "barrel deadline")
+    let pair = main::scope::with_deadline(1, value)
+    assert(main::scope::scope_of(pair) == 1, "barrel scope")
+    assert(main::api::package_name() == "deadline-propagation", "barrel api")

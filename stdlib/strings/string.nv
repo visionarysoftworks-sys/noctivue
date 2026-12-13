@@ -132,3 +132,32 @@ fn string_contains(s: String, needle: String) -> Bool:
     match string_index_of(s, needle):
         Some(_): true
         None: false
+
+/// Return whether `needle` occurs in `s`, ignoring ASCII letter case.
+/// Non-ASCII characters are compared exactly; the empty needle matches.
+export fn string_contains_ascii_case_insensitive(s: String, needle: String) -> Bool:
+    let needle_len = string_len(needle); let s_len = string_len(s)
+    if needle_len == 0:
+        true
+    else:
+        if needle_len > s_len:
+            false
+        else:
+            var start = 0; var found = false; let last_start = s_len - needle_len
+            while start <= last_start:
+                var offset = 0
+                while offset < needle_len:
+                    if ascii_lower(s[start + offset]) != ascii_lower(needle[offset]):
+                        break
+                    offset = offset + 1
+                if offset == needle_len:
+                    found = true
+                    break
+                else:
+                    start = start + 1
+            found
+
+fn ascii_lower(value: Char) -> Char:
+    match string_index_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "{value}"):
+        Some(index): "abcdefghijklmnopqrstuvwxyz"[index]
+        None: value

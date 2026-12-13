@@ -1,0 +1,102 @@
+//! Validation contract: every UTF-8 well-formedness rule.
+
+import validate
+
+fn expect_ok(bytes: [Int], label: String):
+    match validate::validate(bytes):
+        Ok(_): assert(true, label)
+        Err(e): panic("{label}: expected valid UTF-8, got offset {e.offset}: {e.reason}")
+
+fn expect_error(bytes: [Int], offset: Int, reason: String, label: String):
+    match validate::validate(bytes):
+        Ok(_): panic("{label}: expected invalid UTF-8")
+        Err(e):
+            assert(e.offset == offset, "{label}: expected offset {offset}, got {e.offset}")
+            let actual = e.reason
+            assert(actual == reason, "{label}: expected `{reason}`, got `{actual}`")
+
+fn test_ascii():
+    expect_ok([], "empty")
+    expect_ok([0x00, 0x41, 0x7F], "ascii range")
+    expect_ok([0x48, 0x65, 0x6C, 0x6C, 0x6F], "hello")
+    println("ascii: ok")
+
+fn test_multibyte():
+    expect_ok([0xC2, 0x80], "2-byte minimum U+0080")
+    expect_ok([0xDF, 0xBF], "2-byte maximum U+07FF")
+    expect_ok([0xE0, 0xA0, 0x80], "3-byte minimum U+0800")
+    expect_ok([0xED, 0x9F, 0xBF], "3-byte before surrogates U+D7FF")
+    expect_ok([0xEE, 0x80, 0x80], "3-byte after surrogates U+E000")
+    expect_ok([0xEF, 0xBF, 0xBF], "3-byte maximum U+FFFF")
+    expect_ok([0xF0, 0x90, 0x80, 0x80], "4-byte minimum U+10000")
+    expect_ok([0xF4, 0x8F, 0xBF, 0xBF], "4-byte maximum U+10FFFF")
+    // U+00E9 LATIN SMALL LETTER E WITH ACUTE.
+    expect_ok([0xC3, 0xA9], "c3 a9")
+    // U+1F600 GRINNING FACE.
+    expect_ok([0xF0, 0x9F, 0x98, 0x80], "emoji")
+    println("multibyte: ok")
+
+fn test_structural_errors():
+    expect_error([0x80], 0, "unexpected continuation byte", "stray continuation")
+    expect_error([0x41, 0xBF], 1, "unexpected continuation byte", "stray after ascii")
+    expect_error([0xC0, 0x80], 0, "overlong encoding", "c0 overlong lead")
+    expect_error([0xC1, 0xBF], 0, "overlong encoding", "c1 overlong lead")
+    expect_error([0xF5, 0x80, 0x80, 0x80], 0, "invalid lead byte", "f5 lead")
+    expect_error([0xFF], 0, "invalid lead byte", "ff lead")
+    expect_error([0x41, 0xFE], 1, "invalid lead byte", "fe after ascii")
+    println("structural errors: ok")
+
+fn test_overlong():
+    expect_error([0xE0, 0x80, 0x80], 0, "overlong encoding", "3-byte overlong")
+    expect_error([0xF0, 0x80, 0x80, 0x80], 0, "overlong encoding", "4-byte overlong")
+    println("overlong: ok")
+
+fn test_surrogates():
+    expect_error([0xED, 0xA0, 0x80], 0, "surrogate code point", "U+D800")
+    expect_error([0xED, 0xBF, 0xBF], 0, "surrogate code point", "U+DFFF")
+    println("surrogates: ok")
+
+fn test_above_max():
+    expect_error([0xF4, 0x90, 0x80, 0x80], 0, "code point above U+10FFFF", "U+110000")
+    expect_error([0xF7, 0xBF, 0xBF, 0xBF], 0, "invalid lead byte", "f7 lead")
+    println("above max: ok")
+
+fn test_truncation():
+    expect_error([0xC3], 0, "truncated sequence: expected 2 bytes, found 1", "2-byte truncated")
+    expect_error([0xE2, 0x82], 0, "truncated sequence: expected 3 bytes, found 2", "3-byte truncated")
+    expect_error([0xF0, 0x9F, 0x98], 0, "truncated sequence: expected 4 bytes, found 3", "4-byte truncated")
+    expect_error([0x41, 0xC3], 1, "truncated sequence: expected 2 bytes, found 1", "truncated after ascii")
+    println("truncation: ok")
+
+fn test_bad_continuation():
+    expect_error([0xC3, 0x41], 0, "invalid continuation byte at offset 1", "ascii continuation")
+    expect_error([0xE2, 0x28, 0xA1], 0, "invalid continuation byte at offset 1", "3-byte bad first")
+    expect_error([0xE2, 0x82, 0x28], 0, "invalid continuation byte at offset 2", "3-byte bad second")
+    expect_error([0xF0, 0x9F, 0x28, 0x80], 0, "invalid continuation byte at offset 2", "4-byte bad second")
+    println("bad continuation: ok")
+
+fn test_byte_range():
+    expect_error([256], 0, "byte value 256 is outside 0..255", "256")
+    expect_error([0x41, 0 - 1], 1, "byte value -1 is outside 0..255", "negative")
+    println("byte range: ok")
+
+fn test_is_ascii():
+    assert(validate::is_ascii([]), "empty is ascii")
+    assert(validate::is_ascii([0, 65, 127]), "ascii bytes")
+    assert(!validate::is_ascii([128]), "128 is not ascii")
+    assert(!validate::is_ascii([0x41, 0xC3, 0xA9]), "utf-8 is not ascii")
+    assert(!validate::is_ascii([0 - 1]), "negative is not ascii")
+    println("is_ascii: ok")
+
+fn main():
+    test_ascii()
+    test_multibyte()
+    test_structural_errors()
+    test_overlong()
+    test_surrogates()
+    test_above_max()
+    test_truncation()
+    test_bad_continuation()
+    test_byte_range()
+    test_is_ascii()
+    println("validate tests passed")

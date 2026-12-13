@@ -1,6 +1,6 @@
 package:
     name: code_formatter
     version: 0.0.1
-    description: Provide code formatter tooling for reproducible, secure and ergonomic development workflows, with machine-readable output.
+    description: A predictable line formatter - trailing-whitespace trim, 4-column indent normalization and final-newline rules that preserve string literals and comments, plus an idempotence check and a marker diff.
     license: MIT
     x-repository: https://github.com/visionarysoftworks-sys/noctivue

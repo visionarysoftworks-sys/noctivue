@@ -1,0 +1,132 @@
+//! Deterministic FNV-1a 32-bit hashing for hash-table buckets.
+//!
+//! This is NOT cryptography: it is fast, stable and reproducible, and it must
+//! never be used for passwords, signatures or authentication.
+//!
+//! ## Algorithm (id `fnv1a32`)
+//!
+//! FNV-1a 32 processes a byte stream:
+//!
+//! - offset basis: `2166136261`
+//! - prime: `16777619`
+//! - for each byte `b`: `h = ((h XOR b) * prime) mod 2^32`
+//!
+//! The state stays below `2^32`, and the largest intermediate
+//! (`(2^32 + 255) * prime`) is below `2^56`, so the arithmetic is exact in a
+//! signed 64-bit `Int` on both the interpreter and the native backend. The
+//! result is returned as a non-negative `Int` in `0 .. 2^32 - 1`.
+//!
+//! This module is a local copy: the package is self-contained and does not
+//! import a sibling stdlib package.
+//!
+//! ## Stability guarantee
+//!
+//! For a fixed algorithm id the mapping from input to 32-bit value is frozen.
+//! Changing the offset basis, the prime, the char encoding or `hash_bytes`
+//! masking is a breaking change and MUST bump [`algorithm_id`]. The
+//! known-answer vectors in the package tests are hard-coded so such a change
+//! fails loudly.
+//!
+//! ## Input encodings
+//!
+//! - `hash_bytes`: each element is reduced to its low byte (floor modulo
+//!   256), so `-1` and `255` hash the same.
+//! - `hash_string`: ASCII chars contribute their UTF-8 byte. Non-ASCII chars
+//!   contribute `0xFE` followed by a small code point range bucket, because
+//!   the language has no `Char -> Int` conversion; chars in one bucket
+//!   collide. This is documented and locale-independent.
+
+/// Documented algorithm id. Hashes are only comparable when the id matches.
+export fn algorithm_id() -> String:
+    "fnv1a32"
+
+/// The FNV-1a 32 offset basis: the hash of the empty byte stream.
+export fn offset_basis() -> Int:
+    2166136261
+
+/// The FNV-1a 32 prime.
+export fn prime() -> Int:
+    16777619
+
+/// Hash text with FNV-1a 32 over the documented char encoding.
+export fn hash_string(text: String) -> Int:
+    var h = offset_basis()
+    for c in text:
+        let code = ascii_code(c)
+        if code >= 0:
+            h = step(h, code)
+        else:
+            h = step(h, 254)
+            h = step(h, unicode_bucket(c))
+    h
+
+/// Hash a byte sequence with FNV-1a 32. Each element is masked to its low
+/// byte, so any `Int` is accepted.
+export fn hash_bytes(bytes: [Int]) -> Int:
+    var h = offset_basis()
+    for byte in bytes:
+        h = step(h, byte)
+    h
+
+// ── internals ───────────────────────────────────────────────────────────────
+
+/// One FNV-1a step: XOR the low byte, then multiply by the prime mod 2^32.
+fn step(h: Int, byte: Int) -> Int:
+    let b = byte_value(byte)
+    let low = h % 256
+    let target = xor_byte(low, b)
+    let mixed = h - low + target
+    (mixed * 16777619) % 4294967296
+
+/// Low byte of `value`: floor modulo 256, so negatives map into 0..255.
+fn byte_value(value: Int) -> Int:
+    let remainder = value % 256
+    if remainder < 0:
+        remainder + 256
+    else:
+        remainder
+
+/// XOR of two byte values (0..255), bit by bit: the language has no bitwise
+/// operators.
+fn xor_byte(x: Int, y: Int) -> Int:
+    var result = 0
+    var bit = 1
+    var a = x
+    var b = y
+    var i = 0
+    while i < 8:
+        if a % 2 != b % 2:
+            result = result + bit
+        a = a / 2
+        b = b / 2
+        bit = bit * 2
+        i = i + 1
+    result
+
+// ── char encoding (no Char -> Int conversion in the language) ──────────────
+
+/// ASCII code of `c`, or -1 when `c` is outside U+0000..U+007F. The table is
+/// exactly one char per code point, in code point order.
+fn ascii_code(c: Char) -> Int:
+    let table = "\u{0}\u{1}\u{2}\u{3}\u{4}\u{5}\u{6}\u{7}\u{8}\u{9}\u{a}\u{b}\u{c}\u{d}\u{e}\u{f}\u{10}\u{11}\u{12}\u{13}\u{14}\u{15}\u{16}\u{17}\u{18}\u{19}\u{1a}\u{1b}\u{1c}\u{1d}\u{1e}\u{1f} !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz\{|\}~\u{7f}"
+    var code = 0 - 1
+    var i = 0
+    for t in table:
+        if t == c:
+            code = i
+        i = i + 1
+    code
+
+/// Code point range bucket for a non-ASCII char: deterministic and monotone
+/// in the code point.
+fn unicode_bucket(c: Char) -> Int:
+    if c < '\u{100}':
+        0
+    else:
+        if c < '\u{1000}':
+            1
+        else:
+            if c < '\u{10000}':
+                2
+            else:
+                3

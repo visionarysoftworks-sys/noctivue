@@ -1,0 +1,42 @@
+//! Deterministic text and JSON rendering, including escaping.
+
+import event
+import field
+import level
+import render
+
+fn expect_ok(result: Result<event::Event, String>) -> event::Event:
+    match result:
+        Ok(item): item
+        Err(message): panic(message)
+
+fn main():
+    // Plain event, unstamped: no timestamp prefix in text.
+    let plain = expect_ok(event::event(level::Info, "hello"))
+    assert(render::render_text(plain) == "info hello", "plain text")
+
+    // Stamped event with fields: prefix, level, message, ordered fields.
+    var stamped = expect_ok(event::event_at(level::Warn, "hi", 123))
+    stamped = event::with_field(stamped, field::field("user", "42"))
+    stamped = event::with_field(stamped, field::field("path", "/tmp"))
+    assert(render::render_text(stamped) == "[123] warn hi user=42 path=/tmp", "stamped text")
+
+    // Fixed JSON key order and empty fields.
+    let plain_json = expect_ok(event::event(level::Info, "hello"))
+    assert(render::render_json(plain_json) == "\{\"level\":\"info\",\"message\":\"hello\",\"timestamp\":0,\"fields\":\{\}\}", "plain json")
+
+    // Escaping: quote, backslash, newline, tab in message and field.
+    var tricky = expect_ok(event::event_at(level::Warn, "a\"b\\c\nd\te", 7))
+    tricky = event::with_field(tricky, field::field("k\"1", "v\n2"))
+    let expected = "\{\"level\":\"warn\",\"message\":\"a\\\"b\\\\c\\nd\\te\",\"timestamp\":7,\"fields\":\{\"k\\\"1\":\"v\\n2\"\}\}"
+    assert(render::render_json(tricky) == expected, "json escapes")
+
+    // Control characters become \\u00XX.
+    var control = expect_ok(event::event(level::Info, "ctrl"))
+    control = event::with_field(control, field::field("bell", "\u{7}"))
+    let control_expected = "\{\"level\":\"info\",\"message\":\"ctrl\",\"timestamp\":0,\"fields\":\{\"bell\":\"\\u0007\"\}\}"
+    assert(render::render_json(control) == control_expected, "control escape")
+
+    // Text rendering does not escape: it is the human form.
+    let raw = expect_ok(event::event(level::Info, "a\nb"))
+    assert(render::render_text(raw) == "info a\nb", "text keeps raw newline")

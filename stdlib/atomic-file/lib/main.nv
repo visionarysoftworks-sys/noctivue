@@ -1,7 +1,27 @@
-//! `atomic-file` public surface. Import this barrel, not `api` directly.
+//! `atomic-file` public surface. Import this barrel, not a module
+//! directly.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! The barrel re-exports these namespaces and their items:
+//!
+//! - `error` - `AtomicError`, the `stage_*` names, `atomic_error`,
+//!   `error_stage`, `error_message`, `error_describe`,
+//!   `error_is_capability`;
+//! - `plan` - `Plan`, `temp_path`, `temp_path_with`, `write_plan`,
+//!   `write_plan_with`, the `plan_*` accessors, `describe_plan`,
+//!   `validate_plan`;
+//! - `host` - `replace`, `sync_parent_dir`, `cleanup_on_error`,
+//!   `available_builtins`, `required_builtins`, `missing_builtins`,
+//!   `can_replace`, `can_sync_parent_dir`, `can_cleanup`;
+//! - `api` - `package_name`, `package_priority`, `capabilities`,
+//!   `capability_count`.
+//!
+//! Planning is pure. Host writes are explicit and capability-checked:
+//! this runtime has no atomic rename, so `replace` reports that instead
+//! of overwriting a target non-atomically.
 
 import api
+import error
+import host
+import plan
 
 export *

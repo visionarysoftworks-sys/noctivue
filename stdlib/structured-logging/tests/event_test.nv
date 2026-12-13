@@ -1,0 +1,52 @@
+//! Event construction, validation and field attachment.
+
+import event
+import field
+import level
+
+fn expect_ok(result: Result<event::Event, String>) -> event::Event:
+    match result:
+        Ok(item): item
+        Err(message): panic(message)
+
+fn main():
+    let built = event::event(level::Info, "hello")
+    match built:
+        Ok(item):
+            assert(item.level == level::Info, "level")
+            assert(item.message == "hello", "message")
+            assert(item.fields.length == 0, "no fields by default")
+            assert(item.timestamp == 0, "unstamped by default")
+        Err(message):
+            panic(message)
+
+    // An empty message is rejected, not silently logged.
+    let empty = event::event(level::Info, "")
+    match empty:
+        Ok(_): panic("empty message must fail")
+        Err(message): assert(message == "event message must not be empty", "empty message error")
+
+    // Explicit timestamps are carried verbatim.
+    let stamped = event::event_at(level::Warn, "stamped", 1234)
+    match stamped:
+        Ok(item): assert(item.timestamp == 1234, "timestamp")
+        Err(message): panic(message)
+
+    // Fields are appended in attachment order.
+    var item = expect_ok(event::event(level::Info, "base"))
+    item = event::with_field(item, field::field("user", "42"))
+    item = event::with_field(item, field::field("path", "/tmp"))
+    assert(event::field_count(item) == 2, "two fields")
+    assert(item.fields[0].key == "user", "first field first")
+    assert(item.fields[1].key == "path", "second field second")
+    let problems = event::validate_event(item)
+    assert(problems.length == 0, "constructed event is valid")
+
+    // Hand-built invalid events are reported: empty message, empty key,
+    // duplicate key.
+    let empty_key = field::field("", "x")
+    let duplicate_one = field::field("dup", "1")
+    let duplicate_two = field::field("dup", "2")
+    let bad = event::Event { level: level::Info, message: "", fields: [empty_key, duplicate_one, duplicate_two], timestamp: 0 }
+    let bad_problems = event::validate_event(bad)
+    assert(bad_problems.length == 3, "three problems")

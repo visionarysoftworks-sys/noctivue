@@ -1,0 +1,29 @@
+//! Minimal `hash-set` usage: membership, set algebra and subset checks.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import set
+
+fn main():
+    var tags = set::new()
+    tags = set::insert(tags, "rust")
+    tags = set::insert(tags, "noctivue")
+    tags = set::insert(tags, "rust")
+    let count = set::length(tags)
+    println("count {count}")
+    let has_rust = set::contains(tags, "rust")
+    println("contains rust {has_rust}")
+    let other = set::from_array(["noctivue", "gui"])
+    let both = set::intersection(tags, other)
+    let common = set::length(both)
+    println("common {common}")
+    let joined = set::union(tags, other)
+    let joined_count = set::length(joined)
+    println("union {joined_count}")
+    let only_mine = set::difference(tags, other)
+    let mine_count = set::length(only_mine)
+    println("only mine {mine_count}")
+    let subset = set::is_subset(both, tags)
+    println("common is subset of tags {subset}")
+    let removed = set::remove(tags, "rust")
+    let left = set::length(removed)
+    println("after remove {left}")

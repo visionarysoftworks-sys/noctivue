@@ -1,0 +1,41 @@
+//! Minimal `structured-logging` usage: build events, collect them in a sink,
+//! count, filter and render both formats.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import event
+import field
+import filter
+import level
+import render
+import sink
+
+fn expect_ok(result: Result<event::Event, String>) -> event::Event:
+    match result:
+        Ok(item): item
+        Err(message): panic(message)
+
+fn main():
+    var store = sink::new_sink()
+    store = sink::emit(store, expect_ok(event::event_at(level::Info, "server started", 1000)))
+
+    var request = expect_ok(event::event_at(level::Warn, "slow request", 1001))
+    request = event::with_field(request, field::field("path", "/api/users"))
+    request = event::with_field(request, field::field("ms", "812"))
+    store = sink::emit(store, request)
+
+    store = sink::emit(store, expect_ok(event::event_at(level::Error, "timeout", 1002)))
+
+    let events = sink::sink_events(store)
+    let counts = sink::count_by_level(events)
+    let total = sink::counted_total(counts)
+    println("events: {total} warn: {counts.warn} error: {counts.error}")
+
+    println("-- text --")
+    for item in events:
+        println(render::render_text(item))
+
+    println("-- warn and above, json --")
+    let important = filter::filter(events, level::Warn)
+    println("kept: {important.length}")
+    for item in important:
+        println(render::render_json(item))

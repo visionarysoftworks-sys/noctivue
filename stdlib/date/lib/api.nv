@@ -1,8 +1,7 @@
-//! Date - declared foundation surface.
+//! date/api - package metadata for the `date` stdlib package.
 //!
-//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
-//! planned primitive list; implementations land here module by module and the
-//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+//! `capabilities` is the machine-readable copy of the implemented primitive
+//! list; the contract is frozen in `docs/STDLIB_FOUNDATION.md`.
 
 export fn package_name() -> String:
     "date"
@@ -10,17 +9,17 @@ export fn package_name() -> String:
 export fn package_priority() -> String:
     "P2 - Post-launch / specialist"
 
-/// Planned primitives, in contract order.
+/// Implemented primitives, in contract order.
 export fn capabilities() -> [String]:
     [
         "Date \{ year, month, day \}",
         "parse / render",
-        "weekday()",
-        "add_days(days)",
+        "weekday / weekday_name",
+        "add_days (checked, normalizes across months and years)",
         "is_leap_year(year)",
         "days_in_month(year, month)",
-        "compare",
-        "validate"
+        "compare / equals",
+        "validate / new"
     ]
 
 export fn capability_count() -> Int:

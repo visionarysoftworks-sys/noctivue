@@ -1,8 +1,10 @@
-//! Language Server Protocol - declared foundation surface.
+//! language-server-protocol/api - package metadata.
 //!
-//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
-//! planned primitive list; implementations land here module by module and the
-//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+//! The contract surface as data. This module's list function is
+//! `package_capabilities`, not `capabilities`: the protocol module already
+//! exports `capabilities() -> String` (the LSP server capabilities JSON),
+//! and this language has one flat namespace per compilation, so two
+//! exported `capabilities` would collide when the barrel is imported.
 
 export fn package_name() -> String:
     "language-server-protocol"
@@ -10,16 +12,17 @@ export fn package_name() -> String:
 export fn package_priority() -> String:
     "P0 - Launch critical"
 
-/// Planned primitives, in contract order.
-export fn capabilities() -> [String]:
+/// Public primitives, in contract order.
+export fn package_capabilities() -> [String]:
     [
         "JsonRpcRequest / JsonRpcResponse / JsonRpcError",
+        "request / response_ok / response_error",
         "initialize / shutdown",
-        "text_document_sync",
+        "text_document_sync / did_open / did_change / did_close / did_save",
         "publish_diagnostics",
         "capabilities",
-        "message framing"
+        "frame / parse_frame"
     ]
 
 export fn capability_count() -> Int:
-    capabilities().length
+    package_capabilities().length

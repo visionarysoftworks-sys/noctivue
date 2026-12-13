@@ -1,0 +1,134 @@
+//! Round trip: encode locally, decode with the reader, get the value back.
+//!
+//! `binary-reader` has no dependency on `binary-writer`, so the encoders here
+//! are small local helpers - the inverse of the reads under test.
+
+import endian
+import read
+import reader
+
+fn encode_u16(value: Int, order: endian::Endian) -> [Int]:
+    let high = value / 256
+    let low = value % 256
+    if order == endian::Little:
+        [low, high]
+    else:
+        [high, low]
+
+fn encode_u32(value: Int, order: endian::Endian) -> [Int]:
+    let b3 = value / 16777216
+    let rest3 = value % 16777216
+    let b2 = rest3 / 65536
+    let rest2 = rest3 % 65536
+    let b1 = rest2 / 256
+    let b0 = rest2 % 256
+    if order == endian::Little:
+        [b0, b1, b2, b3]
+    else:
+        [b3, b2, b1, b0]
+
+fn encode_u64(value: Int, order: endian::Endian) -> [Int]:
+    var little: [Int] = []
+    var rest = value
+    var i = 0
+    while i < 8:
+        little = list_append_builtin(little, rest % 256)
+        rest = rest / 256
+        i = i + 1
+    if order == endian::Little:
+        little
+    else:
+        var big: [Int] = []
+        var j = 7
+        while j >= 0:
+            big = list_append_builtin(big, little[j])
+            j = j - 1
+        big
+
+fn encode_i64(value: Int, order: endian::Endian) -> [Int]:
+    var little: [Int] = []
+    var remaining = value
+    var i = 0
+    while i < 8:
+        var b = remaining % 256
+        if b < 0:
+            b = b + 256
+        little = list_append_builtin(little, b)
+        remaining = (remaining - b) / 256
+        i = i + 1
+    if order == endian::Little:
+        little
+    else:
+        var big: [Int] = []
+        var j = 7
+        while j >= 0:
+            big = list_append_builtin(big, little[j])
+            j = j - 1
+        big
+
+fn decode_u16(encoded: [Int], order: endian::Endian) -> Int:
+    match read::read_u16(reader::new_with_endian(encoded, order)):
+        Ok(step): step.value
+        Err(e): panic("u16 round trip: " + e)
+
+fn decode_u32(encoded: [Int], order: endian::Endian) -> Int:
+    match read::read_u32(reader::new_with_endian(encoded, order)):
+        Ok(step): step.value
+        Err(e): panic("u32 round trip: " + e)
+
+fn decode_u64(encoded: [Int], order: endian::Endian) -> Int:
+    match read::read_u64(reader::new_with_endian(encoded, order)):
+        Ok(step): step.value
+        Err(e): panic("u64 round trip: " + e)
+
+fn decode_i16(encoded: [Int], order: endian::Endian) -> Int:
+    match read::read_i16(reader::new_with_endian(encoded, order)):
+        Ok(step): step.value
+        Err(e): panic("i16 round trip: " + e)
+
+fn decode_i64(encoded: [Int], order: endian::Endian) -> Int:
+    match read::read_i64(reader::new_with_endian(encoded, order)):
+        Ok(step): step.value
+        Err(e): panic("i64 round trip: " + e)
+
+fn check_unsigned(v: Int, order: endian::Endian):
+    if v <= 65535:
+        assert(decode_u16(encode_u16(v, order), order) == v, "u16 round trip")
+    if v <= 4294967295:
+        assert(decode_u32(encode_u32(v, order), order) == v, "u32 round trip")
+    assert(decode_u64(encode_u64(v, order), order) == v, "u64 round trip")
+
+fn main():
+    let unsigned = [0, 1, 255, 256, 4660, 65535, 67305985, 4294967295, 9223372036854775807]
+    var i = 0
+    while i < unsigned.length:
+        let v = unsigned[i]
+        check_unsigned(v, endian::Little)
+        check_unsigned(v, endian::Big)
+        i = i + 1
+
+    // Signed 16-bit: two's complement encoded through the unsigned helper.
+    let signed16 = [0 - 32768, 0 - 2, 0 - 1, 0, 1, 2, 32767]
+    var j = 0
+    while j < signed16.length:
+        let v = signed16[j]
+        var raw = v
+        if v < 0:
+            raw = v + 65536
+        let big = encode_u16(raw, endian::Big)
+        let little = encode_u16(raw, endian::Little)
+        assert(decode_i16(big, endian::Big) == v, "i16 round trip big")
+        assert(decode_i16(little, endian::Little) == v, "i16 round trip little")
+        j = j + 1
+
+    // Signed 64-bit, including the minimum.
+    let signed64 = [0 - 9223372036854775807 - 1, 0 - 1, 0, 1, 9223372036854775807]
+    var k = 0
+    while k < signed64.length:
+        let v = signed64[k]
+        let little = encode_i64(v, endian::Little)
+        assert(decode_i64(little, endian::Little) == v, "i64 round trip little")
+        let big = encode_i64(v, endian::Big)
+        assert(decode_i64(big, endian::Big) == v, "i64 round trip big")
+        k = k + 1
+    println("roundtrip: ok")

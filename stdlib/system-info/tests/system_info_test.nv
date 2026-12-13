@@ -1,0 +1,176 @@
+//! SystemInfo values: unknown sentinels, validation, accessors and rendering.
+
+import system_info
+
+fn expect_info(
+    cpu: Int,
+    total: Int,
+    available: Int,
+    version: String,
+    host: String,
+    up: Int,
+) -> system_info::SystemInfo:
+    match system_info::from_fields(cpu, total, available, version, host, up):
+        Ok(info): info
+        Err(e): panic("expected a valid SystemInfo: {e}")
+
+fn test_unknown():
+    let info = system_info::unknown()
+    assert(info.cpu_count == 0, "cpu sentinel")
+    assert(info.total_memory == 0, "total sentinel")
+    assert(info.available_memory == 0, "available sentinel")
+    assert(info.os_version == "", "os sentinel")
+    assert(info.hostname == "", "hostname sentinel")
+    assert(info.uptime == 0, "uptime sentinel")
+
+    match system_info::validate(info):
+        Ok(_): assert(true, "unknown validates")
+        Err(e): panic("unknown rejected: {e}")
+
+    match system_info::cpu_count(info):
+        Ok(_): assert(false, "unknown cpu_count reported a value")
+        Err(e): assert(e.length > 0, "unknown cpu_count message")
+    match system_info::total_memory(info):
+        Ok(_): assert(false, "unknown total_memory reported a value")
+        Err(e): assert(e.length > 0, "unknown total_memory message")
+    match system_info::available_memory(info):
+        Ok(_): assert(false, "unknown available_memory reported a value")
+        Err(e): assert(e.length > 0, "unknown available_memory message")
+    match system_info::os_version(info):
+        Ok(_): assert(false, "unknown os_version reported a value")
+        Err(e): assert(e.length > 0, "unknown os_version message")
+    match system_info::hostname(info):
+        Ok(_): assert(false, "unknown hostname reported a value")
+        Err(e): assert(e.length > 0, "unknown hostname message")
+    match system_info::uptime(info):
+        Ok(_): assert(false, "unknown uptime reported a value")
+        Err(e): assert(e.length > 0, "unknown uptime message")
+    println("unknown: ok")
+
+fn test_known():
+    let info = expect_info(4, 8192, 4096, "Windows_NT", "box", 3600)
+    match system_info::cpu_count(info):
+        Ok(value): assert(value == 4, "cpu_count")
+        Err(e): panic("cpu_count: {e}")
+    match system_info::total_memory(info):
+        Ok(value): assert(value == 8192, "total_memory")
+        Err(e): panic("total_memory: {e}")
+    match system_info::available_memory(info):
+        Ok(value): assert(value == 4096, "available_memory")
+        Err(e): panic("available_memory: {e}")
+    match system_info::os_version(info):
+        Ok(value): assert(value == "Windows_NT", "os_version")
+        Err(e): panic("os_version: {e}")
+    match system_info::hostname(info):
+        Ok(value): assert(value == "box", "hostname")
+        Err(e): panic("hostname: {e}")
+    match system_info::uptime(info):
+        Ok(value): assert(value == 3600, "uptime")
+        Err(e): panic("uptime: {e}")
+    println("known: ok")
+
+fn test_validation():
+    match system_info::from_fields(0 - 1, 0, 0, "", "", 0):
+        Ok(_): assert(false, "negative cpu accepted")
+        Err(e): assert(e.length > 0, "negative cpu message")
+
+    match system_info::from_fields(1, 0 - 1, 0, "", "", 0):
+        Ok(_): assert(false, "negative total accepted")
+        Err(e): assert(e.length > 0, "negative total message")
+
+    match system_info::from_fields(1, 100, 0 - 1, "", "", 0):
+        Ok(_): assert(false, "negative available accepted")
+        Err(e): assert(e.length > 0, "negative available message")
+
+    match system_info::from_fields(1, 0, 0, "", "", 0 - 1):
+        Ok(_): assert(false, "negative uptime accepted")
+        Err(e): assert(e.length > 0, "negative uptime message")
+
+    match system_info::from_fields(1, 100, 200, "", "", 0):
+        Ok(_): assert(false, "available > total accepted")
+        Err(e): assert(e.length > 0, "available > total message")
+
+    match system_info::from_fields(1, 0, 10, "", "", 0):
+        Ok(_): assert(false, "available without total accepted")
+        Err(e): assert(e.length > 0, "available without total message")
+
+    let hand_built = system_info::SystemInfo {
+        cpu_count: 0 - 2,
+        total_memory: 0,
+        available_memory: 0,
+        os_version: "",
+        hostname: "",
+        uptime: 0
+    }
+    match system_info::validate(hand_built):
+        Ok(_): assert(false, "hand-built invalid value accepted")
+        Err(e): assert(e.length > 0, "hand-built invalid message")
+    println("validation: ok")
+
+fn test_updates():
+    let base = system_info::unknown()
+    match system_info::with_cpu_count(base, 8):
+        Ok(next):
+            match system_info::cpu_count(next):
+                Ok(value): assert(value == 8, "with_cpu_count")
+                Err(e): panic("with_cpu_count accessor: {e}")
+        Err(e): panic("with_cpu_count: {e}")
+
+    let base2 = system_info::unknown()
+    match system_info::with_memory(base2, 1024, 256):
+        Ok(next):
+            match system_info::total_memory(next):
+                Ok(value): assert(value == 1024, "with_memory total")
+                Err(e): panic("with_memory total: {e}")
+            match system_info::available_memory(next):
+                Ok(value): assert(value == 256, "with_memory available")
+                Err(e): panic("with_memory available: {e}")
+        Err(e): panic("with_memory: {e}")
+
+    let base3 = system_info::unknown()
+    let named = system_info::with_identity(base3, "1.2.3", "host")
+    assert(named.os_version == "1.2.3", "with_identity version")
+    assert(named.hostname == "host", "with_identity hostname")
+
+    let base4 = system_info::unknown()
+    match system_info::with_uptime(base4, 90):
+        Ok(next):
+            match system_info::uptime(next):
+                Ok(value): assert(value == 90, "with_uptime")
+                Err(e): panic("with_uptime accessor: {e}")
+        Err(e): panic("with_uptime: {e}")
+
+    let base5 = system_info::unknown()
+    match system_info::with_cpu_count(base5, 0 - 1):
+        Ok(_): assert(false, "negative update accepted")
+        Err(e): assert(e.length > 0, "negative update message")
+    println("updates: ok")
+
+fn test_describe_and_equal():
+    let empty = system_info::unknown()
+    let empty_text = system_info::describe(empty)
+    assert(
+        empty_text == "SystemInfo \{ cpu_count: unknown, total_memory: unknown, available_memory: unknown, os_version: unknown, hostname: unknown, uptime: unknown \}",
+        "unknown description"
+    )
+
+    let info = expect_info(2, 100, 40, "10.0", "box", 5)
+    let text = system_info::describe(info)
+    assert(
+        text == "SystemInfo \{ cpu_count: 2 cpus, total_memory: 100 bytes total, available_memory: 40 bytes available, os_version: 10.0, hostname: box, uptime: 5 seconds up \}",
+        "known description"
+    )
+
+    let a = expect_info(2, 100, 40, "10.0", "box", 5)
+    let b = expect_info(2, 100, 40, "10.0", "box", 5)
+    let c = expect_info(3, 100, 40, "10.0", "box", 5)
+    assert(system_info::equal(a, b), "same values are equal")
+    assert(!system_info::equal(b, c), "different values differ")
+    println("describe/equal: ok")
+
+fn main():
+    test_unknown()
+    test_known()
+    test_validation()
+    test_updates()
+    test_describe_and_equal()

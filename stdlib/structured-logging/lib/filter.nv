@@ -1,0 +1,15 @@
+//! Severity filtering over event lists.
+
+import event
+import level
+
+/// Keep every event at least as severe as `minimum`, preserving order.
+///
+/// `filter(events, level::Info)` drops trace and debug events.
+export fn filter(events: [event::Event], minimum: level::Level) -> [event::Event]:
+    let threshold = level::level_rank(minimum)
+    var out: [event::Event] = []
+    for item in events:
+        if level::level_rank(item.level) >= threshold:
+            out = list_append_builtin(out, item)
+    out

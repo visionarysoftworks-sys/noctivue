@@ -1,7 +1,43 @@
-//! `tcp` public surface. Import this barrel, not `api` directly.
+//! `tcp` public surface. Import this barrel, not a module directly.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! The barrel re-exports these namespaces and their items:
+//!
+//! - `address` - `TcpAddress`, `new_address`, `parse_address`,
+//!   `render_address`, `validate_address`, `address_host`,
+//!   `address_port`, `address_is_ephemeral`, `address_is_connectable`,
+//!   `address_equals`;
+//! - `capability` - `SocketCapability`, `socket_capability`,
+//!   `socket_available`, `socket_status`, `required_socket_builtins`,
+//!   `available_socket_builtins`, `missing_socket_builtins`,
+//!   `capability_error`, `describe_capability`;
+//! - `buffer` - `ByteBuffer`, `BufferRead`, `buffer_new`, `buffer_empty`,
+//!   `buffer_read`, `buffer_read_exact`, `buffer_write`, `buffer_position`,
+//!   `buffer_length`, `buffer_remaining`, `buffer_is_empty`,
+//!   `buffer_bytes`, `buffer_describe`;
+//! - `stream` - `TcpStream`, `connect`, `connect_host`, `read`, `write`,
+//!   `read_exact`, `set_timeout`, `local_addr`, `peer_addr`, `close`,
+//!   `unavailable_stream`, `stream_state`, `stream_is_connected`,
+//!   `stream_is_closed`, `describe_stream`;
+//! - `listener` - `TcpListener`, `bind`, `bind_host`, `accept`,
+//!   `unavailable_listener`, `listener_state`, `listener_is_bound`,
+//!   `listener_local_addr`, `listener_close`, `describe_listener`;
+//! - `error` - `TcpError`, the `stage_*` names, `tcp_error`,
+//!   `error_stage`, `error_message`, `error_describe`,
+//!   `error_is_capability`;
+//! - `api` - `package_name`, `package_priority`, `capabilities`,
+//!   `capability_count`.
+//!
+//! This runtime has no socket builtin. `bind` and `connect` therefore
+//! return explicit capability errors, and no connection is ever
+//! pretended.
 
+import address
 import api
+import buffer
+import capability
+import error
+import listener
+import stream
+import text
 
 export *

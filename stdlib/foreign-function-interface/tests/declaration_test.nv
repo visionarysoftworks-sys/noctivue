@@ -1,0 +1,64 @@
+//! ExternDecl: construction, name/arity validation, description.
+
+import declaration
+import types
+
+fn test_valid_declaration():
+    let args: [types::CType] = [types::CInt, types::CPointer]
+    let result = types::CString
+    let decl = declaration::new_decl("mix", args, result)
+    assert(declaration::arity(decl) == 2, "arity")
+    assert(declaration::max_arity() == 16, "documented maximum")
+
+    match declaration::validate_decl(decl):
+        Ok(checked):
+            let text = declaration::describe_decl(checked)
+            assert(text == "extern fn mix(int, pointer) -> string", "description")
+        Err(e): panic("valid declaration rejected: {e}")
+
+    let no_args = declaration::new_decl("getpid", [], types::CInt)
+    match declaration::validate_decl(no_args):
+        Ok(checked):
+            let text = declaration::describe_decl(checked)
+            assert(text == "extern fn getpid() -> int", "zero-arg description")
+        Err(e): panic("zero-arg declaration rejected: {e}")
+    println("valid declaration: ok")
+
+fn test_invalid_names():
+    let empty = declaration::new_decl("", [], types::CInt)
+    match declaration::validate_decl(empty):
+        Ok(_): assert(false, "empty name accepted")
+        Err(e): assert(e.length > 0, "empty name message")
+
+    let spaced = declaration::new_decl("bad name", [], types::CInt)
+    match declaration::validate_decl(spaced):
+        Ok(_): assert(false, "spaced name accepted")
+        Err(e): assert(e.length > 0, "spaced name message")
+
+    let parenthesized = declaration::new_decl("bad(name)", [], types::CInt)
+    match declaration::validate_decl(parenthesized):
+        Ok(_): assert(false, "parenthesized name accepted")
+        Err(e): assert(e.length > 0, "parenthesized name message")
+
+    assert(declaration::is_valid_name("good_name"), "identifier-like name")
+    assert(!declaration::is_valid_name(""), "empty is invalid")
+    assert(!declaration::is_valid_name("a b"), "space is invalid")
+    println("invalid names: ok")
+
+fn test_arity_limit():
+    var many: [types::CType] = []
+    var i = 0
+    while i < 17:
+        many = list_append_builtin(many, types::CInt)
+        i = i + 1
+    let too_many = declaration::new_decl("wide", many, types::CInt)
+    assert(declaration::arity(too_many) == 17, "seventeen arguments")
+    match declaration::validate_decl(too_many):
+        Ok(_): assert(false, "17 arguments accepted")
+        Err(e): assert(e.length > 0, "arity message")
+    println("arity limit: ok")
+
+fn main():
+    test_valid_declaration()
+    test_invalid_names()
+    test_arity_limit()

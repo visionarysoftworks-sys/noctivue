@@ -1,0 +1,27 @@
+//! Rules contract: stable names, parsing back, and the default order.
+
+import rules
+
+fn main():
+    // Name round trip for every default rule.
+    let names = rules::rule_names(rules::default_rules())
+    assert(names.length == 3, "three default rules")
+    assert(names[0] == "trim-trailing", "first is trim")
+    assert(names[1] == "normalize-indent", "second is indent")
+    assert(names[2] == "one-trailing-newline", "third is newline")
+
+    var i = 0
+    while i < names.length:
+        match rules::rule_from_name(names[i]):
+            Some(rule):
+                let back = rules::rule_name(rule)
+                assert(back == names[i], "round trip of {names[i]}")
+            None: panic("known name must parse: {names[i]}")
+        i = i + 1
+
+    // Unknown names are quiet.
+    match rules::rule_from_name("no-such-rule"):
+        Some(_): panic("unknown name must be None")
+        None: assert(true, "unknown name is None")
+
+    println("rules tests passed")

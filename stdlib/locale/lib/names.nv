@@ -1,0 +1,188 @@
+//! locale/names - English display names for languages and regions.
+//!
+//! The tables are deliberately small and documented: a known subtag
+//! yields its English name, and an unknown subtag is returned as-is (the
+//! caller always has the canonical code to fall back on). No locale data
+//! is loaded from the environment or the filesystem.
+
+import locale_core
+
+/// English name of the locale's language, or the language subtag when
+/// it is not in the table.
+export fn language_name(value: locale_core::Locale) -> String:
+    let code = value.language
+    if code == "en":
+        return "English"
+    if code == "es":
+        return "Spanish"
+    if code == "fr":
+        return "French"
+    if code == "de":
+        return "German"
+    if code == "it":
+        return "Italian"
+    if code == "pt":
+        return "Portuguese"
+    if code == "nl":
+        return "Dutch"
+    if code == "sv":
+        return "Swedish"
+    if code == "da":
+        return "Danish"
+    if code == "fi":
+        return "Finnish"
+    if code == "no":
+        return "Norwegian"
+    if code == "pl":
+        return "Polish"
+    if code == "cs":
+        return "Czech"
+    if code == "sk":
+        return "Slovak"
+    if code == "hu":
+        return "Hungarian"
+    if code == "ro":
+        return "Romanian"
+    if code == "ru":
+        return "Russian"
+    if code == "uk":
+        return "Ukrainian"
+    if code == "el":
+        return "Greek"
+    if code == "tr":
+        return "Turkish"
+    if code == "ar":
+        return "Arabic"
+    if code == "he":
+        return "Hebrew"
+    if code == "hi":
+        return "Hindi"
+    if code == "bn":
+        return "Bengali"
+    if code == "zh":
+        return "Chinese"
+    if code == "ja":
+        return "Japanese"
+    if code == "ko":
+        return "Korean"
+    if code == "vi":
+        return "Vietnamese"
+    if code == "th":
+        return "Thai"
+    if code == "id":
+        return "Indonesian"
+    if code == "ms":
+        return "Malay"
+    if code == "sw":
+        return "Swahili"
+    code
+
+/// English name of the locale's region, or the region subtag when it is
+/// not in the table. An empty region yields the empty string.
+export fn region_name(value: locale_core::Locale) -> String:
+    let code = value.region
+    if code == "":
+        return ""
+    if code == "US":
+        return "United States"
+    if code == "GB":
+        return "United Kingdom"
+    if code == "CA":
+        return "Canada"
+    if code == "MX":
+        return "Mexico"
+    if code == "BR":
+        return "Brazil"
+    if code == "AR":
+        return "Argentina"
+    if code == "CL":
+        return "Chile"
+    if code == "CO":
+        return "Colombia"
+    if code == "PE":
+        return "Peru"
+    if code == "CN":
+        return "China"
+    if code == "TW":
+        return "Taiwan"
+    if code == "HK":
+        return "Hong Kong"
+    if code == "JP":
+        return "Japan"
+    if code == "KR":
+        return "South Korea"
+    if code == "IN":
+        return "India"
+    if code == "SG":
+        return "Singapore"
+    if code == "AU":
+        return "Australia"
+    if code == "NZ":
+        return "New Zealand"
+    if code == "DE":
+        return "Germany"
+    if code == "FR":
+        return "France"
+    if code == "ES":
+        return "Spain"
+    if code == "IT":
+        return "Italy"
+    if code == "NL":
+        return "Netherlands"
+    if code == "PT":
+        return "Portugal"
+    if code == "IE":
+        return "Ireland"
+    if code == "SE":
+        return "Sweden"
+    if code == "NO":
+        return "Norway"
+    if code == "DK":
+        return "Denmark"
+    if code == "FI":
+        return "Finland"
+    if code == "PL":
+        return "Poland"
+    if code == "CH":
+        return "Switzerland"
+    if code == "AT":
+        return "Austria"
+    if code == "BE":
+        return "Belgium"
+    if code == "RU":
+        return "Russia"
+    if code == "UA":
+        return "Ukraine"
+    if code == "TR":
+        return "Turkey"
+    if code == "GR":
+        return "Greece"
+    if code == "IL":
+        return "Israel"
+    if code == "SA":
+        return "Saudi Arabia"
+    if code == "AE":
+        return "United Arab Emirates"
+    if code == "EG":
+        return "Egypt"
+    if code == "ZA":
+        return "South Africa"
+    if code == "NG":
+        return "Nigeria"
+    if code == "KE":
+        return "Kenya"
+    if code == "TH":
+        return "Thailand"
+    if code == "VN":
+        return "Vietnam"
+    if code == "ID":
+        return "Indonesia"
+    if code == "PH":
+        return "Philippines"
+    if code == "PK":
+        return "Pakistan"
+    if code == "BD":
+        return "Bangladesh"
+    if code == "419":
+        return "Latin America"
+    code

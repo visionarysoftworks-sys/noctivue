@@ -1,0 +1,109 @@
+//! Byte and integer draws from an [`EntropySource`](source.nv).
+//!
+//! ## Uniform integers by rejection
+//!
+//! `random_int` draws a uniform 32-bit candidate `n` and accepts it only
+//! when `n < limit`, where
+//! `limit = 2^32 - (2^32 % span)` is the largest multiple of the span that
+//! fits in 32 bits. Every residue in `0..span` occurs exactly
+//! `2^32 / span` times among accepted candidates, so `minimum + n % span`
+//! is exactly uniform - no modulo bias. Rejected candidates are discarded
+//! and the source is advanced by another 4 bytes, so the loop is unbounded
+//! in principle but terminates with probability 1; at most half of the
+//! candidates are rejected (`span > 2^31` rejects fewer).
+//!
+//! ## Security
+//!
+//! The deterministic test source is an LCG: reproducible, **not secure**.
+//! The system source is unavailable in this toolchain. Nothing here claims
+//! cryptographic strength without a real OS entropy provider.
+
+import errors
+import source
+
+/// Bytes drawn plus the advanced source.
+export struct Entropy:
+    bytes: [Int]
+    source: source::EntropySource
+
+/// A uniform integer plus the advanced source.
+export struct IntDraw:
+    value: Int
+    source: source::EntropySource
+
+/// Draw `count` bytes from `entropy_source`.
+///
+/// Errors:
+/// - invalid count: negative or above `errors::max_request_bytes()`;
+/// - unavailable: the system source (no OS provider in this runtime);
+/// - exhausted: the source budget is smaller than `count`.
+///
+/// `count == 0` is always `Ok` for a deterministic source and does not
+/// consume budget.
+export fn fill(entropy_source: source::EntropySource, count: Int) -> Result<Entropy, String>:
+    if count < 0:
+        return Err(errors::error_invalid_count(count))
+    if count > errors::max_request_bytes():
+        return Err(errors::error_invalid_count(count))
+    let kind = entropy_source.kind
+    let seed = entropy_source.seed
+    let start = entropy_source.cursor
+    let budget = entropy_source.remaining
+    if kind == "system":
+        return Err(errors::error_unavailable())
+    if budget >= 0:
+        if count > budget:
+            return Err(errors::error_exhausted())
+    var bytes: [Int] = []
+    var cursor = start
+    var i = 0
+    while i < count:
+        cursor = (cursor * 1664525 + 1013904223) % 4294967296
+        bytes = list_append_builtin(bytes, cursor / 16777216)
+        i = i + 1
+    var next_budget = budget
+    if budget >= 0:
+        next_budget = budget - count
+    let advanced = source::EntropySource { kind: kind, seed: seed, cursor: cursor, remaining: next_budget }
+    Ok(Entropy { bytes: bytes, source: advanced })
+
+/// Convenience form of [`fill`] over the (unavailable) system source.
+///
+/// In this toolchain it always returns an error for a valid count - the
+/// explicit unavailable error - and the invalid-count error otherwise.
+/// It exists so `random_bytes(count) -> Result<[Int], String]` has the
+/// contract shape, without pretending an OS provider exists.
+export fn random_bytes(count: Int) -> Result<[Int], String>:
+    let system = source::system_source()
+    match fill(system, count):
+        Ok(drawn): Ok(drawn.bytes)
+        Err(message): Err(message)
+
+/// Draw a uniform integer in `minimum..=maximum` (inclusive).
+///
+/// The span `maximum - minimum + 1` must be positive and at most `2^32`;
+/// otherwise the range is rejected. Bias is removed by rejection (see the
+/// module header). Bounds whose difference overflows `Int` are outside the
+/// contract: the language does not guarantee wrapping arithmetic, so the
+/// span check cannot detect every overflow.
+export fn random_int(entropy_source: source::EntropySource, minimum: Int, maximum: Int) -> Result<IntDraw, String>:
+    if minimum > maximum:
+        return Err(errors::error_invalid_range(minimum, maximum))
+    let span = maximum - minimum + 1
+    if span <= 0:
+        return Err(errors::error_invalid_range(minimum, maximum))
+    if span > 4294967296:
+        return Err(errors::error_invalid_range(minimum, maximum))
+    let limit = 4294967296 - (4294967296 % span)
+    var current = entropy_source
+    var accepted = false
+    var value = 0
+    while !accepted:
+        let drawn = fill(current, 4)?
+        let chunk = drawn.bytes
+        let candidate = chunk[0] * 16777216 + chunk[1] * 65536 + chunk[2] * 256 + chunk[3]
+        current = drawn.source
+        if candidate < limit:
+            value = minimum + candidate % span
+            accepted = true
+    Ok(IntDraw { value: value, source: current })

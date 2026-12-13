@@ -1,0 +1,92 @@
+//! CancellationScope: registration, cancellation, reasons and deadlines.
+
+import scope
+
+fn main():
+    var root = scope::CancellationScope { id: 0, cancelled: false, reason: "", deadline: None, children: [] }
+    match scope::root_scope(1):
+        Ok(created):
+            root = created
+        Err(e):
+            panic("expected a valid root scope: {e}")
+    assert(root.id == 1, "root id")
+    assert(!scope::is_cancelled(root), "root starts active")
+    assert(scope::reason(root) == "", "active scope has no reason")
+
+    match scope::child(root, 2):
+        Ok(registered):
+            root = registered
+        Err(e):
+            panic("expected a valid child: {e}")
+    match scope::child(root, 3):
+        Ok(registered):
+            root = registered
+        Err(e):
+            panic("expected a valid child: {e}")
+    assert(root.children.length == 2, "two children registered")
+
+    match scope::child(root, 2):
+        Ok(_):
+            panic("duplicate child must be rejected")
+        Err(e):
+            assert(e.length > 0, "duplicate child message")
+
+    match scope::child(root, -1):
+        Ok(_):
+            panic("negative child id must be rejected")
+        Err(e):
+            assert(e.length > 0, "negative child id message")
+
+    match scope::child(root, 1):
+        Ok(_):
+            panic("self child must be rejected")
+        Err(e):
+            assert(e.length > 0, "self child message")
+
+    match scope::with_deadline(root, 100):
+        Ok(updated):
+            root = updated
+        Err(e):
+            panic("expected a valid deadline: {e}")
+
+    let at = scope::deadline(root)
+    match at:
+        Some(tick):
+            assert(tick == 100, "deadline tick")
+        None:
+            panic("deadline was not stored")
+
+    assert(!scope::expired(root, 99), "before the deadline")
+    assert(scope::expired(root, 100), "boundary is inclusive")
+    assert(scope::expired(root, 101), "after the deadline")
+
+    match scope::with_deadline(root, -5):
+        Ok(_):
+            panic("negative deadline must be rejected")
+        Err(e):
+            assert(e.length > 0, "negative deadline message")
+
+    let cancelled_scope = scope::cancel_all(root, "shutdown")
+    assert(scope::is_cancelled(cancelled_scope), "cancel marks the scope")
+    assert(scope::reason(cancelled_scope) == "shutdown", "reason recorded")
+    assert(cancelled_scope.children.length == 2, "cancel keeps children")
+
+    let second = scope::cancel_all(cancelled_scope, "timeout")
+    assert(scope::reason(second) == "shutdown", "first reason wins")
+
+    let blank = scope::cancel_all(root, "   ")
+    assert(scope::reason(blank) == "cancelled", "blank reason gets a fallback")
+
+    let shown = scope::describe(blank)
+    assert(shown == "Scope(1, cancelled, children=2, deadline=at 100, reason=cancelled)", "describe")
+
+    let active_shown = scope::describe(root)
+    assert(active_shown == "Scope(1, active, children=2, deadline=at 100)", "describe active")
+
+    match scope::root_scope(-1):
+        Ok(_):
+            panic("negative root id must be rejected")
+        Err(e):
+            assert(e.length > 0, "negative root id message")
+
+    println("scope tests passed")

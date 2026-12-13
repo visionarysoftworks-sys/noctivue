@@ -1,0 +1,51 @@
+//! Minimal FFI-descriptor usage: type names, safe pointers, declarations and
+//! ownership. Nothing here calls into native code.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import declaration
+import ownership
+import pointer
+import types
+
+fn show_ctype(label: String, value: types::CType):
+    let text = types::describe_ctype(value)
+    println("{label}: {text}")
+
+fn main():
+    show_ctype("int", types::CInt)
+    show_ctype("long", types::CLong)
+    show_ctype("pointer", types::CPointer)
+    show_ctype("string", types::CString)
+    show_ctype("struct", types::CStruct)
+
+    let valid = pointer::from_address(4096)
+    let valid_text = pointer::describe(valid)
+    println("valid pointer: {valid_text}")
+
+    let null = pointer::null_pointer()
+    let null_text = pointer::describe(null)
+    println("null pointer: {null_text}")
+
+    match pointer::require_pointer(pointer::from_address(64)):
+        Ok(address): println("required address: {address}")
+        Err(e): println("required address failed: {e}")
+
+    match pointer::require_pointer(pointer::null_pointer()):
+        Ok(address): println("null required address: {address}")
+        Err(e): println("null refused: {e}")
+
+    let args: [types::CType] = [types::CString, types::CInt]
+    let result = types::CInt
+    let decl = declaration::new_decl("puts_n", args, result)
+    let decl_text = declaration::describe_decl(decl)
+    println("declaration: {decl_text}")
+
+    let invalid = declaration::new_decl("", [], types::CInt)
+    match declaration::validate_decl(invalid):
+        Ok(_): println("empty name: accepted")
+        Err(e): println("empty name: rejected ({e})")
+
+    let caller_text = ownership::describe_ownership(ownership::CallerOwned)
+    let callee_text = ownership::describe_ownership(ownership::CalleeOwned)
+    println("caller: {caller_text}")
+    println("callee: {callee_text}")

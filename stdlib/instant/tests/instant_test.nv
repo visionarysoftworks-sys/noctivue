@@ -1,0 +1,113 @@
+//! Instant and local Duration contract: construction, checked arithmetic,
+//! elapsed spans and ordering.
+
+import instant
+
+fn span_nanos(nanos: Int) -> instant::Duration:
+    match instant::duration_from_nanos(nanos):
+        Ok(value): value
+        Err(e): panic("expected {nanos}ns to be valid: {e}")
+
+fn expect_instant(result: Result<instant::Instant, String>, what: String) -> instant::Instant:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected {what} to succeed: {e}")
+
+fn expect_err(result: Result<instant::Instant, String>, what: String):
+    match result:
+        Ok(_): panic("expected {what} to fail")
+        Err(e): assert(e.length > 0, "error message is not empty")
+
+fn expect_span(result: Result<instant::Duration, String>, what: String) -> instant::Duration:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected {what} to succeed: {e}")
+
+fn expect_nanos(result: Result<Int, String>, what: String) -> Int:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected {what} to succeed: {e}")
+
+fn expect_nanos_err(result: Result<Int, String>, what: String):
+    match result:
+        Ok(_): panic("expected {what} to fail")
+        Err(e): assert(e.length > 0, "error message is not empty")
+
+fn expect_span_err(result: Result<instant::Duration, String>, what: String):
+    match result:
+        Ok(_): panic("expected {what} to fail")
+        Err(e): assert(e.length > 0, "error message is not empty")
+
+fn test_duration():
+    let one_and_a_half = span_nanos(1_500_000_000)
+    assert(instant::duration_seconds(one_and_a_half) == 1, "whole seconds")
+    assert(instant::duration_nanos(one_and_a_half) == 500_000_000, "nanos part")
+    let back = expect_nanos(instant::duration_to_nanos(one_and_a_half), "round trip")
+    assert(back == 1_500_000_000, "nanosecond round trip")
+    let zero = instant::duration_zero()
+    assert(instant::duration_seconds(zero) == 0, "zero seconds")
+    assert(instant::duration_nanos(zero) == 0, "zero nanos")
+    expect_span_err(instant::duration_from_nanos(-1), "negative nanos")
+    expect_span_err(instant::duration_from_seconds(-1), "negative seconds")
+    let invalid = instant::Duration { seconds: 1, nanos: 1_000_000_000 }
+    expect_nanos_err(instant::duration_to_nanos(invalid), "nanos at one second")
+    let huge = instant::Duration { seconds: instant::max_int(), nanos: 0 }
+    expect_nanos_err(instant::duration_to_nanos(huge), "huge seconds")
+    println("duration: ok")
+
+fn test_reading():
+    let a = instant::now(10)
+    assert(instant::ticks(a) == 10, "now keeps the reading")
+    let b = instant::from_ticks(-5)
+    assert(instant::ticks(b) == -5, "from_ticks keeps the value")
+    println("reading: ok")
+
+fn test_add_subtract():
+    let start = instant::from_ticks(100)
+    let later = expect_instant(instant::add(start, span_nanos(1_500_000_000)), "add")
+    assert(instant::ticks(later) == 1_500_000_100, "added in ticks")
+    let earlier = expect_instant(instant::subtract(later, span_nanos(500_000_000)), "subtract")
+    assert(instant::ticks(earlier) == 1_000_000_100, "subtracted in ticks")
+    let same = expect_instant(instant::subtract(earlier, span_nanos(1_000_000_100)), "to zero")
+    assert(instant::ticks(same) == 0, "subtracts back to zero")
+    let before_origin = expect_instant(instant::subtract(earlier, span_nanos(2_000_000_100)), "below the origin")
+    assert(instant::ticks(before_origin) < 0, "a point may lie before the origin")
+    let near_max = instant::from_ticks(instant::max_int() - 1)
+    expect_err(instant::add(near_max, span_nanos(2)), "add overflow")
+    let near_min = instant::from_ticks(instant::min_int() + 1)
+    expect_err(instant::subtract(near_min, span_nanos(2)), "subtract underflow")
+    println("add/subtract: ok")
+
+fn test_duration_since():
+    let earlier = instant::from_ticks(1_000)
+    let later = instant::from_ticks(2_500_000_000)
+    let span = expect_span(instant::duration_since(later, earlier), "since")
+    assert(instant::duration_seconds(span) == 2, "whole seconds of the span")
+    assert(instant::duration_nanos(span) == 499_999_000, "nanos of the span")
+    let none = expect_span(instant::duration_since(earlier, earlier), "same reading")
+    assert(instant::duration_nanos(none) == 0, "equal readings span zero")
+    expect_span_err(instant::duration_since(earlier, later), "backwards span")
+    let negative = instant::from_ticks(-1)
+    expect_span_err(instant::duration_since(instant::from_ticks(instant::max_int()), negative), "overflowing span")
+    println("duration_since: ok")
+
+fn test_ordering():
+    let a = instant::from_ticks(1)
+    let b = instant::from_ticks(2)
+    assert(instant::compare(a, b) == -1, "earlier compares less")
+    assert(instant::compare(b, a) == 1, "later compares greater")
+    assert(instant::compare(a, instant::from_ticks(1)) == 0, "equal")
+    assert(instant::is_before(a, b), "is_before")
+    assert(!instant::is_before(b, a), "is_before is strict")
+    assert(instant::is_after(b, a), "is_after")
+    assert(!instant::is_after(a, b), "is_after is strict")
+    assert(!instant::is_before(a, instant::from_ticks(1)), "equal is not before")
+    println("ordering: ok")
+
+fn main():
+    test_duration()
+    test_reading()
+    test_add_subtract()
+    test_duration_since()
+    test_ordering()
+    println("instant tests passed")

@@ -1,0 +1,23 @@
+//! Barrel contract: `lib/main.nv` exposes both the flat items and the
+//! module namespaces, so a consumer can use either spelling.
+
+import main
+
+fn main():
+    let cursor = main::reader::new_with_endian([2, 1], main::Big)
+    match main::read::read_u16(cursor):
+        Ok(step):
+            assert(step.value == 513, "nested namespace read")
+        Err(e):
+            panic("nested read failed: " + e)
+    match main::read_u8(main::new([7])):
+        Ok(step):
+            assert(step.value == 7, "flat read through the barrel")
+        Err(e):
+            panic("flat read failed: " + e)
+    assert(main::current_endian(main::new([])) == main::Little, "endian variants through the barrel")
+    assert(main::api::package_name() == "binary-reader", "package name through the barrel")
+    let caps = main::api::capabilities()
+    let count = main::api::capability_count()
+    assert(caps.length == count, "capability count")
+    println("barrel: ok")

@@ -1,0 +1,131 @@
+//! tasks - the task value, its state machine and its names.
+//!
+//! A `Task` is a plain record: an identity, a state and the result the task
+//! will produce. Nothing here runs anything - `executor.nv` drives the
+//! transitions. Keeping the state vocabulary in its own module means the
+//! executor never matches on a foreign enum: it works with the stable names
+//! from `task_state_name` and their inverse `state_from_name`.
+
+/// The lifecycle of a task.
+///
+/// - `Pending` - spawned, not started;
+/// - `Running` - handed to an executor;
+/// - `Done` - finished with a result;
+/// - `Cancelled` - stopped before finishing; its result is not delivered.
+///
+/// Unit variants are declared `Name()` and used bare.
+export enum TaskState:
+    Pending()
+    Running()
+    Done()
+    Cancelled()
+
+/// One unit of work: identity, lifecycle state and the result it yields.
+export struct Task:
+    id: Int
+    state: TaskState
+    result: Int
+
+/// A fresh pending state.
+export fn pending() -> TaskState:
+    Pending
+
+/// The running state.
+export fn running() -> TaskState:
+    Running
+
+/// A finished state.
+export fn done() -> TaskState:
+    Done
+
+/// A cancelled state.
+export fn cancelled() -> TaskState:
+    Cancelled
+
+/// True only for `Pending`.
+export fn is_pending(state_value: TaskState) -> Bool:
+    match state_value:
+        Pending: true
+        Running: false
+        Done: false
+        Cancelled: false
+
+/// True only for `Running`.
+export fn is_running(state_value: TaskState) -> Bool:
+    match state_value:
+        Pending: false
+        Running: true
+        Done: false
+        Cancelled: false
+
+/// True only for `Done`.
+export fn is_done(state_value: TaskState) -> Bool:
+    match state_value:
+        Pending: false
+        Running: false
+        Done: true
+        Cancelled: false
+
+/// True only for `Cancelled`.
+export fn is_cancelled_state(state_value: TaskState) -> Bool:
+    match state_value:
+        Pending: false
+        Running: false
+        Done: false
+        Cancelled: true
+
+/// True for `Done` and `Cancelled`: a terminal task never changes again.
+export fn is_terminal(state_value: TaskState) -> Bool:
+    match state_value:
+        Pending: false
+        Running: false
+        Done: true
+        Cancelled: true
+
+/// Stable lowercase name: `"pending"`, `"running"`, `"done"`, `"cancelled"`.
+export fn task_state_name(state_value: TaskState) -> String:
+    match state_value:
+        Pending: "pending"
+        Running: "running"
+        Done: "done"
+        Cancelled: "cancelled"
+
+/// The inverse of `task_state_name`.
+///
+/// An unknown name maps to `Pending`, the only safe default: names are
+/// produced by `task_state_name`, so the fallback is unreachable in normal
+/// use, but a total function keeps callers simple.
+export fn state_from_name(name: String) -> TaskState:
+    if name == "running":
+        Running
+    else:
+        if name == "done":
+            Done
+        else:
+            if name == "cancelled":
+                Cancelled
+            else:
+                Pending
+
+/// Ordinal of the state: pending 0, running 1, done 2, cancelled 3.
+export fn task_state_rank(state_value: TaskState) -> Int:
+    match state_value:
+        Pending: 0
+        Running: 1
+        Done: 2
+        Cancelled: 3
+
+/// A pending task with `id` that will yield `result`.
+export fn new_task(id: Int, result: Int) -> Task:
+    Task { id: id, state: Pending, result: result }
+
+/// A task in an explicit state.
+export fn task_with(id: Int, state_value: TaskState, result: Int) -> Task:
+    Task { id: id, state: state_value, result: result }
+
+/// One-line form: `task 3: done (result 42)`.
+export fn describe_task(item: Task) -> String:
+    let id = item.id
+    let result_value = item.result
+    let state_name = task_state_name(item.state)
+    "task {id}: {state_name} (result {result_value})"

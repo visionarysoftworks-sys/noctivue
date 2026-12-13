@@ -1,8 +1,7 @@
-//! System Info - declared foundation surface.
+//! api - package metadata for the `system-info` stdlib package.
 //!
-//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
-//! planned primitive list; implementations land here module by module and the
-//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+//! `capabilities` is the machine-readable copy of the public primitive
+//! list; the contract is frozen in `docs/STDLIB_FOUNDATION.md`.
 
 export fn package_name() -> String:
     "system-info"
@@ -10,15 +9,14 @@ export fn package_name() -> String:
 export fn package_priority() -> String:
     "P2 - Post-launch / specialist"
 
-/// Planned primitives, in contract order.
+/// Public primitives, in contract order.
 export fn capabilities() -> [String]:
     [
-        "SystemInfo",
-        "cpu_count",
-        "total_memory / available_memory",
-        "os_version / hostname",
-        "uptime",
-        "describe"
+        "SystemInfo (cpu_count, total_memory, available_memory, os_version, hostname, uptime)",
+        "cpu_count / total_memory / available_memory / os_version / hostname / uptime accessors",
+        "pure constructors and validation (unknown, from_fields, with_*)",
+        "from_hints / from_hint_values / HintValues",
+        "describe / equal"
     ]
 
 export fn capability_count() -> Int:

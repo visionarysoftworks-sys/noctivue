@@ -1,0 +1,30 @@
+//! Level names, ranks, parsing and severity ordering.
+
+import level
+
+fn main():
+    assert(level::level_name(level::Trace) == "trace", "trace name")
+    assert(level::level_name(level::Debug) == "debug", "debug name")
+    assert(level::level_name(level::Info) == "info", "info name")
+    assert(level::level_name(level::Warn) == "warn", "warn name")
+    assert(level::level_name(level::Error) == "error", "error name")
+
+    assert(level::level_rank(level::Trace) == 0, "trace rank")
+    assert(level::level_rank(level::Debug) == 1, "debug rank")
+    assert(level::level_rank(level::Info) == 2, "info rank")
+    assert(level::level_rank(level::Warn) == 3, "warn rank")
+    assert(level::level_rank(level::Error) == 4, "error rank")
+    assert(level::level_rank(level::Error) > level::level_rank(level::Warn), "error is above warn")
+
+    let parsed = level::level_from_name("warn")
+    match parsed:
+        Some(found): assert(found == level::Warn, "warn parses")
+        None: panic("warn should parse")
+    let unknown = level::level_from_name("WARN")
+    match unknown:
+        Some(_): panic("names are case-sensitive")
+        None: assert(true, "uppercase is not a level name")
+
+    assert(level::at_least(level::Error, level::Info), "error is at least info")
+    assert(level::at_least(level::Info, level::Info), "a level is at least itself")
+    assert(!level::at_least(level::Debug, level::Info), "debug is below info")

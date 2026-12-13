@@ -1,0 +1,103 @@
+//! 32-bit word arithmetic without bitwise operators.
+//!
+//! The language guarantees neither bitwise operators nor wrapping `Int`
+//! overflow, so every helper here keeps its inputs in `[0, 2^32)` and
+//! reduces explicitly modulo `2^32`. XOR, AND and NOT are implemented bit
+//! by bit with division and modulo; that is slower than a native operator
+//! but exact on every backend.
+//!
+//! These helpers are exported because the linker drops private items of
+//! dependency modules; they are internal to this package and not part of
+//! the documented public surface in the README.
+
+/// `2^32`, the word modulus.
+export fn word_modulus() -> Int:
+    4294967296
+
+/// `2^32 - 1`, the all-ones 32-bit word.
+export fn word_mask() -> Int:
+    4294967295
+
+/// Reduce any `Int` into `[0, 2^32)`.
+export fn mask32(value: Int) -> Int:
+    ((value % 4294967296) + 4294967296) % 4294967296
+
+/// Low byte of a value (floor modulo 256), so `-1` maps to `255`.
+export fn byte_value(value: Int) -> Int:
+    ((value % 256) + 256) % 256
+
+/// `2^n` for `n` in `0..=32`.
+export fn pow2(n: Int) -> Int:
+    var result = 1
+    var i = 0
+    while i < n:
+        result = result * 2
+        i = i + 1
+    result
+
+/// 32-bit addition modulo `2^32`.
+export fn add32(a: Int, b: Int) -> Int:
+    (a + b) % 4294967296
+
+/// 32-bit logical NOT.
+export fn not32(value: Int) -> Int:
+    4294967295 - value
+
+/// 32-bit logical right shift.
+export fn shr32(value: Int, n: Int) -> Int:
+    value / pow2(n)
+
+/// 32-bit rotate right by `n` bits (`1..=31`).
+export fn rotr32(value: Int, n: Int) -> Int:
+    let low = value % pow2(n)
+    let high = value / pow2(n)
+    (low * pow2(32 - n) + high) % 4294967296
+
+/// Bitwise XOR of two 32-bit words, one bit at a time.
+export fn xor32(a: Int, b: Int) -> Int:
+    var result = 0
+    var bit = 1
+    var x = a
+    var y = b
+    var i = 0
+    while i < 32:
+        if x % 2 != y % 2:
+            result = result + bit
+        x = x / 2
+        y = y / 2
+        bit = bit * 2
+        i = i + 1
+    result
+
+/// Bitwise AND of two 32-bit words, one bit at a time.
+export fn and32(a: Int, b: Int) -> Int:
+    var result = 0
+    var bit = 1
+    var x = a
+    var y = b
+    var i = 0
+    while i < 32:
+        if x % 2 == 1:
+            if y % 2 == 1:
+                result = result + bit
+        x = x / 2
+        y = y / 2
+        bit = bit * 2
+        i = i + 1
+    result
+
+/// XOR of two byte values (`0..255`), one bit at a time.
+export fn xor_byte(x: Int, y: Int) -> Int:
+    var result = 0
+    var bit = 1
+    var a = x
+    var b = y
+    var i = 0
+    while i < 8:
+        if a % 2 != b % 2:
+            result = result + bit
+        a = a / 2
+        b = b / 2
+        bit = bit * 2
+        i = i + 1
+    result

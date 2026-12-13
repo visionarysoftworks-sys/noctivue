@@ -1,0 +1,77 @@
+//! MonotonicClock contract: construction, forward-only advance and elapsed
+//! time.
+
+import monotonic_clock
+
+fn expect(result: Result<monotonic_clock::MonotonicClock, String>, what: String) -> monotonic_clock::MonotonicClock:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected {what} to succeed: {e}")
+
+fn expect_err(result: Result<monotonic_clock::MonotonicClock, String>, what: String):
+    match result:
+        Ok(_): panic("expected {what} to fail")
+        Err(e): assert(e.length > 0, "error message is not empty")
+
+fn test_new():
+    let clock = monotonic_clock::new()
+    assert(monotonic_clock::now_ticks(clock) == 0, "a new clock starts at 0")
+    println("new: ok")
+
+fn test_from_ticks():
+    let clock = expect(monotonic_clock::from_ticks(10), "ticks 10")
+    assert(monotonic_clock::now_ticks(clock) == 10, "reads back")
+    let high = expect(monotonic_clock::from_ticks(monotonic_clock::max_ticks()), "max ticks")
+    assert(monotonic_clock::now_ticks(high) == monotonic_clock::max_ticks(), "max reads back")
+    expect_err(monotonic_clock::from_ticks(-1), "negative ticks")
+    println("from_ticks: ok")
+
+fn test_advance():
+    let start = expect(monotonic_clock::from_ticks(5), "ticks 5")
+    let moved = expect(monotonic_clock::advance(start, 7), "advance 7")
+    assert(monotonic_clock::now_ticks(moved) == 12, "advanced by 7")
+    assert(monotonic_clock::now_ticks(start) == 5, "the input reading is unchanged")
+    let still = expect(monotonic_clock::advance(start, 0), "advance 0")
+    assert(monotonic_clock::now_ticks(still) == 5, "zero advance is identity")
+    let near_max = expect(monotonic_clock::from_ticks(monotonic_clock::max_ticks() - 1), "near max")
+    let last = expect(monotonic_clock::advance(near_max, 1), "advance to max")
+    assert(monotonic_clock::now_ticks(last) == monotonic_clock::max_ticks(), "reaches max")
+    println("advance: ok")
+
+fn test_advance_errors():
+    let clock = expect(monotonic_clock::from_ticks(5), "ticks 5")
+    expect_err(monotonic_clock::advance(clock, -1), "backwards")
+    let near_max = expect(monotonic_clock::from_ticks(monotonic_clock::max_ticks()), "max")
+    expect_err(monotonic_clock::advance(near_max, 1), "overflow")
+    println("advance errors: ok")
+
+fn test_elapsed():
+    let start = expect(monotonic_clock::from_ticks(100), "ticks 100")
+    let later = expect(monotonic_clock::advance(start, 25), "advance 25")
+    assert(monotonic_clock::elapsed_since(later, 100) == 25, "elapsed")
+    assert(monotonic_clock::elapsed_since(later, 125) == 0, "same reading")
+    assert(monotonic_clock::elapsed_since(later, 200) == 0, "a future start clamps to 0")
+    assert(monotonic_clock::elapsed_since(later, 0) == 125, "from the origin")
+    println("elapsed: ok")
+
+fn test_properties():
+    assert(monotonic_clock::resolution() == 1, "one tick resolution")
+    assert(monotonic_clock::is_monotonic(), "documented monotonic guarantee")
+    let start = monotonic_clock::new()
+    let first = expect(monotonic_clock::advance(start, 3), "advance 3")
+    let second = expect(monotonic_clock::advance(first, 4), "advance 4")
+    let t0 = monotonic_clock::now_ticks(start)
+    let t1 = monotonic_clock::now_ticks(first)
+    let t2 = monotonic_clock::now_ticks(second)
+    assert(t0 <= t1, "ticks never decrease (first step)")
+    assert(t1 <= t2, "ticks never decrease (second step)")
+    println("properties: ok")
+
+fn main():
+    test_new()
+    test_from_ticks()
+    test_advance()
+    test_advance_errors()
+    test_elapsed()
+    test_properties()
+    println("monotonic clock tests passed")

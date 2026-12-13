@@ -1,0 +1,55 @@
+//! Run contract: classification, failure order and totals.
+
+import case
+import report
+import suite
+
+fn make(name: String, passed: Bool) -> case::TestCase:
+    match case::test_case(name, passed):
+        Ok(item): item
+        Err(e): panic("expected a valid case: {e}")
+
+fn add_ok(value: suite::TestSuite, item: case::TestCase) -> suite::TestSuite:
+    match suite::add(value, item):
+        Ok(next): next
+        Err(e): panic("expected the add to succeed: {e}")
+
+fn test_empty():
+    let value = report::run_suite(suite::empty_suite())
+    assert(value.passed == 0, "no passes")
+    assert(value.failed == 0, "no failures")
+    assert(value.skipped == 0, "no skips")
+    assert(value.failures.length == 0, "no failure names")
+    assert(report::is_success(value), "an empty run succeeds")
+
+fn test_mixed():
+    var built = suite::empty_suite()
+    built = add_ok(built, make("alpha", true))
+    built = add_ok(built, make("beta", false))
+    built = add_ok(built, make("gamma", false))
+    built = add_ok(built, case::skip("delta", "not here"))
+    let value = report::run_suite(built)
+    assert(value.passed == 1, "one passed")
+    assert(value.failed == 2, "two failed")
+    assert(value.skipped == 1, "one skipped")
+    assert(value.failures.length == 2, "two failure names")
+    assert(value.failures[0] == "beta", "failures keep suite order")
+    assert(value.failures[1] == "gamma", "the second failure follows")
+    assert(!report::is_success(value), "a failure is not success")
+    assert(report::report_status(value) == "FAIL", "a failing run is FAIL")
+
+fn test_skip_is_not_a_failure():
+    var built = suite::empty_suite()
+    built = add_ok(built, case::skip("network", "offline"))
+    let value = report::run_suite(built)
+    assert(value.skipped == 1, "the skip is counted")
+    assert(value.passed == 0, "a skip is not a pass")
+    assert(value.failed == 0, "a skip is not a failure")
+    assert(report::is_success(value), "skips do not fail the run")
+    assert(report::report_status(value) == "PASS", "a skip-only run is PASS")
+
+fn main():
+    test_empty()
+    test_mixed()
+    test_skip_is_not_a_failure()
+    println("run tests passed")

@@ -1,0 +1,115 @@
+//! UdpSocket: capability-checked bind, send_to, recv_from, timeout,
+//! lifecycle. No socket or datagram is ever fabricated.
+
+import address
+import socket
+
+fn expect(text: String) -> address::UdpAddress:
+    match address::parse_address(text):
+        Ok(value): value
+        Err(e):
+            let why = e.message
+            panic("expected {text} to parse: {why}")
+
+fn main():
+    let limit = socket::max_datagram_size()
+    assert(limit == 65507, "IPv4 UDP payload limit")
+
+    // ── bind never pretends ───────────────────────────────────────────
+    let target = expect("127.0.0.1:53")
+    match socket::bind(target):
+        Ok(_): assert(false, "bind claimed a socket")
+        Err(e): assert(e.stage == "capability", "bind is a capability error")
+
+    let invalid = address::UdpAddress { host: "", port: 53 }
+    match socket::bind(invalid):
+        Ok(_): assert(false, "bind accepted an invalid address")
+        Err(e): assert(e.stage == "address", "address validation comes first")
+
+    match socket::bind_host("h", 0 - 1):
+        Ok(_): assert(false, "bind_host accepted a negative port")
+        Err(e): assert(e.stage == "address", "bind_host validates the port")
+    match socket::bind_host("h", 53):
+        Ok(_): assert(false, "bind_host claimed a socket")
+        Err(e): assert(e.stage == "capability", "bind_host reports the capability")
+
+    // ── send_to never claims a datagram ───────────────────────────────
+    let sender = socket::unavailable_socket()
+    let destination = expect("127.0.0.1:53")
+    match socket::send_to(sender, [1, 2, 3], destination):
+        Ok(_): assert(false, "send_to claimed bytes")
+        Err(e): assert(e.stage == "capability", "send_to reports the capability")
+
+    let sender2 = socket::unavailable_socket()
+    let bad_target = address::UdpAddress { host: "", port: 53 }
+    match socket::send_to(sender2, [1], bad_target):
+        Ok(_): assert(false, "send_to accepted an invalid target")
+        Err(e): assert(e.stage == "address", "bad target is an address error")
+
+    let sender3 = socket::unavailable_socket()
+    let destination3 = expect("127.0.0.1:53")
+    match socket::send_to(sender3, [256], destination3):
+        Ok(_): assert(false, "send_to accepted byte 256")
+        Err(e): assert(e.stage == "datagram", "bad byte is a datagram error")
+
+    let closed_sender = socket::close(socket::unavailable_socket())
+    let destination5 = expect("127.0.0.1:53")
+    match socket::send_to(closed_sender, [1], destination5):
+        Ok(_): assert(false, "send_to on closed succeeded")
+        Err(e): assert(e.stage == "state", "send_to on closed is a state error")
+
+    // ── recv_from never returns bytes ─────────────────────────────────
+    let receiver = socket::unavailable_socket()
+    match socket::recv_from(receiver, 512):
+        Ok(datagram):
+            let count = datagram.bytes.length
+            assert(false, "recv_from returned {count} bytes")
+        Err(e): assert(e.stage == "capability", "recv_from reports the capability")
+
+    let bad_limit = socket::unavailable_socket()
+    match socket::recv_from(bad_limit, 0 - 1):
+        Ok(_): assert(false, "negative recv limit accepted")
+        Err(e): assert(e.stage == "datagram", "negative limit is a datagram error")
+
+    let closed_receiver = socket::close(socket::unavailable_socket())
+    match socket::recv_from(closed_receiver, 512):
+        Ok(_): assert(false, "recv_from on closed returned data")
+        Err(e): assert(e.stage == "state", "recv_from on closed is a state error")
+
+    // ── timeout is pure configuration ─────────────────────────────────
+    let configurable = socket::unavailable_socket()
+    match socket::set_timeout(configurable, 250):
+        Ok(updated): assert(updated.timeout_millis == 250, "timeout stored")
+        Err(e):
+            let why = e.message
+            assert(false, "set_timeout failed: {why}")
+
+    let negative_timeout = socket::unavailable_socket()
+    match socket::set_timeout(negative_timeout, 0 - 1):
+        Ok(_): assert(false, "negative timeout accepted")
+        Err(e): assert(e.stage == "timeout", "negative timeout is a timeout error")
+
+    let closed_timeout = socket::close(socket::unavailable_socket())
+    match socket::set_timeout(closed_timeout, 10):
+        Ok(_): assert(false, "set_timeout on closed succeeded")
+        Err(e): assert(e.stage == "state", "set_timeout on closed is a state error")
+
+    // ── lifecycle and address ────────────────────────────────────────
+    let fresh = socket::unavailable_socket()
+    assert(!socket::socket_is_bound(fresh), "nothing is bound")
+    assert(socket::socket_state(socket::unavailable_socket()) == "unavailable", "starts unavailable")
+
+    let closed = socket::close(socket::unavailable_socket())
+    assert(socket::socket_is_closed(closed), "close marks it closed")
+    let twice = socket::close(socket::close(socket::unavailable_socket()))
+    assert(socket::socket_is_closed(twice), "close is idempotent")
+
+    let addressless = socket::unavailable_socket()
+    match socket::local_addr(addressless):
+        Some(_): assert(false, "local_addr invented an address")
+        None: assert(true, "no local address")
+
+    let described = socket::describe_socket(socket::unavailable_socket())
+    assert(described.length > 0, "describe is not empty")
+
+    println("udp socket: ok")

@@ -1,0 +1,81 @@
+//! JSON-RPC value contract: validation, error sentinel, escaping and
+//! rendering.
+//!
+//! `\{` / `\}` are literal braces in a string (a bare `{` starts
+//! interpolation), so JSON templates are written with escaped braces.
+
+import jsonrpc
+
+fn main():
+    // A valid request keeps its fields.
+    match jsonrpc::request("1", "textDocument/hover", "\{\"line\":2\}"):
+        Ok(r):
+            assert(r.id == "1", "id")
+            assert(r.method == "textDocument/hover", "method")
+            assert(r.params == "\{\"line\":2\}", "params")
+        Err(e): panic("valid request rejected: {e}")
+
+    // An empty params text is allowed.
+    match jsonrpc::request("2", "shutdown", ""):
+        Ok(r): assert(r.params == "", "empty params")
+        Err(e): panic("empty params rejected: {e}")
+
+    // Invalid requests are rejected with a reason.
+    match jsonrpc::request("", "m", ""):
+        Ok(_): panic("empty id must fail")
+        Err(e): assert(e == "request id must not be empty", "empty id message")
+    match jsonrpc::request("1", "", ""):
+        Ok(_): panic("empty method must fail")
+        Err(e): assert(e == "request method must not be empty", "empty method message")
+    match jsonrpc::request("1", "two words", ""):
+        Ok(_): panic("spaced method must fail")
+        Err(e): assert(e == "request method must not contain whitespace: `two words`", "method whitespace message")
+    match jsonrpc::request("1", "m", "\{oops"):
+        Ok(_): panic("unbalanced params must fail")
+        Err(e): assert(e == "request params must be empty or balanced JSON: `\{oops`", "params message")
+    match jsonrpc::request("1", "m", "hello"):
+        Ok(_): panic("non-container params must fail")
+        Err(_): assert(true, "non-container rejected")
+
+    // The no-error sentinel.
+    let ok = jsonrpc::response_ok("7", "null")
+    assert(!jsonrpc::has_error(ok), "ok has no error")
+    assert(ok.result == "null", "ok result")
+    assert(ok.error.code == 0, "ok sentinel code")
+    let bad = jsonrpc::response_error("8", 0 - 32601, "method not found")
+    assert(jsonrpc::has_error(bad), "error response")
+    assert(bad.error.code == 0 - 32601, "error code")
+    assert(bad.error.message == "method not found", "error message")
+    assert(bad.result == "", "error result is empty")
+
+    // Shape checking.
+    assert(jsonrpc::json_shape_ok("\{\}"), "empty object")
+    assert(jsonrpc::json_shape_ok("[]"), "empty array")
+    assert(jsonrpc::json_shape_ok("[1, 2]"), "array")
+    assert(jsonrpc::json_shape_ok("\{\"a\":\"\}\"\}"), "brace inside a string")
+    assert(!jsonrpc::json_shape_ok("\{"), "unbalanced")
+    assert(!jsonrpc::json_shape_ok("[1]x"), "trailing text")
+    assert(!jsonrpc::json_shape_ok("\"x\""), "must start with a container")
+    assert(!jsonrpc::json_shape_ok(""), "empty is not JSON")
+    assert(!jsonrpc::json_shape_ok("\{\"a\":1"), "unterminated object")
+
+    // Escaping and quoting.
+    assert(jsonrpc::json_quote("ab") == "\"ab\"", "plain quote")
+    assert(jsonrpc::json_quote("a\"b") == "\"a\\\"b\"", "quote escape")
+    assert(jsonrpc::json_quote("a\nb") == "\"a\\nb\"", "newline escape")
+    assert(jsonrpc::json_quote("a\\b") == "\"a\\\\b\"", "backslash escape")
+
+    // Rendering.
+    match jsonrpc::request("1", "m", ""):
+        Ok(r):
+            assert(jsonrpc::render_request(r) == "\{\"jsonrpc\":\"2.0\",\"id\":\"1\",\"method\":\"m\"\}", "render without params")
+        Err(e): panic("unexpected: {e}")
+    match jsonrpc::request("1", "m", "\{\"x\":1\}"):
+        Ok(r):
+            assert(jsonrpc::render_request(r) == "\{\"jsonrpc\":\"2.0\",\"id\":\"1\",\"method\":\"m\",\"params\":\{\"x\":1\}\}", "render with params")
+        Err(e): panic("unexpected: {e}")
+    assert(jsonrpc::render_response(jsonrpc::response_ok("1", "null")) == "\{\"jsonrpc\":\"2.0\",\"id\":\"1\",\"result\":null\}", "render ok")
+    let error_text = jsonrpc::render_response(jsonrpc::response_error("2", 0 - 32601, "nope"))
+    assert(error_text == "\{\"jsonrpc\":\"2.0\",\"id\":\"2\",\"error\":\{\"code\":-32601,\"message\":\"nope\"\}\}", "render error")
+
+    println("jsonrpc tests passed")

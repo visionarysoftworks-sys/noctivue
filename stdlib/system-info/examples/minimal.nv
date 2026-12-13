@@ -1,0 +1,42 @@
+//! Minimal system-info usage: unknown vs known values, explicit accessors,
+//! injected hints and the environment read.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import hints
+import system_info
+
+fn main():
+    let info = system_info::unknown()
+    let text = system_info::describe(info)
+    println("unknown: {text}")
+
+    match system_info::from_fields(4, 8192, 4096, "Windows_NT", "box", 3600):
+        Ok(known):
+            let known_text = system_info::describe(known)
+            println("known: {known_text}")
+            match system_info::cpu_count(known):
+                Ok(value): println("cpu_count = {value}")
+                Err(e): println("cpu_count unavailable: {e}")
+        Err(e): println("invalid fields: {e}")
+
+    match system_info::from_fields(0 - 1, 0, 0, "", "", 0):
+        Ok(_): println("negative cpu_count: accepted")
+        Err(e): println("negative cpu_count: rejected ({e})")
+
+    let input = hints::hints(Some("8"), Some("2048"), Some("1024"), Some("11.0"), Some("box"), Some("60"))
+    match hints::from_hint_values(input):
+        Ok(from_values):
+            let hint_text = system_info::describe(from_values)
+            println("from hints: {hint_text}")
+        Err(e): println("hint error: {e}")
+
+    let malformed = hints::hints(Some("eight"), None, None, None, None, None)
+    match hints::from_hint_values(malformed):
+        Ok(_): println("malformed hint: accepted")
+        Err(e): println("malformed hint: rejected ({e})")
+
+    match hints::from_hints():
+        Ok(host):
+            let host_text = system_info::describe(host)
+            println("host: {host_text}")
+        Err(e): println("host hints unavailable: {e}")

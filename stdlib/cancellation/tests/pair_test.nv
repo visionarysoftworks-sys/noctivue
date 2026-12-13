@@ -1,0 +1,39 @@
+//! CancelPair: `cancel` / `cancel_with`, first-reason-wins and description.
+
+import source
+import token
+
+fn expect_source(id: Int) -> source::CancellationSource:
+    match source::source(id):
+        Ok(src): src
+        Err(e): panic("expected a valid source: {e}")
+
+fn main():
+    let pair = token::cancel(expect_source(4))
+    assert(source::is_source_cancelled(pair.source), "cancel updates the source")
+    assert(token::is_cancelled(pair.token), "cancel updates the token")
+    assert(source::source_reason(pair.source) == "cancelled", "the default reason")
+    let shown = token::describe_pair(pair)
+    assert(shown == "source 4: cancelled (cancelled) -> token 4: cancelled (cancelled)", "describe pair")
+
+    let first = token::cancel_with(expect_source(5), "timeout")
+    match first:
+        Ok(one):
+            let second = token::cancel_with(one.source, "shutdown")
+            match second:
+                Ok(two):
+                    let kept_reason = source::source_reason(two.source)
+                    assert(kept_reason == "timeout", "first reason wins on the source")
+                    let kept_token_reason = token::reason(two.token)
+                    assert(kept_token_reason == "timeout", "first reason wins on the token")
+                Err(e): panic("second cancel: {e}")
+        Err(e): panic("first cancel: {e}")
+
+    match token::cancel_with(expect_source(6), "   "):
+        Ok(_): panic("a blank reason must be rejected")
+        Err(e): assert(e.length > 0, "blank reason message")
+    match token::cancel_with(expect_source(7), ""):
+        Ok(_): panic("an empty reason must be rejected")
+        Err(e): assert(e.length > 0, "empty reason message")
+
+    println("pair tests passed")

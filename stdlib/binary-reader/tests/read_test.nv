@@ -1,0 +1,128 @@
+//! Reads: every width and sign, both byte orders, and every error form.
+
+import endian
+import read
+import reader
+
+fn expect_int(result: Result<read::IntRead, String>, wanted: Int, label: String):
+    match result:
+        Ok(step):
+            let actual = "{step.value}"
+            let expected = "{wanted}"
+            assert(actual == expected, label + ": expected " + expected + ", got " + actual)
+        Err(e):
+            panic(label + ": unexpected error: " + e)
+
+fn expect_error(result: Result<read::IntRead, String>, wanted: String, label: String):
+    match result:
+        Ok(step):
+            let actual = "{step.value}"
+            panic(label + ": expected an error, got " + actual)
+        Err(e):
+            assert(e == wanted, label + ": expected `" + wanted + "`, got `" + e + "`")
+
+fn main():
+    // Unsigned 8-bit.
+    expect_int(read::read_u8(reader::new([0x12])), 18, "u8")
+    expect_int(read::read_u8(reader::new([0xFF])), 255, "u8 max")
+
+    // Unsigned 16-bit, both orders.
+    expect_int(read::read_u16(reader::new_with_endian([0x12, 0x34], endian::Big)), 0x1234, "u16 big")
+    expect_int(read::read_u16(reader::new_with_endian([0x12, 0x34], endian::Little)), 0x3412, "u16 little")
+    expect_int(read::read_u16(reader::new_with_endian([0xFF, 0xFF], endian::Big)), 65535, "u16 max")
+
+    // Unsigned 32-bit, both orders.
+    let four = [0x01, 0x02, 0x03, 0x04]
+    expect_int(read::read_u32(reader::new_with_endian(four, endian::Big)), 16909060, "u32 big")
+    let four_little = [0x01, 0x02, 0x03, 0x04]
+    expect_int(read::read_u32(reader::new_with_endian(four_little, endian::Little)), 67305985, "u32 little")
+    expect_int(read::read_u32(reader::new_with_endian([0xFF, 0xFF, 0xFF, 0xFF], endian::Big)), 4294967295, "u32 max")
+
+    // Unsigned 64-bit, both orders, and the overflow boundary at 2^63.
+    expect_int(read::read_u64(reader::new_with_endian([0, 0, 0, 0, 0, 0, 0, 1], endian::Big)), 1, "u64 one big")
+    expect_int(read::read_u64(reader::new_with_endian([1, 0, 0, 0, 0, 0, 0, 0], endian::Little)), 1, "u64 one little")
+    let max_big = [0x7F, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]
+    expect_int(read::read_u64(reader::new_with_endian(max_big, endian::Big)), 9223372036854775807, "u64 max big")
+    let max_little = [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x7F]
+    expect_int(read::read_u64(reader::new_with_endian(max_little, endian::Little)), 9223372036854775807, "u64 max little")
+    expect_error(read::read_u64(reader::new_with_endian([0x80, 0, 0, 0, 0, 0, 0, 0], endian::Big)), "read_u64: byte at offset 7 overflows Int (unsigned value exceeds 9223372036854775807)", "u64 overflow big")
+    expect_error(read::read_u64(reader::new_with_endian([0, 0, 0, 0, 0, 0, 0, 0x80], endian::Little)), "read_u64: byte at offset 0 overflows Int (unsigned value exceeds 9223372036854775807)", "u64 overflow little")
+
+    // Signed 8-bit.
+    expect_int(read::read_i8(reader::new([0xFF])), 0 - 1, "i8 -1")
+    expect_int(read::read_i8(reader::new([0x80])), 0 - 128, "i8 min")
+    expect_int(read::read_i8(reader::new([0x7F])), 127, "i8 max")
+
+    // Signed 16-bit, both orders.
+    expect_int(read::read_i16(reader::new_with_endian([0xFF, 0xFE], endian::Big)), 0 - 2, "i16 -2 big")
+    expect_int(read::read_i16(reader::new_with_endian([0xFE, 0xFF], endian::Little)), 0 - 2, "i16 -2 little")
+    expect_int(read::read_i16(reader::new_with_endian([0x80, 0x00], endian::Big)), 0 - 32768, "i16 min")
+    expect_int(read::read_i16(reader::new_with_endian([0x7F, 0xFF], endian::Big)), 32767, "i16 max")
+
+    // Signed 32-bit, both orders.
+    expect_int(read::read_i32(reader::new_with_endian([0xFF, 0xFF, 0xFF, 0xFE], endian::Big)), 0 - 2, "i32 -2 big")
+    expect_int(read::read_i32(reader::new_with_endian([0xFE, 0xFF, 0xFF, 0xFF], endian::Little)), 0 - 2, "i32 -2 little")
+    expect_int(read::read_i32(reader::new_with_endian([0x80, 0, 0, 0], endian::Big)), 0 - 2147483648, "i32 min")
+    expect_int(read::read_i32(reader::new_with_endian([0x7F, 0xFF, 0xFF, 0xFF], endian::Big)), 2147483647, "i32 max")
+
+    // Signed 64-bit: full Int range, both orders.
+    expect_int(read::read_i64(reader::new_with_endian([0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF], endian::Big)), 0 - 1, "i64 -1 big")
+    expect_int(read::read_i64(reader::new_with_endian([0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF], endian::Little)), 0 - 1, "i64 -1 little")
+    expect_int(read::read_i64(reader::new_with_endian([0x80, 0, 0, 0, 0, 0, 0, 0], endian::Big)), 0 - 9223372036854775807 - 1, "i64 min big")
+    expect_int(read::read_i64(reader::new_with_endian([0, 0, 0, 0, 0, 0, 0, 0x80], endian::Little)), 0 - 9223372036854775807 - 1, "i64 min little")
+    expect_int(read::read_i64(reader::new_with_endian([0x7F, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF], endian::Big)), 9223372036854775807, "i64 max big")
+    expect_int(read::read_i64(reader::new_with_endian([0, 0, 0, 0, 0, 0, 0, 1], endian::Big)), 1, "i64 one big")
+    expect_int(read::read_i64(reader::new_with_endian([1, 0, 0, 0, 0, 0, 0, 0], endian::Little)), 1, "i64 one little")
+
+    // Position advances by the width read.
+    match read::read_u16(reader::new_with_endian([1, 2, 3, 4], endian::Big)):
+        Ok(step):
+            assert(reader::position(step.rest) == 2, "position advances by 2")
+            assert(reader::remaining(step.rest) == 2, "remaining drops by 2")
+        Err(e): panic("u16 step failed: " + e)
+
+    // Bounds errors carry the byte offsets and the buffer length.
+    expect_error(read::read_u16(reader::new([])), "read_u16: need 2 bytes at offset 0, buffer length 0", "empty buffer")
+    expect_error(read::read_u32(reader::new([1, 2, 3])), "read_u32: need 4 bytes at offset 0, buffer length 3", "short buffer")
+    expect_error(read::read_u64(reader::new([1, 2, 3, 4])), "read_u64: need 8 bytes at offset 0, buffer length 4", "truncated u64")
+
+    // A non-byte element is rejected with its offset.
+    expect_error(read::read_u16(reader::new([256, 0])), "read_u16: byte at offset 0 is 256, expected 0..255", "byte 256")
+    expect_error(read::read_u32(reader::new([0, 0, 0 - 1, 0])), "read_u32: byte at offset 2 is -1, expected 0..255", "byte -1")
+
+    // Raw bytes.
+    match read::read_bytes(reader::new([1, 2, 3]), 2):
+        Ok(step):
+            assert(step.value.length == 2, "two bytes")
+            assert(step.value[0] == 1 && step.value[1] == 2, "byte values")
+            assert(reader::position(step.rest) == 2, "byte read advances")
+        Err(e): panic("read_bytes failed: " + e)
+    match read::read_bytes(reader::new([1]), 0):
+        Ok(step): assert(step.value.length == 0, "zero bytes is allowed")
+        Err(e): panic("read_bytes(0) failed: " + e)
+    match read::read_bytes(reader::new([1, 2]), 3):
+        Ok(_): panic("short read_bytes accepted")
+        Err(e): assert(e == "read_bytes: need 3 bytes at offset 0, buffer length 2", "read_bytes bounds message")
+    match read::read_bytes(reader::new([1]), 0 - 1):
+        Ok(_): panic("negative read_bytes accepted")
+        Err(e): assert(e == "read_bytes: count -1 is negative", "read_bytes negative message")
+    match read::read_bytes(reader::new([256]), 1):
+        Ok(_): panic("non-byte read_bytes accepted")
+        Err(e): assert(e == "read_bytes: byte at offset 0 is 256, expected 0..255", "read_bytes byte message")
+
+    // Strings.
+    match read::read_string(reader::new([65, 66, 67]), 2):
+        Ok(step):
+            assert(step.value == "AB", "ASCII string")
+            assert(reader::position(step.rest) == 2, "string read advances")
+        Err(e): panic("read_string failed: " + e)
+    match read::read_string(reader::new([]), 0):
+        Ok(step): assert(step.value == "", "empty string")
+        Err(e): panic("empty read_string failed: " + e)
+    match read::read_string(reader::new([65, 0xE9]), 2):
+        Ok(_): panic("non-ASCII string accepted")
+        Err(e): assert(e == "read_string: byte at offset 1 is 233, outside ASCII 0..127", "non-ASCII message")
+    match read::read_string(reader::new([65]), 2):
+        Ok(_): panic("short string accepted")
+        Err(e): assert(e == "read_string: need 2 bytes at offset 0, buffer length 1", "string bounds message")
+    println("read: ok")

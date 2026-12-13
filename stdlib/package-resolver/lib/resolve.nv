@@ -1,0 +1,130 @@
+//! package-resolver/resolve - choose one version per required package.
+//!
+//! ## Rule
+//!
+//! Requirements are grouped by package name. For each name, in the order
+//! it first appears:
+//!
+//! 1. every candidate of that name is checked against EVERY requirement
+//!    for it (so `^1.2.0` plus `^1.4.0` resolves to the highest release at
+//!    or above 1.4.0, below 2.0.0);
+//! 2. the highest satisfying candidate wins;
+//! 3. no satisfying candidate is an error - `conflict for package ...`
+//!    when releases exist, `unknown package ...` when none do.
+//!
+//! Candidates that no requirement mentions are ignored. The result keeps
+//! first-requirement order, so a lock file is deterministic.
+
+import requirement
+import version
+
+/// One chosen package release.
+export struct Resolved:
+    name: String
+    version: version::Version
+
+/// Human spelling: `name 1.2.3`.
+export fn resolved_text(item: Resolved) -> String:
+    let v = version::render_version(item.version)
+    "{item.name} {v}"
+
+/// Resolve every requirement to the highest satisfying candidate.
+///
+/// See the module documentation for the exact rule and the two error
+/// kinds. Both lists are consumed; build fresh ones to resolve again.
+export fn resolve(requirements: [requirement::Requirement], candidates: [requirement::Candidate]) -> Result<[Resolved], String>:
+    var resolved: [Resolved] = []
+    var processed: [String] = []
+    var i = 0
+    while i < requirements.length:
+        let name = requirements[i].name
+        var seen = false
+        var p = 0
+        while p < processed.length:
+            if processed[p] == name:
+                seen = true
+            p = p + 1
+        if !seen:
+            processed = list_append_builtin(processed, name)
+            var best = 0 - 1
+            var any_candidate = false
+            var ci = 0
+            while ci < candidates.length:
+                let cand = candidates[ci]
+                if cand.name == name:
+                    any_candidate = true
+                    var ok = true
+                    var ri = 0
+                    while ri < requirements.length:
+                        let req = requirements[ri]
+                        if req.name == name:
+                            let candidate_version = cand.version
+                            if !requirement::satisfies(candidate_version, req):
+                                ok = false
+                        ri = ri + 1
+                    if ok:
+                        if best < 0:
+                            best = ci
+                        else:
+                            let candidate_version2 = cand.version
+                            let best_version = candidates[best].version
+                            if version::compare(candidate_version2, best_version) > 0:
+                                best = ci
+                ci = ci + 1
+            if best < 0:
+                if any_candidate:
+                    return Err("conflict for package `{name}`: no candidate satisfies every requirement")
+                else:
+                    return Err("unknown package `{name}`")
+            else:
+                let chosen = candidates[best]
+                let item = Resolved { name: name, version: chosen.version }
+                resolved = list_append_builtin(resolved, item)
+        i = i + 1
+    Ok(resolved)
+
+/// Every problem `resolve` would report, in first-requirement order.
+///
+/// An empty list means the requirements are resolvable. The messages are
+/// exactly the ones `resolve` returns, so a caller can show all conflicts
+/// at once instead of stopping at the first.
+export fn conflicts(requirements: [requirement::Requirement], candidates: [requirement::Candidate]) -> [String]:
+    var out: [String] = []
+    var processed: [String] = []
+    var i = 0
+    while i < requirements.length:
+        let name = requirements[i].name
+        var seen = false
+        var p = 0
+        while p < processed.length:
+            if processed[p] == name:
+                seen = true
+            p = p + 1
+        if !seen:
+            processed = list_append_builtin(processed, name)
+            var any_candidate = false
+            var satisfiable = false
+            var ci = 0
+            while ci < candidates.length:
+                let cand = candidates[ci]
+                if cand.name == name:
+                    any_candidate = true
+                    var ok = true
+                    var ri = 0
+                    while ri < requirements.length:
+                        let req = requirements[ri]
+                        if req.name == name:
+                            let candidate_version = cand.version
+                            if !requirement::satisfies(candidate_version, req):
+                                ok = false
+                        ri = ri + 1
+                    if ok:
+                        satisfiable = true
+                ci = ci + 1
+            if !satisfiable:
+                if any_candidate:
+                    out = list_append_builtin(out, "conflict for package `{name}`: no candidate satisfies every requirement")
+                else:
+                    out = list_append_builtin(out, "unknown package `{name}`")
+        i = i + 1
+    out

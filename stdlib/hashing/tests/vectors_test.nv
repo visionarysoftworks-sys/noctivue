@@ -1,0 +1,56 @@
+//! Known-answer vectors for SHA-256 and FNV-1a 64.
+//!
+//! These are hard-coded on purpose: if the padding, the message schedule,
+//! the 32-bit arithmetic, the limb multiplication or the digest byte order
+//! ever changes, this test fails loudly. SHA-256 values are the published
+//! FIPS 180-4 / NIST vectors (independently reproducible with any standard
+//! SHA-256 implementation); FNV-1a values are the canonical reference
+//! vectors.
+
+import algorithm
+import hash
+import text
+
+fn bytes(text_value: String) -> [Int]:
+    match text::ascii_bytes(text_value):
+        Ok(value): value
+        Err(message): panic(message)
+
+fn repeat(text_value: String, count: Int) -> String:
+    var out = ""
+    var i = 0
+    while i < count:
+        out = out + text_value
+        i = i + 1
+    out
+
+fn expect_hex(label: String, algo: algorithm::HashAlgorithm, input: [Int], expected: String):
+    let actual = hash::hash_hex(algo, input)
+    assert(actual == expected, "{label}: expected {expected}, got {actual}")
+
+fn main():
+    // ── SHA-256 (published vectors) ─────────────────────────────────────
+    expect_hex("sha256 empty", algorithm::Sha256, [], "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+    expect_hex("sha256 abc", algorithm::Sha256, bytes("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+    let nist = bytes("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq")
+    expect_hex("sha256 nist 56-byte", algorithm::Sha256, nist, "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1")
+    let fox = bytes("The quick brown fox jumps over the lazy dog")
+    expect_hex("sha256 fox", algorithm::Sha256, fox, "d7a8fbb307d7809469ca9abcb0082e4f8d5651e46d3cdb762d02d0bf37c9e592")
+
+    // Padding boundaries: exactly 56 bytes forces a second block for the
+    // length field; exactly 64 bytes forces a whole padding block.
+    expect_hex("sha256 56 x a", algorithm::Sha256, bytes(repeat("a", 56)), "b35439a4ac6f0948b6d6f9e3c6af0f5f590ce20f1bde7090ef7970686ec6738a")
+    expect_hex("sha256 64 x a", algorithm::Sha256, bytes(repeat("a", 64)), "ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb")
+
+    // ── FNV-1a 64 (canonical reference vectors) ─────────────────────────
+    expect_hex("fnv empty", algorithm::Fnv1a64, [], "cbf29ce484222325")
+    expect_hex("fnv a", algorithm::Fnv1a64, bytes("a"), "af63dc4c8601ec8c")
+    expect_hex("fnv foobar", algorithm::Fnv1a64, bytes("foobar"), "85944171f73967e8")
+    expect_hex("fnv hello", algorithm::Fnv1a64, bytes("hello"), "a430d84680aabd0b")
+
+    // ASCII text is the canonical UTF-8 byte sequence for these inputs.
+    let abc = bytes("abc")
+    assert(abc.length == 3, "ascii bytes length")
+    assert(abc[0] == 97, "ascii a")
+    assert(abc[1] == 98, "ascii b")
+    assert(abc[2] == 99, "ascii c")

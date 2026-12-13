@@ -1,0 +1,69 @@
+//! Ordering contract: build order (dependencies first), determinism,
+//! cycle errors that name a cycle member, and detect_cycles.
+
+import model
+import order
+
+fn expect_ok(result: Result<model::BuildGraph, String>) -> model::BuildGraph:
+    match result:
+        Ok(graph): graph
+        Err(e): panic("unexpected error: {e}")
+
+fn diamond() -> model::BuildGraph:
+    let a = expect_ok(model::add_node(model::empty_graph(), "app"))
+    let b = expect_ok(model::add_node(a, "lib"))
+    let c = expect_ok(model::add_node(b, "core"))
+    let d = expect_ok(model::add_edge(c, "app", "lib"))
+    let e = expect_ok(model::add_edge(d, "lib", "core"))
+    expect_ok(model::add_edge(e, "app", "core"))
+
+fn two_cycle() -> model::BuildGraph:
+    let a = expect_ok(model::add_node(model::empty_graph(), "a"))
+    let b = expect_ok(model::add_node(a, "b"))
+    let c = expect_ok(model::add_edge(b, "a", "b"))
+    expect_ok(model::add_edge(c, "b", "a"))
+
+fn three_cycle() -> model::BuildGraph:
+    let a = expect_ok(model::add_node(model::empty_graph(), "a"))
+    let b = expect_ok(model::add_node(a, "b"))
+    let c = expect_ok(model::add_node(b, "c"))
+    let d = expect_ok(model::add_edge(c, "a", "b"))
+    let e = expect_ok(model::add_edge(d, "b", "c"))
+    expect_ok(model::add_edge(e, "c", "a"))
+
+fn main():
+    // Dependencies come before dependents.
+    match order::topological_order(diamond()):
+        Ok(seq):
+            assert(seq.length == 3, "every node appears once")
+            assert(seq[0] == "core" && seq[1] == "lib" && seq[2] == "app", "build order")
+        Err(e): panic("diamond must be acyclic: {e}")
+
+    // The empty graph orders trivially.
+    match order::topological_order(model::empty_graph()):
+        Ok(seq): assert(seq.length == 0, "empty order")
+        Err(e): panic("empty graph must succeed: {e}")
+
+    // Independent nodes keep insertion order.
+    let x = expect_ok(model::add_node(model::empty_graph(), "x"))
+    let y = expect_ok(model::add_node(x, "y"))
+    let z = expect_ok(model::add_node(y, "z"))
+    match order::topological_order(z):
+        Ok(seq): assert(seq[0] == "x" && seq[1] == "y" && seq[2] == "z", "deterministic order")
+        Err(e): panic("independent nodes must succeed: {e}")
+
+    // A cycle fails and names a member.
+    match order::topological_order(two_cycle()):
+        Ok(_): panic("a cycle must not produce an order")
+        Err(e): assert(e == "cycle detected involving node `a`", "cycle error names a member")
+
+    // detect_cycles lists exactly the cycle members.
+    let none = order::detect_cycles(diamond())
+    assert(none.length == 0, "diamond is acyclic")
+    let two = order::detect_cycles(two_cycle())
+    assert(two.length == 2 && two[0] == "a" && two[1] == "b", "two-cycle members")
+    let three = order::detect_cycles(three_cycle())
+    assert(three.length == 3, "three-cycle members")
+    assert(three[0] == "a" && three[1] == "b" && three[2] == "c", "three-cycle order")
+
+    println("order tests passed")

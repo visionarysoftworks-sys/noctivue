@@ -1,0 +1,67 @@
+//! SafePointer: null checks, validation and the require_pointer gate.
+
+import pointer
+
+fn test_null():
+    let null = pointer::null_pointer()
+    assert(pointer::is_null(null), "null address is zero")
+    assert(pointer::is_dangling(null), "null is dangling")
+    match pointer::require_pointer(null):
+        Ok(_): assert(false, "null pointer passed the gate")
+        Err(e): assert(e.length > 0, "null pointer message")
+
+    let zero = pointer::from_address(0)
+    assert(pointer::is_null(zero), "address zero is null")
+    assert(pointer::is_dangling(zero), "address zero is invalid")
+
+    let negative = pointer::from_address(0 - 5)
+    assert(negative.address == 0 - 5, "negative address is kept for diagnostics")
+    assert(pointer::is_dangling(negative), "negative address is invalid")
+    println("null: ok")
+
+fn test_valid():
+    let valid = pointer::from_address(1024)
+    assert(!pointer::is_null(valid), "1024 is not null")
+    assert(!pointer::is_dangling(valid), "1024 is valid")
+    match pointer::require_pointer(valid):
+        Ok(address): assert(address == 1024, "required address")
+        Err(e): panic("valid pointer rejected: {e}")
+
+    match pointer::checked_pointer(42):
+        Ok(handle):
+            match pointer::require_pointer(handle):
+                Ok(address): assert(address == 42, "checked address")
+                Err(e): panic("checked pointer rejected: {e}")
+        Err(e): panic("checked_pointer failed: {e}")
+
+    match pointer::checked_pointer(0):
+        Ok(_): assert(false, "null was forced valid")
+        Err(e): assert(e.length > 0, "checked_pointer null message")
+    println("valid: ok")
+
+fn test_invalidate():
+    let valid = pointer::from_address(7)
+    let stale = pointer::invalidate(valid)
+    assert(stale.address == 7, "address preserved")
+    assert(pointer::is_dangling(stale), "invalidated pointer is dangling")
+    match pointer::require_pointer(stale):
+        Ok(_): assert(false, "invalidated pointer passed the gate")
+        Err(e): assert(e.length > 0, "invalidated message")
+    println("invalidate: ok")
+
+fn test_describe_and_equal():
+    let valid = pointer::from_address(1024)
+    let text = pointer::describe(valid)
+    assert(text == "SafePointer \{ address: 1024, valid: true \}", "valid description")
+    let null = pointer::null_pointer()
+    let null_text = pointer::describe(null)
+    assert(null_text == "SafePointer \{ address: 0, valid: false \}", "null description")
+    assert(pointer::equal_pointer(pointer::from_address(9), pointer::from_address(9)), "same pointer")
+    assert(!pointer::equal_pointer(pointer::from_address(9), pointer::from_address(10)), "different pointer")
+    println("describe/equal: ok")
+
+fn main():
+    test_null()
+    test_valid()
+    test_invalidate()
+    test_describe_and_equal()

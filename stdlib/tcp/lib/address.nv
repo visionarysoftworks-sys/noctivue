@@ -1,0 +1,153 @@
+//! address - `TcpAddress` and its parsing/validation.
+//!
+//! A TCP address is a host plus a port:
+//!
+//! - the host is non-empty, control-free and space-free. It may be a DNS
+//!   name, an IPv4 literal, or an IPv6 literal (which contains `:` and is
+//!   rendered inside brackets);
+//! - the port is `0..=65535`. Port 0 means "ephemeral, for bind"; it is
+//!   not connectable.
+//!
+//! `parse_address` accepts `host:port` and `[ipv6]:port`.
+
+import error
+import text
+
+/// A validated TCP endpoint.
+export struct TcpAddress:
+    host: String
+    port: Int
+
+/// Build and validate an address.
+export fn new_address(host: String, port: Int) -> Result<TcpAddress, error::TcpError>:
+    if host.length == 0:
+        Err(addr_address_error("host must not be empty"))
+    else:
+        if text::tc_contains_control(host):
+            Err(addr_address_error("host must not contain control characters"))
+        else:
+            if text::tc_contains_space(host):
+                Err(addr_address_error("host must not contain spaces"))
+            else:
+                if port < 0:
+                    Err(addr_address_error("port must be in 0..=65535, got {port}"))
+                else:
+                    if port > 65535:
+                        Err(addr_address_error("port must be in 0..=65535, got {port}"))
+                    else:
+                        let built = TcpAddress { host: host, port: port }
+                        Ok(built)
+
+/// Re-check a hand-built address.
+export fn validate_address(address: TcpAddress) -> Result<TcpAddress, error::TcpError>:
+    new_address(address.host, address.port)
+
+/// Parse `host:port` or `[ipv6]:port`.
+///
+/// The last `:` separates the port, so an unbracketed IPv6 literal also
+/// parses; `render_address` always brackets one.
+export fn parse_address(text_value: String) -> Result<TcpAddress, error::TcpError>:
+    if text_value.length == 0:
+        Err(addr_address_error("address must not be empty"))
+    else:
+        let colon = text::tc_last_index_of(text_value, ':')
+        if colon < 0:
+            Err(addr_address_error("address must be host:port"))
+        else:
+            let bracketed = text_value[0] == '['
+            if bracketed:
+                let close = text::tc_last_index_of(text_value, ']')
+                if close < 0:
+                    Err(addr_address_error("missing ] in bracketed address"))
+                else:
+                    if close > colon:
+                        Err(addr_address_error("missing :port after ]"))
+                    else:
+                        let separator = text::tc_slice_bytes(text_value, close + 1, close + 2)
+                        if separator != ":":
+                            Err(addr_address_error("expected : after ]"))
+                        else:
+                            let host = text::tc_slice_bytes(text_value, 1, close)
+                            match addr_parse_port(text_value, close + 2):
+                                Ok(port): new_address(host, port)
+                                Err(failure): Err(failure)
+            else:
+                let host = text::tc_slice_bytes(text_value, 0, colon)
+                match addr_parse_port(text_value, colon + 1):
+                    Ok(port): new_address(host, port)
+                    Err(failure): Err(failure)
+
+/// Render an address; an IPv6 host is bracketed.
+export fn render_address(address: TcpAddress) -> String:
+    let host = address.host
+    let port = address.port
+    if text::tc_contains(host, ":"):
+        "[{host}]:{port}"
+    else:
+        "{host}:{port}"
+
+/// The host part.
+export fn address_host(address: TcpAddress) -> String:
+    address.host
+
+/// The port part.
+export fn address_port(address: TcpAddress) -> Int:
+    address.port
+
+/// True when the port is 0: bind may choose one, connect may not.
+export fn address_is_ephemeral(address: TcpAddress) -> Bool:
+    address.port == 0
+
+/// True when the address has a concrete port to connect to.
+export fn address_is_connectable(address: TcpAddress) -> Bool:
+    address.port > 0
+
+/// Field-by-field equality.
+export fn address_equals(a: TcpAddress, b: TcpAddress) -> Bool:
+    var same = a.host == b.host
+    same = same && a.port == b.port
+    same
+
+// ── internal helpers ─────────────────────────────────────────────────────
+
+/// INTERNAL - an address-stage error.
+export fn addr_address_error(message: String) -> error::TcpError:
+    error::tcp_error(error::stage_address(), message)
+
+/// INTERNAL - parse the decimal port that starts at byte `start`.
+///
+/// Every character at or after `start` must be a digit; an empty port and
+/// a value above 65535 are rejected. The walk is char-based with a byte
+/// budget, so a non-ASCII character is a named error, never an index
+/// overrun.
+export fn addr_parse_port(text_value: String, start: Int) -> Result<Int, error::TcpError>:
+    var index = 0
+    var position = 0
+    var value = 0
+    var digits = 0
+    var overflow = false
+    var bad = false
+    while position < text_value.length:
+        let c = text_value[index]
+        let width = "{c}".length
+        if position >= start:
+            let digit = text::tc_digit_value(c)
+            if digit < 0:
+                bad = true
+            else:
+                digits = digits + 1
+                value = value * 10 + digit
+                if value > 65535:
+                    overflow = true
+        position = position + width
+        index = index + 1
+    if bad:
+        Err(addr_address_error("port must be decimal digits"))
+    else:
+        if digits == 0:
+            Err(addr_address_error("port is missing"))
+        else:
+            if overflow:
+                Err(addr_address_error("port must be in 0..=65535"))
+            else:
+                Ok(value)

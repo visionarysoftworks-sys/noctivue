@@ -1,0 +1,100 @@
+//! The `Either` sum type, concretely instantiated over `Int` and `String`.
+//!
+//! The blueprint declares `Either<L, R>`, but Noctivue 0.0.1 does not
+//! reliably monomorphise generic enums: a generic variant constructor keeps
+//! the bare enum type (`Pair`, not `Pair<Int, String>`) and the payload check
+//! fails against the type parameter. The package therefore fixes the two
+//! payloads to the scalar pair used by the foundation: `Int` on the left and
+//! `String` on the right. [`left_int`] and [`right_string`] are the two
+//! symmetric constructors; the rest of the surface is per-scalar the same
+//! way.
+//!
+//! Values are move-only, like every enum: accessors consume the value and
+//! return fresh ones. [`unwrap_left`] and [`unwrap_right`] are the checked
+//! projections; they never panic.
+
+/// A value that is either an `Int` (left) or a `String` (right).
+export enum Either:
+    Left(Int)
+    Right(String)
+
+/// The mirrored view produced by `combinators::swap`.
+///
+/// Swapping `Either<Int, String>` yields `Either<String, Int>`, which is a
+/// different concrete type; it is spelled out here with its own variant
+/// names so the two enums stay unambiguous in the flat namespace.
+export enum SwappedEither:
+    SwappedLeft(String)
+    SwappedRight(Int)
+
+/// The left alternative, carrying `value`.
+export fn left_int(value: Int) -> Either:
+    Left(value)
+
+/// The right alternative, carrying `value`.
+export fn right_string(value: String) -> Either:
+    Right(value)
+
+/// True only for `Left`.
+export fn is_left(value: Either) -> Bool:
+    match value:
+        Left(_): true
+        Right(_): false
+
+/// True only for `Right`.
+export fn is_right(value: Either) -> Bool:
+    match value:
+        Left(_): false
+        Right(_): true
+
+/// The left `Int`, or the right `String` as the error.
+export fn unwrap_left(value: Either) -> Result<Int, String>:
+    match value:
+        Left(inner): Ok(inner)
+        Right(text): Err(text)
+
+/// The right `String`, or the left `Int` as the error.
+///
+/// This is the mirror of [`unwrap_left`]: the error payload is the other
+/// side, unchanged.
+export fn unwrap_right(value: Either) -> Result<String, Int>:
+    match value:
+        Left(number): Err(number)
+        Right(inner): Ok(inner)
+
+/// True only for `SwappedLeft`.
+export fn is_swapped_left(value: SwappedEither) -> Bool:
+    match value:
+        SwappedLeft(_): true
+        SwappedRight(_): false
+
+/// True only for `SwappedRight`.
+export fn is_swapped_right(value: SwappedEither) -> Bool:
+    match value:
+        SwappedLeft(_): false
+        SwappedRight(_): true
+
+/// The swapped-left `String`, or the swapped-right `Int` as the error.
+export fn unwrap_swapped_left(value: SwappedEither) -> Result<String, Int>:
+    match value:
+        SwappedLeft(text): Ok(text)
+        SwappedRight(number): Err(number)
+
+/// The swapped-right `Int`, or the swapped-left `String` as the error.
+export fn unwrap_swapped_right(value: SwappedEither) -> Result<Int, String>:
+    match value:
+        SwappedLeft(text): Err(text)
+        SwappedRight(number): Ok(number)
+
+/// Canonical text: `left:<n>` or `right:<text>`.
+export fn describe(value: Either) -> String:
+    match value:
+        Left(number): "left:{number}"
+        Right(text): "right:{text}"
+
+/// Canonical text for a swapped view: `swapped-left:<text>` or
+/// `swapped-right:<n>`.
+export fn describe_swapped(value: SwappedEither) -> String:
+    match value:
+        SwappedLeft(text): "swapped-left:{text}"
+        SwappedRight(number): "swapped-right:{number}"

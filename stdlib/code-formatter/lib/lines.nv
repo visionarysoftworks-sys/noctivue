@@ -1,0 +1,83 @@
+//! code-formatter/lines - the line-level transformations.
+//!
+//! Every function is whole-text in, whole-text out, so the rules compose
+//! freely. The scanner in `scan` decides what is code and what is literal
+//! content; nothing here rewrites inside a string, char literal or
+//! comment.
+
+import scan
+import text
+
+/// Drop trailing spaces/tabs that are CODE on each line.
+///
+/// Whitespace inside a string, char literal or comment is content and is
+/// kept. A line that is only code whitespace becomes empty.
+export fn trim_trailing(source: String) -> String:
+    let lines = text::fmt_split_lines(source)
+    var out: [String] = []
+    var scanner_state = scan::scan_start()
+    var i = 0
+    while i < lines.length:
+        let line = lines[i]
+        let result = scan::scan_line(line, scanner_state)
+        out = list_append_builtin(out, text::fmt_slice(line, 0, result.keep))
+        scanner_state = result.end_state
+        i = i + 1
+    text::fmt_join(out, "\n")
+
+/// Expand leading tabs to 4-column tab stops, as spaces.
+///
+/// Leading spaces are preserved as columns; a tab advances to the next
+/// multiple of four. Lines that continue a string or char literal are
+/// untouched. Only the leading run changes; inner whitespace is left to
+/// `trim_trailing`.
+export fn normalize_indent(source: String) -> String:
+    let lines = text::fmt_split_lines(source)
+    var out: [String] = []
+    var scanner_state = scan::scan_start()
+    var i = 0
+    while i < lines.length:
+        let line = lines[i]
+        let result = scan::scan_line(line, scanner_state)
+        var normalized = line
+        if !scanner_state.in_string && !scanner_state.in_char:
+            let count = text::fmt_char_count(line)
+            var j = 0
+            var column = 0
+            var leading = true
+            while j < count && leading:
+                let c = line[j]
+                if c == ' ':
+                    column = column + 1
+                    j = j + 1
+                else:
+                    if c == '\t':
+                        column = column + 4 - column % 4
+                        j = j + 1
+                    else:
+                        leading = false
+            if j > 0:
+                let rest = text::fmt_slice(line, j, count)
+                let indent = text::fmt_repeat(" ", column)
+                normalized = indent + rest
+        out = list_append_builtin(out, normalized)
+        scanner_state = result.end_state
+        i = i + 1
+    text::fmt_join(out, "\n")
+
+/// Exactly one trailing newline: strip every final `\n`, then add one
+/// back. Empty text stays empty (an empty file has no line to end).
+export fn one_trailing_newline(source: String) -> String:
+    let count = text::fmt_char_count(source)
+    var last = count
+    var stripping = true
+    while last > 0 && stripping:
+        if source[last - 1] == '\n':
+            last = last - 1
+        else:
+            stripping = false
+    let body = text::fmt_slice(source, 0, last)
+    if body == "":
+        ""
+    else:
+        body + "\n"

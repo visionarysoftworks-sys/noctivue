@@ -1,0 +1,178 @@
+//! build-graph/order - topological order and cycle detection.
+//!
+//! ## Topological order
+//!
+//! Kahn's algorithm in BUILD order: an edge `from -> to` means "`from`
+//! depends on `to`", so `to` must come first. A node's count is its number
+//! of dependencies; nodes with zero dependencies are ready, and emitting a
+//! node releases the nodes that depend on it.
+//!
+//! The earliest-inserted ready node is always taken, which makes the
+//! result deterministic: it depends only on node insertion order, never
+//! on hash iteration. When no ready node remains but nodes are left, the
+//! graph has a cycle and the error names a node that is actually ON the
+//! cycle (not merely downstream of one): starting from a leftover node
+//! and following its unfinished dependencies must eventually repeat.
+//!
+//! ## Cycle detection
+//!
+//! `detect_cycles` returns every node that can reach itself, in node
+//! insertion order. An empty list means the graph is acyclic.
+
+import model
+
+/// A node on a cycle, as an error message.
+export fn order_cycle_error(graph: model::BuildGraph, done: [Bool]) -> String:
+    var start = ""
+    var found = false
+    var i = 0
+    while i < graph.nodes.length:
+        if !done[i] && !found:
+            start = graph.nodes[i]
+            found = true
+        i = i + 1
+    var path: [String] = []
+    var current = start
+    var repeated = ""
+    var stop = false
+    while !stop:
+        path = list_append_builtin(path, current)
+        // Find an unfinished dependency of `current`.
+        var next = ""
+        var next_found = false
+        var e = 0
+        while e < graph.edges.length:
+            let edge = graph.edges[e]
+            if edge[0] == current && !next_found:
+                var idx = 0 - 1
+                var k = 0
+                while k < graph.nodes.length:
+                    if idx < 0:
+                        if graph.nodes[k] == edge[1]:
+                            idx = k
+                    k = k + 1
+                if idx >= 0 && !done[idx]:
+                    next = edge[1]
+                    next_found = true
+            e = e + 1
+        if !next_found:
+            repeated = current
+            stop = true
+        else:
+            var seen = false
+            var p = 0
+            while p < path.length:
+                if path[p] == next:
+                    seen = true
+                p = p + 1
+            if seen:
+                repeated = next
+                stop = true
+            else:
+                current = next
+    "cycle detected involving node `{repeated}`"
+
+/// A deterministic build order: every node after its dependencies.
+///
+/// `Err` names a node on a cycle when the graph is not acyclic.
+export fn topological_order(graph: model::BuildGraph) -> Result<[String], String>:
+    // count[i] = number of dependencies of node i.
+    var count: [Int] = []
+    var i = 0
+    while i < graph.nodes.length:
+        count = list_append_builtin(count, 0)
+        i = i + 1
+    var e = 0
+    while e < graph.edges.length:
+        let from = graph.edges[e][0]
+        var source = 0 - 1
+        var k = 0
+        while k < graph.nodes.length:
+            if source < 0:
+                if graph.nodes[k] == from:
+                    source = k
+            k = k + 1
+        if source >= 0:
+            count[source] = count[source] + 1
+        e = e + 1
+    var done: [Bool] = []
+    var d = 0
+    while d < graph.nodes.length:
+        done = list_append_builtin(done, false)
+        d = d + 1
+    var order: [String] = []
+    var remaining = graph.nodes.length
+    while remaining > 0:
+        var picked = 0 - 1
+        var j = 0
+        while j < graph.nodes.length:
+            if picked < 0:
+                if !done[j] && count[j] == 0:
+                    picked = j
+            j = j + 1
+        if picked < 0:
+            return Err(order_cycle_error(graph, done))
+        else:
+            done[picked] = true
+            order = list_append_builtin(order, graph.nodes[picked])
+            // Releasing: every node that depends on `picked` loses one.
+            var e2 = 0
+            while e2 < graph.edges.length:
+                let edge = graph.edges[e2]
+                if edge[1] == graph.nodes[picked]:
+                    var source2 = 0 - 1
+                    var k2 = 0
+                    while k2 < graph.nodes.length:
+                        if source2 < 0:
+                            if graph.nodes[k2] == edge[0]:
+                                source2 = k2
+                        k2 = k2 + 1
+                    if source2 >= 0:
+                        count[source2] = count[source2] - 1
+                e2 = e2 + 1
+            remaining = remaining - 1
+    Ok(order)
+
+/// True when `start` can reach `target` over at least one edge.
+export fn order_reaches(graph: model::BuildGraph, start: String, target: String) -> Bool:
+    var frontier: [String] = []
+    frontier = list_append_builtin(frontier, start)
+    var visited: [String] = []
+    var found = false
+    while frontier.length > 0 && !found:
+        let current = frontier[frontier.length - 1]
+        var rest: [String] = []
+        var fi = 0
+        while fi < frontier.length - 1:
+            rest = list_append_builtin(rest, frontier[fi])
+            fi = fi + 1
+        frontier = rest
+        var e = 0
+        while e < graph.edges.length:
+            let edge = graph.edges[e]
+            if edge[0] == current:
+                if edge[1] == target:
+                    found = true
+                else:
+                    var seen = false
+                    var v = 0
+                    while v < visited.length:
+                        if visited[v] == edge[1]:
+                            seen = true
+                        v = v + 1
+                    if !seen:
+                        visited = list_append_builtin(visited, edge[1])
+                        frontier = list_append_builtin(frontier, edge[1])
+            e = e + 1
+    found
+
+/// Every node that lies on a cycle, in node insertion order.
+export fn detect_cycles(graph: model::BuildGraph) -> [String]:
+    var out: [String] = []
+    var i = 0
+    while i < graph.nodes.length:
+        let name = graph.nodes[i]
+        if order_reaches(graph, name, name):
+            out = list_append_builtin(out, name)
+        i = i + 1
+    out

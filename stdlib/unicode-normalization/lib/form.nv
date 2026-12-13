@@ -1,0 +1,51 @@
+//! unicode-normalization/form - the four normalization forms.
+
+/// The Unicode normalization forms.
+///
+/// Unit variants are used bare: `NFC`, `NFD`, `NFKC`, `NFKD`.
+export enum NormalizationForm:
+    NFC()
+    NFD()
+    NFKC()
+    NFKD()
+
+/// Canonical name: `"NFC"`, `"NFD"`, `"NFKC"` or `"NFKD"`.
+export fn form_name(form: NormalizationForm) -> String:
+    match form:
+        NFC: "NFC"
+        NFD: "NFD"
+        NFKC: "NFKC"
+        NFKD: "NFKD"
+
+/// Parse a canonical name; `nfc` and `Nfc` are rejected (names are
+/// case-sensitive on purpose, so a typo cannot silently pick a form).
+export fn form_from_name(name: String) -> Result<NormalizationForm, String>:
+    if name == "NFC":
+        Ok(NFC)
+    else:
+        if name == "NFD":
+            Ok(NFD)
+        else:
+            if name == "NFKC":
+                Ok(NFKC)
+            else:
+                if name == "NFKD":
+                    Ok(NFKD)
+                else:
+                    Err("unknown normalization form `{name}`: expected NFC, NFD, NFKC or NFKD")
+
+/// True for the compatibility forms NFKC and NFKD.
+export fn is_compatibility(form: NormalizationForm) -> Bool:
+    match form:
+        NFC: false
+        NFD: false
+        NFKC: true
+        NFKD: true
+
+/// True for the decomposed forms NFD and NFKD.
+export fn is_decomposed(form: NormalizationForm) -> Bool:
+    match form:
+        NFC: false
+        NFD: true
+        NFKC: false
+        NFKD: true

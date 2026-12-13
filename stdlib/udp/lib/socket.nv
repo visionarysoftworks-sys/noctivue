@@ -1,0 +1,159 @@
+//! socket - `UdpSocket` as a capability-checked value.
+//!
+//! No socket is ever fabricated. `bind` validates the address and then
+//! reports that the runtime has no socket builtin; `send_to` and
+//! `recv_from` never move or return datagrams. The lifecycle
+//! (`unavailable` -> `closed`) and timeout configuration are still
+//! modeled and testable.
+
+import address
+import capability
+import error
+
+/// A UDP socket value.
+///
+/// There is no OS handle and no local address here: on this runtime no
+/// socket can be bound, so `local_addr` is always `None`.
+export struct UdpSocket:
+    state: String
+    timeout_millis: Int
+
+/// One received datagram: payload and sender.
+///
+/// `recv_from` never produces one on this runtime, but the shape is the
+/// contract a future backend returns.
+export struct ReceivedDatagram:
+    bytes: [Int]
+    sender: address::UdpAddress
+
+/// No socket has been bound.
+export fn state_unavailable() -> String:
+    "unavailable"
+
+/// A bound socket. Never produced on this runtime.
+export fn state_bound() -> String:
+    "bound"
+
+/// The value has been closed.
+export fn state_closed() -> String:
+    "closed"
+
+/// Largest UDP payload over IPv4: 65507 bytes.
+export fn max_datagram_size() -> Int:
+    65507
+
+/// A socket that is not bound.
+export fn unavailable_socket() -> UdpSocket:
+    UdpSocket { state: state_unavailable(), timeout_millis: 0 }
+
+/// Bind to `target`.
+///
+/// Validates the address first, then returns the capability error: no
+/// `udp_bind` builtin exists here.
+export fn bind(target: address::UdpAddress) -> Result<UdpSocket, error::UdpError>:
+    match address::validate_address(target):
+        Ok(_): Err(capability::capability_error("bind"))
+        Err(failure): Err(failure)
+
+/// Build an address from `host` and `port`, then [`bind`].
+export fn bind_host(host: String, port: Int) -> Result<UdpSocket, error::UdpError>:
+    match address::new_address(host, port):
+        Ok(target): bind(target)
+        Err(failure): Err(failure)
+
+/// Send `bytes` to `target`.
+///
+/// Checks the target, then the payload (byte values and the 65507-byte
+/// limit), then the lifecycle, and finally reports the capability error.
+/// It never claims a datagram was sent.
+export fn send_to(socket: UdpSocket, bytes: [Int], target: address::UdpAddress) -> Result<Int, error::UdpError>:
+    match address::validate_address(target):
+        Ok(_):
+            match datagram_problem(bytes):
+                Some(failure): Err(failure)
+                None:
+                    if socket.state == state_closed():
+                        Err(error::udp_error(error::stage_state(), "send_to on a closed socket"))
+                    else:
+                        Err(capability::capability_error("send_to"))
+        Err(failure): Err(failure)
+
+/// Receive one datagram, at most `max_bytes`.
+///
+/// A negative limit is a datagram error, a closed socket is a state
+/// error, and otherwise this is the capability error. It never returns
+/// bytes or a sender.
+export fn recv_from(socket: UdpSocket, max_bytes: Int) -> Result<ReceivedDatagram, error::UdpError>:
+    if max_bytes < 0:
+        Err(error::udp_error(error::stage_datagram(), "max_bytes must be non-negative: {max_bytes}"))
+    else:
+        if socket.state == state_closed():
+            Err(error::udp_error(error::stage_state(), "recv_from on a closed socket"))
+        else:
+            Err(capability::capability_error("recv_from"))
+
+/// Set the timeout in milliseconds.
+///
+/// Pure configuration: a negative value is a timeout error, a closed
+/// socket is a state error, and otherwise the updated value is returned.
+export fn set_timeout(socket: UdpSocket, millis: Int) -> Result<UdpSocket, error::UdpError>:
+    if millis < 0:
+        Err(error::udp_error(error::stage_timeout(), "timeout must be non-negative: {millis}"))
+    else:
+        if socket.state == state_closed():
+            Err(error::udp_error(error::stage_state(), "set_timeout on a closed socket"))
+        else:
+            let state = socket.state
+            let updated = UdpSocket { state: state, timeout_millis: millis }
+            Ok(updated)
+
+/// The local address. Always `None` here: no socket can be bound.
+export fn local_addr(socket: UdpSocket) -> Option<address::UdpAddress>:
+    None
+
+/// The lifecycle state.
+export fn socket_state(socket: UdpSocket) -> String:
+    socket.state
+
+/// True only for a bound socket.
+export fn socket_is_bound(socket: UdpSocket) -> Bool:
+    socket.state == state_bound()
+
+/// True after [`close`].
+export fn socket_is_closed(socket: UdpSocket) -> Bool:
+    socket.state == state_closed()
+
+/// Close the socket. Idempotent.
+export fn close(socket: UdpSocket) -> UdpSocket:
+    UdpSocket { state: state_closed(), timeout_millis: 0 }
+
+/// Stable one-line summary.
+export fn describe_socket(socket: UdpSocket) -> String:
+    let state = socket.state
+    let timeout = socket.timeout_millis
+    "UdpSocket \{ state: {state}, timeout_millis: {timeout} \}"
+
+/// INTERNAL - the first payload problem, or `None`.
+///
+/// Rejects a byte outside `0..=255` and a payload above
+/// [`max_datagram_size`]. Consumes the list.
+export fn datagram_problem(bytes: [Int]) -> Option<error::UdpError>:
+    let limit = max_datagram_size()
+    if bytes.length > limit:
+        let failure = error::udp_error(error::stage_datagram(), "datagram is {bytes.length} bytes, the limit is {limit}")
+        Some(failure)
+    else:
+        var bad = false
+        var bad_value = 0
+        var index = 0
+        while index < bytes.length && bad == false:
+            let value = bytes[index]
+            if value < 0 || value > 255:
+                bad = true
+                bad_value = value
+            index = index + 1
+        if bad:
+            let failure = error::udp_error(error::stage_datagram(), "byte outside 0..=255: {bad_value}")
+            Some(failure)
+        else:
+            None

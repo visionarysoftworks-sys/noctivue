@@ -1,0 +1,32 @@
+//! Pipeline contract: default formatting, rule order and idempotence.
+
+import format
+import rules
+
+fn main():
+    // Trim, then indent, then exactly one newline.
+    let messy = "  \tlet x = 1  \n\n\n"
+    assert(format::format_default(messy) == "    let x = 1\n", "default pipeline")
+
+    // Strings and comments survive the pipeline untouched.
+    let preserved = "let s = \"a  b\"   # note  \n"
+    assert(format::format_default(preserved) == "let s = \"a  b\"   # note  \n", "literal and comment preserved")
+
+    // A single rule at a time.
+    var only_newline: [rules::FormatRule] = []
+    only_newline = list_append_builtin(only_newline, rules::OneTrailingNewline)
+    assert(format::format_source("a\n\n", only_newline) == "a\n", "single rule")
+
+    // Rule order is the caller's order: trailing trim before indent vs after.
+    var reversed: [rules::FormatRule] = []
+    reversed = list_append_builtin(reversed, rules::NormalizeIndent)
+    reversed = list_append_builtin(reversed, rules::TrimTrailing)
+    assert(format::format_source("\t a  \n", reversed) == "     a\n", "reversed order result")
+
+    // Idempotence of the default rules on several shapes.
+    assert(format::is_idempotent(messy, rules::default_rules()), "messy is idempotent")
+    assert(format::is_idempotent(preserved, rules::default_rules()), "preserved is idempotent")
+    assert(format::is_idempotent("", rules::default_rules()), "empty is idempotent")
+    assert(format::is_idempotent("a\nb\n\n", rules::default_rules()), "multi-line is idempotent")
+
+    println("format tests passed")

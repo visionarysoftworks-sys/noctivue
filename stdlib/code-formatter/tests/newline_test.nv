@@ -1,0 +1,13 @@
+//! Trailing-newline contract: exactly one, none for empty text.
+
+import lines
+
+fn main():
+    assert(lines::one_trailing_newline("a") == "a\n", "adds one")
+    assert(lines::one_trailing_newline("a\n") == "a\n", "keeps one")
+    assert(lines::one_trailing_newline("a\n\n\n") == "a\n", "collapses many")
+    assert(lines::one_trailing_newline("a\nb") == "a\nb\n", "only the end")
+    assert(lines::one_trailing_newline("") == "", "empty stays empty")
+    assert(lines::one_trailing_newline("\n\n") == "", "newlines only collapses to empty")
+
+    println("newline tests passed")

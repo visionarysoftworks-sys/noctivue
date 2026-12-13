@@ -1,0 +1,72 @@
+//! Command as a value: builders, environment-name validation, description.
+
+import command
+
+fn test_new():
+    let cmd = command::new("echo")
+    assert(cmd.program == "echo", "program")
+    assert(cmd.args.length == 0, "no arguments")
+    assert(cmd.env.length == 0, "no environment overrides")
+    assert(cmd.cwd == "", "inherited directory")
+    println("new: ok")
+
+fn test_with_arg():
+    let one = command::with_arg(command::new("echo"), "one")
+    let two = command::with_arg(one, "two")
+    assert(two.args.length == 2, "two arguments")
+    assert(two.args[0] == "one", "first argument")
+    assert(two.args[1] == "two", "second argument")
+    assert(two.program == "echo", "program preserved")
+
+    let empty = command::with_arg(command::new("echo"), "")
+    assert(empty.args.length == 1, "empty argument is legal")
+    println("with_arg: ok")
+
+fn test_with_env():
+    match command::with_env(command::new("tool"), "MODE", "test"):
+        Ok(cmd):
+            assert(cmd.env.length == 1, "one override")
+            assert(cmd.env[0].length == 2, "pair shape")
+            assert(cmd.env[0][0] == "MODE", "pair name")
+            assert(cmd.env[0][1] == "test", "pair value")
+        Err(e): panic("with_env failed: {e}")
+
+    match command::with_env(command::new("tool"), "", "x"):
+        Ok(_): assert(false, "empty name accepted")
+        Err(e): assert(e.length > 0, "empty name message")
+
+    match command::with_env(command::new("tool"), "A=B", "x"):
+        Ok(_): assert(false, "= in name accepted")
+        Err(e): assert(e.length > 0, "= name message")
+    println("with_env: ok")
+
+fn test_with_cwd():
+    let cmd = command::with_cwd(command::new("tool"), "/work")
+    assert(cmd.cwd == "/work", "directory set")
+    let cleared = command::with_cwd(cmd, "")
+    assert(cleared.cwd == "", "directory cleared")
+    println("with_cwd: ok")
+
+fn test_validate():
+    match command::validate(command::new("echo")):
+        Ok(cmd): assert(cmd.program == "echo", "valid command returned")
+        Err(e): panic("valid command rejected: {e}")
+
+    match command::validate(command::new("")):
+        Ok(_): assert(false, "empty program accepted")
+        Err(e): assert(e.length > 0, "empty program message")
+    println("validate: ok")
+
+fn test_describe():
+    let cmd = command::with_arg(command::new("echo"), "hi")
+    let text = command::describe(cmd)
+    assert(text == "Command \{ program: `echo`, args: 1, env: 0, cwd: `` \}", "description")
+    println("describe: ok")
+
+fn main():
+    test_new()
+    test_with_arg()
+    test_with_env()
+    test_with_cwd()
+    test_validate()
+    test_describe()

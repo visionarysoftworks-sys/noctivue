@@ -1,0 +1,86 @@
+//! Scratch-directory names.
+//!
+//! This module performs NO IO: `temporary_directory` validates a relative
+//! name and returns a path string. The caller creates the directory and
+//! removes it afterwards, so tests stay deterministic and no global state
+//! is touched.
+
+import text
+
+/// The fixed relative base every scratch directory lives under.
+export fn temporary_base() -> String:
+    "noct-test-tmp"
+
+/// True when `c` is a path separator on either platform.
+export fn is_separator(c: Char) -> Bool:
+    c == '/' || c == '\\'
+
+/// The problem with the path segments of `name`, or `None` when they are
+/// safe: no empty segment, no `.`/`..` segment and no `:`.
+///
+/// Exported as an internal helper because the linker drops private items
+/// of dependency files.
+export fn segments_problem(name: String) -> Option<String>:
+    let total = text::char_count(name)
+    var i = 0
+    var segment_len = 0
+    var dots_only = true
+    var reason = ""
+    while i < total && reason.length == 0:
+        let c = name[i]
+        if is_separator(c):
+            if segment_len == 0:
+                reason = "temporary directory name must not contain an empty segment"
+            else:
+                if dots_only && segment_len <= 2:
+                    reason = "temporary directory name must not contain `.` or `..` segments"
+            segment_len = 0
+            dots_only = true
+        else:
+            if c == ':':
+                reason = "temporary directory name must not contain `:`"
+            segment_len = segment_len + 1
+            if c != '.':
+                dots_only = false
+        i = i + 1
+    if reason.length == 0:
+        if segment_len == 0:
+            reason = "temporary directory name must not contain an empty segment"
+        else:
+            if dots_only && segment_len <= 2:
+                reason = "temporary directory name must not contain `.` or `..` segments"
+    if reason.length == 0:
+        None
+    else:
+        Some(reason)
+
+/// The problem with a scratch name, or `None` when it is a safe relative
+/// path.
+///
+/// Rejected: empty names, absolute paths (`/x`, `\x`, `C:\x`), empty
+/// segments (`a//b`, a trailing separator), `.`/`..` segments, and `:`.
+/// Both `/` and `\` are treated as separators.
+export fn name_problem(name: String) -> Option<String>:
+    if name.length == 0:
+        Some("temporary directory name must not be empty")
+    else:
+        if is_separator(name[0]):
+            Some("temporary directory name must be relative")
+        else:
+            if text::char_count(name) >= 2 && name[1] == ':':
+                Some("temporary directory name must be relative")
+            else:
+                segments_problem(name)
+
+/// A validated relative scratch path, `"noct-test-tmp/<name>"`.
+///
+/// The directory is NOT created and nothing is written: the caller creates
+/// it (for example with the stdlib filesystem helpers) and removes it when
+/// done. That keeps the helper pure and leaves lifetime decisions to the
+/// test.
+export fn temporary_directory(name: String) -> Result<String, String>:
+    match name_problem(name):
+        Some(problem): Err(problem)
+        None:
+            let path = temporary_base() + "/" + name
+            Ok(path)

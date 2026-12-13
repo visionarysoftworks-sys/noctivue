@@ -1,0 +1,30 @@
+//! utf8/text - byte-oriented facts about a `String`.
+//!
+//! Noctivue `String` values are UTF-8. `String.length` counts **bytes**
+//! while `s[i]` indexes **characters**, so the helpers here spend a byte
+//! budget and measure each character by re-encoding it to a one-char
+//! string (`"{c}".length` is its UTF-8 width).
+
+/// Length of `text` in UTF-8 bytes.
+///
+/// This is exactly `text.length`; the named function exists so callers
+/// do not have to remember that `String.length` is a byte count.
+export fn byte_length(text: String) -> Int:
+    text.length
+
+/// Byte offset of every character boundary in `text`.
+///
+/// The result starts at `0` and ends at `text.length`, so it always has
+/// one more element than the string has characters: for `"aé"` it is
+/// `[0, 1, 3]`. An empty string yields `[0]`.
+export fn char_boundaries(text: String) -> [Int]:
+    var out: [Int] = [0]
+    var index = 0
+    var byte_offset = 0
+    while byte_offset < text.length:
+        let c = text[index]
+        let encoded = "{c}"
+        byte_offset = byte_offset + encoded.length
+        out = list_append_builtin(out, byte_offset)
+        index = index + 1
+    out

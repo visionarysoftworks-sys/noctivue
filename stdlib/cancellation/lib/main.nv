@@ -1,7 +1,16 @@
 //! `cancellation` public surface. Import this barrel, not `api` directly.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! - `source`: `CancellationSource`, creation, cancellation, children and
+//!   links.
+//! - `token`: `CancellationToken`, `CancelPair`, checks, callbacks and
+//!   descriptions.
+//! - `api`: package metadata.
+//!
+//! Cancellation is modeled with values: every operation returns a fresh
+//! value and nothing is global. See `source.nv` and `token.nv`.
 
 import api
+import source
+import token
 
 export *

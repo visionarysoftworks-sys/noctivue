@@ -1,0 +1,22 @@
+//! Barrel contract: `lib/main.nv` exposes flat items and module namespaces.
+
+import main
+
+fn main():
+    // Nested namespaces.
+    let names = main::rules::rule_names(main::rules::default_rules())
+    assert(names.length == 3, "rules namespace")
+    assert(main::format::format_default("a  \n") == "a\n", "format namespace")
+    let changed = main::diff::diff("a\n", "b\n")
+    assert(changed.length == 2, "diff namespace")
+
+    // Flat re-exports.
+    assert(format_default("\tx") == "    x\n", "flat format_default")
+    assert(trim_trailing("a  ") == "a", "flat trim_trailing")
+
+    // Metadata.
+    assert(main::api::package_name() == "code-formatter", "package name through the barrel")
+    let caps = main::api::capabilities()
+    assert(caps.length == main::api::capability_count(), "capability count")
+
+    println("barrel tests passed")

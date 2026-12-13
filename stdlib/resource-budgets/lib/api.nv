@@ -1,8 +1,8 @@
-//! Resource Budgets - declared foundation surface.
+//! Resource Budgets package metadata.
 //!
-//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
-//! planned primitive list; implementations land here module by module and the
-//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+//! The implementation lives in `budget.nv` (allowances and the arithmetic over
+//! them) and `scope.nv` (carving a child budget out of a parent). `main.nv` is
+//! the barrel.
 
 export fn package_name() -> String:
     "resource-budgets"
@@ -10,16 +10,16 @@ export fn package_name() -> String:
 export fn package_priority() -> String:
     "P0 - Launch critical"
 
-/// Planned primitives, in contract order.
+/// Implemented primitives, in contract order.
 export fn capabilities() -> [String]:
     [
         "Budget \{ memory, time, handles \}",
+        "budget (validated) / is_valid",
         "consume / release",
-        "remaining",
-        "exceeded",
-        "with_budget",
+        "remaining / exceeded",
+        "reserve / try_reserve",
         "snapshot",
-        "reserve / try_reserve"
+        "with_budget (BudgetScope value pair)"
     ]
 
 export fn capability_count() -> Int:

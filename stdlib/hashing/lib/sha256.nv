@@ -1,0 +1,173 @@
+//! SHA-256 (FIPS 180-4) over byte lists.
+//!
+//! ## Why the arithmetic looks unusual
+//!
+//! The language has no bitwise operators and does not guarantee wrapping
+//! `Int` overflow, so this is not the usual `u32` implementation:
+//!
+//! - every 32-bit word is an `Int` kept in `[0, 2^32)`;
+//! - addition is `(a + b) % 2^32`;
+//! - XOR/AND/NOT and right-rotates are built from division, modulo and
+//!   multiplication by powers of two (see `bits.nv`);
+//! - the message schedule and state are plain `[Int]` lists, grown with
+//!   `list_append_builtin`.
+//!
+//! Every intermediate is below `2^35`, so the implementation is exact on
+//! both the 64-bit native backend and the wider interpreter. The cost is a
+//! deliberate trade-off for correctness, documented rather than hidden.
+//!
+//! ## Correctness
+//!
+//! The known-answer vectors in `tests/vectors_test.nv` pin the empty
+//! string, `"abc"`, the 56-byte NIST vector and a multi-block vector, so a
+//! padding, schedule or compression error fails loudly.
+
+import bits
+
+/// SHA-256 of a byte list: 32 bytes, most significant first.
+///
+/// Each input element is reduced to its low byte, so any `Int` list is
+/// accepted.
+export fn sha256(bytes: [Int]) -> [Int]:
+    let padded = pad_message(bytes)
+    let constants = k_constants()
+    var store = initial_state()
+    var offset = 0
+    while offset < padded.length:
+        store = compress(store, padded, offset, constants)
+        offset = offset + 64
+    var out: [Int] = []
+    var i = 0
+    while i < 8:
+        let word = store[i]
+        out = list_append_builtin(out, word / 16777216)
+        out = list_append_builtin(out, (word / 65536) % 256)
+        out = list_append_builtin(out, (word / 256) % 256)
+        out = list_append_builtin(out, word % 256)
+        i = i + 1
+    out
+
+/// Merkle-Damgard padding: append `0x80`, zero bytes up to 56 mod 64, then
+/// the message length in bits as 8 big-endian bytes.
+fn pad_message(bytes: [Int]) -> [Int]:
+    var out: [Int] = []
+    for byte in bytes:
+        out = list_append_builtin(out, bits::byte_value(byte))
+    let bit_length = out.length * 8
+    out = list_append_builtin(out, 128)
+    while out.length % 64 != 56:
+        out = list_append_builtin(out, 0)
+    var shift = 7
+    while shift >= 0:
+        let divisor = pow256(shift)
+        out = list_append_builtin(out, (bit_length / divisor) % 256)
+        shift = shift - 1
+    out
+
+/// `256^exp`, for the 8-byte length field.
+fn pow256(exp: Int) -> Int:
+    var result = 1
+    var i = 0
+    while i < exp:
+        result = result * 256
+        i = i + 1
+    result
+
+/// The eight initial hash values H0..H7 (fractional square roots of the
+/// first eight primes), as 32-bit words.
+fn initial_state() -> [Int]:
+    [
+        1779033703, 3144134277, 1013904242, 2773480762,
+        1359893119, 2600822924, 528734635, 1541459225
+    ]
+
+/// The 64 round constants K0..K63 (fractional cube roots of the first 64
+/// primes), as 32-bit words.
+fn k_constants() -> [Int]:
+    [
+        1116352408, 1899447441, 3049323471, 3921009573,
+        961987163, 1508970993, 2453635748, 2870763221,
+        3624381080, 310598401, 607225278, 1426881987,
+        1925078388, 2162078206, 2614888103, 3248222580,
+        3835390401, 4022224774, 264347078, 604807628,
+        770255983, 1249150122, 1555081692, 1996064986,
+        2554220882, 2821834349, 2952996808, 3210313671,
+        3336571891, 3584528711, 113926993, 338241895,
+        666307205, 773529912, 1294757372, 1396182291,
+        1695183700, 1986661051, 2177026350, 2456956037,
+        2730485921, 2820302411, 3259730800, 3345764771,
+        3516065817, 3600352804, 4094571909, 275423344,
+        430227734, 506948616, 659060556, 883997877,
+        958139571, 1322822218, 1537002063, 1747873779,
+        1955562222, 2024104815, 2227730452, 2361852424,
+        2428436474, 2756734187, 3204031479, 3329325298
+    ]
+
+/// One 64-byte block: expand the message schedule, run 64 rounds, add the
+/// compressed block back into the state. Returns the new 8-word state.
+fn compress(store: [Int], padded: [Int], offset: Int, constants: [Int]) -> [Int]:
+    var schedule: [Int] = []
+    var i = 0
+    while i < 16:
+        let base = offset + i * 4
+        let word = padded[base] * 16777216 + padded[base + 1] * 65536 + padded[base + 2] * 256 + padded[base + 3]
+        schedule = list_append_builtin(schedule, word)
+        i = i + 1
+    var t = 16
+    while t < 64:
+        let s0 = small_sigma0(schedule[t - 15])
+        let s1 = small_sigma1(schedule[t - 2])
+        let next = (schedule[t - 16] + s0 + schedule[t - 7] + s1) % 4294967296
+        schedule = list_append_builtin(schedule, next)
+        t = t + 1
+    var a = store[0]
+    var b = store[1]
+    var c = store[2]
+    var d = store[3]
+    var e = store[4]
+    var f = store[5]
+    var g = store[6]
+    var h = store[7]
+    var round = 0
+    while round < 64:
+        let sigma1 = big_sigma1(e)
+        let choose = bits::xor32(bits::and32(e, f), bits::and32(bits::not32(e), g))
+        let temp1 = (h + sigma1 + choose + constants[round] + schedule[round]) % 4294967296
+        let sigma0 = big_sigma0(a)
+        let majority = bits::xor32(bits::xor32(bits::and32(a, b), bits::and32(a, c)), bits::and32(b, c))
+        let temp2 = (sigma0 + majority) % 4294967296
+        h = g
+        g = f
+        f = e
+        e = (d + temp1) % 4294967296
+        d = c
+        c = b
+        b = a
+        a = (temp1 + temp2) % 4294967296
+        round = round + 1
+    var out: [Int] = []
+    out = list_append_builtin(out, bits::add32(store[0], a))
+    out = list_append_builtin(out, bits::add32(store[1], b))
+    out = list_append_builtin(out, bits::add32(store[2], c))
+    out = list_append_builtin(out, bits::add32(store[3], d))
+    out = list_append_builtin(out, bits::add32(store[4], e))
+    out = list_append_builtin(out, bits::add32(store[5], f))
+    out = list_append_builtin(out, bits::add32(store[6], g))
+    out = list_append_builtin(out, bits::add32(store[7], h))
+    out
+
+/// Uppercase Sigma0: ROTR(2) XOR ROTR(13) XOR ROTR(22).
+fn big_sigma0(word: Int) -> Int:
+    bits::xor32(bits::xor32(bits::rotr32(word, 2), bits::rotr32(word, 13)), bits::rotr32(word, 22))
+
+/// Uppercase Sigma1: ROTR(6) XOR ROTR(11) XOR ROTR(25).
+fn big_sigma1(word: Int) -> Int:
+    bits::xor32(bits::xor32(bits::rotr32(word, 6), bits::rotr32(word, 11)), bits::rotr32(word, 25))
+
+/// Lowercase sigma0: ROTR(7) XOR ROTR(18) XOR SHR(3).
+fn small_sigma0(word: Int) -> Int:
+    bits::xor32(bits::xor32(bits::rotr32(word, 7), bits::rotr32(word, 18)), bits::shr32(word, 3))
+
+/// Lowercase sigma1: ROTR(17) XOR ROTR(19) XOR SHR(10).
+fn small_sigma1(word: Int) -> Int:
+    bits::xor32(bits::xor32(bits::rotr32(word, 17), bits::rotr32(word, 19)), bits::shr32(word, 10))

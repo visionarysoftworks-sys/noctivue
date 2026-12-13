@@ -1,0 +1,37 @@
+//! Test suites: an ordered, duplicate-free collection of cases.
+
+import case
+
+/// An ordered collection of test cases with unique names.
+export struct TestSuite:
+    cases: [case::TestCase]
+
+/// The empty suite.
+export fn empty_suite() -> TestSuite:
+    TestSuite { cases: [] }
+
+/// True when a case named `name` is already in `value`.
+///
+/// Exported as an internal helper because the linker drops private items
+/// of dependency files.
+export fn contains_name(value: TestSuite, name: String) -> Bool:
+    var found = false
+    var i = 0
+    while i < value.cases.length && !found:
+        if value.cases[i].name == name:
+            found = true
+        i = i + 1
+    found
+
+/// Append `item`, rejecting a duplicate name.
+///
+/// Returns a fresh suite; the input suite is unchanged. The comparison is
+/// on the full stored name, so a skipped case (`"[skip] ..."`) and a
+/// regular case never collide unless their names are identical.
+export fn add(value: TestSuite, item: case::TestCase) -> Result<TestSuite, String>:
+    if contains_name(value, item.name):
+        Err("duplicate test case name: {item.name}")
+    else:
+        let cases = list_append_builtin(value.cases, item)
+        let next = TestSuite { cases: cases }
+        Ok(next)

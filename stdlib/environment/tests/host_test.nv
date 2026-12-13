@@ -1,0 +1,53 @@
+//! The impure surface: host reads through the environment builtin and the
+//! documented partial write-back.
+
+import host
+import environment
+
+fn contains_name(names: [String], name: String) -> Bool:
+    var found = false
+    var i = 0
+    while i < names.length:
+        if names[i] == name:
+            found = true
+        i = i + 1
+    found
+
+fn main():
+    let names = host::host_variable_names()
+    assert(names.length > 0, "host variable list is not empty")
+    assert(contains_name(names, "PATH"), "PATH is read")
+    assert(contains_name(names, "HOME"), "HOME is read")
+    assert(contains_name(names, "USERPROFILE"), "USERPROFILE is read")
+
+    let env = host::host_from_builtin()
+    assert(environment::variable_count(env) <= names.length, "only documented names are read")
+
+    let expected_dir = env_get_builtin("PWD")
+    match expected_dir:
+        Some(value):
+            assert(environment::current_dir(env) == value, "PWD becomes cwd")
+        None:
+            assert(environment::current_dir(env) == "", "absent PWD is unknown, not guessed")
+
+    let home = host::host_home_dir()
+    match home:
+        Some(path):
+            assert(path.length > 0, "home path is non-empty when reported")
+        None:
+            assert(true, "no home directory variable is set")
+
+    // Write-back: a unique key is applied and observable through the host.
+    let pair_env = environment::Environment {
+        vars: [["NOCTIVUE_ENVIRONMENT_TEST_KEY", "applied"], ["BAD=KEY", "skipped"], ["ONLY_NAME"]],
+        cwd: "/ignored"
+    }
+    let applied = host::apply(pair_env)
+    assert(applied == 1, "only well-formed, valid pairs are applied")
+    match env_get_builtin("NOCTIVUE_ENVIRONMENT_TEST_KEY"):
+        Some(value): assert(value == "applied", "applied value is readable")
+        None: assert(false, "applied value missing")
+
+    let empty_count = host::apply(environment::empty())
+    assert(empty_count == 0, "empty environment applies nothing")
+    println("host: ok")

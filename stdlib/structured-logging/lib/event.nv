@@ -1,0 +1,69 @@
+//! Structured log events: level, message, ordered fields and timestamp.
+//!
+//! An `Event` is a plain value. The timestamp is an `Int` supplied by the
+//! caller - this package has no clock dependency and never reads the wall
+//! clock itself, so rendered output is deterministic and tests need no
+//! fake time. `event` leaves it at `0` ("unstamped"); use `event_at` to
+//! stamp it.
+
+import field
+import level
+
+/// One log record.
+export struct Event:
+    level: level::Level
+    message: String
+    fields: [field::Field]
+    timestamp: Int
+
+/// A validated event with no fields and timestamp `0`.
+///
+/// The message must be non-empty; an empty message is `Err`.
+export fn event(severity: level::Level, message: String) -> Result<Event, String>:
+    event_at(severity, message, 0)
+
+/// Like [`event`], but with an explicit caller-supplied timestamp.
+export fn event_at(severity: level::Level, message: String, timestamp: Int) -> Result<Event, String>:
+    if message == "":
+        Err("event message must not be empty")
+    else:
+        Ok(Event { level: severity, message: message, fields: [], timestamp: timestamp })
+
+/// Attach a field, keeping attachment order.
+export fn with_field(item: Event, extra: field::Field) -> Event:
+    let severity = item.level
+    let message = item.message
+    let timestamp = item.timestamp
+    var fields = item.fields
+    fields = list_append_builtin(fields, extra)
+    Event { level: severity, message: message, fields: fields, timestamp: timestamp }
+
+/// Number of attached fields.
+export fn field_count(item: Event) -> Int:
+    item.fields.length
+
+/// Structural problems with an event, in field order: empty message,
+/// empty field keys and duplicate field keys. An empty list means valid.
+///
+/// `event`/`event_at` never produce an empty message; this checks events
+/// assembled by hand from the public struct fields.
+export fn validate_event(item: Event) -> [String]:
+    var problems: [String] = []
+    if item.message == "":
+        problems = list_append_builtin(problems, "event message must not be empty")
+    var i = 0
+    while i < item.fields.length:
+        let key = item.fields[i].key
+        if key == "":
+            problems = list_append_builtin(problems, "field at index {i} has an empty key")
+        else:
+            var duplicate = false
+            var j = 0
+            while j < i:
+                if item.fields[j].key == key:
+                    duplicate = true
+                j = j + 1
+            if duplicate:
+                problems = list_append_builtin(problems, "field `{key}` is defined more than once")
+        i = i + 1
+    problems

@@ -1,8 +1,7 @@
-//! Path - declared foundation surface.
+//! path/api - package metadata for the `path` stdlib package.
 //!
-//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
-//! planned primitive list; implementations land here module by module and the
-//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+//! `capabilities` is the machine-readable copy of the public primitive
+//! list; the contract is frozen in `docs/STDLIB_FOUNDATION.md`.
 
 export fn package_name() -> String:
     "path"
@@ -10,17 +9,17 @@ export fn package_name() -> String:
 export fn package_priority() -> String:
     "P0 - Launch critical"
 
-/// Planned primitives, in contract order.
+/// Public primitives, in contract order.
 export fn capabilities() -> [String]:
     [
-        "Path",
+        "Path (validated String newtype)",
+        "new / is_valid / display / equals",
         "join / parent / file_name / stem / extension",
         "is_absolute / is_relative",
         "normalize",
         "components",
         "with_extension",
-        "display",
-        "separator()"
+        "separator() / alternate_separator()"
     ]
 
 export fn capability_count() -> Int:

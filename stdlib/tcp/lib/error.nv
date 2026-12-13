@@ -1,0 +1,52 @@
+//! error - the structured failure of a TCP operation.
+//!
+//! `TcpError` records the stage and a human-readable reason. Capability
+//! failures are never disguised as I/O errors: `error_is_capability` is
+//! true exactly when the runtime lacks the socket primitive.
+
+/// One TCP failure.
+export struct TcpError:
+    stage: String
+    message: String
+
+/// Address parsing or validation failed.
+export fn stage_address() -> String:
+    "address"
+
+/// The runtime has no socket builtin.
+export fn stage_capability() -> String:
+    "capability"
+
+/// The stream or listener is in the wrong lifecycle state.
+export fn stage_state() -> String:
+    "state"
+
+/// A timeout value or timeout event.
+export fn stage_timeout() -> String:
+    "timeout"
+
+/// A buffer operation failed.
+export fn stage_buffer() -> String:
+    "buffer"
+
+/// Build an error from a stage and a message.
+export fn tcp_error(stage: String, message: String) -> TcpError:
+    TcpError { stage: stage, message: message }
+
+/// The stage that failed.
+export fn error_stage(error: TcpError) -> String:
+    error.stage
+
+/// The explanation.
+export fn error_message(error: TcpError) -> String:
+    error.message
+
+/// Stable one-line rendering for logs and exact test assertions.
+export fn error_describe(error: TcpError) -> String:
+    let stage_name = error.stage
+    let detail = error.message
+    "tcp[{stage_name}]: {detail}"
+
+/// True when the failure is a missing host capability.
+export fn error_is_capability(error: TcpError) -> Bool:
+    error.stage == stage_capability()

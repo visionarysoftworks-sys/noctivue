@@ -1,0 +1,78 @@
+//! Deterministic reports over a suite.
+
+import case
+import suite
+import text
+
+/// Counts and the names of failed cases, in suite order.
+export struct TestReport:
+    passed: Int
+    failed: Int
+    skipped: Int
+    failures: [String]
+
+/// Run every case.
+///
+/// Contract name, but the toolchain has a built-in `run(component)` that
+/// shadows any user function named `run` at call sites. Call `run_suite`
+/// instead; this function exists to keep the declared surface complete.
+export fn run(value: suite::TestSuite) -> TestReport:
+    run_suite(value)
+
+/// Callable form of `run`.
+export fn run_suite(value: suite::TestSuite) -> TestReport:
+    run_filtered(value, "")
+
+/// Run the cases whose name contains `filter` (the empty filter matches
+/// everything).
+///
+/// A case is counted as skipped when its name starts with the reserved
+/// skip marker, otherwise as passed or failed from its flag. Failed names
+/// are appended to `failures` in suite order, so the report is stable.
+export fn run_filtered(value: suite::TestSuite, filter: String) -> TestReport:
+    var passed = 0
+    var failed = 0
+    var skipped = 0
+    var failures: [String] = []
+    var i = 0
+    while i < value.cases.length:
+        let item = value.cases[i]
+        if text::text_contains(item.name, filter):
+            if case::is_skipped(item):
+                skipped = skipped + 1
+            else:
+                if item.passed:
+                    passed = passed + 1
+                else:
+                    failed = failed + 1
+                    failures = list_append_builtin(failures, item.name)
+        i = i + 1
+    let report = TestReport { passed: passed, failed: failed, skipped: skipped, failures: failures }
+    report
+
+/// True when nothing failed (skips do not fail a run).
+export fn is_success(report: TestReport) -> Bool:
+    report.failed == 0
+
+/// `"PASS"` when nothing failed, `"FAIL"` otherwise.
+export fn report_status(report: TestReport) -> String:
+    if report.failed == 0:
+        "PASS"
+    else:
+        "FAIL"
+
+/// Stable summary: a status line, then one line per failure.
+///
+/// ```
+/// PASS: 2 passed, 0 failed, 1 skipped
+/// FAIL: 1 passed, 1 failed, 0 skipped
+///   failed: rejects duplicates
+/// ```
+export fn summarize(report: TestReport) -> String:
+    let status = report_status(report)
+    var out = "{status}: {report.passed} passed, {report.failed} failed, {report.skipped} skipped"
+    var i = 0
+    while i < report.failures.length:
+        out = out + "\n  failed: " + report.failures[i]
+        i = i + 1
+    out

@@ -1,8 +1,7 @@
-//! Instant - declared foundation surface.
+//! instant/api - package metadata for the `instant` stdlib package.
 //!
-//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
-//! planned primitive list; implementations land here module by module and the
-//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+//! `capabilities` is the machine-readable copy of the implemented primitive
+//! list; the contract is frozen in `docs/STDLIB_FOUNDATION.md`.
 
 export fn package_name() -> String:
     "instant"
@@ -10,15 +9,15 @@ export fn package_name() -> String:
 export fn package_priority() -> String:
     "P2 - Post-launch / specialist"
 
-/// Planned primitives, in contract order.
+/// Implemented primitives, in contract order.
 export fn capabilities() -> [String]:
     [
-        "Instant",
-        "now()",
-        "add(duration) / subtract(duration)",
-        "duration_since(other)",
-        "compare",
-        "is_before / is_after"
+        "Instant \{ ticks \} (one tick = one nanosecond)",
+        "now(clock_ticks) / from_ticks / ticks",
+        "add(instant, duration) / subtract(instant, duration) (checked)",
+        "duration_since(later, earlier) -> Result<Duration, String>",
+        "compare / is_before / is_after",
+        "local Duration mirror + checked nanosecond conversion"
     ]
 
 export fn capability_count() -> Int:

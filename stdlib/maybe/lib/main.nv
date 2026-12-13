@@ -1,7 +1,15 @@
-//! `maybe` public surface. Import this barrel, not `api` directly.
+//! `maybe` public surface. Import this barrel, not a module directly.
+//!
+//! - `value`: the `Maybe` type, constructors, predicates, option and
+//!   sentinel conversions, and canonical text;
+//! - `combinators`: `map_int`, `map_string`, `and_then_int`,
+//!   `and_then_string`, `or_else`, `coalesce_int`, `coalesce_string`;
+//! - `api`: package metadata and the machine-readable surface.
 //!
 //! No renderer, platform adapter, or global state lives here.
 
 import api
+import combinators
+import value
 
 export *

@@ -1,0 +1,43 @@
+//! Number formatting: grouping per documented locale policy, signs and
+//! the `Int` extremes.
+
+import format
+import locale_core
+
+fn parse_or_panic(tag: String) -> locale_core::Locale:
+    match locale_core::parse(tag):
+        Ok(value): value
+        Err(e): panic("parse {tag}: {e}")
+
+fn expect(tag: String, value: Int, wanted: String):
+    let location = parse_or_panic(tag)
+    let actual = format::format_number(value, location)
+    assert(actual == wanted, "{tag} {value}: expected `{wanted}`, got `{actual}`")
+
+fn main():
+    expect("en-US", 0, "0")
+    expect("en-US", 7, "7")
+    expect("en-US", 999, "999")
+    expect("en-US", 1000, "1,000")
+    expect("en-US", 1234567, "1,234,567")
+    expect("en-US", 0 - 1234567, "-1,234,567")
+    expect("ja-JP", 1234567, "1,234,567")
+
+    expect("de-DE", 1234567, "1.234.567")
+    expect("es-ES", 1234567, "1.234.567")
+    expect("it-IT", 1234567, "1.234.567")
+
+    expect("fr-FR", 1234567, "1 234 567")
+    expect("sv-SE", 1234567, "1 234 567")
+
+    // Indian grouping: last three digits, then groups of two.
+    expect("en-IN", 1234567, "12,34,567")
+    expect("hi-IN", 12345678, "1,23,45,678")
+    expect("en-IN", 999, "999")
+    expect("en-IN", 1000, "1,000")
+    expect("en-IN", 0 - 1234567, "-12,34,567")
+
+    // The two extremes of Int.
+    expect("en-US", 9223372036854775807, "9,223,372,036,854,775,807")
+    expect("en-US", 0 - 9223372036854775807 - 1, "-9,223,372,036,854,775,808")
+    println("format tests passed")

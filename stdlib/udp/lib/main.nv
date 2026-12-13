@@ -1,7 +1,34 @@
-//! `udp` public surface. Import this barrel, not `api` directly.
+//! `udp` public surface. Import this barrel, not a module directly.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! The barrel re-exports these namespaces and their items:
+//!
+//! - `address` - `UdpAddress`, `new_address`, `parse_address`,
+//!   `render_address`, `validate_address`, `address_host`,
+//!   `address_port`, `address_is_ephemeral`, `address_is_sendable`,
+//!   `address_equals`;
+//! - `capability` - `SocketCapability`, `socket_capability`,
+//!   `socket_available`, `socket_status`, `required_socket_builtins`,
+//!   `available_socket_builtins`, `missing_socket_builtins`,
+//!   `capability_error`, `describe_capability`;
+//! - `socket` - `UdpSocket`, `ReceivedDatagram`, `bind`, `bind_host`,
+//!   `send_to`, `recv_from`, `set_timeout`, `close`, `local_addr`,
+//!   `unavailable_socket`, `socket_state`, `socket_is_bound`,
+//!   `socket_is_closed`, `describe_socket`, `max_datagram_size`;
+//! - `error` - `UdpError`, the `stage_*` names, `udp_error`,
+//!   `error_stage`, `error_message`, `error_describe`,
+//!   `error_is_capability`;
+//! - `api` - `package_name`, `package_priority`, `capabilities`,
+//!   `capability_count`.
+//!
+//! This runtime has no UDP socket builtin. `bind` therefore returns an
+//! explicit capability error, and `send_to` / `recv_from` never pretend
+//! a datagram moved.
 
+import address
 import api
+import capability
+import error
+import socket
+import text
 
 export *

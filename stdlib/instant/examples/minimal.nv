@@ -1,0 +1,46 @@
+//! Minimal `instant` usage: take readings, add and subtract spans, measure
+//! the span between two readings. Run from the package root:
+//! `noct run examples/minimal.nv`.
+
+import instant
+
+fn make_span(nanos: Int) -> instant::Duration:
+    match instant::duration_from_nanos(nanos):
+        Ok(value): value
+        Err(e): panic("expected {nanos}ns to be valid: {e}")
+
+fn show(label: String, reading: instant::Instant):
+    let count = instant::ticks(reading)
+    println("{label}: {count} ticks")
+
+fn main():
+    let start = instant::now(0)
+    show("start", start)
+
+    let quarter = make_span(250_000_000)
+    let moved = instant::add(start, quarter)
+    match moved:
+        Ok(later): show("after 250ms", later)
+        Err(e): println("add failed: {e}")
+
+    let later = instant::from_ticks(1_500_000_000)
+    let elapsed = instant::duration_since(later, start)
+    match elapsed:
+        Ok(span):
+            let seconds = instant::duration_seconds(span)
+            let nanos = instant::duration_nanos(span)
+            println("elapsed: {seconds}s {nanos}ns")
+        Err(e):
+            println("duration_since failed: {e}")
+
+    let backwards = instant::duration_since(start, later)
+    match backwards:
+        Ok(_): println("unexpected: backwards span succeeded")
+        Err(e): println("backwards span rejected: {e}")
+
+    let order = instant::compare(start, later)
+    println("compare(start, later): {order}")
+    let before = instant::is_before(start, later)
+    let after = instant::is_after(start, later)
+    println("start before later: {before}")
+    println("start after later: {after}")

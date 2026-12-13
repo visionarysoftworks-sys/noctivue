@@ -1,0 +1,47 @@
+//! Suite contract: emptiness, append, duplicate rejection and
+//! immutability.
+
+import case
+import suite
+
+fn make(name: String, passed: Bool) -> case::TestCase:
+    match case::test_case(name, passed):
+        Ok(item): item
+        Err(e): panic("expected a valid case: {e}")
+
+fn expect_add(value: suite::TestSuite, item: case::TestCase) -> suite::TestSuite:
+    match suite::add(value, item):
+        Ok(next): next
+        Err(e): panic("expected the add to succeed: {e}")
+
+fn test_empty():
+    let value = suite::empty_suite()
+    assert(value.cases.length == 0, "an empty suite has no cases")
+    assert(!suite::contains_name(value, "anything"), "an empty suite contains nothing")
+
+fn test_add():
+    let empty = suite::empty_suite()
+    let one = expect_add(empty, make("first", true))
+    assert(one.cases.length == 1, "one case")
+    assert(one.cases[0].name == "first", "the case is stored")
+    let two = expect_add(one, make("second", false))
+    assert(two.cases.length == 2, "two cases")
+    assert(two.cases[1].name == "second", "appended at the end")
+    assert(suite::contains_name(two, "first"), "the first case is still there")
+    assert(empty.cases.length == 0, "add does not mutate the input")
+
+fn test_duplicate():
+    let value = expect_add(suite::empty_suite(), make("same", true))
+    match suite::add(value, make("same", false)):
+        Ok(_): panic("duplicate names must be rejected")
+        Err(e): assert(e.length > 0, "a duplicate has a message")
+    let skipped = case::skip("same", "reason")
+    match suite::add(value, skipped):
+        Ok(next): assert(next.cases.length == 2, "a skip has a distinct full name")
+        Err(e): panic("the skip name differs: {e}")
+
+fn main():
+    test_empty()
+    test_add()
+    test_duplicate()
+    println("suite tests passed")

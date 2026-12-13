@@ -1,0 +1,65 @@
+//! Parse/render contract: canonicalization, accepted shapes, rejected
+//! shapes, validation and the documented default locale.
+
+import locale_core
+
+fn expect_render(input: String, wanted: String):
+    match locale_core::parse(input):
+        Ok(value):
+            let actual = locale_core::render(value)
+            assert(actual == wanted, "parse {input}: expected {wanted}, got {actual}")
+        Err(e):
+            panic("parse {input}: unexpected error: {e}")
+
+fn expect_error(input: String):
+    match locale_core::parse(input):
+        Ok(value):
+            let actual = locale_core::render(value)
+            panic("parse {input}: expected an error, got {actual}")
+        Err(e):
+            assert(e.length > 0, "error message for {input} must not be empty")
+
+fn main():
+    expect_render("en-US", "en-US")
+    expect_render("en", "en")
+    expect_render("EN-us", "en-US")
+    expect_render("zh-Hans-CN", "zh-Hans-CN")
+    expect_render("zh-hans-cn", "zh-Hans-CN")
+    expect_render("sr-Latn-RS", "sr-Latn-RS")
+    expect_render("es-419", "es-419")
+    expect_render("fr", "fr")
+    expect_render("de-DE", "de-DE")
+
+    expect_error("")
+    expect_error("e")
+    expect_error("english")
+    expect_error("en_US")
+    expect_error("en--US")
+    expect_error("en-US-Latn")
+    expect_error("en-US-US")
+    expect_error("en-Hans-Hans")
+    expect_error("en-USA")
+    expect_error("en-12")
+    expect_error("123")
+    expect_error("en-")
+    expect_error(" en-US")
+
+    assert(locale_core::is_valid("en-US"), "is_valid en-US")
+    assert(locale_core::is_valid("zh-Hans-CN"), "is_valid zh-Hans-CN")
+    assert(!locale_core::is_valid("en_US"), "invalid en_US")
+    assert(!locale_core::is_valid(""), "invalid empty tag")
+
+    let fallback = locale_core::default_locale()
+    let rendered = locale_core::render(fallback)
+    assert(rendered == "en-US", "default locale is en-US")
+
+    // validate accepts a canonical literal and rejects a malformed one.
+    let good = locale_core::Locale { language: "pt", script: "", region: "BR" }
+    match locale_core::validate(good):
+        Ok(_): assert(true, "pt-BR validates")
+        Err(e): panic("pt-BR should validate: {e}")
+    let bad = locale_core::Locale { language: "PT", script: "", region: "br" }
+    match locale_core::validate(bad):
+        Ok(_): panic("PT-br must not validate")
+        Err(_): assert(true, "PT-br rejected")
+    println("parse tests passed")

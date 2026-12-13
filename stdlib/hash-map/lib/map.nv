@@ -1,0 +1,322 @@
+//! Hash map from `String` keys to `Int` values with open addressing.
+//!
+//! The language does not reliably monomorphise generic functions, so the
+//! package is **monomorphic**: `HashMap` is exactly `String -> Int`
+//! (`HashMap<K, V>` in the blueprint). The hash is implemented locally in
+//! [`hash`](hash.nv) (FNV-1a 32) so the package is self-contained.
+//!
+//! ## Layout
+//!
+//! A map is a flat list of slots. Each slot is either empty or holds the full
+//! 32-bit hash, the key and the value. A key is placed at
+//! `hash % capacity`; on a collision the table probes linearly
+//! (`index + 1 mod capacity`) until it finds the key or an empty slot.
+//!
+//! Because the hash is stored with the entry, collision statistics can be
+//! computed after the fact: an entry's probe distance is how far it sits from
+//! its ideal bucket.
+//!
+//! ## Value semantics
+//!
+//! A map is a plain value: every operation returns a fresh map and never
+//! changes its input. `remove` returns a carrier struct ([`Removed`]) instead
+//! of a tuple because the language has no tuple destructuring.
+//!
+//! ## Deletion
+//!
+//! There are no tombstones: `remove` rebuilds the table at the same capacity
+//! from the surviving entries. Probe chains therefore never accumulate
+//! deleted markers, at the cost of an O(n) removal.
+//!
+//! ## Growth
+//!
+//! The table starts at [`default_capacity`] (8) and doubles when inserting
+//! would push the load factor above 75%. A rebuild reinserts every entry into
+//! a fresh table, so clusters stay short and probe loops always terminate at
+//! an empty slot.
+//!
+//! ## Complexity
+//!
+//! | operation | average | worst |
+//! | --- | --- | --- |
+//! | `insert`, `get`, `contains_key`, `remove` | O(1) | O(n) |
+//! | `length`, `is_empty`, `capacity` | O(1) | O(1) |
+//! | `keys`, `values`, `entries`, `collisions`, `clear` | O(n) | O(n) |
+//!
+//! The empty key `""` is a valid key like any other. Iteration order is slot
+//! order, which is deterministic for a given operation history but is not
+//! insertion order and is not part of the contract.
+
+import hash
+
+/// One table slot: empty, or an occupied entry with its cached hash.
+export struct Slot:
+    occupied: Bool
+    hash: Int
+    key: String
+    value: Int
+
+/// A `String -> Int` hash map.
+export struct HashMap:
+    slots: [Slot]
+
+/// A key/value pair produced by `entries`.
+export struct Entry:
+    key: String
+    value: Int
+
+/// A value removed from a map, plus the shortened map.
+export struct Removed:
+    value: Int
+    map: HashMap
+
+/// Probe statistics for one map snapshot.
+export struct CollisionStats:
+    capacity: Int
+    length: Int
+    colliding_keys: Int
+    total_probe_distance: Int
+    max_probe_distance: Int
+    load_percent: Int
+
+/// Capacity used when none is requested.
+export fn default_capacity() -> Int:
+    8
+
+/// An empty map at `capacity`, or at the default capacity when the request
+/// is smaller than 8.
+export fn with_capacity(capacity: Int) -> HashMap:
+    var requested = capacity
+    if requested < default_capacity():
+        requested = default_capacity()
+    HashMap { slots: empty_slots(requested) }
+
+/// An empty map at the default capacity.
+export fn new() -> HashMap:
+    with_capacity(default_capacity())
+
+/// Number of stored entries.
+export fn length(map: HashMap) -> Int:
+    occupied_count(map.slots)
+
+/// True when no entry is stored.
+export fn is_empty(map: HashMap) -> Bool:
+    length(map) == 0
+
+/// Number of slots (the capacity).
+export fn capacity(map: HashMap) -> Int:
+    map.slots.length
+
+/// Insert or replace `key`, growing the table when the load factor would
+/// exceed 75%.
+export fn insert(map: HashMap, key: String, value: Int) -> HashMap:
+    let slots = map.slots
+    let slot_count = slots.length
+    let key_hash = hash::hash_string(key)
+    let existing = find_index(slots, key_hash, key)
+    if existing >= 0:
+        let old_hash = slots[existing].hash
+        let old_key = slots[existing].key
+        var updated = slots
+        updated[existing] = Slot { occupied: true, hash: old_hash, key: old_key, value: value }
+        HashMap { slots: updated }
+    else:
+        let count = occupied_count(slots)
+        var next_capacity = slot_count
+        if (count + 1) * 4 > slot_count * 3:
+            next_capacity = slot_count * 2
+        var grown = rebuild(slots, next_capacity)
+        let target = free_index(grown, key_hash % next_capacity)
+        grown[target] = Slot { occupied: true, hash: key_hash, key: key, value: value }
+        HashMap { slots: grown }
+
+/// Value stored under `key`, or `None`.
+export fn get(map: HashMap, key: String) -> Option<Int>:
+    let slots = map.slots
+    let slot_count = slots.length
+    let key_hash = hash::hash_string(key)
+    var index = key_hash % slot_count
+    var probe = 0
+    var done = false
+    var found = false
+    var result = 0
+    while !done && probe < slot_count:
+        let slot = slots[index]
+        if !slot.occupied:
+            done = true
+        else:
+            if slot.key == key:
+                found = true
+                result = slot.value
+                done = true
+            else:
+                index = (index + 1) % slot_count
+                probe = probe + 1
+    if found:
+        Some(result)
+    else:
+        None
+
+/// True when `key` is stored.
+export fn contains_key(map: HashMap, key: String) -> Bool:
+    match get(map, key):
+        Some(_): true
+        None: false
+
+/// Remove `key`, returning its value and the shortened map.
+export fn remove(map: HashMap, key: String) -> Option<Removed>:
+    let slots = map.slots
+    let slot_count = slots.length
+    let key_hash = hash::hash_string(key)
+    let index = find_index(slots, key_hash, key)
+    if index < 0:
+        None
+    else:
+        let value = slots[index].value
+        var remaining: [Slot] = []
+        var i = 0
+        while i < slot_count:
+            if i != index:
+                remaining = list_append_builtin(remaining, slots[i])
+            i = i + 1
+        let rebuilt = rebuild(remaining, slot_count)
+        let shorter = HashMap { slots: rebuilt }
+        let removed = Removed { value: value, map: shorter }
+        Some(removed)
+
+/// Every key, in slot order.
+export fn keys(map: HashMap) -> [String]:
+    var out: [String] = []
+    for slot in map.slots:
+        if slot.occupied:
+            out = list_append_builtin(out, slot.key)
+    out
+
+/// Every value, in slot order.
+export fn values(map: HashMap) -> [Int]:
+    var out: [Int] = []
+    for slot in map.slots:
+        if slot.occupied:
+            out = list_append_builtin(out, slot.value)
+    out
+
+/// Every key/value pair, in slot order.
+export fn entries(map: HashMap) -> [Entry]:
+    var out: [Entry] = []
+    for slot in map.slots:
+        if slot.occupied:
+            let entry = Entry { key: slot.key, value: slot.value }
+            out = list_append_builtin(out, entry)
+    out
+
+/// Drop every entry, keeping the capacity.
+export fn clear(map: HashMap) -> HashMap:
+    let slot_count = map.slots.length
+    HashMap { slots: empty_slots(slot_count) }
+
+/// Probe statistics for the current table.
+///
+/// `colliding_keys` counts entries that are not in their ideal bucket,
+/// `total_probe_distance` sums their distances and `max_probe_distance` is
+/// the longest chain. `load_percent` is `length * 100 / capacity`.
+export fn collisions(map: HashMap) -> CollisionStats:
+    let slots = map.slots
+    let slot_count = slots.length
+    var count = 0
+    var colliding = 0
+    var total = 0
+    var longest = 0
+    var index = 0
+    while index < slot_count:
+        let slot = slots[index]
+        if slot.occupied:
+            count = count + 1
+            let ideal = slot.hash % slot_count
+            var distance = index - ideal
+            if distance < 0:
+                distance = distance + slot_count
+            if distance > 0:
+                colliding = colliding + 1
+            total = total + distance
+            if distance > longest:
+                longest = distance
+        index = index + 1
+    var load = 0
+    if slot_count > 0:
+        load = count * 100 / slot_count
+    CollisionStats {
+        capacity: slot_count,
+        length: count,
+        colliding_keys: colliding,
+        total_probe_distance: total,
+        max_probe_distance: longest,
+        load_percent: load,
+    }
+
+// ── internals ───────────────────────────────────────────────────────────────
+
+fn empty_slot() -> Slot:
+    Slot { occupied: false, hash: 0, key: "", value: 0 }
+
+fn empty_slots(count: Int) -> [Slot]:
+    var slots: [Slot] = []
+    var i = 0
+    while i < count:
+        slots = list_append_builtin(slots, empty_slot())
+        i = i + 1
+    slots
+
+fn occupied_count(slots: [Slot]) -> Int:
+    var count = 0
+    for slot in slots:
+        if slot.occupied:
+            count = count + 1
+    count
+
+/// Index of `key` in the probe chain, or -1.
+fn find_index(slots: [Slot], key_hash: Int, key: String) -> Int:
+    let slot_count = slots.length
+    var index = key_hash % slot_count
+    var probe = 0
+    var done = false
+    var found = -1
+    while !done && probe < slot_count:
+        let slot = slots[index]
+        if !slot.occupied:
+            done = true
+        else:
+            if slot.key == key:
+                found = index
+                done = true
+            else:
+                index = (index + 1) % slot_count
+                probe = probe + 1
+    found
+
+/// First empty slot at or after `start`, wrapping around.
+fn free_index(slots: [Slot], start: Int) -> Int:
+    let slot_count = slots.length
+    var index = start
+    var placed = false
+    while !placed:
+        if !slots[index].occupied:
+            placed = true
+        else:
+            index = (index + 1) % slot_count
+    index
+
+/// Reinsert every occupied slot into a fresh table of `capacity` slots.
+fn rebuild(slots: [Slot], capacity: Int) -> [Slot]:
+    var fresh = empty_slots(capacity)
+    for slot in slots:
+        if slot.occupied:
+            let key_hash = slot.hash
+            var index = key_hash % capacity
+            var placed = false
+            while !placed:
+                if !fresh[index].occupied:
+                    placed = true
+                else:
+                    index = (index + 1) % capacity
+            fresh[index] = Slot { occupied: true, hash: key_hash, key: slot.key, value: slot.value }
+    fresh

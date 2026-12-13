@@ -1,0 +1,29 @@
+//! Source kinds, budgets and descriptions.
+
+import source
+
+fn main():
+    // The system source is explicitly unavailable in this toolchain.
+    let system = source::system_source()
+    assert(source::is_system(system), "system kind")
+    assert(!source::is_available(system), "system is unavailable")
+    assert(source::source_name(system) == "system", "system name")
+    assert(source::describe_source(system) == "system (unavailable)", "system description")
+
+    // The deterministic test source is unlimited and available.
+    let test = source::test_source(7)
+    assert(!source::is_system(test), "test source is not system")
+    assert(source::is_available(test), "test source is available")
+    assert(source::remaining(test) == -1, "test source is unlimited")
+    assert(source::describe_source(test) == "deterministic (unlimited)", "test description")
+
+    // A limited source carries an explicit byte budget.
+    let limited = source::limited_source(7, 3)
+    assert(source::remaining(limited) == 3, "limited budget")
+    assert(source::is_available(limited), "limited source is available")
+    assert(source::describe_source(limited) == "deterministic (3 bytes left)", "limited description")
+
+    // Negative budgets are clamped to zero, never treated as unlimited.
+    let clamped = source::limited_source(7, -5)
+    assert(source::remaining(clamped) == 0, "negative budget clamps to zero")
+    assert(!source::is_available(clamped), "zero-budget source is unavailable")

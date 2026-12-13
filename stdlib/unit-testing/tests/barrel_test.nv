@@ -1,0 +1,34 @@
+//! Barrel contract: `lib/main.nv` re-exports every module flat while the
+//! module namespaces stay addressable.
+
+import main
+
+fn main():
+    let made = main::test_case("flat", true)
+    match made:
+        Ok(item):
+            assert(item.name == "flat", "flat test_case")
+            assert(!main::is_skipped(item), "a regular case is not skipped")
+            let built = main::empty_suite()
+            let added = main::add(built, item)
+            match added:
+                Ok(value):
+                    let full = main::run_suite(value)
+                    assert(full.passed == 1, "flat run_suite")
+                    assert(main::is_success(full), "flat is_success")
+                    assert(main::summarize(full) == "PASS: 1 passed, 0 failed, 0 skipped", "flat summarize")
+                Err(e): panic("flat add failed: {e}")
+        Err(e): panic("flat test_case failed: {e}")
+    let skipped = main::skip("flat skip", "reason")
+    assert(main::case::is_skipped(skipped), "namespace access through the barrel")
+    match main::temporary_directory("barrel"):
+        Ok(path): assert(path == "noct-test-tmp/barrel", "flat temporary_directory")
+        Err(e): panic("temporary_directory failed: {e}")
+    let pkg = main::api::package_name()
+    assert(pkg == "unit-testing", "package name through the barrel")
+    let caps = main::api::capabilities()
+    let count = main::api::capability_count()
+    assert(caps.length == count, "capability count")
+    let priority = main::api::package_priority()
+    assert(priority == "P0 - Launch critical", "package priority")
+    println("barrel: ok")

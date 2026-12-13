@@ -1,0 +1,144 @@
+//! address - `UdpAddress` and its parsing/validation.
+//!
+//! A UDP endpoint is a host plus a port:
+//!
+//! - the host is non-empty, control-free and space-free. It may be a DNS
+//!   name, an IPv4 literal, or an IPv6 literal (rendered in brackets);
+//! - the port is `0..=65535`. Port 0 means "ephemeral, for bind"; it is
+//!   not a destination.
+//!
+//! `parse_address` accepts `host:port` and `[ipv6]:port`.
+
+import error
+import text
+
+/// A validated UDP endpoint.
+export struct UdpAddress:
+    host: String
+    port: Int
+
+/// Build and validate an address.
+export fn new_address(host: String, port: Int) -> Result<UdpAddress, error::UdpError>:
+    if host.length == 0:
+        Err(addr_address_error("host must not be empty"))
+    else:
+        if text::uc_contains_control(host):
+            Err(addr_address_error("host must not contain control characters"))
+        else:
+            if text::uc_contains_space(host):
+                Err(addr_address_error("host must not contain spaces"))
+            else:
+                if port < 0:
+                    Err(addr_address_error("port must be in 0..=65535, got {port}"))
+                else:
+                    if port > 65535:
+                        Err(addr_address_error("port must be in 0..=65535, got {port}"))
+                    else:
+                        let built = UdpAddress { host: host, port: port }
+                        Ok(built)
+
+/// Re-check a hand-built address.
+export fn validate_address(address: UdpAddress) -> Result<UdpAddress, error::UdpError>:
+    new_address(address.host, address.port)
+
+/// Parse `host:port` or `[ipv6]:port`.
+export fn parse_address(text_value: String) -> Result<UdpAddress, error::UdpError>:
+    if text_value.length == 0:
+        Err(addr_address_error("address must not be empty"))
+    else:
+        let colon = text::uc_last_index_of(text_value, ':')
+        if colon < 0:
+            Err(addr_address_error("address must be host:port"))
+        else:
+            let bracketed = text_value[0] == '['
+            if bracketed:
+                let close = text::uc_last_index_of(text_value, ']')
+                if close < 0:
+                    Err(addr_address_error("missing ] in bracketed address"))
+                else:
+                    if close > colon:
+                        Err(addr_address_error("missing :port after ]"))
+                    else:
+                        let separator = text::uc_slice_bytes(text_value, close + 1, close + 2)
+                        if separator != ":":
+                            Err(addr_address_error("expected : after ]"))
+                        else:
+                            let host = text::uc_slice_bytes(text_value, 1, close)
+                            match addr_parse_port(text_value, close + 2):
+                                Ok(port): new_address(host, port)
+                                Err(failure): Err(failure)
+            else:
+                let host = text::uc_slice_bytes(text_value, 0, colon)
+                match addr_parse_port(text_value, colon + 1):
+                    Ok(port): new_address(host, port)
+                    Err(failure): Err(failure)
+
+/// Render an address; an IPv6 host is bracketed.
+export fn render_address(address: UdpAddress) -> String:
+    let host = address.host
+    let port = address.port
+    if text::uc_contains(host, ":"):
+        "[{host}]:{port}"
+    else:
+        "{host}:{port}"
+
+/// The host part.
+export fn address_host(address: UdpAddress) -> String:
+    address.host
+
+/// The port part.
+export fn address_port(address: UdpAddress) -> Int:
+    address.port
+
+/// True when the port is 0: bind may choose one, sending may not.
+export fn address_is_ephemeral(address: UdpAddress) -> Bool:
+    address.port == 0
+
+/// True when the address has a concrete destination port.
+export fn address_is_sendable(address: UdpAddress) -> Bool:
+    address.port > 0
+
+/// Field-by-field equality.
+export fn address_equals(a: UdpAddress, b: UdpAddress) -> Bool:
+    var same = a.host == b.host
+    same = same && a.port == b.port
+    same
+
+// ── internal helpers ─────────────────────────────────────────────────────
+
+/// INTERNAL - an address-stage error.
+export fn addr_address_error(message: String) -> error::UdpError:
+    error::udp_error(error::stage_address(), message)
+
+/// INTERNAL - parse the decimal port that starts at byte `start`.
+export fn addr_parse_port(text_value: String, start: Int) -> Result<Int, error::UdpError>:
+    var index = 0
+    var position = 0
+    var value = 0
+    var digits = 0
+    var overflow = false
+    var bad = false
+    while position < text_value.length:
+        let c = text_value[index]
+        let width = "{c}".length
+        if position >= start:
+            let digit = text::uc_digit_value(c)
+            if digit < 0:
+                bad = true
+            else:
+                digits = digits + 1
+                value = value * 10 + digit
+                if value > 65535:
+                    overflow = true
+        position = position + width
+        index = index + 1
+    if bad:
+        Err(addr_address_error("port must be decimal digits"))
+    else:
+        if digits == 0:
+            Err(addr_address_error("port is missing"))
+        else:
+            if overflow:
+                Err(addr_address_error("port must be in 0..=65535"))
+            else:
+                Ok(value)

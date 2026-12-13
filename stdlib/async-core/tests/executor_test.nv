@@ -1,0 +1,109 @@
+//! Executor: spawning, polling, joining, cancellation and the modeled
+//! scheduling primitives.
+//!
+//! `Executor` is move-only, so every operation consumes it. Read-only
+//! accessors (`task_count`, `describe_executor`) are therefore terminal reads
+//! and each phase builds a fresh executor.
+
+import executor
+import tasks
+
+fn main():
+    // Spawning assigns increasing ids and preserves order.
+    let first = executor::spawn_task(executor::new_executor(), 10)
+    let first_id = first.id
+    let second = executor::spawn_task(first.executor, 20)
+    let second_id = second.id
+    assert(first_id == 0, "the first id is 0")
+    assert(second_id == 1, "the second id is 1")
+    let described = executor::describe_executor(second.executor)
+    assert(described == "Executor(2 tasks: pending, pending; next id 2)", "describe pending")
+
+    // poll runs exactly one pending task, in order.
+    let poll_first = executor::spawn_task(executor::new_executor(), 10)
+    let poll_second = executor::spawn_task(poll_first.executor, 20)
+    let polled = executor::poll(poll_second.executor)
+    assert(polled.ran, "poll ran a task")
+    assert(polled.id == 0, "poll ran the first pending task")
+    let joined = executor::join_keep(polled.executor, 0)
+    let joined_ex = joined.executor
+    match joined.result:
+        Ok(value): assert(value == 10, "joined the first result")
+        Err(e): panic("expected task 0 to be done: {e}")
+
+    match executor::join(joined_ex, 1):
+        Ok(_): panic("a pending task must not join")
+        Err(e): assert(e.length > 0, "pending join message")
+    match executor::join(executor::new_executor(), 99):
+        Ok(_): panic("an unknown id must not join")
+        Err(e): assert(e.length > 0, "unknown join message")
+
+    // poll_all drains every pending task.
+    let drained = executor::poll_all(executor::new_executor())
+    assert(executor::task_count(drained) == 0, "empty poll_all")
+
+    let batch_first = executor::spawn_task(executor::new_executor(), 1)
+    let batch = executor::spawn_task(batch_first.executor, 2)
+    let finished_ex = executor::poll_all(batch.executor)
+    match executor::join(finished_ex, 0):
+        Ok(value): assert(value == 1, "poll_all finished task 0")
+        Err(e): panic("task 0: {e}")
+
+    // Cancellation.
+    let work_first = executor::spawn_task(executor::new_executor(), 5)
+    let work = executor::spawn_task(work_first.executor, 6)
+    match executor::cancel_task(work.executor, 0):
+        Ok(cancelled_ex):
+            let cancelled_join = executor::join_keep(cancelled_ex, 0)
+            let cancelled_again = cancelled_join.executor
+            match cancelled_join.result:
+                Ok(_): panic("a cancelled task must not join")
+                Err(e): assert(e.length > 0, "cancelled join message")
+            match executor::cancel_task(cancelled_again, 0):
+                Ok(twice):
+                    let shown = executor::describe_executor(twice)
+                    assert(shown == "Executor(2 tasks: cancelled, pending; next id 2)", "describe cancelled")
+                Err(e): panic("cancel twice: {e}")
+        Err(e): panic("cancel: {e}")
+
+    // A done task cannot be cancelled.
+    let done_first = executor::spawn_task(executor::new_executor(), 3)
+    let done_ex = executor::poll_all(done_first.executor)
+    match executor::cancel_task(done_ex, 0):
+        Ok(_): panic("a done task must not cancel")
+        Err(e): assert(e.length > 0, "done cancel message")
+    match executor::cancel_task(executor::new_executor(), 9):
+        Ok(_): panic("an unknown id must not cancel")
+        Err(e): assert(e.length > 0, "unknown cancel message")
+
+    // await_task polls until the target is terminal.
+    let await_first = executor::spawn_task(executor::new_executor(), 7)
+    let awaited = executor::await_task(await_first.executor, 0)
+    match awaited:
+        Ok(value): assert(value == 7, "await_task returns the result")
+        Err(e): panic("await_task: {e}")
+    match executor::await_task(executor::new_executor(), 9):
+        Ok(_): panic("an unknown id must not await")
+        Err(e): assert(e.length > 0, "unknown await message")
+
+    // block_on completes a task in the value model.
+    match executor::block_on(tasks::new_task(0, 11)):
+        Ok(value): assert(value == 11, "block_on pending")
+        Err(e): panic("block_on pending: {e}")
+    match executor::block_on(tasks::task_with(0, tasks::done(), 12)):
+        Ok(value): assert(value == 12, "block_on done")
+        Err(e): panic("block_on done: {e}")
+    match executor::block_on(tasks::task_with(0, tasks::cancelled(), 13)):
+        Ok(_): panic("block_on must reject a cancelled task")
+        Err(e): assert(e.length > 0, "block_on cancelled message")
+
+    // yield_now and sleep are modeled no-ops.
+    let point = executor::yield_now()
+    assert(executor::is_ready(point), "yield_now is ready to resume")
+    let sleep_first = executor::spawn_task(executor::new_executor(), 1)
+    let slept = executor::sleep(sleep_first.executor, 100)
+    assert(executor::task_count(slept) == 1, "sleep keeps the executor")
+    let slept_negative = executor::sleep(executor::new_executor(), 0 - 1)
+    assert(executor::task_count(slept_negative) == 0, "a negative sleep is a no-op")
+
+    println("executor tests passed")

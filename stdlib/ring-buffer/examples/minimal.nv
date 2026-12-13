@@ -1,0 +1,33 @@
+//! Minimal `ring-buffer` usage: fixed capacity, overwrite-oldest, pop order.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import ring_buffer
+
+fn open(capacity: Int) -> ring_buffer::RingBuffer:
+    match ring_buffer::new(capacity):
+        Ok(value): value
+        Err(e): panic("capacity rejected: {e}")
+
+fn main():
+    var buffer = open(3)
+    buffer = ring_buffer::push(buffer, 1)
+    buffer = ring_buffer::push(buffer, 2)
+    buffer = ring_buffer::push(buffer, 3)
+    let full = ring_buffer::is_full(buffer)
+    println("full {full}")
+    buffer = ring_buffer::push(buffer, 4)
+    println("after overwrite length {ring_buffer::length(buffer)}")
+    match ring_buffer::oldest(buffer):
+        Some(v): println("oldest {v}")
+        None: println("oldest none")
+    match ring_buffer::newest(buffer):
+        Some(v): println("newest {v}")
+        None: println("newest none")
+    match ring_buffer::pop(buffer):
+        Some(popped):
+            println("popped {popped.value}")
+            buffer = popped.buffer
+        None: println("empty")
+    match ring_buffer::new(0):
+        Ok(_): println("unexpected success")
+        Err(e): println("expected error: {e}")

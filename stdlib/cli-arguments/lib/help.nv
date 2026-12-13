@@ -1,0 +1,41 @@
+//! cli-arguments/help - deterministic help text from a schema.
+//!
+//! The text is a pure function of the ordered specs: same schema, same
+//! output, every run. There is no program name in an [`spec::ArgSpec`], so
+//! the usage line uses the generic `program` placeholder; callers that
+//! know their binary name can prepend their own line.
+
+import spec
+import text
+
+/// Render the option summary.
+///
+/// ```text
+/// Usage: program [options]
+///
+/// Options:
+///   -n, --name <value>  (required)
+///   -v, --verbose
+/// ```
+///
+/// An empty `short` omits the `-x, ` prefix; `(required)` is appended for
+/// required options; `<value>` for options that take a value.
+export fn help_text(specs: spec::Specs) -> String:
+    var lines: [String] = []
+    lines = list_append_builtin(lines, "Usage: program [options]")
+    lines = list_append_builtin(lines, "")
+    lines = list_append_builtin(lines, "Options:")
+    var i = 0
+    while i < specs.specs.length:
+        let item = specs.specs[i]
+        var line = "  "
+        if item.short != "":
+            line = line + "-" + item.short + ", "
+        line = line + "--" + item.long
+        if item.takes_value:
+            line = line + " <value>"
+        if item.required:
+            line = line + "  (required)"
+        lines = list_append_builtin(lines, line)
+        i = i + 1
+    text::text_join(lines, "\n")

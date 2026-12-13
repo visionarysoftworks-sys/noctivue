@@ -1,0 +1,89 @@
+//! map, map_error, unwrap_or, and merge precedence.
+
+import combinators
+import value
+
+fn double(x: Int) -> Int:
+    x * 2
+
+fn exclaim(text: String) -> String:
+    text + "!"
+
+fn main():
+    match combinators::map(double, value::success(2)):
+        Success(number): assert(number == 4, "map maps the success payload")
+        _: assert(false, "map lost a success")
+    match combinators::map(double, value::failure(2, "e")):
+        Failure(number, error):
+            assert(number == 4, "map maps the failure payload")
+            assert(error == "e", "map keeps the failure error")
+        _: assert(false, "map changed the failure state")
+    match combinators::map(double, value::cancelled(4, "r")):
+        Cancelled(number, reason):
+            assert(number == 8, "map maps the cancelled payload")
+            assert(reason == "r", "map keeps the cancellation reason")
+        _: assert(false, "map changed the cancelled state")
+    match combinators::map(double, value::partial(8, "n")):
+        Partial(number, note):
+            assert(number == 16, "map maps the partial payload")
+            assert(note == "n", "map keeps the partial note")
+        _: assert(false, "map changed the partial state")
+
+    match combinators::map_error(exclaim, value::failure(2, "bad")):
+        Failure(number, error):
+            assert(number == 2, "map_error keeps the payload")
+            assert(error == "bad!", "map_error maps the error")
+        _: assert(false, "map_error changed the failure state")
+    match combinators::map_error(exclaim, value::cancelled(3, "stop")):
+        Cancelled(number, reason):
+            assert(number == 3, "map_error keeps the cancelled payload")
+            assert(reason == "stop!", "map_error maps the reason")
+        _: assert(false, "map_error changed the cancelled state")
+    match combinators::map_error(exclaim, value::partial(4, "half")):
+        Partial(number, note):
+            assert(number == 4, "map_error keeps the partial payload")
+            assert(note == "half!", "map_error maps the note")
+        _: assert(false, "map_error changed the partial state")
+    match combinators::map_error(exclaim, value::success(5)):
+        Success(number): assert(number == 5, "map_error leaves success alone")
+        _: assert(false, "map_error changed a success")
+
+    assert(combinators::unwrap_or(value::success(5), 0) == 5, "unwrap_or success")
+    assert(combinators::unwrap_or(value::partial(6, "n"), 0) == 6, "unwrap_or keeps a partial payload")
+    assert(combinators::unwrap_or(value::failure(7, "e"), 0) == 0, "unwrap_or failure falls back")
+    assert(combinators::unwrap_or(value::cancelled(8, "r"), 0) == 0, "unwrap_or cancelled falls back")
+
+    match combinators::merge(value::success(1), value::success(2)):
+        Success(number): assert(number == 3, "merge sums success payloads")
+        _: assert(false, "merge of two successes")
+    match combinators::merge(value::failure(1, "a"), value::success(2)):
+        Failure(number, error):
+            assert(number == 3, "merge sums payloads across states")
+            assert(error == "a", "merge keeps the first failure text")
+        _: assert(false, "failure then success")
+    match combinators::merge(value::success(1), value::failure(2, "b")):
+        Failure(number, error):
+            assert(number == 3, "merge sums payloads for the second failure")
+            assert(error == "b", "merge takes the second failure text")
+        _: assert(false, "success then failure")
+    match combinators::merge(value::failure(1, "a"), value::cancelled(2, "c")):
+        Cancelled(number, reason):
+            assert(number == 3, "cancellation keeps the summed payload")
+            assert(reason == "c", "cancellation outranks failure")
+        _: assert(false, "failure then cancelled")
+    match combinators::merge(value::partial(1, "p"), value::failure(2, "f")):
+        Failure(number, error):
+            assert(number == 3, "failure outranks partial")
+            assert(error == "f", "failure text wins over partial")
+        _: assert(false, "partial then failure")
+    match combinators::merge(value::partial(1, "p"), value::partial(2, "q")):
+        Partial(number, note):
+            assert(number == 3, "two partials sum")
+            assert(note == "p", "two partials keep the first note")
+        _: assert(false, "two partials")
+    match combinators::merge(value::cancelled(1, "c"), value::failure(2, "f")):
+        Cancelled(number, reason):
+            assert(number == 3, "cancellation sums payloads")
+            assert(reason == "c", "cancellation keeps its reason")
+        _: assert(false, "cancelled then failure")
+    println("combinators: ok")

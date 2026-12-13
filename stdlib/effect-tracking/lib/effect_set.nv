@@ -1,0 +1,159 @@
+//! effect_set - ordered, duplicate-free sets of effect names.
+//!
+//! `EffectSet` stores *names* rather than `Effect` values because enums are
+//! move-only in this language: names compare and render cheaply, and a set can
+//! be merged, differenced and printed without consuming its elements.
+//!
+//! Every constructor here keeps names known and unique. The field is public,
+//! so a caller can hand-build a set; the queries are defensive and `validate`
+//! reports malformed input instead of trusting it.
+
+import effect
+
+/// An ordered set of effect names, in first-marked order.
+export struct EffectSet:
+    effects: [String]
+
+/// The empty set: a pure computation with no effects.
+export fn empty() -> EffectSet:
+    EffectSet { effects: [] }
+
+/// The effect names, in first-marked order.
+export fn effect_names(set: EffectSet) -> [String]:
+    set.effects
+
+/// Internal helper: linear membership test over a name list.
+export fn contains_name(names: [String], name: String) -> Bool:
+    var found = false
+    var i = 0
+    while i < names.length:
+        if names[i] == name:
+            found = true
+        i = i + 1
+    found
+
+/// Internal helper: first name in `names` that is not a known effect, or the
+/// empty string when every name is known.
+export fn first_unknown(names: [String]) -> String:
+    var unknown = ""
+    var i = 0
+    while i < names.length:
+        if !effect::is_known_effect(names[i]):
+            if unknown.length == 0:
+                unknown = names[i]
+        i = i + 1
+    unknown
+
+/// True when the set declares `wanted`.
+export fn has(set: EffectSet, wanted: effect::Effect) -> Bool:
+    let name = effect::effect_name(wanted)
+    contains_name(set.effects, name)
+
+/// Mark `wanted` in the set.
+///
+/// Marking is idempotent: marking an effect that is already present returns
+/// an equivalent set. `Err` only when the *input* set is malformed (it holds
+/// a name that is not a known effect); `mark` never extends an invalid set.
+export fn mark(set: EffectSet, wanted: effect::Effect) -> Result<EffectSet, String>:
+    let name = effect::effect_name(wanted)
+    let current = set.effects
+    let unknown = first_unknown(current)
+    if unknown.length > 0:
+        Err("effect set contains an unknown effect: {unknown}")
+    else:
+        if contains_name(current, name):
+            Ok(EffectSet { effects: current })
+        else:
+            let next = list_append_builtin(current, name)
+            Ok(EffectSet { effects: next })
+
+/// `Ok(())` when the set declares `wanted`; `Err` naming the missing effect
+/// otherwise.
+///
+/// This is the check behind an effect annotation: a caller that promises a
+/// function only performs the effects in its declared set calls `require` for
+/// each effect the implementation actually used.
+export fn require(set: EffectSet, wanted: effect::Effect) -> Result<(), String>:
+    let name = effect::effect_name(wanted)
+    if contains_name(set.effects, name):
+        Ok(unit_value())
+    else:
+        Err("missing required effect: {name}")
+
+/// Internal: the unit value for `Result<(), String>` success paths.
+fn unit_value() -> ():
+    let nothing = 0
+
+/// Union of two sets: everything in `a`, then everything from `b` that is new.
+///
+/// Order is deterministic (first occurrence wins), so merging the same lists
+/// always renders the same string.
+export fn merge(a: EffectSet, b: EffectSet) -> EffectSet:
+    var out: [String] = []
+    var i = 0
+    while i < a.effects.length:
+        out = append_unique(out, a.effects[i])
+        i = i + 1
+    i = 0
+    while i < b.effects.length:
+        out = append_unique(out, b.effects[i])
+        i = i + 1
+    EffectSet { effects: out }
+
+/// Set difference `a - b`: the names in `a` that `b` does not declare.
+///
+/// This answers "what extra effects does this implementation have beyond its
+/// allowance?" and keeps `a`'s order.
+export fn difference(a: EffectSet, b: EffectSet) -> EffectSet:
+    var out: [String] = []
+    var i = 0
+    while i < a.effects.length:
+        let name = a.effects[i]
+        if !contains_name(b.effects, name):
+            out = list_append_builtin(out, name)
+        i = i + 1
+    EffectSet { effects: out }
+
+/// Internal helper: append `name` unless it is already present.
+export fn append_unique(names: [String], name: String) -> [String]:
+    if contains_name(names, name):
+        names
+    else:
+        list_append_builtin(names, name)
+
+/// Structural problems with a set, in storage order. An empty list means the
+/// set is valid: every name is known and appears once.
+export fn validate(set: EffectSet) -> [String]:
+    var problems: [String] = []
+    var i = 0
+    while i < set.effects.length:
+        let name = set.effects[i]
+        if !effect::is_known_effect(name):
+            problems = list_append_builtin(problems, "unknown effect: {name}")
+        else:
+            var duplicate = false
+            var j = 0
+            while j < i:
+                if set.effects[j] == name:
+                    duplicate = true
+                j = j + 1
+            if duplicate:
+                problems = list_append_builtin(problems, "duplicate effect: {name}")
+        i = i + 1
+    problems
+
+/// Deterministic one-line rendering: `EffectSet(io, network)`, or
+/// `EffectSet(empty)`.
+export fn describe(set: EffectSet) -> String:
+    let count = set.effects.length
+    if count == 0:
+        "EffectSet(empty)"
+    else:
+        var text = "EffectSet("
+        var i = 0
+        while i < count:
+            if i > 0:
+                text = text + ", "
+            text = text + set.effects[i]
+            i = i + 1
+        text + ")"

@@ -1,0 +1,93 @@
+//! Entropy source values.
+//!
+//! ## Why `system_source` reports unavailable
+//!
+//! This toolchain exposes **no OS entropy builtin**: the language's random
+//! support is an explicitly seeded generator (`rng_seed_builtin`), and
+//! ADR-021 makes randomness a value the caller threads, never ambient
+//! authority. This package will not pretend otherwise: `system_source()`
+//! returns a source that fails every draw with
+//! [`errors::error_unavailable`](errors.nv) instead of quietly substituting
+//! a seeded pseudo-random stream and calling it secure.
+//!
+//! [`test_source`] is a deterministic, clearly labelled, **non-cryptographic**
+//! LCG for reproducible tests. Never use it to generate keys, tokens,
+//! passwords or nonces.
+//!
+//! ## Functional state
+//!
+//! A source is a plain value: drawing returns the bytes *and* the advanced
+//! source (`draw::Entropy`), so callers thread it forward explicitly. Two
+//! draws from the same seed always replay the same sequence, and there is
+//! no global state to reset between tests.
+
+/// One entropy source: a kind tag plus the cursor and remaining budget.
+///
+/// Construct sources through [`system_source`], [`test_source`] or
+/// [`limited_source`] rather than by hand.
+export struct EntropySource:
+    kind: String
+    seed: Int
+    cursor: Int
+    remaining: Int
+
+/// The OS-backed source. In this toolchain no OS entropy builtin exists,
+/// so it is documented as unavailable: every draw returns an explicit
+/// error. It is never silently replaced by a pseudo-random stream.
+export fn system_source() -> EntropySource:
+    EntropySource { kind: "system", seed: 0, cursor: 0, remaining: 0 - 1 }
+
+/// A deterministic, non-cryptographic source for tests and examples.
+///
+/// Same seed, same sequence; different seeds diverge. The generator is a
+/// 32-bit LCG and makes **no security claim**.
+export fn test_source(seed: Int) -> EntropySource:
+    EntropySource { kind: "deterministic", seed: seed, cursor: initial_cursor(seed), remaining: 0 - 1 }
+
+/// A deterministic source with a byte budget, for exhaustion tests.
+///
+/// `budget` is clamped to `0`; every draw of `count` bytes fails once fewer
+/// than `count` remain.
+export fn limited_source(seed: Int, budget: Int) -> EntropySource:
+    var remaining = budget
+    if remaining < 0:
+        remaining = 0
+    EntropySource { kind: "deterministic", seed: seed, cursor: initial_cursor(seed), remaining: remaining }
+
+/// Source kind: `"system"` or `"deterministic"`.
+export fn source_name(entropy_source: EntropySource) -> String:
+    entropy_source.kind
+
+/// Whether the source is the (unavailable) OS-backed one.
+export fn is_system(entropy_source: EntropySource) -> Bool:
+    entropy_source.kind == "system"
+
+/// Remaining budget in bytes, or `-1` for unlimited.
+export fn remaining(entropy_source: EntropySource) -> Int:
+    entropy_source.remaining
+
+/// Whether a draw could succeed: deterministic and not exhausted.
+export fn is_available(entropy_source: EntropySource) -> Bool:
+    if entropy_source.kind == "system":
+        false
+    else:
+        entropy_source.remaining != 0
+
+/// One-line description: `system (unavailable)` or
+/// `deterministic (unlimited)` / `deterministic (N bytes left)`.
+export fn describe_source(entropy_source: EntropySource) -> String:
+    let name = entropy_source.kind
+    let budget = entropy_source.remaining
+    if name == "system":
+        "system (unavailable)"
+    else:
+        if budget < 0:
+            "deterministic (unlimited)"
+        else:
+            "deterministic ({budget} bytes left)"
+
+/// Fold the seed into `[0, 2^32)` and mix it, so sequential seeds diverge
+/// immediately instead of starting the LCG at adjacent states.
+fn initial_cursor(seed: Int) -> Int:
+    let folded = ((seed % 4294967296) + 4294967296) % 4294967296
+    (folded * 1664525 + 1013904223) % 4294967296

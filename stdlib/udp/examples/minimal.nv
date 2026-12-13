@@ -1,0 +1,73 @@
+//! Minimal `udp` usage: parse an address, inspect capability, and show
+//! the honest bind/send/receive results.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import main
+
+fn show_address(text: String):
+    match parse_address(text):
+        Ok(address):
+            let shown = render_address(address)
+            let sendable = address_is_sendable(address)
+            println("address {shown} (sendable: {sendable})")
+        Err(e):
+            let why = e.message
+            println("rejected {text}: {why}")
+
+fn main():
+    show_address("127.0.0.1:53")
+    show_address("[::1]:53")
+    show_address("host:70000")
+    show_address("no-port")
+
+    let status = socket_status()
+    println("socket status: {status}")
+    let available = socket_available()
+    println("socket available: {available}")
+
+    match parse_address("127.0.0.1:53"):
+        Ok(target):
+            match bind(target):
+                Ok(_):
+                    println("bound")
+                Err(e):
+                    let why = e.message
+                    println("bind unavailable: {why}")
+        Err(e):
+            let why = e.message
+            println("bad address: {why}")
+
+    match parse_address("127.0.0.1:53"):
+        Ok(target):
+            let sender = unavailable_socket()
+            match send_to(sender, [1, 2, 3], target):
+                Ok(count):
+                    println("sent {count} bytes")
+                Err(e):
+                    let why = e.message
+                    println("send unavailable: {why}")
+        Err(e):
+            let why = e.message
+            println("bad address: {why}")
+
+    let receiver = unavailable_socket()
+    match recv_from(receiver, 512):
+        Ok(datagram):
+            let count = datagram.bytes.length
+            println("received {count} bytes")
+        Err(e):
+            let why = e.message
+            println("receive unavailable: {why}")
+
+    let configurable = unavailable_socket()
+    match set_timeout(configurable, 500):
+        Ok(updated):
+            let line = describe_socket(updated)
+            println("configured: {line}")
+        Err(e):
+            let why = e.message
+            println("timeout rejected: {why}")
+
+    let closed = close(unavailable_socket())
+    let state = socket_state(closed)
+    println("closed socket state: {state}")

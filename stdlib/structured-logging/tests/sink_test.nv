@@ -1,0 +1,48 @@
+//! Sink accumulation, per-level counting and severity filtering.
+
+import event
+import filter
+import level
+import sink
+
+fn expect_ok(result: Result<event::Event, String>) -> event::Event:
+    match result:
+        Ok(item): item
+        Err(message): panic(message)
+
+fn main():
+    var store = sink::new_sink()
+    assert(sink::sink_length(store) == 0, "new sink is empty")
+    store = sink::emit(store, expect_ok(event::event(level::Trace, "t")))
+    store = sink::emit(store, expect_ok(event::event(level::Info, "i")))
+    store = sink::emit(store, expect_ok(event::event(level::Error, "e")))
+    assert(sink::sink_length(store) == 3, "three events")
+
+    let events = sink::sink_events(store)
+    assert(events.length == 3, "events accessor")
+    assert(events[0].message == "t", "emission order: trace first")
+    assert(events[2].message == "e", "emission order: error last")
+
+    // Counts by severity.
+    let counts = sink::count_by_level(events)
+    assert(sink::count_at(counts, level::Trace) == 1, "one trace")
+    assert(sink::count_at(counts, level::Debug) == 0, "no debug")
+    assert(sink::count_at(counts, level::Info) == 1, "one info")
+    assert(sink::count_at(counts, level::Warn) == 0, "no warn")
+    assert(sink::count_at(counts, level::Error) == 1, "one error")
+    assert(sink::counted_total(counts) == 3, "total matches the sink")
+
+    // Filtering keeps order and drops less severe events.
+    let important = filter::filter(events, level::Info)
+    assert(important.length == 2, "info and above")
+    assert(important[0].message == "i", "filter keeps order")
+    assert(important[1].message == "e", "filter keeps the error")
+    let only_errors = filter::filter(events, level::Error)
+    assert(only_errors.length == 1, "only the error")
+    let everything = filter::filter(events, level::Trace)
+    assert(everything.length == 3, "trace keeps everything")
+
+    // clear returns a fresh sink; the old value is still usable.
+    let cleared = sink::clear(store)
+    assert(sink::sink_length(cleared) == 0, "cleared sink is empty")
+    assert(sink::sink_length(store) == 3, "old sink unchanged")

@@ -1,0 +1,194 @@
+//! duration - a non-negative span of time as whole seconds plus nanoseconds.
+//!
+//! A `Duration` is exactly `seconds + nanos / 1e9`:
+//!
+//! - `seconds` is a non-negative whole-second count, at most [`max_seconds`];
+//! - `nanos` is the sub-second remainder in `0..=999_999_999`.
+//!
+//! The upper bound is not arbitrary: it is the largest second count whose
+//! millisecond rendering still fits in `Int`, so [`as_millis`] is total for
+//! every value this module can build.
+//!
+//! Every fallible operation returns `Result<Duration, String>` with a message
+//! that names the failure. Nothing here wraps around: `Int` overflow is not a
+//! guaranteed wraparound in this language, so `add`, `subtract` and `multiply`
+//! check their bounds before doing the arithmetic and report an error
+//! instead.
+//!
+//! Constructors validate their input instead of trusting the caller. There
+//! are no globals and no clock reads here: a Duration is pure value data.
+
+/// A non-negative span of time: whole seconds plus nanoseconds.
+///
+/// The field values are exported because callers hold the value across
+/// module boundaries, but prefer the accessors and constructors: they keep
+/// the `0 <= nanos < 1_000_000_000` invariant.
+export struct Duration:
+    seconds: Int
+    nanos: Int
+
+/// Nanoseconds in one second.
+export fn nanos_per_second() -> Int:
+    1_000_000_000
+
+/// Largest whole-second count a Duration may hold.
+///
+/// `Int` is signed 64-bit and this is `floor(9223372036854775807 / 1e9)`, so
+/// `max_seconds * 1000 + 999` still fits and [`as_millis`] cannot overflow.
+export fn max_seconds() -> Int:
+    9_223_372_036
+
+/// Largest representable `Int`; used by the checked arithmetic.
+export fn max_int() -> Int:
+    9223372036854775807
+
+/// The zero duration.
+export fn zero() -> Duration:
+    Duration { seconds: 0, nanos: 0 }
+
+/// The largest representable duration.
+export fn max_duration() -> Duration:
+    Duration { seconds: max_seconds(), nanos: 999_999_999 }
+
+/// True when the span is exactly zero.
+export fn is_zero(value: Duration) -> Bool:
+    value.seconds == 0 && value.nanos == 0
+
+/// Build from whole seconds.
+///
+/// `Err` when `seconds` is negative or above [`max_seconds`].
+export fn from_seconds(seconds: Int) -> Result<Duration, String>:
+    if seconds < 0:
+        Err("duration seconds must be non-negative, got {seconds}")
+    else:
+        if seconds > max_seconds():
+            Err("duration seconds out of range, got {seconds}")
+        else:
+            let value = Duration { seconds: seconds, nanos: 0 }
+            Ok(value)
+
+/// Build from whole milliseconds.
+///
+/// `Err` when `millis` is negative or the second part is above
+/// [`max_seconds`].
+export fn from_millis(millis: Int) -> Result<Duration, String>:
+    if millis < 0:
+        Err("duration milliseconds must be non-negative, got {millis}")
+    else:
+        let seconds = millis / 1000
+        if seconds > max_seconds():
+            Err("duration milliseconds out of range, got {millis}")
+        else:
+            let remainder = millis % 1000
+            let value = Duration { seconds: seconds, nanos: remainder * 1_000_000 }
+            Ok(value)
+
+/// Build from whole nanoseconds.
+///
+/// `Err` when `nanos` is negative or the second part is above
+/// [`max_seconds`].
+export fn from_nanos(nanos: Int) -> Result<Duration, String>:
+    if nanos < 0:
+        Err("duration nanoseconds must be non-negative, got {nanos}")
+    else:
+        let seconds = nanos / nanos_per_second()
+        if seconds > max_seconds():
+            Err("duration nanoseconds out of range, got {nanos}")
+        else:
+            let remainder = nanos % nanos_per_second()
+            let value = Duration { seconds: seconds, nanos: remainder }
+            Ok(value)
+
+/// Checked addition: `Err` when the sum exceeds [`max_duration`].
+export fn add(a: Duration, b: Duration) -> Result<Duration, String>:
+    let total_nanos = a.nanos + b.nanos
+    let carry = total_nanos / nanos_per_second()
+    let nanos = total_nanos % nanos_per_second()
+    if a.seconds > max_seconds() - b.seconds - carry:
+        Err("duration addition overflows: {a.seconds}s + {b.seconds}s")
+    else:
+        let sum = Duration { seconds: a.seconds + b.seconds + carry, nanos: nanos }
+        Ok(sum)
+
+/// Checked subtraction: `Err` when `b` is larger than `a` (the result would
+/// be negative, which a Duration cannot represent).
+export fn subtract(a: Duration, b: Duration) -> Result<Duration, String>:
+    if compare(a, b) < 0:
+        Err("duration subtraction would be negative: {a.seconds}s - {b.seconds}s")
+    else:
+        var seconds = a.seconds - b.seconds
+        var nanos = a.nanos - b.nanos
+        if nanos < 0:
+            nanos = nanos + nanos_per_second()
+            seconds = seconds - 1
+        let difference = Duration { seconds: seconds, nanos: nanos }
+        Ok(difference)
+
+/// Checked multiplication by a non-negative whole factor.
+///
+/// `Err` when `factor` is negative or the product exceeds
+/// [`max_duration`].
+export fn multiply(value: Duration, factor: Int) -> Result<Duration, String>:
+    if factor < 0:
+        Err("duration multiplier must be non-negative, got {factor}")
+    else:
+        if factor == 0:
+            Ok(zero())
+        else:
+            // Split the factor so neither intermediate can overflow:
+            // value.nanos < 1e9 and factor/1e9 <= 9.2e9, so each product
+            // stays below Int's range.
+            let high = factor / nanos_per_second()
+            let low = factor % nanos_per_second()
+            let low_product = value.nanos * low
+            let carry = value.nanos * high + low_product / nanos_per_second()
+            let nanos = low_product % nanos_per_second()
+            if carry > max_seconds():
+                Err("duration multiplication overflows: {value.seconds}s * {factor}")
+            else:
+                if value.seconds > (max_seconds() - carry) / factor:
+                    Err("duration multiplication overflows: {value.seconds}s * {factor}")
+                else:
+                    let product = Duration { seconds: value.seconds * factor + carry, nanos: nanos }
+                    Ok(product)
+
+/// Addition that clamps to [`max_duration`] instead of failing.
+export fn saturating_add(a: Duration, b: Duration) -> Duration:
+    match add(a, b):
+        Ok(sum): sum
+        Err(_): max_duration()
+
+/// Three-way comparison: `-1` when `a < b`, `0` when equal, `1` when
+/// `a > b`.
+export fn compare(a: Duration, b: Duration) -> Int:
+    if a.seconds < b.seconds:
+        0 - 1
+    else:
+        if a.seconds > b.seconds:
+            1
+        else:
+            if a.nanos < b.nanos:
+                0 - 1
+            else:
+                if a.nanos > b.nanos:
+                    1
+                else:
+                    0
+
+/// True when the two spans are exactly equal.
+export fn equals(a: Duration, b: Duration) -> Bool:
+    compare(a, b) == 0
+
+/// Whole milliseconds, truncating the sub-millisecond remainder.
+///
+/// Total for every Duration this module can build.
+export fn as_millis(value: Duration) -> Int:
+    value.seconds * 1000 + value.nanos / 1_000_000
+
+/// Whole seconds, truncating the sub-second remainder.
+export fn as_seconds(value: Duration) -> Int:
+    value.seconds
+
+/// Human-readable form: `"<seconds>s <nanos>ns"`.
+export fn describe(value: Duration) -> String:
+    "{value.seconds}s {value.nanos}ns"

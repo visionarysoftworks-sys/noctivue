@@ -1,0 +1,22 @@
+//! Barrel contract: `lib/main.nv` re-exports the modules and their items.
+
+import main
+
+fn main():
+    assert(main::api::package_name() == "system-info", "package name through the barrel")
+    assert(main::api::package_priority() == "P2 - Post-launch / specialist", "priority")
+    let caps = main::api::capabilities()
+    assert(caps.length == main::api::capability_count(), "capability count matches the list")
+
+    let info = main::system_info::unknown()
+    match main::system_info::validate(info):
+        Ok(_): assert(true, "system info through the barrel")
+        Err(e): panic("barrel system info: {e}")
+
+    let input = main::hints::empty_hints()
+    match main::hints::from_hint_values(input):
+        Ok(value):
+            let text = main::system_info::describe(value)
+            assert(text.length > 0, "hints through the barrel")
+        Err(e): panic("barrel hints: {e}")
+    println("barrel: ok")

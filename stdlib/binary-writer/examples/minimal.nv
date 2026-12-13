@@ -1,0 +1,67 @@
+//! Minimal binary-writer usage: build a record in both byte orders, append
+//! text and raw bytes, and show a range error.
+//!
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import endian
+import write
+import writer
+
+fn render(values: [Int]) -> String:
+    var text = ""
+    var first = true
+    for b in values:
+        if !first:
+            text = text + " "
+        text = text + "{b}"
+        first = false
+    text
+
+fn main():
+    let base = writer::new_with_endian(endian::Big)
+    match write::write_u16(base, 0xCAFE):
+        Ok(after_magic):
+            match write::write_u8(after_magic, 3):
+                Ok(after_version):
+                    match write::write_u32(after_version, 258):
+                        Ok(record):
+                            let raw = writer::bytes(record)
+                            let size = writer::position(record)
+                            println("big-endian record (" + "{size}" + " bytes): " + render(raw))
+                        Err(e): println("u32 failed: " + e)
+                Err(e): println("u8 failed: " + e)
+        Err(e): println("u16 failed: " + e)
+
+    // The same values little-endian: every multi-byte field reverses.
+    let little_base = writer::new_with_endian(endian::Little)
+    match write::write_u16(little_base, 0xCAFE):
+        Ok(after_magic):
+            match write::write_u32(after_magic, 258):
+                Ok(record):
+                    println("little-endian: " + render(writer::bytes(record)))
+                Err(e): println("u32 failed: " + e)
+        Err(e): println("u16 failed: " + e)
+
+    // Text and raw bytes.
+    match write::write_string(writer::new(), "Noct"):
+        Ok(text):
+            println("text bytes: " + render(writer::bytes(text)))
+        Err(e): println("string failed: " + e)
+    match write::write_bytes(writer::new(), [9, 8, 7]):
+        Ok(raw):
+            println("raw bytes: " + render(writer::bytes(raw)))
+        Err(e): println("bytes failed: " + e)
+
+    // Negative values are written two's complement.
+    match write::write_i32(writer::new_with_endian(endian::Big), 0 - 2):
+        Ok(signed):
+            println("i32 -2: " + render(writer::bytes(signed)))
+        Err(e): println("i32 failed: " + e)
+
+    // Range errors name the value and the allowed range.
+    match write::write_u16(writer::new(), 70000):
+        Ok(_): println("unexpected success")
+        Err(e): println("expected error: " + e)
+    match write::write_string(writer::new(), "caf\u{e9}"):
+        Ok(_): println("unexpected success")
+        Err(e): println("expected error: " + e)

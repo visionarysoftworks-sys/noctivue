@@ -1,0 +1,156 @@
+//! `HashSet` contract: membership, idempotent insertion and removal, set
+//! algebra, subset checks, growth, the empty string and persistence.
+
+import set
+
+fn set_of(values: [String]) -> set::HashSet:
+    set::from_array(values)
+
+fn has_string(values: [String], needle: String) -> Bool:
+    var found = false
+    for value in values:
+        if value == needle:
+            found = true
+    found
+
+fn test_new():
+    let s = set::new()
+    assert(set::length(s) == 0, "new is empty")
+    assert(set::is_empty(s), "new is empty")
+    assert(set::capacity(s) == set::default_capacity(), "new uses the default capacity")
+    assert(set::to_array(s) == [], "new has no elements")
+    println("new: ok")
+
+fn test_with_capacity():
+    let small = set::with_capacity(2)
+    assert(set::capacity(small) == 8, "small requests clamp to the default")
+    let large = set::with_capacity(32)
+    assert(set::capacity(large) == 32, "large requests are kept")
+    assert(set::length(large) == 0, "with_capacity is empty")
+    println("with_capacity: ok")
+
+fn test_insert():
+    var s = set::new()
+    s = set::insert(s, "alpha")
+    s = set::insert(s, "beta")
+    assert(set::length(s) == 2, "two elements")
+    s = set::insert(s, "alpha")
+    assert(set::length(s) == 2, "reinserting is a no-op")
+    assert(set::contains(s, "alpha"), "alpha is present")
+    assert(set::contains(s, "beta"), "beta is present")
+    assert(!set::contains(s, "gamma"), "gamma is absent")
+    println("insert: ok")
+
+fn test_from_array():
+    let s = set_of(["a", "b", "a", "c", "b"])
+    assert(set::length(s) == 3, "duplicates are dropped")
+    let values = set::to_array(s)
+    assert(has_string(values, "a"), "a is present")
+    assert(has_string(values, "b"), "b is present")
+    assert(has_string(values, "c"), "c is present")
+    println("from_array: ok")
+
+fn test_remove():
+    let s = set_of(["a", "b", "c"])
+    let removed = set::remove(s, "b")
+    assert(set::length(removed) == 2, "remove shortens the set")
+    assert(!set::contains(removed, "b"), "removed element is gone")
+    assert(set::contains(removed, "a"), "other elements survive")
+    let absent = set::remove(removed, "missing")
+    assert(set::length(absent) == 2, "removing an absent element is a no-op")
+    println("remove: ok")
+
+fn test_empty_string():
+    var s = set::new()
+    s = set::insert(s, "")
+    assert(set::length(s) == 1, "the empty string is an element")
+    assert(set::contains(s, ""), "the empty string reads back")
+    println("empty string: ok")
+
+fn test_growth():
+    var s = set::new()
+    var i = 0
+    while i < 40:
+        let value = "value{i}"
+        s = set::insert(s, value)
+        i = i + 1
+    assert(set::length(s) == 40, "forty elements")
+    assert(set::capacity(s) > set::default_capacity(), "the table grew")
+    var j = 0
+    var all_found = true
+    while j < 40:
+        let value = "value{j}"
+        if !set::contains(s, value):
+            all_found = false
+        j = j + 1
+    assert(all_found, "every element is found after growth")
+    println("growth: ok")
+
+fn test_union():
+    let a = set_of(["a", "b"])
+    let b = set_of(["b", "c"])
+    let joined = set::union(a, b)
+    assert(set::length(joined) == 3, "union has every distinct element")
+    let values = set::to_array(joined)
+    assert(has_string(values, "a"), "union keeps a")
+    assert(has_string(values, "b"), "union keeps b")
+    assert(has_string(values, "c"), "union adds c")
+    let empty_union = set::union(set::new(), a)
+    assert(set::length(empty_union) == 2, "union with the empty set")
+    println("union: ok")
+
+fn test_intersection():
+    let a = set_of(["a", "b", "c"])
+    let b = set_of(["b", "c", "d"])
+    let common = set::intersection(a, b)
+    assert(set::length(common) == 2, "two common elements")
+    assert(set::contains(common, "b") && set::contains(common, "c"), "b and c are common")
+    assert(!set::contains(common, "a"), "a is only in one set")
+    assert(set::length(set::intersection(a, set::new())) == 0, "intersection with empty is empty")
+    println("intersection: ok")
+
+fn test_difference():
+    let a = set_of(["a", "b", "c"])
+    let b = set_of(["b", "c", "d"])
+    let only_a = set::difference(a, b)
+    assert(set::length(only_a) == 1, "one element is only in a")
+    assert(set::contains(only_a, "a"), "a survives")
+    assert(!set::contains(only_a, "b"), "b is subtracted")
+    let untouched = set::difference(a, set::new())
+    assert(set::length(untouched) == 3, "difference with empty keeps everything")
+    println("difference: ok")
+
+fn test_is_subset():
+    let small = set_of(["a", "b"])
+    let large = set_of(["a", "b", "c"])
+    assert(set::is_subset(small, large), "small is a subset of large")
+    assert(!set::is_subset(large, small), "large is not a subset of small")
+    assert(set::is_subset(set::new(), large), "the empty set is a subset of anything")
+    assert(set::is_subset(small, small), "a set is a subset of itself")
+    assert(!set::is_subset(small, set_of(["a"])), "a missing element breaks the subset")
+    println("is_subset: ok")
+
+fn test_values_are_persistent():
+    let original = set_of(["a", "b"])
+    let extended = set::insert(original, "c")
+    assert(set::length(extended) == 3, "the inserted copy is larger")
+    assert(set::length(original) == 2, "the input is unchanged")
+    let shortened = set::remove(original, "a")
+    assert(set::length(shortened) == 1, "the removed copy is smaller")
+    assert(set::length(original) == 2, "remove leaves the input unchanged")
+    println("persistent values: ok")
+
+fn main():
+    test_new()
+    test_with_capacity()
+    test_insert()
+    test_from_array()
+    test_remove()
+    test_empty_string()
+    test_growth()
+    test_union()
+    test_intersection()
+    test_difference()
+    test_is_subset()
+    test_values_are_persistent()
+    println("hash-set tests passed")

@@ -1,0 +1,114 @@
+//! Draw contract: replayable determinism, byte range, budgets, exhaustion,
+//! unavailable system entropy and bias-free integer ranges.
+
+import draw
+import errors
+import source
+
+fn ok_entropy(result: Result<draw::Entropy, String>) -> draw::Entropy:
+    match result:
+        Ok(value): value
+        Err(message): panic(message)
+
+fn err_entropy(result: Result<draw::Entropy, String>) -> String:
+    match result:
+        Ok(_): panic("expected an entropy error")
+        Err(message): message
+
+fn ok_int(result: Result<draw::IntDraw, String>) -> draw::IntDraw:
+    match result:
+        Ok(value): value
+        Err(message): panic(message)
+
+fn err_int(result: Result<draw::IntDraw, String>) -> String:
+    match result:
+        Ok(_): panic("expected an integer draw error")
+        Err(message): message
+
+fn main():
+    // Same seed, same sequence.
+    let a = ok_entropy(draw::fill(source::test_source(1), 8))
+    let b = ok_entropy(draw::fill(source::test_source(1), 8))
+    var i = 0
+    while i < 8:
+        assert(a.bytes[i] == b.bytes[i], "same seed replays")
+        i = i + 1
+
+    // Different seeds diverge immediately.
+    let c = ok_entropy(draw::fill(source::test_source(2), 8))
+    var same = true
+    i = 0
+    while i < 8:
+        if a.bytes[i] != c.bytes[i]:
+            same = false
+        i = i + 1
+    assert(!same, "different seeds diverge")
+
+    // Every byte is 0..=255.
+    for byte in a.bytes:
+        assert(byte >= 0, "byte is non-negative")
+        assert(byte <= 255, "byte fits in a byte")
+
+    // A zero-length draw succeeds and consumes no budget.
+    let zero = ok_entropy(draw::fill(source::test_source(9), 0))
+    assert(zero.bytes.length == 0, "empty draw")
+    assert(source::remaining(zero.source) == -1, "unlimited stays unlimited")
+
+    // Invalid counts are rejected before touching the source.
+    let negative = err_entropy(draw::fill(source::test_source(1), -1))
+    assert(negative == errors::error_invalid_count(-1), "negative count")
+    let oversized = errors::max_request_bytes() + 1
+    let too_many = err_entropy(draw::fill(source::test_source(1), oversized))
+    assert(too_many == errors::error_invalid_count(oversized), "count above the limit")
+
+    // The system source is unavailable, never silently replaced.
+    let unavailable = err_entropy(draw::fill(source::system_source(), 4))
+    assert(unavailable == errors::error_unavailable(), "system source is unavailable")
+    let direct = draw::random_bytes(4)
+    match direct:
+        Ok(_): panic("random_bytes must not succeed without an OS provider")
+        Err(message): assert(message == errors::error_unavailable(), "random_bytes reports unavailable")
+
+    // Budget shrinks with each draw and exhaustion is explicit.
+    let first = ok_entropy(draw::fill(source::limited_source(5, 6), 4))
+    assert(source::remaining(first.source) == 2, "budget shrinks")
+    let second = ok_entropy(draw::fill(first.source, 2))
+    assert(source::remaining(second.source) == 0, "budget reaches zero")
+    let exhausted = err_entropy(draw::fill(second.source, 1))
+    assert(exhausted == errors::error_exhausted(), "exhausted message")
+
+    // random_int replays and stays in range.
+    let roll_a = ok_int(draw::random_int(source::test_source(3), 1, 6))
+    let roll_b = ok_int(draw::random_int(source::test_source(3), 1, 6))
+    assert(roll_a.value == roll_b.value, "random_int replays")
+    assert(roll_a.value >= 1, "roll lower bound")
+    assert(roll_a.value <= 6, "roll upper bound")
+
+    // A threaded sequence stays in range and keeps advancing.
+    var current = source::test_source(11)
+    var k = 0
+    while k < 32:
+        let step = ok_int(draw::random_int(current, -10, 10))
+        assert(step.value >= -10, "range low")
+        assert(step.value <= 10, "range high")
+        current = step.source
+        k = k + 1
+
+    // The full 32-bit span is accepted.
+    let wide = ok_int(draw::random_int(source::test_source(4), 0, 4294967295))
+    assert(wide.value >= 0, "wide low")
+    assert(wide.value <= 4294967295, "wide high")
+
+    // A one-value range is always that value.
+    let fixed = ok_int(draw::random_int(source::test_source(4), 7, 7))
+    assert(fixed.value == 7, "single-value range")
+
+    // Invalid ranges are rejected.
+    let inverted = err_int(draw::random_int(source::test_source(1), 5, 4))
+    assert(inverted == errors::error_invalid_range(5, 4), "inverted range")
+    let too_wide = err_int(draw::random_int(source::test_source(1), 0, 4294967296))
+    assert(too_wide == errors::error_invalid_range(0, 4294967296), "span above 2^32")
+
+    // Exhaustion propagates out of the rejection loop.
+    let short = err_int(draw::random_int(source::limited_source(1, 2), 0, 100))
+    assert(short == errors::error_exhausted(), "exhausted during random_int")

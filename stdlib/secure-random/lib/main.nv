@@ -1,7 +1,19 @@
-//! `secure-random` public surface. Import this barrel, not `api` directly.
+//! `secure-random` public surface. Import this barrel, not a module
+//! directly.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! - `source`: `EntropySource`, `system_source`, `test_source`,
+//!   `limited_source`, accessors and `describe_source`.
+//! - `draw`: `fill`, `random_bytes`, bias-free `random_int`.
+//! - `errors`: request limits and the unavailable/exhausted/invalid
+//!   messages.
+//! - `api`: package metadata and the implemented capability list.
+//!
+//! No OS entropy provider exists in this toolchain, so `system_source` is
+//! explicitly unavailable. The deterministic test source is not secure.
 
 import api
+import draw
+import errors
+import source
 
 export *

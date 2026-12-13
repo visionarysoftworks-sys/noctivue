@@ -1,0 +1,30 @@
+//! One structured log field: a key plus a string value.
+//!
+//! Values are strings by design: a log field must serialize identically to
+//! text and JSON, and callers render typed values before attaching them
+//! (`"{count}"`). Nothing here interprets the value.
+
+/// A key/value pair attached to an event.
+export struct Field:
+    key: String
+    value: String
+
+/// Construct a field. Keys are not validated here; `event::with_field`
+/// and `event::validate_event` are the checked boundaries.
+export fn field(key: String, value: String) -> Field:
+    Field { key: key, value: value }
+
+/// The field's key.
+export fn field_key(item: Field) -> String:
+    item.key
+
+/// The field's value.
+export fn field_value(item: Field) -> String:
+    item.value
+
+/// Structural equality: same key and same value.
+export fn same_field(a: Field, b: Field) -> Bool:
+    if a.key == b.key:
+        a.value == b.value
+    else:
+        false

@@ -1,0 +1,92 @@
+//! Duration construction: the field invariant, normalization and the
+//! rejected inputs.
+
+import duration
+
+fn expect_seconds(seconds: Int) -> duration::Duration:
+    match duration::from_seconds(seconds):
+        Ok(value): value
+        Err(e): panic("expected {seconds}s to be valid: {e}")
+
+fn expect_millis(millis: Int) -> duration::Duration:
+    match duration::from_millis(millis):
+        Ok(value): value
+        Err(e): panic("expected {millis}ms to be valid: {e}")
+
+fn expect_nanos(nanos: Int) -> duration::Duration:
+    match duration::from_nanos(nanos):
+        Ok(value): value
+        Err(e): panic("expected {nanos}ns to be valid: {e}")
+
+fn expect_rejected_seconds(seconds: Int):
+    match duration::from_seconds(seconds):
+        Ok(_): panic("expected {seconds}s to be rejected")
+        Err(e): assert(e.length > 0, "rejection message is not empty")
+
+fn expect_rejected_millis(millis: Int):
+    match duration::from_millis(millis):
+        Ok(_): panic("expected {millis}ms to be rejected")
+        Err(e): assert(e.length > 0, "rejection message is not empty")
+
+fn expect_rejected_nanos(nanos: Int):
+    match duration::from_nanos(nanos):
+        Ok(_): panic("expected {nanos}ns to be rejected")
+        Err(e): assert(e.length > 0, "rejection message is not empty")
+
+fn check_fields(value: duration::Duration, seconds: Int, nanos: Int):
+    assert(value.seconds == seconds, "seconds field")
+    assert(value.nanos == nanos, "nanos field")
+    assert(value.nanos >= 0, "nanos is never negative")
+    assert(value.nanos < duration::nanos_per_second(), "nanos is below one second")
+
+fn test_zero():
+    let value = duration::zero()
+    check_fields(value, 0, 0)
+    assert(duration::is_zero(value), "zero is zero")
+    assert(duration::as_millis(value) == 0, "zero millis")
+    assert(duration::as_seconds(value) == 0, "zero seconds")
+    println("zero: ok")
+
+fn test_from_seconds():
+    check_fields(expect_seconds(0), 0, 0)
+    check_fields(expect_seconds(1), 1, 0)
+    check_fields(expect_seconds(duration::max_seconds()), duration::max_seconds(), 0)
+    expect_rejected_seconds(-1)
+    expect_rejected_seconds(0 - duration::max_seconds() - 1)
+    expect_rejected_seconds(duration::max_seconds() + 1)
+    println("from_seconds: ok")
+
+fn test_from_millis():
+    check_fields(expect_millis(0), 0, 0)
+    check_fields(expect_millis(1), 0, 1_000_000)
+    check_fields(expect_millis(999), 0, 999_000_000)
+    check_fields(expect_millis(1000), 1, 0)
+    check_fields(expect_millis(1500), 1, 500_000_000)
+    check_fields(expect_millis(123_456), 123, 456_000_000)
+    expect_rejected_millis(-1)
+    expect_rejected_millis(0 - 1000)
+    println("from_millis: ok")
+
+fn test_from_nanos():
+    check_fields(expect_nanos(0), 0, 0)
+    check_fields(expect_nanos(1), 0, 1)
+    check_fields(expect_nanos(999_999_999), 0, 999_999_999)
+    check_fields(expect_nanos(1_000_000_000), 1, 0)
+    check_fields(expect_nanos(2_500_000_000), 2, 500_000_000)
+    expect_rejected_nanos(-1)
+    expect_rejected_nanos(0 - duration::nanos_per_second())
+    println("from_nanos: ok")
+
+fn test_max():
+    let value = duration::max_duration()
+    check_fields(value, duration::max_seconds(), 999_999_999)
+    assert(duration::as_millis(value) == duration::max_seconds() * 1000 + 999, "max millis fits")
+    println("max: ok")
+
+fn main():
+    test_zero()
+    test_from_seconds()
+    test_from_millis()
+    test_from_nanos()
+    test_max()
+    println("duration construction tests passed")

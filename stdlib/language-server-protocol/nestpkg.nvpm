@@ -1,6 +1,6 @@
 package:
     name: language_server_protocol
     version: 0.0.1
-    description: Provide language server protocol tooling for reproducible, secure and ergonomic development workflows, with machine-readable output.
+    description: LSP wire pieces without a socket - JSON-RPC message values and validation, byte-exact Content-Length framing, server capabilities, initialize/shutdown, document sync and diagnostics notifications.
     license: MIT
     x-repository: https://github.com/visionarysoftworks-sys/noctivue

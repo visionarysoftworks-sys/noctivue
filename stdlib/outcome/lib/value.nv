@@ -1,0 +1,111 @@
+//! The `Outcome` completion state, concretely instantiated over an `Int`
+//! payload and a `String` error.
+//!
+//! `Outcome` reports how an operation ended:
+//!
+//! - `Success(payload)` - clean completion;
+//! - `Failure(payload, error)` - completion with an error;
+//! - `Cancelled(payload, reason)` - stopped by cancellation;
+//! - `Partial(payload, note)` - a usable payload with an incomplete result.
+//!
+//! Every variant carries the `Int` payload produced so far, so
+//! [`payload`] is total. Only `Partial` is non-terminal: the operation
+//! explicitly reports that it is incomplete. `Success`, `Failure` and
+//! `Cancelled` are terminal because no further work will happen after them.
+//!
+//! The blueprint declares `Outcome<T, E>`, but Noctivue 0.0.1 does not
+//! reliably monomorphise generic enums: a generic variant constructor keeps
+//! the bare enum type and fails payload checking. The package fixes the
+//! payload to `Int` and the error to `String`, the stdlib convention.
+//!
+//! Values are move-only: every function consumes its `Outcome` and returns a
+//! fresh one.
+
+/// The completion state of an operation: `Int` payload, `String` error.
+export enum Outcome:
+    Success(Int)
+    Failure(Int, String)
+    Cancelled(Int, String)
+    Partial(Int, String)
+
+/// Clean completion carrying `payload`.
+export fn success(payload: Int) -> Outcome:
+    Success(payload)
+
+/// Completion with an error: `payload` plus `error`.
+export fn failure(payload: Int, error: String) -> Outcome:
+    Failure(payload, error)
+
+/// Stopped by cancellation: `payload` plus `reason`.
+export fn cancelled(payload: Int, reason: String) -> Outcome:
+    Cancelled(payload, reason)
+
+/// Incomplete but usable: `payload` plus `note`.
+export fn partial(payload: Int, note: String) -> Outcome:
+    Partial(payload, note)
+
+/// True only for `Success`.
+export fn is_success(value: Outcome) -> Bool:
+    match value:
+        Success(_): true
+        Failure(_, _): false
+        Cancelled(_, _): false
+        Partial(_, _): false
+
+/// True only for `Failure`.
+export fn is_failure(value: Outcome) -> Bool:
+    match value:
+        Success(_): false
+        Failure(_, _): true
+        Cancelled(_, _): false
+        Partial(_, _): false
+
+/// True only for `Cancelled`.
+export fn is_cancelled(value: Outcome) -> Bool:
+    match value:
+        Success(_): false
+        Failure(_, _): false
+        Cancelled(_, _): true
+        Partial(_, _): false
+
+/// True only for `Partial`.
+export fn is_partial(value: Outcome) -> Bool:
+    match value:
+        Success(_): false
+        Failure(_, _): false
+        Cancelled(_, _): false
+        Partial(_, _): true
+
+/// True when no further work can happen: `Success`, `Failure` or
+/// `Cancelled`. `Partial` is the one non-terminal state.
+export fn is_terminal(value: Outcome) -> Bool:
+    match value:
+        Success(_): true
+        Failure(_, _): true
+        Cancelled(_, _): true
+        Partial(_, _): false
+
+/// The `Int` payload produced so far, for every variant.
+export fn payload(value: Outcome) -> Int:
+    match value:
+        Success(inner): inner
+        Failure(inner, _): inner
+        Cancelled(inner, _): inner
+        Partial(inner, _): inner
+
+/// The error, reason or note when there is one; `None` for `Success`.
+export fn message(value: Outcome) -> Option<String>:
+    match value:
+        Success(_): None
+        Failure(_, text): Some(text)
+        Cancelled(_, text): Some(text)
+        Partial(_, text): Some(text)
+
+/// Canonical text: `success: <n>`, `failure after <n>: <error>`,
+/// `cancelled after <n>: <reason>`, `partial after <n>: <note>`.
+export fn describe(value: Outcome) -> String:
+    match value:
+        Success(inner): "success: {inner}"
+        Failure(inner, text): "failure after {inner}: {text}"
+        Cancelled(inner, text): "cancelled after {inner}: {text}"
+        Partial(inner, text): "partial after {inner}: {text}"

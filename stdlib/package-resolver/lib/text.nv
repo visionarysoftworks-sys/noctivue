@@ -1,0 +1,93 @@
+//! package-resolver/text - ASCII scanning helpers for the version grammar.
+//!
+//! The language exposes `.length` (UTF-8 bytes), `s[i]` (character index)
+//! and concatenation. The version grammar is ASCII, so this module first
+//! proves the text is ASCII and then walks ranges with a byte budget:
+//! every index stays inside the string even for hand-built non-ASCII
+//! input. There is no `char -> Int` conversion, so digits are matched
+//! literally.
+//!
+//! Everything here is `export`ed only because the linker drops private
+//! items of dependency files; application code should use the public
+//! modules.
+
+/// Value of an ASCII digit char, or -1 when `c` is not a digit.
+export fn digit_value(c: Char) -> Int:
+    if c == '0':
+        0
+    else:
+        if c == '1':
+            1
+        else:
+            if c == '2':
+                2
+            else:
+                if c == '3':
+                    3
+                else:
+                    if c == '4':
+                        4
+                    else:
+                        if c == '5':
+                            5
+                        else:
+                            if c == '6':
+                                6
+                            else:
+                                if c == '7':
+                                    7
+                                else:
+                                    if c == '8':
+                                        8
+                                    else:
+                                        if c == '9':
+                                            9
+                                        else:
+                                            0 - 1
+
+/// True when `c` is an ASCII digit.
+export fn is_digit(c: Char) -> Bool:
+    digit_value(c) >= 0
+
+/// True when every character of `s` is one byte wide (pure ASCII).
+export fn is_ascii(s: String) -> Bool:
+    var ok = true
+    var i = 0
+    var budget = s.length
+    while budget > 0:
+        let c = s[i]
+        let cs = "{c}"
+        if cs.length != 1:
+            ok = false
+        budget = budget - cs.length
+        i = i + 1
+    ok
+
+/// Index of the first `target` in the char range `[start, end)`, or -1.
+/// `end` is a BYTE bound; the walk spends bytes, so a multi-byte char
+/// costs its own width instead of running past the end.
+export fn index_of_char(s: String, target: Char, start: Int, end: Int) -> Int:
+    var i = start
+    var found = 0 - 1
+    var budget = end - start
+    while budget > 0:
+        let c = s[i]
+        let cs = "{c}"
+        if c == target && found < 0:
+            found = i
+        budget = budget - cs.length
+        i = i + 1
+    found
+
+/// The text of the char range `[start, end)`.
+export fn copy_range(s: String, start: Int, end: Int) -> String:
+    var out = ""
+    var i = start
+    var budget = end - start
+    while budget > 0:
+        let c = s[i]
+        let cs = "{c}"
+        out = out + cs
+        budget = budget - cs.length
+        i = i + 1
+    out

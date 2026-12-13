@@ -1,7 +1,15 @@
 //! `async-core` public surface. Import this barrel, not `api` directly.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! - `tasks`: `TaskState`, `Task`, state predicates, names and descriptions.
+//! - `executor`: `Executor`, spawning, polling, joining, cancellation and the
+//!   no-op scheduling primitives.
+//! - `api`: package metadata.
+//!
+//! There is NO real scheduler here: tasks are values and `poll` completes one
+//! pending task. See `executor.nv` and the README.
 
 import api
+import tasks
+import executor
 
 export *

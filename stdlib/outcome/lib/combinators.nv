@@ -1,0 +1,74 @@
+//! Transformations over `value::Outcome`.
+//!
+//! Every combinator is concrete: the payload is `Int` and the error is
+//! `String`, matching `value::Outcome`. The callback comes first and the
+//! outcome second, matching the `option` and `result` packages.
+//!
+//! `map` transforms the payload in every variant (the payload exists in all
+//! of them) and preserves the state and error text. `map_error` transforms
+//! the error, reason or note and preserves the state and payload.
+
+import value
+
+/// Apply `f` to the payload of every variant, preserving state and text.
+export fn map(f: (Int) -> Int, outcome_value: value::Outcome) -> value::Outcome:
+    match outcome_value:
+        Success(inner): Success(f(inner))
+        Failure(inner, text): Failure(f(inner), text)
+        Cancelled(inner, text): Cancelled(f(inner), text)
+        Partial(inner, text): Partial(f(inner), text)
+
+/// Apply `f` to the error, reason or note, preserving state and payload.
+export fn map_error(f: (String) -> String, outcome_value: value::Outcome) -> value::Outcome:
+    match outcome_value:
+        Success(inner): Success(inner)
+        Failure(inner, text): Failure(inner, f(text))
+        Cancelled(inner, text): Cancelled(inner, f(text))
+        Partial(inner, text): Partial(inner, f(text))
+
+/// The payload of `Success` or `Partial`, or `fallback` for `Failure` and
+/// `Cancelled`.
+///
+/// `Partial` keeps its payload because it is a usable partial result; the
+/// note is dropped here and remains available through `value::message`.
+export fn unwrap_or(outcome_value: value::Outcome, fallback: Int) -> Int:
+    match outcome_value:
+        Success(inner): inner
+        Partial(inner, _): inner
+        Failure(_, _): fallback
+        Cancelled(_, _): fallback
+
+/// Combine two outcomes of the same operation.
+///
+/// The payloads are summed. The state keeps the most severe outcome with
+/// the precedence `Cancelled` > `Failure` > `Partial` > `Success`: a
+/// cancelled branch means work was stopped, a failed branch means it
+/// errored, a partial branch means it produced a caveat, and success is
+/// clean. The text of the winning state is taken from the first argument
+/// when it carries that state, otherwise from the second.
+export fn merge(first: value::Outcome, second: value::Outcome) -> value::Outcome:
+    match first:
+        Success(first_value):
+            match second:
+                Success(second_value): Success(first_value + second_value)
+                Failure(second_value, second_error): Failure(first_value + second_value, second_error)
+                Cancelled(second_value, second_reason): Cancelled(first_value + second_value, second_reason)
+                Partial(second_value, second_note): Partial(first_value + second_value, second_note)
+        Failure(first_value, first_error):
+            match second:
+                Success(second_value): Failure(first_value + second_value, first_error)
+                Failure(second_value, _): Failure(first_value + second_value, first_error)
+                Cancelled(second_value, second_reason): Cancelled(first_value + second_value, second_reason)
+                Partial(second_value, _): Failure(first_value + second_value, first_error)
+        Cancelled(first_value, first_reason):
+            match second:
+                Success(second_value): Cancelled(first_value + second_value, first_reason)
+                Failure(second_value, _): Cancelled(first_value + second_value, first_reason)
+                Cancelled(second_value, _): Cancelled(first_value + second_value, first_reason)
+                Partial(second_value, _): Cancelled(first_value + second_value, first_reason)
+        Partial(first_value, first_note):
+            match second:
+                Success(second_value): Partial(first_value + second_value, first_note)
+                Failure(second_value, second_error): Failure(first_value + second_value, second_error)
+                Cancelled(second_value, second_reason): Cancelled(first_value + second_value, second_reason)
+                Partial(second_value, _): Partial(first_value + second_value, first_note)

@@ -1,0 +1,20 @@
+//! The barrel (`lib/main.nv`) exposes the modules together.
+
+import main as barrel
+
+fn main():
+    assert(barrel::api::package_name() == "secure-random", "package name through the barrel")
+    assert(barrel::api::capability_count() == 8, "capabilities are the implemented set")
+
+    let system = barrel::source::system_source()
+    assert(!barrel::source::is_available(system), "system unavailable through the barrel")
+
+    let filled = barrel::draw::fill(barrel::source::test_source(1), 4)
+    match filled:
+        Ok(drawn): assert(drawn.bytes.length == 4, "draw through the barrel")
+        Err(_): panic("unexpected draw error")
+
+    let invalid = barrel::draw::fill(barrel::source::test_source(1), -1)
+    match invalid:
+        Ok(_): panic("negative count must fail")
+        Err(message): assert(message == barrel::errors::error_invalid_count(-1), "errors through the barrel")

@@ -1,0 +1,37 @@
+//! Either values: construction, predicates, checked projections, text.
+
+import value
+
+fn main():
+    assert(value::is_left(value::left_int(3)), "left is left")
+    assert(!value::is_right(value::left_int(3)), "left is not right")
+    assert(value::is_right(value::right_string("oops")), "right is right")
+    assert(!value::is_left(value::right_string("oops")), "right is not left")
+
+    match value::unwrap_left(value::left_int(7)):
+        Ok(number): assert(number == 7, "unwrap_left keeps the int")
+        Err(_): assert(false, "unwrap_left of left must be Ok")
+    match value::unwrap_left(value::right_string("bad")):
+        Ok(_): assert(false, "unwrap_left of right must be Err")
+        Err(text): assert(text == "bad", "unwrap_left carries the string as the error")
+    match value::unwrap_right(value::right_string("good")):
+        Ok(text): assert(text == "good", "unwrap_right keeps the string")
+        Err(_): assert(false, "unwrap_right of right must be Ok")
+    match value::unwrap_right(value::left_int(9)):
+        Ok(_): assert(false, "unwrap_right of left must be Err")
+        Err(number): assert(number == 9, "unwrap_right carries the int as the error")
+
+    assert(value::describe(value::left_int(4)) == "left:4", "describe left")
+    assert(value::describe(value::right_string("x")) == "right:x", "describe right")
+
+    assert(value::describe_swapped(value::SwappedLeft("a")) == "swapped-left:a", "swapped describe left")
+    assert(value::describe_swapped(value::SwappedRight(2)) == "swapped-right:2", "swapped describe right")
+    assert(value::is_swapped_left(value::SwappedLeft("a")), "swapped left predicate")
+    assert(value::is_swapped_right(value::SwappedRight(2)), "swapped right predicate")
+    match value::unwrap_swapped_left(value::SwappedLeft("s")):
+        Ok(text): assert(text == "s", "unwrap_swapped_left keeps the string")
+        Err(_): assert(false, "unwrap_swapped_left of swapped-left must be Ok")
+    match value::unwrap_swapped_right(value::SwappedRight(5)):
+        Ok(number): assert(number == 5, "unwrap_swapped_right keeps the int")
+        Err(_): assert(false, "unwrap_swapped_right of swapped-right must be Ok")
+    println("value: ok")

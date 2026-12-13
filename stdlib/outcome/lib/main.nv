@@ -1,7 +1,14 @@
-//! `outcome` public surface. Import this barrel, not `api` directly.
+//! `outcome` public surface. Import this barrel, not a module directly.
+//!
+//! - `value`: the `Outcome` type, constructors, predicates, payload and
+//!   message accessors, and canonical text;
+//! - `combinators`: `map`, `map_error`, `unwrap_or`, `merge`;
+//! - `api`: package metadata and the machine-readable surface.
 //!
 //! No renderer, platform adapter, or global state lives here.
 
 import api
+import combinators
+import value
 
 export *

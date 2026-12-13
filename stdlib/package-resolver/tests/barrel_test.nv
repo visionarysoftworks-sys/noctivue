@@ -1,0 +1,29 @@
+//! Barrel contract: `lib/main.nv` exposes flat items and module namespaces.
+
+import main
+
+fn main():
+    // Nested namespace access.
+    match main::version::parse_version("1.2.3"):
+        Ok(v): assert(main::version::render_version(v) == "1.2.3", "version namespace")
+        Err(e): panic("unexpected error: {e}")
+
+    let req = main::requirement::Requirement { name: "app", kind: "^", version: main::version::zero_version() }
+    let text = main::requirement::requirement_text(req)
+    assert(text == "app ^0.0.0", "requirement namespace")
+
+    // Flat re-exports.
+    match parse_version("2.0.0"):
+        Ok(v): assert(render_version(v) == "2.0.0", "flat version helpers")
+        Err(e): panic("unexpected error: {e}")
+    var no_requirements: [main::requirement::Requirement] = []
+    var no_candidates: [main::requirement::Candidate] = []
+    match resolve(no_requirements, no_candidates):
+        Ok(resolved): assert(resolved.length == 0, "flat resolve")
+        Err(e): panic("unexpected error: {e}")
+
+    assert(main::api::package_name() == "package-resolver", "package name through the barrel")
+    let caps = main::api::capabilities()
+    assert(caps.length == main::api::capability_count(), "capability count")
+
+    println("barrel tests passed")

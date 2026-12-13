@@ -1,7 +1,20 @@
-//! `path` public surface. Import this barrel, not `api` directly.
+//! `path` public surface. Import this barrel, not a module directly.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! The barrel re-exports these namespaces and their items:
+//!
+//! - `path_core` - `Path`, `new`, `is_valid`, `text`, `display`,
+//!   `equals`, `validate`;
+//! - `path_ops` - `join`, `parent`, `file_name`, `stem`, `extension`,
+//!   `with_extension`, `is_absolute`, `is_relative`, `normalize`,
+//!   `components`, `separator`, `alternate_separator`;
+//! - `api` - `package_name`, `package_priority`, `capabilities`,
+//!   `capability_count`.
+//!
+//! No filesystem handle, platform adapter, or global state lives here:
+//! every operation is a pure function of its arguments.
 
 import api
+import path_core
+import path_ops
 
 export *

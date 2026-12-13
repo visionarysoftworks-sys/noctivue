@@ -1,0 +1,48 @@
+//! Replace contract: maximal ill-formed subsequences become U+FFFD.
+
+import decode
+import replace
+
+fn expect_ints(actual: [Int], wanted: [Int], label: String):
+    assert(actual.length == wanted.length, "{label}: length {actual.length}, wanted {wanted.length}")
+    var i = 0
+    while i < actual.length:
+        assert(actual[i] == wanted[i], "{label}: index {i}")
+        i = i + 1
+
+fn expect_valid_utf8(bytes: [Int], label: String):
+    match decode::decode(bytes):
+        Ok(_): assert(true, label)
+        Err(e): panic("{label}: not valid UTF-8 at {e.offset}: {e.reason}")
+
+fn main():
+    expect_ints(replace::replace_invalid([]), [], "empty")
+    expect_ints(replace::replace_invalid([0x41, 0x42]), [0x41, 0x42], "ascii unchanged")
+    expect_ints(replace::replace_invalid([0xC3, 0xA9]), [0xC3, 0xA9], "valid 2-byte unchanged")
+    expect_ints(replace::replace_invalid([0xF0, 0x9F, 0x98, 0x80]), [0xF0, 0x9F, 0x98, 0x80], "valid 4-byte unchanged")
+
+    // One replacement per invalid byte when nothing can be salvaged.
+    expect_ints(replace::replace_invalid([0x80]), [239, 191, 189], "stray continuation")
+    expect_ints(replace::replace_invalid([0xC0, 0x80]), [239, 191, 189, 239, 191, 189], "c0 then continuation")
+
+    // The maximal subpart is replaced once, then the rest is decoded.
+    expect_ints(replace::replace_invalid([0x41, 0xFF, 0x42]), [0x41, 239, 191, 189, 0x42], "invalid between ascii")
+    expect_ints(replace::replace_invalid([0xE1, 0x41]), [239, 191, 189, 0x41], "bad continuation keeps the byte")
+    expect_ints(replace::replace_invalid([0xE1, 0x80]), [239, 191, 189], "truncated prefix is one replacement")
+    expect_ints(replace::replace_invalid([0xE1, 0x80, 0x41]), [239, 191, 189, 0x41], "two-byte prefix then ascii")
+
+    // Special second-byte rules: each byte is its own maximal subpart
+    // when the second byte is out of the narrower range.
+    expect_ints(replace::replace_invalid([0xE0, 0x80, 0x80]), [239, 191, 189, 239, 191, 189, 239, 191, 189], "overlong e0")
+    expect_ints(replace::replace_invalid([0xED, 0xA0, 0x80]), [239, 191, 189, 239, 191, 189, 239, 191, 189], "surrogate ed")
+    expect_ints(replace::replace_invalid([0xF4, 0x90, 0x80, 0x80]), [239, 191, 189, 239, 191, 189, 239, 191, 189, 239, 191, 189], "above max f4")
+
+    // Out-of-range elements are invalid bytes.
+    expect_ints(replace::replace_invalid([256]), [239, 191, 189], "256")
+    expect_ints(replace::replace_invalid([0 - 1]), [239, 191, 189], "negative")
+
+    // The result is always valid UTF-8.
+    let sample = [0x41, 0xFF, 0xE1, 0x80, 0x42, 0xED, 0xA0, 0x80, 0xF0, 0x9F, 0x98, 0x80]
+    let repaired = replace::replace_invalid(sample)
+    expect_valid_utf8(repaired, "repaired output")
+    println("replace tests passed")

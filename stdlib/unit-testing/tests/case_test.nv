@@ -1,0 +1,55 @@
+//! Case contract: name validation, the reserved skip marker, and skip
+//! classification.
+
+import case
+
+fn expect_case(name: String, passed: Bool) -> case::TestCase:
+    match case::test_case(name, passed):
+        Ok(item): item
+        Err(e): panic("expected a valid case: {e}")
+
+fn expect_err(name: String) -> String:
+    match case::test_case(name, true):
+        Ok(_): panic("expected `{name}` to be rejected")
+        Err(e): e
+
+fn test_test_case():
+    let item = expect_case("adds numbers", true)
+    assert(item.name == "adds numbers", "name is kept")
+    assert(item.passed, "flag is kept")
+    let failing = expect_case("rejects duplicates", false)
+    assert(!failing.passed, "a failing case is stored")
+    assert(!case::is_skipped(item), "a regular case is not skipped")
+
+fn test_validation():
+    let empty = expect_err("")
+    assert(empty.length > 0, "empty name has a message")
+    let reserved = expect_err("[skip] sneaky")
+    assert(reserved.length > 0, "the reserved marker is rejected")
+
+fn test_skip():
+    let item = case::skip("network fetch", "offline machine")
+    assert(case::is_skipped(item), "a skip is classified as skipped")
+    assert(item.passed, "a skip is a passing case")
+    assert(item.name == "[skip] network fetch: offline machine", "skip keeps name and reason")
+
+fn test_skip_problem():
+    match case::skip_problem("", "reason"):
+        Some(problem): assert(problem.length > 0, "empty skip name")
+        None: panic("empty skip name must be rejected")
+    match case::skip_problem("name", ""):
+        Some(problem): assert(problem.length > 0, "empty skip reason")
+        None: panic("empty skip reason must be rejected")
+    match case::skip_problem("[skip] name", "reason"):
+        Some(problem): assert(problem.length > 0, "nested skip marker")
+        None: panic("a nested skip marker must be rejected")
+    match case::skip_problem("name", "reason"):
+        Some(_): panic("a valid skip must have no problem")
+        None: assert(true, "a valid skip")
+
+fn main():
+    test_test_case()
+    test_validation()
+    test_skip()
+    test_skip_problem()
+    println("case tests passed")

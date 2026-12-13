@@ -1,6 +1,6 @@
 package:
     name: unit_testing
     version: 0.0.1
-    description: Help developers validate unit testing behavior through repeatable tests, actionable reports and CI-friendly output.
+    description: A tiny deterministic in-file test harness - named cases, duplicate-free suites, stable pass/fail/skip reports, and validated scratch-directory names.
     license: MIT
     x-repository: https://github.com/visionarysoftworks-sys/noctivue

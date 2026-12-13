@@ -1,6 +1,6 @@
 package:
     name: secure_random
     version: 0.0.1
-    description: Provide secure random using reviewed algorithms and secure defaults; document threat assumptions and include known-answer/security tests.
+    description: Entropy sources and uniform draws with explicit failure; no OS entropy provider is claimed in this toolchain.
     license: MIT
     x-repository: https://github.com/visionarysoftworks-sys/noctivue

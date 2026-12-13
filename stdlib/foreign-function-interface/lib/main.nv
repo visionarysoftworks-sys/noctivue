@@ -1,7 +1,19 @@
-//! `foreign-function-interface` public surface. Import this barrel, not `api` directly.
+//! `foreign-function-interface` public surface. Import this barrel, not a
+//! module directly.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! - `types` - `CType` descriptors and ownership-independent helpers;
+//! - `ownership` - `Ownership` (`CallerOwned` / `CalleeOwned`);
+//! - `pointer` - `SafePointer` with explicit null checks;
+//! - `declaration` - `ExternDecl`, validation and rendering;
+//! - `api` - package metadata.
+//!
+//! Everything here is declarative. No function performs a native call: real
+//! invocation belongs to a runtime adapter.
 
 import api
+import declaration
+import ownership
+import pointer
+import types
 
 export *

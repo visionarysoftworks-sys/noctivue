@@ -1,0 +1,32 @@
+//! Best-effort constant-time byte-list comparison.
+//!
+//! `constant_time_eq` never returns early on a content mismatch: for
+//! equal-length inputs it always visits every byte, accumulating the XOR
+//! differences, and compares the accumulator to zero at the end. Unequal
+//! lengths return `false` immediately - the length is not secret.
+//!
+//! ## Honest limitation
+//!
+//! This is a source-level property only. The language runtime is a
+//! tree-walking interpreter (and a managed native runtime), so allocation,
+//! bounds checks and the scheduler can still leak timing information. Do
+//! not treat this function as a hardware-level constant-time guarantee;
+//! it is the strongest shape the language can express today.
+
+import bits
+
+/// Whether two byte lists have the same contents, without an early exit on
+/// the first differing byte of equal-length inputs.
+///
+/// Each element is compared as its low byte, matching the digest
+/// convention used by the hash functions.
+export fn constant_time_eq(a: [Int], b: [Int]) -> Bool:
+    if a.length != b.length:
+        false
+    else:
+        var difference = 0
+        var i = 0
+        while i < a.length:
+            difference = difference + bits::xor_byte(bits::byte_value(a[i]), bits::byte_value(b[i]))
+            i = i + 1
+        difference == 0

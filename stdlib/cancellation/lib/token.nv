@@ -1,0 +1,117 @@
+//! token - the read side of a cancellation source, plus callback registration.
+//!
+//! A `CancellationToken` is a snapshot of a source: identity, cancelled flag,
+//! first reason, and the callback ids registered against it. Tokens are plain
+//! values shared by passing them around; an old copy keeps the state it was
+//! given. `cancel` / `cancel_with` update the source and return the matching
+//! pair, so callers thread the refreshed values forward instead of relying on
+//! aliasing.
+
+import source
+
+/// A read-side cancellation token derived from a source.
+export struct CancellationToken:
+    source_id: Int
+    cancelled: Bool
+    reason: String
+    callbacks: [Int]
+
+/// The source and its token after a cancellation attempt.
+export struct CancelPair:
+    source: source::CancellationSource
+    token: CancellationToken
+
+/// Derive the token for `src`, with no callbacks registered.
+export fn token(src: source::CancellationSource) -> CancellationToken:
+    let created = CancellationToken { source_id: src.id, cancelled: src.cancelled, reason: src.reason, callbacks: [] }
+    created
+
+/// True when the token is cancelled.
+export fn is_cancelled(item: CancellationToken) -> Bool:
+    item.cancelled
+
+/// The cancellation reason, or the empty string while active.
+export fn reason(item: CancellationToken) -> String:
+    item.reason
+
+/// `Ok(())` while the token is active; the cancellation reason as `Err` once
+/// it is cancelled.
+export fn throw_if_cancelled(item: CancellationToken) -> Result<(), String>:
+    if item.cancelled:
+        Err(item.reason)
+    else:
+        Ok(unit_value())
+
+/// True when `callback_id` is registered on the token.
+export fn has_callback(item: CancellationToken, callback_id: Int) -> Bool:
+    var found = false
+    var i = 0
+    while i < item.callbacks.length:
+        if item.callbacks[i] == callback_id:
+            found = true
+        i = i + 1
+    found
+
+/// Register `callback_id`, returning the updated token.
+///
+/// Registration is a no-op for a negative id or an id that is already
+/// registered: callback ids are caller-owned identifiers, and a duplicate
+/// would run twice. The input token is unchanged.
+export fn register(item: CancellationToken, callback_id: Int) -> CancellationToken:
+    var allowed = callback_id >= 0
+    var i = 0
+    while i < item.callbacks.length:
+        if item.callbacks[i] == callback_id:
+            allowed = false
+        i = i + 1
+    if allowed:
+        let callbacks = list_append_builtin(item.callbacks, callback_id)
+        let updated = CancellationToken { source_id: item.source_id, cancelled: item.cancelled, reason: item.reason, callbacks: callbacks }
+        updated
+    else:
+        item
+
+/// Registered callback ids, in registration order.
+export fn callback_ids(item: CancellationToken) -> [Int]:
+    item.callbacks
+
+/// Cancel `src` with the default reason `"cancelled"`, returning the updated
+/// pair. First reason wins, so cancelling twice keeps the first cause.
+export fn cancel(src: source::CancellationSource) -> CancelPair:
+    let outcome = source::cancel_source(src, "cancelled")
+    match outcome:
+        Ok(updated): make_pair(updated)
+        Err(_): make_pair(src)
+
+/// Cancel `src` with `why`, returning the updated pair.
+///
+/// A blank reason on an active source is an error and no pair is produced.
+/// An already cancelled source keeps its first reason and succeeds.
+export fn cancel_with(src: source::CancellationSource, why: String) -> Result<CancelPair, String>:
+    match source::cancel_source(src, why):
+        Ok(updated): Ok(make_pair(updated))
+        Err(e): Err(e)
+
+/// One-line form: `token 3: active` or `token 3: cancelled (timeout)`.
+export fn describe_token(item: CancellationToken) -> String:
+    if item.cancelled:
+        "token {item.source_id}: cancelled ({item.reason})"
+    else:
+        "token {item.source_id}: active"
+
+/// One-line form joining the source and its token:
+/// `source 3: cancelled (timeout) -> token 3: cancelled (timeout)`.
+export fn describe_pair(pair: CancelPair) -> String:
+    let src_text = source::describe_source(pair.source)
+    let token_text = describe_token(pair.token)
+    "{src_text} -> {token_text}"
+
+/// Build the pair for an already-updated source.
+fn make_pair(src: source::CancellationSource) -> CancelPair:
+    let issued = token(src)
+    let pair = CancelPair { source: src, token: issued }
+    pair
+
+/// The unit value, for `Result<(), String>` success paths.
+fn unit_value() -> ():
+    let nothing = 0

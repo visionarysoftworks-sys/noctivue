@@ -1,0 +1,58 @@
+//! Graph value contract: nodes, edges, validation and copying.
+
+import model
+
+fn expect_ok(result: Result<model::BuildGraph, String>) -> model::BuildGraph:
+    match result:
+        Ok(graph): graph
+        Err(e): panic("unexpected error: {e}")
+
+fn expect_err(result: Result<model::BuildGraph, String>) -> String:
+    match result:
+        Ok(_): panic("expected an error")
+        Err(e): e
+
+fn build() -> model::BuildGraph:
+    let a = expect_ok(model::add_node(model::empty_graph(), "app"))
+    let b = expect_ok(model::add_node(a, "lib"))
+    let c = expect_ok(model::add_node(b, "core"))
+    let d = expect_ok(model::add_edge(c, "app", "lib"))
+    expect_ok(model::add_edge(d, "lib", "core"))
+
+fn main():
+    // Empty graph.
+    let empty = model::empty_graph()
+    assert(model::node_count(empty) == 0, "empty node count")
+    assert(model::edge_count(model::empty_graph()) == 0, "empty edge count")
+
+    // Counts and membership.
+    assert(model::node_count(build()) == 3, "three nodes")
+    assert(model::edge_count(build()) == 2, "two edges")
+    assert(model::has_node(build(), "lib"), "has_node true")
+    assert(!model::has_node(build(), "nope"), "has_node false")
+    assert(model::has_edge(build(), "app", "lib"), "has_edge true")
+    assert(!model::has_edge(build(), "lib", "app"), "has_edge is directed")
+    assert(model::node_index(build(), "core") == 2, "node index")
+
+    // Validation.
+    let duplicate = expect_err(model::add_node(build(), "lib"))
+    assert(duplicate == "node `lib` already exists", "duplicate node message")
+    let unnamed = expect_err(model::add_node(build(), ""))
+    assert(unnamed == "node name must not be empty", "empty node message")
+    let unknown_from = expect_err(model::add_edge(build(), "nope", "lib"))
+    assert(unknown_from == "unknown node `nope` in edge `nope -> lib`", "unknown from message")
+    let unknown_to = expect_err(model::add_edge(build(), "app", "nope"))
+    assert(unknown_to == "unknown node `nope` in edge `app -> nope`", "unknown to message")
+    let self_edge = expect_err(model::add_edge(build(), "app", "app"))
+    assert(self_edge == "self-edge rejected: `app` cannot depend on itself", "self-edge message")
+
+    // A duplicate edge is a no-op.
+    let again = expect_ok(model::add_edge(build(), "app", "lib"))
+    assert(model::edge_count(again) == 2, "duplicate edge does not grow")
+
+    // copy_graph produces an independent value with the same content.
+    let original = build()
+    let copy = model::copy_graph(original)
+    assert(model::node_count(copy) == 3 && model::edge_count(copy) == 2, "copy keeps content")
+
+    println("model tests passed")

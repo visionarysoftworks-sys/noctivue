@@ -1,0 +1,15 @@
+//! The `main` barrel forwards the `scope` and `tree` namespaces.
+
+import main
+
+fn main():
+    let root = main::scope::root_scope(5)
+    match root:
+        Ok(item):
+            let count = main::tree::scope_count(item)
+            assert(count == 1, "barrel count")
+            let shown = main::scope::describe(item)
+            assert(shown == "Scope(5, active, children=0, deadline=none)", "barrel describe")
+        Err(e):
+            panic("barrel root failed: {e}")
+    assert(main::api::package_name() == "unified-cancellation-scope", "barrel api")

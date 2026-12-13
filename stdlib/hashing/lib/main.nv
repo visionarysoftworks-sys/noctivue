@@ -1,7 +1,28 @@
-//! `hashing` public surface. Import this barrel, not `api` directly.
+//! `hashing` public surface. Import this barrel, not a module directly.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! - `algorithm`: `HashAlgorithm` (`Sha256`, `Fnv1a64`), name parsing.
+//! - `sha256`: FIPS 180-4 SHA-256 over byte lists.
+//! - `fnv`: FNV-1a 64-bit checksum over byte lists.
+//! - `hash`: one-shot dispatch (`hash`, `hash_hex`).
+//! - `hasher`: incremental `Hasher` (`update`, `finish`).
+//! - `constant_time`: best-effort constant-time comparison.
+//! - `hex`: canonical lowercase digest rendering.
+//! - `text`: ASCII string to byte list.
+//! - `bits`: internal 32-bit word helpers (documented, not public API).
+//! - `api`: package metadata and the implemented capability list.
+//!
+//! No global state lives here: every function is pure, and the same input
+//! always produces the same digest.
 
 import api
+import algorithm
+import bits
+import constant_time
+import fnv
+import hash
+import hasher
+import hex
+import sha256
+import text
 
 export *

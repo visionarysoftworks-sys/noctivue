@@ -1,0 +1,53 @@
+//! build-graph/render - one deterministic text form of a graph.
+//!
+//! The format is stable and line-oriented so it can be diffed, golden
+//! tested, or pasted into a build log:
+//!
+//! ```text
+//! BuildGraph(3 nodes, 2 edges)
+//!   node: a
+//!   node: b
+//!   node: c
+//!   edge: a -> b
+//!   edge: b -> c
+//! ```
+//!
+//! Nodes come first in insertion order, then edges in insertion order.
+//! Counts are pluralized (`1 node`, `1 edge`). An empty graph renders as
+//! `BuildGraph(0 nodes, 0 edges)`.
+
+import model
+
+/// Join `items` with `separator` between neighbours.
+export fn render_join(items: [String], separator: String) -> String:
+    var out = ""
+    var i = 0
+    while i < items.length:
+        if i > 0:
+            out = out + separator
+        out = out + items[i]
+        i = i + 1
+    out
+
+/// Render a graph as described in the module documentation.
+export fn render(graph: model::BuildGraph) -> String:
+    let node_total = graph.nodes.length
+    let edge_total = graph.edges.length
+    var node_word = "nodes"
+    if node_total == 1:
+        node_word = "node"
+    var edge_word = "edges"
+    if edge_total == 1:
+        edge_word = "edge"
+    var lines: [String] = []
+    lines = list_append_builtin(lines, "BuildGraph({node_total} {node_word}, {edge_total} {edge_word})")
+    var i = 0
+    while i < graph.nodes.length:
+        lines = list_append_builtin(lines, "  node: " + graph.nodes[i])
+        i = i + 1
+    var e = 0
+    while e < graph.edges.length:
+        let edge = graph.edges[e]
+        lines = list_append_builtin(lines, "  edge: " + edge[0] + " -> " + edge[1])
+        e = e + 1
+    render_join(lines, "\n")

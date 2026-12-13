@@ -1,0 +1,60 @@
+//! Framing contract: byte-exact Content-Length, round trips, streaming
+//! rest, and every rejection path.
+
+import framing
+
+fn main():
+    // Content-Length is the byte length.
+    assert(framing::frame("hi") == "Content-Length: 2\r\n\r\nhi", "ascii frame")
+    assert(framing::frame("é") == "Content-Length: 2\r\n\r\né", "multi-byte counts bytes")
+
+    // Round trip.
+    match framing::parse_frame(framing::frame("hello")):
+        Ok(f):
+            assert(f.message == "hello", "round trip message")
+            assert(f.rest == "", "round trip rest")
+        Err(e): panic("round trip failed: {e}")
+
+    // A stream may hold several frames; the tail is returned.
+    let two = framing::frame("first") + framing::frame("second")
+    match framing::parse_frame(two):
+        Ok(f):
+            assert(f.message == "first", "first message")
+            match framing::parse_frame(f.rest):
+                Ok(g):
+                    assert(g.message == "second", "second message")
+                    assert(g.rest == "", "second rest")
+                Err(e): panic("second frame failed: {e}")
+        Err(e): panic("first frame failed: {e}")
+
+    // Multi-byte body round trip.
+    match framing::parse_frame(framing::frame("héllo")):
+        Ok(f): assert(f.message == "héllo", "multi-byte round trip")
+        Err(e): panic("multi-byte failed: {e}")
+
+    // `\n\n` is accepted on input.
+    match framing::parse_frame("Content-Length: 2\n\nhi"):
+        Ok(f): assert(f.message == "hi", "lf separator")
+        Err(e): panic("lf separator failed: {e}")
+
+    // Rejections.
+    match framing::parse_frame("hello"):
+        Ok(_): panic("missing header must fail")
+        Err(e): assert(e == "incomplete frame: no header terminator", "missing terminator message")
+    match framing::parse_frame("Content-Length: 5\r\n\r\nabc"):
+        Ok(_): panic("short body must fail")
+        Err(e): assert(e == "incomplete frame: Content-Length 5, only 3 bytes available", "short body message")
+    match framing::parse_frame("Content-Length: 1\r\n\r\né"):
+        Ok(_): panic("splitting a character must fail")
+        Err(e): assert(e == "incomplete frame: Content-Length 1 cuts a character", "cut message")
+    match framing::parse_frame("Content-Length: x\r\n\r\n"):
+        Ok(_): panic("bad value must fail")
+        Err(e): assert(e == "invalid Content-Length value", "bad value message")
+    match framing::parse_frame("Content-Length:\r\n\r\n"):
+        Ok(_): panic("empty value must fail")
+        Err(e): assert(e == "empty Content-Length value", "empty value message")
+    match framing::parse_frame("X-Test: 1\r\n\r\nhi"):
+        Ok(_): panic("missing header must fail")
+        Err(e): assert(e == "missing Content-Length header", "missing header message")
+
+    println("framing tests passed")

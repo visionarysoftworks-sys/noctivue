@@ -1,0 +1,37 @@
+//! build-graph/query - direct neighbours of a node.
+//!
+//! An edge `from -> to` means "`from` depends on `to`", so:
+//!
+//! - `dependencies(graph, n)` are the `to` ends of `n`'s outgoing edges -
+//!   what must be built before `n`;
+//! - `dependents(graph, n)` are the `from` ends of `n`'s incoming edges -
+//!   what must be rebuilt after `n`.
+//!
+//! Both return insertion order and the empty list for an unknown node
+//! (the graph is a value, not a database: "no neighbours" and "no such
+//! node" are deliberately quiet - use `model::has_node` when the
+//! distinction matters).
+
+import model
+
+/// Nodes `name` depends on, in edge insertion order.
+export fn dependencies(graph: model::BuildGraph, name: String) -> [String]:
+    var out: [String] = []
+    var i = 0
+    while i < graph.edges.length:
+        let edge = graph.edges[i]
+        if edge[0] == name:
+            out = list_append_builtin(out, edge[1])
+        i = i + 1
+    out
+
+/// Nodes that depend on `name`, in edge insertion order.
+export fn dependents(graph: model::BuildGraph, name: String) -> [String]:
+    var out: [String] = []
+    var i = 0
+    while i < graph.edges.length:
+        let edge = graph.edges[i]
+        if edge[1] == name:
+            out = list_append_builtin(out, edge[0])
+        i = i + 1
+    out

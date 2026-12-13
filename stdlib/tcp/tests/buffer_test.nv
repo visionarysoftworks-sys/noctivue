@@ -1,0 +1,76 @@
+//! Byte-buffer model for read / read_exact / write.
+//!
+//! `ByteBuffer` carries a list, so each check builds a fresh value.
+
+import buffer
+
+fn main():
+    // ── empty and metadata ─────────────────────────────────────────────
+    let empty = buffer::buffer_empty()
+    assert(buffer::buffer_is_empty(empty), "empty buffer is empty")
+    let fresh = buffer::buffer_new([1, 2, 3, 4])
+    assert(buffer::buffer_position(fresh) == 0, "cursor starts at 0")
+    let fresh2 = buffer::buffer_new([1, 2, 3, 4])
+    assert(buffer::buffer_length(fresh2) == 4, "length is the byte count")
+    let fresh3 = buffer::buffer_new([1, 2, 3, 4])
+    assert(buffer::buffer_remaining(fresh3) == 4, "all bytes are unread")
+    let shown = buffer::buffer_describe(buffer::buffer_new([1, 2]))
+    assert(shown.length > 0, "describe is not empty")
+
+    // ── partial read ──────────────────────────────────────────────────
+    let source = buffer::buffer_new([10, 20, 30, 40])
+    let first = buffer::buffer_read(source, 2)
+    assert(first.chunk.length == 2, "read two bytes")
+    assert(first.chunk[0] == 10, "first byte")
+    assert(first.chunk[1] == 20, "second byte")
+    let after_first = first.rest
+    assert(buffer::buffer_position(after_first) == 2, "cursor advanced")
+
+    let source2 = buffer::buffer_new([10, 20, 30, 40])
+    let first2 = buffer::buffer_read(source2, 2)
+    let rest2 = first2.rest
+    assert(buffer::buffer_remaining(rest2) == 2, "two bytes remain")
+
+    // ── read past the end and non-positive limits ─────────────────────
+    let short = buffer::buffer_new([1, 2])
+    let everything = buffer::buffer_read(short, 99)
+    assert(everything.chunk.length == 2, "over-read returns what remains")
+
+    let zero = buffer::buffer_new([1, 2])
+    let nothing = buffer::buffer_read(zero, 0)
+    assert(nothing.chunk.length == 0, "zero reads nothing")
+    assert(nothing.rest.position == 0, "zero does not advance")
+
+    let negative = buffer::buffer_new([1, 2])
+    let rejected = buffer::buffer_read(negative, 0 - 1)
+    assert(rejected.chunk.length == 0, "negative reads nothing")
+    assert(rejected.rest.position == 0, "negative does not advance")
+
+    // ── read_exact ────────────────────────────────────────────────────
+    let exact_source = buffer::buffer_new([7, 8, 9])
+    match buffer::buffer_read_exact(exact_source, 2):
+        Ok(result):
+            assert(result.chunk.length == 2, "exact chunk length")
+            assert(result.chunk[0] == 7, "exact first byte")
+            assert(result.rest.position == 2, "exact advances")
+        Err(e):
+            let why = e.message
+            assert(false, "exact read failed: {why}")
+
+    let too_many = buffer::buffer_new([7])
+    match buffer::buffer_read_exact(too_many, 2):
+        Ok(_): assert(false, "read_exact over-read succeeded")
+        Err(e): assert(e.stage == "buffer", "over-read is a buffer error")
+
+    let negative_count = buffer::buffer_new([7])
+    match buffer::buffer_read_exact(negative_count, 0 - 1):
+        Ok(_): assert(false, "negative read_exact succeeded")
+        Err(e): assert(e.stage == "buffer", "negative count is a buffer error")
+
+    // ── write ────────────────────────────────────────────────────────
+    let written = buffer::buffer_write(buffer::buffer_new([1, 2]), [3, 4])
+    assert(buffer::buffer_length(written) == 4, "write appends")
+    let written2 = buffer::buffer_write(buffer::buffer_new([1, 2]), [3, 4])
+    assert(buffer::buffer_position(written2) == 0, "write keeps the cursor")
+
+    println("tcp buffer: ok")

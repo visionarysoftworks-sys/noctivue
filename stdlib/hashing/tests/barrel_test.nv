@@ -1,0 +1,21 @@
+//! The barrel (`lib/main.nv`) exposes the modules together.
+
+import main as barrel
+
+fn main():
+    assert(barrel::api::package_name() == "hashing", "package name through the barrel")
+    assert(barrel::api::capability_count() == 8, "capabilities are the implemented set")
+
+    // Dispatch through the barrel: parse a name, then hash with it.
+    let parsed = barrel::algorithm::algorithm_from_name("sha256")
+    match parsed:
+        Some(algo):
+            let digest = barrel::hash::hash_hex(algo, [])
+            assert(digest == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "sha256 through the barrel")
+        None:
+            panic("sha256 should parse")
+
+    assert(barrel::hex::to_hex([255]) == "ff", "hex through the barrel")
+    assert(barrel::constant_time::constant_time_eq([1], [1]), "constant time through the barrel")
+    assert(barrel::fnv::fnv1a64([]).length == 8, "fnv through the barrel")
+    assert(barrel::sha256::sha256([]).length == 32, "sha256 through the barrel")

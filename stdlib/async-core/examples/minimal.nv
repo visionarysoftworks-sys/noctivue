@@ -1,0 +1,50 @@
+//! Minimal async-core usage: spawn, poll, join, cancel, await and the
+//! modeled scheduling primitives.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import tasks
+import executor
+
+fn main():
+    let first = executor::spawn_task(executor::new_executor(), 11)
+    let first_id = first.id
+    let second = executor::spawn_task(first.executor, 22)
+    let second_id = second.id
+    let third = executor::spawn_task(second.executor, 33)
+    let third_id = third.id
+    println("spawned:     ids {first_id}, {second_id}, {third_id}")
+
+    let polled = executor::poll(third.executor)
+    println("polled:      task {polled.id} (ran={polled.ran})")
+
+    let joined = executor::join_keep(polled.executor, 0)
+    var ex = joined.executor
+    match joined.result:
+        Ok(value): println("joined 0:    {value}")
+        Err(e): println("joined 0:    {e}")
+
+    match executor::cancel_task(ex, 1):
+        Ok(cancelled_ex):
+            let after = executor::join_keep(cancelled_ex, 1)
+            ex = after.executor
+            match after.result:
+                Ok(value): println("joined 1:    {value}")
+                Err(e): println("joined 1:    {e}")
+        Err(e):
+            println("cancel:      {e}")
+
+    match executor::await_task(ex, 2):
+        Ok(value): println("awaited 2:   {value}")
+        Err(e): println("awaited 2:   {e}")
+
+    match executor::block_on(tasks::new_task(9, 44)):
+        Ok(value): println("block_on:    {value}")
+        Err(e): println("block_on:    {e}")
+
+    let point = executor::yield_now()
+    let ready = executor::is_ready(point)
+    println("yield:       ready={ready}")
+
+    let slept = executor::sleep(executor::new_executor(), 5)
+    let slept_count = executor::task_count(slept)
+    println("sleep:       {slept_count} tasks after sleeping")

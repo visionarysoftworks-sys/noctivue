@@ -1,0 +1,91 @@
+//! Duration arithmetic: checked add/subtract/multiply, saturation,
+//! comparison and the millisecond/second projections.
+
+import duration
+
+fn d(seconds: Int, nanos: Int) -> duration::Duration:
+    duration::Duration { seconds: seconds, nanos: nanos }
+
+fn expect_ok(result: Result<duration::Duration, String>, what: String) -> duration::Duration:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected {what} to succeed: {e}")
+
+fn expect_err(result: Result<duration::Duration, String>, what: String):
+    match result:
+        Ok(_): panic("expected {what} to fail")
+        Err(e): assert(e.length > 0, "error message is not empty")
+
+fn assert_duration(value: duration::Duration, seconds: Int, nanos: Int):
+    assert(value.seconds == seconds, "seconds")
+    assert(value.nanos == nanos, "nanos")
+
+fn test_add():
+    assert_duration(expect_ok(duration::add(d(1, 0), d(2, 0)), "1s + 2s"), 3, 0)
+    assert_duration(expect_ok(duration::add(d(1, 900_000_000), d(0, 200_000_000)), "carry"), 2, 100_000_000)
+    assert_duration(expect_ok(duration::add(d(0, 999_999_999), d(0, 1)), "one nanosecond carry"), 1, 0)
+    assert_duration(expect_ok(duration::add(duration::zero(), d(5, 7)), "zero identity"), 5, 7)
+    let full = duration::max_duration()
+    expect_err(duration::add(full, d(0, 1)), "max + 1ns")
+    expect_err(duration::add(d(1, 0), full), "1s + max")
+    println("add: ok")
+
+fn test_subtract():
+    assert_duration(expect_ok(duration::subtract(d(3, 0), d(1, 0)), "3s - 1s"), 2, 0)
+    assert_duration(expect_ok(duration::subtract(d(2, 0), d(0, 500_000_000)), "borrow"), 1, 500_000_000)
+    assert_duration(expect_ok(duration::subtract(d(1, 0), d(1, 0)), "equal"), 0, 0)
+    assert_duration(expect_ok(duration::subtract(d(1, 0), duration::zero()), "zero"), 1, 0)
+    expect_err(duration::subtract(d(0, 500_000_000), d(1, 0)), "negative result")
+    expect_err(duration::subtract(duration::zero(), d(0, 1)), "zero minus one nanosecond")
+    println("subtract: ok")
+
+fn test_multiply():
+    assert_duration(expect_ok(duration::multiply(d(1, 500_000_000), 2), "1.5s * 2"), 3, 0)
+    assert_duration(expect_ok(duration::multiply(d(1, 500_000_000), 0), "times zero"), 0, 0)
+    assert_duration(expect_ok(duration::multiply(d(0, 1), 3), "3ns * 3"), 0, 3)
+    assert_duration(expect_ok(duration::multiply(duration::zero(), 1_000_000), "zero times big"), 0, 0)
+    assert_duration(expect_ok(duration::multiply(d(2, 0), 1), "times one"), 2, 0)
+    expect_err(duration::multiply(d(1, 0), -1), "negative factor")
+    expect_err(duration::multiply(duration::max_duration(), 2), "max * 2")
+    expect_err(duration::multiply(d(1, 1), duration::max_int()), "huge factor")
+    expect_err(duration::multiply(d(0, 999_999_999), duration::max_int()), "huge nanos product")
+    println("multiply: ok")
+
+fn test_saturating_add():
+    let full = duration::max_duration()
+    let saturated = duration::saturating_add(full, d(1, 0))
+    assert_duration(saturated, duration::max_seconds(), 999_999_999)
+    let ordinary = duration::saturating_add(d(1, 0), d(2, 0))
+    assert_duration(ordinary, 3, 0)
+    println("saturating_add: ok")
+
+fn test_compare():
+    assert(duration::compare(d(1, 0), d(2, 0)) == -1, "seconds less")
+    assert(duration::compare(d(2, 0), d(1, 0)) == 1, "seconds greater")
+    assert(duration::compare(d(1, 0), d(1, 0)) == 0, "equal")
+    assert(duration::compare(d(1, 1), d(1, 2)) == -1, "nanos less")
+    assert(duration::compare(d(1, 2), d(1, 1)) == 1, "nanos greater")
+    assert(duration::equals(d(1, 2), d(1, 2)), "equals")
+    assert(!duration::equals(d(1, 2), d(1, 3)), "not equals")
+    println("compare: ok")
+
+fn test_projections():
+    assert(duration::as_millis(d(1, 500_000_000)) == 1500, "millis")
+    assert(duration::as_millis(d(0, 999_999)) == 0, "sub-millisecond truncates")
+    assert(duration::as_millis(d(0, 1_000_000)) == 1, "one millisecond")
+    assert(duration::as_seconds(d(2, 999_999_999)) == 2, "seconds truncate")
+    assert(duration::as_seconds(d(0, 999_999_999)) == 0, "sub-second truncates")
+    assert(!duration::is_zero(d(0, 1)), "one nanosecond is not zero")
+    assert(duration::is_zero(d(0, 0)), "zero is zero")
+    let shown = duration::describe(d(2, 3))
+    assert(shown == "2s 3ns", "describe")
+    println("projections: ok")
+
+fn main():
+    test_add()
+    test_subtract()
+    test_multiply()
+    test_saturating_add()
+    test_compare()
+    test_projections()
+    println("duration arithmetic tests passed")

@@ -1,0 +1,72 @@
+//! CancellationSource: creation, cancellation, first-reason-wins, children
+//! and links.
+
+import source
+
+fn expect_source(id: Int) -> source::CancellationSource:
+    match source::source(id):
+        Ok(src): src
+        Err(e): panic("expected a valid source: {e}")
+
+fn expect_cancelled(src: source::CancellationSource, why: String) -> source::CancellationSource:
+    match source::cancel_source(src, why):
+        Ok(done): done
+        Err(e): panic("expected cancellation to succeed: {e}")
+
+fn main():
+    let active = expect_source(1)
+    assert(active.id == 1, "id field")
+    assert(!source::is_source_cancelled(active), "a fresh source is active")
+    assert(source::source_reason(active) == "", "an active reason is empty")
+    assert(source::describe_source(active) == "source 1: active", "describe active")
+
+    match source::source(0 - 1):
+        Ok(_): panic("a negative id must be rejected")
+        Err(e): assert(e.length > 0, "negative id message")
+
+    let cancelled = expect_cancelled(active, "timeout")
+    assert(source::is_source_cancelled(cancelled), "cancelled flag")
+    assert(source::source_reason(cancelled) == "timeout", "reason stored")
+    assert(source::describe_source(cancelled) == "source 1: cancelled (timeout)", "describe cancelled")
+
+    let again = expect_cancelled(cancelled, "shutdown")
+    assert(source::source_reason(again) == "timeout", "first reason wins")
+
+    let blank = expect_source(2)
+    match source::cancel_source(blank, ""):
+        Ok(_): panic("an empty reason must be rejected")
+        Err(e): assert(e.length > 0, "empty reason message")
+    match source::cancel_source(blank, "   "):
+        Ok(_): panic("a blank reason must be rejected")
+        Err(e): assert(e.length > 0, "blank reason message")
+    assert(!source::is_source_cancelled(blank), "a rejected cancel changes nothing")
+
+    match source::child(again, 3):
+        Ok(inherited):
+            assert(source::is_source_cancelled(inherited), "a child inherits cancellation")
+            assert(source::source_reason(inherited) == "timeout", "a child inherits the reason")
+        Err(e): panic("expected a child: {e}")
+    match source::child(active, 4):
+        Ok(fresh):
+            assert(!source::is_source_cancelled(fresh), "an active parent gives an active child")
+            assert(source::source_reason(fresh) == "", "no inherited reason")
+        Err(e): panic("expected a child: {e}")
+    match source::child(active, 0 - 2):
+        Ok(_): panic("a negative child id must be rejected")
+        Err(e): assert(e.length > 0, "negative child id message")
+
+    let parent = expect_cancelled(expect_source(5), "parent stopped")
+    let child_active = expect_source(6)
+    let linked = source::link(parent, child_active)
+    assert(source::is_source_cancelled(linked), "link propagates cancellation")
+    assert(source::source_reason(linked) == "parent stopped", "link copies the reason")
+
+    let child_own = expect_cancelled(expect_source(7), "child own")
+    let kept = source::link(parent, child_own)
+    assert(source::source_reason(kept) == "child own", "link never overwrites a reason")
+
+    let active_parent = expect_source(8)
+    let untouched = source::link(active_parent, expect_source(9))
+    assert(!source::is_source_cancelled(untouched), "an active parent leaves the child")
+
+    println("source tests passed")

@@ -1,0 +1,30 @@
+//! Report contract: success predicate, status and the stable summary.
+
+import report
+
+fn test_success_summary():
+    let failures: [String] = []
+    let value = report::TestReport { passed: 2, failed: 0, skipped: 1, failures: failures }
+    assert(report::is_success(value), "no failures is success")
+    assert(report::report_status(value) == "PASS", "status is PASS")
+    assert(report::summarize(value) == "PASS: 2 passed, 0 failed, 1 skipped", "stable success summary")
+
+fn test_failure_summary():
+    let failures = ["beta", "gamma"]
+    let value = report::TestReport { passed: 1, failed: 2, skipped: 0, failures: failures }
+    assert(!report::is_success(value), "failures are not success")
+    assert(report::report_status(value) == "FAIL", "status is FAIL")
+    let wanted = "FAIL: 1 passed, 2 failed, 0 skipped\n  failed: beta\n  failed: gamma"
+    assert(report::summarize(value) == wanted, "stable failure summary")
+
+fn test_zero_report():
+    let failures: [String] = []
+    let value = report::TestReport { passed: 0, failed: 0, skipped: 0, failures: failures }
+    assert(report::is_success(value), "the zero report succeeds")
+    assert(report::summarize(value) == "PASS: 0 passed, 0 failed, 0 skipped", "zero summary")
+
+fn main():
+    test_success_summary()
+    test_failure_summary()
+    test_zero_report()
+    println("report tests passed")

@@ -1,0 +1,50 @@
+//! utf8/validate - is a byte list well-formed UTF-8?
+
+import error
+import scan
+
+/// The unit value for `Result<(), Utf8Error>` success paths. `()` is a
+/// type in this language, not an expression, so a statement-only
+/// function produces it.
+fn unit_value() -> ():
+    let nothing = 0
+
+/// Validate `bytes` as UTF-8.
+///
+/// Every element must be a byte in `0..=255`; out-of-range elements are
+/// reported like any other invalid input (`offset` at that element).
+/// The rules are the full UTF-8 definition: overlong encodings,
+/// surrogates, code points above `U+10FFFF` and truncated sequences are
+/// all rejected. On success the value is `Ok(())`.
+export fn validate(bytes: [Int]) -> Result<(), error::Utf8Error>:
+    var i = 0
+    var failed = false
+    var failure_offset = 0
+    var failure_reason = ""
+    while i < bytes.length && !failed:
+        match scan::scan_one(bytes, i):
+            Ok(step):
+                i = i + step.width
+            Err(e):
+                failed = true
+                failure_offset = e.offset
+                failure_reason = e.reason
+    if failed:
+        let failure = error::utf8_error(failure_offset, failure_reason)
+        Err(failure)
+    else:
+        Ok(unit_value())
+
+/// True when every element is an ASCII byte (`0..=127`).
+///
+/// This is a byte test, not a UTF-8 test: an empty list is ASCII, and a
+/// byte outside `0..=255` is not.
+export fn is_ascii(bytes: [Int]) -> Bool:
+    var ok = true
+    var i = 0
+    while i < bytes.length && ok:
+        let b = bytes[i]
+        if b < 0 || b > 127:
+            ok = false
+        i = i + 1
+    ok

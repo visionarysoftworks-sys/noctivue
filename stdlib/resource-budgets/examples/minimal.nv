@@ -1,0 +1,57 @@
+//! Minimal resource-budget usage: spend, release, carve a child allowance and
+//! record an overrun.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import budget
+import scope
+
+fn main():
+    var pool = budget::Budget { memory: 0, time: 0, handles: 0 }
+    match budget::budget(64, 100, 4):
+        Ok(created):
+            pool = created
+        Err(e):
+            panic("unexpected error: {e}")
+
+    match budget::consume(pool, "memory", 16):
+        Ok(next):
+            pool = next
+        Err(e):
+            panic("unexpected error: {e}")
+
+    match budget::release(pool, "memory", 4):
+        Ok(next):
+            pool = next
+        Err(e):
+            panic("unexpected error: {e}")
+
+    var request = budget::Budget { memory: 0, time: 0, handles: 0 }
+    match budget::budget(8, 20, 1):
+        Ok(created):
+            request = created
+        Err(e):
+            panic("unexpected error: {e}")
+
+    let pool_shown = budget::snapshot(pool)
+    println("pool:     {pool_shown}")
+
+    match scope::with_budget(pool, request):
+        Ok(pair):
+            let pair_shown = scope::describe_pair(pair)
+            println("child:    {pair_shown}")
+        Err(e):
+            println("child:    {e}")
+
+    match budget::reserve(pool, "handles", 6):
+        Ok(next):
+            pool = next
+        Err(e):
+            panic("unexpected error: {e}")
+
+    let overrun = budget::exceeded(pool, "handles")
+    let overdrawn_shown = budget::snapshot(pool)
+    println("overrun:  {overrun}")
+    println("handles:  {overdrawn_shown}")
+
+    let left = budget::remaining(pool, "memory")
+    println("memory:   {left}")

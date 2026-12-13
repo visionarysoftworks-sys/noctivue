@@ -1,8 +1,7 @@
-//! Process Spawn - declared foundation surface.
+//! api - package metadata for the `process-spawn` stdlib package.
 //!
-//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
-//! planned primitive list; implementations land here module by module and the
-//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+//! `capabilities` is the machine-readable copy of the public primitive
+//! list; the contract is frozen in `docs/STDLIB_FOUNDATION.md`.
 
 export fn package_name() -> String:
     "process-spawn"
@@ -10,15 +9,16 @@ export fn package_name() -> String:
 export fn package_priority() -> String:
     "P0 - Launch critical"
 
-/// Planned primitives, in contract order.
+/// Public primitives, in contract order.
 export fn capabilities() -> [String]:
     [
-        "Command \{ program, args, env, cwd, stdin, stdout, stderr \}",
-        "spawn / wait / output",
-        "kill / terminate",
-        "ExitStatus integration",
+        "Command \{ program, args, env, cwd \}",
+        "output / run_command (blocking, stdout + stderr capture)",
+        "spawn_process / wait (documented refusal: no spawn builtin)",
+        "kill / terminate (documented refusal: no process-control builtin)",
+        "ExitStatus \{ code, signal \}",
         "ProcessId",
-        "pipe capture"
+        "pipe capture via Output \{ status, stdout, stderr \}"
     ]
 
 export fn capability_count() -> Int:

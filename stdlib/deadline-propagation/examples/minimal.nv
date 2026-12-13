@@ -1,0 +1,36 @@
+//! Minimal deadline-propagation usage: attach a deadline to a scope, tighten
+//! it for a child, and derive a sub-timeout.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import deadline
+import scope
+
+fn main():
+    let parent = deadline::Deadline { at: 1000 }
+    let child = deadline::Deadline { at: 750 }
+
+    let pair = scope::with_deadline(3, parent)
+    let pair_shown = scope::describe_pair(pair)
+    println("scope:     {pair_shown}")
+
+    let now = 100
+    let effective = scope::propagate(parent, child, now)
+    let effective_shown = deadline::describe(effective)
+    println("effective: {effective_shown}")
+
+    match deadline::remaining(effective, now):
+        Ok(left):
+            println("remaining: {left}")
+        Err(e):
+            println("remaining: {e}")
+
+    match scope::sub_timeout(effective, 250):
+        Ok(shortened):
+            let shortened_shown = deadline::describe(shortened)
+            println("timeout:   {shortened_shown}")
+        Err(e):
+            println("timeout:   {e}")
+
+    let unbounded = deadline::never()
+    let unbounded_shown = deadline::describe(unbounded)
+    println("unbounded: {unbounded_shown}")

@@ -1,7 +1,25 @@
-//! `language-server-protocol` public surface. Import this barrel, not `api` directly.
+//! `language-server-protocol` public surface. Import this barrel, not a
+//! module directly.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! The barrel re-exports these namespaces and their items:
+//!
+//! - `jsonrpc` - `JsonRpcError`, `JsonRpcRequest`, `JsonRpcResponse`,
+//!   `request`, `response_ok`, `response_error`, `has_error`,
+//!   `render_request`, `render_response`, `render_error`, `json_escape`,
+//!   `json_quote`, `json_shape_ok`;
+//! - `framing` - `Frame`, `frame`, `parse_frame`, `content_length`;
+//! - `server` - `capabilities`, `text_document_sync`, `initialize`,
+//!   `shutdown`, `publish_diagnostics`, `did_open`, `did_change`,
+//!   `did_close`, `did_save`, `is_document_uri`;
+//! - `api` - `package_name`, `package_priority`, `package_capabilities`,
+//!   `capability_count`.
+//!
+//! No socket, file, or global state lives here: messages are values and
+//! framing is a pure string transformation.
 
 import api
+import framing
+import jsonrpc
+import server
 
 export *

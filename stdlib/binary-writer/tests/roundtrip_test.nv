@@ -1,0 +1,113 @@
+//! Round trip: encode with the writer, decode locally, get the value back.
+//!
+//! `binary-writer` has no dependency on `binary-reader`, so the decoders here
+//! are small local helpers - the inverse of the writes under test.
+
+import endian
+import write
+import writer
+
+fn bytes_of(result: Result<writer::BinaryWriter, String>) -> [Int]:
+    match result:
+        Ok(cursor): writer::bytes(cursor)
+        Err(e): panic("write failed: " + e)
+
+fn decode_u16(encoded: [Int], order: endian::Endian) -> Int:
+    if order == endian::Little:
+        encoded[1] * 256 + encoded[0]
+    else:
+        encoded[0] * 256 + encoded[1]
+
+fn decode_u32(encoded: [Int], order: endian::Endian) -> Int:
+    var value = 0
+    var i = 0
+    while i < 4:
+        var index = i
+        if order == endian::Little:
+            index = 4 - 1 - i
+        value = value * 256 + encoded[index]
+        i = i + 1
+    value
+
+fn decode_u64(encoded: [Int], order: endian::Endian) -> Int:
+    var value = 0
+    var i = 0
+    while i < 8:
+        var index = i
+        if order == endian::Little:
+            index = 8 - 1 - i
+        value = value * 256 + encoded[index]
+        i = i + 1
+    value
+
+fn decode_i16(encoded: [Int], order: endian::Endian) -> Int:
+    let unsigned = decode_u16(encoded, order)
+    if unsigned >= 32768:
+        unsigned - 65536
+    else:
+        unsigned
+
+fn decode_i32(encoded: [Int], order: endian::Endian) -> Int:
+    let unsigned = decode_u32(encoded, order)
+    if unsigned >= 2147483648:
+        unsigned - 4294967296
+    else:
+        unsigned
+
+fn decode_i64(encoded: [Int], order: endian::Endian) -> Int:
+    var first_index = 0
+    if order == endian::Little:
+        first_index = 7
+    let first = encoded[first_index]
+    var signed_first = first
+    if first >= 128:
+        signed_first = first - 256
+    var rest = 0
+    var i = 1
+    while i < 8:
+        var index = i
+        if order == endian::Little:
+            index = 8 - 1 - i
+        rest = rest * 256 + encoded[index]
+        i = i + 1
+    signed_first * 72057594037927936 + rest
+
+fn main():
+    let unsigned = [0, 1, 255, 256, 4660, 65535, 67305985, 4294967295, 9223372036854775807]
+    var i = 0
+    while i < unsigned.length:
+        let v = unsigned[i]
+        if v <= 65535:
+            assert(decode_u16(bytes_of(write::write_u16(writer::new_with_endian(endian::Little), v)), endian::Little) == v, "u16 round trip little")
+            assert(decode_u16(bytes_of(write::write_u16(writer::new_with_endian(endian::Big), v)), endian::Big) == v, "u16 round trip big")
+        if v <= 4294967295:
+            assert(decode_u32(bytes_of(write::write_u32(writer::new_with_endian(endian::Little), v)), endian::Little) == v, "u32 round trip little")
+            assert(decode_u32(bytes_of(write::write_u32(writer::new_with_endian(endian::Big), v)), endian::Big) == v, "u32 round trip big")
+        assert(decode_u64(bytes_of(write::write_u64(writer::new_with_endian(endian::Little), v)), endian::Little) == v, "u64 round trip little")
+        assert(decode_u64(bytes_of(write::write_u64(writer::new_with_endian(endian::Big), v)), endian::Big) == v, "u64 round trip big")
+        i = i + 1
+
+    let signed16 = [0 - 32768, 0 - 2, 0 - 1, 0, 1, 2, 32767]
+    var j = 0
+    while j < signed16.length:
+        let v = signed16[j]
+        assert(decode_i16(bytes_of(write::write_i16(writer::new_with_endian(endian::Little), v)), endian::Little) == v, "i16 round trip little")
+        assert(decode_i16(bytes_of(write::write_i16(writer::new_with_endian(endian::Big), v)), endian::Big) == v, "i16 round trip big")
+        j = j + 1
+
+    let signed32 = [0 - 2147483648, 0 - 2, 0 - 1, 0, 1, 2147483647]
+    var k = 0
+    while k < signed32.length:
+        let v = signed32[k]
+        assert(decode_i32(bytes_of(write::write_i32(writer::new_with_endian(endian::Little), v)), endian::Little) == v, "i32 round trip little")
+        assert(decode_i32(bytes_of(write::write_i32(writer::new_with_endian(endian::Big), v)), endian::Big) == v, "i32 round trip big")
+        k = k + 1
+
+    let signed64 = [0 - 9223372036854775807 - 1, 0 - 1, 0, 1, 9223372036854775807]
+    var m = 0
+    while m < signed64.length:
+        let v = signed64[m]
+        assert(decode_i64(bytes_of(write::write_i64(writer::new_with_endian(endian::Little), v)), endian::Little) == v, "i64 round trip little")
+        assert(decode_i64(bytes_of(write::write_i64(writer::new_with_endian(endian::Big), v)), endian::Big) == v, "i64 round trip big")
+        m = m + 1
+    println("roundtrip: ok")

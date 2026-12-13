@@ -1,0 +1,44 @@
+//! guard - the proof that a mutex is held, and by whom.
+//!
+//! A `Guard` is the value returned by a successful `lock`. It records the
+//! owner that acquired the mutex and whether it is still active. It is plain
+//! data: Noctivue has no destructors, so a guard never unlocks anything
+//! implicitly - the holder calls `mutex::unlock` explicitly. Dropping a guard
+//! on the floor therefore leaves the mutex locked; that is visible in the
+//! model instead of hidden in a finalizer.
+
+/// The right to unlock a mutex, held by `owner`.
+export struct Guard:
+    owner: Int
+    active: Bool
+
+/// Create an active guard for `owner`.
+///
+/// The owner must be non-negative: `-1` is reserved for "no owner" on an
+/// unlocked mutex, so it cannot name a holder.
+export fn guard(owner: Int) -> Result<Guard, String>:
+    if owner < 0:
+        Err("guard owner must be non-negative: {owner}")
+    else:
+        let created = Guard { owner: owner, active: true }
+        Ok(created)
+
+/// True while the guard still authorizes an unlock.
+export fn is_active(held: Guard) -> Bool:
+    held.active
+
+/// The owner recorded in the guard. Read before `is_active`, which consumes
+/// the guard.
+export fn owner_of_guard(held: Guard) -> Int:
+    held.owner
+
+/// Retire a guard without touching a mutex. Idempotent.
+export fn release(held: Guard) -> Guard:
+    Guard { owner: held.owner, active: false }
+
+/// One-line form: `Guard(owner 3, active)` or `Guard(owner 3, released)`.
+export fn describe_guard(held: Guard) -> String:
+    if held.active:
+        "Guard(owner {held.owner}, active)"
+    else:
+        "Guard(owner {held.owner}, released)"

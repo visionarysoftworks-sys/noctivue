@@ -1,0 +1,59 @@
+//! code-formatter/diff - changed lines between two texts.
+//!
+//! The diff is line-by-line by index: line `i` of the original is
+//! compared with line `i` of the formatted text. Unchanged lines are
+//! omitted; a changed line emits `-<original>` followed by `+<formatted>`,
+//! and a line present on only one side emits its single marker. Markers
+//! are the first character of each entry, so the output is easy to colour
+//! or filter.
+//!
+//! This is a formatter change report, not a minimal edit script: it does
+//! not align shifted lines. The final line terminator is not a line, so a
+//! change that only adds or removes the trailing newline produces no
+//! entries - use `is_unchanged` (or the formatted text itself) for that.
+
+import text
+
+/// Split into lines, dropping the empty segment a final `\n` produces.
+export fn diff_split(source: String) -> [String]:
+    let lines = text::fmt_split_lines(source)
+    var out: [String] = []
+    var i = 0
+    while i < lines.length:
+        let last = i == lines.length - 1
+        if !(last && lines[i] == ""):
+            out = list_append_builtin(out, lines[i])
+        i = i + 1
+    out
+
+/// Marker-prefixed changed lines, as described in the module docs.
+export fn diff(original: String, formatted: String) -> [String]:
+    let before = diff_split(original)
+    let after = diff_split(formatted)
+    var out: [String] = []
+    var i = 0
+    while i < before.length || i < after.length:
+        let has_before = i < before.length
+        let has_after = i < after.length
+        var old_line = ""
+        var new_line = ""
+        if has_before:
+            old_line = before[i]
+        if has_after:
+            new_line = after[i]
+        if has_before && has_after:
+            if old_line != new_line:
+                out = list_append_builtin(out, "-" + old_line)
+                out = list_append_builtin(out, "+" + new_line)
+        else:
+            if has_before:
+                out = list_append_builtin(out, "-" + old_line)
+            else:
+                out = list_append_builtin(out, "+" + new_line)
+        i = i + 1
+    out
+
+/// True when the two texts are identical (`diff` is empty for all but a
+/// trailing-newline change).
+export fn is_unchanged(original: String, formatted: String) -> Bool:
+    original == formatted

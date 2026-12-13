@@ -1,0 +1,57 @@
+//! Minimal `build-graph` usage: build a small dependency graph, inspect it,
+//! order it, render it, and show a cycle being rejected.
+//!
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import model
+import order
+import query
+import render
+
+fn expect_ok(result: Result<model::BuildGraph, String>) -> model::BuildGraph:
+    match result:
+        Ok(graph): graph
+        Err(e): panic("unexpected error: {e}")
+
+fn project() -> model::BuildGraph:
+    let a = expect_ok(model::add_node(model::empty_graph(), "app"))
+    let b = expect_ok(model::add_node(a, "lib"))
+    let c = expect_ok(model::add_node(b, "core"))
+    let d = expect_ok(model::add_edge(c, "app", "lib"))
+    let e = expect_ok(model::add_edge(d, "lib", "core"))
+    expect_ok(model::add_edge(e, "app", "core"))
+
+fn cyclic() -> model::BuildGraph:
+    let a = expect_ok(model::add_node(model::empty_graph(), "a"))
+    let b = expect_ok(model::add_node(a, "b"))
+    let c = expect_ok(model::add_edge(b, "a", "b"))
+    expect_ok(model::add_edge(c, "b", "a"))
+
+fn main():
+    println(render::render(project()))
+
+    let deps = query::dependencies(project(), "app")
+    var line = "app depends on:"
+    var i = 0
+    while i < deps.length:
+        line = line + " " + deps[i]
+        i = i + 1
+    println(line)
+
+    match order::topological_order(project()):
+        Ok(seq):
+            var build = "build order:"
+            var j = 0
+            while j < seq.length:
+                build = build + " " + seq[j]
+                j = j + 1
+            println(build)
+        Err(e):
+            println("order error: {e}")
+
+    match order::topological_order(cyclic()):
+        Ok(_): println("unexpected: a cycle cannot be ordered")
+        Err(e): println("rejected: {e}")
+
+    let members = order::detect_cycles(cyclic())
+    println("cycle members: {members.length}")

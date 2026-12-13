@@ -1,0 +1,48 @@
+//! Minimal effect-tracking usage: build a set, check it, and diff it.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import effect
+import effect_set
+
+fn main():
+    var declared = effect_set::empty()
+    match effect_set::mark(declared, effect::Network):
+        Ok(next):
+            declared = next
+        Err(e):
+            panic("unexpected error: {e}")
+    match effect_set::mark(declared, effect::Time):
+        Ok(next):
+            declared = next
+        Err(e):
+            panic("unexpected error: {e}")
+
+    let uses_network = effect_set::has(declared, effect::Network)
+    let uses_process = effect_set::has(declared, effect::Process)
+
+    var actual = effect_set::empty()
+    match effect_set::mark(actual, effect::Io):
+        Ok(next):
+            actual = next
+        Err(e):
+            panic("unexpected error: {e}")
+
+    let extra = effect_set::difference(actual, declared)
+    let merged = effect_set::merge(declared, actual)
+
+    let declared_summary = effect_set::describe(declared)
+    let extra_summary = effect_set::describe(extra)
+    let merged_summary = effect_set::describe(merged)
+
+    println("declared: {declared_summary}")
+    println("network:  {uses_network}")
+    println("process:  {uses_process}")
+    println("extra:    {extra_summary}")
+    println("merged:   {merged_summary}")
+
+    match effect_set::require(declared, effect::Time):
+        Ok(value):
+            let check: () = value
+            println("time:     allowed")
+        Err(e):
+            println("time:     {e}")

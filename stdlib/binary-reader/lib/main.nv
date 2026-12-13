@@ -1,7 +1,20 @@
-//! `binary-reader` public surface. Import this barrel, not `api` directly.
+//! `binary-reader` public surface: a byte cursor and checked reads.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! One import exposes the flat names and four namespaces:
+//!
+//! - `reader` - `BinaryReader`, `new`, `new_with_endian`, `position`,
+//!   `remaining`, `is_eof`, `set_endian`, `current_endian`, `seek`;
+//! - `read` - `IntRead`, `BytesRead`, `StringRead`, `read_u8/u16/u32/u64`,
+//!   `read_i8/i16/i32/i64`, `read_bytes`, `read_string`;
+//! - `endian` - `Endian`, `endian_name`, `endian_from_name`, `native_endian`;
+//! - `api` - package metadata and the capability list.
+//!
+//! No file descriptor or global state is involved: every read is a pure
+//! function of the reader value.
 
 import api
+import endian
+import read
+import reader
 
 export *

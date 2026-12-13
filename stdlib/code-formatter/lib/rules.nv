@@ -1,0 +1,56 @@
+//! code-formatter/rules - the formatting rules as a typed enum.
+//!
+//! Unit variants are declared `Name()` and used BARE, per the language
+//! convention. Matching on a rule happens only inside this module; other
+//! modules and tests compare the stable [`rule_name`] strings instead,
+//! because foreign enum variants cannot appear in match patterns.
+//!
+//! The three rules:
+//!
+//! - `TrimTrailing` - drop trailing spaces/tabs on each line, except
+//!   inside a string, char literal, or `#` comment;
+//! - `NormalizeIndent` - expand leading tabs to 4-column tab stops, as
+//!   spaces, on lines that do not continue a literal;
+//! - `OneTrailingNewline` - exactly one final `\n` (none for empty text).
+
+/// One formatting rule.
+export enum FormatRule:
+    TrimTrailing()
+    NormalizeIndent()
+    OneTrailingNewline()
+
+/// Stable machine name: `trim-trailing`, `normalize-indent` or
+/// `one-trailing-newline`.
+export fn rule_name(rule: FormatRule) -> String:
+    match rule:
+        TrimTrailing: "trim-trailing"
+        NormalizeIndent: "normalize-indent"
+        OneTrailingNewline: "one-trailing-newline"
+
+/// Parse a stable name back to a rule.
+export fn rule_from_name(name: String) -> Option<FormatRule>:
+    if name == "trim-trailing":
+        Some(TrimTrailing)
+    else:
+        if name == "normalize-indent":
+            Some(NormalizeIndent)
+        else:
+            if name == "one-trailing-newline":
+                Some(OneTrailingNewline)
+            else:
+                None
+
+/// Every rule, in application order.
+export fn default_rules() -> [FormatRule]:
+    var out: [FormatRule] = []
+    out = list_append_builtin(out, TrimTrailing)
+    out = list_append_builtin(out, NormalizeIndent)
+    out = list_append_builtin(out, OneTrailingNewline)
+    out
+
+/// Stable names of `rules`, in order.
+export fn rule_names(rules: [FormatRule]) -> [String]:
+    var out: [String] = []
+    for rule in rules:
+        out = list_append_builtin(out, rule_name(rule))
+    out

@@ -1,0 +1,42 @@
+//! Minimal `clock` usage: a deterministic system clock, a fake clock and
+//! advancing it by spans. Run from the package root:
+//! `noct run examples/minimal.nv`.
+
+import clock
+
+fn span_millis(millis: Int) -> clock::Duration:
+    let nanos = millis * 1_000_000
+    match clock::duration_from_nanos(nanos):
+        Ok(value): value
+        Err(e): panic("expected {millis}ms to be valid: {e}")
+
+fn show(label: String, reading: clock::Clock):
+    let ticks = clock::now_ticks(reading)
+    let seconds = clock::unix_time(reading)
+    println("{label}: ticks={ticks} unix={seconds}")
+
+fn main():
+    let system = clock::system_clock()
+    show("system_clock", system)
+
+    let fake = clock::fake_clock(1_700_000_000)
+    show("fake_clock", fake)
+
+    let later = clock::advance(fake, span_millis(1500))
+    match later:
+        Ok(moved): show("after 1.5s", moved)
+        Err(e): println("advance failed: {e}")
+
+    let next = clock::advance(fake, span_millis(250))
+    match next:
+        Ok(moved): show("after 250ms", moved)
+        Err(e): println("advance failed: {e}")
+
+    let resolution = clock::resolution()
+    println("resolution: {resolution} ns")
+
+    let invalid = clock::Duration { seconds: 0, nanos: 0 - 1 }
+    let rejected = clock::advance(fake, invalid)
+    match rejected:
+        Ok(_): println("unexpected: invalid span accepted")
+        Err(e): println("invalid span rejected: {e}")

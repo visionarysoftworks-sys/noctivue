@@ -1,0 +1,85 @@
+//! Date construction and the calendar facts: leap years, month lengths,
+//! validation.
+
+import date
+
+fn expect_date(year: Int, month: Int, day: Int) -> date::Date:
+    match date::new(year, month, day):
+        Ok(value): value
+        Err(e): panic("expected {year}-{month}-{day} to be valid: {e}")
+
+fn expect_rejected(year: Int, month: Int, day: Int):
+    match date::new(year, month, day):
+        Ok(_): panic("expected {year}-{month}-{day} to be rejected")
+        Err(e): assert(e.length > 0, "rejection message is not empty")
+
+fn test_leap_years():
+    assert(date::is_leap_year(2024), "2024 is a leap year")
+    assert(date::is_leap_year(2000), "2000 is a leap year")
+    assert(date::is_leap_year(2400), "2400 is a leap year")
+    assert(date::is_leap_year(4), "4 is a leap year")
+    assert(!date::is_leap_year(2023), "2023 is not a leap year")
+    assert(!date::is_leap_year(1900), "1900 is not a leap year")
+    assert(!date::is_leap_year(2100), "2100 is not a leap year")
+    assert(!date::is_leap_year(1), "1 is not a leap year")
+    println("leap years: ok")
+
+fn test_days_in_month():
+    assert(date::days_in_month(2024, 1) == 31, "January")
+    assert(date::days_in_month(2024, 2) == 29, "February 2024")
+    assert(date::days_in_month(2023, 2) == 28, "February 2023")
+    assert(date::days_in_month(1900, 2) == 28, "February 1900")
+    assert(date::days_in_month(2000, 2) == 29, "February 2000")
+    assert(date::days_in_month(2024, 3) == 31, "March")
+    assert(date::days_in_month(2024, 4) == 30, "April")
+    assert(date::days_in_month(2024, 5) == 31, "May")
+    assert(date::days_in_month(2024, 6) == 30, "June")
+    assert(date::days_in_month(2024, 7) == 31, "July")
+    assert(date::days_in_month(2024, 8) == 31, "August")
+    assert(date::days_in_month(2024, 9) == 30, "September")
+    assert(date::days_in_month(2024, 10) == 31, "October")
+    assert(date::days_in_month(2024, 11) == 30, "November")
+    assert(date::days_in_month(2024, 12) == 31, "December")
+    assert(date::days_in_month(2024, 0) == 0, "month zero")
+    assert(date::days_in_month(2024, 13) == 0, "month thirteen")
+    println("days in month: ok")
+
+fn test_new():
+    let leap = expect_date(2024, 2, 29)
+    assert(leap.year == 2024, "year field")
+    assert(leap.month == 2, "month field")
+    assert(leap.day == 29, "day field")
+    expect_date(1, 1, 1)
+    expect_date(9999, 12, 31)
+    expect_date(1970, 1, 1)
+    expect_rejected(0, 1, 1)
+    expect_rejected(10000, 1, 1)
+    expect_rejected(2024, 0, 1)
+    expect_rejected(2024, 13, 1)
+    expect_rejected(2024, 1, 0)
+    expect_rejected(2024, 1, 32)
+    expect_rejected(2023, 2, 29)
+    expect_rejected(1900, 2, 29)
+    expect_rejected(2024, 4, 31)
+    expect_rejected(2024, 6, 31)
+    expect_rejected(2024, 9, 31)
+    expect_rejected(2024, 11, 31)
+    println("new: ok")
+
+fn test_validate():
+    let good = expect_date(2024, 2, 29)
+    assert(date::validate(good), "a constructed date is valid")
+    let bad_day = date::Date { year: 2023, month: 2, day: 29 }
+    assert(!date::validate(bad_day), "Feb 29 2023 is invalid")
+    let bad_month = date::Date { year: 2024, month: 13, day: 1 }
+    assert(!date::validate(bad_month), "month 13 is invalid")
+    let bad_year = date::Date { year: 0, month: 1, day: 1 }
+    assert(!date::validate(bad_year), "year 0 is invalid")
+    println("validate: ok")
+
+fn main():
+    test_leap_years()
+    test_days_in_month()
+    test_new()
+    test_validate()
+    println("date calendar tests passed")

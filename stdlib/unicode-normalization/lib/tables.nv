@@ -1,0 +1,266 @@
+//! unicode-normalization/tables - the explicit, documented subset.
+//!
+//! Full Unicode normalization needs the Unicode Character Database.
+//! This package ships a deliberately small table instead and is honest
+//! about the boundary:
+//!
+//! - **supported**: ASCII, the combining marks listed in
+//!   [`combining_class`], and every code point with a mapping here;
+//! - **unsupported**: everything else. [`decompose`] returns an `Err`
+//!   for it; no code point is silently passed through as if the table
+//!   were complete.
+//!
+//! The canonical table covers Latin-1 accented letters and a handful of
+//! Latin Extended-A letters; the compatibility table covers a few common
+//! presentation forms. Every decomposition is stored fully decomposed
+//! (one base letter plus one combining mark), so a lookup never needs a
+//! recursive walk.
+
+/// One table row: `source` decomposes to `decomposed`.
+///
+/// `compatibility` is true when the mapping only applies to NFKC/NFKD.
+export struct Mapping:
+    source: String
+    decomposed: String
+    compatibility: Bool
+
+/// Build a [`Mapping`]. A helper is used because a struct literal cannot
+/// be nested inside a call argument.
+export fn mapping(source: String, decomposed: String, compatibility: Bool) -> Mapping:
+    Mapping { source: source, decomposed: decomposed, compatibility: compatibility }
+
+/// Canonical mappings (applied by all four forms).
+///
+/// Each row is `precomposed -> base + combining mark`.
+export fn canonical_mappings() -> [Mapping]:
+    var out: [Mapping] = []
+    // Latin-1 Supplement, uppercase.
+    out = list_append_builtin(out, mapping("\u{c0}", "A\u{300}", false))
+    out = list_append_builtin(out, mapping("\u{c1}", "A\u{301}", false))
+    out = list_append_builtin(out, mapping("\u{c2}", "A\u{302}", false))
+    out = list_append_builtin(out, mapping("\u{c3}", "A\u{303}", false))
+    out = list_append_builtin(out, mapping("\u{c4}", "A\u{308}", false))
+    out = list_append_builtin(out, mapping("\u{c5}", "A\u{30a}", false))
+    out = list_append_builtin(out, mapping("\u{c7}", "C\u{327}", false))
+    out = list_append_builtin(out, mapping("\u{c8}", "E\u{300}", false))
+    out = list_append_builtin(out, mapping("\u{c9}", "E\u{301}", false))
+    out = list_append_builtin(out, mapping("\u{ca}", "E\u{302}", false))
+    out = list_append_builtin(out, mapping("\u{cb}", "E\u{308}", false))
+    out = list_append_builtin(out, mapping("\u{cc}", "I\u{300}", false))
+    out = list_append_builtin(out, mapping("\u{cd}", "I\u{301}", false))
+    out = list_append_builtin(out, mapping("\u{ce}", "I\u{302}", false))
+    out = list_append_builtin(out, mapping("\u{cf}", "I\u{308}", false))
+    out = list_append_builtin(out, mapping("\u{d1}", "N\u{303}", false))
+    out = list_append_builtin(out, mapping("\u{d2}", "O\u{300}", false))
+    out = list_append_builtin(out, mapping("\u{d3}", "O\u{301}", false))
+    out = list_append_builtin(out, mapping("\u{d4}", "O\u{302}", false))
+    out = list_append_builtin(out, mapping("\u{d5}", "O\u{303}", false))
+    out = list_append_builtin(out, mapping("\u{d6}", "O\u{308}", false))
+    out = list_append_builtin(out, mapping("\u{d9}", "U\u{300}", false))
+    out = list_append_builtin(out, mapping("\u{da}", "U\u{301}", false))
+    out = list_append_builtin(out, mapping("\u{db}", "U\u{302}", false))
+    out = list_append_builtin(out, mapping("\u{dc}", "U\u{308}", false))
+    out = list_append_builtin(out, mapping("\u{dd}", "Y\u{301}", false))
+    // Latin-1 Supplement, lowercase.
+    out = list_append_builtin(out, mapping("\u{e0}", "a\u{300}", false))
+    out = list_append_builtin(out, mapping("\u{e1}", "a\u{301}", false))
+    out = list_append_builtin(out, mapping("\u{e2}", "a\u{302}", false))
+    out = list_append_builtin(out, mapping("\u{e3}", "a\u{303}", false))
+    out = list_append_builtin(out, mapping("\u{e4}", "a\u{308}", false))
+    out = list_append_builtin(out, mapping("\u{e5}", "a\u{30a}", false))
+    out = list_append_builtin(out, mapping("\u{e7}", "c\u{327}", false))
+    out = list_append_builtin(out, mapping("\u{e8}", "e\u{300}", false))
+    out = list_append_builtin(out, mapping("\u{e9}", "e\u{301}", false))
+    out = list_append_builtin(out, mapping("\u{ea}", "e\u{302}", false))
+    out = list_append_builtin(out, mapping("\u{eb}", "e\u{308}", false))
+    out = list_append_builtin(out, mapping("\u{ec}", "i\u{300}", false))
+    out = list_append_builtin(out, mapping("\u{ed}", "i\u{301}", false))
+    out = list_append_builtin(out, mapping("\u{ee}", "i\u{302}", false))
+    out = list_append_builtin(out, mapping("\u{ef}", "i\u{308}", false))
+    out = list_append_builtin(out, mapping("\u{f1}", "n\u{303}", false))
+    out = list_append_builtin(out, mapping("\u{f2}", "o\u{300}", false))
+    out = list_append_builtin(out, mapping("\u{f3}", "o\u{301}", false))
+    out = list_append_builtin(out, mapping("\u{f4}", "o\u{302}", false))
+    out = list_append_builtin(out, mapping("\u{f5}", "o\u{303}", false))
+    out = list_append_builtin(out, mapping("\u{f6}", "o\u{308}", false))
+    out = list_append_builtin(out, mapping("\u{f9}", "u\u{300}", false))
+    out = list_append_builtin(out, mapping("\u{fa}", "u\u{301}", false))
+    out = list_append_builtin(out, mapping("\u{fb}", "u\u{302}", false))
+    out = list_append_builtin(out, mapping("\u{fc}", "u\u{308}", false))
+    out = list_append_builtin(out, mapping("\u{fd}", "y\u{301}", false))
+    out = list_append_builtin(out, mapping("\u{ff}", "y\u{308}", false))
+    // Latin Extended-A.
+    out = list_append_builtin(out, mapping("\u{100}", "A\u{304}", false))
+    out = list_append_builtin(out, mapping("\u{101}", "a\u{304}", false))
+    out = list_append_builtin(out, mapping("\u{104}", "A\u{328}", false))
+    out = list_append_builtin(out, mapping("\u{105}", "a\u{328}", false))
+    out = list_append_builtin(out, mapping("\u{106}", "C\u{301}", false))
+    out = list_append_builtin(out, mapping("\u{107}", "c\u{301}", false))
+    out = list_append_builtin(out, mapping("\u{10c}", "C\u{30c}", false))
+    out = list_append_builtin(out, mapping("\u{10d}", "c\u{30c}", false))
+    out = list_append_builtin(out, mapping("\u{112}", "E\u{304}", false))
+    out = list_append_builtin(out, mapping("\u{113}", "e\u{304}", false))
+    out = list_append_builtin(out, mapping("\u{118}", "E\u{328}", false))
+    out = list_append_builtin(out, mapping("\u{119}", "e\u{328}", false))
+    out = list_append_builtin(out, mapping("\u{130}", "I\u{307}", false))
+    out = list_append_builtin(out, mapping("\u{143}", "N\u{301}", false))
+    out = list_append_builtin(out, mapping("\u{144}", "n\u{301}", false))
+    out = list_append_builtin(out, mapping("\u{14c}", "O\u{304}", false))
+    out = list_append_builtin(out, mapping("\u{14d}", "o\u{304}", false))
+    out = list_append_builtin(out, mapping("\u{160}", "S\u{30c}", false))
+    out = list_append_builtin(out, mapping("\u{161}", "s\u{30c}", false))
+    out = list_append_builtin(out, mapping("\u{16a}", "U\u{304}", false))
+    out = list_append_builtin(out, mapping("\u{16b}", "u\u{304}", false))
+    out = list_append_builtin(out, mapping("\u{16e}", "U\u{30a}", false))
+    out = list_append_builtin(out, mapping("\u{16f}", "u\u{30a}", false))
+    out = list_append_builtin(out, mapping("\u{179}", "Z\u{301}", false))
+    out = list_append_builtin(out, mapping("\u{17a}", "z\u{301}", false))
+    out = list_append_builtin(out, mapping("\u{17b}", "Z\u{307}", false))
+    out = list_append_builtin(out, mapping("\u{17c}", "z\u{307}", false))
+    out = list_append_builtin(out, mapping("\u{17d}", "Z\u{30c}", false))
+    out = list_append_builtin(out, mapping("\u{17e}", "z\u{30c}", false))
+    // The Angstrom sign has a canonical decomposition to A + ring.
+    out = list_append_builtin(out, mapping("\u{212b}", "A\u{30a}", false))
+    out
+
+/// Compatibility mappings (applied by NFKC and NFKD only).
+export fn compatibility_mappings() -> [Mapping]:
+    var out: [Mapping] = []
+    out = list_append_builtin(out, mapping("\u{a0}", " ", true))
+    out = list_append_builtin(out, mapping("\u{aa}", "a", true))
+    out = list_append_builtin(out, mapping("\u{b2}", "2", true))
+    out = list_append_builtin(out, mapping("\u{b3}", "3", true))
+    out = list_append_builtin(out, mapping("\u{b9}", "1", true))
+    out = list_append_builtin(out, mapping("\u{ba}", "o", true))
+    out = list_append_builtin(out, mapping("\u{132}", "IJ", true))
+    out = list_append_builtin(out, mapping("\u{133}", "ij", true))
+    out = list_append_builtin(out, mapping("\u{2160}", "I", true))
+    out = list_append_builtin(out, mapping("\u{2170}", "i", true))
+    out = list_append_builtin(out, mapping("\u{2460}", "1", true))
+    out = list_append_builtin(out, mapping("\u{fb01}", "fi", true))
+    out = list_append_builtin(out, mapping("\u{fb02}", "fl", true))
+    out = list_append_builtin(out, mapping("\u{ff21}", "A", true))
+    out = list_append_builtin(out, mapping("\u{ff41}", "a", true))
+    out
+
+/// Canonical combining class of a one-character string.
+///
+/// Only the marks used by the table are known; every other character has
+/// class `0` (a starter), which is the correct default for the
+/// supported subset (ASCII letters, digits and spaces are starters).
+export fn combining_class(cs: String) -> Int:
+    if cs == "\u{300}":
+        230
+    else:
+        if cs == "\u{301}":
+            230
+        else:
+            if cs == "\u{302}":
+                230
+            else:
+                if cs == "\u{303}":
+                    230
+                else:
+                    if cs == "\u{304}":
+                        230
+                    else:
+                        if cs == "\u{306}":
+                            230
+                        else:
+                            if cs == "\u{307}":
+                                230
+                            else:
+                                if cs == "\u{308}":
+                                    230
+                                else:
+                                    if cs == "\u{30a}":
+                                        230
+                                    else:
+                                        if cs == "\u{30b}":
+                                            230
+                                        else:
+                                            if cs == "\u{30c}":
+                                                230
+                                            else:
+                                                if cs == "\u{327}":
+                                                    202
+                                                else:
+                                                    if cs == "\u{328}":
+                                                        202
+                                                    else:
+                                                        0
+
+/// Find a row by its `source` string.
+fn lookup_source(items: [Mapping], source: String) -> Option<Mapping>:
+    var i = 0
+    var found = false
+    var index = 0 - 1
+    while i < items.length && !found:
+        if items[i].source == source:
+            found = true
+            index = i
+        i = i + 1
+    if found:
+        Some(items[index])
+    else:
+        None
+
+/// Find a canonical row by its `decomposed` string (used for composition).
+fn lookup_decomposed(items: [Mapping], key: String) -> Option<Mapping>:
+    var i = 0
+    var found = false
+    var index = 0 - 1
+    while i < items.length && !found:
+        if items[i].decomposed == key:
+            found = true
+            index = i
+        i = i + 1
+    if found:
+        Some(items[index])
+    else:
+        None
+
+/// True when `cs` is stable under canonical normalization without a
+/// table row: ASCII or a known combining mark.
+fn is_stable(cs: String) -> Bool:
+    if cs.length == 1 && cs <= "\u{7f}":
+        true
+    else:
+        combining_class(cs) > 0
+
+/// Full decomposition of one character.
+///
+/// `compatibility` selects NFKC/NFKD behaviour. An unsupported code
+/// point is a named `Err`, never a silent pass-through.
+export fn decompose(cs: String, compatibility: Bool) -> Result<String, String>:
+    let canonical = canonical_mappings()
+    match lookup_source(canonical, cs):
+        Some(row):
+            Ok(row.decomposed)
+        None:
+            let compat = compatibility_mappings()
+            match lookup_source(compat, cs):
+                Some(row):
+                    if compatibility:
+                        Ok(row.decomposed)
+                    else:
+                        // A compatibility-only character is canonically stable.
+                        Ok(cs)
+                None:
+                    if is_stable(cs):
+                        Ok(cs)
+                    else:
+                        Err("unsupported code point `{cs}`: not in the normalization subset")
+
+/// Canonical composition of a starter and a combining mark.
+///
+/// Returns the precomposed row when the pair is in the canonical table,
+/// otherwise `None` (the mark stays decomposed).
+export fn compose_pair(starter: String, mark: String) -> Option<String>:
+    let key = starter + mark
+    let canonical = canonical_mappings()
+    match lookup_decomposed(canonical, key):
+        Some(row):
+            Some(row.source)
+        None:
+            None

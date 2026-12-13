@@ -1,7 +1,10 @@
-//! `duration` public surface. Import this barrel, not `api` directly.
+//! `duration` public surface. Import this barrel, not `duration` directly.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! The barrel re-exports the `duration` module namespace and the `api`
+//! metadata. No renderer, platform adapter, or global state lives here:
+//! every operation is a pure function of its arguments.
 
 import api
+import duration
 
 export *

@@ -1,0 +1,45 @@
+//! Outcome values: construction, predicates, termination, payload, message,
+//! canonical text.
+
+import value
+
+fn main():
+    assert(value::is_success(value::success(3)), "success is success")
+    assert(!value::is_failure(value::success(3)), "success is not failure")
+    assert(!value::is_cancelled(value::success(3)), "success is not cancelled")
+    assert(!value::is_partial(value::success(3)), "success is not partial")
+
+    assert(value::is_failure(value::failure(1, "boom")), "failure is failure")
+    assert(!value::is_success(value::failure(1, "boom")), "failure is not success")
+    assert(value::is_cancelled(value::cancelled(2, "stop")), "cancelled is cancelled")
+    assert(!value::is_partial(value::cancelled(2, "stop")), "cancelled is not partial")
+    assert(value::is_partial(value::partial(4, "mostly")), "partial is partial")
+
+    assert(value::is_terminal(value::success(1)), "success is terminal")
+    assert(value::is_terminal(value::failure(1, "e")), "failure is terminal")
+    assert(value::is_terminal(value::cancelled(1, "r")), "cancelled is terminal")
+    assert(!value::is_terminal(value::partial(1, "n")), "partial is not terminal")
+
+    assert(value::payload(value::success(5)) == 5, "payload of success")
+    assert(value::payload(value::failure(6, "e")) == 6, "payload of failure")
+    assert(value::payload(value::cancelled(7, "r")) == 7, "payload of cancelled")
+    assert(value::payload(value::partial(8, "n")) == 8, "payload of partial")
+
+    match value::message(value::success(1)):
+        Some(_): assert(false, "success has no message")
+        None: assert(true, "success has no message")
+    match value::message(value::failure(1, "boom")):
+        Some(text): assert(text == "boom", "failure message")
+        None: assert(false, "failure has a message")
+    match value::message(value::cancelled(1, "stop")):
+        Some(text): assert(text == "stop", "cancelled message")
+        None: assert(false, "cancelled has a message")
+    match value::message(value::partial(1, "mostly")):
+        Some(text): assert(text == "mostly", "partial message")
+        None: assert(false, "partial has a message")
+
+    assert(value::describe(value::success(9)) == "success: 9", "describe success")
+    assert(value::describe(value::failure(2, "bad")) == "failure after 2: bad", "describe failure")
+    assert(value::describe(value::cancelled(3, "stop")) == "cancelled after 3: stop", "describe cancelled")
+    assert(value::describe(value::partial(4, "half")) == "partial after 4: half", "describe partial")
+    println("value: ok")

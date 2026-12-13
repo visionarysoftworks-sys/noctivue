@@ -1,0 +1,65 @@
+//! Contract properties: algorithm identity, digest sizes, incremental vs
+//! one-shot agreement, best-effort constant-time comparison, and canonical
+//! hex rendering.
+
+import algorithm
+import constant_time
+import hash
+import hasher
+import hex
+import text
+
+fn bytes(text_value: String) -> [Int]:
+    match text::ascii_bytes(text_value):
+        Ok(value): value
+        Err(message): panic(message)
+
+fn main():
+    // Algorithm identity and parsing.
+    assert(algorithm::algorithm_name(algorithm::Sha256) == "sha256", "sha256 name")
+    assert(algorithm::algorithm_name(algorithm::Fnv1a64) == "fnv1a64", "fnv1a64 name")
+    let parsed = algorithm::algorithm_from_name("sha256")
+    match parsed:
+        Some(found): assert(found == algorithm::Sha256, "parse sha256")
+        None: panic("sha256 should parse")
+    let unknown = algorithm::algorithm_from_name("md5")
+    match unknown:
+        Some(_): panic("md5 is not supported")
+        None: assert(true, "unknown name is None")
+
+    // Digest sizes: 32 bytes for SHA-256, 8 for FNV-1a 64.
+    assert(hash::hash(algorithm::Sha256, []).length == 32, "sha256 digest is 32 bytes")
+    assert(hash::hash(algorithm::Fnv1a64, []).length == 8, "fnv digest is 8 bytes")
+    assert(hash::hash_hex(algorithm::Sha256, []).length == 64, "sha256 hex is 64 digits")
+    assert(hash::hash_hex(algorithm::Fnv1a64, []).length == 16, "fnv hex is 16 digits")
+
+    // Determinism: pure functions, no hidden state.
+    let first = hash::hash_hex(algorithm::Sha256, bytes("noctivue"))
+    let second = hash::hash_hex(algorithm::Sha256, bytes("noctivue"))
+    assert(first == second, "same input, same digest")
+
+    // Incremental hashing agrees with one-shot hashing.
+    var incremental = hasher::new_hasher(algorithm::Sha256)
+    incremental = hasher::update(incremental, bytes("ab"))
+    assert(hasher::pending(incremental) == 2, "pending counts fed bytes")
+    incremental = hasher::update(incremental, bytes("c"))
+    assert(hasher::pending(incremental) == 3, "pending after second chunk")
+    let one_shot = hash::hash_hex(algorithm::Sha256, bytes("abc"))
+    assert(hasher::finish_hex(incremental) == one_shot, "incremental == one-shot")
+
+    // An empty hasher is the hash of the empty input.
+    let empty_hasher = hasher::new_hasher(algorithm::Fnv1a64)
+    assert(hasher::finish_hex(empty_hasher) == hash::hash_hex(algorithm::Fnv1a64, []), "empty hasher")
+
+    // constant_time_eq: same contents, different contents, length mismatch.
+    assert(constant_time::constant_time_eq([1, 2, 3], [1, 2, 3]), "equal lists")
+    assert(!constant_time::constant_time_eq([1, 2, 3], [1, 2, 4]), "different lists")
+    assert(!constant_time::constant_time_eq([1, 2], [1, 2, 3]), "length mismatch")
+    assert(constant_time::constant_time_eq([], []), "empty lists")
+    assert(constant_time::constant_time_eq([256 + 7], [7]), "low-byte comparison")
+    assert(!constant_time::constant_time_eq([1, 2, 3], [3, 2, 1]), "order matters")
+
+    // Canonical hex: two lowercase digits per byte, empty is empty.
+    assert(hex::to_hex([]) == "", "empty hex")
+    assert(hex::to_hex([0, 15, 16, 255]) == "000f10ff", "fixed width hex")
+    assert(hex::to_hex([-1]) == "ff", "negative byte masks to low byte")

@@ -1,6 +1,6 @@
 package:
     name: hashing
     version: 0.0.1
-    description: Provide hashing using reviewed algorithms and secure defaults; document threat assumptions and include known-answer/security tests.
+    description: Reviewed hash algorithms (SHA-256, FNV-1a 64) over byte lists with incremental hashing and known-answer tests.
     license: MIT
     x-repository: https://github.com/visionarysoftworks-sys/noctivue

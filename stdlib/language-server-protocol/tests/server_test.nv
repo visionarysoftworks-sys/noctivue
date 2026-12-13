@@ -1,0 +1,60 @@
+//! Server surface contract: capabilities, handshake, shutdown, document
+//! sync and diagnostics notifications.
+
+import jsonrpc
+import server
+import text
+
+fn contains(haystack: String, needle: String) -> Bool:
+    text::lsp_find(haystack, needle, 0) >= 0
+
+fn main():
+    // Capabilities are stable JSON text.
+    let caps = server::capabilities()
+    assert(caps == "\{\"textDocumentSync\":\{\"openClose\":true,\"change\":1\},\"diagnosticProvider\":true\}", "capabilities exact")
+    assert(server::text_document_sync() == "\{\"textDocumentSync\":\{\"openClose\":true,\"change\":1\}\}", "sync fragment exact")
+
+    // Initialize answers with the server capabilities.
+    let handshake = server::initialize("\{\"workspace\":\{\}\}")
+    assert(!jsonrpc::has_error(handshake), "handshake has no error")
+    assert(handshake.id == "initialize", "handshake id")
+    assert(handshake.result == server::capabilities(), "handshake result")
+    let bad_handshake = server::initialize("")
+    assert(jsonrpc::has_error(bad_handshake), "empty client capabilities are rejected")
+    assert(bad_handshake.error.code == 0 - 32602, "invalid params code")
+
+    // Shutdown.
+    let bye = server::shutdown()
+    assert(bye.result == "null" && !jsonrpc::has_error(bye), "shutdown result")
+
+    // Diagnostics notification.
+    let diag = server::publish_diagnostics("file:///a.nv", "[\{\"message\":\"unused\"}]")
+    assert(diag.id == "", "diagnostics is a notification")
+    assert(diag.method == "textDocument/publishDiagnostics", "diagnostics method")
+    assert(contains(diag.params, "\"uri\":\"file:///a.nv\""), "diagnostics uri")
+    assert(contains(diag.params, "\"diagnostics\":[\{\"message\":\"unused\"}]"), "diagnostics body")
+    let broken = server::publish_diagnostics("file:///a.nv", "not json")
+    assert(contains(broken.params, "\"error\":"), "malformed diagnostics become an error field")
+    let no_uri = server::publish_diagnostics("", "[]")
+    assert(contains(no_uri.params, "\"error\":"), "missing uri becomes an error field")
+
+    // Document sync notifications.
+    let opened = server::did_open("file:///a.nv", "noctivue", 1, "fn main():")
+    assert(opened.method == "textDocument/didOpen", "didOpen method")
+    assert(contains(opened.params, "\"languageId\":\"noctivue\""), "didOpen language")
+    assert(contains(opened.params, "\"text\":\"fn main():\""), "didOpen text")
+    let changed = server::did_change("file:///a.nv", 2, "fn main():\n    pass")
+    assert(changed.method == "textDocument/didChange", "didChange method")
+    assert(contains(changed.params, "\"contentChanges\":[\{\"text\":\"fn main():\\n    pass\"}]"), "didChange full sync")
+    let closed = server::did_close("file:///a.nv")
+    assert(closed.method == "textDocument/didClose", "didClose method")
+    assert(contains(closed.params, "\"uri\":\"file:///a.nv\""), "didClose uri")
+    let saved = server::did_save("file:///a.nv", "fn main():")
+    assert(saved.method == "textDocument/didSave", "didSave method")
+    assert(contains(saved.params, "\"text\":\"fn main():\""), "didSave text")
+
+    // URI check.
+    assert(server::is_document_uri("file:///a.nv"), "file uri")
+    assert(!server::is_document_uri("a.nv"), "no scheme")
+
+    println("server tests passed")

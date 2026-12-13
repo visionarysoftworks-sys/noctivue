@@ -1,0 +1,255 @@
+//! path_text - internal character and byte-position helpers.
+//!
+//! `String.length` counts UTF-8 bytes while `String[i]` indexes
+//! characters, so every walk keeps a byte position and a character index
+//! side by side (the same technique as `source-span/text`). A helper that
+//! takes a byte offset only ever receives one produced by another walk,
+//! so it always lands on a character boundary.
+//!
+//! Everything here is `export`ed only because the linker drops private
+//! items of dependency files. Application code should import
+//! `path_core` or `path_ops`.
+
+/// The canonical separator this package emits: `/`.
+///
+/// Both `/` and `\` are accepted on input on every platform, because the
+/// language exposes no compile-time OS fact and a path may have been
+/// produced elsewhere.
+export fn pt_is_separator(c: Char) -> Bool:
+    if c == '/':
+        true
+    else:
+        c == '\\'
+
+/// Every ASCII control character, C0 plus DEL, as one string.
+///
+/// The language has no `char -> Int` conversion and no character
+/// ordering, so the control range cannot be tested numerically. It is
+/// spelled as data instead and compared character by character.
+export fn pt_control_chars() -> String:
+    "\u{0}\u{1}\u{2}\u{3}\u{4}\u{5}\u{6}\u{7}\u{8}\u{9}\u{a}\u{b}\u{c}\u{d}\u{e}\u{f}\u{10}\u{11}\u{12}\u{13}\u{14}\u{15}\u{16}\u{17}\u{18}\u{19}\u{1a}\u{1b}\u{1c}\u{1d}\u{1e}\u{1f}\u{7f}"
+
+/// True for any ASCII control character, C0 or DEL.
+export fn pt_is_control(c: Char) -> Bool:
+    let controls = pt_control_chars()
+    var index = 0
+    var found = false
+    while index < controls.length && found == false:
+        if controls[index] == c:
+            found = true
+        index = index + 1
+    found
+
+/// True when `text` contains at least one control character.
+export fn pt_contains_control(text: String) -> Bool:
+    var index = 0
+    var position = 0
+    var found = false
+    while position < text.length && found == false:
+        let c = text[index]
+        let width = "{c}".length
+        if pt_is_control(c):
+            found = true
+        position = position + width
+        index = index + 1
+    found
+
+/// The ASCII letters, used to recognise a Windows drive prefix.
+export fn pt_letters() -> String:
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+/// True for an ASCII letter.
+export fn pt_is_ascii_letter(c: Char) -> Bool:
+    let letters = pt_letters()
+    var index = 0
+    var found = false
+    while index < letters.length && found == false:
+        if letters[index] == c:
+            found = true
+        index = index + 1
+    found
+
+/// Byte length of the Windows drive prefix (`C:` -> 2), or 0 when the
+/// text does not start with `letter ':'`.
+export fn pt_drive_prefix_length(text: String) -> Int:
+    if text.length >= 2:
+        let first = text[0]
+        if text[1] == ':' && pt_is_ascii_letter(first):
+            2
+        else:
+            0
+    else:
+        0
+
+/// True when `text` starts with `prefix`.
+///
+/// Both strings are walked character by character; a multi-byte prefix
+/// still compares correctly because a mismatch stops the walk before the
+/// byte positions could diverge.
+export fn pt_starts_with(text: String, prefix: String) -> Bool:
+    if prefix.length > text.length:
+        false
+    else:
+        var index = 0
+        var position = 0
+        var same = true
+        while position < prefix.length && same:
+            if text[index] != prefix[index]:
+                same = false
+            else:
+                let width = "{prefix[index]}".length
+                position = position + width
+                index = index + 1
+        same
+
+/// True when the first character is a separator.
+export fn pt_starts_with_separator(text: String) -> Bool:
+    if text.length == 0:
+        false
+    else:
+        pt_is_separator(text[0])
+
+/// True when the last character is a separator.
+export fn pt_ends_with_separator(text: String) -> Bool:
+    if text.length == 0:
+        false
+    else:
+        var index = 0
+        var position = 0
+        var last = text[0]
+        while position < text.length:
+            last = text[index]
+            position = position + "{last}".length
+            index = index + 1
+        pt_is_separator(last)
+
+/// Byte position of the last separator, or -1 when there is none.
+export fn pt_last_separator(text: String) -> Int:
+    var index = 0
+    var position = 0
+    var found = 0 - 1
+    while position < text.length:
+        let c = text[index]
+        if pt_is_separator(c):
+            found = position
+        position = position + "{c}".length
+        index = index + 1
+    found
+
+/// The text from byte `start` (inclusive) to byte `end` (exclusive).
+///
+/// Both bounds must be character boundaries; callers only pass offsets
+/// produced by separator walks or `0` / `text.length`.
+export fn pt_slice_bytes(text: String, start: Int, end: Int) -> String:
+    var out = ""
+    var index = 0
+    var position = 0
+    while position < end:
+        let c = text[index]
+        let piece = "{c}"
+        if position >= start:
+            out = out + piece
+        position = position + piece.length
+        index = index + 1
+    out
+
+/// Remove trailing separators, keeping a bare root separator.
+///
+/// `"a//"` -> `"a"`, `"///"` -> `"/"`, `"C:\\"` -> `"C:"`, `"/"` -> `"/"`.
+export fn pt_trim_trailing_separators(text: String) -> String:
+    var index = 0
+    var position = 0
+    var end = 0
+    while position < text.length:
+        let c = text[index]
+        let width = "{c}".length
+        if pt_is_separator(c) == false:
+            end = position + width
+        position = position + width
+        index = index + 1
+    if end == 0:
+        if text.length > 0:
+            "/"
+        else:
+            ""
+    else:
+        pt_slice_bytes(text, 0, end)
+
+/// Remove leading separators: `"//a"` -> `"a"`, `"///"` -> `""`.
+export fn pt_strip_leading_separators(text: String) -> String:
+    var index = 0
+    var position = 0
+    var start = 0
+    var seen_other = false
+    while position < text.length && seen_other == false:
+        let c = text[index]
+        let width = "{c}".length
+        if pt_is_separator(c) == false:
+            seen_other = true
+        else:
+            start = position + width
+        position = position + width
+        index = index + 1
+    if start >= text.length:
+        ""
+    else:
+        pt_slice_bytes(text, start, text.length)
+
+/// Append `part` unless it is empty or the current-directory marker.
+export fn pt_push_part(parts: [String], part: String) -> [String]:
+    if part.length == 0:
+        parts
+    else:
+        if part == ".":
+            parts
+        else:
+            list_append_builtin(parts, part)
+
+/// Split on either separator, dropping empty parts and `"."`.
+///
+/// `".."` is kept: it is meaningful to callers. The root marker and a
+/// drive prefix are NOT special here; `path_ops::components` documents
+/// what it does with them.
+export fn pt_split_parts(text: String) -> [String]:
+    var parts: [String] = []
+    var index = 0
+    var position = 0
+    var start = 0
+    var in_part = false
+    while position < text.length:
+        let c = text[index]
+        let width = "{c}".length
+        if pt_is_separator(c):
+            if in_part:
+                let part = pt_slice_bytes(text, start, position)
+                parts = pt_push_part(parts, part)
+                in_part = false
+            start = position + width
+        else:
+            in_part = true
+        position = position + width
+        index = index + 1
+    if in_part:
+        let part = pt_slice_bytes(text, start, text.length)
+        parts = pt_push_part(parts, part)
+    parts
+
+/// Concatenate `parts` with `separator` between them.
+export fn pt_join_parts(parts: [String], separator: String) -> String:
+    var out = ""
+    var index = 0
+    while index < parts.length:
+        if index > 0:
+            out = out + separator
+        out = out + parts[index]
+        index = index + 1
+    out
+
+/// A copy of `parts` without its last element.
+export fn pt_drop_last(parts: [String]) -> [String]:
+    var out: [String] = []
+    var index = 0
+    while index + 1 < parts.length:
+        out = list_append_builtin(out, parts[index])
+        index = index + 1
+    out

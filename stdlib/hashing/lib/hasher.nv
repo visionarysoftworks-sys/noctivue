@@ -1,0 +1,50 @@
+//! Incremental hashing: feed bytes in chunks, finish once.
+//!
+//! A `Hasher` is a plain value. `update` returns a *new* hasher instead of
+//! mutating shared state, so two hashers built from the same prefix never
+//! influence each other:
+//!
+//! ```nv
+//! let h = hasher::new_hasher(algorithm::Sha256)
+//! let h = hasher::update(h, [97, 98])
+//! let h = hasher::update(h, [99])
+//! let digest = hasher::finish_hex(h)
+//! ```
+//!
+//! Incremental and one-shot hashing agree by construction: `finish`
+//! forwards the accumulated bytes to `hash::hash`.
+
+import algorithm
+import hash
+import hex
+
+/// An algorithm plus the bytes fed so far.
+export struct Hasher:
+    algorithm: algorithm::HashAlgorithm
+    data: [Int]
+
+/// A fresh hasher for `algo` with no bytes fed.
+export fn new_hasher(algo: algorithm::HashAlgorithm) -> Hasher:
+    Hasher { algorithm: algo, data: [] }
+
+/// Feed more bytes. Each element is reduced to its low byte by the hash
+/// functions; the hasher keeps the raw values so `finish` is exactly
+/// [`hash::hash`] over the concatenation.
+export fn update(hasher: Hasher, bytes: [Int]) -> Hasher:
+    var data = hasher.data
+    for byte in bytes:
+        data = list_append_builtin(data, byte)
+    Hasher { algorithm: hasher.algorithm, data: data }
+
+/// Bytes fed so far.
+export fn pending(hasher: Hasher) -> Int:
+    hasher.data.length
+
+/// The digest of everything fed so far.
+export fn finish(hasher: Hasher) -> [Int]:
+    hash::hash(hasher.algorithm, hasher.data)
+
+/// Lowercase hex rendering of [`finish`].
+export fn finish_hex(hasher: Hasher) -> String:
+    let digest = finish(hasher)
+    hex::to_hex(digest)

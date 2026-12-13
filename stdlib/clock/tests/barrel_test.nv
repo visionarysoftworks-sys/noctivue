@@ -1,0 +1,23 @@
+//! Barrel contract: `lib/main.nv` exposes the module namespace and the
+//! metadata, so a consumer can use either.
+
+import main
+
+fn main():
+    let start = main::clock::fake_clock(100)
+    match main::clock::duration_from_seconds(2):
+        Ok(span):
+            match main::clock::advance(start, span):
+                Ok(later):
+                    let seconds = main::clock::unix_time(later)
+                    assert(seconds == 102, "unix time through the barrel")
+                Err(e):
+                    assert(false, "barrel advance failed: {e}")
+        Err(e):
+            assert(false, "barrel duration failed: {e}")
+    let name = main::api::package_name()
+    assert(name == "clock", "package name through the barrel")
+    let caps = main::api::capabilities()
+    let count = main::api::capability_count()
+    assert(caps.length == count, "capability count")
+    println("barrel: ok")

@@ -1,6 +1,6 @@
 package:
     name: structured_logging
     version: 0.0.1
-    description: Provide structured logging instrumentation with low overhead, configurable sampling, privacy controls and standard export formats.
+    description: Structured log events with levels, fields, sinks, filtering and deterministic text/JSON rendering.
     license: MIT
     x-repository: https://github.com/visionarysoftworks-sys/noctivue

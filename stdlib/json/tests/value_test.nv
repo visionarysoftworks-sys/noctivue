@@ -1,0 +1,103 @@
+//! Value constructors, accessors, equality and structural validation.
+//!
+//! Enums are move-only: every inspected value is built fresh.
+
+import value
+
+fn expect_some(result: Option<value::Value>, wanted: String, label: String):
+    match result:
+        Some(found):
+            let rendered = value::stringify(found)
+            assert(rendered == wanted, label + ": expected `" + wanted + "`, got `" + rendered + "`")
+        None:
+            panic(label + ": expected Some, got None")
+
+fn expect_none(result: Option<value::Value>, label: String):
+    match result:
+        Some(found):
+            let rendered = value::stringify(found)
+            panic(label + ": expected None, got `" + rendered + "`")
+        None:
+            assert(true, label)
+
+fn main():
+    // Constructors and variant names.
+    assert(value::kind_name(value::null_value()) == "null", "null kind")
+    assert(value::kind_name(value::bool_value(true)) == "bool", "bool kind")
+    assert(value::kind_name(value::number_value(7)) == "number", "number kind")
+    assert(value::kind_name(value::string_value("x")) == "string", "string kind")
+    let empty_items: [value::Value] = []
+    assert(value::kind_name(value::array(empty_items)) == "array", "array kind")
+    let empty_fields: [value::Field] = []
+    assert(value::kind_name(value::object(empty_fields)) == "object", "object kind")
+
+    // get: hit, miss, wrong variant.
+    let name_entry = value::field("name", value::string_value("noct"))
+    let named = value::object([name_entry])
+    expect_some(value::get(named, "name"), "\"noct\"", "get hit")
+    let other_entry = value::field("other", value::number_value(1))
+    let other = value::object([other_entry])
+    expect_none(value::get(other, "name"), "get miss")
+    expect_none(value::get(value::number_value(1), "name"), "get on a number")
+
+    // index: hit, out of range, negative, wrong variant.
+    let items = [value::number_value(3), value::number_value(4)]
+    let list = value::array(items)
+    expect_some(value::index(list, 1), "4", "index hit")
+    let items2 = [value::number_value(3)]
+    let list2 = value::array(items2)
+    expect_none(value::index(list2, 1), "index past end")
+    let items3 = [value::number_value(3)]
+    let list3 = value::array(items3)
+    expect_none(value::index(list3, 0 - 1), "index negative")
+    expect_none(value::index(value::number_value(1), 0), "index on a number")
+
+    // equals: same shape, different payload, array length, object order.
+    let a1 = value::array([value::number_value(1), value::string_value("x")])
+    let b1 = value::array([value::number_value(1), value::string_value("x")])
+    assert(value::equals(a1, b1), "equal arrays")
+    let a2 = value::array([value::number_value(1)])
+    let b2 = value::array([value::number_value(2)])
+    assert(!value::equals(a2, b2), "different array payloads")
+    let a3 = value::array([value::number_value(1)])
+    let b3 = value::array([value::number_value(1), value::number_value(1)])
+    assert(!value::equals(a3, b3), "different array lengths")
+    let ka = value::field("a", value::number_value(1))
+    let kb = value::field("b", value::number_value(2))
+    let o1 = value::object([ka, kb])
+    let ka2 = value::field("a", value::number_value(1))
+    let kb2 = value::field("b", value::number_value(2))
+    let o2 = value::object([ka2, kb2])
+    assert(value::equals(o1, o2), "equal objects in the same order")
+    let kb3 = value::field("b", value::number_value(2))
+    let ka3 = value::field("a", value::number_value(1))
+    let o3 = value::object([kb3, ka3])
+    let ka4 = value::field("a", value::number_value(1))
+    let kb4 = value::field("b", value::number_value(2))
+    let o4 = value::object([ka4, kb4])
+    assert(!value::equals(o3, o4), "object order is significant")
+
+    // validate: clean tree has no problems.
+    let ok_entry = value::field("a", value::number_value(1))
+    let ok = value::object([ok_entry])
+    let ok_problems = value::validate(ok)
+    assert(ok_problems.length == 0, "valid object has no problems")
+
+    // validate: duplicate keys are reported with a path.
+    let dup_a = value::field("a", value::null_value())
+    let dup_b = value::field("a", value::null_value())
+    let dup = value::object([dup_a, dup_b])
+    let dup_problems = value::validate(dup)
+    assert(dup_problems.length == 1, "one duplicate problem")
+    assert(dup_problems[0] == "$.a: duplicate key", "duplicate path and message")
+
+    // validate: nested, through an array.
+    let inner_a = value::field("x", value::number_value(1))
+    let inner_b = value::field("x", value::number_value(2))
+    let inner = value::object([inner_a, inner_b])
+    let outer_entry = value::field("list", value::array([inner]))
+    let outer = value::object([outer_entry])
+    let outer_problems = value::validate(outer)
+    assert(outer_problems.length == 1, "one nested duplicate problem")
+    assert(outer_problems[0] == "$.list[0].x: duplicate key", "nested duplicate path")
+    println("value: ok")

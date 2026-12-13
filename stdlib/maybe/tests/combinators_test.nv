@@ -1,0 +1,64 @@
+//! map_int, map_string, and_then_int, and_then_string, or_else, coalesce.
+
+import combinators
+import value
+
+fn double(x: Int) -> Int:
+    x * 2
+
+fn exclaim(text: String) -> String:
+    text + "!"
+
+fn positive_int(x: Int) -> value::Maybe:
+    if x > 0:
+        SomeInt(x)
+    else:
+        Nothing
+
+fn non_empty_string(text: String) -> value::Maybe:
+    if text.length > 0:
+        SomeString(text)
+    else:
+        Nothing
+
+fn main():
+    match combinators::map_int(double, value::some_int(4)):
+        SomeInt(number): assert(number == 8, "map_int maps a present int")
+        _: assert(false, "map_int lost a present int")
+    match combinators::map_int(double, value::some_string("x")):
+        Nothing: assert(true, "map_int drops a present string")
+        _: assert(false, "map_int must drop a present string")
+    match combinators::map_string(exclaim, value::some_string("hi")):
+        SomeString(text): assert(text == "hi!", "map_string maps a present string")
+        _: assert(false, "map_string lost a present string")
+    match combinators::map_string(exclaim, value::some_int(1)):
+        Nothing: assert(true, "map_string drops a present int")
+        _: assert(false, "map_string must drop a present int")
+
+    match combinators::and_then_int(positive_int, value::some_int(3)):
+        SomeInt(number): assert(number == 3, "and_then_int keeps a positive int")
+        _: assert(false, "and_then_int lost a positive int")
+    match combinators::and_then_int(positive_int, value::some_int(0)):
+        Nothing: assert(true, "and_then_int can reject")
+        _: assert(false, "and_then_int must reject a non-positive int")
+    match combinators::and_then_string(non_empty_string, value::some_string("ok")):
+        SomeString(text): assert(text == "ok", "and_then_string keeps a non-empty string")
+        _: assert(false, "and_then_string lost a non-empty string")
+    match combinators::and_then_string(non_empty_string, value::some_string("")):
+        Nothing: assert(true, "and_then_string can reject")
+        _: assert(false, "and_then_string must reject an empty string")
+
+    match combinators::or_else(value::none_int(), value::some_int(3)):
+        SomeInt(number): assert(number == 3, "or_else falls back to the second")
+        _: assert(false, "or_else lost the fallback")
+    match combinators::or_else(value::some_string("keep"), value::some_int(3)):
+        SomeString(text): assert(text == "keep", "or_else keeps the first")
+        _: assert(false, "or_else replaced a present value")
+
+    assert(combinators::coalesce_int(value::some_int(5), 0) == 5, "coalesce_int keeps the int")
+    assert(combinators::coalesce_int(value::none_int(), 7) == 7, "coalesce_int falls back")
+    assert(combinators::coalesce_int(value::some_string("s"), 7) == 7, "coalesce_int ignores a string")
+    assert(combinators::coalesce_string(value::some_string("s"), "?") == "s", "coalesce_string keeps the string")
+    assert(combinators::coalesce_string(value::none_string(), "?") == "?", "coalesce_string falls back")
+    assert(combinators::coalesce_string(value::some_int(1), "?") == "?", "coalesce_string ignores an int")
+    println("combinators: ok")

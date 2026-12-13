@@ -1,0 +1,61 @@
+//! path_core - `Path`, the validated path-text newtype.
+//!
+//! A `Path` is a `String` that has passed exactly two checks:
+//!
+//! - it is not empty (the empty string has no path meaning);
+//! - it contains no ASCII control character (C0 or DEL). A control
+//!   character cannot be displayed or round-tripped through a manifest,
+//!   and NUL cannot reach an OS path API.
+//!
+//! Nothing else is rejected: `Path` is lexical. It does not touch the
+//! filesystem, does not require the file to exist, and accepts both `/`
+//! and `\` separators. Separator-aware operations live in `path_ops`.
+
+import path_text
+
+/// A validated path string.
+export struct Path:
+    text: String
+
+/// Validate `text` and wrap it as a `Path`.
+export fn new(text: String) -> Result<Path, String>:
+    if text.length == 0:
+        Err("path must not be empty")
+    else:
+        if path_text::pt_contains_control(text):
+            Err("path must not contain control characters")
+        else:
+            Ok(Path { text: text })
+
+/// True when `text` is non-empty and free of control characters.
+export fn is_valid(text: String) -> Bool:
+    if text.length == 0:
+        false
+    else:
+        path_text::pt_contains_control(text) == false
+
+/// The path text.
+export fn text(path: Path) -> String:
+    path.text
+
+/// Human-readable spelling: exactly the stored text.
+///
+/// No quoting or escaping is added; a valid `Path` contains no control
+/// character that would need it.
+export fn display(path: Path) -> String:
+    path.text
+
+/// Structural equality of the stored text.
+export fn equals(a: Path, b: Path) -> Bool:
+    a.text == b.text
+
+/// Re-check a hand-built value.
+export fn validate(path: Path) -> Result<Path, String>:
+    new(path.text)
+
+/// INTERNAL - wrap text the caller has already proven valid.
+///
+/// Exported only because the linker drops private items of dependency
+/// files. Application code must use [`new`].
+export fn from_valid(text: String) -> Path:
+    Path { text: text }

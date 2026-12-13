@@ -1,0 +1,152 @@
+//! stream - `TcpStream` as a capability-checked value.
+//!
+//! No connection is ever fabricated. `connect` validates the address and
+//! then reports that the runtime has no socket builtin; `read`, `write`
+//! and `read_exact` never return bytes. The value's lifecycle
+//! (`unavailable` -> `closed`) is still modeled and testable, and
+//! `set_timeout` is pure configuration.
+//!
+//! The pure buffer half of read/write lives in `buffer`.
+
+import address
+import capability
+import error
+
+/// A TCP stream value.
+///
+/// There are no OS handles and no addresses here: on this runtime no
+/// connection can exist, so `local_addr`/`peer_addr` are always `None`.
+export struct TcpStream:
+    state: String
+    timeout_millis: Int
+
+/// No connection has been made.
+export fn state_unavailable() -> String:
+    "unavailable"
+
+/// A live connection. Never produced on this runtime.
+export fn state_connected() -> String:
+    "connected"
+
+/// The value has been closed.
+export fn state_closed() -> String:
+    "closed"
+
+/// A stream that is not connected.
+export fn unavailable_stream() -> TcpStream:
+    TcpStream { state: state_unavailable(), timeout_millis: 0 }
+
+/// Connect to `target`.
+///
+/// Validates the address first, then returns the capability error: this
+/// runtime has no `tcp_connect` builtin. It never returns a stream that
+/// pretends to be connected.
+export fn connect(target: address::TcpAddress) -> Result<TcpStream, error::TcpError>:
+    match address::validate_address(target):
+        Ok(_): Err(capability::capability_error("connect"))
+        Err(failure): Err(failure)
+
+/// Build an address from `host` and `port`, then [`connect`].
+export fn connect_host(host: String, port: Int) -> Result<TcpStream, error::TcpError>:
+    match address::new_address(host, port):
+        Ok(target): connect(target)
+        Err(failure): Err(failure)
+
+/// The lifecycle state.
+export fn stream_state(stream: TcpStream) -> String:
+    stream.state
+
+/// True only for a live connection.
+export fn stream_is_connected(stream: TcpStream) -> Bool:
+    stream.state == state_connected()
+
+/// True after [`close`].
+export fn stream_is_closed(stream: TcpStream) -> Bool:
+    stream.state == state_closed()
+
+/// Read up to `max_bytes`.
+///
+/// On this runtime the result is always an error: a negative limit is a
+/// buffer error, a closed stream is a state error, and anything else is
+/// the capability error. No bytes are invented.
+export fn read(stream: TcpStream, max_bytes: Int) -> Result<[Int], error::TcpError>:
+    if max_bytes < 0:
+        Err(error::tcp_error(error::stage_buffer(), "max_bytes must be non-negative: {max_bytes}"))
+    else:
+        if stream.state == state_closed():
+            Err(error::tcp_error(error::stage_state(), "read on a closed stream"))
+        else:
+            Err(capability::capability_error("read"))
+
+/// Write `bytes`.
+///
+/// Validates the byte values, then reports the capability error. Returns
+/// the number of bytes written on success (never on this runtime).
+export fn write(stream: TcpStream, bytes: [Int]) -> Result<Int, error::TcpError>:
+    var bad = false
+    var bad_value = 0
+    var index = 0
+    while index < bytes.length && bad == false:
+        let value = bytes[index]
+        if value < 0 || value > 255:
+            bad = true
+            bad_value = value
+        index = index + 1
+    if bad:
+        Err(error::tcp_error(error::stage_buffer(), "byte outside 0..=255: {bad_value}"))
+    else:
+        if stream.state == state_closed():
+            Err(error::tcp_error(error::stage_state(), "write on a closed stream"))
+        else:
+            Err(capability::capability_error("write"))
+
+/// Read exactly `count` bytes.
+///
+/// Same honesty rule as [`read`]: a negative count is a buffer error, a
+/// closed stream is a state error, and otherwise the capability error.
+export fn read_exact(stream: TcpStream, count: Int) -> Result<[Int], error::TcpError>:
+    if count < 0:
+        Err(error::tcp_error(error::stage_buffer(), "count must be non-negative: {count}"))
+    else:
+        if stream.state == state_closed():
+            Err(error::tcp_error(error::stage_state(), "read_exact on a closed stream"))
+        else:
+            Err(capability::capability_error("read_exact"))
+
+/// Set the timeout in milliseconds.
+///
+/// Pure configuration: a negative value is a timeout error, a closed
+/// stream is a state error, and otherwise the updated value is returned.
+/// It does not claim a connection.
+export fn set_timeout(stream: TcpStream, millis: Int) -> Result<TcpStream, error::TcpError>:
+    if millis < 0:
+        Err(error::tcp_error(error::stage_timeout(), "timeout must be non-negative: {millis}"))
+    else:
+        if stream.state == state_closed():
+            Err(error::tcp_error(error::stage_state(), "set_timeout on a closed stream"))
+        else:
+            let state = stream.state
+            let updated = TcpStream { state: state, timeout_millis: millis }
+            Ok(updated)
+
+/// The local address of a connection.
+///
+/// Always `None` here: no connection can exist, so no address is stored.
+export fn local_addr(stream: TcpStream) -> Option<address::TcpAddress>:
+    None
+
+/// The peer address of a connection.
+///
+/// Always `None` here, for the same reason as [`local_addr`].
+export fn peer_addr(stream: TcpStream) -> Option<address::TcpAddress>:
+    None
+
+/// Close the stream. Idempotent: any value becomes `closed`.
+export fn close(stream: TcpStream) -> TcpStream:
+    TcpStream { state: state_closed(), timeout_millis: 0 }
+
+/// Stable one-line summary.
+export fn describe_stream(stream: TcpStream) -> String:
+    let state = stream.state
+    let timeout = stream.timeout_millis
+    "TcpStream \{ state: {state}, timeout_millis: {timeout} \}"

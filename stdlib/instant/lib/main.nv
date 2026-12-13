@@ -1,7 +1,9 @@
-//! `instant` public surface. Import this barrel, not `api` directly.
+//! `instant` public surface. Import this barrel, not `instant` directly.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! The barrel re-exports the `instant` module namespace and the `api`
+//! metadata. No OS adapter or global state lives here: a reading is a value.
 
 import api
+import instant
 
 export *

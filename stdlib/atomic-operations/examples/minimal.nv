@@ -1,0 +1,38 @@
+//! Minimal atomic-operations usage: a modeled counter, a compare-and-exchange
+//! loop, and a boolean flag.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import atomic
+import order
+
+fn main():
+    // A counter cell: every update returns a fresh cell.
+    var counter = atomic::atomic_int(0)
+    var i = 0
+    while i < 3:
+        let result = atomic::fetch_add(counter, 10)
+        counter = result.value
+        i = i + 1
+    let total = atomic::load(counter)
+    println("counter after 3 adds: {total}")
+
+    // Compare-and-exchange: only swaps when the expected value is observed.
+    let current = atomic::atomic_int(5)
+    let won = atomic::compare_exchange(current, 5, 6)
+    let won_previous = won.previous
+    println("exchange matched:     {won.swapped} (saw {won_previous})")
+    let lost = atomic::compare_exchange(won.value, 5, 7)
+    let lost_previous = lost.previous
+    println("stale exchange:       {lost.swapped} (saw {lost_previous})")
+
+    // A boolean flag guarded by a boolean exchange.
+    let ready = atomic::atomic_bool(false)
+    let published = atomic::compare_exchange_bool(ready, false, true)
+    println("published:            {published.swapped}")
+
+    // Memory ordering is vocabulary carried to an adapter.
+    let ordering = order::default_order()
+    let ordering_name = order::order_name(ordering)
+    println("default ordering:     {ordering_name}")
+    let relaxed = order::describe_order(order::Relaxed)
+    println("relaxed:              {relaxed}")

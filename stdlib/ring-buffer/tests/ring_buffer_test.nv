@@ -1,0 +1,127 @@
+//! `RingBuffer` contract: fixed capacity, overwrite-oldest, pop order,
+//! peeks, fullness and the documented capacity error.
+
+import ring_buffer
+
+fn make(capacity: Int) -> ring_buffer::RingBuffer:
+    match ring_buffer::new(capacity):
+        Ok(value): value
+        Err(e): panic("expected a valid buffer: {e}")
+
+fn test_new():
+    let empty = make(3)
+    assert(ring_buffer::capacity(empty) == 3, "capacity is kept")
+    assert(ring_buffer::length(empty) == 0, "new is empty")
+    assert(ring_buffer::is_empty(empty), "new is empty")
+    assert(!ring_buffer::is_full(empty), "new is not full")
+    assert(ring_buffer::to_array(empty) == [], "new has no elements")
+    println("new: ok")
+
+fn test_new_rejects_non_positive():
+    match ring_buffer::new(0):
+        Ok(_): assert(false, "capacity 0 must be rejected")
+        Err(e): assert(e == "ring-buffer: capacity must be positive, got 0", "zero capacity message")
+    match ring_buffer::new(-2):
+        Ok(_): assert(false, "negative capacity must be rejected")
+        Err(e): assert(e.length > 0, "negative capacity has a message")
+    println("new rejects non-positive capacity: ok")
+
+fn test_push_until_full():
+    var buffer = make(3)
+    buffer = ring_buffer::push(buffer, 1)
+    buffer = ring_buffer::push(buffer, 2)
+    assert(!ring_buffer::is_full(buffer), "two of three is not full")
+    buffer = ring_buffer::push(buffer, 3)
+    assert(ring_buffer::is_full(buffer), "three of three is full")
+    assert(ring_buffer::length(buffer) == 3, "three elements")
+    assert(ring_buffer::to_array(buffer) == [1, 2, 3], "push preserves order")
+    println("push: ok")
+
+fn test_overwrite_oldest():
+    var buffer = make(2)
+    buffer = ring_buffer::push(buffer, 1)
+    buffer = ring_buffer::push(buffer, 2)
+    buffer = ring_buffer::push(buffer, 3)
+    assert(ring_buffer::length(buffer) == 2, "overwrite keeps the length at capacity")
+    assert(ring_buffer::to_array(buffer) == [2, 3], "the oldest element was discarded")
+    buffer = ring_buffer::push(buffer, 4)
+    assert(ring_buffer::to_array(buffer) == [3, 4], "each push drops one element")
+    println("overwrite oldest: ok")
+
+fn test_peek_and_ends():
+    let buffer = make(4)
+    match ring_buffer::peek(buffer):
+        Some(_): assert(false, "empty peek")
+        None: assert(true, "empty peek is None")
+    match ring_buffer::oldest(buffer):
+        Some(_): assert(false, "empty oldest")
+        None: assert(true, "empty oldest is None")
+    match ring_buffer::newest(buffer):
+        Some(_): assert(false, "empty newest")
+        None: assert(true, "empty newest is None")
+    var filled = make(4)
+    filled = ring_buffer::push(filled, 7)
+    filled = ring_buffer::push(filled, 8)
+    filled = ring_buffer::push(filled, 9)
+    match ring_buffer::peek(filled):
+        Some(v): assert(v == 7, "peek is the oldest")
+        None: assert(false, "peek missing")
+    match ring_buffer::oldest(filled):
+        Some(v): assert(v == 7, "oldest is first")
+        None: assert(false, "oldest missing")
+    match ring_buffer::newest(filled):
+        Some(v): assert(v == 9, "newest is last")
+        None: assert(false, "newest missing")
+    println("peek and ends: ok")
+
+fn test_pop():
+    var buffer = make(3)
+    buffer = ring_buffer::push(buffer, 1)
+    buffer = ring_buffer::push(buffer, 2)
+    buffer = ring_buffer::push(buffer, 3)
+    match ring_buffer::pop(buffer):
+        Some(popped):
+            assert(popped.value == 1, "pop returns the oldest")
+            assert(ring_buffer::to_array(popped.buffer) == [2, 3], "pop shortens the buffer")
+            assert(ring_buffer::capacity(popped.buffer) == 3, "pop keeps the capacity")
+        None: assert(false, "pop on a non-empty buffer")
+    match ring_buffer::pop(make(1)):
+        Some(_): assert(false, "pop on empty must be None")
+        None: assert(true, "pop on empty is None")
+    println("pop: ok")
+
+fn test_wraparound_order():
+    var buffer = make(3)
+    buffer = ring_buffer::push(buffer, 1)
+    buffer = ring_buffer::push(buffer, 2)
+    buffer = ring_buffer::push(buffer, 3)
+    buffer = ring_buffer::push(buffer, 4)
+    buffer = ring_buffer::push(buffer, 5)
+    assert(ring_buffer::to_array(buffer) == [3, 4, 5], "wraparound keeps the newest window")
+    match ring_buffer::pop(buffer):
+        Some(popped):
+            assert(popped.value == 3, "the oldest of the window pops first")
+            buffer = popped.buffer
+        None: assert(false, "pop after wraparound")
+    buffer = ring_buffer::push(buffer, 6)
+    assert(ring_buffer::to_array(buffer) == [4, 5, 6], "mixing pop and push keeps order")
+    println("wraparound order: ok")
+
+fn test_values_are_persistent():
+    var original = make(2)
+    original = ring_buffer::push(original, 1)
+    let pushed = ring_buffer::push(original, 2)
+    assert(ring_buffer::length(pushed) == 2, "the pushed copy is longer")
+    assert(ring_buffer::length(original) == 1, "the input is unchanged")
+    println("persistent values: ok")
+
+fn main():
+    test_new()
+    test_new_rejects_non_positive()
+    test_push_until_full()
+    test_overwrite_oldest()
+    test_peek_and_ends()
+    test_pop()
+    test_wraparound_order()
+    test_values_are_persistent()
+    println("ring-buffer tests passed")

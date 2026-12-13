@@ -1,0 +1,54 @@
+//! Minimal JSON usage: parse a document, render it back, read one field and
+//! show an error with its offset.
+//!
+//! Run from the package root: `noct run examples/minimal.nv`.
+//!
+//! Values are move-only, so each access re-parses the document.
+
+import parse_error
+import parser
+import value
+
+fn document() -> String:
+    "\{ \"name\": \"noctivue\", \"version\": 1, \"tags\": [\"lang\", \"stdlib\"], \"stable\": true \}"
+
+fn main():
+    match parser::parse(document()):
+        Err(e):
+            println("unexpected parse error: " + parse_error::describe(e))
+        Ok(root):
+            println("compact: " + value::stringify(root))
+
+    // One field per fresh parse: get consumes the tree.
+    match parser::parse(document()):
+        Err(e):
+            println("unexpected parse error: " + parse_error::describe(e))
+        Ok(root):
+            match value::get(root, "name"):
+                Some(name): println("name: " + value::stringify(name))
+                None: println("name: missing")
+
+    match parser::parse(document()):
+        Err(e):
+            println("unexpected parse error: " + parse_error::describe(e))
+        Ok(root):
+            match value::get(root, "tags"):
+                Some(tags):
+                    match value::index(tags, 0):
+                        Some(first): println("first tag: " + value::stringify(first))
+                        None: println("first tag: missing")
+                None: println("tags: missing")
+
+    // A hand-built value renders and validates.
+    let entry = value::field("ok", value::bool_value(true))
+    let built = value::object([entry])
+    println("built: " + value::stringify(built))
+    let built_again = value::object([value::field("ok", value::bool_value(true))])
+    let problems = value::validate(built_again)
+    println("problems: {problems.length}")
+
+    // Errors carry the offset where parsing stopped.
+    match parser::parse("\{ \"a\": 1, \}"):
+        Ok(_): println("unexpected success")
+        Err(e):
+            println("error: " + parse_error::describe(e))

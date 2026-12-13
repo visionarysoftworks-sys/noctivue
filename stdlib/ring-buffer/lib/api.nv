@@ -1,8 +1,8 @@
-//! Ring Buffer - declared foundation surface.
+//! `ring-buffer` package metadata and implemented surface.
 //!
-//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
-//! planned primitive list; implementations land here module by module and the
-//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+//! The implementation lives in `ring_buffer`; this module only describes the
+//! package so the contract in `docs/STDLIB_FOUNDATION.md` has a
+//! machine-readable counterpart.
 
 export fn package_name() -> String:
     "ring-buffer"
@@ -10,15 +10,20 @@ export fn package_name() -> String:
 export fn package_priority() -> String:
     "P2 - Post-launch / specialist"
 
-/// Planned primitives, in contract order.
+/// Implemented entry points, in contract order.
 export fn capabilities() -> [String]:
     [
-        "RingBuffer<T>",
-        "new(capacity)",
-        "push (overwrites oldest)",
-        "pop / peek",
-        "length / is_full",
-        "oldest / newest",
+        "RingBuffer",
+        "new",
+        "capacity",
+        "push",
+        "pop",
+        "peek",
+        "oldest",
+        "newest",
+        "length",
+        "is_empty",
+        "is_full",
         "to_array"
     ]
 

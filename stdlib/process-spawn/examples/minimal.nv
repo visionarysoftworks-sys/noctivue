@@ -1,0 +1,48 @@
+//! Minimal process-spawn usage: describe a command, run it for real, and show
+//! the documented refusals.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import command
+import process
+
+/// Run `text` through the host shell: `cmd /C` first, then `sh -c`.
+fn run_shell(text: String) -> Result<process::Output, String>:
+    let windows = command::Command { program: "cmd", args: ["/C", text], env: [], cwd: "" }
+    match process::output(windows):
+        Ok(out): Ok(out)
+        Err(_):
+            let unix = command::Command { program: "sh", args: ["-c", text], env: [], cwd: "" }
+            process::output(unix)
+
+fn main():
+    let cmd = command::with_arg(command::new("echo"), "hello")
+    let text = command::describe(cmd)
+    println("command: {text}")
+
+    match command::validate(command::new("")):
+        Ok(_): println("empty program: accepted")
+        Err(e): println("empty program: rejected ({e})")
+
+    match run_shell("echo hello from a child"):
+        Ok(out):
+            let status = process::describe_status(out.status)
+            println("child {status}")
+            print("child stdout: ")
+            print(out.stdout)
+        Err(e): println("child failed: {e}")
+
+    match process::spawn_process(command::new("echo")):
+        Ok(id): println("spawned {id.value}")
+        Err(e): println("spawn refused: {e}")
+
+    match process::process_id(42):
+        Ok(id):
+            let valid = process::is_valid(id)
+            println("process id 42 is valid: {valid}")
+        Err(e): println("bad id: {e}")
+
+    match process::exit_status(0, 9):
+        Ok(status):
+            let described = process::describe_status(status)
+            println("signal status: {described}")
+        Err(e): println("bad status: {e}")

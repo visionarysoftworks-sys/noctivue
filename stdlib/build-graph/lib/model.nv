@@ -1,0 +1,126 @@
+//! build-graph/model - the graph value and its structural edits.
+//!
+//! A [`BuildGraph`] is two ordered lists: `nodes` (insertion order) and
+//! `edges`, where each edge is a `[from, to]` pair meaning "`from` depends
+//! on `to`". Order is preserved everywhere so rendering, traversal and
+//! topological order are deterministic.
+//!
+//! ## Move semantics
+//!
+//! `BuildGraph` contains lists, and list-containing values are moved by a
+//! call. Every edit and query consumes its graph; [`copy_graph`] rebuilds a
+//! fresh one when a value must be used twice. Edits return a new graph, so
+//! threading the result forward is the intended style.
+//!
+//! ## Validation
+//!
+//! - a node name must be non-empty and unique;
+//! - an edge must join two existing nodes and may not be a self-edge;
+//! - a duplicate edge is a no-op that returns the graph unchanged.
+
+export struct BuildGraph:
+    nodes: [String]
+    edges: [[String]]
+
+/// The empty graph.
+export fn empty_graph() -> BuildGraph:
+    BuildGraph { nodes: [], edges: [] }
+
+/// A fresh graph with the same nodes and edges. The input is consumed;
+/// the result is independent of it.
+export fn copy_graph(graph: BuildGraph) -> BuildGraph:
+    BuildGraph { nodes: graph.nodes, edges: graph.edges }
+
+/// Index of `name` in the node list, or -1.
+export fn node_index(graph: BuildGraph, name: String) -> Int:
+    var found = 0 - 1
+    var i = 0
+    while i < graph.nodes.length:
+        if found < 0:
+            if graph.nodes[i] == name:
+                found = i
+        i = i + 1
+    found
+
+/// True when `name` is a node.
+export fn has_node(graph: BuildGraph, name: String) -> Bool:
+    node_index(graph, name) >= 0
+
+/// True when the edge `from -> to` exists.
+export fn has_edge(graph: BuildGraph, from: String, to: String) -> Bool:
+    var found = false
+    var i = 0
+    while i < graph.edges.length:
+        let edge = graph.edges[i]
+        if edge[0] == from && edge[1] == to:
+            found = true
+        i = i + 1
+    found
+
+/// A `[from, to]` edge pair.
+export fn edge_pair(from: String, to: String) -> [String]:
+    var pair: [String] = []
+    pair = list_append_builtin(pair, from)
+    pair = list_append_builtin(pair, to)
+    pair
+
+/// Number of nodes.
+export fn node_count(graph: BuildGraph) -> Int:
+    graph.nodes.length
+
+/// Number of edges.
+export fn edge_count(graph: BuildGraph) -> Int:
+    graph.edges.length
+
+/// Add a node. `Err` for an empty or already-present name.
+export fn add_node(graph: BuildGraph, name: String) -> Result<BuildGraph, String>:
+    if name == "":
+        Err("node name must not be empty")
+    else:
+        var duplicate = false
+        var i = 0
+        while i < graph.nodes.length:
+            if graph.nodes[i] == name:
+                duplicate = true
+            i = i + 1
+        if duplicate:
+            Err("node `{name}` already exists")
+        else:
+            let nodes = list_append_builtin(graph.nodes, name)
+            Ok(BuildGraph { nodes: nodes, edges: graph.edges })
+
+/// Add the edge `from -> to` (meaning `from` depends on `to`).
+///
+/// `Err` for a self-edge or an unknown endpoint, naming the offending
+/// node. A duplicate edge returns the graph unchanged.
+export fn add_edge(graph: BuildGraph, from: String, to: String) -> Result<BuildGraph, String>:
+    if from == to:
+        Err("self-edge rejected: `{from}` cannot depend on itself")
+    else:
+        var has_from = false
+        var has_to = false
+        var i = 0
+        while i < graph.nodes.length:
+            if graph.nodes[i] == from:
+                has_from = true
+            if graph.nodes[i] == to:
+                has_to = true
+            i = i + 1
+        if !has_from:
+            Err("unknown node `{from}` in edge `{from} -> {to}`")
+        else:
+            if !has_to:
+                Err("unknown node `{to}` in edge `{from} -> {to}`")
+            else:
+                var duplicate = false
+                var e = 0
+                while e < graph.edges.length:
+                    let edge = graph.edges[e]
+                    if edge[0] == from && edge[1] == to:
+                        duplicate = true
+                    e = e + 1
+                if duplicate:
+                    Ok(BuildGraph { nodes: graph.nodes, edges: graph.edges })
+                else:
+                    let edges = list_append_builtin(graph.edges, edge_pair(from, to))
+                    Ok(BuildGraph { nodes: graph.nodes, edges: edges })

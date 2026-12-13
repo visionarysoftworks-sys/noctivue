@@ -1,0 +1,157 @@
+//! utf8/scan - decode exactly one UTF-8 sequence.
+//!
+//! This is the single source of truth for well-formedness: `validate`,
+//! `decode` and the unit tests all walk the input with [`scan_one`].
+//! The rules are the full UTF-8 definition, not a prefix check:
+//!
+//! - lead bytes `0xC0`/`0xC1` and every multi-byte form that encodes a
+//!   value below the shortest encoding are **overlong**;
+//! - `0xED` followed by `0xA0..0xBF` is a **surrogate** (`U+D800..U+DFFF`);
+//! - `0xF4` followed by `0x90..0xBF` exceeds **`U+10FFFF`**;
+//! - a sequence cut off by the end of the input is **truncated**;
+//! - a byte that is not a valid continuation is rejected with its offset.
+//!
+//! Error `offset` is always the start of the invalid sequence, so the
+//! bytes before it are valid UTF-8.
+
+import error
+
+/// One decoded sequence: its byte width and its code point.
+export struct Step:
+    width: Int
+    codepoint: Int
+
+/// Build a [`Step`]. A helper is used because a struct literal cannot be
+/// nested inside a call argument (`Ok(Step { ... })` is not accepted).
+export fn make_step(width: Int, codepoint: Int) -> Step:
+    Step { width: width, codepoint: codepoint }
+
+/// True when `b` is a continuation byte, `0x80..0xBF`.
+export fn is_continuation(b: Int) -> Bool:
+    b >= 128 && b <= 191
+
+/// Decode one sequence starting at `start`.
+///
+/// `start` must be a valid index; the caller loops while
+/// `start < bytes.length`. The returned [`Step`] carries the width so
+/// the caller can advance.
+export fn scan_one(bytes: [Int], start: Int) -> Result<Step, error::Utf8Error>:
+    let b0 = bytes[start]
+    if b0 < 0 || b0 > 255:
+        let failure = error::utf8_error(start, "byte value {b0} is outside 0..255")
+        Err(failure)
+    else:
+        if b0 <= 127:
+            Ok(make_step(1, b0))
+        else:
+            if b0 <= 191:
+                let failure = error::utf8_error(start, "unexpected continuation byte")
+                Err(failure)
+            else:
+                if b0 <= 193:
+                    let failure = error::utf8_error(start, "overlong encoding")
+                    Err(failure)
+                else:
+                    if b0 <= 223:
+                        scan_two(bytes, start, b0)
+                    else:
+                        if b0 <= 239:
+                            scan_three(bytes, start, b0)
+                        else:
+                            if b0 <= 244:
+                                scan_four(bytes, start, b0)
+                            else:
+                                let failure = error::utf8_error(start, "invalid lead byte")
+                                Err(failure)
+
+/// Check one continuation at `start + position`; `None` means it is
+/// valid. The error is anchored at `start`, the beginning of the invalid
+/// sequence, and names the offending byte in its reason.
+fn continuation_error(bytes: [Int], start: Int, position: Int) -> Option<error::Utf8Error>:
+    let index = start + position
+    if index >= bytes.length:
+        None
+    else:
+        let b = bytes[index]
+        if b >= 0 && b <= 255 && is_continuation(b):
+            None
+        else:
+            Some(error::utf8_error(start, "invalid continuation byte at offset {index}"))
+
+/// Truncation error for a sequence that needs `width` bytes at `start`.
+fn truncated(start: Int, width: Int, available: Int) -> error::Utf8Error:
+    error::utf8_error(start, "truncated sequence: expected {width} bytes, found {available}")
+
+fn scan_two(bytes: [Int], start: Int, b0: Int) -> Result<Step, error::Utf8Error>:
+    let available = bytes.length - start
+    if available < 2:
+        Err(truncated(start, 2, available))
+    else:
+        match continuation_error(bytes, start, 1):
+            Some(e):
+                Err(e)
+            None:
+                let b1 = bytes[start + 1]
+                let cp = (b0 - 192) * 64 + (b1 - 128)
+                if cp < 128:
+                    let failure = error::utf8_error(start, "overlong encoding")
+                    Err(failure)
+                else:
+                    Ok(make_step(2, cp))
+
+fn scan_three(bytes: [Int], start: Int, b0: Int) -> Result<Step, error::Utf8Error>:
+    let available = bytes.length - start
+    if available < 3:
+        Err(truncated(start, 3, available))
+    else:
+        match continuation_error(bytes, start, 1):
+            Some(e):
+                Err(e)
+            None:
+                match continuation_error(bytes, start, 2):
+                    Some(e):
+                        Err(e)
+                    None:
+                        let b1 = bytes[start + 1]
+                        let b2 = bytes[start + 2]
+                        let cp = (b0 - 224) * 4096 + (b1 - 128) * 64 + (b2 - 128)
+                        if cp < 2048:
+                            let failure = error::utf8_error(start, "overlong encoding")
+                            Err(failure)
+                        else:
+                            if cp >= 55296 && cp <= 57343:
+                                let failure = error::utf8_error(start, "surrogate code point")
+                                Err(failure)
+                            else:
+                                Ok(make_step(3, cp))
+
+fn scan_four(bytes: [Int], start: Int, b0: Int) -> Result<Step, error::Utf8Error>:
+    let available = bytes.length - start
+    if available < 4:
+        Err(truncated(start, 4, available))
+    else:
+        match continuation_error(bytes, start, 1):
+            Some(e):
+                Err(e)
+            None:
+                match continuation_error(bytes, start, 2):
+                    Some(e):
+                        Err(e)
+                    None:
+                        match continuation_error(bytes, start, 3):
+                            Some(e):
+                                Err(e)
+                            None:
+                                let b1 = bytes[start + 1]
+                                let b2 = bytes[start + 2]
+                                let b3 = bytes[start + 3]
+                                let cp = (b0 - 240) * 262144 + (b1 - 128) * 4096 + (b2 - 128) * 64 + (b3 - 128)
+                                if cp < 65536:
+                                    let failure = error::utf8_error(start, "overlong encoding")
+                                    Err(failure)
+                                else:
+                                    if cp > 1114111:
+                                        let failure = error::utf8_error(start, "code point above U+10FFFF")
+                                        Err(failure)
+                                    else:
+                                        Ok(make_step(4, cp))

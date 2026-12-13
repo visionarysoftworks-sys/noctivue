@@ -1,0 +1,63 @@
+//! normalize and components contract.
+//!
+//! `..` never rises above a root, but leading `..` survive on a
+//! relative path because they carry meaning.
+
+import path_core
+import path_ops
+import path_text
+
+fn p(text: String) -> path_core::Path:
+    match path_core::new(text):
+        Ok(value): value
+        Err(e): panic("expected {text} to be valid: {e}")
+
+fn check(input: String, want: String):
+    let path = p(input)
+    let normalized = path_ops::normalize(path)
+    assert(normalized.text == want, "normalize({input}) = {normalized.text}, want {want}")
+
+fn check_components(input: String, want: [String]):
+    let path = p(input)
+    let parts = path_ops::components(path)
+    assert(parts.length == want.length, "component count of {input}")
+    var index = 0
+    while index < want.length:
+        assert(parts[index] == want[index], "component {index} of {input}")
+        index = index + 1
+
+fn main():
+    check("a/./b/../c", "a/c")
+    check("a//b", "a/b")
+    check("/a/./b/../c", "/a/c")
+    check("/../a", "/a")
+    check("/..", "/")
+    check("a/..", ".")
+    check("a/../..", "..")
+    check("../../a", "../../a")
+    check("../a/../b", "../b")
+    check("C:\\a\\..\\b", "C:/b")
+    check("C:/../a", "C:/a")
+    check("/", "/")
+    check("//server/share/../x", "//server/x")
+
+    check_components("a/b/c", ["a", "b", "c"])
+    check_components("/a//b/./c", ["a", "b", "c"])
+    check_components("a/../b", ["a", "..", "b"])
+    check_components("C:/a", ["C:", "a"])
+    check_components("/", [])
+
+    // A normalized path is always a valid Path again.
+    let raw = p("a/./b/../c")
+    let normalized = path_ops::normalize(raw)
+    match path_core::validate(normalized):
+        Ok(_): assert(true, "normalized path validates")
+        Err(e): assert(false, "normalized path is invalid: {e}")
+
+    // Keep the helper import honest: components join back to the text
+    // only after normalization, which is what this check demonstrates.
+    let parts = path_ops::components(p("a/./b"))
+    let joined = path_text::pt_join_parts(parts, "/")
+    assert(joined == "a/b", "split/join round trip")
+
+    println("path normalize: ok")

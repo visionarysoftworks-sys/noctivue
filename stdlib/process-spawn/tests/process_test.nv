@@ -1,0 +1,109 @@
+//! Process results: statuses, ids, a real blocking run, and the documented
+//! refusals for capabilities this runtime does not provide.
+
+import command
+import process
+
+fn expect_id(value: Int) -> process::ProcessId:
+    match process::process_id(value):
+        Ok(id): id
+        Err(e): panic("expected a process id: {e}")
+
+fn expect_status(code: Int, signal: Int) -> process::ExitStatus:
+    match process::exit_status(code, signal):
+        Ok(status): status
+        Err(e): panic("expected a status: {e}")
+
+/// Run `text` through the host shell: `cmd /C` first, then `sh -c`.
+fn run_shell(text: String) -> Result<process::Output, String>:
+    let windows = command::Command { program: "cmd", args: ["/C", text], env: [], cwd: "" }
+    match process::output(windows):
+        Ok(out): Ok(out)
+        Err(_):
+            let unix = command::Command { program: "sh", args: ["-c", text], env: [], cwd: "" }
+            process::output(unix)
+
+fn test_ids():
+    let id = expect_id(7)
+    assert(process::is_valid(id), "positive id is valid")
+    assert(id.value == 7, "id value")
+
+    match process::process_id(0):
+        Ok(_): assert(false, "zero id accepted")
+        Err(e): assert(e.length > 0, "zero id message")
+    match process::process_id(-3):
+        Ok(_): assert(false, "negative id accepted")
+        Err(e): assert(e.length > 0, "negative id message")
+    println("ids: ok")
+
+fn test_statuses():
+    let ok = expect_status(0, 0)
+    assert(process::succeeded(ok), "zero is success")
+    assert(process::describe_status(ok) == "exited with code 0", "success description")
+
+    let failed = expect_status(3, 0)
+    assert(!process::succeeded(failed), "non-zero is failure")
+    assert(process::describe_status(failed) == "exited with code 3", "failure description")
+
+    let signaled = expect_status(0, 9)
+    assert(!process::succeeded(signaled), "signaled is not success")
+    assert(process::describe_status(signaled) == "terminated by signal 9", "signal description")
+
+    match process::exit_status(-1, 0):
+        Ok(_): assert(false, "negative code accepted")
+        Err(e): assert(e.length > 0, "negative code message")
+    match process::exit_status(0, -1):
+        Ok(_): assert(false, "negative signal accepted")
+        Err(e): assert(e.length > 0, "negative signal message")
+    println("statuses: ok")
+
+fn test_real_run():
+    match run_shell("echo noctivue"):
+        Ok(out):
+            assert(out.status.code == 0, "echo exits zero")
+            assert(process::succeeded(out.status), "echo succeeded")
+            assert(out.stdout.length > 0, "stdout captured")
+        Err(e): panic("no host shell available: {e}")
+
+    match run_shell("echo problem 1>&2"):
+        Ok(out):
+            assert(out.status.code == 0, "stderr echo exits zero")
+            assert(out.stderr.length > 0, "stderr captured")
+        Err(e): panic("no host shell available: {e}")
+    println("real run: ok")
+
+fn test_missing_program():
+    let missing = command::new("noctivue-definitely-missing-program-xyz")
+    match process::output(missing):
+        Ok(_): assert(false, "missing program reported success")
+        Err(e): assert(e.length > 0, "missing program error")
+    println("missing program: ok")
+
+fn test_refusals():
+    match process::spawn_process(command::new("echo")):
+        Ok(_): assert(false, "spawn claimed success")
+        Err(e): assert(e.length > 0, "spawn refusal message")
+
+    match process::spawn_process(command::new("")):
+        Ok(_): assert(false, "spawn accepted an empty program")
+        Err(e): assert(e.length > 0, "spawn validation message")
+
+    match process::wait(expect_id(7)):
+        Ok(_): assert(false, "wait claimed success")
+        Err(e): assert(e.length > 0, "wait refusal message")
+
+    match process::kill(expect_id(7)):
+        Ok(_): assert(false, "kill claimed success")
+        Err(e): assert(e.length > 0, "kill refusal message")
+
+    match process::terminate(expect_id(7)):
+        Ok(_): assert(false, "terminate claimed success")
+        Err(e): assert(e.length > 0, "terminate refusal message")
+    println("refusals: ok")
+
+fn main():
+    test_ids()
+    test_statuses()
+    test_real_run()
+    test_missing_program()
+    test_refusals()

@@ -1,7 +1,18 @@
-//! `unit-testing` public surface. Import this barrel, not `api` directly.
+//! `unit-testing` public surface. Import this barrel, not a module
+//! directly.
+//!
+//! - `case` - `TestCase`, `test_case`, `skip`;
+//! - `suite` - `TestSuite`, `empty_suite`, `add`;
+//! - `report` - `TestReport`, `run_suite`, `run_filtered`, `summarize`;
+//! - `temp` - `temporary_directory`;
+//! - `api` - package metadata.
 //!
 //! No renderer, platform adapter, or global state lives here.
 
 import api
+import case
+import report
+import suite
+import temp
 
 export *

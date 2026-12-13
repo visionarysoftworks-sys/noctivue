@@ -1,8 +1,7 @@
-//! TCP - declared foundation surface.
+//! tcp/api - package metadata for the `tcp` stdlib package.
 //!
-//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
-//! planned primitive list; implementations land here module by module and the
-//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+//! `capabilities` is the machine-readable copy of the public primitive
+//! list; the contract is frozen in `docs/STDLIB_FOUNDATION.md`.
 
 export fn package_name() -> String:
     "tcp"
@@ -10,17 +9,17 @@ export fn package_name() -> String:
 export fn package_priority() -> String:
     "P0 - Launch critical"
 
-/// Planned primitives, in contract order.
+/// Public primitives, in contract order.
 export fn capabilities() -> [String]:
     [
-        "TcpListener",
-        "bind(address) / accept()",
-        "TcpStream",
-        "connect(address)",
-        "read / write / read_exact",
+        "TcpAddress \{ host, port \}",
+        "new_address / parse_address / render_address / validate_address",
+        "TcpListener / bind / accept",
+        "TcpStream / connect / connect_host",
+        "read / write / read_exact (capability-checked, buffer model)",
         "set_timeout",
         "local_addr / peer_addr",
-        "close"
+        "close / listener_close"
     ]
 
 export fn capability_count() -> Int:

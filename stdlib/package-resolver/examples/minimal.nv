@@ -1,0 +1,60 @@
+//! Minimal `package-resolver` usage: resolve requirements against
+//! candidates, print the lock, then show a conflict and an unknown
+//! package being reported together.
+//!
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import lock
+import requirement
+import resolve
+import version
+
+fn v(text: String) -> version::Version:
+    match version::parse_version(text):
+        Ok(value): value
+        Err(e): panic("bad version {text}: {e}")
+
+fn req(name: String, kind: String, text: String) -> requirement::Requirement:
+    requirement::Requirement { name: name, kind: kind, version: v(text) }
+
+fn cand(name: String, text: String) -> requirement::Candidate:
+    requirement::Candidate { name: name, version: v(text) }
+
+fn requirements() -> [requirement::Requirement]:
+    var out: [requirement::Requirement] = []
+    out = list_append_builtin(out, req("app", "^", "1.2.0"))
+    out = list_append_builtin(out, req("core", "=", "0.4.0"))
+    out
+
+fn candidates() -> [requirement::Candidate]:
+    var out: [requirement::Candidate] = []
+    out = list_append_builtin(out, cand("app", "1.0.0"))
+    out = list_append_builtin(out, cand("app", "1.5.0"))
+    out = list_append_builtin(out, cand("app", "2.0.0"))
+    out = list_append_builtin(out, cand("core", "0.4.0"))
+    out = list_append_builtin(out, cand("core", "0.5.0"))
+    out
+
+fn broken_requirements() -> [requirement::Requirement]:
+    var out: [requirement::Requirement] = []
+    out = list_append_builtin(out, req("app", "^", "3.0.0"))
+    out = list_append_builtin(out, req("ghost", "^", "1.0.0"))
+    out
+
+fn main():
+    match resolve::resolve(requirements(), candidates()):
+        Ok(resolved):
+            println("resolved {resolved.length} package(s)")
+            println(lock::render_lock(resolved))
+        Err(e):
+            println("error: {e}")
+
+    let problems = resolve::conflicts(broken_requirements(), candidates())
+    var i = 0
+    while i < problems.length:
+        println("problem: {problems[i]}")
+        i = i + 1
+
+    match version::parse_version("1.2"):
+        Ok(_): println("unexpected parse")
+        Err(e): println("rejected version: {e}")

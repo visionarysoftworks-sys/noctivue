@@ -1,0 +1,29 @@
+//! ASCII text to bytes, for callers that start from a string.
+//!
+//! The language has no `Char -> Int` conversion, so the ASCII code is
+//! recovered by walking a table of the 128 ASCII characters in code point
+//! order. Non-ASCII characters cannot be mapped exactly this way and are
+//! reported as an error rather than silently replaced: encode them to
+//! UTF-8 yourself and pass the byte list to the hash functions.
+
+/// Code point of an ASCII char, or `-1` when it is outside U+0000..U+007F.
+fn ascii_code(c: Char) -> Int:
+    let table = "\u{0}\u{1}\u{2}\u{3}\u{4}\u{5}\u{6}\u{7}\u{8}\u{9}\u{a}\u{b}\u{c}\u{d}\u{e}\u{f}\u{10}\u{11}\u{12}\u{13}\u{14}\u{15}\u{16}\u{17}\u{18}\u{19}\u{1a}\u{1b}\u{1c}\u{1d}\u{1e}\u{1f} !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz\{|\}~\u{7f}"
+    var code = 0 - 1
+    var i = 0
+    for t in table:
+        if t == c:
+            code = i
+        i = i + 1
+    code
+
+/// The ASCII bytes of `text`, or an error when a character is outside
+/// U+0000..U+007F.
+export fn ascii_bytes(text: String) -> Result<[Int], String>:
+    var out: [Int] = []
+    for c in text:
+        let code = ascii_code(c)
+        if code < 0:
+            return Err("ascii_bytes: non-ASCII character; pass UTF-8 bytes explicitly")
+        out = list_append_builtin(out, code)
+    Ok(out)

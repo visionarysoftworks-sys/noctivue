@@ -1,0 +1,96 @@
+//! source - the cancellation origin: identity, state and the first reason.
+//!
+//! A `CancellationSource` is the value a scope cancels; a
+//! `CancellationToken` (see `token.nv`) is the read side derived from it.
+//! Sources are plain values: `cancel_source` returns a fresh source and never
+//! mutates its input. Two sources with the same `id` name the same logical
+//! scope, but nothing here enforces uniqueness - ids are caller-owned.
+//!
+//! **The first cancel reason wins.** Once a source is cancelled, later
+//! cancellations are no-ops that keep the recorded reason, so the cause of the
+//! first cancellation is never overwritten.
+
+/// A cancellable scope: an identity, a flag and the first reason.
+export struct CancellationSource:
+    id: Int
+    cancelled: Bool
+    reason: String
+
+/// Create an active source for `id`.
+///
+/// A negative id is rejected; ids are caller-owned and not checked for
+/// uniqueness.
+export fn source(id: Int) -> Result<CancellationSource, String>:
+    if id < 0:
+        Err("cancellation source id must be non-negative: {id}")
+    else:
+        let created = CancellationSource { id: id, cancelled: false, reason: "" }
+        Ok(created)
+
+/// True when the source has been cancelled.
+export fn is_source_cancelled(src: CancellationSource) -> Bool:
+    src.cancelled
+
+/// The recorded reason, or the empty string while the source is active.
+export fn source_reason(src: CancellationSource) -> String:
+    src.reason
+
+/// Cancel `src` with `why`.
+///
+/// Idempotent and first-reason-wins: an already cancelled source is returned
+/// unchanged and `why` is ignored. A blank (empty or whitespace-only) reason
+/// is rejected on an active source, because cancellation without a cause
+/// loses diagnostics.
+export fn cancel_source(src: CancellationSource, why: String) -> Result<CancellationSource, String>:
+    if src.cancelled:
+        Ok(src)
+    else:
+        if is_blank(why):
+            Err("cancellation reason must not be blank")
+        else:
+            let cancelled = CancellationSource { id: src.id, cancelled: true, reason: why }
+            Ok(cancelled)
+
+/// A child scope of `parent` with identity `id`.
+///
+/// A cancelled parent yields an already-cancelled child carrying the same
+/// reason; an active parent yields a fresh active child. A negative id is
+/// rejected.
+export fn child(parent: CancellationSource, id: Int) -> Result<CancellationSource, String>:
+    if id < 0:
+        Err("cancellation source id must be non-negative: {id}")
+    else:
+        if parent.cancelled:
+            let inherited = CancellationSource { id: id, cancelled: true, reason: parent.reason }
+            Ok(inherited)
+        else:
+            let fresh = CancellationSource { id: id, cancelled: false, reason: "" }
+            Ok(fresh)
+
+/// Link `child_src` to `parent`.
+///
+/// A cancelled parent cancels an active child with the parent's reason. A
+/// child that is already cancelled keeps its own reason: linking never
+/// overwrites the first reason a scope recorded. An active parent leaves the
+/// child exactly as it is.
+export fn link(parent: CancellationSource, child_src: CancellationSource) -> CancellationSource:
+    if parent.cancelled && !child_src.cancelled:
+        let linked = CancellationSource { id: child_src.id, cancelled: true, reason: parent.reason }
+        linked
+    else:
+        child_src
+
+/// One-line form: `source 3: active` or `source 3: cancelled (timeout)`.
+export fn describe_source(src: CancellationSource) -> String:
+    if src.cancelled:
+        "source {src.id}: cancelled ({src.reason})"
+    else:
+        "source {src.id}: active"
+
+/// True when `text` is empty or only ASCII whitespace.
+fn is_blank(text: String) -> Bool:
+    var seen = false
+    for c in text:
+        if c != ' ' && c != '\t' && c != '\n' && c != '\r':
+            seen = true
+    !seen
