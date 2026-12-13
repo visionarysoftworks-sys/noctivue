@@ -1,0 +1,15 @@
+//! `gui-layout-constraints` 0.0.1 public surface.
+//!
+//! One import exposes the layout foundation namespaces: `arithmetic`,
+//! `geometry`, `insets`, `bounds`, `align`, and `solve`. Nothing here assumes a
+//! renderer or a native window: values are plain data and every fallible
+//! operation returns an explicit `Result`.
+
+import arithmetic
+import geometry
+import insets
+import bounds
+import align
+import solve
+
+export *

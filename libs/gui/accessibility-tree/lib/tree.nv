@@ -1,0 +1,187 @@
+//! A deterministic accessibility tree over widget identity.
+//!
+//! Nodes live in a flat list keyed by [`identity::WidgetId`], so parent/child
+//! links are structural (the id path) and never a pointer graph. Every edit
+//! returns a new tree and fails closed: duplicate ids, unknown parents, a
+//! second root, and over-depth ids are errors, never silent no-ops.
+//!
+//! Traversal sorts lexicographically by id path, which is pre-order tree order,
+//! so snapshots and tests do not depend on insertion order.
+
+import gui_widget_core::identity as identity
+import node
+import role
+
+export struct AccessibilityTree:
+    nodes: [node::AccessibleNode]
+
+export fn empty_tree() -> AccessibilityTree:
+    AccessibilityTree { nodes: [] }
+
+export fn node_count(tree: AccessibilityTree) -> Int:
+    tree.nodes.length
+
+/// Index of `id`, or -1.
+export fn find_index(tree: AccessibilityTree, id: identity::WidgetId) -> Int:
+    var found = -1
+    var i = 0
+    for entry in tree.nodes:
+        if identity::id_eq(entry.id, id):
+            if found < 0:
+                found = i
+        i = i + 1
+    found
+
+export fn contains(tree: AccessibilityTree, id: identity::WidgetId) -> Bool:
+    find_index(tree, id) >= 0
+
+export fn find(tree: AccessibilityTree, id: identity::WidgetId) -> Option<node::AccessibleNode>:
+    let index = find_index(tree, id)
+    if index < 0:
+        None
+    else:
+        Some(tree.nodes[index])
+
+/// The root id, or `None` for an empty tree.
+export fn root(tree: AccessibilityTree) -> Option<identity::WidgetId>:
+    var found: Option<identity::WidgetId> = None
+    for entry in tree.nodes:
+        if identity::id_is_root(entry.id):
+            if found == None:
+                found = Some(entry.id)
+    found
+
+/// Insert one node. A non-root node requires its parent to already exist; the
+/// root can appear once. The id itself is validated first.
+export fn insert(tree: AccessibilityTree, entry: node::AccessibleNode) -> Result<AccessibilityTree, String>:
+    match identity::validate(entry.id):
+        Err(e): Err(e)
+        Ok(valid):
+            if contains(tree, valid):
+                Err("an accessible node already exists at this widget id")
+            else:
+                if identity::id_is_root(valid):
+                    match root(tree):
+                        Some(_): Err("the accessibility tree already has a root")
+                        None:
+                            let nodes = list_append_builtin(tree.nodes, entry)
+                            Ok(AccessibilityTree { nodes: nodes })
+                else:
+                    match identity::id_parent(valid):
+                        None: Err("a non-root accessible node must have a parent id")
+                        Some(parent):
+                            if !contains(tree, parent):
+                                Err("cannot insert an accessible node below an unknown parent")
+                            else:
+                                let nodes = list_append_builtin(tree.nodes, entry)
+                                Ok(AccessibilityTree { nodes: nodes })
+
+fn sort_ids(ids: [identity::WidgetId]) -> [identity::WidgetId]:
+    var out: [identity::WidgetId] = []
+    for id in ids:
+        var placed: [identity::WidgetId] = []
+        var inserted = false
+        for existing in out:
+            if !inserted && identity::id_precedes(id, existing):
+                placed = list_append_builtin(placed, id)
+                inserted = true
+            placed = list_append_builtin(placed, existing)
+        if !inserted:
+            placed = list_append_builtin(placed, id)
+        out = placed
+    out
+
+/// Direct children in slot order.
+export fn children(tree: AccessibilityTree, id: identity::WidgetId) -> [identity::WidgetId]:
+    var out: [identity::WidgetId] = []
+    for entry in tree.nodes:
+        if identity::id_is_descendant(entry.id, id) && identity::id_depth(entry.id) == identity::id_depth(id) + 1:
+            out = list_append_builtin(out, entry.id)
+    sort_ids(out)
+
+/// Every descendant in pre-order, excluding `id` itself.
+export fn descendants(tree: AccessibilityTree, id: identity::WidgetId) -> [identity::WidgetId]:
+    var out: [identity::WidgetId] = []
+    for entry in tree.nodes:
+        if identity::id_is_descendant(entry.id, id):
+            out = list_append_builtin(out, entry.id)
+    sort_ids(out)
+
+/// Whole tree in pre-order.
+export fn preorder(tree: AccessibilityTree) -> [identity::WidgetId]:
+    var out: [identity::WidgetId] = []
+    for entry in tree.nodes:
+        out = list_append_builtin(out, entry.id)
+    sort_ids(out)
+
+/// The parent link of a node, or `None` for the root or an unknown id.
+export fn parent_of(tree: AccessibilityTree, id: identity::WidgetId) -> Option<identity::WidgetId>:
+    if !contains(tree, id):
+        None
+    else:
+        identity::id_parent(id)
+
+/// Remove a node and everything below it.
+export fn remove_subtree(tree: AccessibilityTree, id: identity::WidgetId) -> Result<AccessibilityTree, String>:
+    if !contains(tree, id):
+        Err("cannot remove an unknown accessible node")
+    else:
+        var out: [node::AccessibleNode] = []
+        for entry in tree.nodes:
+            if !identity::id_eq(entry.id, id) && !identity::id_is_descendant(entry.id, id):
+                out = list_append_builtin(out, entry)
+        Ok(AccessibilityTree { nodes: out })
+
+/// Replace a node's name, value and states in place; the id and role stay.
+export fn update(tree: AccessibilityTree, id: identity::WidgetId, name: String, value: String, states: node::AccessibleStates) -> Result<AccessibilityTree, String>:
+    match find(tree, id):
+        None: Err("cannot update an unknown accessible node")
+        Some(existing):
+            let replacement = node::node(existing.id, existing.role, name, value, states)
+            var out: [node::AccessibleNode] = []
+            for entry in tree.nodes:
+                if identity::id_eq(entry.id, id):
+                    out = list_append_builtin(out, replacement)
+                else:
+                    out = list_append_builtin(out, entry)
+            Ok(AccessibilityTree { nodes: out })
+
+/// Every structural problem, in deterministic order: invalid ids, duplicate
+/// ids, multiple roots, and nodes whose parent is missing.
+export fn validate(tree: AccessibilityTree) -> [String]:
+    var problems: [String] = []
+    var roots = 0
+    for entry in tree.nodes:
+        match identity::validate(entry.id):
+            Err(e):
+                problems = list_append_builtin(problems, e)
+            Ok(valid):
+                if identity::id_is_root(valid):
+                    roots = roots + 1
+                else:
+                    let key = identity::id_key(entry.id)
+                    match identity::id_parent(valid):
+                        Some(parent):
+                            if !contains(tree, parent):
+                                problems = list_append_builtin(problems, "accessible node `{key}` has a missing parent")
+                        None:
+                            problems = list_append_builtin(problems, "accessible node `{key}` has no parent but is not the root")
+    if roots > 1:
+        problems = list_append_builtin(problems, "accessibility tree has more than one root")
+    var i = 0
+    while i < tree.nodes.length:
+        var j = i + 1
+        while j < tree.nodes.length:
+            if identity::id_eq(tree.nodes[i].id, tree.nodes[j].id):
+                problems = list_append_builtin(problems, "accessibility tree has a duplicate node id")
+            j = j + 1
+        i = i + 1
+    problems
+
+/// Count nodes with a given role.
+export fn count_role(tree: AccessibilityTree, wanted: role::AccessibleRole) -> Int:
+    var count = 0
+    for entry in tree.nodes:
+        if entry.role == wanted:
+            count = count + 1
+    count

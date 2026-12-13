@@ -1,0 +1,23 @@
+//! Package entry point: one import of `main` exposes every namespace through
+//! `export *`, so a consumer can reach modules without more head imports.
+
+import main as entry
+
+fn main():
+    let root = entry::path::root_path()
+    let target = entry::path::path_key(root)
+    assert(target == "/", "entry point exposes path")
+
+    let moved = entry::event::pointer_moved(1, 2)
+    let described = entry::event::event_describe(moved)
+    assert(described == "pointer.moved(1,2)", "entry point exposes event")
+
+    let plan = entry::route::route_plan(entry::path::path_copy(root))
+    assert(plan.length == 1, "entry point exposes route")
+
+    match entry::phase::phase_from_name("capture"):
+        Ok(value):
+            let capture = entry::phase::phase_name(value)
+            assert(capture == "capture", "entry point exposes phase")
+        Err(e):
+            panic("expected capture: {e}")

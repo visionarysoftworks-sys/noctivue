@@ -1,0 +1,156 @@
+//! Event normalization: one canonical shape per family, stable names,
+//! typed payload access, and family predicates.
+
+import event
+
+fn expect_event(result: Result<event::Event, String>) -> event::Event:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected event: {e}")
+
+fn expect_valid(event_value: event::Event) -> event::Event:
+    match event::validate_event(event_value):
+        Ok(value): value
+        Err(e): panic("expected a valid event: {e}")
+
+fn check_button(button: event::PointerButton):
+    let name = event::pointer_button_name(button)
+    match event::pointer_button_from_name(name):
+        Ok(parsed): assert(event::pointer_button_name(parsed) == name, "button round trip {name}")
+        Err(e): panic("expected {name} to parse: {e}")
+
+fn check_kind(kind: event::EventKind):
+    let name = event::event_kind_name(kind)
+    match event::event_kind_from_name(name):
+        Ok(parsed): assert(event::event_kind_name(parsed) == name, "kind round trip {name}")
+        Err(e): panic("expected {name} to parse: {e}")
+
+fn check_lifecycle(kind: event::LifecycleKind):
+    let name = event::lifecycle_kind_name(kind)
+    match event::lifecycle_kind_from_name(name):
+        Ok(parsed): assert(event::lifecycle_kind_name(parsed) == name, "lifecycle round trip {name}")
+        Err(e): panic("expected {name} to parse: {e}")
+
+main():
+    // Pointer: every action keeps its canonical shape.
+    let moved = expect_valid(event::pointer_moved(10, 20))
+    assert(event::event_name(moved) == "pointer.moved", "moved name")
+    assert(event::event_describe(moved) == "pointer.moved(10,20)", "moved describe")
+    let moved_kind = event::event_kind(moved)
+    assert(event::event_kind_name(moved_kind) == "pointer", "moved kind")
+    assert(event::event_is_pointer(moved), "moved is pointer")
+    assert(!event::event_is_keyboard(moved), "moved is not keyboard")
+    assert(!event::event_is_text(moved), "moved is not text")
+    assert(!event::event_is_resize(moved), "moved is not resize")
+    assert(!event::event_is_lifecycle(moved), "moved is not lifecycle")
+
+    let pressed = event::pointer_pressed(4, 5, event::Secondary)
+    assert(event::event_describe(pressed) == "pointer.pressed(4,5,secondary)", "pressed describe")
+    let released = event::pointer_released(4, 5, event::Secondary)
+    assert(event::event_describe(released) == "pointer.released(4,5,secondary)", "released describe")
+    let cancelled = event::pointer_cancelled()
+    assert(event::event_describe(cancelled) == "pointer.cancelled", "cancelled describe")
+    let wheel = expect_valid(event::pointer_wheel(1, 2, -3))
+    assert(event::event_describe(wheel) == "pointer.wheel(1,2,-3)", "wheel describe")
+
+    match event::pointer_payload(wheel):
+        Some(payload):
+            assert(payload.x == 1, "wheel x")
+            assert(payload.y == 2, "wheel y")
+            assert(payload.wheel_delta == 0 - 3, "wheel delta")
+            let action = event::pointer_action_name(payload.action)
+            assert(action == "wheel", "wheel action")
+        None: panic("expected pointer payload")
+    match event::pointer_payload(event::lifecycle_event(event::WindowOpened)):
+        Some(_): panic("lifecycle has no pointer payload")
+        None: assert(true, "lifecycle has no pointer payload")
+
+    let buttons = [event::Primary, event::Secondary, event::Middle, event::Back, event::Forward]
+    for button in buttons:
+        check_button(button)
+
+    // Keyboard: modifiers are normalized and described deterministically.
+    let mods = event::modifier_flags(true, false, false, true)
+    assert(event::modifiers_describe(mods) == "shift+meta", "modifier describe")
+    assert(event::modifiers_describe(event::no_modifiers()) == "none", "no modifiers")
+    assert(event::modifiers_equal(mods, event::modifier_flags(true, false, false, true)), "modifier equality")
+    assert(!event::modifiers_equal(mods, event::no_modifiers()), "modifier inequality")
+
+    let down = expect_event(event::key_down("a", mods))
+    assert(event::event_name(down) == "key.down", "key down name")
+    assert(event::event_describe(down) == "key.down(a,shift+meta)", "key down describe")
+    let repeat = expect_event(event::key_repeat("a", event::no_modifiers()))
+    assert(event::event_describe(repeat) == "key.repeat(a,none)", "key repeat describe")
+    let up = expect_event(event::key_up("Escape", event::no_modifiers()))
+    assert(event::event_describe(up) == "key.up(Escape,none)", "key up describe")
+    match event::key_payload(down):
+        Some(payload):
+            assert(payload.key == "a", "key stored")
+            assert(payload.modifiers.shift, "shift stored")
+            assert(payload.modifiers.meta, "meta stored")
+            assert(!payload.modifiers.control, "control not set")
+            let action = event::key_action_name(payload.action)
+            assert(action == "down", "key down action")
+        None: panic("expected key payload")
+
+    // Text: commit and preedit share one shape and keep the exact text.
+    let commit = expect_event(event::text_commit("hello"))
+    assert(event::event_name(commit) == "text.commit", "commit name")
+    assert(event::event_describe(commit) == "text.commit(hello)", "commit describe")
+    let preedit = expect_event(event::text_preedit("he"))
+    assert(event::event_describe(preedit) == "text.preedit(he)", "preedit describe")
+    match event::text_payload(commit):
+        Some(payload):
+            assert(payload.text == "hello", "text stored")
+            let kind_name = event::text_kind_name(payload.kind)
+            assert(kind_name == "commit", "text kind")
+        None: panic("expected text payload")
+
+    // Resize: logical size plus DPI.
+    let resized = expect_event(event::resize_event(800, 600, 96))
+    assert(event::event_name(resized) == "resize", "resize name")
+    assert(event::event_describe(resized) == "resize(800,600,96)", "resize describe")
+    assert(event::event_is_resize(resized), "resize predicate")
+    match event::resize_payload(resized):
+        Some(payload):
+            assert(payload.width == 800, "resize width")
+            assert(payload.height == 600, "resize height")
+            assert(payload.dpi == 96, "resize dpi")
+        None: panic("expected resize payload")
+    assert(event::default_dpi() == 96, "default dpi")
+    assert(event::min_dpi() == 48, "min dpi")
+    assert(event::max_dpi() == 768, "max dpi")
+
+    // Lifecycle: every kind round-trips and gets a dotted name.
+    let lifecycles = [
+        event::WindowOpened, event::WindowClosed, event::WindowFocused,
+        event::WindowBlurred, event::WidgetAttached, event::WidgetDetached,
+    ]
+    for kind in lifecycles:
+        check_lifecycle(kind)
+        let lifecycle = event::lifecycle_event(kind)
+        let kind_name = event::lifecycle_kind_name(kind)
+        let expected = "lifecycle." + kind_name
+        assert(event::event_name(lifecycle) == expected, "lifecycle name {expected}")
+        assert(event::event_is_lifecycle(lifecycle), "lifecycle predicate")
+        match event::lifecycle_payload(lifecycle):
+            Some(payload):
+                let payload_name = event::lifecycle_kind_name(payload.kind)
+                assert(payload_name == kind_name, "lifecycle payload")
+            None: panic("expected lifecycle payload")
+
+    // Kind names round-trip for all five families.
+    let kinds = [event::Pointer, event::Keyboard, event::Text, event::Resize, event::Lifecycle]
+    for kind in kinds:
+        check_kind(kind)
+
+    // Cross-family payload accessors return None, never a wrong payload.
+    match event::key_payload(moved):
+        Some(_): panic("pointer has no key payload")
+        None: assert(true, "pointer has no key payload")
+    match event::text_payload(moved):
+        Some(_): panic("pointer has no text payload")
+        None: assert(true, "pointer has no text payload")
+    match event::resize_payload(moved):
+        Some(_): panic("pointer has no resize payload")
+        None: assert(true, "pointer has no resize payload")

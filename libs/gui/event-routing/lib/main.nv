@@ -1,0 +1,13 @@
+//! `gui-event-routing` 0.0.1 public surface.
+//!
+//! One import exposes the routing namespaces:
+//! `event` (normalized input), `phase` (propagation phases),
+//! `path` (deterministic widget paths), and `route` (planning and dispatch).
+//! Nothing here assumes a renderer; native adapters stay in the runtime.
+
+import event
+import phase
+import path
+import route
+
+export *

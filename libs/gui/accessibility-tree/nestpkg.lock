@@ -1,0 +1,8 @@
+lock_version: 1
+packages:
+    gui_widget_core:
+        version: 0.0.1
+        source: registry
+        content: sha256:d75d57b2936ab14b4b9ae0d2a5a7b87e0aba635888cbd9731967548c54c23ccc
+        tier: native
+        signed_by: noctivue-publisher-2026

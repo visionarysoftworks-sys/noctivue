@@ -1,0 +1,13 @@
+//! `gui-widget-core` 0.0.1 public surface.
+//!
+//! One import exposes the foundation namespaces:
+//! `identity`, `properties`, `semantics`, `state`, and `composition`.
+//! Nothing here assumes a renderer; native adapters stay in the runtime.
+
+import identity
+import properties
+import semantics
+import state
+import composition
+
+export *

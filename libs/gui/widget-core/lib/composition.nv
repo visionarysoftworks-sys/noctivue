@@ -1,0 +1,229 @@
+//! Composition contracts: a deterministic, flat widget arena.
+//!
+//! A tree is stored as a flat list of records keyed by [`identity::WidgetId`]
+//! (a path), so there is no recursive type, no pointer graph, and no hidden
+//! global registry. Every operation returns a new arena; lookups are explicit
+//! and fail closed.
+//!
+//! An arena is valid when ids are unique, every non-root record's parent
+//! exists, the root exists once, and flags do not claim impossible interaction
+//! states. [`validate`] reports every problem instead of the first.
+
+import identity
+import properties
+import semantics
+import state
+
+export struct WidgetRecord:
+    id: identity::WidgetId
+    role: semantics::SemanticRole
+    properties: [properties::Property]
+    flags: state::WidgetFlags
+
+export struct WidgetArena:
+    records: [WidgetRecord]
+
+export fn empty_arena() -> WidgetArena:
+    WidgetArena { records: [] }
+
+export fn record_count(arena: WidgetArena) -> Int:
+    arena.records.length
+
+/// Index of `id`, or -1.
+export fn find_index(arena: WidgetArena, id: identity::WidgetId) -> Int:
+    var found = -1
+    var i = 0
+    for record in arena.records:
+        if identity::id_eq(record.id, id):
+            if found < 0:
+                found = i
+        i = i + 1
+    found
+
+export fn contains(arena: WidgetArena, id: identity::WidgetId) -> Bool:
+    find_index(arena, id) >= 0
+
+export fn record(arena: WidgetArena, id: identity::WidgetId) -> Option<WidgetRecord>:
+    let index = find_index(arena, id)
+    if index < 0:
+        None
+    else:
+        Some(arena.records[index])
+
+fn replace_record(records: [WidgetRecord], id: identity::WidgetId, replacement: WidgetRecord) -> [WidgetRecord]:
+    var out: [WidgetRecord] = []
+    for record in records:
+        if identity::id_eq(record.id, id):
+            out = list_append_builtin(out, replacement)
+        else:
+            out = list_append_builtin(out, record)
+    out
+
+/// Insert a record. The root must be inserted first with `parent: None` and
+/// `slot: 0`; every other record needs an existing parent.
+export fn insert(
+    arena: WidgetArena,
+    parent: Option<identity::WidgetId>,
+    slot: Int,
+    role: semantics::SemanticRole,
+    props: [properties::Property],
+    flags: state::WidgetFlags,
+) -> Result<WidgetArena, String>:
+    match parent:
+        None:
+            if slot != 0:
+                Err("the root widget must use slot 0")
+            else:
+                if contains(arena, identity::root_id()):
+                    Err("the arena already has a root widget")
+                else:
+                    let entry = WidgetRecord {
+                        id: identity::root_id(),
+                        role: role,
+                        properties: props,
+                        flags: flags,
+                    }
+                    let records = list_append_builtin(arena.records, entry)
+                    Ok(WidgetArena { records: records })
+        Some(parent_id):
+            if !contains(arena, parent_id):
+                Err("cannot insert below an unknown parent")
+            else:
+                match identity::child_id(parent_id, slot):
+                    Err(e): Err(e)
+                    Ok(id):
+                        if contains(arena, id):
+                            Err("a widget already exists at this slot")
+                        else:
+                            let entry = WidgetRecord {
+                                id: id,
+                                role: role,
+                                properties: props,
+                                flags: flags,
+                            }
+                            let records = list_append_builtin(arena.records, entry)
+                            Ok(WidgetArena { records: records })
+
+/// Convenience for the first record.
+export fn insert_root(
+    arena: WidgetArena,
+    role: semantics::SemanticRole,
+    props: [properties::Property],
+    flags: state::WidgetFlags,
+) -> Result<WidgetArena, String>:
+    insert(arena, None, 0, role, props, flags)
+
+fn sort_ids(ids: [identity::WidgetId]) -> [identity::WidgetId]:
+    var out: [identity::WidgetId] = []
+    for id in ids:
+        var placed: [identity::WidgetId] = []
+        var inserted = false
+        for existing in out:
+            if !inserted && identity::id_precedes(id, existing):
+                placed = list_append_builtin(placed, id)
+                inserted = true
+            placed = list_append_builtin(placed, existing)
+        if !inserted:
+            placed = list_append_builtin(placed, id)
+        out = placed
+    out
+
+/// Direct children in slot order.
+export fn children(arena: WidgetArena, id: identity::WidgetId) -> [identity::WidgetId]:
+    var out: [identity::WidgetId] = []
+    for record in arena.records:
+        if identity::id_is_descendant(record.id, id) && identity::id_depth(record.id) == identity::id_depth(id) + 1:
+            out = list_append_builtin(out, record.id)
+    sort_ids(out)
+
+/// Every descendant in pre-order (excluding `id` itself).
+export fn descendants(arena: WidgetArena, id: identity::WidgetId) -> [identity::WidgetId]:
+    var out: [identity::WidgetId] = []
+    for record in arena.records:
+        if identity::id_is_descendant(record.id, id):
+            out = list_append_builtin(out, record.id)
+    sort_ids(out)
+
+/// Whole arena in pre-order.
+export fn preorder(arena: WidgetArena) -> [identity::WidgetId]:
+    var out: [identity::WidgetId] = []
+    for record in arena.records:
+        out = list_append_builtin(out, record.id)
+    sort_ids(out)
+
+/// Remove a record and everything below it. The root can be removed, leaving
+/// an empty arena.
+export fn remove_subtree(arena: WidgetArena, id: identity::WidgetId) -> Result<WidgetArena, String>:
+    if !contains(arena, id):
+        Err("cannot remove an unknown widget")
+    else:
+        var out: [WidgetRecord] = []
+        for record in arena.records:
+            if !identity::id_eq(record.id, id) && !identity::id_is_descendant(record.id, id):
+                out = list_append_builtin(out, record)
+        let next = WidgetArena { records: out }
+        Ok(next)
+
+export fn set_properties(arena: WidgetArena, id: identity::WidgetId, props: [properties::Property]) -> Result<WidgetArena, String>:
+    match record(arena, id):
+        None: Err("cannot update an unknown widget")
+        Some(existing):
+            let replacement = WidgetRecord { id: existing.id, role: existing.role, properties: props, flags: existing.flags }
+            let records = replace_record(arena.records, id, replacement)
+            Ok(WidgetArena { records: records })
+
+export fn set_property(arena: WidgetArena, id: identity::WidgetId, property: properties::Property) -> Result<WidgetArena, String>:
+    match record(arena, id):
+        None: Err("cannot update an unknown widget")
+        Some(existing):
+            set_properties(arena, id, properties::set_property(existing.properties, property))
+
+export fn set_flags(arena: WidgetArena, id: identity::WidgetId, flags: state::WidgetFlags) -> Result<WidgetArena, String>:
+    match record(arena, id):
+        None: Err("cannot update an unknown widget")
+        Some(existing):
+            let replacement = WidgetRecord { id: existing.id, role: existing.role, properties: existing.properties, flags: flags }
+            let records = replace_record(arena.records, id, replacement)
+            Ok(WidgetArena { records: records })
+
+export fn role_of(arena: WidgetArena, id: identity::WidgetId) -> Option<semantics::SemanticRole>:
+    match record(arena, id):
+        Some(existing): Some(existing.role)
+        None: None
+
+export fn flags_of(arena: WidgetArena, id: identity::WidgetId) -> Option<state::WidgetFlags>:
+    match record(arena, id):
+        Some(existing): Some(existing.flags)
+        None: None
+
+/// Every structural and state problem in the arena, in deterministic order.
+export fn validate(arena: WidgetArena) -> [String]:
+    var problems: [String] = []
+    var roots = 0
+    for record in arena.records:
+        if identity::id_is_root(record.id):
+            roots = roots + 1
+        else:
+            match identity::id_parent(record.id):
+                Some(parent):
+                    if !contains(arena, parent):
+                        problems = list_append_builtin(problems, "widget `{identity::id_key(record.id)}` has a missing parent")
+                None:
+                    problems = list_append_builtin(problems, "widget `{identity::id_key(record.id)}` has no parent but is not the root")
+        if record.flags.focused && !(record.flags.enabled && record.flags.visible && record.flags.focusable):
+            problems = list_append_builtin(problems, "widget `{identity::id_key(record.id)}` is focused but not enabled, visible and focusable")
+        if record.flags.pressed && !(record.flags.enabled && record.flags.visible):
+            problems = list_append_builtin(problems, "widget `{identity::id_key(record.id)}` is pressed but not enabled and visible")
+        if record.flags.hovered && !(record.flags.enabled && record.flags.visible):
+            problems = list_append_builtin(problems, "widget `{identity::id_key(record.id)}` is hovered but not enabled and visible")
+    if roots > 1:
+        problems = list_append_builtin(problems, "arena has more than one root widget")
+    var i = 0
+    while i < arena.records.length:
+        var j = i + 1
+        while j < arena.records.length:
+            if identity::id_eq(arena.records[i].id, arena.records[j].id):
+                problems = list_append_builtin(problems, "arena has a duplicate widget id")
+            j = j + 1
+        i = i + 1
+    problems

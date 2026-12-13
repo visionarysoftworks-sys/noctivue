@@ -1,0 +1,97 @@
+//! Box constraint contract: min/max clamping, validation, and deflation.
+
+import arithmetic
+import bounds
+import geometry
+import insets
+
+fn expect_size(result: Result<geometry::Size, String>, label: String) -> geometry::Size:
+    match result:
+        Ok(value): value
+        Err(e): panic("{label}: {e}")
+
+fn expect_rect(result: Result<geometry::Rect, String>, label: String) -> geometry::Rect:
+    match result:
+        Ok(value): value
+        Err(e): panic("{label}: {e}")
+
+fn expect_constraints(result: Result<bounds::BoxConstraints, String>, label: String) -> bounds::BoxConstraints:
+    match result:
+        Ok(value): value
+        Err(e): panic("{label}: {e}")
+
+main():
+    assert(geometry::valid_size(geometry::size(0, 0)), "zero size is a legal empty size")
+    assert(!geometry::valid_size(geometry::size(-1, 0)), "negative size is invalid")
+    assert(geometry::positive_size(geometry::size(1, 1)), "positive size")
+    assert(!geometry::positive_size(geometry::size(0, 1)), "degenerate size is not positive")
+    match geometry::require_size(geometry::size(-1, 0)):
+        Ok(_): panic("negative size must be rejected by require_size")
+        Err(e): assert(e.length > 0, "require_size message")
+    assert(geometry::valid_rect(geometry::rect(0, 0, 0, 0)), "zero rect is valid")
+    assert(!geometry::valid_rect(geometry::rect(0, 0, -1, 0)), "negative rect is invalid")
+
+    let limits = bounds::constraints(10, 20, 5, 15)
+    assert(bounds::valid_constraints(limits), "hand-built limits are valid")
+
+    let small = geometry::size(2, 3)
+    let raised = expect_size(bounds::constrain_size(limits, small), "raise")
+    assert(raised.width == 10, "width raised to minimum")
+    assert(raised.height == 5, "height raised to minimum")
+
+    let large = geometry::size(100, 100)
+    let lowered = expect_size(bounds::constrain_size(limits, large), "lower")
+    assert(lowered.width == 20, "width lowered to maximum")
+    assert(lowered.height == 15, "height lowered to maximum")
+
+    let inside = geometry::size(15, 10)
+    let kept = expect_size(bounds::constrain_size(limits, inside), "inside")
+    assert(kept.width == 15 && kept.height == 10, "inside is unchanged")
+
+    let negative = geometry::size(-1, 5)
+    match bounds::constrain_size(limits, negative):
+        Ok(_): panic("negative size must be rejected")
+        Err(e): assert(e.length > 0, "negative size message")
+
+    let inverted = bounds::constraints(20, 10, 0, 5)
+    assert(!bounds::valid_constraints(inverted), "inverted limits are invalid")
+    match bounds::constrain_size(inverted, inside):
+        Ok(_): panic("inverted limits must be rejected")
+        Err(e): assert(e.length > 0, "inverted limits message")
+
+    let empty = bounds::constraints(0, 0, 0, 0)
+    let squeezed = expect_size(bounds::constrain_size(empty, inside), "zero")
+    assert(squeezed.width == 0 && squeezed.height == 0, "zero constraints clamp to zero")
+
+    let pinned = bounds::tight(geometry::size(7, 9))
+    assert(pinned.minimum_width == 7 && pinned.maximum_width == 7, "tight width")
+    assert(pinned.minimum_height == 9 && pinned.maximum_height == 9, "tight height")
+
+    let loose = bounds::loose(geometry::size(30, 40))
+    assert(loose.minimum_width == 0 && loose.maximum_width == 30, "loose width")
+    assert(loose.minimum_height == 0 && loose.maximum_height == 40, "loose height")
+
+    let unbounded = bounds::unbounded()
+    assert(unbounded.maximum_width == arithmetic::max_int(), "unbounded width")
+    assert(unbounded.maximum_height == arithmetic::max_int(), "unbounded height")
+
+    let area = geometry::rect(3, 4, 2, 2)
+    let limited = expect_rect(bounds::constrain_rect(area, limits), "rect")
+    assert(limited.origin.x == 3 && limited.origin.y == 4, "origin preserved")
+    assert(limited.width == 10 && limited.height == 5, "rect extent clamped")
+
+    let padding = insets::insets_each(2, 3, 2, 3)
+    let deflated = expect_constraints(bounds::deflate(limits, padding), "deflate")
+    assert(deflated.minimum_width == 4 && deflated.maximum_width == 14, "deflated width")
+    assert(deflated.minimum_height == 1 && deflated.maximum_height == 11, "deflated height")
+
+    let tight_limits = bounds::constraints(5, 5, 5, 5)
+    let over = insets::insets(10)
+    let flattened = expect_constraints(bounds::deflate(tight_limits, over), "over-deflate")
+    assert(flattened.minimum_width == 0 && flattened.maximum_width == 0, "over-deflated width")
+    assert(flattened.minimum_height == 0 && flattened.maximum_height == 0, "over-deflated height")
+
+    let bad_padding = insets::insets(-1)
+    match bounds::deflate(limits, bad_padding):
+        Ok(_): panic("negative padding must be rejected")
+        Err(e): assert(e.length > 0, "negative padding message")

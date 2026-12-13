@@ -1,0 +1,174 @@
+//! Renderer-neutral accessible roles.
+//!
+//! `AccessibleRole` is the canonical pivot between widget-core's
+//! `SemanticRole` and the native GUI library's `AccessibilityRole`. Variant
+//! names are deliberately prefixed (`RoleButton`, not `Button`) so importing
+//! this module cannot collide with either side in Noctivue's flat import
+//! namespace.
+//!
+//! Names are stable kebab-case strings and match widget-core's canonical role
+//! names exactly; [`role_name`] and [`role_from_name`] round-trip.
+
+export enum AccessibleRole:
+    RoleGeneric()
+    RoleButton()
+    RoleLink()
+    RoleCheckBox()
+    RoleRadioButton()
+    RoleSwitch()
+    RoleSlider()
+    RoleComboBox()
+    RoleTextInput()
+    RoleStaticText()
+    RoleHeading()
+    RoleList()
+    RoleListItem()
+    RoleTable()
+    RoleColumnHeader()
+    RoleTab()
+    RoleMenuItem()
+    RoleDialog()
+    RoleAlert()
+    RoleProgress()
+    RoleImage()
+
+/// Every role, in the same order as widget-core's `SemanticRole`.
+export fn all_roles() -> [AccessibleRole]:
+    [
+        RoleGeneric,
+        RoleButton,
+        RoleLink,
+        RoleCheckBox,
+        RoleRadioButton,
+        RoleSwitch,
+        RoleSlider,
+        RoleComboBox,
+        RoleTextInput,
+        RoleStaticText,
+        RoleHeading,
+        RoleList,
+        RoleListItem,
+        RoleTable,
+        RoleColumnHeader,
+        RoleTab,
+        RoleMenuItem,
+        RoleDialog,
+        RoleAlert,
+        RoleProgress,
+        RoleImage,
+    ]
+
+/// Stable kebab-case name; identical to widget-core's `semantics::role_name`.
+export fn role_name(value: AccessibleRole) -> String:
+    match value:
+        RoleGeneric: "generic"
+        RoleButton: "button"
+        RoleLink: "link"
+        RoleCheckBox: "checkbox"
+        RoleRadioButton: "radio"
+        RoleSwitch: "switch"
+        RoleSlider: "slider"
+        RoleComboBox: "combobox"
+        RoleTextInput: "text-input"
+        RoleStaticText: "static-text"
+        RoleHeading: "heading"
+        RoleList: "list"
+        RoleListItem: "list-item"
+        RoleTable: "table"
+        RoleColumnHeader: "column-header"
+        RoleTab: "tab"
+        RoleMenuItem: "menu-item"
+        RoleDialog: "dialog"
+        RoleAlert: "alert"
+        RoleProgress: "progress"
+        RoleImage: "image"
+
+export fn role_from_name(name: String) -> Result<AccessibleRole, String>:
+    if name == "generic":
+        Ok(RoleGeneric)
+    else:
+        if name == "button":
+            Ok(RoleButton)
+        else:
+            if name == "link":
+                Ok(RoleLink)
+            else:
+                if name == "checkbox":
+                    Ok(RoleCheckBox)
+                else:
+                    if name == "radio":
+                        Ok(RoleRadioButton)
+                    else:
+                        if name == "switch":
+                            Ok(RoleSwitch)
+                        else:
+                            if name == "slider":
+                                Ok(RoleSlider)
+                            else:
+                                if name == "combobox":
+                                    Ok(RoleComboBox)
+                                else:
+                                    if name == "text-input":
+                                        Ok(RoleTextInput)
+                                    else:
+                                        if name == "static-text":
+                                            Ok(RoleStaticText)
+                                        else:
+                                            if name == "heading":
+                                                Ok(RoleHeading)
+                                            else:
+                                                if name == "list":
+                                                    Ok(RoleList)
+                                                else:
+                                                    if name == "list-item":
+                                                        Ok(RoleListItem)
+                                                    else:
+                                                        if name == "table":
+                                                            Ok(RoleTable)
+                                                        else:
+                                                            if name == "column-header":
+                                                                Ok(RoleColumnHeader)
+                                                            else:
+                                                                if name == "tab":
+                                                                    Ok(RoleTab)
+                                                                else:
+                                                                    if name == "menu-item":
+                                                                        Ok(RoleMenuItem)
+                                                                    else:
+                                                                        if name == "dialog":
+                                                                            Ok(RoleDialog)
+                                                                        else:
+                                                                            if name == "alert":
+                                                                                Ok(RoleAlert)
+                                                                            else:
+                                                                                if name == "progress":
+                                                                                    Ok(RoleProgress)
+                                                                                else:
+                                                                                    if name == "image":
+                                                                                        Ok(RoleImage)
+                                                                                    else:
+                                                                                        Err("unknown accessible role `{name}`")
+
+/// Roles a user can operate, mirroring widget-core's semantic trait.
+export fn role_is_interactive(value: AccessibleRole) -> Bool:
+    match value:
+        RoleButton: true
+        RoleLink: true
+        RoleCheckBox: true
+        RoleRadioButton: true
+        RoleSwitch: true
+        RoleSlider: true
+        RoleComboBox: true
+        RoleTextInput: true
+        RoleTab: true
+        RoleMenuItem: true
+        _: false
+
+/// Roles that group other nodes.
+export fn role_is_container(value: AccessibleRole) -> Bool:
+    match value:
+        RoleGeneric: true
+        RoleList: true
+        RoleTable: true
+        RoleDialog: true
+        _: false

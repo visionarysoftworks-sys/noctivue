@@ -1,0 +1,88 @@
+//! Distribution and flex resolution: determinism, remainders, bounds.
+
+import arithmetic
+import solve
+
+fn expect_ints(result: Result<[Int], String>, label: String) -> [Int]:
+    match result:
+        Ok(value): value
+        Err(e): panic("{label}: {e}")
+
+fn expect_err(result: Result<[Int], String>, label: String):
+    match result:
+        Ok(_): panic("{label}: expected an error")
+        Err(e): assert(e.length > 0, "{label}: error message")
+
+fn same_ints(actual: [Int], expected: [Int], label: String):
+    assert(actual.length == expected.length, "{label}: length")
+    var i = 0
+    while i < actual.length:
+        assert(actual[i] == expected[i], "{label}: element {i}")
+        i = i + 1
+
+main():
+    let three = [1, 1, 1]
+    same_ints(expect_ints(solve::distribute(10, three), "ten"), [4, 3, 3], "ten over three")
+    same_ints(expect_ints(solve::distribute(5, three), "five"), [2, 2, 1], "five over three")
+    same_ints(expect_ints(solve::distribute(0, three), "zero"), [0, 0, 0], "zero space")
+
+    let weights = [1, 2]
+    same_ints(expect_ints(solve::distribute(7, weights), "seven"), [2, 5], "weighted remainder")
+    same_ints(expect_ints(solve::distribute(9, weights), "nine"), [3, 6], "exact weighted")
+
+    let zero_weight = [0, 1]
+    same_ints(expect_ints(solve::distribute(5, zero_weight), "zero weight"), [0, 5], "zero weight gets nothing")
+
+    let empty: [Int] = []
+    expect_err(solve::distribute(5, empty), "empty weights")
+    let negative_weight = [1, -1]
+    expect_err(solve::distribute(5, negative_weight), "negative weight")
+    expect_err(solve::distribute(5, [0, 0]), "zero total weight")
+    expect_err(solve::distribute(-1, three), "negative available")
+
+    let huge_weights = [arithmetic::max_int(), 1]
+    expect_err(solve::distribute(arithmetic::max_int(), huge_weights), "weight sum overflow")
+
+    let big_weights = [4000000000, 4000000000]
+    expect_err(solve::distribute(arithmetic::max_int(), big_weights), "remainder product overflow")
+
+    // Grow one flexible item into spare space.
+    let grow_items = [solve::fixed(10), solve::flexible(10, 1, 1)]
+    same_ints(expect_ints(solve::resolve(30, grow_items), "grow"), [10, 20], "grow fills surplus")
+
+    // Shrink the flexible item when space is short.
+    same_ints(expect_ints(solve::resolve(10, grow_items), "shrink"), [10, 0], "shrink absorbs deficit")
+
+    // Remainder units go to the earlier item.
+    let twin_grow = [solve::flexible(0, 1, 1), solve::flexible(0, 1, 1)]
+    same_ints(expect_ints(solve::resolve(11, twin_grow), "remainder grow"), [6, 5], "grow remainder is deterministic")
+
+    // Maximums cap growth; the rest stays unassigned.
+    let capped = [solve::flex_item(0, 0, 2, 1, 1), solve::flex_item(0, 0, 2, 1, 1)]
+    same_ints(expect_ints(solve::resolve(10, capped), "capped"), [2, 2], "growth stops at maximum")
+
+    // Minimums floor shrink; the rest stays unassigned.
+    let floored = [solve::flex_item(10, 4, 10, 1, 1), solve::flex_item(10, 4, 10, 1, 1)]
+    same_ints(expect_ints(solve::resolve(5, floored), "floored"), [4, 4], "shrink stops at minimum")
+
+    // Zero available space empties shrinkable items.
+    let shrinkable = [solve::flexible(10, 0, 1), solve::flexible(4, 0, 1)]
+    same_ints(expect_ints(solve::resolve(0, shrinkable), "zero space"), [0, 0], "zero space shrinks to minimum")
+
+    // Rigid items do not move.
+    let rigid = [solve::fixed(10), solve::fixed(4)]
+    same_ints(expect_ints(solve::resolve(0, rigid), "rigid"), [10, 4], "rigid items keep their extent")
+
+    // A basis outside its bounds is clamped first.
+    let out_of_bounds = [solve::flex_item(20, 0, 10, 1, 1)]
+    same_ints(expect_ints(solve::resolve(10, out_of_bounds), "clamped basis"), [10], "basis clamps to maximum")
+
+    let empty_items: [solve::FlexItem] = []
+    expect_err(solve::resolve(10, empty_items), "empty items")
+    expect_err(solve::resolve(-1, grow_items), "negative available")
+    let inverted = [solve::flex_item(5, 6, 4, 1, 1)]
+    expect_err(solve::resolve(10, inverted), "inverted item bounds")
+    let negative_basis = [solve::flex_item(-5, 0, 10, 1, 1)]
+    expect_err(solve::resolve(10, negative_basis), "negative basis")
+    assert(solve::valid_item(solve::fixed(3)), "fixed item is valid")
+    assert(!solve::valid_item(solve::flex_item(1, 2, 1, 0, 0)), "inverted item is invalid")

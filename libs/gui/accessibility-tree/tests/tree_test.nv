@@ -1,0 +1,137 @@
+//! Accessibility tree contract: structural links, deterministic traversal,
+//! and fail-closed insertion (duplicates, orphans, second root).
+//! This file links widget-core identity only (no native GUI).
+
+import gui_widget_core::identity as identity
+import node
+import role
+import tree
+
+fn child_of(id: identity::WidgetId, slot: Int) -> identity::WidgetId:
+    match identity::child_id(id, slot):
+        Ok(child): child
+        Err(e): panic("expected child: {e}")
+
+fn expect_insert(source: tree::AccessibilityTree, entry: node::AccessibleNode) -> tree::AccessibilityTree:
+    match tree::insert(source, entry):
+        Ok(next): next
+        Err(e): panic("expected insert: {e}")
+
+main():
+    let root_id = identity::root_id()
+    var source = tree::empty_tree()
+    assert(tree::node_count(source) == 0, "empty tree")
+    assert(tree::validate(source).length == 0, "empty tree is valid")
+    match tree::root(source):
+        Some(_): panic("empty tree has no root")
+        None: assert(true, "no root")
+
+    source = expect_insert(source, node::simple_node(root_id, role::RoleGeneric, "App"))
+    source = expect_insert(source, node::simple_node(child_of(root_id, 0), role::RoleButton, "Refresh"))
+    source = expect_insert(source, node::simple_node(child_of(root_id, 1), role::RoleList, "Items"))
+    let nested = child_of(child_of(root_id, 0), 0)
+    source = expect_insert(source, node::simple_node(nested, role::RoleStaticText, "Label"))
+
+    assert(tree::node_count(source) == 4, "four nodes")
+    assert(tree::validate(source).length == 0, "tree is valid")
+
+    let kids = tree::children(source, root_id)
+    assert(kids.length == 2, "two direct children")
+    assert(identity::id_eq(kids[0], child_of(root_id, 0)), "slot order first")
+    assert(identity::id_eq(kids[1], child_of(root_id, 1)), "slot order second")
+
+    let below = tree::descendants(source, root_id)
+    assert(below.length == 3, "three descendants")
+    let order = tree::preorder(source)
+    assert(order.length == 4, "preorder covers all")
+    assert(identity::id_eq(order[0], root_id), "preorder starts at the root")
+    assert(identity::id_eq(order[1], child_of(root_id, 0)), "preorder visits child before grandchild")
+    assert(identity::id_eq(order[2], nested), "preorder visits grandchild")
+    assert(identity::id_eq(order[3], child_of(root_id, 1)), "preorder visits sibling last")
+
+    match tree::parent_of(source, nested):
+        Some(parent): assert(identity::id_eq(parent, child_of(root_id, 0)), "nested parent")
+        None: panic("nested node must have a parent")
+    match tree::parent_of(source, root_id):
+        Some(_): panic("root has no parent")
+        None: assert(true, "root parent is none")
+    match tree::root(source):
+        Some(found): assert(identity::id_eq(found, root_id), "root found")
+        None: panic("root must exist")
+    match tree::find(source, nested):
+        Some(entry): assert(role::role_name(entry.role) == "static-text", "found nested role")
+        None: panic("nested node must exist")
+
+    // Duplicate insertion fails closed.
+    var duplicate_rejected = false
+    match tree::insert(source, node::simple_node(root_id, role::RoleButton, "Again")):
+        Ok(_):
+            duplicate_rejected = false
+        Err(_):
+            duplicate_rejected = true
+    assert(duplicate_rejected, "duplicate id must fail")
+
+    // Orphan insertion fails closed.
+    let orphan_id = child_of(child_of(root_id, 7), 0)
+    var orphan_rejected = false
+    match tree::insert(source, node::simple_node(orphan_id, role::RoleStaticText, "Orphan")):
+        Ok(_):
+            orphan_rejected = false
+        Err(_):
+            orphan_rejected = true
+    assert(orphan_rejected, "unknown parent must fail")
+
+    // A second root fails closed.
+    var second_root_rejected = false
+    match tree::insert(source, node::simple_node(root_id, role::RoleGeneric, "Second")):
+        Ok(_):
+            second_root_rejected = false
+        Err(_):
+            second_root_rejected = true
+    assert(second_root_rejected, "a second root must fail")
+
+    // Updates keep identity and role.
+    match tree::update(source, nested, "Renamed", "value", node::interactive_states()):
+        Ok(next):
+            source = next
+        Err(e):
+            panic("expected update: {e}")
+    match tree::find(source, nested):
+        Some(entry):
+            assert(node::accessible_name(entry) == "Renamed", "updated name")
+            assert(entry.states.focusable, "updated state")
+            assert(role::role_name(entry.role) == "static-text", "role kept")
+        None:
+            panic("updated node must exist")
+
+    assert(tree::count_role(source, role::RoleButton) == 1, "one button")
+    assert(tree::count_role(source, role::RoleDialog) == 0, "no dialog")
+
+    // Removing a subtree removes descendants.
+    let button_id = child_of(root_id, 0)
+    match tree::remove_subtree(source, button_id):
+        Ok(next):
+            source = next
+        Err(e):
+            panic("expected removal: {e}")
+    assert(!tree::contains(source, button_id), "button removed")
+    assert(!tree::contains(source, nested), "descendant removed")
+    assert(tree::contains(source, child_of(root_id, 1)), "sibling kept")
+    assert(tree::node_count(source) == 2, "two nodes left")
+
+    var second_remove_rejected = false
+    match tree::remove_subtree(source, button_id):
+        Ok(_):
+            second_remove_rejected = false
+        Err(_):
+            second_remove_rejected = true
+    assert(second_remove_rejected, "removing twice must fail")
+
+    // A hand-built broken tree reports every problem instead of stopping.
+    let duplicate_a = node::simple_node(root_id, role::RoleGeneric, "a")
+    let duplicate_b = node::simple_node(root_id, role::RoleButton, "b")
+    let orphan = node::simple_node(child_of(child_of(root_id, 9), 0), role::RoleStaticText, "orphan")
+    let broken_nodes = [duplicate_a, duplicate_b, orphan]
+    let broken = tree::AccessibilityTree { nodes: broken_nodes }
+    let problems = tree::validate(broken)
+    assert(problems.length == 3, "two roots, one orphan, one duplicate")

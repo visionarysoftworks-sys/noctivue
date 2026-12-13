@@ -1,0 +1,96 @@
+//! Batch contract: stages coalesce into one notification at commit, a batch
+//! that returns to its starting value is a no-op, and rollback discards.
+
+import batch
+import observable
+import subscription
+import value
+
+fn handler_a(change: subscription::Change) -> String:
+    "a:" + change.new_summary
+
+fn handler_b(change: subscription::Change) -> String:
+    "b:{change.version}"
+
+fn expect_create(id: Int, initial: value::StateValue) -> observable::Observable:
+    match observable::create(id, initial):
+        Ok(o): o
+        Err(e): panic("expected observable: {e}")
+
+fn expect_subscribe(
+    o: observable::Observable,
+    subscriber_id: Int,
+    handler: (subscription::Change) -> String,
+) -> observable::Observable:
+    match observable::subscribe(o, subscriber_id, handler):
+        Ok(next): next
+        Err(e): panic("expected subscribe: {e}")
+
+fn expect_begin(o: observable::Observable) -> batch::Batch:
+    match batch::begin(o):
+        Ok(b): b
+        Err(e): panic("expected batch: {e}")
+
+fn expect_commit(b: batch::Batch) -> observable::Update:
+    match batch::commit(b):
+        Ok(update): update
+        Err(e): panic("expected commit: {e}")
+
+fn main():
+    var o = expect_create(1, value::number_value(0))
+    o = expect_subscribe(o, 10, handler_a)
+    o = expect_subscribe(o, 20, handler_b)
+
+    // Three stages, one notification per subscriber.
+    var b = expect_begin(o)
+    assert(batch::staged_count(b) == 0, "empty batch")
+    b = batch::stage(b, value::number_value(1))
+    b = batch::stage(b, value::number_value(2))
+    b = batch::stage(b, value::number_value(3))
+    assert(batch::staged_count(b) == 1, "stages coalesce")
+    let update = expect_commit(b)
+    assert(update.notifications.length == 2, "one notification each at commit")
+    assert(update.notifications[0].subscriber_id == 10, "first subscriber")
+    assert(update.notifications[0].message == "a:number:3", "sees final value")
+    assert(update.notifications[1].subscriber_id == 20, "second subscriber")
+    match update.change:
+        Some(change):
+            assert(change.old_summary == "number:0", "batch old")
+            assert(change.new_summary == "number:3", "batch new")
+            assert(change.version == 1, "batch version")
+        None: panic("expected a batched change")
+    o = update.observable
+    assert(observable::version(o) == 1, "one version for the batch")
+
+    // Staging back to the current value is a no-op.
+    var same = expect_begin(o)
+    same = batch::stage(same, value::number_value(3))
+    let noop = expect_commit(same)
+    match noop.change:
+        Some(_): panic("same value must not change")
+        None: assert(true, "same value is a no-op")
+    assert(noop.notifications.length == 0, "no-op commits notify nobody")
+    o = noop.observable
+    assert(observable::version(o) == 1, "no-op keeps version")
+
+    // Rollback discards the staged value.
+    var rolled = expect_begin(o)
+    rolled = batch::stage(rolled, value::number_value(99))
+    let restored = batch::rollback(rolled)
+    assert(observable::version(restored) == 1, "rollback keeps version")
+    match observable::value_number(restored):
+        Some(number): assert(number == 3, "rollback keeps value")
+        None: panic("expected number")
+
+    // An empty commit is an explicit no-op update.
+    let empty = expect_commit(expect_begin(o))
+    match empty.change:
+        Some(_): panic("empty batch must not change")
+        None: assert(true, "empty batch is a no-op")
+    assert(empty.notifications.length == 0, "empty batch notifies nobody")
+
+    // Disposed observables cannot start a batch.
+    let disposed = observable::dispose(o)
+    match batch::begin(disposed):
+        Ok(_): panic("disposed observable must not batch")
+        Err(e): assert(e.length > 0, "disposed batch message")

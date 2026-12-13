@@ -1,0 +1,76 @@
+//! widget-core bridge: every semantic role maps both ways, and flags project
+//! into accessible state. This file links widget-core only (no native GUI).
+
+import bridge
+import gui_widget_core::identity as identity
+import gui_widget_core::semantics as core_semantics
+import gui_widget_core::state as core_state
+import node
+import role
+
+fn check_round_trip(semantic: core_semantics::SemanticRole):
+    let accessible = bridge::from_semantic(semantic)
+    let expected = core_semantics::role_name(semantic)
+    let actual = role::role_name(accessible)
+    assert(actual == expected, "semantic role `{expected}` maps to `{actual}`")
+    match bridge::to_semantic(accessible):
+        Ok(back):
+            let round = core_semantics::role_name(back)
+            assert(round == expected, "role `{expected}` round trips as `{round}`")
+        Err(e):
+            panic("expected `{expected}` to map back: {e}")
+
+main():
+    let all = [
+        core_semantics::Generic, core_semantics::Button, core_semantics::Link,
+        core_semantics::CheckBox, core_semantics::RadioButton, core_semantics::Switch,
+        core_semantics::Slider, core_semantics::ComboBox, core_semantics::TextInput,
+        core_semantics::StaticText, core_semantics::Heading, core_semantics::List,
+        core_semantics::ListItem, core_semantics::Table, core_semantics::ColumnHeader,
+        core_semantics::Tab, core_semantics::MenuItem, core_semantics::Dialog,
+        core_semantics::Alert, core_semantics::Progress, core_semantics::Image,
+    ]
+    assert(all.length == 21, "21 semantic roles")
+    for item in all:
+        check_round_trip(item)
+
+    // Default flags expose enabled and visible only.
+    let defaults = bridge::states_from_flags(core_state::default_flags())
+    assert(defaults.enabled, "enabled projects")
+    assert(defaults.visible, "visible projects")
+    assert(!defaults.focusable, "not focusable")
+    assert(node::states_describe(defaults) == "enabled,visible", "default description")
+
+    // Raised flags project one by one.
+    var flags = core_state::interactive_flags()
+    match core_state::focus(flags):
+        Ok(focused):
+            flags = focused
+        Err(e):
+            panic("expected focus: {e}")
+    match core_state::press(flags):
+        Ok(pressed):
+            flags = pressed
+        Err(e):
+            panic("expected press: {e}")
+    flags = core_state::set_checked(flags, true)
+    flags = core_state::set_expanded(flags, true)
+    flags = core_state::set_selected(flags, true)
+    flags = core_state::set_sensitive(flags, true)
+
+    let states = bridge::states_from_flags(flags)
+    assert(states.focusable, "focusable projects")
+    assert(states.focused, "focused projects")
+    assert(states.pressed, "pressed projects")
+    assert(states.checked, "checked projects")
+    assert(states.expanded, "expanded projects")
+    assert(states.selected, "selected projects")
+    assert(states.sensitive, "sensitive projects")
+
+    // A full record projects into one accessible node.
+    let id = identity::root_id()
+    let projected = bridge::project_node(id, core_semantics::Button, "Save", "draft", flags)
+    assert(role::role_name(projected.role) == "button", "projected role")
+    assert(node::accessible_name(projected) == "Save", "projected name")
+    assert(projected.states.focused, "projected state")
+    assert(identity::id_eq(projected.id, id), "projected id")

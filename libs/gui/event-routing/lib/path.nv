@@ -1,0 +1,241 @@
+//! Deterministic widget paths for routing.
+//!
+//! A `RoutePath` is a root-to-node path of child slots: `[]` is the root and
+//! `[0, 2]` is the third child of the first child. Paths are compared
+//! structurally, ordered lexicographically (which is pre-order tree order),
+//! and capped in depth, so an adversarial path cannot cause unbounded
+//! traversal. The representation deliberately mirrors
+//! `gui_widget_core::identity::WidgetId`; 0.0.1 keeps zero dependencies and
+//! 0.0.2 can add a checked bridge instead of duplicating the model.
+
+export fn path_max_depth() -> Int:
+    64
+
+export struct RoutePath:
+    segments: [Int]
+
+/// The root path (`[]`).
+export fn root_path() -> RoutePath:
+    RoutePath { segments: [] }
+
+/// Append one child slot. Fails loudly for a negative slot or an over-depth path.
+export fn child_path(parent: RoutePath, slot: Int) -> Result<RoutePath, String>:
+    if slot < 0:
+        Err("route path slot must be non-negative")
+    else:
+        if parent.segments.length >= path_max_depth():
+            Err("route path exceeds the maximum depth")
+        else:
+            Ok(RoutePath { segments: list_append_builtin(parent.segments, slot) })
+
+/// The raw path segments.
+export fn path_segments(route: RoutePath) -> [Int]:
+    route.segments
+
+/// An independent copy. `RoutePath` owns a list, so it is move-only; this
+/// rebuilds it when the same path is needed in several places.
+export fn path_copy(route: RoutePath) -> RoutePath:
+    RoutePath { segments: route.segments }
+
+/// Number of segments: the root is depth 0.
+export fn path_depth(route: RoutePath) -> Int:
+    route.segments.length
+
+export fn path_is_root(route: RoutePath) -> Bool:
+    route.segments.length == 0
+
+/// The parent path, or `None` for the root.
+export fn path_parent(route: RoutePath) -> Option<RoutePath>:
+    if route.segments.length == 0:
+        None
+    else:
+        var out: [Int] = []
+        var i = 0
+        while i < route.segments.length - 1:
+            out = list_append_builtin(out, route.segments[i])
+            i = i + 1
+        Some(RoutePath { segments: out })
+
+/// The last slot, or `None` for the root.
+export fn path_slot(route: RoutePath) -> Option<Int>:
+    if route.segments.length == 0:
+        None
+    else:
+        Some(route.segments[route.segments.length - 1])
+
+/// Structural equality (arrays are compared element by element explicitly).
+export fn path_eq(a: RoutePath, b: RoutePath) -> Bool:
+    if a.segments.length != b.segments.length:
+        false
+    else:
+        var same = true
+        var i = 0
+        while i < a.segments.length:
+            if a.segments[i] != b.segments[i]:
+                same = false
+            i = i + 1
+        same
+
+/// True when `route` is `prefix` itself or lies below it.
+export fn path_has_prefix(route: RoutePath, prefix: RoutePath) -> Bool:
+    if route.segments.length < prefix.segments.length:
+        false
+    else:
+        var same = true
+        var i = 0
+        while i < prefix.segments.length:
+            if route.segments[i] != prefix.segments[i]:
+                same = false
+            i = i + 1
+        same
+
+/// Strict descendant relation (a node is never its own descendant).
+export fn path_is_descendant(route: RoutePath, ancestor: RoutePath) -> Bool:
+    route.segments.length > ancestor.segments.length && path_has_prefix(route, ancestor)
+
+/// Lexicographic order, which is also pre-order tree order.
+export fn path_precedes(a: RoutePath, b: RoutePath) -> Bool:
+    var i = 0
+    var decided = false
+    var result = false
+    while i < a.segments.length && i < b.segments.length && !decided:
+        if a.segments[i] != b.segments[i]:
+            result = a.segments[i] < b.segments[i]
+            decided = true
+        i = i + 1
+    if decided:
+        result
+    else:
+        a.segments.length < b.segments.length
+
+/// The ancestor (or the path itself) at `depth` segments. Fails for a negative
+/// or beyond-length depth instead of clamping.
+export fn path_prefix_of(route: RoutePath, depth: Int) -> Result<RoutePath, String>:
+    if depth < 0:
+        Err("route path depth must be non-negative")
+    else:
+        if depth > route.segments.length:
+            Err("route path depth exceeds the path length")
+        else:
+            var out: [Int] = []
+            var i = 0
+            while i < depth:
+                out = list_append_builtin(out, route.segments[i])
+                i = i + 1
+            Ok(RoutePath { segments: out })
+
+/// Canonical textual form for logs and test assertions: `/`, `/0`, `/0/2`.
+/// Round-trips through [`parse_path`].
+export fn path_key(route: RoutePath) -> String:
+    var out = ""
+    for segment in route.segments:
+        out = out + "/" + "{segment}"
+    if out == "":
+        "/"
+    else:
+        out
+
+/// Parse [`path_key`]. Rejects an empty segment, a negative number, and a
+/// non-numeric segment.
+export fn parse_path(text: String) -> Result<RoutePath, String>:
+    if text == "/":
+        Ok(root_path())
+    else:
+        if text.length == 0 || text[0] != '/':
+            Err("route path must start with `/`")
+        else:
+            var segments: [Int] = []
+            var i = 1
+            var segment = ""
+            var failed = false
+            var message = ""
+            while i <= text.length && !failed:
+                if i == text.length || text[i] == '/':
+                    if segment == "":
+                        failed = true
+                        message = "route path has an empty segment"
+                    else:
+                        match parse_slot(segment):
+                            Ok(slot):
+                                segments = list_append_builtin(segments, slot)
+                            Err(e):
+                                failed = true
+                                message = e
+                    segment = ""
+                else:
+                    segment = segment + "{text[i]}"
+                i = i + 1
+            if failed:
+                Err(message)
+            else:
+                Ok(RoutePath { segments: segments })
+
+/// Value of an ASCII digit char, or -1 when `c` is not a digit. The language
+/// has no `char -> Int` conversion, so this is the stdlib's own pattern.
+fn digit_value(c: Char) -> Int:
+    if c == '0':
+        0
+    else:
+        if c == '1':
+            1
+        else:
+            if c == '2':
+                2
+            else:
+                if c == '3':
+                    3
+                else:
+                    if c == '4':
+                        4
+                    else:
+                        if c == '5':
+                            5
+                        else:
+                            if c == '6':
+                                6
+                            else:
+                                if c == '7':
+                                    7
+                                else:
+                                    if c == '8':
+                                        8
+                                    else:
+                                        if c == '9':
+                                            9
+                                        else:
+                                            0 - 1
+
+/// Digits only, no sign, no leading zero except `0` itself.
+fn parse_slot(text: String) -> Result<Int, String>:
+    var value = 0
+    var ok = true
+    var i = 0
+    while i < text.length:
+        let c = text[i]
+        let digit = digit_value(c)
+        if digit < 0:
+            ok = false
+        else:
+            value = value * 10 + digit
+        i = i + 1
+    if !ok:
+        Err("route path segment `{text}` is not numeric")
+    else:
+        if text.length > 1 && text[0] == '0':
+            Err("route path segment `{text}` has a leading zero")
+        else:
+            Ok(value)
+
+/// Full validation: every segment non-negative, depth bounded.
+export fn validate_path(route: RoutePath) -> Result<RoutePath, String>:
+    if route.segments.length > path_max_depth():
+        Err("route path exceeds the maximum depth")
+    else:
+        var negative = false
+        for segment in route.segments:
+            if segment < 0:
+                negative = true
+        if negative:
+            Err("route path segment must be non-negative")
+        else:
+            Ok(route)

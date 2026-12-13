@@ -1,0 +1,133 @@
+//! Subscription contract: ordered delivery, exactly one notification per
+//! subscriber per change, unsubscribe, duplicate/invalid ids, and disposal.
+
+import observable
+import subscription
+import value
+
+fn handler_a(change: subscription::Change) -> String:
+    "a:" + change.new_summary
+
+fn handler_b(change: subscription::Change) -> String:
+    "b:{change.version}"
+
+fn handler_c(change: subscription::Change) -> String:
+    "c:" + change.old_summary
+
+fn expect_create(id: Int, initial: value::StateValue) -> observable::Observable:
+    match observable::create(id, initial):
+        Ok(o): o
+        Err(e): panic("expected observable: {e}")
+
+fn expect_subscribe(
+    o: observable::Observable,
+    subscriber_id: Int,
+    handler: (subscription::Change) -> String,
+) -> observable::Observable:
+    match observable::subscribe(o, subscriber_id, handler):
+        Ok(next): next
+        Err(e): panic("expected subscribe: {e}")
+
+fn expect_set(o: observable::Observable, next: value::StateValue) -> observable::Update:
+    match observable::set(o, next):
+        Ok(update): update
+        Err(e): panic("expected set: {e}")
+
+fn expect_token(observable_id: Int, subscriber_id: Int) -> subscription::Subscription:
+    match subscription::subscription(observable_id, subscriber_id):
+        Ok(token): token
+        Err(e): panic("expected token: {e}")
+
+fn expect_unsubscribe(o: observable::Observable, token: subscription::Subscription) -> observable::Observable:
+    match observable::unsubscribe(o, token):
+        Ok(next): next
+        Err(e): panic("expected unsubscribe: {e}")
+
+fn expect_unsubscribe_id(o: observable::Observable, subscriber_id: Int) -> observable::Observable:
+    match observable::unsubscribe_id(o, subscriber_id):
+        Ok(next): next
+        Err(e): panic("expected unsubscribe_id: {e}")
+
+fn main():
+    var o = expect_create(4, value::number_value(0))
+    o = expect_subscribe(o, 20, handler_a)
+    o = expect_subscribe(o, 10, handler_b)
+    o = expect_subscribe(o, 30, handler_c)
+    assert(observable::subscriber_count(o) == 3, "three subscribers")
+
+    let ids = observable::subscriber_ids(o)
+    assert(ids.length == 3, "three ids")
+    assert(ids[0] == 20, "registration order 1")
+    assert(ids[1] == 10, "registration order 2")
+    assert(ids[2] == 30, "registration order 3")
+
+    // Exactly one notification per subscriber, in registration order.
+    let update = expect_set(o, value::number_value(5))
+    assert(update.notifications.length == 3, "one notification each")
+    assert(update.notifications[0].subscriber_id == 20, "notify 20 first")
+    assert(update.notifications[0].message == "a:number:5", "handler a")
+    assert(update.notifications[1].subscriber_id == 10, "notify 10 second")
+    assert(update.notifications[1].message == "b:1", "handler b")
+    assert(update.notifications[2].subscriber_id == 30, "notify 30 third")
+    assert(update.notifications[2].message == "c:number:0", "handler c")
+    match update.change:
+        Some(change):
+            assert(subscription::change_eq(change, change), "change equals itself")
+        None: panic("expected a change")
+    o = update.observable
+    assert(observable::version(o) == 1, "one version per change")
+
+    // No notification when the value does not change.
+    let noop = expect_set(o, value::number_value(5))
+    assert(noop.notifications.length == 0, "no-op notifies nobody")
+    o = noop.observable
+
+    // Duplicate and negative ids are rejected.
+    match observable::subscribe(o, 20, handler_a):
+        Ok(_): panic("duplicate id must fail")
+        Err(e): assert(e.length > 0, "duplicate id message")
+    match observable::subscribe(o, -1, handler_a):
+        Ok(_): panic("negative id must fail")
+        Err(e): assert(e.length > 0, "negative id message")
+
+    // Unsubscribe removes exactly one listener.
+    o = expect_unsubscribe(o, expect_token(4, 10))
+    assert(observable::subscriber_count(o) == 2, "one removed")
+    let after = expect_set(o, value::number_value(6))
+    assert(after.notifications.length == 2, "two remaining")
+    assert(after.notifications[0].subscriber_id == 20, "20 remains first")
+    assert(after.notifications[1].subscriber_id == 30, "30 remains second")
+    o = after.observable
+
+    // Unknown id and wrong observable are explicit errors.
+    match observable::unsubscribe(o, expect_token(4, 99)):
+        Ok(_): panic("unknown subscriber must fail")
+        Err(e): assert(e.length > 0, "unknown subscriber message")
+    match observable::unsubscribe(o, expect_token(999, 20)):
+        Ok(_): panic("wrong observable must fail")
+        Err(e): assert(e.length > 0, "wrong observable message")
+
+    // The token-free removal path validates the same way.
+    o = expect_unsubscribe_id(o, 30)
+    assert(observable::subscriber_count(o) == 1, "unsubscribe_id removed one")
+    match observable::unsubscribe_id(o, 30):
+        Ok(_): panic("already removed must fail")
+        Err(e): assert(e.length > 0, "already removed message")
+
+    // Token construction rejects negative ids.
+    match subscription::subscription(-1, 0):
+        Ok(_): panic("negative observable id must fail")
+        Err(e): assert(e.length > 0, "negative observable id message")
+    match subscription::subscription(0, -1):
+        Ok(_): panic("negative subscriber id must fail")
+        Err(e): assert(e.length > 0, "negative subscriber id message")
+
+    // Disposal clears listeners and rejects further subscription.
+    o = observable::dispose(o)
+    assert(observable::subscriber_count(o) == 0, "disposal clears")
+    match observable::subscribe(o, 40, handler_a):
+        Ok(_): panic("disposed observable must not subscribe")
+        Err(e): assert(e.length > 0, "disposed subscribe message")
+    match observable::set(o, value::number_value(7)):
+        Ok(_): panic("disposed observable must not update")
+        Err(e): assert(e.length > 0, "disposed update message")

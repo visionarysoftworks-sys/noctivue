@@ -1,0 +1,58 @@
+//! Minimal widget-core usage: build a two-widget arena and inspect it.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import composition
+import identity
+import properties
+import semantics
+import state
+
+fn child_of(id: identity::WidgetId, slot: Int) -> identity::WidgetId:
+    match identity::child_id(id, slot):
+        Ok(child): child
+        Err(e): panic("expected child: {e}")
+
+fn expect_root(arena: composition::WidgetArena) -> composition::WidgetArena:
+    match composition::insert_root(arena, semantics::Generic, [], state::default_flags()):
+        Ok(next): next
+        Err(e): panic("expected root: {e}")
+
+fn expect_button(arena: composition::WidgetArena, parent: identity::WidgetId) -> composition::WidgetArena:
+    let props = [properties::text_property(properties::Label, "Refresh")]
+    match composition::insert(arena, Some(parent), 0, semantics::Button, props, state::interactive_flags()):
+        Ok(next): next
+        Err(e): panic("expected button: {e}")
+
+fn describe_widget(arena: composition::WidgetArena, id: identity::WidgetId):
+    match composition::record(arena, id):
+        Some(found):
+            let key = identity::id_key(id)
+            let role = semantics::role_name(found.role)
+            let flags = state::describe(found.flags)
+            println("{key} {role} [{flags}]")
+        None:
+            println("missing record")
+
+fn focus_button(arena: composition::WidgetArena, id: identity::WidgetId):
+    match composition::flags_of(arena, id):
+        Some(flags):
+            match state::focus(flags):
+                Ok(focused):
+                    println("button focused: {state::describe(focused)}")
+                Err(e):
+                    println("button cannot focus: {e}")
+        None:
+            println("button missing")
+
+fn main():
+    var arena = composition::empty_arena()
+    arena = expect_root(arena)
+    let root = identity::root_id()
+    arena = expect_button(arena, root)
+
+    let count = composition::record_count(arena)
+    println("widgets: {count}")
+    for id in composition::preorder(arena):
+        describe_widget(arena, id)
+
+    focus_button(arena, child_of(root, 0))

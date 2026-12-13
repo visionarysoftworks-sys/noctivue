@@ -1,0 +1,107 @@
+//! Typography tokens: family, size, weight, and line height per text role.
+
+import tokens
+
+export struct TypeStyle:
+    family: String
+    size: Int
+    weight: Int
+    line_height: Int
+
+export struct TypographyScale:
+    caption: TypeStyle
+    body: TypeStyle
+    subtitle: TypeStyle
+    title: TypeStyle
+    display: TypeStyle
+
+export fn type_style(family: String, size: Int, weight: Int, line_height: Int) -> TypeStyle:
+    TypeStyle { family: family, size: size, weight: weight, line_height: line_height }
+
+/// The default ramp: 12, 14, 16, 22, 32 point sizes.
+export fn default_typography() -> TypographyScale:
+    TypographyScale {
+        caption: type_style("system-ui", 12, 400, 16),
+        body: type_style("system-ui", 14, 400, 20),
+        subtitle: type_style("system-ui", 16, 500, 24),
+        title: type_style("system-ui", 22, 600, 28),
+        display: type_style("system-ui", 32, 700, 40),
+    }
+
+/// Styles from smallest to largest in a fixed order.
+export fn typography_styles(scale: TypographyScale) -> [TypeStyle]:
+    [scale.caption, scale.body, scale.subtitle, scale.title, scale.display]
+
+/// Point sizes from smallest to largest.
+export fn typography_sizes(scale: TypographyScale) -> [Int]:
+    var out: [Int] = []
+    for style in typography_styles(scale):
+        out = list_append_builtin(out, style.size)
+    out
+
+/// Sizes strictly increasing, weights in `100..=900`, line height at least the
+/// size, and every family non-empty.
+export fn validate_typography(scale: TypographyScale) -> Result<TypographyScale, String>:
+    let styles = typography_styles(scale)
+    var ok = true
+    var previous = 0
+    for style in styles:
+        if style.size <= previous:
+            ok = false
+        previous = style.size
+    for style in styles:
+        if style.family == "":
+            ok = false
+        if style.weight < 100 || style.weight > 900:
+            ok = false
+        if style.line_height < style.size:
+            ok = false
+    if ok:
+        Ok(scale)
+    else:
+        Err("typography scale needs increasing sizes, weights in 100..=900, line heights >= size, and non-empty families")
+
+/// One role by name, or an error naming the unknown role.
+export fn typography_style(scale: TypographyScale, role: String) -> Result<TypeStyle, String>:
+    if role == "caption":
+        Ok(scale.caption)
+    else:
+        if role == "body":
+            Ok(scale.body)
+        else:
+            if role == "subtitle":
+                Ok(scale.subtitle)
+            else:
+                if role == "title":
+                    Ok(scale.title)
+                else:
+                    if role == "display":
+                        Ok(scale.display)
+                    else:
+                        Err("unknown typography role `{role}`")
+
+fn style_tokens(role: String, style: TypeStyle) -> [tokens::Token]:
+    [
+        tokens::text_token("typography.{role}.family", style.family),
+        tokens::length_token("typography.{role}.size", style.size),
+        tokens::number_token("typography.{role}.weight", style.weight),
+        tokens::length_token("typography.{role}.line-height", style.line_height),
+    ]
+
+fn append_tokens(out: [tokens::Token], more: [tokens::Token]) -> [tokens::Token]:
+    var result = out
+    for token in more:
+        result = list_append_builtin(result, token)
+    result
+
+/// The scale as `typography.<role>.<property>` tokens.
+export fn typography_tokens(scale: TypographyScale) -> [tokens::Token]:
+    var out: [tokens::Token] = []
+    out = append_tokens(out, style_tokens("caption", scale.caption))
+    out = append_tokens(out, style_tokens("body", scale.body))
+    out = append_tokens(out, style_tokens("subtitle", scale.subtitle))
+    out = append_tokens(out, style_tokens("title", scale.title))
+    out = append_tokens(out, style_tokens("display", scale.display))
+    out
+
+export *

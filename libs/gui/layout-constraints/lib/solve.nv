@@ -1,0 +1,264 @@
+//! Deterministic space distribution and flex-like constraint resolution.
+//!
+//! `distribute` splits an integer space by non-negative weights with the
+//! largest-remainder method: every item gets its floor share, then leftover
+//! units go to the largest remainders, ties broken by lower index. `resolve`
+//! clamps each item's basis between its minimum and maximum, then grows or
+//! shrinks toward the available space by weight, never crossing a bound.
+//!
+//! Everything is integer math and fully deterministic: the same inputs always
+//! produce the same sizes, independent of platform or iteration order. When
+//! bounds make the target unreachable the result stays at the bounds and the
+//! unmatched space is simply left unassigned; callers can compare the sum.
+
+import arithmetic
+
+export struct FlexItem:
+    basis: Int
+    minimum: Int
+    maximum: Int
+    grow: Int
+    shrink: Int
+
+export fn flex_item(basis: Int, minimum: Int, maximum: Int, grow: Int, shrink: Int) -> FlexItem:
+    FlexItem {
+        basis: basis,
+        minimum: minimum,
+        maximum: maximum,
+        grow: grow,
+        shrink: shrink,
+    }
+
+/// A rigid item: fixed extent, no growth or shrink.
+export fn fixed(extent: Int) -> FlexItem:
+    FlexItem { basis: extent, minimum: extent, maximum: extent, grow: 0, shrink: 0 }
+
+/// A flexible item with a preferred extent and unbounded growth.
+export fn flexible(extent: Int, grow: Int, shrink: Int) -> FlexItem:
+    let maximum = arithmetic::max_int()
+    FlexItem { basis: extent, minimum: 0, maximum: maximum, grow: grow, shrink: shrink }
+
+export fn valid_item(item: FlexItem) -> Bool:
+    item.basis >= 0 && item.minimum >= 0 && item.maximum >= item.minimum && item.grow >= 0 && item.shrink >= 0
+
+fn valid_items(items: [FlexItem]) -> Bool:
+    var valid = true
+    for item in items:
+        if !valid_item(item):
+            valid = false
+    valid
+
+fn clamped(value: Int, minimum: Int, maximum: Int) -> Int:
+    var result = value
+    if result < minimum:
+        result = minimum
+    if result > maximum:
+        result = maximum
+    result
+
+fn total_weight(weights: [Int]) -> Result<Int, String>:
+    var negative = false
+    for weight in weights:
+        if weight < 0:
+            negative = true
+    if negative:
+        Err("weights must be non-negative")
+    else:
+        arithmetic::checked_sum(weights)
+
+/// A first-pass split: whole shares and the fractional remainder of each.
+struct Split:
+    shares: [Int]
+    remainders: [Int]
+
+fn split_by_weights(unit: Int, remainder_space: Int, total: Int, weights: [Int]) -> Result<Split, String>:
+    var shares: [Int] = []
+    var remainders: [Int] = []
+    var failed = false
+    var message = ""
+    for weight in weights:
+        if failed:
+            shares = list_append_builtin(shares, 0)
+            remainders = list_append_builtin(remainders, 0)
+        else:
+            match arithmetic::checked_multiply(remainder_space, weight):
+                Err(error):
+                    failed = true
+                    message = error
+                    shares = list_append_builtin(shares, 0)
+                    remainders = list_append_builtin(remainders, 0)
+                Ok(scaled):
+                    let share = unit * weight + scaled / total
+                    shares = list_append_builtin(shares, share)
+                    remainders = list_append_builtin(remainders, scaled % total)
+    if failed:
+        Err(message)
+    else:
+        let result = Split { shares: shares, remainders: remainders }
+        Ok(result)
+
+/// Give leftover units to the largest remainders, ties to the lower index.
+fn award_remainders(initial: [Int], remainders: [Int], weights: [Int], extra: Int) -> [Int]:
+    var shares = initial
+    var awarded: [Bool] = []
+    var marker = 0
+    while marker < remainders.length:
+        awarded = list_append_builtin(awarded, false)
+        marker = marker + 1
+    var leftover = extra
+    while leftover > 0:
+        var best = -1
+        var best_remainder = -1
+        var i = 0
+        for remainder in remainders:
+            if !awarded[i] && weights[i] > 0 && remainder > best_remainder:
+                best = i
+                best_remainder = remainder
+            i = i + 1
+        if best < 0:
+            leftover = 0
+        else:
+            shares[best] = shares[best] + 1
+            awarded[best] = true
+            leftover = leftover - 1
+    shares
+
+/// Split `available` by `weights`. Shares sum to `available`; the remainder
+/// goes to the largest fractional remainders, ties to the lower index.
+export fn distribute(available: Int, weights: [Int]) -> Result<[Int], String>:
+    if available < 0:
+        Err("available space must be non-negative")
+    else:
+        if weights.length == 0:
+            Err("distribution needs at least one weight")
+        else:
+            match total_weight(weights):
+                Err(error): Err(error)
+                Ok(total):
+                    if total <= 0:
+                        Err("total weight must be positive")
+                    else:
+                        let unit = available / total
+                        let remainder_space = available % total
+                        match split_by_weights(unit, remainder_space, total, weights):
+                            Err(error): Err(error)
+                            Ok(split):
+                                match arithmetic::checked_sum(split.shares):
+                                    Err(error): Err(error)
+                                    Ok(assigned):
+                                        let awarded = award_remainders(split.shares, split.remainders, weights, available - assigned)
+                                        Ok(awarded)
+
+/// Add surplus by grow weight, redistributing what hits a maximum.
+fn grow(surplus: Int, items: [FlexItem], initial: [Int]) -> Result<[Int], String>:
+    var sizes = initial
+    var remaining = surplus
+    var rounds = 0
+    var failed = false
+    var message = ""
+    while remaining > 0 && rounds <= items.length && !failed:
+        var weights: [Int] = []
+        var i = 0
+        for item in items:
+            if item.grow > 0 && sizes[i] < item.maximum:
+                weights = list_append_builtin(weights, item.grow)
+            else:
+                weights = list_append_builtin(weights, 0)
+            i = i + 1
+        match arithmetic::checked_sum(weights):
+            Err(error):
+                failed = true
+                message = error
+            Ok(active_weight):
+                if active_weight == 0:
+                    remaining = 0
+                else:
+                    match distribute(remaining, weights):
+                        Err(error):
+                            failed = true
+                            message = error
+                        Ok(shares):
+                            var excess = 0
+                            var j = 0
+                            for share in shares:
+                                let capacity = items[j].maximum - sizes[j]
+                                if share > capacity:
+                                    sizes[j] = sizes[j] + capacity
+                                    excess = excess + (share - capacity)
+                                else:
+                                    sizes[j] = sizes[j] + share
+                                j = j + 1
+                            remaining = excess
+        rounds = rounds + 1
+    if failed:
+        Err(message)
+    else:
+        Ok(sizes)
+
+/// Remove deficit by shrink weight, redistributing what hits a minimum.
+fn shrink(deficit: Int, items: [FlexItem], initial: [Int]) -> Result<[Int], String>:
+    var sizes = initial
+    var remaining = deficit
+    var rounds = 0
+    var failed = false
+    var message = ""
+    while remaining > 0 && rounds <= items.length && !failed:
+        var weights: [Int] = []
+        var i = 0
+        for item in items:
+            if item.shrink > 0 && sizes[i] > item.minimum:
+                weights = list_append_builtin(weights, item.shrink)
+            else:
+                weights = list_append_builtin(weights, 0)
+            i = i + 1
+        match arithmetic::checked_sum(weights):
+            Err(error):
+                failed = true
+                message = error
+            Ok(active_weight):
+                if active_weight == 0:
+                    remaining = 0
+                else:
+                    match distribute(remaining, weights):
+                        Err(error):
+                            failed = true
+                            message = error
+                        Ok(shares):
+                            var excess = 0
+                            var j = 0
+                            for share in shares:
+                                let capacity = sizes[j] - items[j].minimum
+                                if share > capacity:
+                                    sizes[j] = sizes[j] - capacity
+                                    excess = excess + (share - capacity)
+                                else:
+                                    sizes[j] = sizes[j] - share
+                                j = j + 1
+                            remaining = excess
+        rounds = rounds + 1
+    if failed:
+        Err(message)
+    else:
+        Ok(sizes)
+
+/// Resolve item sizes toward `available`, honoring each minimum and maximum.
+export fn resolve(available: Int, items: [FlexItem]) -> Result<[Int], String>:
+    if available < 0:
+        Err("available space must be non-negative")
+    else:
+        if items.length == 0:
+            Err("resolution needs at least one item")
+        else:
+            if !valid_items(items):
+                Err("each item needs 0 <= minimum <= maximum and non-negative basis, grow and shrink")
+            else:
+                var sizes: [Int] = []
+                for item in items:
+                    sizes = list_append_builtin(sizes, clamped(item.basis, item.minimum, item.maximum))
+                match arithmetic::checked_sum(sizes):
+                    Err(error): Err(error)
+                    Ok(total):
+                        if available >= total:
+                            grow(available - total, items, sizes)
+                        else:
+                            shrink(total - available, items, sizes)

@@ -1,0 +1,6 @@
+package:
+    name: gui_layout_constraints
+    version: 0.0.1
+    description: Rectangles, insets, min/max bounds, alignment, overflow-safe arithmetic, and deterministic constraint resolution for the Noctivue GUI feature libraries; no renderer assumptions.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

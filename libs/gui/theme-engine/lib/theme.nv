@@ -1,0 +1,104 @@
+//! Themes: a named mode plus an ordered token set.
+//!
+//! A theme is pure data. Every change returns a new theme, so there is no
+//! hidden global state and two themes can coexist in one process. State colors
+//! are derived deterministically from the palette (see [`layer_for`]).
+
+import color
+import palette
+import spacing
+import state
+import tokens
+import typography
+
+export enum ThemeMode:
+    Light()
+    Dark()
+
+export struct Theme:
+    name: String
+    mode: ThemeMode
+    tokens: tokens::TokenSet
+
+export fn mode_name(mode: ThemeMode) -> String:
+    match mode:
+        Light: "light"
+        Dark: "dark"
+
+fn append_all(out: tokens::TokenSet, more: [tokens::Token]) -> tokens::TokenSet:
+    var result = out
+    for token in more:
+        result = tokens::append(result, token)
+    result
+
+/// A state layer derived from one base color: hover and press move toward the
+/// foreground, disabled fades toward the background, focus blends toward the
+/// focus-ring color. Mixing is convex, so every result stays a valid color.
+fn layer_for(base: String, value: color::Color, colors: palette::Palette) -> state::StateLayer:
+    let hovered = color::mix(value, colors.foreground, 20)
+    let pressed = color::mix(value, colors.foreground, 40)
+    let disabled = color::mix(value, colors.background, 60)
+    let focused = color::mix(value, colors.focus, 40)
+    let layer = state::state_layer(base, value, hovered, pressed, disabled, focused)
+    layer
+
+fn palette_layers(colors: palette::Palette) -> [state::StateLayer]:
+    [
+        layer_for("color.background", colors.background, colors),
+        layer_for("color.surface", colors.surface, colors),
+        layer_for("color.foreground", colors.foreground, colors),
+        layer_for("color.muted", colors.muted, colors),
+        layer_for("color.accent", colors.accent, colors),
+        layer_for("color.border", colors.border, colors),
+        layer_for("color.danger", colors.danger, colors),
+        layer_for("color.success", colors.success, colors),
+        layer_for("color.warning", colors.warning, colors),
+        layer_for("color.focus", colors.focus, colors),
+    ]
+
+fn theme_tokens(
+    colors: palette::Palette,
+    space: spacing::SpacingScale,
+    type_scale: typography::TypographyScale,
+) -> tokens::TokenSet:
+    var out = tokens::empty_set()
+    out = append_all(out, palette::palette_tokens(colors))
+    for layer in palette_layers(colors):
+        out = append_all(out, state::layer_tokens(layer))
+    out = append_all(out, spacing::spacing_tokens(space))
+    out = append_all(out, typography::typography_tokens(type_scale))
+    out
+
+export fn light_theme() -> Theme:
+    let colors = palette::light_palette()
+    let set = theme_tokens(colors, spacing::default_spacing(), typography::default_typography())
+    Theme { name: "light", mode: Light, tokens: set }
+
+export fn dark_theme() -> Theme:
+    let colors = palette::dark_palette()
+    let set = theme_tokens(colors, spacing::default_spacing(), typography::default_typography())
+    Theme { name: "dark", mode: Dark, tokens: set }
+
+/// A copy with one token appended; later entries shadow earlier ones.
+export fn with_override(value: Theme, token: tokens::Token) -> Theme:
+    let set = tokens::append(value.tokens, token)
+    Theme { name: value.name, mode: value.mode, tokens: set }
+
+/// Apply overrides left to right, so the last one wins.
+export fn with_overrides(value: Theme, overrides: [tokens::Token]) -> Theme:
+    var out = value
+    for token in overrides:
+        out = with_override(out, token)
+    out
+
+/// A copy with a different display name; mode and tokens are kept.
+export fn renamed(value: Theme, name: String) -> Theme:
+    Theme { name: name, mode: value.mode, tokens: value.tokens }
+
+export fn find_token(value: Theme, name: String) -> Option<tokens::Token>:
+    tokens::find(value.tokens, name)
+
+export fn theme_token_count(value: Theme) -> Int:
+    tokens::token_count(value.tokens)
+
+export *

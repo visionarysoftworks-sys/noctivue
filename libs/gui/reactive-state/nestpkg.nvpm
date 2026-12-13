@@ -1,0 +1,6 @@
+package:
+    name: gui_reactive_state
+    version: 0.0.1
+    description: Explicit observable values, ordered subscriptions, deterministic update notifications, batching, and unsubscribe/disposal for the Noctivue GUI feature libraries; no hidden global state and no renderer assumptions.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

@@ -1,0 +1,33 @@
+//! Semantic role contract: names, traits, and the total accessibility bridge.
+
+import semantics
+
+fn check_round_trip(role: semantics::SemanticRole):
+    let name = semantics::role_name(role)
+    match semantics::role_from_name(name):
+        Ok(parsed): assert(semantics::role_name(parsed) == name, "name round trip {name}")
+        Err(e): panic("expected {name} to parse: {e}")
+
+main():
+    let all = [
+        semantics::Generic, semantics::Button, semantics::Link,
+        semantics::CheckBox, semantics::RadioButton, semantics::Switch,
+        semantics::Slider, semantics::ComboBox, semantics::TextInput,
+        semantics::StaticText, semantics::Heading, semantics::List,
+        semantics::ListItem, semantics::Table, semantics::ColumnHeader,
+        semantics::Tab, semantics::MenuItem, semantics::Dialog,
+        semantics::Alert, semantics::Progress, semantics::Image,
+    ]
+    for role in all:
+        check_round_trip(role)
+
+    assert(semantics::role_is_interactive(semantics::Button), "button is interactive")
+    assert(!semantics::role_is_interactive(semantics::StaticText), "text is not interactive")
+    assert(semantics::role_is_value_bearing(semantics::Slider), "slider carries a value")
+    assert(!semantics::role_is_value_bearing(semantics::Heading), "heading carries no value")
+    assert(semantics::role_is_container(semantics::List), "list is a container")
+    assert(!semantics::role_is_container(semantics::Button), "button is not a container")
+
+    match semantics::role_from_name("nonsense"):
+        Ok(_): panic("unknown role must fail")
+        Err(e): assert(e.length > 0, "unknown role message")

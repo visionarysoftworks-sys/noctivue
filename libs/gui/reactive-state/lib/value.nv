@@ -1,0 +1,143 @@
+//! Explicit, renderer-free state values carried by observables.
+//!
+//! A `StateValue` is a small tagged value: text, a flag, or a number. It is
+//! deliberately not generic yet: Noctivue 0.0.1 does not reliably
+//! monomorphise generic functions, so a concrete tagged value keeps the
+//! package honest and portable. `compare_values` is the single place that
+//! consumes an old and a new value and returns both the decision and the new
+//! value, because enum values are move-only.
+
+/// The value an observable currently holds.
+export enum StateValue:
+    Text(String)
+    Flag(Bool)
+    Number(Int)
+
+export fn text_value(text: String) -> StateValue:
+    Text(text)
+
+export fn flag_value(flag: Bool) -> StateValue:
+    Flag(flag)
+
+export fn number_value(number: Int) -> StateValue:
+    Number(number)
+
+/// Stable kind name: `text`, `flag`, or `number`.
+export fn kind(state: StateValue) -> String:
+    match state:
+        Text(_): "text"
+        Flag(_): "flag"
+        Number(_): "number"
+
+/// Canonical, unambiguous description used in changes and tests.
+export fn summary(state: StateValue) -> String:
+    match state:
+        Text(text): "text:" + text
+        Flag(flag): "flag:{flag}"
+        Number(number): "number:{number}"
+
+/// Structural equality. Both values are consumed, like widget-core's
+/// `property_value_eq`; callers that still need a value should not use this.
+export fn value_eq(a: StateValue, b: StateValue) -> Bool:
+    summary(a) == summary(b)
+
+export fn as_text(state: StateValue) -> Option<String>:
+    match state:
+        Text(text): Some(text)
+        _: None
+
+export fn as_flag(state: StateValue) -> Option<Bool>:
+    match state:
+        Flag(flag): Some(flag)
+        _: None
+
+export fn as_number(state: StateValue) -> Option<Int>:
+    match state:
+        Number(number): Some(number)
+        _: None
+
+/// The result of comparing an old value with a proposed new one: whether they
+/// differ, their canonical summaries, and the new value to keep.
+export struct Transition:
+    changed: Bool
+    old_summary: String
+    new_summary: String
+    value: StateValue
+
+/// Compare and keep `next` in one pass.
+///
+/// This exists because a `StateValue` is move-only: comparing by consuming
+/// both values would otherwise lose the value the observable must store.
+export fn compare_values(old: StateValue, next: StateValue) -> Transition:
+    match old:
+        Text(a):
+            match next:
+                Text(b):
+                    Transition {
+                        changed: a != b,
+                        old_summary: "text:" + a,
+                        new_summary: "text:" + b,
+                        value: Text(b),
+                    }
+                Flag(b):
+                    Transition {
+                        changed: true,
+                        old_summary: "text:" + a,
+                        new_summary: "flag:{b}",
+                        value: Flag(b),
+                    }
+                Number(b):
+                    Transition {
+                        changed: true,
+                        old_summary: "text:" + a,
+                        new_summary: "number:{b}",
+                        value: Number(b),
+                    }
+        Flag(a):
+            match next:
+                Text(b):
+                    Transition {
+                        changed: true,
+                        old_summary: "flag:{a}",
+                        new_summary: "text:" + b,
+                        value: Text(b),
+                    }
+                Flag(b):
+                    Transition {
+                        changed: a != b,
+                        old_summary: "flag:{a}",
+                        new_summary: "flag:{b}",
+                        value: Flag(b),
+                    }
+                Number(b):
+                    Transition {
+                        changed: true,
+                        old_summary: "flag:{a}",
+                        new_summary: "number:{b}",
+                        value: Number(b),
+                    }
+        Number(a):
+            match next:
+                Text(b):
+                    Transition {
+                        changed: true,
+                        old_summary: "number:{a}",
+                        new_summary: "text:" + b,
+                        value: Text(b),
+                    }
+                Flag(b):
+                    Transition {
+                        changed: true,
+                        old_summary: "number:{a}",
+                        new_summary: "flag:{b}",
+                        value: Flag(b),
+                    }
+                Number(b):
+                    Transition {
+                        changed: a != b,
+                        old_summary: "number:{a}",
+                        new_summary: "number:{b}",
+                        value: Number(b),
+                    }
+
+export *

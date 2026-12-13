@@ -1,0 +1,81 @@
+//! Minimal reactive-state usage: subscribe, change, batch, unsubscribe, and
+//! dispose. Run from the package root: `noct run examples/minimal.nv`.
+
+import batch
+import observable
+import subscription
+import value
+
+fn log_change(change: subscription::Change) -> String:
+    "v{change.version}: {change.old_summary} -> {change.new_summary}"
+
+fn count_change(change: subscription::Change) -> String:
+    "saw version {change.version}"
+
+fn expect_create(id: Int, initial: value::StateValue) -> observable::Observable:
+    match observable::create(id, initial):
+        Ok(o): o
+        Err(e): panic("expected observable: {e}")
+
+fn expect_subscribe(
+    o: observable::Observable,
+    subscriber_id: Int,
+    handler: (subscription::Change) -> String,
+) -> observable::Observable:
+    match observable::subscribe(o, subscriber_id, handler):
+        Ok(next): next
+        Err(e): panic("expected subscribe: {e}")
+
+fn expect_set(o: observable::Observable, next: value::StateValue) -> observable::Update:
+    match observable::set(o, next):
+        Ok(update): update
+        Err(e): panic("expected set: {e}")
+
+fn expect_begin(o: observable::Observable) -> batch::Batch:
+    match batch::begin(o):
+        Ok(b): b
+        Err(e): panic("expected batch: {e}")
+
+fn expect_commit(b: batch::Batch) -> observable::Update:
+    match batch::commit(b):
+        Ok(update): update
+        Err(e): panic("expected commit: {e}")
+
+fn expect_token(observable_id: Int, subscriber_id: Int) -> subscription::Subscription:
+    match subscription::subscription(observable_id, subscriber_id):
+        Ok(token): token
+        Err(e): panic("expected token: {e}")
+
+fn expect_unsubscribe(o: observable::Observable, token: subscription::Subscription) -> observable::Observable:
+    match observable::unsubscribe(o, token):
+        Ok(next): next
+        Err(e): panic("expected unsubscribe: {e}")
+
+fn main():
+    var o = expect_create(1, value::text_value("idle"))
+    o = expect_subscribe(o, 10, log_change)
+    o = expect_subscribe(o, 20, count_change)
+    println("initial: {observable::value_summary(o)} v{observable::version(o)}")
+
+    let update = expect_set(o, value::text_value("busy"))
+    for note in update.notifications:
+        println("notify {note.subscriber_id}: {note.message}")
+    o = update.observable
+
+    var b = expect_begin(o)
+    b = batch::stage(b, value::number_value(1))
+    b = batch::stage(b, value::number_value(2))
+    let batched = expect_commit(b)
+    let batched_o = batched.observable
+    println("batched: {observable::value_summary(batched_o)} v{observable::version(batched_o)}")
+
+    o = expect_unsubscribe(batched_o, expect_token(1, 20))
+    let after = expect_set(o, value::flag_value(true))
+    println("after unsubscribe: {after.notifications.length} notification(s)")
+    o = after.observable
+
+    o = observable::dispose(o)
+    println("disposed: {observable::is_disposed(o)} subscribers: {observable::subscriber_count(o)}")
+    match observable::set(o, value::number_value(9)):
+        Ok(_): println("unexpected update")
+        Err(e): println("update rejected: {e}")

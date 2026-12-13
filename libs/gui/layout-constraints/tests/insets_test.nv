@@ -1,0 +1,67 @@
+//! Inset contract: totals, rectangle deflation/inflation, and overflow edges.
+
+import arithmetic
+import geometry
+import insets
+
+fn expect_int(result: Result<Int, String>, label: String) -> Int:
+    match result:
+        Ok(value): value
+        Err(e): panic("{label}: {e}")
+
+fn expect_rect(result: Result<geometry::Rect, String>, label: String) -> geometry::Rect:
+    match result:
+        Ok(value): value
+        Err(e): panic("{label}: {e}")
+
+main():
+    let padding = insets::insets_each(5, 10, 5, 10)
+    assert(insets::valid_insets(padding), "hand-built insets are valid")
+    assert(expect_int(insets::horizontal(padding), "horizontal") == 20, "horizontal total")
+    assert(expect_int(insets::vertical(padding), "vertical") == 10, "vertical total")
+
+    let area = geometry::rect(10, 20, 100, 50)
+    let inner = expect_rect(insets::deflate_rect(area, padding), "deflate")
+    assert(inner.origin.x == 20 && inner.origin.y == 25, "deflated origin")
+    assert(inner.width == 80 && inner.height == 40, "deflated extent")
+
+    let tiny = geometry::rect(1, 2, 5, 5)
+    let oversized = insets::insets(10)
+    let emptied = expect_rect(insets::deflate_rect(tiny, oversized), "oversized")
+    assert(emptied.origin.x == 11 && emptied.origin.y == 12, "oversized moves origin")
+    assert(emptied.width == 0 && emptied.height == 0, "oversized clamps to zero")
+
+    let outer = expect_rect(insets::inflate_rect(area, padding), "inflate")
+    assert(outer.origin.x == 0 && outer.origin.y == 15, "inflated origin")
+    assert(outer.width == 120 && outer.height == 60, "inflated extent")
+
+    let negative = insets::insets(-1)
+    assert(!insets::valid_insets(negative), "negative insets are invalid")
+    match insets::deflate_rect(area, negative):
+        Ok(_): panic("negative insets must be rejected")
+        Err(e): assert(e.length > 0, "negative insets message")
+
+    let bad_rect = geometry::rect(0, 0, -1, 5)
+    match insets::deflate_rect(bad_rect, padding):
+        Ok(_): panic("negative rect must be rejected")
+        Err(e): assert(e.length > 0, "negative rect message")
+
+    // Origin addition overflow while deflating.
+    let maximum = arithmetic::max_int()
+    let edge = geometry::rect(maximum, 0, 0, 0)
+    match insets::deflate_rect(edge, insets::insets(1)):
+        Ok(_): panic("deflate must detect origin overflow")
+        Err(e): assert(e.length > 0, "deflate overflow message")
+
+    // Origin subtraction underflow while inflating.
+    let minimum = arithmetic::min_int()
+    let low = geometry::rect(minimum, 0, 10, 10)
+    match insets::inflate_rect(low, insets::insets(1)):
+        Ok(_): panic("inflate must detect origin underflow")
+        Err(e): assert(e.length > 0, "inflate underflow message")
+
+    // Extent addition overflow while inflating.
+    let wide = geometry::rect(0, 0, maximum, 0)
+    match insets::inflate_rect(wide, insets::insets(1)):
+        Ok(_): panic("inflate must detect extent overflow")
+        Err(e): assert(e.length > 0, "inflate extent overflow message")

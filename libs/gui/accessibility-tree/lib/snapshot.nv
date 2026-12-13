@@ -1,0 +1,73 @@
+//! Deterministic accessibility tree snapshots.
+//!
+//! One line per node in pre-order (id path order), indented by depth. Every
+//! field is rendered in a fixed order and strings are escaped, so two trees
+//! with the same nodes produce byte-identical output regardless of insertion
+//! order. Snapshots are for logs, golden tests, and diffs; they are not a
+//! parser input.
+
+import gui_widget_core::identity as identity
+import node
+import role
+import tree
+
+/// The whole tree as one newline-separated string (no trailing newline).
+export fn snapshot(source: tree::AccessibilityTree) -> String:
+    var out = ""
+    for line in snapshot_lines(source):
+        if out == "":
+            out = line
+        else:
+            out = out + "\n" + line
+    out
+
+/// One line per node, in pre-order, indented two spaces per depth level.
+export fn snapshot_lines(source: tree::AccessibilityTree) -> [String]:
+    var lines: [String] = []
+    for id in tree::preorder(source):
+        match tree::find(source, id):
+            Some(entry):
+                let line = node_line(entry)
+                lines = list_append_builtin(lines, line)
+            None:
+                lines = lines
+    lines
+
+/// Stable single-node form:
+/// `key role name="..." value="..." states=[...]`.
+export fn node_line(entry: node::AccessibleNode) -> String:
+    let key = identity::id_key(entry.id)
+    let depth = identity::id_depth(entry.id)
+    let padding = indent(depth)
+    let role_text = role::role_name(entry.role)
+    let name = escape(node::accessible_name(entry))
+    let value = escape(entry.value)
+    let states = node::states_describe(entry.states)
+    "{padding}{key} {role_text} name=\"{name}\" value=\"{value}\" states=[{states}]"
+
+fn indent(depth: Int) -> String:
+    var out = ""
+    var i = 0
+    while i < depth:
+        out = out + "  "
+        i = i + 1
+    out
+
+/// Backslash, quote and newline are escaped; everything else is literal.
+fn escape(text: String) -> String:
+    var out = ""
+    var i = 0
+    while i < text.length:
+        let c = text[i]
+        if c == '\\':
+            out = out + "\\\\"
+        else:
+            if c == '"':
+                out = out + "\\\""
+            else:
+                if c == '\n':
+                    out = out + "\\n"
+                else:
+                    out = out + "{c}"
+        i = i + 1
+    out

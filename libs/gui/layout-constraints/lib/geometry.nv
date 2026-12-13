@@ -1,0 +1,78 @@
+//! Renderer-free geometry values: points, sizes, and rectangles.
+//!
+//! A rectangle is an origin plus a non-negative extent. "Valid" means the
+//! extent is non-negative and the far edges do not overflow an `Int`. Zero-size
+//! rectangles are allowed as empty values; operations that need a positive
+//! extent check for it explicitly. Nothing here assumes a coordinate system
+//! beyond "y grows in one documented direction" - that choice belongs to a
+//! renderer or widget package.
+
+import arithmetic
+
+export struct Point:
+    x: Int
+    y: Int
+
+export struct Size:
+    width: Int
+    height: Int
+
+export struct Rect:
+    origin: Point
+    width: Int
+    height: Int
+
+export fn point(x: Int, y: Int) -> Point:
+    Point { x: x, y: y }
+
+export fn size(width: Int, height: Int) -> Size:
+    Size { width: width, height: height }
+
+export fn rect(x: Int, y: Int, width: Int, height: Int) -> Rect:
+    Rect { origin: point(x, y), width: width, height: height }
+
+/// Extents are non-negative; zero is a legal empty size.
+export fn valid_size(value: Size) -> Bool:
+    value.width >= 0 && value.height >= 0
+
+/// Both extents are strictly positive (usable for division or placement).
+export fn positive_size(value: Size) -> Bool:
+    value.width > 0 && value.height > 0
+
+export fn require_size(value: Size) -> Result<Size, String>:
+    if value.width < 0 || value.height < 0:
+        Err("size width and height must be non-negative")
+    else:
+        Ok(value)
+
+/// Non-negative extents whose far edges do not overflow.
+export fn valid_rect(area: Rect) -> Bool:
+    if area.width < 0 || area.height < 0:
+        false
+    else:
+        match arithmetic::checked_add(area.origin.x, area.width):
+            Err(_): false
+            Ok(_):
+                match arithmetic::checked_add(area.origin.y, area.height):
+                    Err(_): false
+                    Ok(_): true
+
+export fn require_rect(area: Rect) -> Result<Rect, String>:
+    if area.width < 0 || area.height < 0:
+        Err("rectangle width and height must be non-negative")
+    else:
+        match arithmetic::checked_add(area.origin.x, area.width):
+            Err(error): Err(error)
+            Ok(_):
+                match arithmetic::checked_add(area.origin.y, area.height):
+                    Err(error): Err(error)
+                    Ok(_): Ok(area)
+
+export fn rect_size(area: Rect) -> Size:
+    Size { width: area.width, height: area.height }
+
+export fn rect_right(area: Rect) -> Result<Int, String>:
+    arithmetic::checked_add(area.origin.x, area.width)
+
+export fn rect_bottom(area: Rect) -> Result<Int, String>:
+    arithmetic::checked_add(area.origin.y, area.height)

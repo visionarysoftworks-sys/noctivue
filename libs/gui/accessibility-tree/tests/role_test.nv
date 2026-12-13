@@ -1,0 +1,28 @@
+//! Accessible role contract: stable names, round trip, and semantic traits.
+
+import role
+
+main():
+    let all = role::all_roles()
+    assert(all.length == 21, "21 accessible roles")
+
+    for item in all:
+        let name = role::role_name(item)
+        match role::role_from_name(name):
+            Ok(parsed):
+                assert(role::role_name(parsed) == name, "name round trip {name}")
+            Err(e):
+                panic("expected {name} to parse: {e}")
+
+    assert(role::role_is_interactive(role::RoleButton), "button is interactive")
+    assert(role::role_is_interactive(role::RoleTextInput), "text input is interactive")
+    assert(!role::role_is_interactive(role::RoleStaticText), "static text is not interactive")
+    assert(role::role_is_container(role::RoleList), "list is a container")
+    assert(role::role_is_container(role::RoleDialog), "dialog is a container")
+    assert(!role::role_is_container(role::RoleButton), "button is not a container")
+
+    match role::role_from_name("nonsense"):
+        Ok(_):
+            panic("unknown role must fail")
+        Err(e):
+            assert(e.length > 0, "unknown role has a message")

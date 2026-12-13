@@ -1,0 +1,16 @@
+//! `gui-theme-engine` 0.0.1 public surface.
+//!
+//! One import exposes the theme namespaces: `color`, `tokens`, `palette`,
+//! `spacing`, `typography`, `state`, `theme`, and `resolve`.
+//! Nothing here assumes a renderer; themes are plain data.
+
+import color
+import tokens
+import palette
+import spacing
+import typography
+import state
+import theme
+import resolve
+
+export *

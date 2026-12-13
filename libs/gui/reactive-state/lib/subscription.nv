@@ -1,0 +1,49 @@
+//! Subscription data: who is listening, and the token that identifies a
+//! listener so it can be removed again.
+//!
+//! Nothing here stores callbacks globally. A `Subscriber` lives inside the
+//! observable that owns it, and a `Subscription` is a plain token the caller
+//! keeps to unsubscribe later.
+
+/// One delivered update. Every field is copyable data, so the same change can
+/// be handed to every subscriber in order without being consumed by the first
+/// one.
+export struct Change:
+    observable_id: Int
+    version: Int
+    old_summary: String
+    new_summary: String
+
+export fn change_eq(a: Change, b: Change) -> Bool:
+    var same = a.observable_id == b.observable_id
+    same = same && a.version == b.version
+    same = same && a.old_summary == b.old_summary
+    same = same && a.new_summary == b.new_summary
+    same
+
+/// A listener: a stable caller-chosen id and a handler that returns a short
+/// diagnostic label. Handlers observe; they cannot mutate the observable.
+export struct Subscriber:
+    id: Int
+    handler: (Change) -> String
+
+/// The token returned by `subscribe` and accepted by `unsubscribe`.
+export struct Subscription:
+    observable_id: Int
+    subscriber_id: Int
+
+/// Build a validated subscription token.
+export fn subscription(observable_id: Int, subscriber_id: Int) -> Result<Subscription, String>:
+    if observable_id < 0:
+        Err("observable id must be non-negative")
+    else:
+        if subscriber_id < 0:
+            Err("subscriber id must be non-negative")
+        else:
+            let token = Subscription {
+                observable_id: observable_id,
+                subscriber_id: subscriber_id,
+            }
+            Ok(token)
+
+export *

@@ -1,0 +1,58 @@
+//! Alignment contract: deterministic offsets, fit checks, and placement.
+
+import align
+import geometry
+
+fn expect_offset(result: Result<Int, String>, label: String) -> Int:
+    match result:
+        Ok(value): value
+        Err(e): panic("{label}: {e}")
+
+fn expect_rect(result: Result<geometry::Rect, String>, label: String) -> geometry::Rect:
+    match result:
+        Ok(value): value
+        Err(e): panic("{label}: {e}")
+
+main():
+    assert(align::align_name(align::Start) == "start", "start name")
+    assert(align::align_name(align::Center) == "center", "center name")
+    assert(align::align_name(align::End) == "end", "end name")
+
+    assert(expect_offset(align::align_offset(10, 4, align::Start), "start") == 0, "start at zero")
+    assert(expect_offset(align::align_offset(10, 4, align::Center), "center") == 3, "center floors")
+    assert(expect_offset(align::align_offset(10, 4, align::End), "end") == 6, "end flush")
+
+    assert(expect_offset(align::align_offset(11, 4, align::Center), "center odd") == 3, "odd remainder stays on start")
+    assert(expect_offset(align::align_offset(0, 0, align::Center), "center empty") == 0, "empty centers at zero")
+    assert(expect_offset(align::align_offset(0, 0, align::End), "end empty") == 0, "empty ends at zero")
+
+    match align::align_offset(10, 11, align::Center):
+        Ok(_): panic("oversized extent must be rejected")
+        Err(e): assert(e.length > 0, "oversized extent message")
+    match align::align_offset(-1, 0, align::Start):
+        Ok(_): panic("negative available space must be rejected")
+        Err(e): assert(e.length > 0, "negative available message")
+    match align::align_offset(10, -1, align::Start):
+        Ok(_): panic("negative extent must be rejected")
+        Err(e): assert(e.length > 0, "negative extent message")
+
+    let area = geometry::rect(100, 200, 50, 30)
+    let child = geometry::size(10, 10)
+    let centered = expect_rect(align::place(area, child, align::Center, align::Center), "place center")
+    assert(centered.origin.x == 120 && centered.origin.y == 210, "centered origin")
+    assert(centered.width == 10 && centered.height == 10, "child extent kept")
+
+    let corner = expect_rect(align::place(area, child, align::End, align::Start), "place corner")
+    assert(corner.origin.x == 140 && corner.origin.y == 200, "corner origin")
+
+    let empty_area = geometry::rect(5, 6, 0, 0)
+    let empty_child = geometry::size(0, 0)
+    let zero = expect_rect(align::place(empty_area, empty_child, align::Center, align::Center), "place empty")
+    assert(zero.origin.x == 5 && zero.origin.y == 6, "zero area keeps origin")
+
+    match align::place(area, geometry::size(51, 10), align::Start, align::Start):
+        Ok(_): panic("too-wide child must be rejected")
+        Err(e): assert(e.length > 0, "too-wide child message")
+    match align::place(area, geometry::size(10, 10), align::Start, align::Start):
+        Ok(_): assert(true, "fitting child is accepted")
+        Err(e): panic("expected placement: {e}")

@@ -1,0 +1,119 @@
+//! Semantic color palettes for light and dark surfaces.
+//!
+//! A palette is plain data with no renderer assumptions. The built-in
+//! palettes are constants; an invalid built-in channel is a programming error
+//! and panics, while user colors go through [`color::rgba`] and get a `Result`.
+
+import color
+import tokens
+
+export struct Palette:
+    background: color::Color
+    surface: color::Color
+    foreground: color::Color
+    muted: color::Color
+    accent: color::Color
+    border: color::Color
+    danger: color::Color
+    success: color::Color
+    warning: color::Color
+    focus: color::Color
+
+fn expect_rgb(red: Int, green: Int, blue: Int) -> color::Color:
+    match color::rgb(red, green, blue):
+        Ok(value): value
+        Err(e): panic("invalid built-in palette color: {e}")
+
+export fn light_palette() -> Palette:
+    Palette {
+        background: expect_rgb(250, 250, 252),
+        surface: expect_rgb(255, 255, 255),
+        foreground: expect_rgb(32, 34, 38),
+        muted: expect_rgb(100, 105, 114),
+        accent: expect_rgb(40, 110, 220),
+        border: expect_rgb(190, 192, 198),
+        danger: expect_rgb(180, 35, 45),
+        success: expect_rgb(30, 125, 75),
+        warning: expect_rgb(155, 95, 10),
+        focus: expect_rgb(20, 90, 200),
+    }
+
+export fn dark_palette() -> Palette:
+    Palette {
+        background: expect_rgb(24, 26, 30),
+        surface: expect_rgb(34, 38, 44),
+        foreground: expect_rgb(230, 232, 235),
+        muted: expect_rgb(160, 166, 176),
+        accent: expect_rgb(90, 160, 255),
+        border: expect_rgb(70, 74, 82),
+        danger: expect_rgb(255, 105, 115),
+        success: expect_rgb(90, 200, 140),
+        warning: expect_rgb(245, 190, 80),
+        focus: expect_rgb(120, 180, 255),
+    }
+
+/// Palette names in the fixed order used by [`palette_tokens`].
+export fn palette_names() -> [String]:
+    [
+        "background",
+        "surface",
+        "foreground",
+        "muted",
+        "accent",
+        "border",
+        "danger",
+        "success",
+        "warning",
+        "focus",
+    ]
+
+/// One color by name, or an error naming the unknown color.
+export fn palette_named(palette: Palette, name: String) -> Result<color::Color, String>:
+    if name == "background":
+        Ok(palette.background)
+    else:
+        if name == "surface":
+            Ok(palette.surface)
+        else:
+            if name == "foreground":
+                Ok(palette.foreground)
+            else:
+                if name == "muted":
+                    Ok(palette.muted)
+                else:
+                    if name == "accent":
+                        Ok(palette.accent)
+                    else:
+                        if name == "border":
+                            Ok(palette.border)
+                        else:
+                            if name == "danger":
+                                Ok(palette.danger)
+                            else:
+                                if name == "success":
+                                    Ok(palette.success)
+                                else:
+                                    if name == "warning":
+                                        Ok(palette.warning)
+                                    else:
+                                        if name == "focus":
+                                            Ok(palette.focus)
+                                        else:
+                                            Err("unknown palette color `{name}`")
+
+/// The palette as `color.<name>` tokens.
+export fn palette_tokens(palette: Palette) -> [tokens::Token]:
+    [
+        tokens::color_token("color.background", palette.background),
+        tokens::color_token("color.surface", palette.surface),
+        tokens::color_token("color.foreground", palette.foreground),
+        tokens::color_token("color.muted", palette.muted),
+        tokens::color_token("color.accent", palette.accent),
+        tokens::color_token("color.border", palette.border),
+        tokens::color_token("color.danger", palette.danger),
+        tokens::color_token("color.success", palette.success),
+        tokens::color_token("color.warning", palette.warning),
+        tokens::color_token("color.focus", palette.focus),
+    ]
+
+export *

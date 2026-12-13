@@ -1,0 +1,60 @@
+//! Bridge from the neutral accessible role to the native GUI library's
+//! `AccessibilityRole` (and back).
+//!
+//! This module imports `gui::widget` and nothing from widget-core's semantics.
+//! See [`bridge`] for the widget-core side and the flat-namespace caveat.
+
+import role
+import gui::widget as native_gui
+
+export fn to_native(value: role::AccessibleRole) -> native_gui::AccessibilityRole:
+    match value:
+        RoleGeneric: GenericControl
+        RoleButton: PushButton
+        RoleLink: Link
+        RoleCheckBox: CheckBoxRole
+        RoleRadioButton: RadioButtonRole
+        RoleSwitch: SwitchRole
+        RoleSlider: SliderRole
+        RoleComboBox: ComboBox
+        RoleTextInput: EditableText
+        RoleStaticText: StaticText
+        RoleHeading: HeadingRole
+        RoleList: ListRole
+        RoleListItem: ListItemRole
+        RoleTable: Table
+        RoleColumnHeader: ColumnHeader
+        RoleTab: TabRole
+        RoleMenuItem: MenuItemRole
+        RoleDialog: DialogRole
+        RoleAlert: AlertRole
+        RoleProgress: ProgressIndicator
+        RoleImage: ImageRole
+
+export fn from_native(value: native_gui::AccessibilityRole) -> role::AccessibleRole:
+    match value:
+        GenericControl: role::RoleGeneric
+        StaticText: role::RoleStaticText
+        HeadingRole: role::RoleHeading
+        EditableText: role::RoleTextInput
+        PushButton: role::RoleButton
+        Link: role::RoleLink
+        CheckBoxRole: role::RoleCheckBox
+        RadioButtonRole: role::RoleRadioButton
+        SwitchRole: role::RoleSwitch
+        SliderRole: role::RoleSlider
+        ComboBox: role::RoleComboBox
+        ListRole: role::RoleList
+        ListItemRole: role::RoleListItem
+        Table: role::RoleTable
+        ColumnHeader: role::RoleColumnHeader
+        TabRole: role::RoleTab
+        MenuItemRole: role::RoleMenuItem
+        DialogRole: role::RoleDialog
+        AlertRole: role::RoleAlert
+        ProgressIndicator: role::RoleProgress
+        ImageRole: role::RoleImage
+
+/// The native display name for a neutral role, for logs and tests.
+export fn native_role_name(value: role::AccessibleRole) -> String:
+    native_gui::accessibility_role_name(to_native(value))

@@ -1,0 +1,110 @@
+//! Propagation and cancellation: stop ends delivery, cancel prevents the
+//! default, and the two are independent.
+
+import event
+import path
+import phase
+import route
+
+fn expect_child(parent: path::RoutePath, slot: Int) -> path::RoutePath:
+    match path::child_path(parent, slot):
+        Ok(id): id
+        Err(e): panic("expected child path: {e}")
+
+fn listener(id: String, at: path::RoutePath, when: phase::Phase, behavior: route::Disposition) -> route::Listener:
+    route::Listener { id: id, path: at, phase: when, disposition: behavior }
+
+fn press() -> event::Event:
+    event::pointer_pressed(1, 2, event::Primary)
+
+fn main():
+    let root = path::root_path()
+    let panel = expect_child(root, 0)
+    let button = expect_child(panel, 1)
+
+    // Full path: capture root, capture panel, target button, bubble panel,
+    // bubble root.
+    let full = [
+        listener("root.capture", path::path_copy(root), phase::Capture, route::Pass),
+        listener("panel.capture", path::path_copy(panel), phase::Capture, route::Pass),
+        listener("button.target", path::path_copy(button), phase::Target, route::Pass),
+        listener("panel.bubble", path::path_copy(panel), phase::Bubble, route::Pass),
+        listener("root.bubble", path::path_copy(root), phase::Bubble, route::Pass),
+    ]
+    let report = route::dispatch(press(), path::path_copy(button), full)
+    let expected = "capture:/#root.capture;capture:/0#panel.capture;target:/0/1#button.target;bubble:/0#panel.bubble;bubble:/#root.bubble"
+    assert(route::report_describe(report) == expected, "capture then target then bubble")
+    assert(route::report_handled(report), "handled")
+    assert(route::report_delivery_count(report) == 5, "five deliveries")
+    assert(!report.stopped, "not stopped")
+    assert(!report.cancelled, "not cancelled")
+    assert(report.completed, "completed")
+    assert(report.event_name == "pointer.pressed", "report event name")
+
+    // Stop in capture prevents target and bubble.
+    let stop_capture = [
+        listener("root.capture", path::path_copy(root), phase::Capture, route::Stop),
+        listener("button.target", path::path_copy(button), phase::Target, route::Pass),
+    ]
+    let stopped = route::dispatch(press(), path::path_copy(button), stop_capture)
+    assert(route::report_describe(stopped) == "capture:/#root.capture", "stop ends delivery")
+    assert(stopped.stopped, "stopped flag")
+    assert(!stopped.completed, "stop is not completed")
+    assert(!stopped.cancelled, "stop does not cancel")
+
+    // Cancel does not stop: target runs, default is prevented.
+    let cancel_capture = [
+        listener("root.capture", path::path_copy(root), phase::Capture, route::Cancel),
+        listener("button.target", path::path_copy(button), phase::Target, route::Pass),
+    ]
+    let cancelled = route::dispatch(press(), path::path_copy(button), cancel_capture)
+    assert(route::report_delivery_count(cancelled) == 2, "cancel keeps propagating")
+    assert(cancelled.cancelled, "cancelled flag")
+    assert(!cancelled.stopped, "cancel does not stop")
+    assert(cancelled.completed, "cancel completes")
+
+    // StopCancel does both.
+    let both = [listener("root.capture", path::path_copy(root), phase::Capture, route::StopCancel)]
+    let both_report = route::dispatch(press(), path::path_copy(button), both)
+    assert(both_report.stopped, "stop-cancel stops")
+    assert(both_report.cancelled, "stop-cancel cancels")
+
+    // Unhandled: no listeners at all.
+    let unhandled = route::dispatch(press(), path::path_copy(button), [])
+    assert(!route::report_handled(unhandled), "unhandled")
+    assert(route::report_delivery_count(unhandled) == 0, "no deliveries")
+    assert(unhandled.completed, "unhandled still completes")
+    assert(!unhandled.stopped, "unhandled is not stopped")
+    assert(!unhandled.cancelled, "unhandled is not cancelled")
+
+    // A listener registered for the wrong phase or path is never delivered.
+    let misplaced = [
+        listener("panel.target", path::path_copy(panel), phase::Target, route::Pass),
+        listener("root.target", path::path_copy(root), phase::Target, route::Pass),
+        listener("button.bubble", path::path_copy(button), phase::Bubble, route::Pass),
+    ]
+    let misplaced_report = route::dispatch(press(), path::path_copy(button), misplaced)
+    assert(route::report_delivery_count(misplaced_report) == 0, "misplaced listeners are not delivered")
+
+    // Registration order is delivery order within one step.
+    let ordered = [
+        listener("first", path::path_copy(root), phase::Target, route::Pass),
+        listener("second", path::path_copy(root), phase::Target, route::Pass),
+    ]
+    let root_report = route::dispatch(press(), path::path_copy(root), ordered)
+    assert(route::report_describe(root_report) == "target:/#first;target:/#second", "registration order")
+
+    // Stop in the middle keeps earlier deliveries but ends later ones.
+    let mixed = [
+        listener("first", path::path_copy(root), phase::Target, route::Pass),
+        listener("second", path::path_copy(root), phase::Target, route::Stop),
+        listener("third", path::path_copy(root), phase::Target, route::Pass),
+    ]
+    let mixed_report = route::dispatch(press(), path::path_copy(root), mixed)
+    assert(route::report_describe(mixed_report) == "target:/#first;target:/#second", "stop skips later listeners")
+
+    // Delivered ids are exposed in order.
+    let ids = route::report_listener_ids(mixed_report)
+    assert(ids.length == 2, "two delivered ids")
+    assert(ids[0] == "first", "first id")
+    assert(ids[1] == "second", "second id")

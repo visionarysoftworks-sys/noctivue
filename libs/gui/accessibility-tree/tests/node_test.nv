@@ -1,0 +1,43 @@
+//! Accessible node contract: name fallback and stable state exposure.
+
+import gui_widget_core::identity as identity
+import node
+import role
+
+main():
+    let id = identity::root_id()
+
+    let defaults = node::default_states()
+    assert(defaults.enabled, "enabled by default")
+    assert(defaults.visible, "visible by default")
+    assert(!defaults.focusable, "not focusable by default")
+    assert(node::states_describe(defaults) == "enabled,visible", "describe defaults")
+
+    let interactive = node::interactive_states()
+    assert(interactive.focusable, "interactive is focusable")
+    assert(
+        node::states_describe(interactive) == "enabled,visible,focusable",
+        "describe interactive",
+    )
+
+    // Explicit name wins over value.
+    let named = node::node(id, role::RoleButton, "Save", "draft", defaults)
+    assert(node::accessible_name(named) == "Save", "explicit name wins")
+    assert(node::has_explicit_name(named), "explicit name is reported")
+    assert(node::has_descriptive_name(named), "name is descriptive")
+
+    // Empty name falls back to value.
+    let valued = node::node(id, role::RoleButton, "", "typed", defaults)
+    assert(node::accessible_name(valued) == "typed", "value fallback")
+    assert(!node::has_explicit_name(valued), "no explicit name")
+    assert(node::has_descriptive_name(valued), "value is descriptive")
+
+    // Empty name and value fall back to the role name, so it is never empty.
+    let bare = node::simple_node(id, role::RoleSlider, "")
+    assert(node::accessible_name(bare) == "slider", "role fallback")
+    assert(!node::has_descriptive_name(bare), "role fallback is not descriptive")
+
+    // Structural equality is field by field.
+    assert(node::states_equal(defaults, node::default_states()), "equal defaults")
+    assert(!node::states_equal(defaults, interactive), "different states")
+    assert(identity::id_eq(node::id_of(bare), id), "id is preserved")

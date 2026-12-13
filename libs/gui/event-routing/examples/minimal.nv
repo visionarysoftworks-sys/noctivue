@@ -1,0 +1,48 @@
+//! Minimal event-routing usage: build a widget path, register listeners,
+//! dispatch a pointer press, and print the deterministic report.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import event
+import path
+import phase
+import route
+
+fn expect_child(parent: path::RoutePath, slot: Int) -> path::RoutePath:
+    match path::child_path(parent, slot):
+        Ok(child): child
+        Err(e): panic("expected child: {e}")
+
+fn listener(id: String, at: path::RoutePath, when: phase::Phase, behavior: route::Disposition) -> route::Listener:
+    route::Listener { id: id, path: at, phase: when, disposition: behavior }
+
+fn main():
+    let root = path::root_path()
+    let panel = expect_child(root, 0)
+    let button = expect_child(panel, 1)
+
+    let target = path::path_key(button)
+    println("target: {target}")
+    let plan = route::route_plan(path::path_copy(button))
+    let plan_key = route::route_plan_key(plan)
+    println("plan: {plan_key}")
+
+    let listeners = [
+        listener("window.capture", path::path_copy(root), phase::Capture, route::Pass),
+        listener("panel.capture", path::path_copy(panel), phase::Capture, route::Pass),
+        listener("button.press", path::path_copy(button), phase::Target, route::Cancel),
+        listener("panel.bubble", path::path_copy(panel), phase::Bubble, route::Stop),
+        listener("window.bubble", path::path_copy(root), phase::Bubble, route::Pass),
+    ]
+
+    let pressed = event::pointer_pressed(12, 34, event::Primary)
+    let described = event::event_describe(pressed)
+    println("event: {described}")
+
+    let report = route::dispatch(pressed, path::path_copy(button), listeners)
+    let delivered = route::report_describe(report)
+    println("delivered: {delivered}")
+    let count = route::report_delivery_count(report)
+    println("deliveries: {count}")
+    println("stopped: {report.stopped}")
+    println("cancelled: {report.cancelled}")
+    println("completed: {report.completed}")

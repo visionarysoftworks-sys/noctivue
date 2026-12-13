@@ -1,0 +1,12 @@
+//! `gui_reactive_state` 0.0.1 public surface.
+//!
+//! One import exposes `value`, `subscription`, `observable`, and `batch`.
+//! Everything is explicit data: no global registry, no renderer, no hidden
+//! identity counter.
+
+import value
+import subscription
+import observable
+import batch
+
+export *

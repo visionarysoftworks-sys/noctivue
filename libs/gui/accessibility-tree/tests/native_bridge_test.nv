@@ -1,0 +1,42 @@
+//! Native bridge: every native accessibility role maps both ways, and every
+//! neutral role round trips through the native enum.
+//! This file links the native GUI library only (no widget-core semantics).
+
+import gui::widget as native_gui
+import native_bridge
+import role
+
+fn check_native(value: native_gui::AccessibilityRole):
+    let accessible = native_bridge::from_native(value)
+    let expected = native_gui::accessibility_role_name(value)
+    let actual = native_bridge::native_role_name(accessible)
+    assert(actual == expected, "native role `{expected}` maps to `{actual}`")
+    let back = native_bridge::to_native(accessible)
+    let round = native_gui::accessibility_role_name(back)
+    assert(round == expected, "native role `{expected}` round trips as `{round}`")
+
+main():
+    let all = [
+        native_gui::GenericControl, native_gui::StaticText, native_gui::HeadingRole,
+        native_gui::EditableText, native_gui::PushButton, native_gui::Link,
+        native_gui::CheckBoxRole, native_gui::RadioButtonRole, native_gui::SwitchRole,
+        native_gui::SliderRole, native_gui::ComboBox, native_gui::ListRole,
+        native_gui::ListItemRole, native_gui::Table, native_gui::ColumnHeader,
+        native_gui::TabRole, native_gui::MenuItemRole, native_gui::DialogRole,
+        native_gui::AlertRole, native_gui::ProgressIndicator, native_gui::ImageRole,
+    ]
+    assert(all.length == 21, "21 native roles")
+    for item in all:
+        check_native(item)
+
+    for item in role::all_roles():
+        let native_role = native_bridge::to_native(item)
+        let back = native_bridge::from_native(native_role)
+        let expected = role::role_name(item)
+        let actual = role::role_name(back)
+        assert(actual == expected, "neutral role `{expected}` round trips as `{actual}`")
+
+    assert(native_bridge::native_role_name(role::RoleButton) == "PushButton", "button")
+    assert(native_bridge::native_role_name(role::RoleHeading) == "Heading", "heading")
+    assert(native_bridge::native_role_name(role::RoleTextInput) == "EditableText", "text input")
+    assert(native_bridge::native_role_name(role::RoleProgress) == "ProgressIndicator", "progress")

@@ -1,0 +1,129 @@
+//! RGBA color values with validated 8-bit channels and hex round-tripping.
+//!
+//! A `Color` is plain data. Constructors return `Result` instead of clamping,
+//! so an out-of-range channel cannot silently become a color. `mix` is the one
+//! exception: it is a convex blend, so validated inputs and a clamped
+//! percentage keep every channel in range by construction.
+
+export struct Color:
+    red: Int
+    green: Int
+    blue: Int
+    alpha: Int
+
+/// Largest valid channel value.
+export fn channel_max() -> Int:
+    255
+
+/// True for `0..=255` inclusive.
+export fn channel_valid(value: Int) -> Bool:
+    value >= 0 && value <= channel_max()
+
+fn channel_error(name: String, value: Int) -> String:
+    "color channel `{name}` must be in 0..=255, got {value}"
+
+/// Validate all four channels (red, green, blue, alpha) in that fixed order.
+export fn rgba(red: Int, green: Int, blue: Int, alpha: Int) -> Result<Color, String>:
+    if !channel_valid(red):
+        Err(channel_error("red", red))
+    else:
+        if !channel_valid(green):
+            Err(channel_error("green", green))
+        else:
+            if !channel_valid(blue):
+                Err(channel_error("blue", blue))
+            else:
+                if !channel_valid(alpha):
+                    Err(channel_error("alpha", alpha))
+                else:
+                    Ok(Color { red: red, green: green, blue: blue, alpha: alpha })
+
+/// Opaque color: alpha is 255.
+export fn rgb(red: Int, green: Int, blue: Int) -> Result<Color, String>:
+    rgba(red, green, blue, 255)
+
+/// Replace the alpha channel; the color channels stay validated.
+export fn with_alpha(value: Color, alpha: Int) -> Result<Color, String>:
+    rgba(value.red, value.green, value.blue, alpha)
+
+/// Structural equality (the language has no `==` for structs).
+export fn color_eq(a: Color, b: Color) -> Bool:
+    a.red == b.red && a.green == b.green && a.blue == b.blue && a.alpha == b.alpha
+
+fn mix_channel(a: Int, b: Int, percent: Int) -> Int:
+    a + (b - a) * percent / 100
+
+/// Convex blend: 0 keeps `a`, 100 keeps `b`. `percent` is clamped to `0..=100`,
+/// so the result is always a valid color.
+export fn mix(a: Color, b: Color, percent: Int) -> Color:
+    var p = percent
+    if p < 0:
+        p = 0
+    if p > 100:
+        p = 100
+    Color {
+        red: mix_channel(a.red, b.red, p),
+        green: mix_channel(a.green, b.green, p),
+        blue: mix_channel(a.blue, b.blue, p),
+        alpha: mix_channel(a.alpha, b.alpha, p),
+    }
+
+fn hex_digit(value: Int) -> Char:
+    let digits = "0123456789abcdef"
+    digits[value]
+
+fn hex_byte(value: Int) -> String:
+    let high = hex_digit(value / 16)
+    let low = hex_digit(value % 16)
+    "{high}{low}"
+
+/// `#rrggbb` for opaque colors, `#rrggbbaa` otherwise. Round-trips through
+/// [`from_hex`].
+export fn to_hex(value: Color) -> String:
+    let body = "#" + hex_byte(value.red) + hex_byte(value.green) + hex_byte(value.blue)
+    if value.alpha == 255:
+        body
+    else:
+        body + hex_byte(value.alpha)
+
+/// Value of one hex digit, or -1 when `c` is not a hex digit.
+fn hex_value(c: Char) -> Int:
+    let lower = "0123456789abcdef"
+    let upper = "0123456789ABCDEF"
+    var found = -1
+    var i = 0
+    while i < lower.length:
+        if lower[i] == c:
+            found = i
+        if upper[i] == c:
+            found = i
+        i = i + 1
+    found
+
+/// Parse `#rrggbb` or `#rrggbbaa`. Rejects a wrong length, a missing `#`, and
+/// any non-hex digit.
+export fn from_hex(text: String) -> Result<Color, String>:
+    if text.length != 7 && text.length != 9:
+        Err("color hex must be `#rrggbb` or `#rrggbbaa`, got `{text}`")
+    else:
+        if text[0] != '#':
+            Err("color hex must start with `#`, got `{text}`")
+        else:
+            var bad = false
+            var i = 1
+            while i < text.length:
+                if hex_value(text[i]) < 0:
+                    bad = true
+                i = i + 1
+            if bad:
+                Err("color hex `{text}` contains a non-hex digit")
+            else:
+                let red = hex_value(text[1]) * 16 + hex_value(text[2])
+                let green = hex_value(text[3]) * 16 + hex_value(text[4])
+                let blue = hex_value(text[5]) * 16 + hex_value(text[6])
+                var alpha = 255
+                if text.length == 9:
+                    alpha = hex_value(text[7]) * 16 + hex_value(text[8])
+                Ok(Color { red: red, green: green, blue: blue, alpha: alpha })
+
+export *

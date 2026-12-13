@@ -1,0 +1,64 @@
+//! Property bag contract: stable order, replace-in-place, typed accessors.
+
+import properties
+import identity
+
+main():
+    var props = properties::empty_properties()
+    assert(properties::property_count(props) == 0, "empty bag")
+
+    props = properties::set_property(props, properties::text_property(properties::Label, "Submit"))
+    props = properties::set_property(props, properties::flag_property(properties::Enabled, true))
+    props = properties::set_property(props, properties::number_property(properties::SelectedIndex, 2))
+    assert(properties::property_count(props) == 3, "three properties")
+
+    // Replace in place keeps position.
+    props = properties::set_property(props, properties::text_property(properties::Label, "Cancel"))
+    assert(properties::property_count(props) == 3, "replace does not grow")
+    let names = properties::property_names(props)
+    assert(names[0] == "label", "label stays first")
+    match properties::property_text(props, properties::Label):
+        Some(text): assert(text == "Cancel", "replaced text")
+        None: panic("label must exist")
+
+    // Typed accessors refuse the wrong kind.
+    match properties::property_flag(props, properties::Label):
+        Some(_): panic("label is not a flag")
+        None: assert(true, "label is not a flag")
+    match properties::property_number(props, properties::SelectedIndex):
+        Some(number): assert(number == 2, "selected index")
+        None: panic("selected index must exist")
+
+    // Identity values compare structurally.
+    let id = identity::root_id()
+    props = properties::set_property(props, properties::identity_property(properties::Name, id))
+    match properties::property_identity(props, properties::Name):
+        Some(found): assert(identity::id_eq(found, id), "identity round trip")
+        None: panic("identity must exist")
+
+    // Custom properties are keyed by name.
+    props = properties::set_property(props, properties::custom_text_property("tooltip", "hi"))
+    props = properties::set_property(props, properties::custom_text_property("tooltip", "bye"))
+    assert(properties::property_count(props) == 5, "custom replace")
+    match properties::find_custom(props, "tooltip"):
+        Some(custom):
+            match custom.value:
+                Text(text): assert(text == "bye", "custom replaced")
+                _: panic("custom must be text")
+        None: panic("custom must exist")
+
+    // Removal and merge.
+    let removed = properties::remove_property(props, properties::Enabled)
+    assert(!properties::has_property(removed, properties::Enabled), "enabled removed")
+    let merged = properties::merge_properties(removed, [properties::flag_property(properties::Visible, true)])
+    assert(properties::has_property(merged, properties::Visible), "merged visible")
+
+    // Equality is structural.
+    let a = properties::text_property(properties::Label, "x")
+    let b = properties::text_property(properties::Label, "x")
+    let c = properties::text_property(properties::Label, "y")
+    assert(properties::property_eq(a, b), "equal properties")
+    assert(!properties::property_eq(a, c), "different values differ")
+
+    // No hidden state: the original bag is unchanged by later edits.
+    assert(properties::property_count(props) == 5, "original bag unchanged")

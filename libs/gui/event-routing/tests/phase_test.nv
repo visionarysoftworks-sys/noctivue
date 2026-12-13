@@ -1,0 +1,36 @@
+//! Propagation phases: total ranking, names, predicates, and copies.
+
+import phase
+
+fn check_round_trip(value: phase::Phase):
+    let name = phase::phase_name(value)
+    match phase::phase_from_name(name):
+        Ok(parsed): assert(phase::phase_name(parsed) == name, "phase round trip {name}")
+        Err(e): panic("expected {name} to parse: {e}")
+
+fn main():
+    let all = [phase::Capture, phase::Target, phase::Bubble]
+    for value in all:
+        check_round_trip(value)
+
+    assert(phase::phase_rank(phase::Capture) == 0, "capture rank")
+    assert(phase::phase_rank(phase::Target) == 1, "target rank")
+    assert(phase::phase_rank(phase::Bubble) == 2, "bubble rank")
+
+    assert(phase::phase_is_capture(phase::Capture), "capture predicate")
+    assert(!phase::phase_is_capture(phase::Bubble), "bubble is not capture")
+    assert(phase::phase_is_target(phase::Target), "target predicate")
+    assert(!phase::phase_is_target(phase::Capture), "capture is not target")
+    assert(phase::phase_is_bubble(phase::Bubble), "bubble predicate")
+    assert(!phase::phase_is_bubble(phase::Target), "target is not bubble")
+
+    assert(phase::phase_eq(phase::Capture, phase::Capture), "phase equality")
+    assert(!phase::phase_eq(phase::Capture, phase::Bubble), "phase inequality")
+
+    let copy = phase::phase_copy(phase::Target)
+    assert(phase::phase_eq(copy, phase::Target), "phase copy")
+    assert(phase::phase_eq(phase::Target, phase::Target), "phase remains usable after copy")
+
+    match phase::phase_from_name("sideways"):
+        Ok(_): panic("unknown phase must fail")
+        Err(e): assert(e.length > 0, "unknown phase message")

@@ -1,0 +1,47 @@
+//! Minimal theme-engine usage: resolve tokens, read a state color, and apply
+//! an override. Run from the package root: `noct run examples/minimal.nv`.
+
+import color
+import resolve
+import state
+import theme
+import tokens
+
+fn expect_color(value: theme::Theme, name: String) -> color::Color:
+    match resolve::resolve_color(value, name):
+        Ok(c): c
+        Err(e): panic("expected {name}: {e}")
+
+fn main():
+    let light = theme::light_theme()
+    let dark = theme::dark_theme()
+    let light_count = theme::theme_token_count(light)
+    let dark_count = theme::theme_token_count(dark)
+    println("tokens: light={light_count} dark={dark_count}")
+
+    let background = expect_color(light, "color.background")
+    let background_hex = color::to_hex(background)
+    let accent = expect_color(light, "color.accent")
+    let accent_hex = color::to_hex(accent)
+    let dark_accent = expect_color(dark, "color.accent")
+    let dark_accent_hex = color::to_hex(dark_accent)
+    println("light background: {background_hex}")
+    println("light accent: {accent_hex}")
+    println("dark accent: {dark_accent_hex}")
+
+    match resolve::resolve_length(light, "spacing.md"):
+        Ok(space): println("spacing md: {space}")
+        Err(e): println("spacing md missing: {e}")
+
+    match resolve::resolve_state_color(light, "color.accent", state::Hovered):
+        Ok(hovered):
+            let hovered_hex = color::to_hex(hovered)
+            println("accent hovered: {hovered_hex}")
+        Err(e): println("hovered missing: {e}")
+
+    match color::rgb(255, 0, 0):
+        Ok(red):
+            let overridden = theme::with_override(light, tokens::color_token("color.accent", red))
+            let overridden_hex = color::to_hex(expect_color(overridden, "color.accent"))
+            println("accent overridden: {overridden_hex}")
+        Err(e): println("invalid override: {e}")

@@ -1,0 +1,59 @@
+//! Identity contract: deterministic paths, parent/slot, ordering, keys.
+
+import identity
+
+fn expect_ok_child(parent: identity::WidgetId, slot: Int) -> identity::WidgetId:
+    match identity::child_id(parent, slot):
+        Ok(id): id
+        Err(e): panic("expected child id: {e}")
+
+fn check_round_trip(id: identity::WidgetId):
+    let key = identity::id_key(id)
+    match identity::parse_key(key):
+        Ok(parsed): assert(identity::id_eq(parsed, id), "round trip of {key}")
+        Err(e): panic("expected {key} to parse: {e}")
+
+main():
+    let root = identity::root_id()
+    assert(identity::id_is_root(root), "root is root")
+    assert(identity::id_depth(root) == 0, "root depth")
+    assert(identity::id_key(root) == "/", "root key")
+
+    let a = expect_ok_child(root, 0)
+    let b = expect_ok_child(root, 2)
+    let c = expect_ok_child(a, 3)
+    assert(identity::id_depth(c) == 2, "depth of /0/3")
+    assert(identity::id_key(c) == "/0/3", "key of /0/3")
+
+    match identity::id_parent(c):
+        Some(p): assert(identity::id_eq(p, a), "parent of /0/3 is /0")
+        None: panic("expected a parent")
+    match identity::id_slot(c):
+        Some(s): assert(s == 3, "slot of /0/3")
+        None: panic("expected a slot")
+    match identity::id_parent(root):
+        Some(_): panic("root has no parent")
+        None: assert(true, "root has no parent")
+
+    assert(!identity::id_eq(a, b), "different ids differ")
+    assert(identity::id_eq(a, expect_ok_child(root, 0)), "same path same id")
+    assert(identity::id_precedes(a, b), "/0 precedes /2")
+    assert(identity::id_precedes(a, c), "/0 precedes /0/3")
+    assert(!identity::id_precedes(c, a), "order is strict")
+
+    check_round_trip(root)
+    check_round_trip(a)
+    check_round_trip(c)
+
+    match identity::child_id(root, -1):
+        Ok(_): panic("negative slot must fail")
+        Err(e): assert(e.length > 0, "negative slot message")
+    match identity::parse_key("/0//2"):
+        Ok(_): panic("empty segment must fail")
+        Err(e): assert(e.length > 0, "empty segment message")
+    match identity::parse_key("/01"):
+        Ok(_): panic("leading zero must fail")
+        Err(e): assert(e.length > 0, "leading zero message")
+    match identity::parse_key("0/1"):
+        Ok(_): panic("missing slash must fail")
+        Err(e): assert(e.length > 0, "missing slash message")

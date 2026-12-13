@@ -1,0 +1,211 @@
+//! Capture/target/bubble routing over a widget path.
+//!
+//! `route_plan` is pure and deterministic: capture runs from the root down to
+//! the target's parent, the target is delivered once, and bubble runs from the
+//! parent back up to the root. `dispatch` delivers registered listeners in plan
+//! order and, within one step, in registration order.
+//!
+//! `Stop` ends propagation immediately; `Cancel` prevents the default action.
+//! They are independent: a cancelled event still bubbles, and a stopped event
+//! keeps its default unless it was also cancelled. Nothing is global:
+//! listeners, the propagation state, and the report are explicit values.
+
+import event
+import path
+import phase
+
+export struct RouteStep:
+    phase: phase::Phase
+    path: path::RoutePath
+
+fn expect_prefix(target: path::RoutePath, depth: Int) -> path::RoutePath:
+    match path::path_prefix_of(target, depth):
+        Ok(prefix): prefix
+        Err(e): panic("route prefix out of range: {e}")
+
+/// The deterministic delivery order for `target`: capture ancestors, target,
+/// then bubble ancestors.
+export fn route_plan(target: path::RoutePath) -> [RouteStep]:
+    var steps: [RouteStep] = []
+    let depth = path::path_depth(target)
+    var d = 0
+    while d < depth:
+        let ancestor = expect_prefix(target, d)
+        let step = RouteStep { phase: phase::Capture, path: ancestor }
+        steps = list_append_builtin(steps, step)
+        d = d + 1
+    let target_path = expect_prefix(target, depth)
+    let target_step = RouteStep { phase: phase::Target, path: target_path }
+    steps = list_append_builtin(steps, target_step)
+    var b = depth - 1
+    while b >= 0:
+        let ancestor = expect_prefix(target, b)
+        let step = RouteStep { phase: phase::Bubble, path: ancestor }
+        steps = list_append_builtin(steps, step)
+        b = b - 1
+    steps
+
+export fn route_step_key(step: RouteStep) -> String:
+    phase::phase_name(step.phase) + ":" + path::path_key(step.path)
+
+/// One-line plan description: `capture:/,target:/0/1,bubble:/0,bubble:/`.
+export fn route_plan_key(plan: [RouteStep]) -> String:
+    var out = ""
+    for step in plan:
+        let key = route_step_key(step)
+        if out == "":
+            out = key
+        else:
+            out = out + "," + key
+    out
+
+export struct Propagation:
+    stopped: Bool
+    cancelled: Bool
+
+export fn propagation_start() -> Propagation:
+    Propagation { stopped: false, cancelled: false }
+
+export fn propagation_stop(propagation: Propagation) -> Propagation:
+    Propagation { stopped: true, cancelled: propagation.cancelled }
+
+export fn propagation_cancel(propagation: Propagation) -> Propagation:
+    Propagation { stopped: propagation.stopped, cancelled: true }
+
+export fn propagation_is_active(propagation: Propagation) -> Bool:
+    !propagation.stopped
+
+export fn propagation_default_prevented(propagation: Propagation) -> Bool:
+    propagation.cancelled
+
+/// What a listener does when it is delivered.
+export enum Disposition:
+    Pass()
+    Stop()
+    Cancel()
+    StopCancel()
+
+export fn disposition_name(disposition: Disposition) -> String:
+    match disposition:
+        Pass: "pass"
+        Stop: "stop"
+        Cancel: "cancel"
+        StopCancel: "stop-cancel"
+
+export fn disposition_from_name(name: String) -> Result<Disposition, String>:
+    if name == "pass":
+        Ok(Pass)
+    else:
+        if name == "stop":
+            Ok(Stop)
+        else:
+            if name == "cancel":
+                Ok(Cancel)
+            else:
+                if name == "stop-cancel":
+                    Ok(StopCancel)
+                else:
+                    Err("unknown disposition `{name}`")
+
+export fn disposition_stops(disposition: Disposition) -> Bool:
+    match disposition:
+        Pass: false
+        Stop: true
+        Cancel: false
+        StopCancel: true
+
+export fn disposition_cancels(disposition: Disposition) -> Bool:
+    match disposition:
+        Pass: false
+        Stop: false
+        Cancel: true
+        StopCancel: true
+
+/// A listener registered at one widget path for one phase. Registration order
+/// is delivery order within a step.
+export struct Listener:
+    id: String
+    path: path::RoutePath
+    phase: phase::Phase
+    disposition: Disposition
+
+export struct Delivery:
+    phase: phase::Phase
+    path: path::RoutePath
+    listener_id: String
+
+export struct DispatchReport:
+    event_name: String
+    deliveries: [Delivery]
+    stopped: Bool
+    cancelled: Bool
+    completed: Bool
+
+/// Deliver `event_value` to `listeners` along the plan for `target`.
+export fn dispatch(event_value: event::Event, target: path::RoutePath, listeners: [Listener]) -> DispatchReport:
+    let plan = route_plan(target)
+    var deliveries: [Delivery] = []
+    var propagation = propagation_start()
+    for step in plan:
+        if propagation_is_active(propagation):
+            for listener in listeners:
+                if propagation_is_active(propagation):
+                    let same_phase = phase::phase_eq(listener.phase, step.phase)
+                    let same_path = path::path_eq(listener.path, step.path)
+                    if same_phase && same_path:
+                        let delivery = Delivery { phase: phase::phase_copy(step.phase), path: path::path_copy(step.path), listener_id: listener.id }
+                        deliveries = list_append_builtin(deliveries, delivery)
+                        if disposition_stops(listener.disposition):
+                            propagation = propagation_stop(propagation)
+                        if disposition_cancels(listener.disposition):
+                            propagation = propagation_cancel(propagation)
+    let name = event::event_name(event_value)
+    DispatchReport {
+        event_name: name,
+        deliveries: deliveries,
+        stopped: propagation.stopped,
+        cancelled: propagation.cancelled,
+        completed: !propagation.stopped,
+    }
+
+export fn report_handled(report: DispatchReport) -> Bool:
+    report.deliveries.length > 0
+
+export fn report_delivery_count(report: DispatchReport) -> Int:
+    report.deliveries.length
+
+/// Delivered listener ids in order.
+export fn report_listener_ids(report: DispatchReport) -> [String]:
+    var ids: [String] = []
+    for delivery in report.deliveries:
+        ids = list_append_builtin(ids, delivery.listener_id)
+    ids
+
+/// One-line delivery description: `capture:/#root;target:/0/1#button`.
+export fn report_describe(report: DispatchReport) -> String:
+    var out = ""
+    for delivery in report.deliveries:
+        let part = phase::phase_name(delivery.phase) + ":" + path::path_key(delivery.path) + "#" + delivery.listener_id
+        if out == "":
+            out = part
+        else:
+            out = out + ";" + part
+    out
+
+/// Registration problems: empty or duplicate listener ids. Routing still
+/// works with duplicates (input order is preserved) but a caller that keys
+/// listeners by id should reject them.
+export fn listener_problems(listeners: [Listener]) -> [String]:
+    var problems: [String] = []
+    var i = 0
+    while i < listeners.length:
+        let id = listeners[i].id
+        if id == "":
+            problems = list_append_builtin(problems, "listener id must not be empty")
+        var j = i + 1
+        while j < listeners.length:
+            if id == listeners[j].id:
+                problems = list_append_builtin(problems, "duplicate listener id `{id}`")
+            j = j + 1
+        i = i + 1
+    problems

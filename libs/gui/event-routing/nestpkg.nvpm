@@ -1,0 +1,6 @@
+package:
+    name: gui_event_routing
+    version: 0.0.1
+    description: Normalized pointer, keyboard, text, resize, and lifecycle events with deterministic capture/target/bubble routing, propagation, and cancellation for the Noctivue GUI feature libraries; no renderer assumptions.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

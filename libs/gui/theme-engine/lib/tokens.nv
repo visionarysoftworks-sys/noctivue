@@ -1,0 +1,139 @@
+//! Typed theme tokens: an ordered bag with deterministic last-wins lookup.
+//!
+//! There is no map and no global registry: a `TokenSet` is a list, lookup scans
+//! it, and the last matching entry wins. Appending an override is therefore
+//! enough to shadow a value, and the same input always resolves the same way.
+
+import color
+
+export enum TokenValue:
+    ColorValue(color::Color)
+    LengthValue(Int)
+    NumberValue(Int)
+    TextValue(String)
+
+export struct Token:
+    name: String
+    value: TokenValue
+
+export struct TokenSet:
+    entries: [Token]
+
+export fn color_token(name: String, value: color::Color) -> Token:
+    Token { name: name, value: ColorValue(value) }
+
+export fn length_token(name: String, value: Int) -> Token:
+    Token { name: name, value: LengthValue(value) }
+
+export fn number_token(name: String, value: Int) -> Token:
+    Token { name: name, value: NumberValue(value) }
+
+export fn text_token(name: String, value: String) -> Token:
+    Token { name: name, value: TextValue(value) }
+
+export fn empty_set() -> TokenSet:
+    TokenSet { entries: [] }
+
+export fn token_count(set: TokenSet) -> Int:
+    set.entries.length
+
+/// Names in insertion order, including duplicates from overrides.
+export fn token_names(set: TokenSet) -> [String]:
+    var out: [String] = []
+    for entry in set.entries:
+        out = list_append_builtin(out, entry.name)
+    out
+
+/// Append one token. Later entries shadow earlier ones on lookup.
+export fn append(set: TokenSet, token: Token) -> TokenSet:
+    TokenSet { entries: list_append_builtin(set.entries, token) }
+
+/// `base` followed by every entry of `overrides`, preserving order.
+export fn merge(base: TokenSet, overrides: TokenSet) -> TokenSet:
+    var out = base
+    for entry in overrides.entries:
+        out = append(out, entry)
+    out
+
+/// The last token named `name`, or `None`.
+export fn find(set: TokenSet, name: String) -> Option<Token>:
+    var found: Option<Token> = None
+    for entry in set.entries:
+        if entry.name == name:
+            found = Some(entry)
+    found
+
+/// Lookup with a specific missing-token error.
+export fn lookup(set: TokenSet, name: String) -> Result<Token, String>:
+    match find(set, name):
+        Some(token): Ok(token)
+        None: Err("theme token `{name}` is not defined")
+
+export fn has(set: TokenSet, name: String) -> Bool:
+    match find(set, name):
+        Some(_): true
+        None: false
+
+/// The color payload, or `None` when the token holds another kind of value.
+export fn token_color(token: Token) -> Option<color::Color>:
+    match token.value:
+        ColorValue(value): Some(value)
+        _: None
+
+export fn token_length(token: Token) -> Option<Int>:
+    match token.value:
+        LengthValue(value): Some(value)
+        _: None
+
+export fn token_number(token: Token) -> Option<Int>:
+    match token.value:
+        NumberValue(value): Some(value)
+        _: None
+
+export fn token_text(token: Token) -> Option<String>:
+    match token.value:
+        TextValue(value): Some(value)
+        _: None
+
+/// Stable kind name for errors and logs: `color`, `length`, `number`, `text`.
+export fn token_kind(token: Token) -> String:
+    match token.value:
+        ColorValue(_): "color"
+        LengthValue(_): "length"
+        NumberValue(_): "number"
+        TextValue(_): "text"
+
+fn same_value(a: TokenValue, b: TokenValue) -> Bool:
+    match a:
+        ColorValue(ca):
+            match b:
+                ColorValue(cb): color::color_eq(ca, cb)
+                _: false
+        LengthValue(la):
+            match b:
+                LengthValue(lb): la == lb
+                _: false
+        NumberValue(na):
+            match b:
+                NumberValue(nb): na == nb
+                _: false
+        TextValue(ta):
+            match b:
+                TextValue(tb): ta == tb
+                _: false
+
+/// Same name and same typed value.
+export fn token_eq(a: Token, b: Token) -> Bool:
+    a.name == b.name && same_value(a.value, b.value)
+
+/// Stable textual form: `name=value`, e.g. `color.accent=#286edc`.
+export fn describe_token(token: Token) -> String:
+    match token.value:
+        ColorValue(c):
+            let hex = color::to_hex(c)
+            "{token.name}={hex}"
+        LengthValue(v): "{token.name}={v}"
+        NumberValue(v): "{token.name}={v}"
+        TextValue(v): "{token.name}={v}"
+
+export *

@@ -1,0 +1,69 @@
+//! Spacing scale: named logical lengths in strictly increasing order.
+
+import tokens
+
+export struct SpacingScale:
+    xs: Int
+    sm: Int
+    md: Int
+    lg: Int
+    xl: Int
+    xxl: Int
+
+/// The default 4-based scale: 4, 8, 12, 20, 32, 48.
+export fn default_spacing() -> SpacingScale:
+    SpacingScale { xs: 4, sm: 8, md: 12, lg: 20, xl: 32, xxl: 48 }
+
+/// Steps from smallest to largest in a fixed order.
+export fn spacing_steps(scale: SpacingScale) -> [Int]:
+    [scale.xs, scale.sm, scale.md, scale.lg, scale.xl, scale.xxl]
+
+/// Strictly increasing and positive. Returns the scale unchanged when valid,
+/// so it composes with [`default_spacing`].
+export fn validate_spacing(scale: SpacingScale) -> Result<SpacingScale, String>:
+    let steps = spacing_steps(scale)
+    var ok = true
+    var previous = 0
+    for step in steps:
+        if step <= previous:
+            ok = false
+        previous = step
+    if ok:
+        Ok(scale)
+    else:
+        Err("spacing scale must be strictly increasing and positive")
+
+/// One step by name, or an error naming the unknown step.
+export fn spacing_named(scale: SpacingScale, name: String) -> Result<Int, String>:
+    if name == "xs":
+        Ok(scale.xs)
+    else:
+        if name == "sm":
+            Ok(scale.sm)
+        else:
+            if name == "md":
+                Ok(scale.md)
+            else:
+                if name == "lg":
+                    Ok(scale.lg)
+                else:
+                    if name == "xl":
+                        Ok(scale.xl)
+                    else:
+                        if name == "xxl":
+                            Ok(scale.xxl)
+                        else:
+                            Err("unknown spacing step `{name}`")
+
+/// The scale as `spacing.<step>` tokens.
+export fn spacing_tokens(scale: SpacingScale) -> [tokens::Token]:
+    [
+        tokens::length_token("spacing.xs", scale.xs),
+        tokens::length_token("spacing.sm", scale.sm),
+        tokens::length_token("spacing.md", scale.md),
+        tokens::length_token("spacing.lg", scale.lg),
+        tokens::length_token("spacing.xl", scale.xl),
+        tokens::length_token("spacing.xxl", scale.xxl),
+    ]
+
+export *

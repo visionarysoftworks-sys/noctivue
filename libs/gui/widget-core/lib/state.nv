@@ -1,0 +1,239 @@
+//! Widget state flags and deterministic transitions.
+//!
+//! Flags are a plain value: every transition returns a new value, nothing is
+//! global or implicit. Impossible combinations are prevented by construction:
+//! disabling or hiding a widget clears focus, hover and press; focus requires
+//! an enabled, visible, focusable widget; press requires an enabled, visible
+//! widget. Invalid requests are errors, never silently ignored.
+
+export struct WidgetFlags:
+    enabled: Bool
+    visible: Bool
+    focusable: Bool
+    focused: Bool
+    hovered: Bool
+    pressed: Bool
+    checked: Bool
+    expanded: Bool
+    selected: Bool
+    sensitive: Bool
+    invalid: Bool
+
+/// Enabled and visible, nothing raised.
+export fn default_flags() -> WidgetFlags:
+    WidgetFlags {
+        enabled: true,
+        visible: true,
+        focusable: false,
+        focused: false,
+        hovered: false,
+        pressed: false,
+        checked: false,
+        expanded: false,
+        selected: false,
+        sensitive: false,
+        invalid: false,
+    }
+
+/// Enabled, visible and keyboard focusable: the usual control baseline.
+export fn interactive_flags() -> WidgetFlags:
+    WidgetFlags {
+        enabled: true,
+        visible: true,
+        focusable: true,
+        focused: false,
+        hovered: false,
+        pressed: false,
+        checked: false,
+        expanded: false,
+        selected: false,
+        sensitive: false,
+        invalid: false,
+    }
+
+export fn flags_equal(a: WidgetFlags, b: WidgetFlags) -> Bool:
+    var same = a.enabled == b.enabled
+    same = same && a.visible == b.visible
+    same = same && a.focusable == b.focusable
+    same = same && a.focused == b.focused
+    same = same && a.hovered == b.hovered
+    same = same && a.pressed == b.pressed
+    same = same && a.checked == b.checked
+    same = same && a.expanded == b.expanded
+    same = same && a.selected == b.selected
+    same = same && a.sensitive == b.sensitive
+    same = same && a.invalid == b.invalid
+    same
+
+fn copy(
+    flags: WidgetFlags,
+    enabled: Bool,
+    visible: Bool,
+    focusable: Bool,
+    focused: Bool,
+    hovered: Bool,
+    pressed: Bool,
+    checked: Bool,
+    expanded: Bool,
+    selected: Bool,
+    sensitive: Bool,
+    invalid: Bool,
+) -> WidgetFlags:
+    WidgetFlags {
+        enabled: enabled,
+        visible: visible,
+        focusable: focusable,
+        focused: focused,
+        hovered: hovered,
+        pressed: pressed,
+        checked: checked,
+        expanded: expanded,
+        selected: selected,
+        sensitive: sensitive,
+        invalid: invalid,
+    }
+
+/// Disabling clears every transient interaction state.
+export fn set_enabled(flags: WidgetFlags, value: Bool) -> WidgetFlags:
+    if value:
+        copy(flags, true, flags.visible, flags.focusable, flags.focused, flags.hovered, flags.pressed, flags.checked, flags.expanded, flags.selected, flags.sensitive, flags.invalid)
+    else:
+        copy(flags, false, flags.visible, flags.focusable, false, false, false, flags.checked, flags.expanded, flags.selected, flags.sensitive, flags.invalid)
+
+/// Hiding clears every transient interaction state.
+export fn set_visible(flags: WidgetFlags, value: Bool) -> WidgetFlags:
+    if value:
+        copy(flags, flags.enabled, true, flags.focusable, flags.focused, flags.hovered, flags.pressed, flags.checked, flags.expanded, flags.selected, flags.sensitive, flags.invalid)
+    else:
+        copy(flags, flags.enabled, false, flags.focusable, false, false, false, flags.checked, flags.expanded, flags.selected, flags.sensitive, flags.invalid)
+
+/// Making a widget non-focusable also blurs it.
+export fn set_focusable(flags: WidgetFlags, value: Bool) -> WidgetFlags:
+    if value:
+        copy(flags, flags.enabled, flags.visible, true, flags.focused, flags.hovered, flags.pressed, flags.checked, flags.expanded, flags.selected, flags.sensitive, flags.invalid)
+    else:
+        copy(flags, flags.enabled, flags.visible, false, false, flags.hovered, flags.pressed, flags.checked, flags.expanded, flags.selected, flags.sensitive, flags.invalid)
+
+/// Focus an enabled, visible, focusable widget. Anything else is an error.
+export fn focus(flags: WidgetFlags) -> Result<WidgetFlags, String>:
+    if !flags.enabled:
+        Err("cannot focus a disabled widget")
+    else:
+        if !flags.visible:
+            Err("cannot focus a hidden widget")
+        else:
+            if !flags.focusable:
+                Err("cannot focus a widget that is not focusable")
+            else:
+                Ok(copy(flags, flags.enabled, flags.visible, flags.focusable, true, flags.hovered, flags.pressed, flags.checked, flags.expanded, flags.selected, flags.sensitive, flags.invalid))
+
+export fn blur(flags: WidgetFlags) -> WidgetFlags:
+    copy(flags, flags.enabled, flags.visible, flags.focusable, false, flags.hovered, flags.pressed, flags.checked, flags.expanded, flags.selected, flags.sensitive, flags.invalid)
+
+/// Hover only takes effect for an enabled, visible widget; leaving always clears.
+export fn hover(flags: WidgetFlags, value: Bool) -> WidgetFlags:
+    if !value:
+        copy(flags, flags.enabled, flags.visible, flags.focusable, flags.focused, false, flags.pressed, flags.checked, flags.expanded, flags.selected, flags.sensitive, flags.invalid)
+    else:
+        if flags.enabled && flags.visible:
+            copy(flags, flags.enabled, flags.visible, flags.focusable, flags.focused, true, flags.pressed, flags.checked, flags.expanded, flags.selected, flags.sensitive, flags.invalid)
+        else:
+            flags
+
+/// Begin a press on an enabled, visible widget.
+export fn press(flags: WidgetFlags) -> Result<WidgetFlags, String>:
+    if !flags.enabled:
+        Err("cannot press a disabled widget")
+    else:
+        if !flags.visible:
+            Err("cannot press a hidden widget")
+        else:
+            Ok(copy(flags, flags.enabled, flags.visible, flags.focusable, flags.focused, flags.hovered, true, flags.checked, flags.expanded, flags.selected, flags.sensitive, flags.invalid))
+
+/// End a press. The caller decides whether it was an activation.
+export fn release(flags: WidgetFlags) -> WidgetFlags:
+    copy(flags, flags.enabled, flags.visible, flags.focusable, flags.focused, flags.hovered, false, flags.checked, flags.expanded, flags.selected, flags.sensitive, flags.invalid)
+
+/// Press and release in one step; returns the released flags and whether the
+/// press was legal (a disabled/hidden widget cannot be activated).
+export fn activate(flags: WidgetFlags) -> Result<WidgetFlags, String>:
+    match press(flags):
+        Ok(pressed): Ok(release(pressed))
+        Err(e): Err(e)
+
+export fn set_checked(flags: WidgetFlags, value: Bool) -> WidgetFlags:
+    copy(flags, flags.enabled, flags.visible, flags.focusable, flags.focused, flags.hovered, flags.pressed, value, flags.expanded, flags.selected, flags.sensitive, flags.invalid)
+
+export fn toggle_checked(flags: WidgetFlags) -> WidgetFlags:
+    set_checked(flags, !flags.checked)
+
+export fn set_expanded(flags: WidgetFlags, value: Bool) -> WidgetFlags:
+    copy(flags, flags.enabled, flags.visible, flags.focusable, flags.focused, flags.hovered, flags.pressed, flags.checked, value, flags.selected, flags.sensitive, flags.invalid)
+
+export fn set_selected(flags: WidgetFlags, value: Bool) -> WidgetFlags:
+    copy(flags, flags.enabled, flags.visible, flags.focusable, flags.focused, flags.hovered, flags.pressed, flags.checked, flags.expanded, value, flags.sensitive, flags.invalid)
+
+export fn set_sensitive(flags: WidgetFlags, value: Bool) -> WidgetFlags:
+    copy(flags, flags.enabled, flags.visible, flags.focusable, flags.focused, flags.hovered, flags.pressed, flags.checked, flags.expanded, flags.selected, value, flags.invalid)
+
+export fn set_invalid(flags: WidgetFlags, value: Bool) -> WidgetFlags:
+    copy(flags, flags.enabled, flags.visible, flags.focusable, flags.focused, flags.hovered, flags.pressed, flags.checked, flags.expanded, flags.selected, flags.sensitive, value)
+
+/// Count of raised interaction flags (focus, hover, press, checked, expanded,
+/// selected) in a fixed order.
+export fn active_count(flags: WidgetFlags) -> Int:
+    var count = 0
+    if flags.focused:
+        count = count + 1
+    if flags.hovered:
+        count = count + 1
+    if flags.pressed:
+        count = count + 1
+    if flags.checked:
+        count = count + 1
+    if flags.expanded:
+        count = count + 1
+    if flags.selected:
+        count = count + 1
+    count
+
+/// A widget can be operated: enabled, visible, and either focusable or
+/// hoverable by pointer.
+export fn is_interactive(flags: WidgetFlags) -> Bool:
+    flags.enabled && flags.visible
+
+/// Stable, ordered description for logs and tests: `enabled,focused`.
+export fn describe(flags: WidgetFlags) -> String:
+    var parts: [String] = []
+    if flags.enabled:
+        parts = list_append_builtin(parts, "enabled")
+    if flags.visible:
+        parts = list_append_builtin(parts, "visible")
+    if flags.focusable:
+        parts = list_append_builtin(parts, "focusable")
+    if flags.focused:
+        parts = list_append_builtin(parts, "focused")
+    if flags.hovered:
+        parts = list_append_builtin(parts, "hovered")
+    if flags.pressed:
+        parts = list_append_builtin(parts, "pressed")
+    if flags.checked:
+        parts = list_append_builtin(parts, "checked")
+    if flags.expanded:
+        parts = list_append_builtin(parts, "expanded")
+    if flags.selected:
+        parts = list_append_builtin(parts, "selected")
+    if flags.sensitive:
+        parts = list_append_builtin(parts, "sensitive")
+    if flags.invalid:
+        parts = list_append_builtin(parts, "invalid")
+    var out = ""
+    for part in parts:
+        if out == "":
+            out = part
+        else:
+            out = out + "," + part
+    if out == "":
+        "none"
+    else:
+        out

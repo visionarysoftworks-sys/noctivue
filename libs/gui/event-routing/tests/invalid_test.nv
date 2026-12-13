@@ -1,0 +1,129 @@
+//! Invalid input: every fallible constructor, parser, and validator fails
+//! closed with a specific message instead of silently repairing its input.
+
+import event
+import path
+import phase
+import route
+
+fn expect_event_error(result: Result<event::Event, String>) -> String:
+    match result:
+        Ok(_): panic("expected an error")
+        Err(e): e
+
+fn main():
+    // Events: empty keys and text are rejected by the normalizers.
+    let empty_key = expect_event_error(event::key_down("", event::no_modifiers()))
+    assert(empty_key.length > 0, "empty key message")
+    let empty_repeat = expect_event_error(event::key_repeat("", event::no_modifiers()))
+    assert(empty_repeat.length > 0, "empty repeat message")
+    let empty_up = expect_event_error(event::key_up("", event::no_modifiers()))
+    assert(empty_up.length > 0, "empty up message")
+    let empty_commit = expect_event_error(event::text_commit(""))
+    assert(empty_commit.length > 0, "empty commit message")
+    let empty_preedit = expect_event_error(event::text_preedit(""))
+    assert(empty_preedit.length > 0, "empty preedit message")
+
+    // Resize: dimensions must be positive and DPI in range.
+    let zero_width = expect_event_error(event::resize_event(0, 600, 96))
+    assert(zero_width.length > 0, "zero width message")
+    let zero_height = expect_event_error(event::resize_event(800, 0, 96))
+    assert(zero_height.length > 0, "zero height message")
+    let negative = expect_event_error(event::resize_event(800, 0 - 1, 96))
+    assert(negative.length > 0, "negative height message")
+    let low_dpi = expect_event_error(event::resize_event(800, 600, 47))
+    assert(low_dpi.length > 0, "low dpi message")
+    let high_dpi = expect_event_error(event::resize_event(800, 600, 769))
+    assert(high_dpi.length > 0, "high dpi message")
+
+    // Name parsers reject unknown names.
+    match event::event_kind_from_name("nope"):
+        Ok(_): panic("unknown event kind must fail")
+        Err(e): assert(e.length > 0, "unknown event kind message")
+    match event::pointer_button_from_name("nope"):
+        Ok(_): panic("unknown pointer button must fail")
+        Err(e): assert(e.length > 0, "unknown pointer button message")
+    match event::lifecycle_kind_from_name("nope"):
+        Ok(_): panic("unknown lifecycle kind must fail")
+        Err(e): assert(e.length > 0, "unknown lifecycle kind message")
+
+    // A hand-built event that skips normalization is rejected by validate.
+    let modifiers = event::no_modifiers()
+    let bad_pointer = event::PointerEvent {
+        action: event::Moved,
+        x: 0,
+        y: 0,
+        button: event::Primary,
+        wheel_delta: 9,
+    }
+    let bad_event = event::PointerInput(bad_pointer)
+    match event::validate_event(bad_event):
+        Ok(_): panic("non-canonical wheel delta must fail")
+        Err(e): assert(e.length > 0, "non-canonical wheel delta message")
+    let bad_key = event::KeyEvent { action: event::KeyDown, key: "", modifiers: modifiers }
+    let bad_key_event = event::KeyboardInput(bad_key)
+    match event::validate_event(bad_key_event):
+        Ok(_): panic("empty key event must fail")
+        Err(e): assert(e.length > 0, "empty key event message")
+
+    // Phases: unknown names are rejected.
+    match phase::phase_from_name("nope"):
+        Ok(_): panic("unknown phase must fail")
+        Err(e): assert(e.length > 0, "unknown phase message")
+
+    // Paths: negative slots, malformed keys, and bad prefixes fail.
+    match path::child_path(path::root_path(), -1):
+        Ok(_): panic("negative slot must fail")
+        Err(e): assert(e.length > 0, "negative slot message")
+    match path::parse_path(""):
+        Ok(_): panic("empty path must fail")
+        Err(e): assert(e.length > 0, "empty path message")
+    match path::parse_path("0/1"):
+        Ok(_): panic("missing slash must fail")
+        Err(e): assert(e.length > 0, "missing slash message")
+    match path::parse_path("/0//2"):
+        Ok(_): panic("empty segment must fail")
+        Err(e): assert(e.length > 0, "empty segment message")
+    match path::parse_path("/01"):
+        Ok(_): panic("leading zero must fail")
+        Err(e): assert(e.length > 0, "leading zero message")
+    match path::parse_path("/x"):
+        Ok(_): panic("non-numeric segment must fail")
+        Err(e): assert(e.length > 0, "non-numeric segment message")
+    match path::path_prefix_of(path::root_path(), -1):
+        Ok(_): panic("negative depth must fail")
+        Err(e): assert(e.length > 0, "negative depth message")
+    match path::path_prefix_of(path::root_path(), 1):
+        Ok(_): panic("over-length depth must fail")
+        Err(e): assert(e.length > 0, "over-length depth message")
+
+    // A negative segment can only be built by hand and is rejected.
+    let negative_path = path::RoutePath { segments: [0 - 1] }
+    match path::validate_path(negative_path):
+        Ok(_): panic("negative segment must fail")
+        Err(e): assert(e.length > 0, "negative segment message")
+
+    // Over-depth paths parse but do not validate.
+    var deep = ""
+    var i = 0
+    while i < 65:
+        deep = deep + "/0"
+        i = i + 1
+    match path::parse_path(deep):
+        Ok(deep_path):
+            match path::validate_path(deep_path):
+                Ok(_): panic("over-depth path must fail")
+                Err(e): assert(e.length > 0, "over-depth message")
+        Err(e): panic("expected the deep path to parse: {e}")
+
+    // Routing: unknown dispositions and listener registration problems.
+    match route::disposition_from_name("nope"):
+        Ok(_): panic("unknown disposition must fail")
+        Err(e): assert(e.length > 0, "unknown disposition message")
+
+    let empty_id = route::Listener { id: "", path: path::root_path(), phase: phase::Target, disposition: route::Pass }
+    let duplicate_a = route::Listener { id: "same", path: path::root_path(), phase: phase::Target, disposition: route::Pass }
+    let duplicate_b = route::Listener { id: "same", path: path::root_path(), phase: phase::Target, disposition: route::Pass }
+    let problems = route::listener_problems([empty_id, duplicate_a, duplicate_b])
+    assert(problems.length == 2, "empty and duplicate listener ids")
+    assert(route::listener_problems([]).length == 0, "unique listeners have no problems")

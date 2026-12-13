@@ -1,0 +1,86 @@
+//! Interaction states and state-specific token layers.
+//!
+//! `Normal` is the base token itself; every other state appends a suffix
+//! (`.hovered`, `.pressed`, `.disabled`, `.focused`) so state styling needs no
+//! hidden lookup table.
+
+import color
+import tokens
+
+export enum InteractionState:
+    Normal()
+    Hovered()
+    Pressed()
+    Disabled()
+    Focused()
+
+export fn state_name(interaction: InteractionState) -> String:
+    match interaction:
+        Normal: "normal"
+        Hovered: "hovered"
+        Pressed: "pressed"
+        Disabled: "disabled"
+        Focused: "focused"
+
+/// All states in the fixed order used for iteration and tests.
+export fn all_states() -> [InteractionState]:
+    [Normal, Hovered, Pressed, Disabled, Focused]
+
+/// Token-name suffix: `Normal` has none, the others are `.hovered` etc.
+export fn state_suffix(interaction: InteractionState) -> String:
+    match interaction:
+        Normal: ""
+        Hovered: ".hovered"
+        Pressed: ".pressed"
+        Disabled: ".disabled"
+        Focused: ".focused"
+
+/// `base` for `Normal`, otherwise `base.<state>`.
+export fn state_token_name(base: String, interaction: InteractionState) -> String:
+    let suffix = state_suffix(interaction)
+    "{base}{suffix}"
+
+/// A color per interaction state for one base token name.
+export struct StateLayer:
+    base: String
+    normal: color::Color
+    hovered: color::Color
+    pressed: color::Color
+    disabled: color::Color
+    focused: color::Color
+
+export fn state_layer(
+    base: String,
+    normal: color::Color,
+    hovered: color::Color,
+    pressed: color::Color,
+    disabled: color::Color,
+    focused: color::Color,
+) -> StateLayer:
+    StateLayer {
+        base: base,
+        normal: normal,
+        hovered: hovered,
+        pressed: pressed,
+        disabled: disabled,
+        focused: focused,
+    }
+
+export fn layer_color(layer: StateLayer, interaction: InteractionState) -> color::Color:
+    match interaction:
+        Normal: layer.normal
+        Hovered: layer.hovered
+        Pressed: layer.pressed
+        Disabled: layer.disabled
+        Focused: layer.focused
+
+/// The four non-normal state tokens; the base name itself is the normal value.
+export fn layer_tokens(layer: StateLayer) -> [tokens::Token]:
+    [
+        tokens::color_token(state_token_name(layer.base, Hovered), layer.hovered),
+        tokens::color_token(state_token_name(layer.base, Pressed), layer.pressed),
+        tokens::color_token(state_token_name(layer.base, Disabled), layer.disabled),
+        tokens::color_token(state_token_name(layer.base, Focused), layer.focused),
+    ]
+
+export *

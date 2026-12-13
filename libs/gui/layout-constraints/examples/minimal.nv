@@ -1,0 +1,63 @@
+//! Minimal layout-constraints usage: clamp a box, inset it, center a child,
+//! split the width by weight, and resolve a flex row.
+//!
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import align
+import bounds
+import geometry
+import insets
+import solve
+
+fn expect_size(result: Result<geometry::Size, String>) -> geometry::Size:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected size: {e}")
+
+fn expect_rect(result: Result<geometry::Rect, String>) -> geometry::Rect:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected rect: {e}")
+
+fn expect_ints(result: Result<[Int], String>) -> [Int]:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected ints: {e}")
+
+fn join(values: [Int]) -> String:
+    var text = ""
+    for value in values:
+        if text == "":
+            text = "{value}"
+        else:
+            text = text + "," + "{value}"
+    text
+
+fn main():
+    let limits = bounds::constraints(0, 320, 0, 200)
+    let wanted = geometry::size(500, 120)
+    let clamped = expect_size(bounds::constrain_size(limits, wanted))
+    let clamped_width = clamped.width
+    let clamped_height = clamped.height
+    println("clamped: {clamped_width}x{clamped_height}")
+
+    let frame = geometry::rect(0, 0, clamped.width, clamped.height)
+    let padding = insets::insets_each(8, 8, 8, 8)
+    let inner = expect_rect(insets::deflate_rect(frame, padding))
+    let inner_width = inner.width
+    let inner_height = inner.height
+    println("inner: {inner_width}x{inner_height}")
+
+    let child = geometry::size(40, 20)
+    let placed = expect_rect(align::place(inner, child, align::Center, align::Center))
+    let placed_x = placed.origin.x
+    let placed_y = placed.origin.y
+    println("placed: {placed_x},{placed_y}")
+
+    let weights = [1, 2, 1]
+    let shares = expect_ints(solve::distribute(inner.width, weights))
+    println("shares: {join(shares)}")
+
+    let items = [solve::fixed(16), solve::flexible(16, 1, 1)]
+    let resolved = expect_ints(solve::resolve(inner.width, items))
+    println("resolved: {join(resolved)}")

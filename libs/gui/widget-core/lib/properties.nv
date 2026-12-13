@@ -1,0 +1,216 @@
+//! Typed widget properties: a deterministic, ordered bag with no hidden global
+//! state. A property is `(key, custom name, value)`; `set` replaces in place so
+//! order is stable and reproducible.
+
+import identity
+
+export enum PropertyKey:
+    Name
+    Label
+    Value
+    Placeholder
+    Enabled
+    Visible
+    Focusable
+    Checked
+    Expanded
+    SelectedIndex
+    Minimum
+    Maximum
+    RangeValue
+    StyleToken
+    Custom
+
+export enum PropertyValue:
+    Text(String)
+    Flag(Bool)
+    Number(Int)
+    Identity(identity::WidgetId)
+
+export struct Property:
+    key: PropertyKey
+    name: String
+    value: PropertyValue
+
+export fn key_name(key: PropertyKey) -> String:
+    match key:
+        Name: "name"
+        Label: "label"
+        Value: "value"
+        Placeholder: "placeholder"
+        Enabled: "enabled"
+        Visible: "visible"
+        Focusable: "focusable"
+        Checked: "checked"
+        Expanded: "expanded"
+        SelectedIndex: "selected-index"
+        Minimum: "minimum"
+        Maximum: "maximum"
+        RangeValue: "range-value"
+        StyleToken: "style-token"
+        Custom: "custom"
+
+/// Display name: the custom name for `Custom`, otherwise [`key_name`].
+export fn property_name(property: Property) -> String:
+    if property.key == Custom:
+        property.name
+    else:
+        key_name(property.key)
+
+export fn text_property(key: PropertyKey, value: String) -> Property:
+    Property { key: key, name: "", value: Text(value) }
+
+export fn flag_property(key: PropertyKey, value: Bool) -> Property:
+    Property { key: key, name: "", value: Flag(value) }
+
+export fn number_property(key: PropertyKey, value: Int) -> Property:
+    Property { key: key, name: "", value: Number(value) }
+
+export fn identity_property(key: PropertyKey, value: identity::WidgetId) -> Property:
+    Property { key: key, name: "", value: Identity(value) }
+
+/// A `Custom` property; `name` is its stable identity.
+export fn custom_text_property(name: String, value: String) -> Property:
+    Property { key: Custom, name: name, value: Text(value) }
+
+export fn empty_properties() -> [Property]:
+    []
+
+export fn property_count(properties: [Property]) -> Int:
+    properties.length
+
+/// `Custom` properties are identified by name; every other key by the key.
+fn same_key(a: Property, b: Property) -> Bool:
+    if a.key != b.key:
+        false
+    else:
+        if a.key == Custom:
+            a.name == b.name
+        else:
+            true
+
+export fn property_value_eq(a: PropertyValue, b: PropertyValue) -> Bool:
+    match a:
+        Text(x):
+            match b:
+                Text(y): x == y
+                _: false
+        Flag(x):
+            match b:
+                Flag(y): x == y
+                _: false
+        Number(x):
+            match b:
+                Number(y): x == y
+                _: false
+        Identity(x):
+            match b:
+                Identity(y): identity::id_eq(x, y)
+                _: false
+
+export fn property_eq(a: Property, b: Property) -> Bool:
+    same_key(a, b) && property_value_eq(a.value, b.value)
+
+/// Replace the matching property in place, or append. Never reorders.
+export fn set_property(properties: [Property], property: Property) -> [Property]:
+    var out: [Property] = []
+    var replaced = false
+    for existing in properties:
+        if same_key(existing, property):
+            out = list_append_builtin(out, property)
+            replaced = true
+        else:
+            out = list_append_builtin(out, existing)
+    if replaced:
+        out
+    else:
+        list_append_builtin(out, property)
+
+export fn remove_property(properties: [Property], key: PropertyKey) -> [Property]:
+    var out: [Property] = []
+    for existing in properties:
+        if existing.key != key:
+            out = list_append_builtin(out, existing)
+    out
+
+/// First property with `key` (for `Custom`, the first custom property).
+export fn find_property(properties: [Property], key: PropertyKey) -> Option<Property>:
+    var found: Option<Property> = None
+    for existing in properties:
+        if existing.key == key:
+            if found == None:
+                found = Some(existing)
+    found
+
+export fn find_custom(properties: [Property], name: String) -> Option<Property>:
+    var found: Option<Property> = None
+    for existing in properties:
+        if existing.key == Custom && existing.name == name:
+            if found == None:
+                found = Some(existing)
+    found
+
+export fn has_property(properties: [Property], key: PropertyKey) -> Bool:
+    match find_property(properties, key):
+        Some(_): true
+        None: false
+
+export fn property_text(properties: [Property], key: PropertyKey) -> Option<String>:
+    match find_property(properties, key):
+        Some(property):
+            match property.value:
+                Text(text): Some(text)
+                _: None
+        None: None
+
+export fn property_flag(properties: [Property], key: PropertyKey) -> Option<Bool>:
+    match find_property(properties, key):
+        Some(property):
+            match property.value:
+                Flag(flag): Some(flag)
+                _: None
+        None: None
+
+export fn property_number(properties: [Property], key: PropertyKey) -> Option<Int>:
+    match find_property(properties, key):
+        Some(property):
+            match property.value:
+                Number(number): Some(number)
+                _: None
+        None: None
+
+export fn property_identity(properties: [Property], key: PropertyKey) -> Option<identity::WidgetId>:
+    match find_property(properties, key):
+        Some(property):
+            match property.value:
+                Identity(id): Some(id)
+                _: None
+        None: None
+
+/// Apply `overrides` left to right. Later entries win; untouched entries keep
+/// their original position, new ones append in override order.
+export fn merge_properties(base: [Property], overrides: [Property]) -> [Property]:
+    var out = base
+    for property in overrides:
+        out = set_property(out, property)
+    out
+
+/// Keys in first-seen order, custom properties by name.
+export fn property_names(properties: [Property]) -> [String]:
+    var out: [String] = []
+    for property in properties:
+        let name = property_name(property)
+        var seen = false
+        for existing in out:
+            if existing == name:
+                seen = true
+        if !seen:
+            out = list_append_builtin(out, name)
+    out
+
+export fn value_kind(value: PropertyValue) -> String:
+    match value:
+        Text(_): "text"
+        Flag(_): "flag"
+        Number(_): "number"
+        Identity(_): "identity"

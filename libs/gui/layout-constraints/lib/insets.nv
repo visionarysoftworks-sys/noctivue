@@ -1,0 +1,107 @@
+//! Insets and rectangle deflation/inflation.
+//!
+//! Insets are non-negative distances from each edge. Deflating a rectangle by
+//! more than its extent clamps the result to a zero extent rather than failing;
+//! overflow and negative inputs are still explicit errors. Inflating moves the
+//! origin outward and grows the extent, and fails if either step overflows.
+
+import arithmetic
+import geometry
+
+export struct Insets:
+    top: Int
+    right: Int
+    bottom: Int
+    left: Int
+
+/// Equal inset on every edge.
+export fn insets(all: Int) -> Insets:
+    Insets { top: all, right: all, bottom: all, left: all }
+
+/// Equal horizontal and vertical insets.
+export fn insets_xy(horizontal: Int, vertical: Int) -> Insets:
+    Insets { top: vertical, right: horizontal, bottom: vertical, left: horizontal }
+
+/// Explicit per-edge insets.
+export fn insets_each(top: Int, right: Int, bottom: Int, left: Int) -> Insets:
+    Insets { top: top, right: right, bottom: bottom, left: left }
+
+export fn valid_insets(value: Insets) -> Bool:
+    value.top >= 0 && value.right >= 0 && value.bottom >= 0 && value.left >= 0
+
+export fn require_insets(value: Insets) -> Result<Insets, String>:
+    if valid_insets(value):
+        Ok(value)
+    else:
+        Err("insets must be non-negative")
+
+/// Total horizontal inset, or an overflow error.
+export fn horizontal(value: Insets) -> Result<Int, String>:
+    arithmetic::checked_add(value.left, value.right)
+
+/// Total vertical inset, or an overflow error.
+export fn vertical(value: Insets) -> Result<Int, String>:
+    arithmetic::checked_add(value.top, value.bottom)
+
+/// Shrink `area` by `padding`, moving the origin inward. An over-large inset
+/// yields a zero extent instead of a negative one.
+export fn deflate_rect(area: geometry::Rect, padding: Insets) -> Result<geometry::Rect, String>:
+    if !valid_insets(padding):
+        Err("insets must be non-negative")
+    else:
+        match geometry::require_rect(area):
+            Err(error): Err(error)
+            Ok(checked):
+                match horizontal(padding):
+                    Err(error): Err(error)
+                    Ok(horizontal_total):
+                        match vertical(padding):
+                            Err(error): Err(error)
+                            Ok(vertical_total):
+                                match arithmetic::checked_add(checked.origin.x, padding.left):
+                                    Err(error): Err(error)
+                                    Ok(x):
+                                        match arithmetic::checked_add(checked.origin.y, padding.top):
+                                            Err(error): Err(error)
+                                            Ok(y):
+                                                match arithmetic::checked_subtract(checked.width, horizontal_total):
+                                                    Err(error): Err(error)
+                                                    Ok(raw_width):
+                                                        match arithmetic::checked_subtract(checked.height, vertical_total):
+                                                            Err(error): Err(error)
+                                                            Ok(raw_height):
+                                                                var width = raw_width
+                                                                var height = raw_height
+                                                                if width < 0:
+                                                                    width = 0
+                                                                if height < 0:
+                                                                    height = 0
+                                                                Ok(geometry::rect(x, y, width, height))
+
+/// Grow `area` by `padding`, moving the origin outward. Fails on overflow.
+export fn inflate_rect(area: geometry::Rect, padding: Insets) -> Result<geometry::Rect, String>:
+    if !valid_insets(padding):
+        Err("insets must be non-negative")
+    else:
+        match geometry::require_rect(area):
+            Err(error): Err(error)
+            Ok(checked):
+                match horizontal(padding):
+                    Err(error): Err(error)
+                    Ok(horizontal_total):
+                        match vertical(padding):
+                            Err(error): Err(error)
+                            Ok(vertical_total):
+                                match arithmetic::checked_subtract(checked.origin.x, padding.left):
+                                    Err(error): Err(error)
+                                    Ok(x):
+                                        match arithmetic::checked_subtract(checked.origin.y, padding.top):
+                                            Err(error): Err(error)
+                                            Ok(y):
+                                                match arithmetic::checked_add(checked.width, horizontal_total):
+                                                    Err(error): Err(error)
+                                                    Ok(width):
+                                                        match arithmetic::checked_add(checked.height, vertical_total):
+                                                            Err(error): Err(error)
+                                                            Ok(height):
+                                                                Ok(geometry::rect(x, y, width, height))

@@ -1,0 +1,74 @@
+//! Color contract: channel validation, equality, hex round-trips, blending.
+
+import color
+
+fn expect_rgb(red: Int, green: Int, blue: Int) -> color::Color:
+    match color::rgb(red, green, blue):
+        Ok(value): value
+        Err(e): panic("expected color: {e}")
+
+main():
+    let c = expect_rgb(10, 20, 30)
+    assert(c.red == 10, "red channel")
+    assert(c.green == 20, "green channel")
+    assert(c.blue == 30, "blue channel")
+    assert(c.alpha == 255, "opaque by default")
+
+    assert(color::channel_valid(0), "0 is valid")
+    assert(color::channel_valid(255), "255 is valid")
+    assert(!color::channel_valid(-1), "-1 is invalid")
+    assert(!color::channel_valid(256), "256 is invalid")
+
+    match color::rgb(256, 0, 0):
+        Ok(_): panic("over-range red must fail")
+        Err(e): assert(e == "color channel `red` must be in 0..=255, got 256", "red range message")
+    match color::rgb(0, -1, 0):
+        Ok(_): panic("negative green must fail")
+        Err(e): assert(e == "color channel `green` must be in 0..=255, got -1", "green range message")
+    match color::rgba(0, 0, 0, 300):
+        Ok(_): panic("over-range alpha must fail")
+        Err(e): assert(e == "color channel `alpha` must be in 0..=255, got 300", "alpha range message")
+
+    assert(color::to_hex(c) == "#0a141e", "hex of 10,20,30")
+    assert(color::to_hex(expect_rgb(255, 255, 255)) == "#ffffff", "white hex")
+    assert(color::to_hex(expect_rgb(0, 0, 0)) == "#000000", "black hex")
+
+    match color::from_hex("#0a141e"):
+        Ok(parsed): assert(color::color_eq(parsed, c), "hex round trip")
+        Err(e): panic("expected hex to parse: {e}")
+    match color::from_hex("#0A141E"):
+        Ok(upper): assert(color::color_eq(upper, c), "uppercase hex")
+        Err(e): panic("expected uppercase hex to parse: {e}")
+
+    var translucent = c
+    match color::with_alpha(c, 128):
+        Ok(value):
+            translucent = value
+        Err(e): panic("expected alpha: {e}")
+    assert(translucent.alpha == 128, "alpha replaced")
+    assert(color::to_hex(translucent) == "#0a141e80", "translucent hex")
+    match color::from_hex("#0a141e80"):
+        Ok(parsed): assert(color::color_eq(parsed, translucent), "alpha round trip")
+        Err(e): panic("expected alpha hex to parse: {e}")
+
+    match color::from_hex("#12345"):
+        Ok(_): panic("short hex must fail")
+        Err(e): assert(e.length > 0, "short hex message")
+    match color::from_hex("123456"):
+        Ok(_): panic("missing # must fail")
+        Err(e): assert(e.length > 0, "missing hash message")
+    match color::from_hex("#12345g"):
+        Ok(_): panic("non-hex digit must fail")
+        Err(e): assert(e.length > 0, "non-hex message")
+
+    let black = expect_rgb(0, 0, 0)
+    let white = expect_rgb(255, 255, 255)
+    let half = color::mix(black, white, 50)
+    assert(half.red == 127, "mix midpoint")
+    assert(color::color_eq(color::mix(black, white, 0), black), "mix 0 keeps a")
+    assert(color::color_eq(color::mix(black, white, 100), white), "mix 100 keeps b")
+    assert(color::color_eq(color::mix(black, white, 200), white), "mix clamps high")
+    assert(color::color_eq(color::mix(white, black, -5), white), "mix clamps low")
+
+    assert(color::color_eq(c, expect_rgb(10, 20, 30)), "same channels equal")
+    assert(!color::color_eq(c, white), "different colors differ")

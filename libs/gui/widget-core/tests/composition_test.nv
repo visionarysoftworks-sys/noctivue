@@ -1,0 +1,153 @@
+//! Composition contract: flat arena, deterministic traversal, fail-closed edits.
+
+import composition
+import identity
+import properties
+import semantics
+import state
+
+fn root() -> identity::WidgetId:
+    identity::root_id()
+
+fn child_of(id: identity::WidgetId, slot: Int) -> identity::WidgetId:
+    match identity::child_id(id, slot):
+        Ok(child): child
+        Err(e): panic("expected child: {e}")
+
+fn expect_root(arena: composition::WidgetArena) -> composition::WidgetArena:
+    match composition::insert_root(arena, semantics::Generic, [], state::default_flags()):
+        Ok(next): next
+        Err(e): panic("expected root: {e}")
+
+fn expect_insert(
+    arena: composition::WidgetArena,
+    parent: identity::WidgetId,
+    slot: Int,
+    role: semantics::SemanticRole,
+    flags: state::WidgetFlags,
+) -> composition::WidgetArena:
+    match composition::insert(arena, Some(parent), slot, role, [], flags):
+        Ok(next): next
+        Err(e): panic("expected child: {e}")
+
+fn expect_remove(arena: composition::WidgetArena, id: identity::WidgetId) -> composition::WidgetArena:
+    match composition::remove_subtree(arena, id):
+        Ok(next): next
+        Err(e): panic("expected removal: {e}")
+
+fn expect_label(arena: composition::WidgetArena, id: identity::WidgetId, text: String) -> composition::WidgetArena:
+    match composition::set_property(arena, id, properties::text_property(properties::Label, text)):
+        Ok(next): next
+        Err(e): panic("expected property update: {e}")
+
+fn expect_flags(arena: composition::WidgetArena, id: identity::WidgetId, flags: state::WidgetFlags) -> composition::WidgetArena:
+    match composition::set_flags(arena, id, flags):
+        Ok(next): next
+        Err(e): panic("expected flag update: {e}")
+
+fn main():
+    var arena = composition::empty_arena()
+    assert(composition::record_count(arena) == 0, "empty arena")
+    assert(composition::validate(arena).length == 0, "empty arena is valid")
+
+    arena = expect_root(arena)
+    let root_id = root()
+    assert(composition::contains(arena, root_id), "root present")
+
+    arena = expect_insert(arena, root_id, 0, semantics::Button, state::interactive_flags())
+    arena = expect_insert(arena, root_id, 1, semantics::StaticText, state::default_flags())
+    let button = child_of(root_id, 0)
+    let label = child_of(root_id, 1)
+    arena = expect_insert(arena, button, 0, semantics::StaticText, state::default_flags())
+
+    assert(composition::record_count(arena) == 4, "four records")
+    let kids = composition::children(arena, root_id)
+    assert(kids.length == 2, "two children")
+    assert(identity::id_eq(kids[0], button), "slot order first")
+    assert(identity::id_eq(kids[1], label), "slot order second")
+
+    let below = composition::descendants(arena, root_id)
+    assert(below.length == 3, "three descendants")
+    let order = composition::preorder(arena)
+    assert(order.length == 4, "preorder covers all")
+    assert(identity::id_eq(order[0], root_id), "preorder starts at the root")
+
+    assert(composition::find_index(arena, button) >= 0, "button index")
+    assert(composition::find_index(arena, child_of(root_id, 9)) < 0, "unknown index")
+    match composition::role_of(arena, button):
+        Some(role): assert(semantics::role_name(role) == "button", "button role")
+        None: panic("button role must exist")
+    match composition::flags_of(arena, button):
+        Some(flags): assert(flags.focusable, "button focusable")
+        None: panic("button flags must exist")
+
+    // Duplicate and unknown-parent insertion fail closed.
+    var duplicate_rejected = false
+    match composition::insert(arena, Some(root_id), 0, semantics::Generic, [], state::default_flags()):
+        Ok(_):
+            duplicate_rejected = false
+        Err(_):
+            duplicate_rejected = true
+    assert(duplicate_rejected, "duplicate slot must fail")
+
+    let ghost = child_of(child_of(root_id, 7), 0)
+    var unknown_parent_rejected = false
+    match composition::insert(arena, Some(ghost), 0, semantics::Generic, [], state::default_flags()):
+        Ok(_):
+            unknown_parent_rejected = false
+        Err(_):
+            unknown_parent_rejected = true
+    assert(unknown_parent_rejected, "unknown parent must fail")
+
+    var second_root_rejected = false
+    match composition::insert_root(arena, semantics::Generic, [], state::default_flags()):
+        Ok(_):
+            second_root_rejected = false
+        Err(_):
+            second_root_rejected = true
+    assert(second_root_rejected, "a second root must fail")
+
+    // Property updates are visible through the arena.
+    arena = expect_label(arena, button, "Go")
+    match composition::record(arena, button):
+        Some(found):
+            match properties::property_text(found.properties, properties::Label):
+                Some(text): assert(text == "Go", "property set")
+                None: panic("label must exist")
+        None: panic("button must exist")
+
+    // Removing a subtree removes its descendants.
+    arena = expect_remove(arena, button)
+    assert(!composition::contains(arena, button), "button removed")
+    assert(composition::record_count(arena) == 2, "descendant removed too")
+    assert(composition::contains(arena, label), "sibling kept")
+
+    var second_remove_rejected = false
+    match composition::remove_subtree(arena, button):
+        Ok(_):
+            second_remove_rejected = false
+        Err(_):
+            second_remove_rejected = true
+    assert(second_remove_rejected, "removing twice must fail")
+
+    assert(composition::validate(arena).length == 0, "arena remains valid")
+
+    // A deliberately impossible flag state is reported, not silently fixed.
+    var broken = composition::empty_arena()
+    broken = expect_root(broken)
+    let forced = state::WidgetFlags {
+        enabled: true,
+        visible: true,
+        focusable: false,
+        focused: true,
+        hovered: false,
+        pressed: false,
+        checked: false,
+        expanded: false,
+        selected: false,
+        sensitive: false,
+        invalid: false,
+    }
+    broken = expect_flags(broken, root(), forced)
+    let problems = composition::validate(broken)
+    assert(problems.length == 1, "one impossible-state problem")

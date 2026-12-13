@@ -1,0 +1,88 @@
+//! Deterministic token resolution over a theme, including typed lookups and
+//! state-specific fallback.
+//!
+//! Resolution is a pure function of the theme's ordered token list: the last
+//! matching entry wins, missing tokens are errors, and a state-specific miss
+//! falls back to the base token instead of failing.
+
+import color
+import state
+import theme
+import tokens
+
+/// Resolve a token by name. Missing tokens are errors that name the theme.
+export fn resolve(value: theme::Theme, name: String) -> Result<tokens::Token, String>:
+    match tokens::find(value.tokens, name):
+        Some(token): Ok(token)
+        None: Err("theme `{value.name}` has no token `{name}`")
+
+fn wrong_kind(name: String, token: tokens::Token, expected: String) -> String:
+    let actual = tokens::token_kind(token)
+    "token `{name}` is a {actual}, not a {expected}"
+
+export fn resolve_color(value: theme::Theme, name: String) -> Result<color::Color, String>:
+    match resolve(value, name):
+        Err(e): Err(e)
+        Ok(token):
+            match tokens::token_color(token):
+                Some(c): Ok(c)
+                None: Err(wrong_kind(name, token, "color"))
+
+export fn resolve_length(value: theme::Theme, name: String) -> Result<Int, String>:
+    match resolve(value, name):
+        Err(e): Err(e)
+        Ok(token):
+            match tokens::token_length(token):
+                Some(length): Ok(length)
+                None: Err(wrong_kind(name, token, "length"))
+
+export fn resolve_number(value: theme::Theme, name: String) -> Result<Int, String>:
+    match resolve(value, name):
+        Err(e): Err(e)
+        Ok(token):
+            match tokens::token_number(token):
+                Some(number): Ok(number)
+                None: Err(wrong_kind(name, token, "number"))
+
+export fn resolve_text(value: theme::Theme, name: String) -> Result<String, String>:
+    match resolve(value, name):
+        Err(e): Err(e)
+        Ok(token):
+            match tokens::token_text(token):
+                Some(text): Ok(text)
+                None: Err(wrong_kind(name, token, "text"))
+
+/// State-aware lookup: `base.hovered` etc. `Normal`, or a missing
+/// state-specific token, falls back to the base token.
+export fn resolve_state(
+    value: theme::Theme,
+    base: String,
+    interaction: state::InteractionState,
+) -> Result<tokens::Token, String>:
+    let specific = state::state_token_name(base, interaction)
+    match tokens::find(value.tokens, specific):
+        Some(token): Ok(token)
+        None: resolve(value, base)
+
+export fn resolve_state_color(
+    value: theme::Theme,
+    base: String,
+    interaction: state::InteractionState,
+) -> Result<color::Color, String>:
+    match resolve_state(value, base, interaction):
+        Err(e): Err(e)
+        Ok(token):
+            match tokens::token_color(token):
+                Some(c): Ok(c)
+                None: Err(wrong_kind(token.name, token, "color"))
+
+/// Apply overrides in order (last wins), then resolve the final value.
+export fn resolve_with(
+    value: theme::Theme,
+    name: String,
+    overrides: [tokens::Token],
+) -> Result<tokens::Token, String>:
+    let updated = theme::with_overrides(value, overrides)
+    resolve(updated, name)
+
+export *

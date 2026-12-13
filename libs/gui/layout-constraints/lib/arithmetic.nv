@@ -1,0 +1,94 @@
+//! Overflow-safe integer arithmetic for layout math.
+//!
+//! Noctivue `Int` arithmetic makes no overflow guarantee, so every operation
+//! that can overflow is checked *before* it runs. Huge operands return `Err`
+//! instead of wrapping around or trapping. Nothing here saturates silently.
+
+/// Largest representable `Int`.
+export fn max_int() -> Int:
+    9223372036854775807
+
+/// Smallest representable `Int`.
+export fn min_int() -> Int:
+    -9223372036854775807 - 1
+
+/// Addition that fails instead of overflowing.
+export fn checked_add(first: Int, second: Int) -> Result<Int, String>:
+    let maximum = max_int()
+    let minimum = min_int()
+    if second > 0 && first > maximum - second:
+        Err("integer addition overflow")
+    else:
+        if second < 0 && first < minimum - second:
+            Err("integer addition overflow")
+        else:
+            Ok(first + second)
+
+/// Subtraction that fails instead of overflowing.
+export fn checked_subtract(first: Int, second: Int) -> Result<Int, String>:
+    let minimum = min_int()
+    if second == minimum:
+        if first >= 0:
+            Err("integer subtraction overflow")
+        else:
+            Ok(first - second)
+    else:
+        checked_add(first, -second)
+
+/// Multiplication that fails instead of overflowing.
+export fn checked_multiply(first: Int, second: Int) -> Result<Int, String>:
+    let maximum = max_int()
+    let minimum = min_int()
+    if first == 0 || second == 0:
+        Ok(0)
+    else:
+        if first > 0:
+            if second > 0 && first > maximum / second:
+                Err("integer multiplication overflow")
+            else:
+                if second < 0 && second < minimum / first:
+                    Err("integer multiplication overflow")
+                else:
+                    Ok(first * second)
+        else:
+            if second > 0:
+                if first < minimum / second:
+                    Err("integer multiplication overflow")
+                else:
+                    Ok(first * second)
+            else:
+                if first < maximum / second:
+                    Err("integer multiplication overflow")
+                else:
+                    Ok(first * second)
+
+/// Sum a list, failing on the first overflow.
+export fn checked_sum(values: [Int]) -> Result<Int, String>:
+    var total = 0
+    var failed = false
+    var message = ""
+    for value in values:
+        if !failed:
+            match checked_add(total, value):
+                Err(error):
+                    failed = true
+                    message = error
+                Ok(next):
+                    total = next
+    if failed:
+        Err(message)
+    else:
+        Ok(total)
+
+/// Clamp `value` into `[minimum, maximum]`. Fails when the range is inverted.
+export fn clamp(value: Int, minimum: Int, maximum: Int) -> Result<Int, String>:
+    if maximum < minimum:
+        Err("clamp maximum must not be less than minimum")
+    else:
+        if value < minimum:
+            Ok(minimum)
+        else:
+            if value > maximum:
+                Ok(maximum)
+            else:
+                Ok(value)

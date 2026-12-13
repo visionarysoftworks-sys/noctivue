@@ -1,0 +1,40 @@
+//! Minimal accessibility-tree usage: build a small tree, snapshot it, and map
+//! one role to the native GUI library.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import gui_widget_core::identity as identity
+import native_bridge
+import node
+import role
+import snapshot
+import tree
+
+fn child_of(id: identity::WidgetId, slot: Int) -> identity::WidgetId:
+    match identity::child_id(id, slot):
+        Ok(child): child
+        Err(e): panic("expected child: {e}")
+
+fn expect_insert(source: tree::AccessibilityTree, entry: node::AccessibleNode) -> tree::AccessibilityTree:
+    match tree::insert(source, entry):
+        Ok(next): next
+        Err(e): panic("expected insert: {e}")
+
+main():
+    var source = tree::empty_tree()
+    let root_id = identity::root_id()
+    let root_node = node::node(root_id, role::RoleGeneric, "Demo", "", node::default_states())
+    source = expect_insert(source, root_node)
+
+    let button_id = child_of(root_id, 0)
+    let button_node = node::node(button_id, role::RoleButton, "Refresh", "", node::interactive_states())
+    source = expect_insert(source, button_node)
+
+    let label_id = child_of(button_id, 0)
+    let label_node = node::node(label_id, role::RoleStaticText, "Status", "Ready", node::default_states())
+    source = expect_insert(source, label_node)
+
+    println(snapshot::snapshot(source))
+    let count = tree::node_count(source)
+    println("nodes: {count}")
+    let native_name = native_bridge::native_role_name(role::RoleButton)
+    println("button native role: {native_name}")

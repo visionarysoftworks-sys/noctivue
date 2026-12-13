@@ -1,0 +1,100 @@
+//! Observable contract: initial value, exactly-once changes, no-op sets,
+//! versioning, invalid ids, and disposal.
+
+import observable
+import value
+
+fn expect_create(id: Int, initial: value::StateValue) -> observable::Observable:
+    match observable::create(id, initial):
+        Ok(o): o
+        Err(e): panic("expected observable: {e}")
+
+fn expect_set(o: observable::Observable, next: value::StateValue) -> observable::Update:
+    match observable::set(o, next):
+        Ok(update): update
+        Err(e): panic("expected set: {e}")
+
+fn main():
+    let o = expect_create(7, value::text_value("hello"))
+    assert(observable::observable_id(o) == 7, "explicit id")
+    assert(observable::version(o) == 0, "initial version")
+    assert(!observable::is_disposed(o), "live by default")
+    assert(observable::subscriber_count(o) == 0, "no subscribers")
+    assert(observable::value_kind(o) == "text", "initial kind")
+    assert(observable::value_summary(o) == "text:hello", "initial summary")
+    match observable::value_text(o):
+        Some(text): assert(text == "hello", "initial text")
+        None: panic("expected text")
+
+    // Same variant, equal value: no change.
+    let same_text = expect_set(o, value::text_value("hello"))
+    match same_text.change:
+        Some(_): panic("equal text must not change")
+        None: assert(true, "equal text is a no-op")
+    assert(observable::version(same_text.observable) == 0, "equal text keeps version")
+
+    // Same variant, different value: exactly one change.
+    let text_update = expect_set(o, value::text_value("world"))
+    match text_update.change:
+        Some(change):
+            assert(change.old_summary == "text:hello", "text old")
+            assert(change.new_summary == "text:world", "text new")
+        None: panic("different text must change")
+    assert(observable::version(text_update.observable) == 1, "text change bumps once")
+
+    // One change: one version bump and one recorded change.
+    let first = expect_set(o, value::number_value(3))
+    match first.change:
+        Some(change):
+            assert(change.version == 1, "change version")
+            assert(change.old_summary == "text:hello", "change old")
+            assert(change.new_summary == "number:3", "change new")
+        None: panic("expected a change")
+    assert(first.notifications.length == 0, "no subscribers, no notifications")
+    let changed = first.observable
+    assert(observable::version(changed) == 1, "version bumped once")
+    assert(observable::value_kind(changed) == "number", "new kind")
+    match observable::value_number(changed):
+        Some(number): assert(number == 3, "new number")
+        None: panic("expected number")
+
+    // Equal value: no change, no version bump.
+    let second = expect_set(changed, value::number_value(3))
+    match second.change:
+        Some(_): panic("equal value must not change")
+        None: assert(true, "equal value is a no-op")
+    assert(second.notifications.length == 0, "no notification for a no-op")
+    let unchanged = second.observable
+    assert(observable::version(unchanged) == 1, "no-op keeps version")
+
+    // Kind switches also count as one change.
+    let third = expect_set(unchanged, value::flag_value(true))
+    assert(observable::version(third.observable) == 2, "kind switch bumps once")
+    match observable::value_flag(third.observable):
+        Some(flag): assert(flag, "flag value")
+        None: panic("expected flag")
+
+    // Flag equality follows the same rule as text.
+    let same_flag = expect_set(third.observable, value::flag_value(true))
+    match same_flag.change:
+        Some(_): panic("equal flag must not change")
+        None: assert(true, "equal flag is a no-op")
+    let other_flag = expect_set(third.observable, value::flag_value(false))
+    match other_flag.change:
+        Some(_): assert(true, "different flag changes")
+        None: panic("different flag must change")
+
+    // Invalid input is an error, never a silent default.
+    match observable::create(-1, value::flag_value(false)):
+        Ok(_): panic("negative id must fail")
+        Err(e): assert(e.length > 0, "negative id message")
+
+    // Disposal stops updates and clears listeners; it is idempotent.
+    let disposed = observable::dispose(unchanged)
+    assert(observable::is_disposed(disposed), "disposed")
+    assert(observable::subscriber_count(disposed) == 0, "disposal clears subscribers")
+    match observable::set(disposed, value::number_value(9)):
+        Ok(_): panic("disposed observable must not update")
+        Err(e): assert(e.length > 0, "disposed update message")
+    let twice = observable::dispose(disposed)
+    assert(observable::is_disposed(twice), "dispose is idempotent")

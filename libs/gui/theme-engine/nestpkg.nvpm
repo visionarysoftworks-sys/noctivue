@@ -1,0 +1,6 @@
+package:
+    name: gui_theme_engine
+    version: 0.0.1
+    description: Color, spacing, typography, and state design tokens with deterministic theme lookup and overrides for the Noctivue GUI feature libraries; no renderer assumptions.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

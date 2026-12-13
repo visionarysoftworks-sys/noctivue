@@ -1,0 +1,19 @@
+//! `gui_accessibility_tree` 0.0.1 public surface.
+//!
+//! One import exposes the neutral tree model and the native bridge:
+//! `role`, `node`, `tree`, `snapshot`, and `native_bridge`.
+//!
+//! The widget-core bridge (`bridge`) is deliberately not re-exported here.
+//! Noctivue's flat import namespace merges enum variants by name, and
+//! widget-core's `SemanticRole` shares `StaticText`, `Link`, `ComboBox`,
+//! `Table` and `ColumnHeader` with the native `AccessibilityRole`. A program
+//! that links both bridges would be ambiguous; import
+//! `gui_accessibility_tree::bridge` instead when the source is widget-core.
+
+import role
+import node
+import tree
+import snapshot
+import native_bridge
+
+export *

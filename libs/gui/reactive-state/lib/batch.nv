@@ -1,0 +1,51 @@
+//! Explicit batching: stage several values, notify once at commit.
+//!
+//! A batch owns one observable snapshot and at most one staged value. Staging
+//! replaces the previous staged value without notifying anyone; committing
+//! applies the final value through `observable::set`, so a batch that ends
+//! where it started produces no change at all.
+
+import observable
+import value
+
+export struct Batch:
+    target: observable::Observable
+    staged: Option<value::StateValue>
+
+/// Start a batch for an observable. A disposed observable cannot be batched.
+export fn begin(o: observable::Observable) -> Result<Batch, String>:
+    if observable::is_disposed(o):
+        Err("cannot batch a disposed observable")
+    else:
+        let started = Batch {
+            target: o,
+            staged: None,
+        }
+        Ok(started)
+
+/// Replace the staged value. No notification happens here.
+export fn stage(b: Batch, next: value::StateValue) -> Batch:
+    Batch {
+        target: b.target,
+        staged: Some(next),
+    }
+
+/// Number of pending stages: 0 or 1.
+export fn staged_count(b: Batch) -> Int:
+    match b.staged:
+        Some(_): 1
+        None: 0
+
+/// Apply the staged value once. With nothing staged this is a no-op update.
+export fn commit(b: Batch) -> Result<observable::Update, String>:
+    match b.staged:
+        Some(next):
+            observable::set(b.target, next)
+        None:
+            Ok(observable::unchanged(b.target))
+
+/// Discard the staged value and return the untouched observable.
+export fn rollback(b: Batch) -> observable::Observable:
+    b.target
+
+export *

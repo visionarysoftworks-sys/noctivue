@@ -1,0 +1,59 @@
+//! Alignment of a child extent inside available space.
+//!
+//! Offsets are deterministic integer positions: center uses floor division, so
+//! an odd remainder stays on the start side. A child larger than the available
+//! space is rejected rather than given a negative offset. Both axes are
+//! independent, and no direction (left-to-right, bottom-to-top) is assumed
+//! beyond the caller's own coordinate system.
+
+import arithmetic
+import geometry
+
+export enum Align:
+    Start()
+    Center()
+    End()
+
+export fn align_name(value: Align) -> String:
+    match value:
+        Start: "start"
+        Center: "center"
+        End: "end"
+
+/// Offset of `extent` inside `available` for one axis.
+export fn align_offset(available: Int, extent: Int, value: Align) -> Result<Int, String>:
+    if available < 0:
+        Err("available space must be non-negative")
+    else:
+        if extent < 0:
+            Err("extent must be non-negative")
+        else:
+            if extent > available:
+                Err("extent does not fit in available space")
+            else:
+                match value:
+                    Start: Ok(0)
+                    Center: Ok((available - extent) / 2)
+                    End: Ok(available - extent)
+
+/// Place a child size inside `area` with independent axis alignment.
+export fn place(area: geometry::Rect, child: geometry::Size, horizontal: Align, vertical: Align) -> Result<geometry::Rect, String>:
+    if !geometry::valid_size(child):
+        Err("child size must be non-negative")
+    else:
+        match geometry::require_rect(area):
+            Err(error): Err(error)
+            Ok(checked):
+                match align_offset(checked.width, child.width, horizontal):
+                    Err(error): Err(error)
+                    Ok(offset_x):
+                        match align_offset(checked.height, child.height, vertical):
+                            Err(error): Err(error)
+                            Ok(offset_y):
+                                match arithmetic::checked_add(checked.origin.x, offset_x):
+                                    Err(error): Err(error)
+                                    Ok(x):
+                                        match arithmetic::checked_add(checked.origin.y, offset_y):
+                                            Err(error): Err(error)
+                                            Ok(y):
+                                                Ok(geometry::rect(x, y, child.width, child.height))

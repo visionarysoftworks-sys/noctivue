@@ -1,0 +1,67 @@
+//! Snapshot contract: sorted pre-order, stable field order, escaping, and
+//! byte-identical output regardless of insertion order.
+//! This file links widget-core identity only (no native GUI).
+
+import gui_widget_core::identity as identity
+import node
+import role
+import snapshot
+import tree
+
+fn child_of(id: identity::WidgetId, slot: Int) -> identity::WidgetId:
+    match identity::child_id(id, slot):
+        Ok(child): child
+        Err(e): panic("expected child: {e}")
+
+fn expect_insert(source: tree::AccessibilityTree, entry: node::AccessibleNode) -> tree::AccessibilityTree:
+    match tree::insert(source, entry):
+        Ok(next): next
+        Err(e): panic("expected insert: {e}")
+
+main():
+    let root_id = identity::root_id()
+    let button_id = child_of(root_id, 0)
+    let label_id = child_of(button_id, 0)
+    let list_id = child_of(root_id, 1)
+
+    let root_node = node::node(root_id, role::RoleGeneric, "App", "", node::default_states())
+    let button_node = node::node(button_id, role::RoleButton, "Refresh", "", node::interactive_states())
+    let label_node = node::node(label_id, role::RoleStaticText, "Label", "42", node::default_states())
+    let list_node = node::node(list_id, role::RoleList, "Items", "", node::default_states())
+
+    // Insertion order A: root, button, label, list.
+    var first = tree::empty_tree()
+    first = expect_insert(first, root_node)
+    first = expect_insert(first, button_node)
+    first = expect_insert(first, label_node)
+    first = expect_insert(first, list_node)
+
+    // Insertion order B: root, list, button, label.
+    var second = tree::empty_tree()
+    second = expect_insert(second, root_node)
+    second = expect_insert(second, list_node)
+    second = expect_insert(second, button_node)
+    second = expect_insert(second, label_node)
+
+    let first_text = snapshot::snapshot(first)
+    let second_text = snapshot::snapshot(second)
+    assert(first_text == second_text, "snapshot ignores insertion order")
+
+    let expected = "/ generic name=\"App\" value=\"\" states=[enabled,visible]\n  /0 button name=\"Refresh\" value=\"\" states=[enabled,visible,focusable]\n    /0/0 static-text name=\"Label\" value=\"42\" states=[enabled,visible]\n  /1 list name=\"Items\" value=\"\" states=[enabled,visible]"
+    assert(first_text == expected, "snapshot has the exact stable form")
+    assert(first_text[first_text.length - 1] != '\n', "no trailing newline")
+
+    let lines = snapshot::snapshot_lines(first)
+    assert(lines.length == 4, "one line per node")
+    assert(lines[1] == "  /0 button name=\"Refresh\" value=\"\" states=[enabled,visible,focusable]", "indented child line")
+
+    // Quotes, backslashes and newlines are escaped deterministically.
+    let weird = node::node(root_id, role::RoleStaticText, "Say \"hi\"", "line\nbreak", node::default_states())
+    let weird_line = snapshot::node_line(weird)
+    let expected_line = "/ static-text name=\"Say \\\"hi\\\"\" value=\"line\\nbreak\" states=[enabled,visible]"
+    assert(weird_line == expected_line, "escaped node line")
+
+    // Empty tree renders as the empty string, not a lone newline.
+    let empty = tree::empty_tree()
+    assert(snapshot::snapshot(empty) == "", "empty snapshot")
+    assert(snapshot::snapshot_lines(empty).length == 0, "no lines for empty tree")

@@ -1,0 +1,43 @@
+//! Overflow-safe arithmetic contract: huge operands fail instead of wrapping.
+
+import arithmetic
+
+fn expect_ok(result: Result<Int, String>, label: String) -> Int:
+    match result:
+        Ok(value): value
+        Err(e): panic("{label}: {e}")
+
+fn expect_err(result: Result<Int, String>, label: String):
+    match result:
+        Ok(_): panic("{label}: expected an error")
+        Err(e): assert(e.length > 0, "{label}: error message")
+
+main():
+    assert(expect_ok(arithmetic::checked_add(1, 2), "add") == 3, "one plus two")
+    assert(expect_ok(arithmetic::checked_add(arithmetic::max_int(), 0), "add max") == arithmetic::max_int(), "max plus zero")
+    assert(expect_ok(arithmetic::checked_add(arithmetic::min_int(), 0), "add min") == arithmetic::min_int(), "min plus zero")
+    expect_err(arithmetic::checked_add(arithmetic::max_int(), 1), "add overflow")
+    expect_err(arithmetic::checked_add(arithmetic::min_int(), -1), "add underflow")
+
+    assert(expect_ok(arithmetic::checked_subtract(arithmetic::min_int(), arithmetic::min_int()), "sub min min") == 0, "min minus min")
+    expect_err(arithmetic::checked_subtract(0, arithmetic::min_int()), "sub from min")
+    expect_err(arithmetic::checked_subtract(arithmetic::max_int(), -1), "sub overflow")
+    expect_err(arithmetic::checked_subtract(arithmetic::min_int(), 1), "sub underflow")
+
+    assert(expect_ok(arithmetic::checked_multiply(6, 7), "mul") == 42, "six times seven")
+    assert(expect_ok(arithmetic::checked_multiply(-6, 7), "mul negative") == -42, "negative times positive")
+    assert(expect_ok(arithmetic::checked_multiply(-6, -7), "mul both negative") == 42, "negative times negative")
+    assert(expect_ok(arithmetic::checked_multiply(arithmetic::min_int(), 1), "mul min") == arithmetic::min_int(), "min times one")
+    expect_err(arithmetic::checked_multiply(arithmetic::max_int(), 2), "mul overflow")
+    expect_err(arithmetic::checked_multiply(arithmetic::min_int(), -1), "mul underflow")
+    expect_err(arithmetic::checked_multiply(arithmetic::min_int(), 2), "mul min overflow")
+
+    let values = [1, 2, 3, 4]
+    assert(expect_ok(arithmetic::checked_sum(values), "sum") == 10, "sum of four")
+    let huge = [arithmetic::max_int(), 1]
+    expect_err(arithmetic::checked_sum(huge), "sum overflow")
+
+    assert(expect_ok(arithmetic::clamp(5, 0, 10), "clamp inside") == 5, "inside is unchanged")
+    assert(expect_ok(arithmetic::clamp(-1, 0, 10), "clamp low") == 0, "low is raised")
+    assert(expect_ok(arithmetic::clamp(11, 0, 10), "clamp high") == 10, "high is lowered")
+    expect_err(arithmetic::clamp(5, 10, 0), "clamp inverted range")

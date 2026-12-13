@@ -1,0 +1,140 @@
+//! Accessible nodes: role, name, value and exposed state.
+//!
+//! A node is plain data keyed by widget-core's [`identity::WidgetId`]. It makes
+//! no renderer assumptions; a native adapter reads it and decides what to
+//! expose. The accessible name is never empty: an explicit name wins, then the
+//! value, then the role name.
+
+import role
+import gui_widget_core::identity as identity
+
+/// The subset of widget state that assistive technology cares about.
+export struct AccessibleStates:
+    enabled: Bool
+    visible: Bool
+    focusable: Bool
+    focused: Bool
+    pressed: Bool
+    checked: Bool
+    expanded: Bool
+    selected: Bool
+    sensitive: Bool
+
+export struct AccessibleNode:
+    id: identity::WidgetId
+    role: role::AccessibleRole
+    name: String
+    value: String
+    states: AccessibleStates
+
+/// Enabled and visible, nothing raised.
+export fn default_states() -> AccessibleStates:
+    AccessibleStates {
+        enabled: true,
+        visible: true,
+        focusable: false,
+        focused: false,
+        pressed: false,
+        checked: false,
+        expanded: false,
+        selected: false,
+        sensitive: false,
+    }
+
+/// Enabled, visible and focusable: the usual control baseline.
+export fn interactive_states() -> AccessibleStates:
+    AccessibleStates {
+        enabled: true,
+        visible: true,
+        focusable: true,
+        focused: false,
+        pressed: false,
+        checked: false,
+        expanded: false,
+        selected: false,
+        sensitive: false,
+    }
+
+export fn states_equal(a: AccessibleStates, b: AccessibleStates) -> Bool:
+    var same = a.enabled == b.enabled
+    same = same && a.visible == b.visible
+    same = same && a.focusable == b.focusable
+    same = same && a.focused == b.focused
+    same = same && a.pressed == b.pressed
+    same = same && a.checked == b.checked
+    same = same && a.expanded == b.expanded
+    same = same && a.selected == b.selected
+    same = same && a.sensitive == b.sensitive
+    same
+
+/// Stable ordered token list for logs and snapshots. `enabled`/`disabled` and
+/// `visible`/`hidden` are always present; other tokens appear only when raised.
+export fn states_describe(states: AccessibleStates) -> String:
+    var parts: [String] = []
+    if states.enabled:
+        parts = list_append_builtin(parts, "enabled")
+    else:
+        parts = list_append_builtin(parts, "disabled")
+    if states.visible:
+        parts = list_append_builtin(parts, "visible")
+    else:
+        parts = list_append_builtin(parts, "hidden")
+    if states.focusable:
+        parts = list_append_builtin(parts, "focusable")
+    if states.focused:
+        parts = list_append_builtin(parts, "focused")
+    if states.pressed:
+        parts = list_append_builtin(parts, "pressed")
+    if states.checked:
+        parts = list_append_builtin(parts, "checked")
+    if states.expanded:
+        parts = list_append_builtin(parts, "expanded")
+    if states.selected:
+        parts = list_append_builtin(parts, "selected")
+    if states.sensitive:
+        parts = list_append_builtin(parts, "sensitive")
+    join(parts)
+
+fn join(parts: [String]) -> String:
+    var out = ""
+    for part in parts:
+        if out == "":
+            out = part
+        else:
+            out = out + "," + part
+    out
+
+export fn node(
+    id: identity::WidgetId,
+    accessible_role: role::AccessibleRole,
+    name: String,
+    value: String,
+    states: AccessibleStates,
+) -> AccessibleNode:
+    AccessibleNode { id: id, role: accessible_role, name: name, value: value, states: states }
+
+/// A node with default states and no value.
+export fn simple_node(id: identity::WidgetId, accessible_role: role::AccessibleRole, name: String) -> AccessibleNode:
+    node(id, accessible_role, name, "", default_states())
+
+export fn id_of(value: AccessibleNode) -> identity::WidgetId:
+    value.id
+
+/// The name assistive technology should announce. Explicit name, then value,
+/// then the role name, so the result is never empty.
+export fn accessible_name(value: AccessibleNode) -> String:
+    if value.name != "":
+        value.name
+    else:
+        if value.value != "":
+            value.value
+        else:
+            role::role_name(value.role)
+
+export fn has_explicit_name(value: AccessibleNode) -> Bool:
+    value.name != ""
+
+/// True when unnamed nodes would still have something meaningful to announce
+/// beyond the bare role name.
+export fn has_descriptive_name(value: AccessibleNode) -> Bool:
+    value.name != "" || value.value != ""

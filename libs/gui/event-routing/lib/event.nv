@@ -1,0 +1,450 @@
+//! Normalized GUI events: pointer, keyboard, text, resize, and lifecycle.
+//!
+//! Events are plain immutable data. One struct per family keeps a single shape
+//! for every action; `validate_event` checks the canonical form (`wheel_delta`
+//! is zero unless the pointer action is `Wheel`, keys and text are non-empty,
+//! resize values are positive). Constructors are the normalizers and reject
+//! invalid input with a specific message. Nothing here reads a native event
+//! queue or assumes a renderer: an adapter decodes platform input into these
+//! values and `route` delivers them.
+
+export enum EventKind:
+    Pointer()
+    Keyboard()
+    Text()
+    Resize()
+    Lifecycle()
+
+export enum PointerButton:
+    Primary()
+    Secondary()
+    Middle()
+    Back()
+    Forward()
+
+export enum PointerAction:
+    Moved()
+    Pressed()
+    Released()
+    Cancelled()
+    Wheel()
+
+export enum KeyAction:
+    KeyDown()
+    KeyRepeat()
+    KeyUp()
+
+export enum TextKind:
+    Commit()
+    Preedit()
+
+export enum LifecycleKind:
+    WindowOpened()
+    WindowClosed()
+    WindowFocused()
+    WindowBlurred()
+    WidgetAttached()
+    WidgetDetached()
+
+export struct Modifiers:
+    shift: Bool
+    control: Bool
+    alt: Bool
+    meta: Bool
+
+export struct PointerEvent:
+    action: PointerAction
+    x: Int
+    y: Int
+    button: PointerButton
+    wheel_delta: Int
+
+export struct KeyEvent:
+    action: KeyAction
+    key: String
+    modifiers: Modifiers
+
+export struct TextEvent:
+    kind: TextKind
+    text: String
+
+export struct ResizeEvent:
+    width: Int
+    height: Int
+    dpi: Int
+
+export struct LifecycleEvent:
+    kind: LifecycleKind
+
+export enum Event:
+    PointerInput(PointerEvent)
+    KeyboardInput(KeyEvent)
+    TextInput(TextEvent)
+    ResizeInput(ResizeEvent)
+    LifecycleInput(LifecycleEvent)
+
+/// Logical pixels per inch used when an adapter does not report a scale.
+export fn default_dpi() -> Int:
+    96
+
+/// Lowest accepted DPI (mirrors the native GUI hit-test contract).
+export fn min_dpi() -> Int:
+    48
+
+/// Highest accepted DPI.
+export fn max_dpi() -> Int:
+    768
+
+export fn no_modifiers() -> Modifiers:
+    Modifiers { shift: false, control: false, alt: false, meta: false }
+
+export fn modifier_flags(shift: Bool, control: Bool, alt: Bool, meta: Bool) -> Modifiers:
+    Modifiers { shift: shift, control: control, alt: alt, meta: meta }
+
+export fn modifiers_equal(a: Modifiers, b: Modifiers) -> Bool:
+    a.shift == b.shift && a.control == b.control && a.alt == b.alt && a.meta == b.meta
+
+/// Stable modifier description: `shift+control`, or `none`.
+export fn modifiers_describe(mods: Modifiers) -> String:
+    var parts: [String] = []
+    if mods.shift:
+        parts = list_append_builtin(parts, "shift")
+    if mods.control:
+        parts = list_append_builtin(parts, "control")
+    if mods.alt:
+        parts = list_append_builtin(parts, "alt")
+    if mods.meta:
+        parts = list_append_builtin(parts, "meta")
+    if parts.length == 0:
+        "none"
+    else:
+        var out = ""
+        for part in parts:
+            if out == "":
+                out = part
+            else:
+                out = out + "+" + part
+        out
+
+fn pointer_event(action: PointerAction, x: Int, y: Int, button: PointerButton, wheel_delta: Int) -> Event:
+    let payload = PointerEvent { action: action, x: x, y: y, button: button, wheel_delta: wheel_delta }
+    PointerInput(payload)
+
+export fn pointer_moved(x: Int, y: Int) -> Event:
+    pointer_event(Moved, x, y, Primary, 0)
+
+export fn pointer_pressed(x: Int, y: Int, button: PointerButton) -> Event:
+    pointer_event(Pressed, x, y, button, 0)
+
+export fn pointer_released(x: Int, y: Int, button: PointerButton) -> Event:
+    pointer_event(Released, x, y, button, 0)
+
+export fn pointer_cancelled() -> Event:
+    pointer_event(Cancelled, 0, 0, Primary, 0)
+
+export fn pointer_wheel(x: Int, y: Int, delta: Int) -> Event:
+    pointer_event(Wheel, x, y, Primary, delta)
+
+fn key_event(action: KeyAction, key: String, mods: Modifiers) -> Result<Event, String>:
+    if key == "":
+        Err("keyboard event key must not be empty")
+    else:
+        let payload = KeyEvent { action: action, key: key, modifiers: mods }
+        Ok(KeyboardInput(payload))
+
+export fn key_down(key: String, mods: Modifiers) -> Result<Event, String>:
+    key_event(KeyDown, key, mods)
+
+export fn key_repeat(key: String, mods: Modifiers) -> Result<Event, String>:
+    key_event(KeyRepeat, key, mods)
+
+export fn key_up(key: String, mods: Modifiers) -> Result<Event, String>:
+    key_event(KeyUp, key, mods)
+
+fn text_event(kind: TextKind, text: String) -> Result<Event, String>:
+    if text == "":
+        Err("text event text must not be empty")
+    else:
+        let payload = TextEvent { kind: kind, text: text }
+        Ok(TextInput(payload))
+
+export fn text_commit(text: String) -> Result<Event, String>:
+    text_event(Commit, text)
+
+export fn text_preedit(text: String) -> Result<Event, String>:
+    text_event(Preedit, text)
+
+export fn resize_event(width: Int, height: Int, dpi: Int) -> Result<Event, String>:
+    if width <= 0:
+        Err("resize width must be positive")
+    else:
+        if height <= 0:
+            Err("resize height must be positive")
+        else:
+            if dpi < min_dpi() || dpi > max_dpi():
+                Err("resize dpi must be between 48 and 768")
+            else:
+                let payload = ResizeEvent { width: width, height: height, dpi: dpi }
+                Ok(ResizeInput(payload))
+
+export fn lifecycle_event(kind: LifecycleKind) -> Event:
+    let payload = LifecycleEvent { kind: kind }
+    LifecycleInput(payload)
+
+fn pointer_action_is_wheel(action: PointerAction) -> Bool:
+    match action:
+        Wheel: true
+        _: false
+
+/// Re-check a normalized event. Hand-built values that skip a constructor are
+/// rejected instead of being silently repaired.
+export fn validate_event(event_value: Event) -> Result<Event, String>:
+    match event_value:
+        PointerInput(pointer):
+            if pointer.wheel_delta != 0 && !pointer_action_is_wheel(pointer.action):
+                Err("pointer wheel delta is only valid for a wheel action")
+            else:
+                Ok(event_value)
+        KeyboardInput(key):
+            if key.key == "":
+                Err("keyboard event key must not be empty")
+            else:
+                Ok(event_value)
+        TextInput(text):
+            if text.text == "":
+                Err("text event text must not be empty")
+            else:
+                Ok(event_value)
+        ResizeInput(resize):
+            if resize.width <= 0:
+                Err("resize width must be positive")
+            else:
+                if resize.height <= 0:
+                    Err("resize height must be positive")
+                else:
+                    if resize.dpi < min_dpi() || resize.dpi > max_dpi():
+                        Err("resize dpi must be between 48 and 768")
+                    else:
+                        Ok(event_value)
+        LifecycleInput(_):
+            Ok(event_value)
+
+export fn event_kind(event_value: Event) -> EventKind:
+    match event_value:
+        PointerInput(_): Pointer
+        KeyboardInput(_): Keyboard
+        TextInput(_): Text
+        ResizeInput(_): Resize
+        LifecycleInput(_): Lifecycle
+
+export fn event_kind_name(kind: EventKind) -> String:
+    match kind:
+        Pointer: "pointer"
+        Keyboard: "keyboard"
+        Text: "text"
+        Resize: "resize"
+        Lifecycle: "lifecycle"
+
+export fn event_kind_from_name(name: String) -> Result<EventKind, String>:
+    if name == "pointer":
+        Ok(Pointer)
+    else:
+        if name == "keyboard":
+            Ok(Keyboard)
+        else:
+            if name == "text":
+                Ok(Text)
+            else:
+                if name == "resize":
+                    Ok(Resize)
+                else:
+                    if name == "lifecycle":
+                        Ok(Lifecycle)
+                    else:
+                        Err("unknown event kind `{name}`")
+
+export fn pointer_button_name(button: PointerButton) -> String:
+    match button:
+        Primary: "primary"
+        Secondary: "secondary"
+        Middle: "middle"
+        Back: "back"
+        Forward: "forward"
+
+export fn pointer_button_from_name(name: String) -> Result<PointerButton, String>:
+    if name == "primary":
+        Ok(Primary)
+    else:
+        if name == "secondary":
+            Ok(Secondary)
+        else:
+            if name == "middle":
+                Ok(Middle)
+            else:
+                if name == "back":
+                    Ok(Back)
+                else:
+                    if name == "forward":
+                        Ok(Forward)
+                    else:
+                        Err("unknown pointer button `{name}`")
+
+export fn pointer_action_name(action: PointerAction) -> String:
+    match action:
+        Moved: "moved"
+        Pressed: "pressed"
+        Released: "released"
+        Cancelled: "cancelled"
+        Wheel: "wheel"
+
+export fn key_action_name(action: KeyAction) -> String:
+    match action:
+        KeyDown: "down"
+        KeyRepeat: "repeat"
+        KeyUp: "up"
+
+export fn text_kind_name(kind: TextKind) -> String:
+    match kind:
+        Commit: "commit"
+        Preedit: "preedit"
+
+export fn lifecycle_kind_name(kind: LifecycleKind) -> String:
+    match kind:
+        WindowOpened: "window_opened"
+        WindowClosed: "window_closed"
+        WindowFocused: "window_focused"
+        WindowBlurred: "window_blurred"
+        WidgetAttached: "widget_attached"
+        WidgetDetached: "widget_detached"
+
+export fn lifecycle_kind_from_name(name: String) -> Result<LifecycleKind, String>:
+    if name == "window_opened":
+        Ok(WindowOpened)
+    else:
+        if name == "window_closed":
+            Ok(WindowClosed)
+        else:
+            if name == "window_focused":
+                Ok(WindowFocused)
+            else:
+                if name == "window_blurred":
+                    Ok(WindowBlurred)
+                else:
+                    if name == "widget_attached":
+                        Ok(WidgetAttached)
+                    else:
+                        if name == "widget_detached":
+                            Ok(WidgetDetached)
+                        else:
+                            Err("unknown lifecycle kind `{name}`")
+
+fn pointer_name(pointer: PointerEvent) -> String:
+    "pointer." + pointer_action_name(pointer.action)
+
+fn key_name(key: KeyEvent) -> String:
+    "key." + key_action_name(key.action)
+
+fn text_name(text: TextEvent) -> String:
+    "text." + text_kind_name(text.kind)
+
+fn lifecycle_name(lifecycle: LifecycleEvent) -> String:
+    "lifecycle." + lifecycle_kind_name(lifecycle.kind)
+
+/// Canonical dotted name: `pointer.pressed`, `key.down`, `text.commit`,
+/// `resize`, `lifecycle.window_opened`.
+export fn event_name(event_value: Event) -> String:
+    match event_value:
+        PointerInput(pointer): pointer_name(pointer)
+        KeyboardInput(key): key_name(key)
+        TextInput(text): text_name(text)
+        ResizeInput(_): "resize"
+        LifecycleInput(lifecycle): lifecycle_name(lifecycle)
+
+fn pointer_describe(pointer: PointerEvent) -> String:
+    let position = "{pointer.x},{pointer.y}"
+    let button = pointer_button_name(pointer.button)
+    let delta = "{pointer.wheel_delta}"
+    match pointer.action:
+        Moved: "pointer.moved(" + position + ")"
+        Pressed: "pointer.pressed(" + position + "," + button + ")"
+        Released: "pointer.released(" + position + "," + button + ")"
+        Cancelled: "pointer.cancelled"
+        Wheel: "pointer.wheel(" + position + "," + delta + ")"
+
+fn key_describe(key: KeyEvent) -> String:
+    let mods = modifiers_describe(key.modifiers)
+    match key.action:
+        KeyDown: "key.down(" + key.key + "," + mods + ")"
+        KeyRepeat: "key.repeat(" + key.key + "," + mods + ")"
+        KeyUp: "key.up(" + key.key + "," + mods + ")"
+
+fn text_describe(text: TextEvent) -> String:
+    match text.kind:
+        Commit: "text.commit(" + text.text + ")"
+        Preedit: "text.preedit(" + text.text + ")"
+
+fn resize_describe(resize: ResizeEvent) -> String:
+    let width = "{resize.width}"
+    let height = "{resize.height}"
+    let dpi = "{resize.dpi}"
+    "resize(" + width + "," + height + "," + dpi + ")"
+
+/// Stable, field-complete description for logs and exact test assertions.
+export fn event_describe(event_value: Event) -> String:
+    match event_value:
+        PointerInput(pointer): pointer_describe(pointer)
+        KeyboardInput(key): key_describe(key)
+        TextInput(text): text_describe(text)
+        ResizeInput(resize): resize_describe(resize)
+        LifecycleInput(lifecycle): lifecycle_name(lifecycle)
+
+export fn event_is_pointer(event_value: Event) -> Bool:
+    match event_value:
+        PointerInput(_): true
+        _: false
+
+export fn event_is_keyboard(event_value: Event) -> Bool:
+    match event_value:
+        KeyboardInput(_): true
+        _: false
+
+export fn event_is_text(event_value: Event) -> Bool:
+    match event_value:
+        TextInput(_): true
+        _: false
+
+export fn event_is_resize(event_value: Event) -> Bool:
+    match event_value:
+        ResizeInput(_): true
+        _: false
+
+export fn event_is_lifecycle(event_value: Event) -> Bool:
+    match event_value:
+        LifecycleInput(_): true
+        _: false
+
+export fn pointer_payload(event_value: Event) -> Option<PointerEvent>:
+    match event_value:
+        PointerInput(pointer): Some(pointer)
+        _: None
+
+
+export fn key_payload(event_value: Event) -> Option<KeyEvent>:
+    match event_value:
+        KeyboardInput(key): Some(key)
+        _: None
+
+export fn text_payload(event_value: Event) -> Option<TextEvent>:
+    match event_value:
+        TextInput(text): Some(text)
+        _: None
+
+export fn resize_payload(event_value: Event) -> Option<ResizeEvent>:
+    match event_value:
+        ResizeInput(resize): Some(resize)
+        _: None
+
+export fn lifecycle_payload(event_value: Event) -> Option<LifecycleEvent>:
+    match event_value:
+        LifecycleInput(lifecycle): Some(lifecycle)
+        _: None

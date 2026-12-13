@@ -1,0 +1,52 @@
+//! Propagation phases: capture, target, and bubble.
+//!
+//! A phase is a plain value with a total rank. `route` uses the rank for
+//! equality so no phase is ever matched outside its own module, and so a
+//! future phase can be inserted without rewriting callers.
+
+export enum Phase:
+    Capture()
+    Target()
+    Bubble()
+
+/// An independent copy. Phases are move-only values, so routing copies one
+/// when it must appear in a report and still be compared afterward.
+export fn phase_copy(value: Phase) -> Phase:
+    value
+
+export fn phase_name(phase_value: Phase) -> String:
+    match phase_value:
+        Capture: "capture"
+        Target: "target"
+        Bubble: "bubble"
+
+export fn phase_from_name(name: String) -> Result<Phase, String>:
+    if name == "capture":
+        Ok(Capture)
+    else:
+        if name == "target":
+            Ok(Target)
+        else:
+            if name == "bubble":
+                Ok(Bubble)
+            else:
+                Err("unknown propagation phase `{name}`")
+
+/// Total order of delivery: capture first, then target, then bubble.
+export fn phase_rank(phase_value: Phase) -> Int:
+    match phase_value:
+        Capture: 0
+        Target: 1
+        Bubble: 2
+
+export fn phase_eq(a: Phase, b: Phase) -> Bool:
+    phase_rank(a) == phase_rank(b)
+
+export fn phase_is_capture(phase_value: Phase) -> Bool:
+    phase_rank(phase_value) == 0
+
+export fn phase_is_target(phase_value: Phase) -> Bool:
+    phase_rank(phase_value) == 1
+
+export fn phase_is_bubble(phase_value: Phase) -> Bool:
+    phase_rank(phase_value) == 2

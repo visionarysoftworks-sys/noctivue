@@ -1,0 +1,46 @@
+//! Route planning: deterministic capture/target/bubble order with no hidden
+//! state.
+
+import path
+import route
+
+fn expect_child(parent: path::RoutePath, slot: Int) -> path::RoutePath:
+    match path::child_path(parent, slot):
+        Ok(id): id
+        Err(e): panic("expected child path: {e}")
+
+fn main():
+    let root = path::root_path()
+    let plan_root = route::route_plan(path::path_copy(root))
+    assert(plan_root.length == 1, "root plan has one step")
+    assert(route::route_step_key(plan_root[0]) == "target:/", "root is target only")
+
+    let child = expect_child(root, 0)
+    let plan_child = route::route_plan(path::path_copy(child))
+    assert(plan_child.length == 3, "child plan has three steps")
+    assert(route::route_step_key(plan_child[0]) == "capture:/", "capture root")
+    assert(route::route_step_key(plan_child[1]) == "target:/0", "target child")
+    assert(route::route_step_key(plan_child[2]) == "bubble:/", "bubble root")
+
+    let grandchild = expect_child(child, 2)
+    let plan = route::route_plan(path::path_copy(grandchild))
+    let expected = "capture:/,capture:/0,target:/0/2,bubble:/0,bubble:/"
+    assert(route::route_plan_key(plan) == expected, "grandchild plan order")
+
+    // Independent calls agree: planning has no hidden state.
+    let again = route::route_plan(path::path_copy(grandchild))
+    assert(route::route_plan_key(again) == expected, "plan is deterministic")
+
+    // Sibling order follows slots, not call order.
+    let sibling = expect_child(child, 1)
+    let sibling_plan = route::route_plan(path::path_copy(sibling))
+    assert(route::route_step_key(sibling_plan[2]) == "target:/0/1", "sibling target")
+
+    // Deep plans always have an odd count: one target plus pairs of
+    // capture/bubble steps.
+    let deep = expect_child(grandchild, 7)
+    let deep_plan = route::route_plan(path::path_copy(deep))
+    assert(deep_plan.length == 7, "depth three plan has seven steps")
+    assert(route::route_step_key(deep_plan[3]) == "target:/0/2/7", "deep target")
+    assert(route::route_step_key(deep_plan[4]) == "bubble:/0/2", "first bubble")
+    assert(route::route_step_key(deep_plan[6]) == "bubble:/", "last bubble")

@@ -1,0 +1,155 @@
+//! Semantic roles: what a widget *is* to users and assistive technology,
+//! independent of how (or whether) it is rendered.
+//!
+//! Mapping to the native GUI library's accessibility model is deliberately not
+//! part of this package: `widget-core` stays renderer-free and dependency-free.
+//! That bridge belongs to the accessibility-tree feature package.
+
+export enum SemanticRole:
+    Generic()
+    Button()
+    Link()
+    CheckBox()
+    RadioButton()
+    Switch()
+    Slider()
+    ComboBox()
+    TextInput()
+    StaticText()
+    Heading()
+    List()
+    ListItem()
+    Table()
+    ColumnHeader()
+    Tab()
+    MenuItem()
+    Dialog()
+    Alert()
+    Progress()
+    Image()
+
+export fn role_name(role: SemanticRole) -> String:
+    match role:
+        Generic: "generic"
+        Button: "button"
+        Link: "link"
+        CheckBox: "checkbox"
+        RadioButton: "radio"
+        Switch: "switch"
+        Slider: "slider"
+        ComboBox: "combobox"
+        TextInput: "text-input"
+        StaticText: "static-text"
+        Heading: "heading"
+        List: "list"
+        ListItem: "list-item"
+        Table: "table"
+        ColumnHeader: "column-header"
+        Tab: "tab"
+        MenuItem: "menu-item"
+        Dialog: "dialog"
+        Alert: "alert"
+        Progress: "progress"
+        Image: "image"
+
+/// Roles a user can operate, not just read.
+export fn role_is_interactive(role: SemanticRole) -> Bool:
+    match role:
+        Button: true
+        Link: true
+        CheckBox: true
+        RadioButton: true
+        Switch: true
+        Slider: true
+        ComboBox: true
+        TextInput: true
+        Tab: true
+        MenuItem: true
+        _: false
+
+/// Roles that carry a user-facing value in addition to a name.
+export fn role_is_value_bearing(role: SemanticRole) -> Bool:
+    match role:
+        CheckBox: true
+        RadioButton: true
+        Switch: true
+        Slider: true
+        ComboBox: true
+        TextInput: true
+        Progress: true
+        _: false
+
+/// Roles that group other widgets.
+export fn role_is_container(role: SemanticRole) -> Bool:
+    match role:
+        Generic: true
+        List: true
+        Table: true
+        Dialog: true
+        _: false
+
+export fn role_from_name(name: String) -> Result<SemanticRole, String>:
+    if name == "generic":
+        Ok(Generic)
+    else:
+        if name == "button":
+            Ok(Button)
+        else:
+            if name == "link":
+                Ok(Link)
+            else:
+                if name == "checkbox":
+                    Ok(CheckBox)
+                else:
+                    if name == "radio":
+                        Ok(RadioButton)
+                    else:
+                        if name == "switch":
+                            Ok(Switch)
+                        else:
+                            if name == "slider":
+                                Ok(Slider)
+                            else:
+                                if name == "combobox":
+                                    Ok(ComboBox)
+                                else:
+                                    if name == "text-input":
+                                        Ok(TextInput)
+                                    else:
+                                        if name == "static-text":
+                                            Ok(StaticText)
+                                        else:
+                                            if name == "heading":
+                                                Ok(Heading)
+                                            else:
+                                                if name == "list":
+                                                    Ok(List)
+                                                else:
+                                                    if name == "list-item":
+                                                        Ok(ListItem)
+                                                    else:
+                                                        if name == "table":
+                                                            Ok(Table)
+                                                        else:
+                                                            if name == "column-header":
+                                                                Ok(ColumnHeader)
+                                                            else:
+                                                                if name == "tab":
+                                                                    Ok(Tab)
+                                                                else:
+                                                                    if name == "menu-item":
+                                                                        Ok(MenuItem)
+                                                                    else:
+                                                                        if name == "dialog":
+                                                                            Ok(Dialog)
+                                                                        else:
+                                                                            if name == "alert":
+                                                                                Ok(Alert)
+                                                                            else:
+                                                                                if name == "progress":
+                                                                                    Ok(Progress)
+                                                                                else:
+                                                                                    if name == "image":
+                                                                                        Ok(Image)
+                                                                                    else:
+                                                                                        Err("unknown semantic role `{name}`")

@@ -1,0 +1,88 @@
+//! Token bag contract: lookup by name, missing errors, last-wins overrides.
+
+import color
+import tokens
+
+fn expect_rgb(red: Int, green: Int, blue: Int) -> color::Color:
+    match color::rgb(red, green, blue):
+        Ok(value): value
+        Err(e): panic("expected color: {e}")
+
+fn expect_color_token(token: tokens::Token) -> color::Color:
+    match tokens::token_color(token):
+        Some(value): value
+        None: panic("expected a color token")
+
+main():
+    let accent = expect_rgb(40, 110, 220)
+    let danger = expect_rgb(180, 35, 45)
+
+    var set = tokens::empty_set()
+    assert(tokens::token_count(set) == 0, "empty set")
+    set = tokens::append(set, tokens::color_token("color.accent", accent))
+    set = tokens::append(set, tokens::length_token("spacing.md", 12))
+    set = tokens::append(set, tokens::number_token("typography.body.weight", 400))
+    set = tokens::append(set, tokens::text_token("typography.body.family", "system-ui"))
+    assert(tokens::token_count(set) == 4, "four tokens")
+
+    // Lookup by name.
+    match tokens::lookup(set, "color.accent"):
+        Ok(token):
+            assert(tokens::token_eq(token, tokens::color_token("color.accent", accent)), "lookup round trip")
+            assert(color::color_eq(expect_color_token(token), accent), "lookup color payload")
+        Err(e): panic("expected accent: {e}")
+    assert(tokens::has(set, "spacing.md"), "has spacing")
+    assert(!tokens::has(set, "spacing.xl"), "missing spacing")
+
+    // Missing token error.
+    match tokens::lookup(set, "color.missing"):
+        Ok(_): panic("missing token must fail")
+        Err(e): assert(e == "theme token `color.missing` is not defined", "missing token message")
+    match tokens::find(set, "color.missing"):
+        Some(_): panic("find must return None")
+        None: assert(true, "find returns None")
+
+    // Kind accessors reject the wrong payload type.
+    match tokens::lookup(set, "spacing.md"):
+        Ok(token):
+            assert(tokens::token_kind(token) == "length", "length kind")
+            match tokens::token_color(token):
+                Some(_): panic("length token is not a color")
+                None: assert(true, "length token has no color")
+            match tokens::token_length(token):
+                Some(value): assert(value == 12, "length payload")
+                None: panic("expected a length")
+        Err(e): panic("expected spacing: {e}")
+    match tokens::lookup(set, "typography.body.family"):
+        Ok(token):
+            assert(tokens::token_kind(token) == "text", "text kind")
+            match tokens::token_text(token):
+                Some(value): assert(value == "system-ui", "text payload")
+                None: panic("expected text")
+        Err(e): panic("expected family: {e}")
+
+    // Last wins, deterministically: the same override always shadows.
+    var overridden = tokens::append(set, tokens::color_token("color.accent", danger))
+    overridden = tokens::append(overridden, tokens::color_token("color.accent", accent))
+    match tokens::lookup(overridden, "color.accent"):
+        Ok(token): assert(color::color_eq(expect_color_token(token), accent), "last override wins")
+        Err(e): panic("expected override: {e}")
+    assert(tokens::token_count(overridden) == 6, "overrides keep history")
+
+    // Merge preserves order: overrides come after base entries.
+    let extra = tokens::append(tokens::empty_set(), tokens::color_token("color.accent", danger))
+    let merged = tokens::merge(set, extra)
+    match tokens::lookup(merged, "color.accent"):
+        Ok(token): assert(color::color_eq(expect_color_token(token), danger), "merge override wins")
+        Err(e): panic("expected merged: {e}")
+    assert(tokens::token_count(merged) == 5, "merge count")
+
+    // Names are in insertion order.
+    let names = tokens::token_names(merged)
+    assert(names.length == 5, "five names")
+    assert(names[0] == "color.accent", "first name")
+    assert(names[4] == "color.accent", "last name is the override")
+
+    // describe_token is stable.
+    let described = tokens::describe_token(tokens::color_token("color.accent", accent))
+    assert(described == "color.accent=#286edc", "describe color token")

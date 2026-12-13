@@ -1,0 +1,72 @@
+//! State contract: state-specific tokens, deterministic fallback, layers.
+
+import color
+import resolve
+import state
+import theme
+
+fn theme_color(value: theme::Theme, name: String) -> color::Color:
+    match resolve::resolve_color(value, name):
+        Ok(c): c
+        Err(e): panic("expected {name}: {e}")
+
+main():
+    let light = theme::light_theme()
+    let accent = theme_color(light, "color.accent")
+
+    // Names and suffixes are fixed.
+    assert(state::state_name(state::Normal) == "normal", "normal name")
+    assert(state::state_suffix(state::Normal) == "", "normal suffix")
+    assert(state::state_token_name("color.accent", state::Hovered) == "color.accent.hovered", "hovered name")
+    assert(state::state_token_name("color.accent", state::Pressed) == "color.accent.pressed", "pressed name")
+    assert(state::state_token_name("color.accent", state::Disabled) == "color.accent.disabled", "disabled name")
+    assert(state::state_token_name("color.accent", state::Focused) == "color.accent.focused", "focused name")
+    assert(state::all_states().length == 5, "five states")
+
+    // Every state resolves; non-normal states differ from the base color.
+    for interaction in state::all_states():
+        match resolve::resolve_state_color(light, "color.accent", interaction):
+            Ok(value):
+                if state::state_name(interaction) == "normal":
+                    assert(color::color_eq(value, accent), "normal is the base")
+                else:
+                    assert(!color::color_eq(value, accent), "state color differs")
+            Err(e): panic("state color: {e}")
+
+    // Normal resolves to the base token itself.
+    match resolve::resolve_state(light, "color.accent", state::Normal):
+        Ok(token): assert(token.name == "color.accent", "normal resolves base name")
+        Err(e): panic("normal state: {e}")
+
+    // Fallback: spacing has no state tokens, so the base token wins.
+    match resolve::resolve_state(light, "spacing.md", state::Hovered):
+        Ok(token):
+            assert(token.name == "spacing.md", "fallback to base")
+            match resolve::resolve_state_color(light, "spacing.md", state::Hovered):
+                Ok(_): panic("spacing is not a color")
+                Err(e): assert(e == "token `spacing.md` is a length, not a color", "fallback kind message")
+        Err(e): panic("spacing fallback: {e}")
+
+    // Same input, same output.
+    match resolve::resolve_state_color(light, "color.accent", state::Pressed):
+        Ok(first):
+            match resolve::resolve_state_color(light, "color.accent", state::Pressed):
+                Ok(second): assert(color::color_eq(first, second), "deterministic")
+                Err(e): panic("second: {e}")
+        Err(e): panic("first: {e}")
+
+    // Layers expose a color per state and four non-normal tokens.
+    let hovered = theme_color(light, "color.accent.hovered")
+    let layer = state::state_layer("color.test", accent, hovered, accent, accent, accent)
+    assert(color::color_eq(state::layer_color(layer, state::Normal), accent), "layer normal")
+    assert(color::color_eq(state::layer_color(layer, state::Hovered), hovered), "layer hovered")
+    assert(state::layer_tokens(layer).length == 4, "four state tokens")
+
+    // State colors differ between modes.
+    let dark = theme::dark_theme()
+    match resolve::resolve_state_color(dark, "color.accent", state::Disabled):
+        Ok(dark_disabled):
+            match resolve::resolve_state_color(light, "color.accent", state::Disabled):
+                Ok(light_disabled): assert(!color::color_eq(dark_disabled, light_disabled), "disabled differs by mode")
+                Err(e): panic("light disabled: {e}")
+        Err(e): panic("dark disabled: {e}")

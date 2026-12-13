@@ -1,0 +1,218 @@
+//! Explicit observables: a value, a version, an ordered subscriber list, and
+//! an explicit disposal flag.
+//!
+//! There is no global registry and no hidden identity counter. The caller
+//! chooses the observable id and every subscriber id, so two independently
+//! built graphs are deterministic and comparable. Every operation consumes an
+//! `Observable` and returns a new one; the language's implicit argument borrow
+//! keeps the caller's binding usable.
+
+import subscription
+import value
+
+/// A value plus its listeners. `subscribers` is ordered by registration, which
+/// is exactly the notification order.
+export struct Observable:
+    id: Int
+    value: value::StateValue
+    version: Int
+    subscribers: [subscription::Subscriber]
+    disposed: Bool
+
+/// One handler result, in subscriber order.
+export struct Notification:
+    subscriber_id: Int
+    message: String
+
+/// The result of a `set`: the new observable, the delivered change (if any),
+/// and the handler results in deterministic order.
+export struct Update:
+    observable: Observable
+    change: Option<subscription::Change>
+    notifications: [Notification]
+
+/// Create an observable at version 0 with no subscribers.
+export fn create(id: Int, initial: value::StateValue) -> Result<Observable, String>:
+    if id < 0:
+        Err("observable id must be non-negative")
+    else:
+        let fresh = Observable {
+            id: id,
+            value: initial,
+            version: 0,
+            subscribers: [],
+            disposed: false,
+        }
+        Ok(fresh)
+
+export fn observable_id(o: Observable) -> Int:
+    o.id
+
+export fn version(o: Observable) -> Int:
+    o.version
+
+export fn is_disposed(o: Observable) -> Bool:
+    o.disposed
+
+export fn subscriber_count(o: Observable) -> Int:
+    o.subscribers.length
+
+/// Registered ids in notification order.
+export fn subscriber_ids(o: Observable) -> [Int]:
+    var ids: [Int] = []
+    for sub in o.subscribers:
+        ids = list_append_builtin(ids, sub.id)
+    ids
+
+export fn value_kind(o: Observable) -> String:
+    value::kind(o.value)
+
+export fn value_summary(o: Observable) -> String:
+    value::summary(o.value)
+
+export fn value_text(o: Observable) -> Option<String>:
+    value::as_text(o.value)
+
+export fn value_flag(o: Observable) -> Option<Bool>:
+    value::as_flag(o.value)
+
+export fn value_number(o: Observable) -> Option<Int>:
+    value::as_number(o.value)
+
+fn has_subscriber(o: Observable, subscriber_id: Int) -> Bool:
+    var found = false
+    for sub in o.subscribers:
+        if sub.id == subscriber_id:
+            found = true
+    found
+
+/// Register a listener. Ids must be non-negative and unique within the
+/// observable; a disposed observable accepts no new listeners.
+export fn subscribe(
+    o: Observable,
+    subscriber_id: Int,
+    handler: (subscription::Change) -> String,
+) -> Result<Observable, String>:
+    if o.disposed:
+        Err("cannot subscribe to a disposed observable")
+    else:
+        if subscriber_id < 0:
+            Err("subscriber id must be non-negative")
+        else:
+            if has_subscriber(o, subscriber_id):
+                Err("subscriber id is already registered")
+            else:
+                let sub = subscription::Subscriber {
+                    id: subscriber_id,
+                    handler: handler,
+                }
+                let subscribers = list_append_builtin(o.subscribers, sub)
+                let updated = Observable {
+                    id: o.id,
+                    value: o.value,
+                    version: o.version,
+                    subscribers: subscribers,
+                    disposed: o.disposed,
+                }
+                Ok(updated)
+
+/// Remove a listener using the token returned by `subscribe`.
+export fn unsubscribe(o: Observable, token: subscription::Subscription) -> Result<Observable, String>:
+    if o.disposed:
+        Err("cannot unsubscribe from a disposed observable")
+    else:
+        if token.observable_id != o.id:
+            Err("subscription belongs to a different observable")
+        else:
+            if !has_subscriber(o, token.subscriber_id):
+                Err("subscriber id is not registered")
+            else:
+                var kept: [subscription::Subscriber] = []
+                for sub in o.subscribers:
+                    if sub.id != token.subscriber_id:
+                        kept = list_append_builtin(kept, sub)
+                let updated = Observable {
+                    id: o.id,
+                    value: o.value,
+                    version: o.version,
+                    subscribers: kept,
+                    disposed: o.disposed,
+                }
+                Ok(updated)
+
+/// Remove a listener by id, without a token.
+export fn unsubscribe_id(o: Observable, subscriber_id: Int) -> Result<Observable, String>:
+    if subscriber_id < 0:
+        Err("subscriber id must be non-negative")
+    else:
+        let token = subscription::Subscription {
+            observable_id: o.id,
+            subscriber_id: subscriber_id,
+        }
+        unsubscribe(o, token)
+
+/// Set a new value. A change notifies every subscriber exactly once, in
+/// registration order, and increments the version by one. Setting an equal
+/// value notifies nobody and keeps the version.
+export fn set(o: Observable, next: value::StateValue) -> Result<Update, String>:
+    if o.disposed:
+        Err("cannot update a disposed observable")
+    else:
+        let transition = value::compare_values(o.value, next)
+        var notifications: [Notification] = []
+        var recorded: Option<subscription::Change> = None
+        var next_version = o.version
+        if transition.changed:
+            next_version = next_version + 1
+            let change = subscription::Change {
+                observable_id: o.id,
+                version: next_version,
+                old_summary: transition.old_summary,
+                new_summary: transition.new_summary,
+            }
+            recorded = Some(change)
+            for sub in o.subscribers:
+                let message = sub.handler(change)
+                let notification = Notification {
+                    subscriber_id: sub.id,
+                    message: message,
+                }
+                notifications = list_append_builtin(notifications, notification)
+        let updated = Observable {
+            id: o.id,
+            value: transition.value,
+            version: next_version,
+            subscribers: o.subscribers,
+            disposed: o.disposed,
+        }
+        let result = Update {
+            observable: updated,
+            change: recorded,
+            notifications: notifications,
+        }
+        Ok(result)
+
+/// An update that changed nothing: useful when a batch commits with no stage.
+export fn unchanged(o: Observable) -> Update:
+    let result = Update {
+        observable: o,
+        change: None,
+        notifications: [],
+    }
+    result
+
+/// Stop all notifications and drop every subscriber. Idempotent: disposing an
+/// already disposed observable returns it unchanged.
+export fn dispose(o: Observable) -> Observable:
+    if o.disposed:
+        o
+    else:
+        Observable {
+            id: o.id,
+            value: o.value,
+            version: o.version,
+            subscribers: [],
+            disposed: true,
+        }
+
+export *

@@ -1,0 +1,141 @@
+//! Min/max box constraints and clamping.
+//!
+//! A constraint is a closed range per axis: `0 <= minimum <= maximum`. Clamping
+//! is total within a valid constraint and errors only on an invalid constraint
+//! or a negative size. Rectangles keep their origin; only the extent changes.
+
+import arithmetic
+import geometry
+import insets
+
+export struct BoxConstraints:
+    minimum_width: Int
+    maximum_width: Int
+    minimum_height: Int
+    maximum_height: Int
+
+export fn constraints(minimum_width: Int, maximum_width: Int, minimum_height: Int, maximum_height: Int) -> BoxConstraints:
+    BoxConstraints {
+        minimum_width: minimum_width,
+        maximum_width: maximum_width,
+        minimum_height: minimum_height,
+        maximum_height: maximum_height,
+    }
+
+/// Exactly one size: minimum equals maximum.
+export fn tight(value: geometry::Size) -> BoxConstraints:
+    BoxConstraints {
+        minimum_width: value.width,
+        maximum_width: value.width,
+        minimum_height: value.height,
+        maximum_height: value.height,
+    }
+
+/// From zero up to one size.
+export fn loose(value: geometry::Size) -> BoxConstraints:
+    BoxConstraints {
+        minimum_width: 0,
+        maximum_width: value.width,
+        minimum_height: 0,
+        maximum_height: value.height,
+    }
+
+/// Non-negative extents with no upper limit.
+export fn unbounded() -> BoxConstraints:
+    let maximum = arithmetic::max_int()
+    BoxConstraints {
+        minimum_width: 0,
+        maximum_width: maximum,
+        minimum_height: 0,
+        maximum_height: maximum,
+    }
+
+export fn valid_constraints(limits: BoxConstraints) -> Bool:
+    limits.minimum_width >= 0 && limits.maximum_width >= limits.minimum_width && limits.minimum_height >= 0 && limits.maximum_height >= limits.minimum_height
+
+export fn require_constraints(limits: BoxConstraints) -> Result<BoxConstraints, String>:
+    if valid_constraints(limits):
+        Ok(limits)
+    else:
+        Err("box constraints require 0 <= minimum <= maximum on each axis")
+
+/// Clamp each extent into the constraint range.
+export fn constrain_size(limits: BoxConstraints, value: geometry::Size) -> Result<geometry::Size, String>:
+    if !valid_constraints(limits):
+        Err("box constraints require 0 <= minimum <= maximum on each axis")
+    else:
+        if value.width < 0 || value.height < 0:
+            Err("size width and height must be non-negative")
+        else:
+            var width = value.width
+            var height = value.height
+            if width < limits.minimum_width:
+                width = limits.minimum_width
+            if width > limits.maximum_width:
+                width = limits.maximum_width
+            if height < limits.minimum_height:
+                height = limits.minimum_height
+            if height > limits.maximum_height:
+                height = limits.maximum_height
+            Ok(geometry::size(width, height))
+
+/// Keep the origin, clamp the extent.
+export fn constrain_rect(area: geometry::Rect, limits: BoxConstraints) -> Result<geometry::Rect, String>:
+    match geometry::require_rect(area):
+        Err(error): Err(error)
+        Ok(checked):
+            match constrain_size(limits, geometry::rect_size(checked)):
+                Err(error): Err(error)
+                Ok(limited):
+                    Ok(geometry::rect(checked.origin.x, checked.origin.y, limited.width, limited.height))
+
+/// Shrink constraints by padding. Extents that cannot fit become zero, and the
+/// minimum never exceeds the maximum.
+export fn deflate(limits: BoxConstraints, padding: insets::Insets) -> Result<BoxConstraints, String>:
+    if !valid_constraints(limits):
+        Err("box constraints require 0 <= minimum <= maximum on each axis")
+    else:
+        if !insets::valid_insets(padding):
+            Err("insets must be non-negative")
+        else:
+            match insets::horizontal(padding):
+                Err(error): Err(error)
+                Ok(horizontal_total):
+                    match insets::vertical(padding):
+                        Err(error): Err(error)
+                        Ok(vertical_total):
+                            match deflate_extent(limits.maximum_width, horizontal_total):
+                                Err(error): Err(error)
+                                Ok(maximum_width):
+                                    match deflate_extent(limits.minimum_width, horizontal_total):
+                                        Err(error): Err(error)
+                                        Ok(raw_minimum_width):
+                                            match deflate_extent(limits.maximum_height, vertical_total):
+                                                Err(error): Err(error)
+                                                Ok(maximum_height):
+                                                    match deflate_extent(limits.minimum_height, vertical_total):
+                                                        Err(error): Err(error)
+                                                        Ok(raw_minimum_height):
+                                                            var minimum_width = raw_minimum_width
+                                                            var minimum_height = raw_minimum_height
+                                                            if minimum_width > maximum_width:
+                                                                minimum_width = maximum_width
+                                                            if minimum_height > maximum_height:
+                                                                minimum_height = maximum_height
+                                                            let result = BoxConstraints {
+                                                                minimum_width: minimum_width,
+                                                                maximum_width: maximum_width,
+                                                                minimum_height: minimum_height,
+                                                                maximum_height: maximum_height,
+                                                            }
+                                                            Ok(result)
+
+/// Subtract, clamping negative results to zero.
+fn deflate_extent(extent: Int, amount: Int) -> Result<Int, String>:
+    match arithmetic::checked_subtract(extent, amount):
+        Err(error): Err(error)
+        Ok(raw):
+            if raw < 0:
+                Ok(0)
+            else:
+                Ok(raw)

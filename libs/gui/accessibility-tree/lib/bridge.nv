@@ -1,0 +1,71 @@
+//! Bridge from widget-core's `SemanticRole` to the neutral accessible role.
+//!
+//! This module imports `gui_widget_core::semantics` and nothing from the
+//! native GUI library. Noctivue's flat import namespace merges enum variants
+//! by name, so a program that links both this module and [`native_bridge`]
+//! would make `StaticText`, `Link`, `ComboBox`, `Table` and `ColumnHeader`
+//! ambiguous. Import one side or the other; the neutral [`role`] module is the
+//! pivot between them.
+
+import gui_widget_core::identity as identity
+import node
+import role
+import gui_widget_core::semantics as core_semantics
+import gui_widget_core::state as core_state
+
+/// Map every widget-core semantic role to its accessible role.
+export fn from_semantic(value: core_semantics::SemanticRole) -> role::AccessibleRole:
+    match value:
+        Generic: role::RoleGeneric
+        Button: role::RoleButton
+        Link: role::RoleLink
+        CheckBox: role::RoleCheckBox
+        RadioButton: role::RoleRadioButton
+        Switch: role::RoleSwitch
+        Slider: role::RoleSlider
+        ComboBox: role::RoleComboBox
+        TextInput: role::RoleTextInput
+        StaticText: role::RoleStaticText
+        Heading: role::RoleHeading
+        List: role::RoleList
+        ListItem: role::RoleListItem
+        Table: role::RoleTable
+        ColumnHeader: role::RoleColumnHeader
+        Tab: role::RoleTab
+        MenuItem: role::RoleMenuItem
+        Dialog: role::RoleDialog
+        Alert: role::RoleAlert
+        Progress: role::RoleProgress
+        Image: role::RoleImage
+
+/// Map back through the canonical role name. Every accessible role has a
+/// widget-core counterpart in 0.0.1, so this is total; the `Result` keeps the
+/// contract honest if either side grows a role.
+export fn to_semantic(value: role::AccessibleRole) -> Result<core_semantics::SemanticRole, String>:
+    core_semantics::role_from_name(role::role_name(value))
+
+/// Expose the accessibility-relevant subset of widget-core flags.
+export fn states_from_flags(flags: core_state::WidgetFlags) -> node::AccessibleStates:
+    node::AccessibleStates {
+        enabled: flags.enabled,
+        visible: flags.visible,
+        focusable: flags.focusable,
+        focused: flags.focused,
+        pressed: flags.pressed,
+        checked: flags.checked,
+        expanded: flags.expanded,
+        selected: flags.selected,
+        sensitive: flags.sensitive,
+    }
+
+/// Project one widget-core record into an accessible node.
+export fn project_node(
+    id: identity::WidgetId,
+    semantic: core_semantics::SemanticRole,
+    name: String,
+    value: String,
+    flags: core_state::WidgetFlags,
+) -> node::AccessibleNode:
+    let accessible = from_semantic(semantic)
+    let states = states_from_flags(flags)
+    node::node(id, accessible, name, value, states)

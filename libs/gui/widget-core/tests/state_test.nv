@@ -1,0 +1,64 @@
+//! State flag contract: deterministic transitions and prevented combinations.
+
+import state
+
+main():
+    var flags = state::default_flags()
+    assert(flags.enabled, "enabled by default")
+    assert(flags.visible, "visible by default")
+    assert(!flags.focusable, "not focusable by default")
+    assert(state::active_count(flags) == 0, "nothing raised by default")
+    assert(state::describe(flags) == "enabled,visible", "describe default")
+
+    // Focus requires focusable.
+    match state::focus(flags):
+        Ok(_): panic("non-focusable widget must not focus")
+        Err(e): assert(e.length > 0, "focus error")
+
+    flags = state::set_focusable(flags, true)
+    flags = state::hover(flags, true)
+    match state::focus(flags):
+        Ok(focused):
+            flags = focused
+            assert(flags.focused, "focused")
+            assert(state::active_count(flags) == 2, "focused + hovered")
+        Err(e): panic("expected focus: {e}")
+
+    // Disabling clears transient states.
+    flags = state::set_enabled(flags, false)
+    assert(!flags.focused, "disabled clears focus")
+    assert(!flags.hovered, "disabled clears hover")
+    assert(!flags.pressed, "disabled clears press")
+    assert(state::describe(flags) == "visible,focusable", "describe disabled")
+    match state::press(flags):
+        Ok(_): panic("disabled widget must not press")
+        Err(e): assert(e.length > 0, "press error")
+
+    // Hiding clears them too.
+    var visible = state::default_flags()
+    visible = state::set_focusable(visible, true)
+    match state::focus(visible):
+        Ok(focused):
+            visible = focused
+        Err(e): panic("expected focus: {e}")
+    visible = state::set_visible(visible, false)
+    assert(!visible.focused, "hidden clears focus")
+
+    // Checked/expanded/selected are independent of enabled.
+    var toggled = state::default_flags()
+    toggled = state::toggle_checked(toggled)
+    assert(toggled.checked, "toggled on")
+    toggled = state::toggle_checked(toggled)
+    assert(!toggled.checked, "toggled off")
+    toggled = state::set_expanded(toggled, true)
+    toggled = state::set_selected(toggled, true)
+    assert(state::active_count(toggled) == 2, "expanded + selected")
+
+    // Equality is structural.
+    assert(state::flags_equal(state::default_flags(), state::default_flags()), "equal defaults")
+    assert(!state::flags_equal(state::default_flags(), state::interactive_flags()), "different flags")
+
+    // A legal activation.
+    match state::activate(state::interactive_flags()):
+        Ok(released): assert(!released.pressed, "released after activation")
+        Err(e): panic("expected activation: {e}")

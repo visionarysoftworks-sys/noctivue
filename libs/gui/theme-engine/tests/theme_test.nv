@@ -1,0 +1,90 @@
+//! Theme contract: light/dark token sets, deterministic overrides, typed errors.
+
+import color
+import resolve
+import theme
+import tokens
+
+fn expect_rgb(red: Int, green: Int, blue: Int) -> color::Color:
+    match color::rgb(red, green, blue):
+        Ok(value): value
+        Err(e): panic("expected color: {e}")
+
+fn theme_color(value: theme::Theme, name: String) -> color::Color:
+    match resolve::resolve_color(value, name):
+        Ok(c): c
+        Err(e): panic("expected {name}: {e}")
+
+fn theme_length(value: theme::Theme, name: String) -> Int:
+    match resolve::resolve_length(value, name):
+        Ok(length): length
+        Err(e): panic("expected {name}: {e}")
+
+main():
+    let light = theme::light_theme()
+    let dark = theme::dark_theme()
+    assert(theme::mode_name(light.mode) == "light", "light mode")
+    assert(theme::mode_name(dark.mode) == "dark", "dark mode")
+    assert(light.name == "light", "light name")
+    assert(theme::theme_token_count(light) == theme::theme_token_count(dark), "same token shape")
+    assert(theme::theme_token_count(light) > 0, "tokens exist")
+
+    // Light and dark differ where expected.
+    assert(!color::color_eq(theme_color(light, "color.background"), theme_color(dark, "color.background")), "backgrounds differ")
+    assert(!color::color_eq(theme_color(light, "color.foreground"), theme_color(dark, "color.foreground")), "foregrounds differ")
+    assert(!color::color_eq(theme_color(light, "color.accent"), theme_color(dark, "color.accent")), "accents differ")
+
+    // Spacing and typography are shared between modes.
+    assert(theme_length(light, "spacing.md") == theme_length(dark, "spacing.md"), "spacing shared")
+
+    // Missing token names the theme.
+    match resolve::resolve(light, "color.missing"):
+        Ok(_): panic("missing token must fail")
+        Err(e): assert(e == "theme `light` has no token `color.missing`", "missing message")
+
+    // Wrong kind is a typed error.
+    match resolve::resolve_color(light, "spacing.md"):
+        Ok(_): panic("spacing is not a color")
+        Err(e): assert(e == "token `spacing.md` is a length, not a color", "kind message")
+    match resolve::resolve_text(light, "color.accent"):
+        Ok(_): panic("color is not text")
+        Err(e): assert(e == "token `color.accent` is a color, not a text", "text kind message")
+    match resolve::resolve_number(light, "typography.body.weight"):
+        Ok(weight): assert(weight == 400, "body weight")
+        Err(e): panic("expected body weight: {e}")
+
+    // Overrides: last wins, deterministic, and the original is unchanged.
+    let red = expect_rgb(255, 0, 0)
+    let blue = expect_rgb(0, 0, 255)
+    let overridden = theme::with_override(light, tokens::color_token("color.background", red))
+    assert(color::color_eq(theme_color(overridden, "color.background"), red), "override applied")
+    assert(!color::color_eq(theme_color(light, "color.background"), red), "original unchanged")
+
+    var overrides: [tokens::Token] = []
+    overrides = list_append_builtin(overrides, tokens::color_token("color.background", red))
+    overrides = list_append_builtin(overrides, tokens::color_token("color.background", blue))
+    let twice = theme::with_overrides(light, overrides)
+    assert(color::color_eq(theme_color(twice, "color.background"), blue), "last override wins")
+    let again = theme::with_overrides(light, overrides)
+    assert(color::color_eq(theme_color(again, "color.background"), theme_color(twice, "color.background")), "deterministic")
+
+    match resolve::resolve_with(light, "color.background", overrides):
+        Ok(token):
+            match tokens::token_color(token):
+                Some(c): assert(color::color_eq(c, blue), "resolve_with last wins")
+                None: panic("expected color token")
+        Err(e): panic("resolve_with: {e}")
+
+    assert(theme::theme_token_count(twice) == theme::theme_token_count(light) + 2, "override count")
+
+    // find_token agrees with resolve.
+    match theme::find_token(light, "spacing.md"):
+        Some(_): assert(true, "find token")
+        None: panic("expected spacing token")
+    match theme::find_token(light, "nope"):
+        Some(_): panic("expected no token")
+        None: assert(true, "find missing")
+
+    let renamed = theme::renamed(light, "brand")
+    assert(renamed.name == "brand", "renamed")
+    assert(theme::mode_name(renamed.mode) == "light", "mode kept")
