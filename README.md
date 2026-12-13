@@ -31,10 +31,12 @@ addressed, via an explicitly tiered trust system rather than a single
 
 ## Third-party registry
 
-Third-party (non-stdlib) packages will be published to the Noctivue registry
-at https://github.com/noctivue-language/registry. It is a planned publication
-target, not a live service yet: `noct publish --dry-run` validates locally and
-real publishing stays gated on signing/integrity (see `docs/TOOLCHAIN.md` §3).
+Third-party (non-stdlib) packages are published to the Noctivue registry at
+https://github.com/noctivue-language/registry: a signed index (production root
+pinned in the CLI) plus immutable GitHub Release assets. `noct publish` remains
+a local dry run; real releases use `noct registry publish`, and consumers fetch
+with `--index <dir|https-url>`. See `docs/REGISTRY_PUBLISH_WORKFLOW.md` and
+`docs/REGISTRY_INDEX_V1_DESIGN.md` for the trust model and publication protocol.
 
 ## Full document list
 
