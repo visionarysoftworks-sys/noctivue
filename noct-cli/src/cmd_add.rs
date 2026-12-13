@@ -412,7 +412,7 @@ fn add_registry(
     rotate_key: bool,
 ) -> i32 {
     use crate::manifest::{Dependency, Source, Tier, VersionReq};
-    use crate::registry::{fetch_locked, open_index, Registry};
+    use crate::registry::{fetch_locked, open_index};
 
     if let Err(message) = crate::manifest::validate_project_name(package_name) {
         eprintln!("noct add: invalid package name: {message}");

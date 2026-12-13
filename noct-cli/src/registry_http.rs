@@ -175,9 +175,6 @@ impl HttpIndex {
         })
     }
 
-    pub fn snapshot(&self) -> u64 {
-        self.catalog.snapshot
-    }
 }
 
 impl Registry for HttpIndex {

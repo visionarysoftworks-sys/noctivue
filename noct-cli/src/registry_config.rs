@@ -29,6 +29,7 @@ pub const DEFAULT_HOSTS: &[&str] = &[
     "raw.githubusercontent.com",
     "github.com",
     "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
     "api.github.com",
 ];
 

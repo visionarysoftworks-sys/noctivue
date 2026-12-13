@@ -27,7 +27,7 @@ use crate::registry_catalog::{
     verify_catalog_signature,
 };
 use crate::registry_config::{
-    expires_from, utc_now, DEFAULT_REPO, PINNED_ROOT_FINGERPRINT,
+    expires_from, utc_now, DEFAULT_REGISTRY_URL, DEFAULT_REPO, PINNED_ROOT_FINGERPRINT,
     PUBLISHER_KEY_ID as DEFAULT_PUBLISHER_KEY, REGISTRY_ID, ROOT_KEY_ID as DEFAULT_ROOT_KEY,
     SCHEMA,
 };
@@ -125,6 +125,7 @@ fn public_key(seed: &[u8; 32]) -> [u8; 32] {
 
 fn cmd_keys() -> i32 {
     println!("registry: https://github.com/{DEFAULT_REPO}");
+    println!("default HTTPS index: {DEFAULT_REGISTRY_URL}");
     println!("private key directory: {}", registry_key_dir().display());
     println!("pinned registry root: {PINNED_ROOT_FINGERPRINT}");
     println!("catalog signer key id: {DEFAULT_ROOT_KEY}");

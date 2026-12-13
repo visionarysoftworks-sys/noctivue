@@ -111,14 +111,11 @@ pub struct CatalogRecord {
     pub publisher_key_fingerprint: String,
     pub signature_url: String,
     pub status: String,
-    pub signature_hex: Option<String>,
-    pub public_hex: Option<String>,
 }
 
 #[derive(Clone, Debug)]
 pub struct Catalog {
     pub snapshot: u64,
-    pub created: String,
     pub expires: String,
     pub records: Vec<CatalogRecord>,
 }
@@ -182,14 +179,6 @@ fn record_from(value: &Value) -> Result<CatalogRecord, String> {
         publisher_key_fingerprint: get("publisher_key_fingerprint")?.to_string(),
         signature_url: get("signature_url")?.to_string(),
         status,
-        signature_hex: object
-            .get("signature_hex")
-            .and_then(Value::as_str)
-            .map(str::to_string),
-        public_hex: object
-            .get("public_hex")
-            .and_then(Value::as_str)
-            .map(str::to_string),
     })
 }
 
@@ -247,7 +236,6 @@ pub fn parse_catalog(bytes: &[u8]) -> Result<Catalog, String> {
     }
     Ok(Catalog {
         snapshot,
-        created,
         expires,
         records,
     })
