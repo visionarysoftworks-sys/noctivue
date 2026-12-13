@@ -1,0 +1,6 @@
+package:
+    name: overflow_safe_integers
+    version: 0.0.1
+    description: Integer types that check, saturate or wrap explicitly, with overflow trapping on by default in every build mode.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

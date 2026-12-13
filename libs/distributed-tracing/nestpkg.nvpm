@@ -1,0 +1,6 @@
+package:
+    name: distributed_tracing
+    version: 0.0.1
+    description: Propagate trace context across services and correlate spans with logs and metrics.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

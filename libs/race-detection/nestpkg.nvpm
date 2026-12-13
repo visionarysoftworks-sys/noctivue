@@ -1,0 +1,6 @@
+package:
+    name: race_detection
+    version: 0.0.1
+    description: Provide race detection primitives with explicit cancellation, fairness, memory-ordering and shutdown semantics.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

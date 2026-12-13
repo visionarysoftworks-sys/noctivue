@@ -1,0 +1,6 @@
+package:
+    name: decentralized_identifiers
+    version: 0.0.1
+    description: Provide decentralized identifiers for verifiable and distributed systems using reviewed cryptography, deterministic encoding and auditable proofs.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

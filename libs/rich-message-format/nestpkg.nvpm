@@ -1,0 +1,6 @@
+package:
+    name: rich_message_format
+    version: 0.0.1
+    description: Provide rich message format for messaging and collaboration with backpressure, offline tolerance, privacy controls and standards interoperability.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

@@ -1,0 +1,6 @@
+package:
+    name: static_files
+    version: 0.0.1
+    description: Provide static files building blocks for secure, observable web services with sensible defaults and integration points.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

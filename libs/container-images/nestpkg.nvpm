@@ -1,0 +1,6 @@
+package:
+    name: container_images
+    version: 0.0.1
+    description: Build and inspect OCI-compatible images with reproducible layers.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

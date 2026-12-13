@@ -1,0 +1,6 @@
+package:
+    name: file_type_detection
+    version: 0.0.1
+    description: Provide cross-platform file type detection operations with clear atomicity, permissions, streaming and failure semantics.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

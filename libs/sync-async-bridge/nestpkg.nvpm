@@ -1,0 +1,6 @@
+package:
+    name: sync_async_bridge
+    version: 0.0.1
+    description: Call sync code from async and async from sync safely, with blocking detection and thread-pool offload.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

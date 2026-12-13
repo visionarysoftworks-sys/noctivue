@@ -1,0 +1,6 @@
+package:
+    name: webp_codec
+    version: 0.0.1
+    description: Provide webp codec rendering or media processing with explicit resource lifetimes, color/format handling and hardware fallback paths.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

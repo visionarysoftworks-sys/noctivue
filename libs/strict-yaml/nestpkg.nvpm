@@ -1,0 +1,6 @@
+package:
+    name: strict_yaml
+    version: 0.0.1
+    description: Restricted YAML profile with no implicit typing, no anchors by default and clear errors.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

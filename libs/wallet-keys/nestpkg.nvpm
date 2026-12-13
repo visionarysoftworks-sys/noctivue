@@ -1,0 +1,6 @@
+package:
+    name: wallet_keys
+    version: 0.0.1
+    description: Provide wallet keys for verifiable and distributed systems using reviewed cryptography, deterministic encoding and auditable proofs.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

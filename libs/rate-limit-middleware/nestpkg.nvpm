@@ -1,0 +1,6 @@
+package:
+    name: rate_limit_middleware
+    version: 0.0.1
+    description: Apply configurable per-identity and global request limits with observable rejection behavior.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

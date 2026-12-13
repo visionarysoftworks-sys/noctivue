@@ -1,0 +1,6 @@
+package:
+    name: clock_injection
+    version: 0.0.1
+    description: Allow production code to receive clocks and tests to supply deterministic clocks.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

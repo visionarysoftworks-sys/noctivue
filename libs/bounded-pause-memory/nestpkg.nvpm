@@ -1,0 +1,6 @@
+package:
+    name: bounded_pause_memory
+    version: 0.0.1
+    description: Region and arena allocation with bounded-pause guarantees for latency-sensitive code.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

@@ -1,0 +1,6 @@
+package:
+    name: firmware_update
+    version: 0.0.1
+    description: Verify, stage and recover firmware updates with rollback protection.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

@@ -1,0 +1,6 @@
+package:
+    name: hl7_messaging
+    version: 0.0.1
+    description: Provide hl7 messaging for life-science and health data with streaming I/O, format conformance, provenance and privacy-aware handling.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

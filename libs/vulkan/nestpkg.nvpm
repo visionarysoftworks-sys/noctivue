@@ -1,0 +1,6 @@
+package:
+    name: vulkan
+    version: 0.0.1
+    description: Expose a safe, explicit graphics API layer with validation and resource-lifetime tracking.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

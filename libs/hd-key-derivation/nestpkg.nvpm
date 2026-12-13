@@ -1,0 +1,6 @@
+package:
+    name: hd_key_derivation
+    version: 0.0.1
+    description: Provide hd key derivation for verifiable and distributed systems using reviewed cryptography, deterministic encoding and auditable proofs.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

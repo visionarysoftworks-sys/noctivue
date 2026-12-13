@@ -1,0 +1,6 @@
+package:
+    name: isochrone_analysis
+    version: 0.0.1
+    description: Provide isochrone analysis for geospatial workloads with explicit coordinate reference systems, streaming access and standards-conformance tests.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

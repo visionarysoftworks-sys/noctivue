@@ -1,0 +1,6 @@
+package:
+    name: deterministic_testing
+    version: 0.0.1
+    description: Control time, randomness, scheduling and external effects to make tests repeatable.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

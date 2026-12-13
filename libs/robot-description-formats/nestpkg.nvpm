@@ -1,0 +1,6 @@
+package:
+    name: robot_description_formats
+    version: 0.0.1
+    description: Provide robot description formats for robotics and automation with bounded latency, explicit units, safety checks and hardware-in-the-loop test support.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

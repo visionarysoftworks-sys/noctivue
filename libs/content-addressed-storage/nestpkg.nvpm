@@ -1,0 +1,6 @@
+package:
+    name: content_addressed_storage
+    version: 0.0.1
+    description: Store immutable content by cryptographic digest and deduplicate identical objects.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

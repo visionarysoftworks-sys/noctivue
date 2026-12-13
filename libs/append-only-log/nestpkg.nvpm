@@ -1,0 +1,6 @@
+package:
+    name: append_only_log
+    version: 0.0.1
+    description: Provide cross-platform append only log operations with clear atomicity, permissions, streaming and failure semantics.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

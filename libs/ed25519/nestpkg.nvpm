@@ -1,0 +1,6 @@
+package:
+    name: ed25519
+    version: 0.0.1
+    description: Provide ed25519 using reviewed algorithms and secure defaults; document threat assumptions and include known-answer/security tests.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

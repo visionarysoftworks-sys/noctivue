@@ -1,0 +1,6 @@
+package:
+    name: locale_negotiation
+    version: 0.0.1
+    description: Provide locale negotiation operations with timezone/version awareness, injectable clocks and deterministic test support where relevant.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

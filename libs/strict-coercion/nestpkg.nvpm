@@ -1,0 +1,6 @@
+package:
+    name: strict_coercion
+    version: 0.0.1
+    description: Explicit conversion library that rejects implicit coercion and loose equality in interop code.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

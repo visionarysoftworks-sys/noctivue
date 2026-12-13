@@ -1,0 +1,20 @@
+# dataset-versioning
+
+Dataset Versioning - Track immutable dataset snapshots, metadata and lineage for reproducible experiments.
+
+Priority: **P2**. Domain: AI, Machine Learning & Data Engineering.
+Placement: official library package (registry).
+
+Status: **0.0.1 scaffold**. The public contract is not defined yet.
+
+## Dependencies / integration
+
+Noctivue Core; platform adapters or specialist dependencies as required. Keep public APIs independent of backend choice.
+
+## Quality gate
+
+API docs + examples; unit and integration tests; fuzz/property tests where input-facing; benchmarks for performance-sensitive code; CI on supported targets.
+
+## Tests
+
+    noct test

@@ -1,0 +1,6 @@
+package:
+    name: async_file_io
+    version: 0.0.1
+    description: Provide async file io primitives with explicit cancellation, fairness, memory-ordering and shutdown semantics.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

@@ -1,0 +1,6 @@
+package:
+    name: virtual_memory
+    version: 0.0.1
+    description: Expose virtual memory through a portable abstraction or carefully isolated native interface with explicit ownership and error handling.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

@@ -1,0 +1,6 @@
+package:
+    name: local_cache
+    version: 0.0.1
+    description: Provide cross-platform local cache operations with clear atomicity, permissions, streaming and failure semantics.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

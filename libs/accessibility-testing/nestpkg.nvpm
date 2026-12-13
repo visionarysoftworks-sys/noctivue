@@ -1,0 +1,6 @@
+package:
+    name: accessibility_testing
+    version: 0.0.1
+    description: Help developers validate accessibility testing behavior through repeatable tests, actionable reports and CI-friendly output.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

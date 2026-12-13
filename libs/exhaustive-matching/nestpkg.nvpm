@@ -1,0 +1,6 @@
+package:
+    name: exhaustive_matching
+    version: 0.0.1
+    description: Exhaustive pattern-matching helpers and migration lints for switch-style code.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

@@ -1,0 +1,6 @@
+package:
+    name: stable_abi_layer
+    version: 0.0.1
+    description: Stable binary interface layer for plugins and cross-version libraries, with layout verification.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

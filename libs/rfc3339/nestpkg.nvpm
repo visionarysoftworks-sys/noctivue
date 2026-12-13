@@ -1,0 +1,6 @@
+package:
+    name: rfc3339
+    version: 0.0.1
+    description: Provide rfc 3339 operations with timezone/version awareness, injectable clocks and deterministic test support where relevant.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

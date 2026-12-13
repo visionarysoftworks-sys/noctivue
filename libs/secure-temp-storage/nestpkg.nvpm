@@ -1,0 +1,6 @@
+package:
+    name: secure_temp_storage
+    version: 0.0.1
+    description: Provide cross-platform secure temp storage operations with clear atomicity, permissions, streaming and failure semantics.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

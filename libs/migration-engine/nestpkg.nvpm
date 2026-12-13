@@ -1,0 +1,6 @@
+package:
+    name: migration_engine
+    version: 0.0.1
+    description: Apply versioned database migrations with locking, rollback policy and audit history.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

@@ -1,0 +1,6 @@
+package:
+    name: lossless_json_numbers
+    version: 0.0.1
+    description: JSON codec that preserves 64-bit integers and decimals exactly through parse and emit.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

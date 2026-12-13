@@ -1,0 +1,6 @@
+package:
+    name: telemetry_redaction
+    version: 0.0.1
+    description: Remove secrets and sensitive fields before telemetry leaves a process.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

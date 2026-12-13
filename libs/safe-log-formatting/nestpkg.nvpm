@@ -1,0 +1,6 @@
+package:
+    name: safe_log_formatting
+    version: 0.0.1
+    description: Logging format API with no remote lookups, no format-string interpretation and injection-safe fields.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

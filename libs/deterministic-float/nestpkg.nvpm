@@ -1,0 +1,6 @@
+package:
+    name: deterministic_float
+    version: 0.0.1
+    description: Cross-platform bit-reproducible floating-point mode, with checks that flag non-reproducible operations.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

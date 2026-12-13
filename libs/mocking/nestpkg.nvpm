@@ -1,0 +1,6 @@
+package:
+    name: mocking
+    version: 0.0.1
+    description: Help developers validate mocking behavior through repeatable tests, actionable reports and CI-friendly output.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

@@ -1,0 +1,6 @@
+package:
+    name: der_encoding
+    version: 0.0.1
+    description: Encode, decode, validate or transform der encoding data with streaming support, resource limits and compatibility tests.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

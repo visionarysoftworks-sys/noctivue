@@ -1,0 +1,6 @@
+package:
+    name: message_archiving
+    version: 0.0.1
+    description: Provide message archiving for messaging and collaboration with backpressure, offline tolerance, privacy controls and standards interoperability.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

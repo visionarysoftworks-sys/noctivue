@@ -1,0 +1,6 @@
+package:
+    name: reputation_systems
+    version: 0.0.1
+    description: Provide reputation systems for verifiable and distributed systems using reviewed cryptography, deterministic encoding and auditable proofs.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

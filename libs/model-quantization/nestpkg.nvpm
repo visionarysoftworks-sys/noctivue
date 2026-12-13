@@ -1,0 +1,6 @@
+package:
+    name: model_quantization
+    version: 0.0.1
+    description: Convert supported model weights to lower precision with accuracy reporting.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

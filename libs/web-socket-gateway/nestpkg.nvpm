@@ -1,0 +1,6 @@
+package:
+    name: web_socket_gateway
+    version: 0.0.1
+    description: Provide websocket gateway building blocks for secure, observable web services with sensible defaults and integration points.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

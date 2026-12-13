@@ -1,0 +1,6 @@
+package:
+    name: path_portability_guard
+    version: 0.0.1
+    description: Detect reserved names, case collisions, long paths and separator issues before code ships.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

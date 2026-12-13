@@ -1,0 +1,6 @@
+package:
+    name: workflow_orchestration
+    version: 0.0.1
+    description: Provide workflow orchestration for scientific and HPC workloads with reproducibility, checkpointing, portable accelerator backends and cluster integration.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

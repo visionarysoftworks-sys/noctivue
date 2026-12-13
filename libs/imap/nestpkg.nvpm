@@ -1,0 +1,6 @@
+package:
+    name: imap
+    version: 0.0.1
+    description: Implement imap client/server or protocol primitives with timeouts, cancellation, bounded buffers and conformance tests.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

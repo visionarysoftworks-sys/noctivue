@@ -1,0 +1,6 @@
+package:
+    name: typosquat_shield
+    version: 0.0.1
+    description: Detect lookalike package names, suspicious new publishers and install-script abuse before install.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

@@ -1,0 +1,6 @@
+package:
+    name: shell_free_process
+    version: 0.0.1
+    description: Process-spawning API with argument arrays only, no shell parsing and sandboxed defaults.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

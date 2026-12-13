@@ -1,0 +1,6 @@
+package:
+    name: memory_mapped_files
+    version: 0.0.1
+    description: Map files into address space with explicit lifetime, alignment and flush semantics.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

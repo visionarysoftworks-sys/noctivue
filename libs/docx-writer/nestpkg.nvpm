@@ -1,0 +1,6 @@
+package:
+    name: docx_writer
+    version: 0.0.1
+    description: Provide docx writer for document processing with resource limits on untrusted input, format conformance and accessible output.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

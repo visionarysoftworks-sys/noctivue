@@ -1,0 +1,6 @@
+package:
+    name: color_management
+    version: 0.0.1
+    description: Handle color spaces, profiles and conversions consistently across displays and image formats.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

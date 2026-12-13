@@ -1,0 +1,6 @@
+package:
+    name: hardware_in_the_loop
+    version: 0.0.1
+    description: Provide hardware in the loop for robotics and automation with bounded latency, explicit units, safety checks and hardware-in-the-loop test support.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

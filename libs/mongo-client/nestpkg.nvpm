@@ -1,0 +1,6 @@
+package:
+    name: mongo_client
+    version: 0.0.1
+    description: Provide mongo client connectivity or data-management capabilities with transaction semantics, pooling, observability and failure recovery.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

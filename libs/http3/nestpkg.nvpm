@@ -1,0 +1,6 @@
+package:
+    name: http3
+    version: 0.0.1
+    description: Implement HTTP semantics over QUIC with cancellation, flow control and diagnostics.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

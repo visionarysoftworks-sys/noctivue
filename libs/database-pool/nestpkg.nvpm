@@ -1,0 +1,6 @@
+package:
+    name: database_pool
+    version: 0.0.1
+    description: Manage bounded database connections with health checks, timeouts and graceful draining.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

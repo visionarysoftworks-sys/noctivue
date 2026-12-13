@@ -1,0 +1,6 @@
+package:
+    name: visual_odometry
+    version: 0.0.1
+    description: Provide visual odometry for robotics and automation with bounded latency, explicit units, safety checks and hardware-in-the-loop test support.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

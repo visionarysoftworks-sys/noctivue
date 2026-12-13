@@ -1,0 +1,6 @@
+package:
+    name: safety_monitors
+    version: 0.0.1
+    description: Provide safety monitors for robotics and automation with bounded latency, explicit units, safety checks and hardware-in-the-loop test support.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

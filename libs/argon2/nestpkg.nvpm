@@ -1,0 +1,6 @@
+package:
+    name: argon2
+    version: 0.0.1
+    description: Provide password hashing through vetted Argon2id implementations and safe parameter defaults.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

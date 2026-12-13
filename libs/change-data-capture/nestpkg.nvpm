@@ -1,0 +1,6 @@
+package:
+    name: change_data_capture
+    version: 0.0.1
+    description: Provide change data capture connectivity or data-management capabilities with transaction semantics, pooling, observability and failure recovery.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

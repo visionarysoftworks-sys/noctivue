@@ -1,0 +1,6 @@
+package:
+    name: readable_type_errors
+    version: 0.0.1
+    description: Rewrite deep type and template errors into short, actionable explanations.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

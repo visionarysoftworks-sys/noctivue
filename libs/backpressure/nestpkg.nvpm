@@ -1,0 +1,6 @@
+package:
+    name: backpressure
+    version: 0.0.1
+    description: Prevent producers from overwhelming consumers through bounded flow control.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

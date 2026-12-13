@@ -1,0 +1,6 @@
+package:
+    name: c_abi
+    version: 0.0.1
+    description: Expose c abi through a portable abstraction or carefully isolated native interface with explicit ownership and error handling.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

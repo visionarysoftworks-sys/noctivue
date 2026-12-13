@@ -1,0 +1,6 @@
+package:
+    name: shared_mutation_linter
+    version: 0.0.1
+    description: Lint for aliasing bugs such as shared mutable defaults and unintended reference sharing.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

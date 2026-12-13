@@ -1,0 +1,6 @@
+package:
+    name: vector_tiles
+    version: 0.0.1
+    description: Provide vector tiles for geospatial workloads with explicit coordinate reference systems, streaming access and standards-conformance tests.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

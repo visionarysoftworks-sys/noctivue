@@ -1,0 +1,6 @@
+package:
+    name: open_mp_support
+    version: 0.0.1
+    description: Provide openmp support for scientific and HPC workloads with reproducibility, checkpointing, portable accelerator backends and cluster integration.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

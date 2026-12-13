@@ -1,0 +1,6 @@
+package:
+    name: experiment_tracking
+    version: 0.0.1
+    description: Provide experiment tracking data or ML capabilities with explicit tensor/schema contracts, reproducible inputs and CPU/device fallback behavior.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

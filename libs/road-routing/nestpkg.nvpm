@@ -1,0 +1,6 @@
+package:
+    name: road_routing
+    version: 0.0.1
+    description: Provide road routing for geospatial workloads with explicit coordinate reference systems, streaming access and standards-conformance tests.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

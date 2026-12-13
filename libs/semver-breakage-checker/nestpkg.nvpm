@@ -1,0 +1,6 @@
+package:
+    name: semver_breakage_checker
+    version: 0.0.1
+    description: Compute API diffs at publish time and block breaking changes under non-major versions.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

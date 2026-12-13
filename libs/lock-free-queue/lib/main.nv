@@ -1,0 +1,5 @@
+//! `lock-free-queue` public surface. Import this barrel, not `api` directly.
+
+import api
+
+export *

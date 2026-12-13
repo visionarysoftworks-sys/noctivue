@@ -1,0 +1,6 @@
+package:
+    name: temporal_intervals
+    version: 0.0.1
+    description: Provide temporal intervals operations with timezone/version awareness, injectable clocks and deterministic test support where relevant.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

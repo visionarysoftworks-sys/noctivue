@@ -1,0 +1,6 @@
+package:
+    name: snapshot_startup
+    version: 0.0.1
+    description: Snapshot initialized application state so programs start in milliseconds.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

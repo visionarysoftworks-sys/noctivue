@@ -1,0 +1,6 @@
+package:
+    name: tls
+    version: 0.0.1
+    description: Provide secure TLS client/server configuration with certificate validation and modern defaults.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

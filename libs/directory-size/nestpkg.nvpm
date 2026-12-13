@@ -1,0 +1,6 @@
+package:
+    name: directory_size
+    version: 0.0.1
+    description: Provide cross-platform directory size operations with clear atomicity, permissions, streaming and failure semantics.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

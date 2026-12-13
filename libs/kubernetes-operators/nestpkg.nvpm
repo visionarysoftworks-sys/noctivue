@@ -1,0 +1,6 @@
+package:
+    name: kubernetes_operators
+    version: 0.0.1
+    description: Provide kubernetes operators distributed/cloud functionality with retries, idempotency, observability and provider-neutral interfaces where practical.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

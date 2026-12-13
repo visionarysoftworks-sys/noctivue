@@ -1,0 +1,5 @@
+//! `proof-of-stake-models` public surface. Import this barrel, not `api` directly.
+
+import api
+
+export *

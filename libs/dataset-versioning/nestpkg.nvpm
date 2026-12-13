@@ -1,0 +1,6 @@
+package:
+    name: dataset_versioning
+    version: 0.0.1
+    description: Track immutable dataset snapshots, metadata and lineage for reproducible experiments.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

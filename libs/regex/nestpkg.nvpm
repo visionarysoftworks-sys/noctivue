@@ -1,0 +1,6 @@
+package:
+    name: regex
+    version: 0.0.1
+    description: Compile and execute regular expressions with explicit resource limits.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

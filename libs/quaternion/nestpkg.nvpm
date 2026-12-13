@@ -1,0 +1,6 @@
+package:
+    name: quaternion
+    version: 0.0.1
+    description: Provide quaternion operations with explicit precision, overflow behavior, numerical-stability notes and optimized fallbacks.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

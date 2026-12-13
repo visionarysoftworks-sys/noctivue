@@ -1,0 +1,6 @@
+package:
+    name: dependency_diamond_resolver
+    version: 0.0.1
+    description: Resolve version conflicts by allowing isolated coexistence of multiple versions, with explainable resolution.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

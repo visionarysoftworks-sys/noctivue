@@ -1,0 +1,6 @@
+package:
+    name: web_socket
+    version: 0.0.1
+    description: Support full-duplex web communication with backpressure and heartbeat handling.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

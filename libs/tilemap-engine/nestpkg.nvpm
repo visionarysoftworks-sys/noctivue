@@ -1,0 +1,6 @@
+package:
+    name: tilemap_engine
+    version: 0.0.1
+    description: Provide tilemap engine for games and interactive simulations with deterministic behavior options, frame-budget awareness and engine-neutral APIs.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

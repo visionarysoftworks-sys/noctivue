@@ -1,0 +1,6 @@
+package:
+    name: virtual_clock_testing
+    version: 0.0.1
+    description: Help developers validate virtual clock testing behavior through repeatable tests, actionable reports and CI-friendly output.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

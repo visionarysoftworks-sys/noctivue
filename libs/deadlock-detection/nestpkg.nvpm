@@ -1,0 +1,6 @@
+package:
+    name: deadlock_detection
+    version: 0.0.1
+    description: Offer optional diagnostics for lock-order cycles and stalled task graphs.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

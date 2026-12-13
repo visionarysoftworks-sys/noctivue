@@ -1,0 +1,6 @@
+package:
+    name: bare_metal_startup
+    version: 0.0.1
+    description: Provide bare metal startup hardware or firmware support with deterministic behavior, constrained-memory options and real-device tests.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

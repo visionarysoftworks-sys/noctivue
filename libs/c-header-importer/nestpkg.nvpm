@@ -1,0 +1,6 @@
+package:
+    name: c_header_importer
+    version: 0.0.1
+    description: Import C headers and macros into typed Noctivue bindings with safety annotations.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

@@ -1,0 +1,6 @@
+package:
+    name: webhooks
+    version: 0.0.1
+    description: Provide webhooks building blocks for secure, observable web services with sensible defaults and integration points.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

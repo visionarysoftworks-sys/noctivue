@@ -1,0 +1,6 @@
+package:
+    name: query_plan_inspector
+    version: 0.0.1
+    description: Provide query plan inspector connectivity or data-management capabilities with transaction semantics, pooling, observability and failure recovery.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

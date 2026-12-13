@@ -1,0 +1,5 @@
+//! `command-line` public surface. Import this barrel, not `api` directly.
+
+import api
+
+export *

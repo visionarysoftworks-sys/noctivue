@@ -1,0 +1,6 @@
+package:
+    name: input_mapping
+    version: 0.0.1
+    description: Provide input mapping for games and interactive simulations with deterministic behavior options, frame-budget awareness and engine-neutral APIs.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

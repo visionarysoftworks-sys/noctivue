@@ -1,0 +1,6 @@
+package:
+    name: consensus_raft
+    version: 0.0.1
+    description: Provide a tested Raft consensus implementation for replicated state machines.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

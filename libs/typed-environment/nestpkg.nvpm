@@ -1,0 +1,6 @@
+package:
+    name: typed_environment
+    version: 0.0.1
+    description: Schema-validated environment configuration with types, defaults and secret redaction.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

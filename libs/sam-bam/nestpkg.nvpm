@@ -1,0 +1,6 @@
+package:
+    name: sam_bam
+    version: 0.0.1
+    description: Provide sam & bam for life-science and health data with streaming I/O, format conformance, provenance and privacy-aware handling.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

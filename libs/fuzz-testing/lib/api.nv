@@ -1,0 +1,13 @@
+//! Fuzz Testing - declared package identity.
+//!
+//! Status: 0.0.1 scaffold. The primitive contract is defined as it is
+//! implemented; this module is the stable entry point until then.
+
+export fn package_name() -> String:
+    "fuzz-testing"
+
+export fn package_domain() -> String:
+    "Testing, Quality & Verification"
+
+export fn package_priority() -> String:
+    "P1"

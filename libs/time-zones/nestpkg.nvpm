@@ -1,0 +1,6 @@
+package:
+    name: time_zones
+    version: 0.0.1
+    description: Convert civil times using versioned IANA timezone data.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

@@ -1,0 +1,6 @@
+package:
+    name: typed_sql
+    version: 0.0.1
+    description: Validate SQL query parameters and result shapes against declared schemas where feasible.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

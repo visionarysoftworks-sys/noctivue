@@ -1,0 +1,6 @@
+package:
+    name: compliance_rules
+    version: 0.0.1
+    description: Provide compliance rules for commercial and financial systems using exact decimal arithmetic, explicit rounding, auditability and idempotent operations.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

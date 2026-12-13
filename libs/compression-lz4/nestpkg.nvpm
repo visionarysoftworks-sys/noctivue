@@ -1,0 +1,6 @@
+package:
+    name: compression_lz4
+    version: 0.0.1
+    description: Provide cross-platform lz4 compression operations with clear atomicity, permissions, streaming and failure semantics.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

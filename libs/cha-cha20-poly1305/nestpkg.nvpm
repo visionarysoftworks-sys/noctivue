@@ -1,0 +1,6 @@
+package:
+    name: cha_cha20_poly1305
+    version: 0.0.1
+    description: Provide chacha20-poly1305 using reviewed algorithms and secure defaults; document threat assumptions and include known-answer/security tests.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

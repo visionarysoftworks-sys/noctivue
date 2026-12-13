@@ -1,0 +1,6 @@
+package:
+    name: kalman_filters
+    version: 0.0.1
+    description: Provide kalman filters for robotics and automation with bounded latency, explicit units, safety checks and hardware-in-the-loop test support.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

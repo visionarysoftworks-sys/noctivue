@@ -1,0 +1,6 @@
+package:
+    name: weather_data
+    version: 0.0.1
+    description: Provide weather data for geospatial workloads with explicit coordinate reference systems, streaming access and standards-conformance tests.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

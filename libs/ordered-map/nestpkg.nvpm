@@ -1,0 +1,6 @@
+package:
+    name: ordered_map
+    version: 0.0.1
+    description: Implement ordered map with documented complexity, iteration guarantees, memory behavior and safe handling of invalid inputs.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

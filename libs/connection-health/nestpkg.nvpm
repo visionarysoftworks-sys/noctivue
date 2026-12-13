@@ -1,0 +1,6 @@
+package:
+    name: connection_health
+    version: 0.0.1
+    description: Provide connection health connectivity or data-management capabilities with transaction semantics, pooling, observability and failure recovery.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

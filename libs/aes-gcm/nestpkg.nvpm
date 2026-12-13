@@ -1,0 +1,6 @@
+package:
+    name: aes_gcm
+    version: 0.0.1
+    description: Provide aes gcm using reviewed algorithms and secure defaults; document threat assumptions and include known-answer/security tests.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

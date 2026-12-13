@@ -1,0 +1,6 @@
+package:
+    name: null_interop_bridge
+    version: 0.0.1
+    description: Map null/undefined from foreign APIs into Option at the FFI boundary with generated adapters.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

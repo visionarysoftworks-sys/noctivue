@@ -1,0 +1,6 @@
+package:
+    name: flame_graphs
+    version: 0.0.1
+    description: Provide flame graphs instrumentation with low overhead, configurable sampling, privacy controls and standard export formats.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

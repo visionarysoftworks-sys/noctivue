@@ -1,0 +1,8 @@
+//! Scaffold contract: package identity is declared.
+
+import api
+
+fn main():
+    assert(api::package_name() == "o-auth2", "package name")
+    assert(api::package_domain() != "", "domain is declared")
+    assert(api::package_priority() != "", "priority is declared")

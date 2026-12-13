@@ -1,0 +1,6 @@
+package:
+    name: onnx_runtime_bridge
+    version: 0.0.1
+    description: Run ONNX models through a pluggable inference backend with explicit tensor and device semantics.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

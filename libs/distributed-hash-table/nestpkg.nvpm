@@ -1,0 +1,6 @@
+package:
+    name: distributed_hash_table
+    version: 0.0.1
+    description: Provide distributed hash table for verifiable and distributed systems using reviewed cryptography, deterministic encoding and auditable proofs.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

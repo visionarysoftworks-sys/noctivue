@@ -1,0 +1,6 @@
+package:
+    name: resource_tracking
+    version: 0.0.1
+    description: Provide resource tracking instrumentation with low overhead, configurable sampling, privacy controls and standard export formats.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

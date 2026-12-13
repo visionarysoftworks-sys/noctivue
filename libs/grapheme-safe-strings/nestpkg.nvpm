@@ -1,0 +1,6 @@
+package:
+    name: grapheme_safe_strings
+    version: 0.0.1
+    description: String API where length, slicing and indexing are grapheme-aware by default, with explicit byte and code-unit views.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

@@ -1,0 +1,6 @@
+package:
+    name: teleoperation_links
+    version: 0.0.1
+    description: Provide teleoperation links for robotics and automation with bounded latency, explicit units, safety checks and hardware-in-the-loop test support.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

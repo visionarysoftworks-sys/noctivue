@@ -1,0 +1,6 @@
+package:
+    name: self_contained_executables
+    version: 0.0.1
+    description: Produce single-file, dependency-free executables with embedded assets for all supported targets.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

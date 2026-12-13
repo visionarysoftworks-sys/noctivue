@@ -1,0 +1,6 @@
+package:
+    name: protein_structures
+    version: 0.0.1
+    description: Provide protein structures for life-science and health data with streaming I/O, format conformance, provenance and privacy-aware handling.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

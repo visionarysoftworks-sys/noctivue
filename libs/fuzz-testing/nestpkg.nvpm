@@ -1,0 +1,6 @@
+package:
+    name: fuzz_testing
+    version: 0.0.1
+    description: Generate adversarial inputs and minimize crashes or invariant violations.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

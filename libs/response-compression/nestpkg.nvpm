@@ -1,0 +1,6 @@
+package:
+    name: response_compression
+    version: 0.0.1
+    description: Provide response compression building blocks for secure, observable web services with sensible defaults and integration points.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

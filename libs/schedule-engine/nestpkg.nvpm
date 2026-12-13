@@ -1,0 +1,6 @@
+package:
+    name: schedule_engine
+    version: 0.0.1
+    description: Provide schedule engine operations with timezone/version awareness, injectable clocks and deterministic test support where relevant.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

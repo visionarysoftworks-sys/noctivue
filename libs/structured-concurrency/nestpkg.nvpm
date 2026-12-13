@@ -1,0 +1,6 @@
+package:
+    name: structured_concurrency
+    version: 0.0.1
+    description: Ensure child tasks have explicit lifetimes, cancellation and error propagation.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

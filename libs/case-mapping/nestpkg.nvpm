@@ -1,0 +1,6 @@
+package:
+    name: case_mapping
+    version: 0.0.1
+    description: Support case mapping with Unicode-aware behavior, locale correctness and explicit handling of malformed or unsupported input.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

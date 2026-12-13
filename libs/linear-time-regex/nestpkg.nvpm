@@ -1,0 +1,6 @@
+package:
+    name: linear_time_regex
+    version: 0.0.1
+    description: Regex engine with guaranteed linear-time matching by default and opt-in backtracking features.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

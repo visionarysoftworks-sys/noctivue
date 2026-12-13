@@ -1,0 +1,6 @@
+package:
+    name: property_testing
+    version: 0.0.1
+    description: Generate inputs to verify general properties rather than only fixed examples.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

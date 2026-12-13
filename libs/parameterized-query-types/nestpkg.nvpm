@@ -1,0 +1,6 @@
+package:
+    name: parameterized_query_types
+    version: 0.0.1
+    description: Typed query API where concatenating untrusted strings into SQL is impossible to express.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

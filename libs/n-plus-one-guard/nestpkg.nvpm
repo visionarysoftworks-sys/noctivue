@@ -1,0 +1,6 @@
+package:
+    name: n_plus_one_guard
+    version: 0.0.1
+    description: Detect and report N+1 query patterns in tests and development, with fix hints.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

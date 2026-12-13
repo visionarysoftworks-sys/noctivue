@@ -1,0 +1,5 @@
+//! `mongo-client` public surface. Import this barrel, not `api` directly.
+
+import api
+
+export *

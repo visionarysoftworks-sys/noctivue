@@ -1,0 +1,6 @@
+package:
+    name: irc_client
+    version: 0.0.1
+    description: Provide irc client for messaging and collaboration with backpressure, offline tolerance, privacy controls and standards interoperability.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

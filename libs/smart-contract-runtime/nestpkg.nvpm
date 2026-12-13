@@ -1,0 +1,6 @@
+package:
+    name: smart_contract_runtime
+    version: 0.0.1
+    description: Provide smart contract runtime for verifiable and distributed systems using reviewed cryptography, deterministic encoding and auditable proofs.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

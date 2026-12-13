@@ -1,0 +1,6 @@
+package:
+    name: file_watcher
+    version: 0.0.1
+    description: Observe filesystem changes with normalized cross-platform event semantics.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

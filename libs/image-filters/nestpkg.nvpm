@@ -1,0 +1,6 @@
+package:
+    name: image_filters
+    version: 0.0.1
+    description: Provide image filters rendering or media processing with explicit resource lifetimes, color/format handling and hardware fallback paths.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

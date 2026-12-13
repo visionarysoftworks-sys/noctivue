@@ -1,0 +1,6 @@
+package:
+    name: diff_algorithms
+    version: 0.0.1
+    description: Provide reusable diff algorithms algorithms with documented complexity, deterministic behavior where possible and benchmark coverage.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

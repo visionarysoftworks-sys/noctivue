@@ -1,0 +1,6 @@
+package:
+    name: lockfile_drift_guard
+    version: 0.0.1
+    description: Verify installed packages against lockfile hashes and fail on silent drift in CI and at runtime.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

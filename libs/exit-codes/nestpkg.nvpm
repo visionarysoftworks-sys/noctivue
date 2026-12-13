@@ -1,0 +1,6 @@
+package:
+    name: exit_codes
+    version: 0.0.1
+    description: Expose exit codes through a portable abstraction or carefully isolated native interface with explicit ownership and error handling.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

@@ -1,0 +1,6 @@
+package:
+    name: ownership_explainer
+    version: 0.0.1
+    description: Explain ownership and lifetime errors visually, with suggested restructurings.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

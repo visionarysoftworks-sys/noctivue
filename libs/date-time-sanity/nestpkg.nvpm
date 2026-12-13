@@ -1,0 +1,6 @@
+package:
+    name: date_time_sanity
+    version: 0.0.1
+    description: Immutable, timezone-explicit date and time types that make naive/aware mixing a compile-time error.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

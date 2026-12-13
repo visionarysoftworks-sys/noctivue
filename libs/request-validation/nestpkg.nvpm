@@ -1,0 +1,6 @@
+package:
+    name: request_validation
+    version: 0.0.1
+    description: Provide request validation building blocks for secure, observable web services with sensible defaults and integration points.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

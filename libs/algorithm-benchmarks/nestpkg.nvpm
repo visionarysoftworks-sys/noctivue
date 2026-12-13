@@ -1,0 +1,6 @@
+package:
+    name: algorithm_benchmarks
+    version: 0.0.1
+    description: Provide reusable algorithm benchmarks algorithms with documented complexity, deterministic behavior where possible and benchmark coverage.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

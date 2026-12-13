@@ -1,0 +1,6 @@
+package:
+    name: declarative_build_manifest
+    version: 0.0.1
+    description: Single declarative project manifest replacing scripted build logic, with explainable build plans.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

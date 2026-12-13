@@ -1,0 +1,6 @@
+package:
+    name: error_propagation_sugar
+    version: 0.0.1
+    description: Concise error propagation with context attached automatically, replacing repetitive checks and checked-exception ceremony.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

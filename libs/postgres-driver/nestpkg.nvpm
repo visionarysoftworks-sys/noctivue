@@ -1,0 +1,6 @@
+package:
+    name: postgres_driver
+    version: 0.0.1
+    description: Provide postgres driver connectivity or data-management capabilities with transaction semantics, pooling, observability and failure recovery.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue
