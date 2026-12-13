@@ -8,7 +8,7 @@ explicit report of what a platform adapter actually supports. It is
 deliberately **renderer-free and platform-free**: no candidate window drawing,
 no native IME calls, no widget tree, and no focus management live here.
 
-Version `0.0.1` is the first contract. The public surface is pre-stability.
+Version `0.0.2` adds the focus handoff. The public surface is pre-stability.
 
 ## Public surface
 
@@ -71,18 +71,21 @@ refused: platform does not support `preedit`
 Five files cover text/range behavior (`range_test`), composition state and
 session behavior (`composition_test`), capability reporting and refusal
 (`capabilities_test`), event mapping (`mapping_test`), and the package entry
-point (`entry_test`). The suite runs `5 passed, 0 failed, 0 skipped`.
+point (`entry_test`), and focus/key routing (`focus_handoff_test`). The suite runs
+`6 passed, 0 failed, 0 skipped`.
 
 ## Direct dependencies
 
 - `gui_event_routing: =0.0.1` (tier native) - `event::Event`, `TextEvent`,
   `KeyEvent`, and lifecycle payloads consumed by `mapping`.
-- `gui_widget_core: =0.0.2` (tier native) - widget identity foundation for the
-  0.0.2 focus bridge described below. The 0.0.1 public API does not yet expose a
-  `WidgetId`.
+- `gui_widget_core: =0.0.2` (tier native) - `identity::WidgetId`,
+  `composition::WidgetArena`, `semantics`, and `state` used by the focus
+  handoff tests.
+- `gui_focus_management: =0.0.2` (tier native) - focus ring and Tab/Shift+Tab
+  traversal consumed by `focus_handoff`.
 
-Both are registry dependencies pinned with `=`. There are no `path:` or `git:`
-dependencies in the manifest.
+All are registry dependencies pinned with `=`. There are no `path:` or `git:`
+dependencies in the manifest, and the lock records the full transitive closure.
 
 ## Model and rules
 
@@ -129,7 +132,7 @@ dependencies in the manifest.
   unknown feature/outcome names, unsupported platform features, invalid
   candidate pages, and non-mappable events are errors, never silent no-ops.
 
-## Limitations (0.0.1)
+## Limitations (0.0.2)
 
 - No native IME calls, candidate-window rendering, or platform adapter. An
   adapter must declare `PlatformCapabilities` and feed normalized events in.
@@ -142,19 +145,21 @@ dependencies in the manifest.
   directly with `move_caret`/`set_selection`/`set_preedit`.
 - Commit only inserts; replacing a document selection at the caret is the
   editable widget's job.
-- There is no focus integration: this package never decides which widget owns a
+- Focus handoff is key-only: `handle_key` moves focus for Tab/Shift+Tab and
+  composes every other key, but text events are still routed by the caller to
+  `mapping::apply_text`. A focus transfer does not yet cancel an active
   composition.
 
-## 0.0.2 notes
+## 0.0.3 notes
 
-- Focus integration is intended for 0.0.2: once `gui_focus_management` is
-  published, the composition target will be tied to the focused widget's
-  `gui_widget_core::identity::WidgetId` (that is why widget-core is already a
-  declared dependency) and a focus transfer will cancel or hand over an active
-  composition. `gui_focus_management` is deliberately not a dependency of this
-  release because it is being built in parallel.
+- Route text events through the handoff too, and cancel or hand over an active
+  composition when focus moves.
 - Grapheme-cluster offsets and preedit clause styling are the next
   correctness improvements for real IMEs.
+- Capability reporting should grow only when an adapter has actually
+  implemented and accepted a feature; the current set is the contract, not a
+  claim about any platform.
+
 - Capability reporting should grow only when an adapter has actually
   implemented and accepted a feature; the current set is the contract, not a
   claim about any platform.

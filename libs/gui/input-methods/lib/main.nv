@@ -12,5 +12,6 @@ import range
 import capabilities
 import composition
 import mapping
+import focus_handoff
 
 export *

@@ -1,0 +1,80 @@
+//! Accessibility projection contract: read-only join of a focus ring and the
+//! accessibility tree.
+
+import a11y
+import ring
+import gui_accessibility_tree::node
+import gui_accessibility_tree::role
+import gui_accessibility_tree::tree
+import gui_widget_core::identity
+
+fn child_of(id: identity::WidgetId, slot: Int) -> identity::WidgetId:
+    match identity::child_id(id, slot):
+        Ok(child): child
+        Err(e): panic("expected child: {e}")
+
+fn insert_node(
+    source: tree::AccessibilityTree,
+    id: identity::WidgetId,
+    accessible_role: role::AccessibleRole,
+    name: String,
+) -> tree::AccessibilityTree:
+    match tree::insert(source, node::simple_node(id, accessible_role, name)):
+        Ok(next): next
+        Err(e): panic("expected insert: {e}")
+
+fn build_tree() -> tree::AccessibilityTree:
+    var source = tree::empty_tree()
+    let root = identity::root_id()
+    source = insert_node(source, root, role::RoleGeneric, "Root")
+    source = insert_node(source, child_of(root, 0), role::RoleButton, "First")
+    source = insert_node(source, child_of(root, 1), role::RoleStaticText, "Second")
+    source
+
+fn main():
+    let source = build_tree()
+    let root = identity::root_id()
+    let first = child_of(root, 0)
+    let second = child_of(root, 1)
+
+    // The ring order is authoritative; projection preserves it.
+    let ring_value = ring::FocusRing { order: [second, first], index: 1 }
+    let projected = a11y::ring_in_tree(source, ring_value)
+    assert(projected.length == 2, "both candidates exist")
+    assert(identity::id_key(projected[0]) == "/1", "ring order first")
+    assert(identity::id_key(projected[1]) == "/0", "ring order second")
+    assert(a11y::ring_is_subset(source, ring_value), "all candidates exist")
+
+    // The current ring entry is the focused node.
+    match a11y::focused_node(source, ring_value):
+        Some(entry): assert(node::accessible_name(entry) == "First", "focused name")
+        None: panic("expected a focused node")
+    assert(a11y::focused_name(source, ring_value) == "First", "focused name helper")
+
+    // Snapshot lines: one per node, marker only on the focused one.
+    let lines = a11y::focus_lines(source, ring_value)
+    assert(lines.length == 3, "one line per node")
+    assert(lines[0][0] == ' ', "root is not focused")
+    assert(lines[1][0] == '*', "first child is focused")
+    assert(lines[2][0] == ' ', "second child is not focused")
+    let text = a11y::focus_snapshot(source, ring_value)
+    assert(text.length > 0, "snapshot text")
+
+    // A ring over the tree's pre-order starts with nothing focused.
+    match a11y::ring_for_tree(source):
+        Ok(built):
+            assert(ring::ring_count(built) == 3, "one candidate per node")
+            assert(ring::ring_index(built) < 0, "nothing focused initially")
+        Err(e): panic("expected ring: {e}")
+
+    // Unknown candidates are dropped, and the subset check fails closed.
+    let ghost_ring = ring::FocusRing { order: [child_of(root, 9)], index: 0 }
+    assert(!a11y::ring_is_subset(source, ghost_ring), "ghost is not a subset")
+    assert(a11y::ring_in_tree(source, ghost_ring).length == 0, "ghost is dropped")
+    assert(a11y::focused_name(source, ghost_ring) == "", "ghost has no name")
+
+    // No ring: no focus, no marker.
+    let empty = ring::empty_ring()
+    assert(a11y::focused_name(source, empty) == "", "empty ring has no focus")
+    let empty_lines = a11y::focus_lines(source, empty)
+    assert(empty_lines[1][0] == ' ', "empty ring marks nothing")

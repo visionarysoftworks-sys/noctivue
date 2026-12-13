@@ -5,8 +5,9 @@ keyboard traversal over **semantic widget identity** for the Noctivue GUI
 feature libraries. It is deliberately **renderer-free**: no drawing, window
 handles, native focus handles, or platform input live here.
 
-Version `0.0.1` is pre-stability. The package is built against
-`gui_widget_core` `0.0.2` and `gui_event_routing` `0.0.1`.
+Version `0.0.2` is pre-stability. The package is built against
+`gui_widget_core` `0.0.2`, `gui_event_routing` `0.0.1`, and
+`gui_accessibility_tree` `0.0.2`.
 
 ## Public surface
 
@@ -70,18 +71,16 @@ Registry packages, pinned exactly, tier native:
   `state::WidgetFlags`.
 - `gui_event_routing =0.0.1` - normalized `Event` / `KeyEvent` and its
   payload accessors.
+- `gui_accessibility_tree =0.0.2` - accessible nodes, roles and tree snapshots
+  for the read-only focus projection in `a11y`.
 
-No `path:` or `git:` dependencies are used. `nestpkg.lock` records the two
-direct packages. Only the `gui_widget_core` modules this package imports
-(`identity`, `state`, `composition`, `semantics`) are compiled, so widget-core's
-other transitive packages are not needed in this closure; a fresh store resolves
-and runs the suite from the two locked packages alone.
+No `path:` or `git:` dependencies are used. `nestpkg.lock` records the full
+transitive closure (six packages), so a fresh store can resolve every module the
+suite imports.
 
-`gui_accessibility_tree` is deliberately **not** a dependency: its `0.0.1`
-release pins `gui_widget_core` `0.0.1`, which conflicts with the `0.0.2` pin
-this package needs in one dependency closure. Accessibility integration
-(announcing focus changes, exposing the active scope) waits for
-`gui_accessibility_tree` `0.0.2`.
+`a11y` joins a ring to an accessibility tree without mutating it: candidate
+filtering, the focused node/name, and a snapshot with the focused node marked.
+Announcing changes and mutating node state remain future work.
 
 ## Ownership and error behavior
 
@@ -104,7 +103,7 @@ this package needs in one dependency closure. Accessibility integration
   Filtering a ring is non-destructive, so leaving a scope restores the original
   ring.
 
-## Limitations (0.0.1)
+## Limitations (0.0.2)
 
 - No renderer, event loop, native focus handle, or platform adapter. An adapter
   must feed normalized events into `traversal::traverse` and apply
@@ -115,7 +114,8 @@ this package needs in one dependency closure. Accessibility integration
   not an enforced behavior.
 - Focus order is arena pre-order or an explicit list. There is no `tabindex`
   style property, weight, or grouping yet.
-- No accessibility announcements or accessible-name computation.
+- Accessibility is a read-only projection: no announcements, and node state is
+  not mutated by focus changes.
 - Serialized key formats are package-specific, versionless, and pre-stability:
   they are stable for a given build, not a promised wire format.
 
@@ -127,5 +127,5 @@ this package needs in one dependency closure. Accessibility integration
   `gui_event_routing` events directly.
 - `gui_event_routing` is pinned to `0.0.1`, the same version widget-core `0.0.2`
   itself depends on, so one closure has a single event-routing version.
-- The dependency on `gui_accessibility_tree` is deferred as described above;
-  adding `0.0.1` would put two widget-core versions in one closure.
+- `gui_accessibility_tree` is pinned to `0.0.2`, the release that depends on
+  `gui_widget_core` `0.0.2`, so one closure has a single widget-core version.

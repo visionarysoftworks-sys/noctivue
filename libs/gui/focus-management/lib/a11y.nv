@@ -1,0 +1,84 @@
+//! Focus <-> accessibility projection (read-only).
+//!
+//! The accessibility tree owns node state; this module joins a focus ring to
+//! it without mutating it: which ring candidates exist, what is focused, and a
+//! deterministic snapshot with the focused node marked. Keeping it read-only
+//! avoids rebuilding foreign node state just to flip one flag.
+
+import gui_accessibility_tree::node
+import gui_accessibility_tree::snapshot
+import gui_accessibility_tree::tree
+import gui_widget_core::identity
+import ring
+
+/// A ring over the tree's pre-order, with nothing focused.
+export fn ring_for_tree(source: tree::AccessibilityTree) -> Result<ring::FocusRing, String>:
+    ring::ring_from_ids(tree::preorder(source))
+
+/// Ring candidates that exist in the tree, preserving ring order.
+export fn ring_in_tree(
+    source: tree::AccessibilityTree,
+    ring_value: ring::FocusRing,
+) -> [identity::WidgetId]:
+    var out: [identity::WidgetId] = []
+    for id in ring::ring_order(ring_value):
+        if tree::contains(source, id):
+            out = list_append_builtin(out, id)
+    out
+
+/// True when every ring candidate exists in the tree.
+export fn ring_is_subset(source: tree::AccessibilityTree, ring_value: ring::FocusRing) -> Bool:
+    var subset = true
+    for id in ring::ring_order(ring_value):
+        if !tree::contains(source, id):
+            subset = false
+    subset
+
+/// The focused node, if the ring's current id exists in the tree.
+export fn focused_node(
+    source: tree::AccessibilityTree,
+    ring_value: ring::FocusRing,
+) -> Option<node::AccessibleNode>:
+    match ring::ring_current(ring_value):
+        Some(id): tree::find(source, id)
+        None: None
+
+/// The focused node's accessible name, or an empty string when nothing is
+/// focused or it is not in the tree.
+export fn focused_name(source: tree::AccessibilityTree, ring_value: ring::FocusRing) -> String:
+    match focused_node(source, ring_value):
+        Some(entry): node::accessible_name(entry)
+        None: ""
+
+/// Pre-order accessibility lines with `*` marking the focused node.
+export fn focus_lines(
+    source: tree::AccessibilityTree,
+    ring_value: ring::FocusRing,
+) -> [String]:
+    var out: [String] = []
+    for id in tree::preorder(source):
+        match tree::find(source, id):
+            Some(entry):
+                var marker = "  "
+                if is_current(ring_value, id):
+                    marker = "* "
+                let line = marker + snapshot::node_line(entry)
+                out = list_append_builtin(out, line)
+            None:
+                out = out
+    out
+
+/// Pre-order accessibility snapshot with `*` marking the focused node.
+export fn focus_snapshot(source: tree::AccessibilityTree, ring_value: ring::FocusRing) -> String:
+    var out = ""
+    for line in focus_lines(source, ring_value):
+        if out == "":
+            out = line
+        else:
+            out = out + "\n" + line
+    out
+
+fn is_current(ring_value: ring::FocusRing, id: identity::WidgetId) -> Bool:
+    match ring::ring_current(ring_value):
+        Some(current): identity::id_eq(current, id)
+        None: false

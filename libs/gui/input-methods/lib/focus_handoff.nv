@@ -1,0 +1,58 @@
+//! Focus handoff: Tab/Shift+Tab move focus; every other key composes text.
+//!
+//! This joins the focus ring (gui_focus_management) and the composition session
+//! (this package) into one deterministic decision, so an application never has
+//! to guess whether a key belongs to the IME or to focus traversal.
+
+import composition as ime_composition
+import gui_event_routing::event
+import gui_focus_management::ring
+import gui_focus_management::traversal
+import gui_widget_core::composition as widget_composition
+import mapping
+
+export enum HandoffOutcome:
+    HandoffFocusMoved()
+    HandoffComposed()
+
+export fn outcome_name(outcome: HandoffOutcome) -> String:
+    match outcome:
+        HandoffFocusMoved: "focus-moved"
+        HandoffComposed: "composed"
+
+export struct Handoff:
+    ring: ring::FocusRing
+    session: ime_composition::CompositionSession
+    outcome: HandoffOutcome
+    detail: String
+
+/// Route one key event. Traversal events move the ring and never touch the
+/// composition session; all other key events go through the IME mapping and
+/// leave the ring untouched. Errors from either side are propagated.
+export fn handle_key(
+    event_value: event::Event,
+    ring_value: ring::FocusRing,
+    arena: widget_composition::WidgetArena,
+    session: ime_composition::CompositionSession,
+) -> Result<Handoff, String>:
+    if traversal::is_traversal_event(event_value):
+        match traversal::traverse(ring_value, arena, event_value):
+            Err(e): Err(e)
+            Ok(moved):
+                Ok(Handoff {
+                    ring: moved,
+                    session: session,
+                    outcome: HandoffFocusMoved,
+                    detail: "tab traversal",
+                })
+    else:
+        match mapping::apply_key(session, event_value):
+            Err(e): Err(e)
+            Ok(mapped):
+                let detail = mapping::outcome_name(mapped.outcome)
+                Ok(Handoff {
+                    ring: ring_value,
+                    session: mapped.session,
+                    outcome: HandoffComposed,
+                    detail: detail,
+                })

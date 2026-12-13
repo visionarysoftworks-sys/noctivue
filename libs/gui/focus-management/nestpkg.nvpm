@@ -1,9 +1,10 @@
 package:
     name: gui_focus_management
-    version: 0.0.1
+    version: 0.0.2
     description: Deterministic focus rings, focus scopes, focus transfer validation, and Tab/Shift+Tab traversal over semantic widget identity for the Noctivue GUI feature libraries; no renderer assumptions.
     license: MIT
     x-repository: https://github.com/visionarysoftworks-sys/noctivue
 dependencies:
     gui_widget_core: =0.0.2
     gui_event_routing: =0.0.1
+    gui_accessibility_tree: =0.0.2

@@ -1,0 +1,82 @@
+//! Focus handoff contract: traversal keys move focus, other keys compose.
+
+import composition
+import focus_handoff
+import gui_event_routing::event
+import gui_focus_management::ring
+import gui_widget_core::composition as widget_composition
+import gui_widget_core::identity
+import gui_widget_core::semantics
+import gui_widget_core::state
+
+fn expect_event(value: Result<event::Event, String>) -> event::Event:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected event: {e}")
+
+fn expect_session(value: Result<composition::CompositionSession, String>) -> composition::CompositionSession:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected session: {e}")
+
+fn expect_handoff(value: Result<focus_handoff::Handoff, String>) -> focus_handoff::Handoff:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected handoff: {e}")
+
+fn arena_with_two_focusables() -> widget_composition::WidgetArena:
+    var arena = widget_composition::empty_arena()
+    match widget_composition::insert_root(arena, semantics::Generic, [], state::default_flags()):
+        Ok(next):
+            arena = next
+        Err(e): panic("expected root: {e}")
+    let root = identity::root_id()
+    match widget_composition::insert(arena, Some(root), 0, semantics::Button, [], state::interactive_flags()):
+        Ok(next):
+            arena = next
+        Err(e): panic("expected child 0: {e}")
+    match widget_composition::insert(arena, Some(root), 1, semantics::Button, [], state::interactive_flags()):
+        Ok(next):
+            arena = next
+        Err(e): panic("expected child 1: {e}")
+    arena
+
+fn main():
+    let arena = arena_with_two_focusables()
+    let starting_ring = ring::ring_from_arena(arena)
+    let session = expect_session(composition::start("", 0))
+
+    // Tab moves focus forward and leaves the session alone.
+    let tab = expect_event(event::key_down("Tab", event::no_modifiers()))
+    let forward = expect_handoff(focus_handoff::handle_key(tab, starting_ring, arena, session))
+    assert(focus_handoff::outcome_name(forward.outcome) == "focus-moved", "tab moves focus")
+    match ring::ring_current(forward.ring):
+        Some(id): assert(identity::id_key(id) == "/0", "first focusable")
+        None: panic("expected focus after tab")
+    assert(composition::preedit_length(forward.session.state) == 0, "tab does not compose")
+
+    // Shift+Tab moves backward from the same ring.
+    let shift_tab = expect_event(event::key_down("Tab", event::modifier_flags(true, false, false, false)))
+    let backward = expect_handoff(focus_handoff::handle_key(shift_tab, starting_ring, arena, session))
+    assert(focus_handoff::outcome_name(backward.outcome) == "focus-moved", "shift+tab moves focus")
+    match ring::ring_current(backward.ring):
+        Some(id): assert(identity::id_key(id) == "/1", "last focusable when wrapping back")
+        None: panic("expected focus after shift+tab")
+
+    // A non-traversal key composes instead and leaves the ring untouched.
+    let letter = expect_event(event::key_down("a", event::no_modifiers()))
+    let composed = expect_handoff(focus_handoff::handle_key(letter, starting_ring, arena, session))
+    assert(focus_handoff::outcome_name(composed.outcome) == "composed", "a key composes")
+    assert(ring::ring_index(composed.ring) == ring::ring_index(starting_ring), "ring untouched")
+
+    // Escape cancels the composition, still without moving focus.
+    let escape = expect_event(event::key_down("Escape", event::no_modifiers()))
+    let cancelled = expect_handoff(focus_handoff::handle_key(escape, starting_ring, arena, session))
+    assert(focus_handoff::outcome_name(cancelled.outcome) == "composed", "escape goes through IME")
+    assert(cancelled.detail == "cancelled", "escape cancelled the session")
+
+    // Traversal against an empty ring fails closed rather than silently doing nothing.
+    let empty_ring = ring::empty_ring()
+    match focus_handoff::handle_key(tab, empty_ring, arena, session):
+        Ok(_): panic("empty ring traversal must fail")
+        Err(_): assert(true, "empty ring traversal fails")

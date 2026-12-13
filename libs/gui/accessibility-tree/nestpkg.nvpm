@@ -1,8 +1,9 @@
 package:
     name: gui_accessibility_tree
-    version: 0.0.1
+    version: 0.0.2
     description: Accessible roles, names, values, states, parent/child relationships, and deterministic tree snapshots for the Noctivue GUI feature libraries; bridges widget-core semantic roles to the native GUI accessibility roles.
     license: MIT
     x-repository: https://github.com/visionarysoftworks-sys/noctivue
+
 dependencies:
-    gui_widget_core: =0.0.1
+    gui_widget_core: =0.0.2

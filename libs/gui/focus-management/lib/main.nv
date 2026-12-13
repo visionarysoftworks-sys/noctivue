@@ -1,11 +1,12 @@
-//! `gui-focus-management` 0.0.1 public surface.
+//! `gui_focus_management` 0.0.2 public surface.
 //!
 //! One import exposes the focus namespaces:
 //! `order` (deterministic candidate order), `transfer` (eligibility and
 //! transfer validation), `ring` (the focus ring state machine), `scope`
-//! (nested focus scopes), `traversal` (Tab/Shift+Tab mapping), and `serialize`
-//! (stable round-trippable keys). Nothing here assumes a renderer; native
-//! adapters stay in the runtime.
+//! (nested focus scopes), `traversal` (Tab/Shift+Tab mapping), `serialize`
+//! (stable round-trippable keys), and `a11y` (read-only accessibility
+//! projection). Nothing here assumes a renderer; native adapters stay in the
+//! runtime.
 
 import order
 import transfer
@@ -13,5 +14,6 @@ import ring
 import scope
 import traversal
 import serialize
+import a11y
 
 export *
