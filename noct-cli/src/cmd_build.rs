@@ -106,7 +106,10 @@ fn usage() {
     eprintln!("  --emit-object[=<path>]: write a native object and stop (no runtime link)");
     eprintln!("  --freestanding: bare-metal object only (requires x86_64-unknown-none)");
     eprintln!(
-        "  --target <triple>: select an object/WASM target; aarch64-linux-android builds an APK"
+        "  --target <triple>: select an object/WASM target; aarch64-linux-android builds an Android package"
+    );
+    eprintln!(
+        "  --android-format <apk|aab>: select Android package format (AAB needs BUNDLETOOL_JAR)"
     );
     eprintln!("  --emit-wasm[=<path>]: emit a WebAssembly module (selects the WASM backend)");
 }
@@ -383,7 +386,7 @@ pub(crate) fn validate_package_args(args: &[String]) -> Result<(), String> {
                     .ok_or_else(|| "--index needs a directory".to_string())?;
                 gate.index = Some(PathBuf::from(value));
             }
-            "-o" | "--out" | "--target" | "--backend" | "--intent" => {
+            "-o" | "--out" | "--target" | "--backend" | "--intent" | "--android-format" => {
                 args.next();
             }
             _ => {}
@@ -415,6 +418,7 @@ pub fn run(args: &[String]) -> i32 {
     let mut emit_wasm: Option<Option<String>> = None;
     let mut freestanding = false;
     let mut target: Option<String> = None;
+    let mut android_format: Option<String> = None;
     let mut it = args.iter().peekable();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -438,6 +442,20 @@ pub fn run(args: &[String]) -> i32 {
                 Some(value) => target = Some(value.clone()),
                 None => {
                     eprintln!("noct build: --target needs a triple");
+                    usage();
+                    return 1;
+                }
+            },
+            "--android-format" => match it.next().map(|value| value.as_str()) {
+                Some("apk") => android_format = Some("apk".to_string()),
+                Some("aab") => android_format = Some("aab".to_string()),
+                Some(value) => {
+                    eprintln!("noct build: unsupported Android format `{value}`");
+                    usage();
+                    return 1;
+                }
+                None => {
+                    eprintln!("noct build: --android-format needs `apk` or `aab`");
                     usage();
                     return 1;
                 }
@@ -555,8 +573,13 @@ pub fn run(args: &[String]) -> i32 {
     }
     let android_target = target.as_deref() == Some(ANDROID_TARGET);
     let android_build = android_target && emit_object.is_none() && emit_wasm.is_none();
+    if android_format.is_some() && !android_build {
+        eprintln!("noct build: --android-format is only valid for Android package builds");
+        return 1;
+    }
+    let android_aab = android_format.as_deref() == Some("aab");
     if android_target && emit_wasm.is_some() {
-        eprintln!("noct build: Android APK builds cannot be combined with --emit-wasm");
+        eprintln!("noct build: Android package builds cannot be combined with --emit-wasm");
         return 1;
     }
     if target.is_some() && emit_object.is_none() && emit_wasm.is_none() && !android_build {
@@ -570,11 +593,11 @@ pub fn run(args: &[String]) -> i32 {
                 || std::env::var_os("NOCT_ANDROID_KEYSTORE_PASSWORD").is_none())
         {
             eprintln!(
-                "noct build: release APK signing requires NOCT_ANDROID_KEYSTORE, NOCT_ANDROID_KEY_ALIAS, and NOCT_ANDROID_KEYSTORE_PASSWORD"
+                "noct build: release Android signing requires NOCT_ANDROID_KEYSTORE, NOCT_ANDROID_KEY_ALIAS, and NOCT_ANDROID_KEYSTORE_PASSWORD"
             );
             return 1;
         }
-        match android_sdk_tools() {
+        match android_sdk_tools(android_aab) {
             Ok(tools) => Some(tools),
             Err(error) => {
                 eprintln!("noct build: {error}");
@@ -1007,33 +1030,49 @@ pub fn run(args: &[String]) -> i32 {
         let tools = android_tools
             .as_ref()
             .expect("Android SDK tools were validated before compilation");
-        let apk = match package_android_apk(
-            &staging,
-            &binary_name,
-            &package_root,
-            tools,
-            release,
-            &shim_plan.runtime_files,
-        ) {
+        let package = match if android_aab {
+            package_android_aab(
+                &staging,
+                &binary_name,
+                &package_root,
+                tools,
+                release,
+                &shim_plan.runtime_files,
+            )
+        } else {
+            package_android_apk(
+                &staging,
+                &binary_name,
+                &package_root,
+                tools,
+                release,
+                &shim_plan.runtime_files,
+            )
+        } {
             Ok(path) => path,
             Err(error) => {
                 eprintln!("noct build: {error}");
                 return 1;
             }
         };
+        let extension = if android_aab { "aab" } else { "apk" };
         let out_path = match out {
-            Some(output) => ensure_apk_suffix(&PathBuf::from(output)),
+            Some(output) => ensure_android_package_suffix(&PathBuf::from(output), extension),
             None => match default_artifact_path(
                 &files,
                 release,
                 ANDROID_TARGET,
                 plan.backend.as_str(),
-                "android-apk",
-                "apk",
+                if android_aab {
+                    "android-aab"
+                } else {
+                    "android-apk"
+                },
+                extension,
             ) {
                 Ok(path) => path,
                 Err(error) => {
-                    eprintln!("noct build: cannot resolve Android APK path: {error}");
+                    eprintln!("noct build: cannot resolve Android package path: {error}");
                     return 1;
                 }
             },
@@ -1042,12 +1081,16 @@ pub fn run(args: &[String]) -> i32 {
             eprintln!("noct build: {error}");
             return 1;
         }
-        match std::fs::copy(&apk, &out_path) {
-            Ok(bytes) => println!("Built Android APK {} ({bytes} bytes)", out_path.display()),
+        match std::fs::copy(&package, &out_path) {
+            Ok(bytes) => println!(
+                "Built Android {} {} ({bytes} bytes)",
+                if android_aab { "AAB" } else { "APK" },
+                out_path.display()
+            ),
             Err(error) => {
                 eprintln!(
-                    "noct build: cannot copy Android APK {} to {}: {error}",
-                    apk.display(),
+                    "noct build: cannot copy Android package {} to {}: {error}",
+                    package.display(),
                     out_path.display()
                 );
                 return 1;
@@ -1163,15 +1206,15 @@ fn ensure_exe_suffix(p: &Path) -> PathBuf {
     }
 }
 
-fn ensure_apk_suffix(path: &Path) -> PathBuf {
+fn ensure_android_package_suffix(path: &Path, extension: &str) -> PathBuf {
     if path
         .extension()
         .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("apk"))
+        .is_some_and(|candidate| candidate.eq_ignore_ascii_case(extension))
     {
         path.to_path_buf()
     } else {
-        path.with_extension("apk")
+        path.with_extension(extension)
     }
 }
 
@@ -1184,9 +1227,10 @@ struct AndroidSdkTools {
     apksigner: PathBuf,
     android_jar: PathBuf,
     target_sdk: u32,
+    bundletool: Option<PathBuf>,
 }
 
-fn android_sdk_tools() -> Result<AndroidSdkTools, String> {
+fn android_sdk_tools(require_bundletool: bool) -> Result<AndroidSdkTools, String> {
     let sdk_root = std::env::var_os("ANDROID_SDK_ROOT")
         .or_else(|| std::env::var_os("ANDROID_HOME"))
         .map(PathBuf::from)
@@ -1252,6 +1296,22 @@ fn android_sdk_tools() -> Result<AndroidSdkTools, String> {
             ));
         }
     }
+    let bundletool = if require_bundletool {
+        let path = std::env::var_os("BUNDLETOOL_JAR")
+            .map(PathBuf::from)
+            .ok_or_else(|| {
+                "Android AAB builds require BUNDLETOOL_JAR to point to bundletool-all.jar (download bundletool from https://github.com/google/bundletool/releases)".to_string()
+            })?;
+        if !path.is_file() {
+            return Err(format!(
+                "bundletool JAR not found at {} (set BUNDLETOOL_JAR to bundletool-all.jar)",
+                path.display()
+            ));
+        }
+        Some(path)
+    } else {
+        None
+    };
     Ok(AndroidSdkTools {
         sdk_root,
         ndk_root,
@@ -1261,6 +1321,7 @@ fn android_sdk_tools() -> Result<AndroidSdkTools, String> {
         apksigner,
         android_jar,
         target_sdk,
+        bundletool,
     })
 }
 
@@ -1409,12 +1470,13 @@ fn android_debug_keystore() -> Result<PathBuf, String> {
     Ok(keystore)
 }
 
-fn package_android_apk(
+fn link_android_native_module(
     staging: &Path,
     binary_name: &str,
     project_root: &Path,
     tools: &AndroidSdkTools,
     release: bool,
+    proto_format: bool,
     runtime_files: &[crate::package_shims::RuntimeFile],
 ) -> Result<PathBuf, String> {
     let build_profile = if release { "release" } else { "debug" };
@@ -1487,6 +1549,9 @@ fn package_android_apk(
         .arg(&compiled_icons)
         .arg("-o")
         .arg(&base_apk);
+    if proto_format {
+        link.arg("--proto-format");
+    }
     let assets = project_root.join("assets");
     if assets.is_dir() {
         link.arg("-A").arg(&assets);
@@ -1535,8 +1600,31 @@ fn package_android_apk(
     for path in apk_library_paths {
         add_library.arg(path.as_os_str());
     }
-    run_external(add_library, "adding NativeActivity shared library to APK")?;
+    run_external(
+        add_library,
+        "adding NativeActivity shared library to Android package",
+    )?;
 
+    Ok(base_apk)
+}
+
+fn package_android_apk(
+    staging: &Path,
+    binary_name: &str,
+    project_root: &Path,
+    tools: &AndroidSdkTools,
+    release: bool,
+    runtime_files: &[crate::package_shims::RuntimeFile],
+) -> Result<PathBuf, String> {
+    let base_apk = link_android_native_module(
+        staging,
+        binary_name,
+        project_root,
+        tools,
+        release,
+        false,
+        runtime_files,
+    )?;
     let aligned_apk = staging.join("aligned.apk");
     let mut align = external_command(&tools.zipalign);
     align
@@ -1588,6 +1676,116 @@ fn package_android_apk(
     verify.arg("verify").arg("--verbose").arg(&signed_apk);
     run_external(verify, "Android APK signature verification")?;
     Ok(signed_apk)
+}
+
+fn package_android_aab(
+    staging: &Path,
+    binary_name: &str,
+    project_root: &Path,
+    tools: &AndroidSdkTools,
+    release: bool,
+    runtime_files: &[crate::package_shims::RuntimeFile],
+) -> Result<PathBuf, String> {
+    let module_apk = link_android_native_module(
+        staging,
+        binary_name,
+        project_root,
+        tools,
+        release,
+        true,
+        runtime_files,
+    )?;
+    let module_dir = staging.join("aab-module");
+    std::fs::create_dir_all(&module_dir)
+        .map_err(|error| format!("cannot create Android app-bundle module: {error}"))?;
+    let jar = std::env::var_os("JAR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(if cfg!(windows) { "jar.exe" } else { "jar" }));
+    let mut extract = external_command(&jar);
+    extract.arg("xf").arg(&module_apk).current_dir(&module_dir);
+    run_external(extract, "extracting Android app-bundle module")?;
+    let manifest = module_dir.join("AndroidManifest.xml");
+    let manifest_dir = module_dir.join("manifest");
+    std::fs::create_dir_all(&manifest_dir)
+        .map_err(|error| format!("cannot create Android app-bundle manifest directory: {error}"))?;
+    std::fs::rename(&manifest, manifest_dir.join("AndroidManifest.xml"))
+        .map_err(|error| format!("cannot stage Android app-bundle manifest: {error}"))?;
+
+    let module_zip = staging.join("base.zip");
+    let mut archive = external_command(&jar);
+    archive
+        .arg("cMf")
+        .arg(&module_zip)
+        .arg("-C")
+        .arg(&module_dir)
+        .arg(".");
+    run_external(archive, "creating Android app-bundle module archive")?;
+
+    let bundletool = tools
+        .bundletool
+        .as_ref()
+        .expect("bundletool is validated before AAB packaging");
+    let java = std::env::var_os("JAVA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(if cfg!(windows) { "java.exe" } else { "java" }));
+    let unsigned_bundle = staging.join("unsigned.aab");
+    let mut build = external_command(&java);
+    build
+        .arg("-jar")
+        .arg(bundletool)
+        .arg("build-bundle")
+        .arg(format!("--modules={}", module_zip.display()))
+        .arg(format!("--output={}", unsigned_bundle.display()))
+        .arg("--overwrite");
+    run_external(build, "building Android App Bundle with bundletool")?;
+
+    let signed_bundle = staging.join("signed.aab");
+    let mut sign = external_command(&PathBuf::from(if cfg!(windows) {
+        "jarsigner.exe"
+    } else {
+        "jarsigner"
+    }));
+    sign.arg("-keystore");
+    if release {
+        let keystore = std::env::var_os("NOCT_ANDROID_KEYSTORE")
+            .map(PathBuf::from)
+            .ok_or_else(|| "release Android signing requires NOCT_ANDROID_KEYSTORE".to_string())?;
+        sign.arg(keystore)
+            .arg("-storepass:env")
+            .arg("NOCT_ANDROID_KEYSTORE_PASSWORD")
+            .arg("-keypass:env")
+            .arg(if std::env::var_os("NOCT_ANDROID_KEY_PASSWORD").is_some() {
+                "NOCT_ANDROID_KEY_PASSWORD"
+            } else {
+                "NOCT_ANDROID_KEYSTORE_PASSWORD"
+            })
+            .arg("-signedjar")
+            .arg(&signed_bundle)
+            .arg(&unsigned_bundle)
+            .arg(std::env::var("NOCT_ANDROID_KEY_ALIAS").map_err(|_| {
+                "release Android signing requires NOCT_ANDROID_KEY_ALIAS".to_string()
+            })?);
+    } else {
+        sign.arg(android_debug_keystore()?)
+            .arg("-storepass")
+            .arg("android")
+            .arg("-keypass")
+            .arg("android")
+            .arg("-signedjar")
+            .arg(&signed_bundle)
+            .arg(&unsigned_bundle)
+            .arg("androiddebugkey");
+    }
+    run_external(sign, "signing Android App Bundle")?;
+    let jarsigner = PathBuf::from(if cfg!(windows) {
+        "jarsigner.exe"
+    } else {
+        "jarsigner"
+    });
+    let mut verify = external_command(&jarsigner);
+    verify.arg("-verify").arg(&signed_bundle);
+    run_external(verify, "Android App Bundle signature verification")?;
+    Ok(signed_bundle)
 }
 
 struct BuildStaging {
@@ -2047,7 +2245,12 @@ mod tests {
 
     #[test]
     fn package_gate_argument_scan_skips_values_of_other_options() {
-        let output_name = vec!["-o".to_string(), "--frozen".to_string()];
+        let output_name = vec![
+            "-o".to_string(),
+            "--frozen".to_string(),
+            "--android-format".to_string(),
+            "aab".to_string(),
+        ];
         assert!(validate_package_args(&output_name).is_ok());
 
         let conflicting = vec![
@@ -2184,16 +2387,32 @@ mod tests {
     #[test]
     fn android_apk_output_gets_an_apk_suffix() {
         assert_eq!(
-            ensure_apk_suffix(Path::new("dist/mobile")),
+            ensure_android_package_suffix(Path::new("dist/mobile"), "apk"),
             PathBuf::from("dist/mobile.apk")
         );
         assert_eq!(
-            ensure_apk_suffix(Path::new("dist/mobile.APK")),
+            ensure_android_package_suffix(Path::new("dist/mobile.APK"), "apk"),
             PathBuf::from("dist/mobile.APK")
         );
         assert_eq!(
-            ensure_apk_suffix(Path::new("dist/mobile.bin")),
+            ensure_android_package_suffix(Path::new("dist/mobile.bin"), "apk"),
             PathBuf::from("dist/mobile.apk")
+        );
+    }
+
+    #[test]
+    fn android_aab_output_gets_an_aab_suffix() {
+        assert_eq!(
+            ensure_android_package_suffix(Path::new("dist/mobile"), "aab"),
+            PathBuf::from("dist/mobile.aab")
+        );
+        assert_eq!(
+            ensure_android_package_suffix(Path::new("dist/mobile.AAB"), "aab"),
+            PathBuf::from("dist/mobile.AAB")
+        );
+        assert_eq!(
+            ensure_android_package_suffix(Path::new("dist/mobile.apk"), "aab"),
+            PathBuf::from("dist/mobile.aab")
         );
     }
 }

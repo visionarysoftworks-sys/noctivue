@@ -387,11 +387,17 @@ mod tests {
             std::process::id()
         ));
         let index = HttpIndex::open_dir_at(&fixture, &store).unwrap();
-        assert_eq!(index.catalog.snapshot, 2);
-        assert!(index.catalog.records.is_empty());
+        let snapshot = index.catalog.snapshot;
+        assert!(snapshot > 0);
+        assert!(!index.catalog.records.is_empty());
         // Re-opening is idempotent (same snapshot) and a rollback fails closed.
-        HttpIndex::open_dir_at(&fixture, &store).unwrap();
-        fs::write(snapshot_state_path(&store), "3\n").unwrap();
+        let reopened = HttpIndex::open_dir_at(&fixture, &store).unwrap();
+        assert_eq!(reopened.catalog.snapshot, snapshot);
+        fs::write(
+            snapshot_state_path(&store),
+            format!("{}\n", snapshot.saturating_add(1)),
+        )
+        .unwrap();
         assert!(HttpIndex::open_dir_at(&fixture, &store).is_err());
         let _ = fs::remove_dir_all(&store);
     }

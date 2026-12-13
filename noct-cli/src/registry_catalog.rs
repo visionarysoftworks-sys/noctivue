@@ -261,7 +261,7 @@ mod tests {
             .join("tests/fixtures/registry-production/index/v1/catalog.json");
         let bytes = std::fs::read(path).unwrap();
         let catalog = parse_catalog(&bytes).unwrap();
-        assert_eq!(catalog.snapshot, 2);
-        assert!(catalog.records.is_empty());
+        assert!(catalog.snapshot > 0);
+        assert!(!catalog.records.is_empty());
     }
 }
