@@ -1,71 +1,71 @@
-//! Windows-native GUI adapter backed by the runtime's Win32/GDI host.
+//! Native GUI adapter backed by the runtime's platform host.
 
 import gui::events as events_api
 import gui::canvas as canvas
 import gui::geometry as geometry
 import gui::widget as widget_api
 
-fn noctivue_rt_string_to_cstr(value: String) -> Ptr<Char>:
+extern "C" fn noctivue_rt_string_to_cstr(value: String) -> Ptr<Char>
 
-fn noctivue_rt_cstr_free(value: Ptr<Char>):
+extern "C" fn noctivue_rt_cstr_free(value: Ptr<Char>)
 
-fn noctivue_gui_window_open(title: Ptr<Char>, width: Int, height: Int) -> Int32:
+extern "C" fn noctivue_gui_window_open(title: Ptr<Char>, width: Int, height: Int) -> Int32
 
-fn noctivue_gui_add_button(id: Int32, x: Int, y: Int, width: Int, height: Int, label: Ptr<Char>) -> Int32:
+extern "C" fn noctivue_gui_add_button(id: Int32, x: Int, y: Int, width: Int, height: Int, label: Ptr<Char>) -> Int32
 
-fn noctivue_gui_add_text_input(id: Int32, x: Int, y: Int, width: Int, height: Int, initial: Ptr<Char>) -> Int32:
+extern "C" fn noctivue_gui_add_text_input(id: Int32, x: Int, y: Int, width: Int, height: Int, initial: Ptr<Char>) -> Int32
 
-fn noctivue_gui_set_control_visible(id: Int32, visible: Int32) -> Int32:
+extern "C" fn noctivue_gui_set_control_visible(id: Int32, visible: Int32) -> Int32
 
-fn noctivue_gui_set_control_enabled(id: Int32, enabled: Int32) -> Int32:
+extern "C" fn noctivue_gui_set_control_enabled(id: Int32, enabled: Int32) -> Int32
 
-fn noctivue_gui_focus_control(id: Int32) -> Int32:
+extern "C" fn noctivue_gui_focus_control(id: Int32) -> Int32
 
-fn noctivue_gui_set_control_bounds(id: Int32, x: Int, y: Int, width: Int, height: Int) -> Int32:
+extern "C" fn noctivue_gui_set_control_bounds(id: Int32, x: Int, y: Int, width: Int, height: Int) -> Int32
 
-fn noctivue_gui_text_input_value(id: Int32) -> String:
+extern "C" fn noctivue_gui_text_input_value(id: Int32) -> String
 
-fn noctivue_gui_text_input_error() -> Int32:
+extern "C" fn noctivue_gui_text_input_error() -> Int32
 
-fn noctivue_gui_font_create(family: Ptr<Char>, size: Int, weight: Int, italic: Int32) -> Int32:
+extern "C" fn noctivue_gui_font_create(family: Ptr<Char>, size: Int, weight: Int, italic: Int32) -> Int32
 
-fn noctivue_gui_font_create_bundled(family: Ptr<Char>, path: Ptr<Char>, size: Int, weight: Int, italic: Int32) -> Int32:
+extern "C" fn noctivue_gui_font_create_bundled(family: Ptr<Char>, path: Ptr<Char>, size: Int, weight: Int, italic: Int32) -> Int32
 
-fn noctivue_gui_font_release(id: Int32) -> Int32:
+extern "C" fn noctivue_gui_font_release(id: Int32) -> Int32
 
-fn noctivue_gui_image_load(path: Ptr<Char>) -> Int32:
+extern "C" fn noctivue_gui_image_load(path: Ptr<Char>) -> Int32
 
-fn noctivue_gui_image_release(id: Int32) -> Int32:
+extern "C" fn noctivue_gui_image_release(id: Int32) -> Int32
 
-fn noctivue_gui_draw_image(id: Int32, x: Int, y: Int, width: Int, height: Int) -> Int32:
+extern "C" fn noctivue_gui_draw_image(id: Int32, x: Int, y: Int, width: Int, height: Int) -> Int32
 
-fn noctivue_gui_begin_frame(red: Int, green: Int, blue: Int) -> Int32:
+extern "C" fn noctivue_gui_begin_frame(red: Int, green: Int, blue: Int) -> Int32
 
-fn noctivue_gui_push_clip(x: Int, y: Int, width: Int, height: Int) -> Int32:
+extern "C" fn noctivue_gui_push_clip(x: Int, y: Int, width: Int, height: Int) -> Int32
 
-fn noctivue_gui_pop_clip() -> Int32:
+extern "C" fn noctivue_gui_pop_clip() -> Int32
 
-fn noctivue_gui_fill_rect(x: Int, y: Int, width: Int, height: Int, red: Int, green: Int, blue: Int) -> Int32:
+extern "C" fn noctivue_gui_fill_rect(x: Int, y: Int, width: Int, height: Int, red: Int, green: Int, blue: Int) -> Int32
 
-fn noctivue_gui_draw_text(x: Int, y: Int, text: Ptr<Char>, red: Int, green: Int, blue: Int) -> Int32:
+extern "C" fn noctivue_gui_draw_text(x: Int, y: Int, text: Ptr<Char>, red: Int, green: Int, blue: Int) -> Int32
 
-fn noctivue_gui_draw_text_with_font(x: Int, y: Int, text: Ptr<Char>, red: Int, green: Int, blue: Int, font_id: Int32) -> Int32:
+extern "C" fn noctivue_gui_draw_text_with_font(x: Int, y: Int, text: Ptr<Char>, red: Int, green: Int, blue: Int, font_id: Int32) -> Int32
 
-fn noctivue_gui_present() -> Int32:
+extern "C" fn noctivue_gui_present() -> Int32
 
-fn noctivue_gui_present_region(x: Int, y: Int, width: Int, height: Int) -> Int32:
+extern "C" fn noctivue_gui_present_region(x: Int, y: Int, width: Int, height: Int) -> Int32
 
-fn noctivue_gui_poll_event() -> Int:
+extern "C" fn noctivue_gui_poll_event() -> Int
 
-fn noctivue_gui_wait_message() -> Int32:
+extern "C" fn noctivue_gui_wait_message() -> Int32
 
-fn noctivue_gui_event_value(index: Int) -> Int:
+extern "C" fn noctivue_gui_event_value(index: Int) -> Int
 
-fn noctivue_gui_event_text() -> String:
+extern "C" fn noctivue_gui_event_text() -> String
 
-fn noctivue_gui_event_error() -> Int32:
+extern "C" fn noctivue_gui_event_error() -> Int32
 
-fn noctivue_gui_window_close() -> Int32:
+extern "C" fn noctivue_gui_window_close() -> Int32
 
 export fn open(title: String, width: Int, height: Int) -> Int32:
     var status: Int32 = 0

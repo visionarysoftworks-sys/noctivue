@@ -1,0 +1,5 @@
+import support::native_ffi as native_ffi
+
+main():
+    let value = native_ffi::probe(7)
+    println("{value}")

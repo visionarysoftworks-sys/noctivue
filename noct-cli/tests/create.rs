@@ -113,8 +113,16 @@ fn create_generates_canonical_tree_byte_exact() {
     );
     assert_eq!(
         read(&dir, "hello_world/README.md"),
-        "# hello_world\n\nCreated with `noct create`.\n\nRun and check it from this directory:\n\n    noct run\n    noct test\n    noct fmt --check lib/main.nv tests/main_test.nv\n    noct lint\n    noct build\n"
+        "# hello_world\n\nCreated with `noct create`.\n\n`assets/app-icons/noctivue.png` is the default application icon source. Replace it with a square PNG to brand this project; `noct build` generates the Android, web, and Windows icon sizes from it.\n\nRun and check it from this directory:\n\n    noct run\n    noct test\n    noct fmt --check lib/main.nv tests/main_test.nv\n    noct lint\n    noct build\n"
     );
+    assert!(root.join("assets/app-icons/noctivue.png").is_file());
+    assert!(root
+        .join("assets/app-icons/android/res/mipmap-mdpi/ic_launcher.png")
+        .is_file());
+    assert!(root.join("assets/app-icons/windows/noctivue.ico").is_file());
+    assert!(root
+        .join("assets/app-icons/web/icons/icon-512.png")
+        .is_file());
     assert_eq!(
         read(&dir, "hello_world/.gitignore"),
         "# Noctivue toolchain state: workspace artifacts and resolver\n\

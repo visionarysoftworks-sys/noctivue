@@ -21,6 +21,8 @@
 //! │   └── main_test.nv  (assert-based smoke discovered by `noct test`)
 //! ├── docs/
 //! │   └── overview.md
+//! ├── assets/
+//! │   └── app-icons/    (replaceable source and generated platform variants)
 //! └── README.md
 //! ```
 //!
@@ -198,6 +200,8 @@ fn scaffold(name: &str, root: &std::path::Path, template_ci: bool) -> Result<usi
             .map_err(|e| format!("cannot write `{}/{rel}`: {e}", root.display()))?;
         count += 1;
     }
+    count += crate::app_assets::generate_icon_assets(root, &root.join("assets"))
+        .map_err(|error| format!("cannot create default app icons: {error}"))?;
     // Self-check (create spec §26 "Validate Project"): the generated
     // manifest must parse back to itself — a generator that emits
     // unreadable manifests is broken by definition.
@@ -288,7 +292,7 @@ fn docs_source(name: &str) -> String {
 
 fn readme_source(name: &str) -> String {
     format!(
-        "# {name}\n\nCreated with `noct create`.\n\nRun and check it from this directory:\n\n    noct run\n    noct test\n    noct fmt --check lib/main.nv tests/main_test.nv\n    noct lint\n    noct build\n"
+        "# {name}\n\nCreated with `noct create`.\n\n`assets/app-icons/noctivue.png` is the default application icon source. Replace it with a square PNG to brand this project; `noct build` generates the Android, web, and Windows icon sizes from it.\n\nRun and check it from this directory:\n\n    noct run\n    noct test\n    noct fmt --check lib/main.nv tests/main_test.nv\n    noct lint\n    noct build\n"
     )
 }
 

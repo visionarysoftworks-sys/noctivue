@@ -62,6 +62,8 @@ pub struct Diagnostic {
     pub suggested_fix: Option<Suggestion>,
     /// Stable error code, e.g. `"E0001"`.
     pub code: Option<String>,
+    pub expected: Option<String>,
+    pub found: Option<String>,
 }
 
 impl Diagnostic {
@@ -73,6 +75,8 @@ impl Diagnostic {
             notes: Vec::new(),
             suggested_fix: None,
             code: None,
+            expected: None,
+            found: None,
         }
     }
 
@@ -84,6 +88,8 @@ impl Diagnostic {
             notes: Vec::new(),
             suggested_fix: None,
             code: None,
+            expected: None,
+            found: None,
         }
     }
 
@@ -103,6 +109,12 @@ impl Diagnostic {
             span,
             message: label.into(),
         });
+        self
+    }
+
+    pub fn with_types(mut self, expected: impl Into<String>, found: impl Into<String>) -> Self {
+        self.expected = Some(expected.into());
+        self.found = Some(found.into());
         self
     }
 

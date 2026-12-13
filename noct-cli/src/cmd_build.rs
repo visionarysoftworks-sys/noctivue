@@ -163,8 +163,8 @@ fn create_artifact_parent(path: &Path) -> Result<(), String> {
 fn copy_bundled_assets(project_root: &Path, out_path: &Path) -> Result<Option<PathBuf>, String> {
     let source = project_root.join("assets");
     let source_metadata = match std::fs::symlink_metadata(&source) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Ok(metadata) => Some(metadata),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(error) => {
             return Err(format!(
                 "cannot inspect bundled assets directory {}: {error}",
@@ -172,18 +172,23 @@ fn copy_bundled_assets(project_root: &Path, out_path: &Path) -> Result<Option<Pa
             ))
         }
     };
-    if source_metadata.file_type().is_symlink() || !source_metadata.is_dir() {
-        return Err(format!(
-            "bundled assets path {} must be a real directory",
-            source.display()
-        ));
-    }
-    let source = source.canonicalize().map_err(|error| {
-        format!(
-            "cannot resolve bundled assets directory {}: {error}",
-            source.display()
-        )
-    })?;
+    let source = match source_metadata {
+        Some(metadata) => {
+            if metadata.file_type().is_symlink() || !metadata.is_dir() {
+                return Err(format!(
+                    "bundled assets path {} must be a real directory",
+                    source.display()
+                ));
+            }
+            Some(source.canonicalize().map_err(|error| {
+                format!(
+                    "cannot resolve bundled assets directory {}: {error}",
+                    source.display()
+                )
+            })?)
+        }
+        None => None,
+    };
     let output_parent = out_path
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
@@ -196,7 +201,7 @@ fn copy_bundled_assets(project_root: &Path, out_path: &Path) -> Result<Option<Pa
         )
     })?;
     let destination_identity = parent.join("assets");
-    match std::fs::symlink_metadata(&destination) {
+    let destination_metadata = match std::fs::symlink_metadata(&destination) {
         Ok(metadata) => {
             if metadata.file_type().is_symlink() || !metadata.is_dir() {
                 return Err(format!(
@@ -204,38 +209,56 @@ fn copy_bundled_assets(project_root: &Path, out_path: &Path) -> Result<Option<Pa
                     destination.display()
                 ));
             }
-            let destination_root = destination.canonicalize().map_err(|error| {
-                format!(
-                    "cannot resolve bundled asset destination {}: {error}",
-                    destination.display()
-                )
-            })?;
-            if destination_root == source {
-                return Ok(None);
-            }
-            if destination_root.starts_with(&source) || source.starts_with(&destination_root) {
-                return Err(
-                    "bundled asset source and destination directories must not overlap".into(),
-                );
-            }
+            Some(metadata)
         }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            if destination_identity.starts_with(&source)
-                || source.starts_with(&destination_identity)
-            {
-                return Err(
-                    "bundled asset source and destination directories must not overlap".into(),
-                );
-            }
-        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(error) => {
             return Err(format!(
                 "cannot inspect bundled asset destination {}: {error}",
                 destination.display()
             ));
         }
+    };
+    if let Some(source_root) = source.as_deref() {
+        if destination_metadata.is_some() {
+            let destination_root = destination.canonicalize().map_err(|error| {
+                format!(
+                    "cannot resolve bundled asset destination {}: {error}",
+                    destination.display()
+                )
+            })?;
+            if destination_root == source_root {
+                crate::app_assets::generate_icon_assets(project_root, &destination)?;
+                return Ok(Some(destination));
+            }
+            if destination_root.starts_with(source_root)
+                || source_root.starts_with(&destination_root)
+            {
+                return Err(
+                    "bundled asset source and destination directories must not overlap".into(),
+                );
+            }
+        } else if destination_identity.starts_with(source_root)
+            || source_root.starts_with(&destination_identity)
+        {
+            return Err("bundled asset source and destination directories must not overlap".into());
+        }
     }
-    copy_asset_directory(&source, &destination)?;
+
+    match source {
+        Some(source) => copy_asset_directory(&source, &destination)?,
+        None => {
+            if destination_metadata.is_none() {
+                std::fs::create_dir(&destination).map_err(|error| {
+                    format!(
+                        "cannot create bundled assets directory {}: {error}",
+                        destination.display()
+                    )
+                })?;
+            }
+        }
+    }
+    crate::app_assets::generate_icon_assets(project_root, &destination)?;
     Ok(Some(destination))
 }
 
@@ -1406,13 +1429,29 @@ fn package_android_apk(
             built_library.display()
         ));
     }
+    let generated_assets = staging.join("generated-app-assets");
+    crate::app_assets::generate_icon_assets(project_root, &generated_assets)?;
+    let icon_resources = generated_assets
+        .join("app-icons")
+        .join("android")
+        .join("res");
+    let compiled_icons = staging.join("app-icon-resources.zip");
+    let mut compile_icons = external_command(&tools.aapt2);
+    compile_icons
+        .arg("compile")
+        .arg("--dir")
+        .arg(&icon_resources)
+        .arg("-o")
+        .arg(&compiled_icons);
+    run_external(compile_icons, "aapt2 app icon resource compilation")?;
+
     let manifest = staging.join("AndroidManifest.xml");
     let package_id = android_application_id();
     let manifest_contents = format!(
         "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n\
          <manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" package=\"{package_id}\">\n\
            <uses-sdk android:minSdkVersion=\"26\" android:targetSdkVersion=\"{}\" />\n\
-           <application android:label=\"Noctivue\" android:hasCode=\"false\" android:extractNativeLibs=\"true\" android:theme=\"@android:style/Theme.Material.NoActionBar\">\n\
+           <application android:label=\"Noctivue\" android:icon=\"@mipmap/ic_launcher\" android:roundIcon=\"@mipmap/ic_launcher_round\" android:hasCode=\"false\" android:extractNativeLibs=\"true\" android:theme=\"@android:style/Theme.Material.NoActionBar\">\n\
              <activity android:name=\"android.app.NativeActivity\" android:configChanges=\"orientation|keyboardHidden|screenSize|smallestScreenSize|screenLayout|uiMode|density\" android:exported=\"true\" android:windowSoftInputMode=\"adjustResize\">\n\
                <meta-data android:name=\"android.app.lib_name\" android:value=\"{}\" />\n\
                <intent-filter>\n\
@@ -1431,6 +1470,7 @@ fn package_android_apk(
     let base_apk = staging.join("base.apk");
     let mut link = external_command(&tools.aapt2);
     link.arg("link")
+        .arg("--auto-add-overlay")
         .arg("--manifest")
         .arg(&manifest)
         .arg("-I")
@@ -1443,6 +1483,8 @@ fn package_android_apk(
         .arg("1")
         .arg("--version-name")
         .arg("0.0.1")
+        .arg("-R")
+        .arg(&compiled_icons)
         .arg("-o")
         .arg(&base_apk);
     let assets = project_root.join("assets");
@@ -2051,8 +2093,31 @@ mod tests {
 
         assert_eq!(
             copy_bundled_assets(&project, &project.join("app.exe")).unwrap(),
-            None
+            Some(project.join("assets"))
         );
+        assert!(project
+            .join("assets/app-icons/windows/noctivue.ico")
+            .is_file());
+        std::fs::remove_dir_all(project).unwrap();
+    }
+
+    #[test]
+    fn default_icons_are_bundled_when_project_has_no_assets_directory() {
+        let id = COUNTER.fetch_add(1, Ordering::SeqCst);
+        let project = std::env::temp_dir().join(format!(
+            "noctivue-default-app-icons-test-{}-{id}",
+            std::process::id()
+        ));
+        let output_dir = project.join("dist");
+        std::fs::create_dir_all(&output_dir).unwrap();
+
+        let copied = copy_bundled_assets(&project, &output_dir.join("app.exe")).unwrap();
+        assert_eq!(copied, Some(output_dir.join("assets")));
+        assert!(output_dir.join("assets/app-icons/noctivue.png").is_file());
+        assert!(output_dir
+            .join("assets/app-icons/windows/noctivue.ico")
+            .is_file());
+
         std::fs::remove_dir_all(project).unwrap();
     }
 

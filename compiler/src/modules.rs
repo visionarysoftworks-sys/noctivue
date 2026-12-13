@@ -537,11 +537,15 @@ impl ModuleGraph {
                 continue;
             };
             let is_private_function = match item {
-                Item::Function(function) if !function.is_c_abi_export => !file
-                    .program
-                    .items
-                    .iter()
-                    .any(|source_item| exported_name(source_item).as_deref() == Some(&name)),
+                Item::Function(function)
+                    if !function.is_c_abi_export && function.extern_abi.is_none() =>
+                {
+                    !file
+                        .program
+                        .items
+                        .iter()
+                        .any(|source_item| exported_name(source_item).as_deref() == Some(&name))
+                }
                 _ => false,
             };
             if is_private_function {
@@ -555,8 +559,10 @@ impl ModuleGraph {
                 }
                 continue;
             }
-            if matches!(unwrap_export_ref(item), Item::Function(_))
-                && files_by_function.get(&name).map(HashSet::len).unwrap_or(0) > 1
+            if matches!(
+                unwrap_export_ref(item),
+                Item::Function(function) if function.extern_abi.is_none()
+            ) && files_by_function.get(&name).map(HashSet::len).unwrap_or(0) > 1
                 && !self.entry_roots.contains(&file.path)
             {
                 let linked_name = linked_export_name(owner, &name);
@@ -2560,6 +2566,66 @@ mod tests {
             "same-named exports should resolve through their module namespaces: {:?}",
             sink.diagnostics()
         );
+    }
+
+    #[test]
+    fn imported_c_abi_functions_keep_their_linker_symbols() {
+        let graph = ModuleGraph::load(&[fixture("extern_import.nv")]).unwrap();
+        let (source, _) = graph.joined_source();
+        let mut sink = DiagnosticSink::new();
+        let tokens = lexer::lex(&source, &mut sink);
+        let program = graph.link(parser::parse(&tokens, &mut sink));
+        let program = crate::resolver::resolve(program, &mut sink);
+        let module = crate::typeck::typecheck(program, &mut sink);
+
+        assert!(!sink.has_errors(), "{:?}", sink.diagnostics());
+        let imported = module
+            .functions
+            .iter()
+            .find(|function| function.name == "native_probe")
+            .expect("the imported C function must retain its source symbol");
+        assert!(imported.is_extern);
+    }
+
+    #[test]
+    fn stdlib_gui_runtime_declarations_are_c_abi_imports() {
+        let main = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .join("examples")
+            .join("ui_m2")
+            .join("lib")
+            .join("main.nv");
+        let graph = ModuleGraph::load(&[main]).unwrap();
+        let (source, _) = graph.joined_source();
+        let mut sink = DiagnosticSink::new();
+        let tokens = lexer::lex(&source, &mut sink);
+        let program = graph.link(parser::parse(&tokens, &mut sink));
+        let program = crate::resolver::resolve(program, &mut sink);
+        let module = crate::typeck::typecheck(program, &mut sink);
+
+        assert!(!sink.has_errors(), "{:?}", sink.diagnostics());
+        let imports = module
+            .functions
+            .iter()
+            .filter(|function| function.name.starts_with("noctivue_"))
+            .collect::<Vec<_>>();
+        assert!(
+            !imports.is_empty(),
+            "the GUI adapter should use runtime imports"
+        );
+        for import in imports {
+            assert!(
+                import.is_extern,
+                "runtime declaration `{}` must remain an imported C symbol",
+                import.name
+            );
+            assert!(
+                !import.name.starts_with("__noctivue_module_"),
+                "runtime declaration `{}` must preserve its C linker name",
+                import.name
+            );
+        }
     }
 
     #[test]

@@ -17,10 +17,22 @@ async function main() {
   assert.ok(wasmPath, "provide the compiled UI-M2 browser module");
   const wasm = fs.readFileSync(path.resolve(wasmPath));
   const webRoot = path.resolve(__dirname, "..");
+  const iconFiles = new Map([
+    ["/icons/favicon.ico", ["icons/favicon.ico", "image/vnd.microsoft.icon"]],
+    ["/icons/favicon-32x32.png", ["icons/favicon-32x32.png", "image/png"]],
+    ["/icons/apple-touch-icon.png", ["icons/apple-touch-icon.png", "image/png"]],
+    ["/icons/manifest.webmanifest", ["icons/manifest.webmanifest", "application/manifest+json"]],
+    ["/icons/icons/icon-192.png", ["icons/icons/icon-192.png", "image/png"]],
+    ["/icons/icons/icon-512.png", ["icons/icons/icon-512.png", "image/png"]],
+  ]);
   const server = http.createServer((request, response) => {
     if (request.url === "/") {
       response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
       response.end(fs.readFileSync(path.join(webRoot, "index.html")));
+    } else if (iconFiles.has(request.url)) {
+      const [file, contentType] = iconFiles.get(request.url);
+      response.writeHead(200, { "content-type": contentType });
+      response.end(fs.readFileSync(path.join(webRoot, file)));
     } else if (request.url === "/host.mjs") {
       response.writeHead(200, { "content-type": "text/javascript; charset=utf-8" });
       response.end(fs.readFileSync(path.join(webRoot, "host.mjs")));
@@ -42,6 +54,27 @@ async function main() {
     page.on("pageerror", (error) => pageErrors.push(error.message));
     const address = server.address();
     await page.goto(`http://127.0.0.1:${address.port}/`);
+
+    const manifestLink = page.locator('link[rel="manifest"]');
+    assert.equal(await manifestLink.getAttribute("href"), "./icons/manifest.webmanifest");
+    const manifestResponse = await page.request.get(
+      new URL(await manifestLink.getAttribute("href"), page.url()).toString(),
+    );
+    assert.equal(manifestResponse.status(), 200);
+    const manifest = await manifestResponse.json();
+    assert.deepEqual(
+      manifest.icons.map((icon) => icon.sizes),
+      ["192x192", "512x512"],
+    );
+    const faviconHref = await page.locator('link[rel="icon"]').first().getAttribute("href");
+    const faviconResponse = await page.request.get(new URL(faviconHref, page.url()).toString());
+    assert.equal(faviconResponse.status(), 200);
+    assert.equal(faviconResponse.headers()["content-type"], "image/vnd.microsoft.icon");
+    for (const icon of manifest.icons) {
+      const iconResponse = await page.request.get(new URL(icon.src, manifestResponse.url()).toString());
+      assert.equal(iconResponse.status(), 200, `manifest icon ${icon.src} should be served`);
+      assert.equal(iconResponse.headers()["content-type"], "image/png");
+    }
 
     const heading = page.getByRole("heading", { name: "Noctivue Operations", level: 1 });
     const metrics = page.getByRole("region", { name: "Key metrics" });

@@ -13,6 +13,7 @@ path = "src/main.rs"
 [dependencies]
 compiler = { path = "../compiler" }
 ed25519-dalek = "3.0.0"
+image = { version = "0.25.10", default-features = false, features = ["png"] }
 interp    = { path = "../interp" }
 nestpkg   = { path = "../nestpkg" }
 serde = { version = "1.0", features = ["derive"] }

@@ -28,11 +28,12 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect,
-    GetWindowTextLengthW, GetWindowTextW, IsDialogMessageW, IsWindow, LoadCursorW, PeekMessageW,
-    PostQuitMessage, RegisterClassW, SetWindowPos, ShowWindow, TranslateMessage, WaitMessage,
-    BS_PUSHBUTTON, CS_HREDRAW, CS_VREDRAW, EN_CHANGE, ES_AUTOHSCROLL, IDC_ARROW, MSG, PM_REMOVE,
-    SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE, SW_SHOW, WM_CAPTURECHANGED, WM_CHAR, WM_COMMAND,
-    WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_IME_COMPOSITION, WM_KEYDOWN, WM_KEYUP,
+    GetWindowTextLengthW, GetWindowTextW, IsDialogMessageW, IsWindow, LoadCursorW, LoadIconW,
+    LoadImageW, PeekMessageW, PostQuitMessage, RegisterClassW, SetWindowPos, ShowWindow,
+    TranslateMessage, WaitMessage, BS_PUSHBUTTON, CS_HREDRAW, CS_VREDRAW, EN_CHANGE,
+    ES_AUTOHSCROLL, HICON, IDC_ARROW, IDI_APPLICATION, IMAGE_ICON, LR_DEFAULTSIZE, LR_LOADFROMFILE,
+    MSG, PM_REMOVE, SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE, SW_SHOW, WM_CAPTURECHANGED, WM_CHAR,
+    WM_COMMAND, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_IME_COMPOSITION, WM_KEYDOWN, WM_KEYUP,
     WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
     WM_PAINT, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SIZE, WNDCLASSW, WS_BORDER, WS_CHILD,
     WS_EX_CONTROLPARENT, WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VISIBLE,
@@ -44,6 +45,7 @@ const ERROR_INVALID_STATE: i32 = 5023;
 const ERROR_EVENT_QUEUE_OVERFLOW: i32 = 1816;
 const MAX_PENDING_EVENTS: usize = 4096;
 const ERROR_NOT_SUPPORTED: i32 = 50;
+static WINDOW_ICON: OnceLock<usize> = OnceLock::new();
 
 #[repr(C)]
 struct GdiplusStartupInput {
@@ -412,6 +414,34 @@ unsafe fn destroy_owned_resources(
 
 fn wide(value: &str) -> Vec<u16> {
     value.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+unsafe fn window_icon() -> HICON {
+    let handle = *WINDOW_ICON.get_or_init(|| {
+        let icon = std::env::current_exe()
+            .ok()
+            .and_then(|executable| {
+                resolve_bundled_asset_path(&executable, "app-icons/windows/noctivue.ico").ok()
+            })
+            .and_then(|path| path.to_str().map(|path| wide(path)))
+            .map(|path| {
+                LoadImageW(
+                    std::ptr::null_mut(),
+                    path.as_ptr(),
+                    IMAGE_ICON,
+                    0,
+                    0,
+                    LR_LOADFROMFILE | LR_DEFAULTSIZE,
+                ) as usize
+            })
+            .unwrap_or_default();
+        if icon == 0 {
+            LoadIconW(std::ptr::null_mut(), IDI_APPLICATION) as usize
+        } else {
+            icon
+        }
+    });
+    handle as HICON
 }
 
 fn resolve_bundled_asset_path(executable: &Path, path: &str) -> Result<PathBuf, i32> {
@@ -1060,7 +1090,7 @@ unsafe fn create_window(title: &str, width: i32, height: i32) -> Result<HWND, i3
         cbClsExtra: 0,
         cbWndExtra: 0,
         hInstance: instance,
-        hIcon: std::ptr::null_mut(),
+        hIcon: window_icon(),
         hCursor: LoadCursorW(std::ptr::null_mut(), IDC_ARROW),
         hbrBackground: std::ptr::null_mut(),
         lpszMenuName: std::ptr::null(),

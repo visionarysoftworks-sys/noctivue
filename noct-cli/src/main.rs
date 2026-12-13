@@ -25,6 +25,7 @@
 //! | `noct completions`    | 4     | shell stub (commands + files) |
 
 mod advisory;
+mod app_assets;
 mod artifacts;
 mod build_graph;
 mod cmd_add;

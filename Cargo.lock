@@ -1797,6 +1797,7 @@ version = "0.0.1"
 dependencies = [
  "compiler",
  "ed25519-dalek",
+ "image",
  "interp",
  "nestpkg",
  "runtime-native",
