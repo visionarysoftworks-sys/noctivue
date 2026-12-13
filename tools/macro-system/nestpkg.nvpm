@@ -1,0 +1,6 @@
+package:
+    name: macro_system
+    version: 0.0.1
+    description: Provide macro system language-tooling components with error-tolerant, incremental operation and stable machine-readable output.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

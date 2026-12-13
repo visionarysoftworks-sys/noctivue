@@ -1,0 +1,6 @@
+package:
+    name: package_manifest_parser
+    version: 0.0.1
+    description: Provide package manifest parser language-tooling components with error-tolerant, incremental operation and stable machine-readable output.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

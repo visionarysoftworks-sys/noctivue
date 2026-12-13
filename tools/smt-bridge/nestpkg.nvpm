@@ -1,0 +1,6 @@
+package:
+    name: smt_bridge
+    version: 0.0.1
+    description: Provide smt bridge language-tooling components with error-tolerant, incremental operation and stable machine-readable output.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

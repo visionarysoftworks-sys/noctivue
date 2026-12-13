@@ -1,0 +1,6 @@
+package:
+    name: typed_config_secrets
+    version: 0.0.1
+    description: Typed configuration with source precedence, secret references and rotation hooks.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

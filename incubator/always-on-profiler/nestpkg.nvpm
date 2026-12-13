@@ -1,0 +1,6 @@
+package:
+    name: always_on_profiler
+    version: 0.0.1
+    description: Continuous low-overhead production profiling with built-in privacy filtering.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

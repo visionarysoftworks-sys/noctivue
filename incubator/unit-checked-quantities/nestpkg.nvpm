@@ -1,0 +1,6 @@
+package:
+    name: unit_checked_quantities
+    version: 0.0.1
+    description: Track physical units on numbers across API boundaries and fail at compile time on mismatches.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

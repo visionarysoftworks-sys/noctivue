@@ -1,0 +1,6 @@
+package:
+    name: undoable_state
+    version: 0.0.1
+    description: Persistent application state with undo/redo trees and branching history built in.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

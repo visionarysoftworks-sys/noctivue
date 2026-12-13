@@ -1,0 +1,6 @@
+package:
+    name: machine_fix_protocol
+    version: 0.0.1
+    description: Standard protocol for machine-applicable fixes shared by compiler, linter, formatter and IDE.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

@@ -1,0 +1,6 @@
+package:
+    name: flaky_test_quarantine
+    version: 0.0.1
+    description: Detect, quarantine and report flaky tests automatically with reproduction seeds.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

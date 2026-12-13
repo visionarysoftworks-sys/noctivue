@@ -1,0 +1,6 @@
+package:
+    name: supply_chain_policy
+    version: 0.0.1
+    description: Policy engine for licenses, advisories, provenance and publisher trust at install time.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

@@ -1,0 +1,6 @@
+package:
+    name: self_describing_binary
+    version: 0.0.1
+    description: Binary format that carries schema, units and provenance in-band so files stay readable decades later.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

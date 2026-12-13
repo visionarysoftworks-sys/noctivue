@@ -1,0 +1,6 @@
+package:
+    name: ssa_builder
+    version: 0.0.1
+    description: Provide ssa builder language-tooling components with error-tolerant, incremental operation and stable machine-readable output.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

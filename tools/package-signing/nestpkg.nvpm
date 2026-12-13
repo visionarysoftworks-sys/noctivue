@@ -1,0 +1,6 @@
+package:
+    name: package_signing
+    version: 0.0.1
+    description: Sign packages and verify publisher identity and artifact integrity.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

@@ -1,0 +1,6 @@
+package:
+    name: time_travel_debugger
+    version: 0.0.1
+    description: Record execution deterministically and step forwards or backwards through program state, with a queryable history of any value.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

@@ -1,0 +1,6 @@
+package:
+    name: personal_data_types
+    version: 0.0.1
+    description: Types for personal data with built-in redaction, retention and consent tracking.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

@@ -1,0 +1,6 @@
+package:
+    name: unified_format_lint
+    version: 0.0.1
+    description: One configuration and engine for formatting, linting and automatic fixes.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

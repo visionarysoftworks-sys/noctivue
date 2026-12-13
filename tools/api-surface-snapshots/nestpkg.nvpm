@@ -1,0 +1,6 @@
+package:
+    name: api_surface_snapshots
+    version: 0.0.1
+    description: Snapshot public APIs per release for review, compatibility checks and documentation.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

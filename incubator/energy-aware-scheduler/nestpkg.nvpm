@@ -1,0 +1,6 @@
+package:
+    name: energy_aware_scheduler
+    version: 0.0.1
+    description: Schedule tasks against battery, thermal and energy budgets as first-class constraints.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

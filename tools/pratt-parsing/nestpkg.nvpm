@@ -1,0 +1,6 @@
+package:
+    name: pratt_parsing
+    version: 0.0.1
+    description: Provide pratt parsing language-tooling components with error-tolerant, incremental operation and stable machine-readable output.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

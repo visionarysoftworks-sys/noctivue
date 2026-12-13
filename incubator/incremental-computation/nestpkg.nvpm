@@ -1,0 +1,6 @@
+package:
+    name: incremental_computation
+    version: 0.0.1
+    description: Demand-driven incremental recomputation engine for build systems, compilers and UIs.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

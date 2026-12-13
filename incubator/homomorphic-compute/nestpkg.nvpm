@@ -1,0 +1,6 @@
+package:
+    name: homomorphic_compute
+    version: 0.0.1
+    description: Wrappers for fully homomorphic encryption backends with parameter-safety checks.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

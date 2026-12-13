@@ -1,0 +1,6 @@
+package:
+    name: literate_notebooks
+    version: 0.0.1
+    description: Literate programs and notebooks that publish as reproducible, versioned packages.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

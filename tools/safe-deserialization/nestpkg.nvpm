@@ -1,0 +1,6 @@
+package:
+    name: safe_deserialization
+    version: 0.0.1
+    description: Deserialization with allow-listed types and resource limits that never executes code.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

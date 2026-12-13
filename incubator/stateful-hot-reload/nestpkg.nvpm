@@ -1,0 +1,6 @@
+package:
+    name: stateful_hot_reload
+    version: 0.0.1
+    description: Hot-reload code while migrating live state safely.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

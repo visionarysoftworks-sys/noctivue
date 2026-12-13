@@ -1,0 +1,6 @@
+package:
+    name: confidential_computing
+    version: 0.0.1
+    description: Abstraction over trusted execution environments with attestation workflows.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

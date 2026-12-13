@@ -1,0 +1,6 @@
+package:
+    name: deterministic_simulation_testing
+    version: 0.0.1
+    description: Run whole systems in a seeded simulator with fault injection and reproducible failures.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

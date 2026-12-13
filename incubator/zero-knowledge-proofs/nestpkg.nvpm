@@ -1,0 +1,6 @@
+package:
+    name: zero_knowledge_proofs
+    version: 0.0.1
+    description: Backend-neutral API for building and verifying zero-knowledge proofs.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

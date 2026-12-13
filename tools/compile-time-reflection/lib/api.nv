@@ -1,0 +1,16 @@
+//! Compile Time Reflection - declared package identity.
+//!
+//! Status: 0.0.1 scaffold. The primitive contract is defined as it is
+//! implemented; this module is the stable entry point until then.
+
+export fn package_name() -> String:
+    "compile-time-reflection"
+
+export fn package_domain() -> String:
+    "Language Tooling & Metaprogramming"
+
+export fn package_priority() -> String:
+    "P1"
+
+export fn package_channel() -> String:
+    "sdk-tool"

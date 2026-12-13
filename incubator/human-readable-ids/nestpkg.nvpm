@@ -1,0 +1,6 @@
+package:
+    name: human_readable_ids
+    version: 0.0.1
+    description: Pronounceable, typo-detecting identifiers with checksums for tickets, codes and keys.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

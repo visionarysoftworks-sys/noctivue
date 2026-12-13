@@ -1,0 +1,6 @@
+package:
+    name: browser_playground
+    version: 0.0.1
+    description: In-browser playground and tutorial runtime for learning Noctivue with zero install.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

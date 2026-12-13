@@ -1,0 +1,6 @@
+package:
+    name: accessibility_linter
+    version: 0.0.1
+    description: Static and runtime accessibility checks for GUI trees and web output.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

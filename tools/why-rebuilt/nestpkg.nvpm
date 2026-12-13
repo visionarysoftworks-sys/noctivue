@@ -1,0 +1,6 @@
+package:
+    name: why_rebuilt
+    version: 0.0.1
+    description: Explain exactly why any target was rebuilt, with diffs of its inputs.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

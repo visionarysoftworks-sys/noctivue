@@ -1,0 +1,6 @@
+package:
+    name: dependency_sandbox
+    version: 0.0.1
+    description: Run third-party code with restricted filesystem, network and process capabilities.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

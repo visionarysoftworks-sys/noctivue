@@ -1,0 +1,6 @@
+package:
+    name: polyglot_bindings
+    version: 0.0.1
+    description: Generate Python, JavaScript, Java, C and C# bindings from Noctivue libraries.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

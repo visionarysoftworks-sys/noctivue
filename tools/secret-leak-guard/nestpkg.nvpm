@@ -1,0 +1,6 @@
+package:
+    name: secret_leak_guard
+    version: 0.0.1
+    description: Detect secrets in source, logs, artifacts and crash dumps before they leave the machine.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

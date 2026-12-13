@@ -1,0 +1,6 @@
+package:
+    name: traffic_replay
+    version: 0.0.1
+    description: Record real network interactions and replay them deterministically in tests.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

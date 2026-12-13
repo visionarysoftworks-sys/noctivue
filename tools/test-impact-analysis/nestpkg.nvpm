@@ -1,0 +1,6 @@
+package:
+    name: test_impact_analysis
+    version: 0.0.1
+    description: Run only the tests affected by a change, using build-graph knowledge.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

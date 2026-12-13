@@ -1,0 +1,6 @@
+package:
+    name: expiring_secrets
+    version: 0.0.1
+    description: Secrets typed with enforced expiry, scope and use budgets.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

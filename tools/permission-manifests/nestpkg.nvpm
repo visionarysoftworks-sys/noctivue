@@ -1,0 +1,6 @@
+package:
+    name: permission_manifests
+    version: 0.0.1
+    description: Packages declare the capabilities they need; runtime and registry enforce them.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

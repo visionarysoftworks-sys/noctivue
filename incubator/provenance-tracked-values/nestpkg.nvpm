@@ -1,0 +1,6 @@
+package:
+    name: provenance_tracked_values
+    version: 0.0.1
+    description: Carry origin, trust and lineage metadata with values as they flow through computations.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

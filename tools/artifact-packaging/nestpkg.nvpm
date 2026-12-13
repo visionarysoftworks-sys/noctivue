@@ -1,0 +1,6 @@
+package:
+    name: artifact_packaging
+    version: 0.0.1
+    description: Provide artifact packaging tooling for reproducible, secure and ergonomic development workflows, with machine-readable output.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

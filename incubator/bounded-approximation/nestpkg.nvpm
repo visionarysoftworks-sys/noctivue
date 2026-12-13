@@ -1,0 +1,6 @@
+package:
+    name: bounded_approximation
+    version: 0.0.1
+    description: Approximate algorithms with a declared error tolerance and runtime verification of the bound.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

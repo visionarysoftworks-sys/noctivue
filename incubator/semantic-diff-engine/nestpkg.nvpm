@@ -1,0 +1,6 @@
+package:
+    name: semantic_diff_engine
+    version: 0.0.1
+    description: Diff and merge source, schemas and data by meaning (syntax-tree and schema aware) instead of by line.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

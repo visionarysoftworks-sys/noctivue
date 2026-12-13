@@ -1,0 +1,6 @@
+package:
+    name: progressive_results
+    version: 0.0.1
+    description: Values and streams that refine over time, delivering usable partial answers early.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

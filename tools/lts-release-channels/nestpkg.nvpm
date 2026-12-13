@@ -1,0 +1,6 @@
+package:
+    name: lts_release_channels
+    version: 0.0.1
+    description: Long-term-support release channels with backport policy tooling.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

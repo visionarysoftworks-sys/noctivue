@@ -1,0 +1,6 @@
+package:
+    name: doc_coverage_gate
+    version: 0.0.1
+    description: Enforce documentation and example coverage on public APIs in CI.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

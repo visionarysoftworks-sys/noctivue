@@ -1,0 +1,6 @@
+package:
+    name: live_schema_migrator
+    version: 0.0.1
+    description: Evolve data schemas in running services with generated compatibility shims and verified rollback.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

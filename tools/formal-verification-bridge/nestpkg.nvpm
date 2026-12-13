@@ -1,0 +1,6 @@
+package:
+    name: formal_verification_bridge
+    version: 0.0.1
+    description: Check contracts and invariants with SMT solvers and model checkers from ordinary code.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

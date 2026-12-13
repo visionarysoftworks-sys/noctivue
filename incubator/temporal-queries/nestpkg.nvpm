@@ -1,0 +1,6 @@
+package:
+    name: temporal_queries
+    version: 0.0.1
+    description: Query data as of any point in time, with bitemporal support over in-memory and stored collections.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

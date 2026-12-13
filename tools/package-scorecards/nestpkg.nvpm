@@ -1,0 +1,6 @@
+package:
+    name: package_scorecards
+    version: 0.0.1
+    description: Automated quality, security, maintenance and compatibility scores for every package.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

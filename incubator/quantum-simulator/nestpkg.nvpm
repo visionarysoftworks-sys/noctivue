@@ -1,0 +1,6 @@
+package:
+    name: quantum_simulator
+    version: 0.0.1
+    description: State-vector and circuit simulation with a portable circuit description.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

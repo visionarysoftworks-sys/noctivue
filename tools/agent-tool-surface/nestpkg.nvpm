@@ -1,0 +1,6 @@
+package:
+    name: agent_tool_surface
+    version: 0.0.1
+    description: Expose libraries and tooling through machine-readable tool descriptions for AI assistants and agents.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

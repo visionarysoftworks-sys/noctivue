@@ -1,0 +1,6 @@
+package:
+    name: syntax_rewriting
+    version: 0.0.1
+    description: Provide syntax rewriting language-tooling components with error-tolerant, incremental operation and stable machine-readable output.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

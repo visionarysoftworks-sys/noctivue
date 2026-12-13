@@ -1,0 +1,6 @@
+package:
+    name: differential_privacy_kit
+    version: 0.0.1
+    description: Differential-privacy primitives for aggregates, privacy budgets and audits.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

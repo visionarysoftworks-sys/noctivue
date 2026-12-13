@@ -1,0 +1,6 @@
+package:
+    name: perf_regression_gate
+    version: 0.0.1
+    description: Benchmark gates in CI with statistical comparison against baselines.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

@@ -1,0 +1,6 @@
+package:
+    name: adaptive_concurrency
+    version: 0.0.1
+    description: Auto-tune concurrency and rate limits from observed latency (AIMD and gradient controllers).
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

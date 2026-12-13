@@ -1,0 +1,6 @@
+package:
+    name: layout_grid
+    version: 0.0.1
+    description: Provide layout grid UI capabilities with keyboard support, accessibility semantics, DPI awareness, theming and automated tests.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

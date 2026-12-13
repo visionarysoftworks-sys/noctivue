@@ -1,0 +1,6 @@
+package:
+    name: hermetic_build_sandbox
+    version: 0.0.1
+    description: Hermetic builds with network and clock isolation and recorded inputs.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

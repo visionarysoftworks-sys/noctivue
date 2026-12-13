@@ -1,0 +1,6 @@
+package:
+    name: signature_fuzz_generator
+    version: 0.0.1
+    description: Derive fuzz harnesses automatically from type signatures and contracts.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

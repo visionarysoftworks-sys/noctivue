@@ -1,0 +1,6 @@
+package:
+    name: program_slicing
+    version: 0.0.1
+    description: Compute the minimal slice of a program that affects a chosen value, for debugging and security review.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

@@ -1,0 +1,6 @@
+package:
+    name: data_contract_enforcer
+    version: 0.0.1
+    description: Enforce data contracts between services at runtime and detect drift automatically.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

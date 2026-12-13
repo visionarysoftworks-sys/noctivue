@@ -1,0 +1,6 @@
+package:
+    name: wasm_components
+    version: 0.0.1
+    description: Build, compose and host WebAssembly components with typed interfaces.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

@@ -1,0 +1,6 @@
+package:
+    name: object_capabilities
+    version: 0.0.1
+    description: Pass explicit capability objects instead of relying on ambient authority.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

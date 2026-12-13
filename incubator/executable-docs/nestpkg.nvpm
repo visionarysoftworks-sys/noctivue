@@ -1,0 +1,6 @@
+package:
+    name: executable_docs
+    version: 0.0.1
+    description: Documentation whose code samples are compiled and tested on every build.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

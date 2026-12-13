@@ -1,0 +1,6 @@
+package:
+    name: upgrade_codemods
+    version: 0.0.1
+    description: Ship automated codemods with every deprecation and breaking change.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

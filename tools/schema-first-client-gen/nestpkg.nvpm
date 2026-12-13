@@ -1,0 +1,6 @@
+package:
+    name: schema_first_client_gen
+    version: 0.0.1
+    description: Generate typed clients, servers, validators and docs from a single schema.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

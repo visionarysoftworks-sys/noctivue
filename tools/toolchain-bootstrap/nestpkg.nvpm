@@ -1,0 +1,6 @@
+package:
+    name: toolchain_bootstrap
+    version: 0.0.1
+    description: One-command install and pinning of compiler, tools and dependencies per project.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue
