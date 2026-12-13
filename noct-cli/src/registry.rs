@@ -358,14 +358,23 @@ impl Registry for FileIndex {
     }
 }
 
-/// Open an index from a local directory or an `https://` base URL. URLs use the
-/// signed-catalog adapter; local paths keep the file-backed fixture index.
-/// Both implement the same `Registry` seam, so resolution and fetch verification
-/// are identical.
+/// Open an index from a local directory or an `https://` base URL.
+///
+/// - An `https://` URL uses the signed-catalog adapter.
+/// - A directory containing `index/v1/catalog.json` is a registry clone: the
+///   catalog and keys are read from disk, artifacts from their HTTPS URLs.
+/// - Any other directory is the legacy file-backed fixture index.
+///
+/// Every form implements the same `Registry` seam, so resolution and fetch
+/// verification are identical.
 pub fn open_index(spec: &Path) -> Result<Box<dyn Registry>, String> {
     let text = spec.to_string_lossy();
     if text.starts_with("https://") {
-        Ok(Box::new(crate::registry_http::HttpIndex::open(text.trim_end_matches('/'))?))
+        Ok(Box::new(crate::registry_http::HttpIndex::open(
+            text.trim_end_matches('/'),
+        )?))
+    } else if spec.join("index/v1/catalog.json").is_file() {
+        Ok(Box::new(crate::registry_http::HttpIndex::open_dir(spec)?))
     } else {
         Ok(Box::new(FileIndex::new(spec.to_path_buf())))
     }
