@@ -68,8 +68,8 @@ use super::abi::{
     NOCTIVUE_RT_IO_WRITELN, NOCTIVUE_RT_LIST_APPEND, NOCTIVUE_RT_LIST_GET, NOCTIVUE_RT_LOG_EMIT,
     NOCTIVUE_RT_PANIC, NOCTIVUE_RT_PRINT, NOCTIVUE_RT_SLEEP_MS, NOCTIVUE_RT_STRING_CHAR_AT,
     NOCTIVUE_RT_STRING_EQ, NOCTIVUE_RT_STR_CONCAT, NOCTIVUE_RT_STR_FROM_BOOL,
-    NOCTIVUE_RT_STR_FROM_FLOAT, NOCTIVUE_RT_STR_FROM_INT, NOCTIVUE_RT_STR_FROM_PARTS,
-    RUNTIME_IMPORTS,
+    NOCTIVUE_RT_STR_FROM_CHAR, NOCTIVUE_RT_STR_FROM_FLOAT, NOCTIVUE_RT_STR_FROM_INT,
+    NOCTIVUE_RT_STR_FROM_PARTS, RUNTIME_IMPORTS,
 };
 use super::lower::{
     clif_type_for_opt_with_pointer, clif_type_for_with_pointer, lower_instr, signature_for,
@@ -143,6 +143,7 @@ pub struct RtIds {
     pub str_from_int: ClifFuncId,
     pub str_from_float: ClifFuncId,
     pub str_from_bool: ClifFuncId,
+    pub str_from_char: ClifFuncId,
     pub str_concat: ClifFuncId,
     pub sleep_ms: ClifFuncId,
     pub fs_exists: ClifFuncId,
@@ -525,6 +526,7 @@ fn declare_runtime_imports(
         str_from_int: get(NOCTIVUE_RT_STR_FROM_INT),
         str_from_float: get(NOCTIVUE_RT_STR_FROM_FLOAT),
         str_from_bool: get(NOCTIVUE_RT_STR_FROM_BOOL),
+        str_from_char: get(NOCTIVUE_RT_STR_FROM_CHAR),
         str_concat: get(NOCTIVUE_RT_STR_CONCAT),
         sleep_ms: get(NOCTIVUE_RT_SLEEP_MS),
         fs_exists: get(NOCTIVUE_RT_FS_EXISTS),
@@ -760,7 +762,7 @@ pub fn support_issue(module: &NirModule) -> Option<String> {
                     };
                     if !(inferred_ty.is_integer()
                         || inferred_ty.is_float()
-                        || matches!(inferred_ty, Ty::Bool | Ty::String))
+                        || matches!(inferred_ty, Ty::Bool | Ty::Char | Ty::String))
                     {
                         return Some(format!(
                             "ToString of `{inferred_ty}` in function `{}`",
@@ -1241,6 +1243,9 @@ fn compile_function(
             ),
             str_from_bool: Some(
                 obj_module.declare_func_in_func(rt_ids.str_from_bool, &mut ctx.func),
+            ),
+            str_from_char: Some(
+                obj_module.declare_func_in_func(rt_ids.str_from_char, &mut ctx.func),
             ),
             str_concat: Some(obj_module.declare_func_in_func(rt_ids.str_concat, &mut ctx.func)),
             sleep_ms: Some(obj_module.declare_func_in_func(rt_ids.sleep_ms, &mut ctx.func)),

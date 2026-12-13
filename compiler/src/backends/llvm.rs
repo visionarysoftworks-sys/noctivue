@@ -167,7 +167,7 @@ pub fn support_issue(module: &NirModule) -> Option<String> {
                 };
                 if !(inferred_ty.is_integer()
                     || inferred_ty.is_float()
-                    || matches!(inferred_ty, Ty::Bool | Ty::String))
+                    || matches!(inferred_ty, Ty::Bool | Ty::Char | Ty::String))
                 {
                     return Some(format!(
                         "ToString of `{inferred_ty}` in `{}`",
@@ -764,6 +764,7 @@ impl<'a> FunctionEmitter<'a> {
                     numeric if numeric.is_integer() => "noctivue_rt_str_from_int",
                     numeric if numeric.is_float() => "noctivue_rt_str_from_float",
                     Ty::Bool => "noctivue_rt_str_from_bool",
+                    Ty::Char => "noctivue_rt_str_from_char",
                     other => return Err(llvm_error(format!("ToString does not support {other}"))),
                 };
                 let value = if from_ty.is_integer() {
@@ -779,6 +780,8 @@ impl<'a> FunctionEmitter<'a> {
                     "double"
                 } else if matches!(from_ty, Ty::Bool) {
                     "i8"
+                } else if matches!(from_ty, Ty::Char) {
+                    "i32"
                 } else {
                     "i64"
                 };

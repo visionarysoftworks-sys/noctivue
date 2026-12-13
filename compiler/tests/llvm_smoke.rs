@@ -59,6 +59,19 @@ fn emits_unicode_string_index_runtime_call() {
 }
 
 #[test]
+fn lowers_char_interpolation_on_native_backends() {
+    let module = lower(
+        "fn describe(value: Char) -> String:\n    \"{value}\"\n\nmain():\n    let label = describe('λ')\n",
+    );
+    let ir = emit_llvm_ir(&module, &BackendOptions::default())
+        .expect("emit LLVM IR for Char interpolation");
+    assert!(ir.contains("declare i64 @noctivue_rt_str_from_char(i32)"));
+    assert!(ir.contains("call i64 @noctivue_rt_str_from_char(i32"));
+    backends::compile(BackendKind::Cranelift, &module, &BackendOptions::default())
+        .expect("compile Char interpolation with Cranelift");
+}
+
+#[test]
 fn infers_nested_short_circuit_phi_types_after_moves_and_not() {
     let module = lower("main() -> Bool:\n    let disabled = false\n    true && !disabled\n");
     let ir = emit_llvm_ir(&module, &BackendOptions::default())
@@ -167,6 +180,15 @@ fn lowers_phi_values_through_predecessor_edges() {
         .any(|line| line.starts_with('e') && line.ends_with(':')));
     assert!(ir.contains("store i64"));
     assert!(ir.contains("br label %b"));
+}
+
+#[test]
+fn lowers_unit_statement_merges_with_unit_values() {
+    let module = lower(
+        "fn value() -> Int:\n    7\n\nmain():\n    if true:\n        value()\n    match true:\n        true: value()\n        false: value()\n",
+    );
+    backends::compile(BackendKind::Cranelift, &module, &BackendOptions::default())
+        .expect("compile statement if/match merges with Cranelift");
 }
 
 #[test]

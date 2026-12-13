@@ -211,6 +211,18 @@ pub extern "C" fn noctivue_rt_str_from_bool(v: u8) -> *mut u8 {
     unsafe { alloc_str(if v != 0 { b"true" } else { b"false" }) }
 }
 
+/// `noctivue_rt_str_from_char(v)` — UTF-8 encode a Unicode scalar value.
+#[no_mangle]
+pub extern "C" fn noctivue_rt_str_from_char(v: u32) -> *mut u8 {
+    let Some(character) = char::from_u32(v) else {
+        unsafe {
+            let message = alloc_str(b"invalid Unicode scalar passed as Char");
+            noctivue_rt_panic(message, NOCTIVUE_TRAP_EXIT_CODE);
+        }
+    };
+    unsafe { alloc_str(character.to_string().as_bytes()) }
+}
+
 /// `noctivue_rt_str_from_str(s)` — identity: return the header pointer
 /// unchanged. Declared in `abi::RUNTIME_IMPORTS` for API symmetry and
 /// therefore emitted as an import in every native object, so the
@@ -780,6 +792,8 @@ mod tests {
             assert_eq!(read_str(n), "-42");
             let t = noctivue_rt_str_from_bool(1);
             assert_eq!(read_str(t), "true");
+            let c = noctivue_rt_str_from_char('λ' as u32);
+            assert_eq!(read_str(c), "λ");
             let c = noctivue_rt_str_concat(h, n);
             assert_eq!(read_str(c), "hello-42");
         }

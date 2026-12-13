@@ -41,6 +41,9 @@ pub const NOCTIVUE_RT_STR_FROM_FLOAT: &str = "noctivue_rt_str_from_float";
 /// `noctivue_rt_str_from_bool(v: I8) -> I64` (`0` = false).
 pub const NOCTIVUE_RT_STR_FROM_BOOL: &str = "noctivue_rt_str_from_bool";
 
+/// `noctivue_rt_str_from_char(v: I32) -> I64` — UTF-8 encode a Unicode scalar.
+pub const NOCTIVUE_RT_STR_FROM_CHAR: &str = "noctivue_rt_str_from_char";
+
 /// `noctivue_rt_str_concat(a: I64, b: I64) -> I64`.
 pub const NOCTIVUE_RT_STR_CONCAT: &str = "noctivue_rt_str_concat";
 
@@ -149,6 +152,11 @@ pub const RUNTIME_IMPORTS: &[(&str, &[ClifType], &[ClifType])] = &[
     (
         NOCTIVUE_RT_STR_FROM_BOOL,
         &[clif_types::I8],
+        &[clif_types::I64],
+    ),
+    (
+        NOCTIVUE_RT_STR_FROM_CHAR,
+        &[clif_types::I32],
         &[clif_types::I64],
     ),
     (

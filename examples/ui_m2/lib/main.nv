@@ -44,7 +44,7 @@ main():
         return
     var running = true; var saved = false
     while running:
-        match gui_windows.poll_event():
+        match gui_windows.wait_event():
             Err(error):
                 println("ui-m2: native event loop failed: {error}"); running = false
             Ok(result):

@@ -284,7 +284,7 @@ impl LoweringContext {
             block.params.push((val, sig.params[i].clone()));
         }
 
-        let result = self.lower_stmts_with_result(&func.body, &mut block);
+        let result = self.lower_stmts_with_result(&func.body, &sig.ret.inner, &mut block);
 
         if !block.has_terminator() {
             match result {
@@ -319,12 +319,13 @@ impl LoweringContext {
         // arm bodies don't produce one). In particular this stops the list
         // at `return`/`break`/`continue` instead of appending dead code
         // past a terminator.
-        let _ = self.lower_stmts_with_result(stmts, nir_block);
+        let _ = self.lower_stmts_with_result(stmts, &Ty::Unit, nir_block);
     }
 
     fn lower_stmts_with_result(
         &mut self,
         stmts: &[TypedStmt],
+        result_ty: &Ty,
         nir_block: &mut crate::nir::module::Block,
     ) -> Option<ValueId> {
         // Mirrors the interpreter's eval_body value threading: every
@@ -334,7 +335,12 @@ impl LoweringContext {
         // An explicit `return` ends the list: later statements are dead
         // (the interpreter aborts the body there too).
         let mut result = None;
-        for stmt in stmts {
+        for (index, stmt) in stmts.iter().enumerate() {
+            let stmt_result_ty = if index + 1 == stmts.len() {
+                result_ty
+            } else {
+                &Ty::Unit
+            };
             match &stmt.kind {
                 crate::hir::items::TypedStmtKind::Expr(e) => {
                     result = Some(self.lower_expr(e, nir_block));
@@ -344,11 +350,23 @@ impl LoweringContext {
                     then_body,
                     else_body,
                 } => {
-                    result = self.lower_if_stmt(condition, then_body, else_body, nir_block);
+                    result = self.lower_if_stmt(
+                        condition,
+                        then_body,
+                        else_body,
+                        stmt_result_ty,
+                        nir_block,
+                    );
                 }
                 crate::hir::items::TypedStmtKind::Match { scrutinee, arms } => {
                     let scrut_val = self.lower_expr(scrutinee, nir_block);
-                    result = self.lower_match(scrut_val, &scrutinee.ty, arms, nir_block);
+                    result = self.lower_match(
+                        scrut_val,
+                        &scrutinee.ty,
+                        arms,
+                        stmt_result_ty,
+                        nir_block,
+                    );
                 }
                 crate::hir::items::TypedStmtKind::Return(_) => {
                     self.lower_stmt(stmt, nir_block);
@@ -790,7 +808,7 @@ impl LoweringContext {
         self.local_values.insert(binding.to_string(), index);
         let previous_exit = self.loop_exit.replace(exit_id);
         let previous_continue = self.loop_cont.replace(continue_id);
-        let _ = self.lower_stmts_with_result(body, &mut body_block);
+        let _ = self.lower_stmts_with_result(body, &Ty::Unit, &mut body_block);
         self.loop_exit = previous_exit;
         self.loop_cont = previous_continue;
         if !body_block.has_terminator() {
@@ -950,7 +968,7 @@ impl LoweringContext {
             } => {
                 // Statement position discards the value, but the merge swap
                 // (control flow) still happens inside.
-                let _ = self.lower_if_stmt(condition, then_body, else_body, nir_block);
+                let _ = self.lower_if_stmt(condition, then_body, else_body, &stmt.ty, nir_block);
             }
             TypedStmtKind::While { condition, body } => {
                 let header_block = self.module.new_block_id();
@@ -1155,7 +1173,8 @@ impl LoweringContext {
 
                     let prev_exit = self.loop_exit.replace(exit_block);
                     let prev_cont = self.loop_cont.replace(cont_block);
-                    let _body_result = self.lower_stmts_with_result(body, &mut body_nir_block);
+                    let _body_result =
+                        self.lower_stmts_with_result(body, &Ty::Unit, &mut body_nir_block);
                     self.loop_exit = prev_exit;
                     self.loop_cont = prev_cont;
 
@@ -1217,7 +1236,7 @@ impl LoweringContext {
                 // Statement position discards the value (control flow + swap
                 // still happen inside).
                 let scrut_val = self.lower_expr(scrutinee, nir_block);
-                let _ = self.lower_match(scrut_val, &scrutinee.ty, arms, nir_block);
+                let _ = self.lower_match(scrut_val, &scrutinee.ty, arms, &stmt.ty, nir_block);
             }
             TypedStmtKind::Unsafe(body) => {
                 for stmt in body {
@@ -1257,6 +1276,7 @@ impl LoweringContext {
         condition: &TypedExpr,
         then_body: &[TypedStmt],
         else_body: &Option<Vec<TypedStmt>>,
+        result_ty: &Ty,
         nir_block: &mut crate::nir::module::Block,
     ) -> Option<ValueId> {
         let cond_val = self.lower_expr(condition, nir_block);
@@ -1266,11 +1286,16 @@ impl LoweringContext {
 
         let mut then_temp = crate::nir::module::Block::new(then_id);
         let then_val = self
-            .lower_stmts_with_result(then_body, &mut then_temp)
+            .lower_stmts_with_result(then_body, result_ty, &mut then_temp)
             .unwrap_or_else(|| self.unit_value(&mut then_temp));
         // Any terminator means the arm cannot reach the merge (return,
         // break/continue, or unreachable).
         let then_reaches_merge = !then_temp.has_terminator();
+        let then_val = if then_reaches_merge && matches!(result_ty, Ty::Unit) {
+            self.unit_value(&mut then_temp)
+        } else {
+            then_val
+        };
         if then_reaches_merge {
             then_temp.set_terminator(Instr::Branch { target: merge_id });
         }
@@ -1280,11 +1305,16 @@ impl LoweringContext {
         let mut else_temp = crate::nir::module::Block::new(else_id);
         let else_val = match else_body {
             Some(stmts) => self
-                .lower_stmts_with_result(stmts, &mut else_temp)
+                .lower_stmts_with_result(stmts, result_ty, &mut else_temp)
                 .unwrap_or_else(|| self.unit_value(&mut else_temp)),
             None => self.unit_value(&mut else_temp),
         };
         let else_reaches_merge = !else_temp.has_terminator();
+        let else_val = if else_reaches_merge && matches!(result_ty, Ty::Unit) {
+            self.unit_value(&mut else_temp)
+        } else {
+            else_val
+        };
         if else_reaches_merge {
             else_temp.set_terminator(Instr::Branch { target: merge_id });
         }
@@ -1317,7 +1347,7 @@ impl LoweringContext {
             merge.add_instr(Instr::Phi {
                 dst,
                 incoming,
-                ty: NirTy::new(Ty::Unknown, self.mode),
+                ty: NirTy::new(result_ty.clone(), self.mode),
             });
             self.split_current_block(nir_block, merge);
             Some(dst)
@@ -1346,6 +1376,7 @@ impl LoweringContext {
         scrut_val: ValueId,
         scrut_ty: &Ty,
         arms: &[TypedArm],
+        result_ty: &Ty,
         nir_block: &mut crate::nir::module::Block,
     ) -> Option<ValueId> {
         if arms.is_empty() {
@@ -1398,9 +1429,14 @@ impl LoweringContext {
                 body
             };
             let val = self
-                .lower_stmts_with_result(&arm.body, &mut exec)
+                .lower_stmts_with_result(&arm.body, result_ty, &mut exec)
                 .unwrap_or_else(|| self.unit_value(&mut exec));
             if !exec.has_terminator() {
+                let val = if matches!(result_ty, Ty::Unit) {
+                    self.unit_value(&mut exec)
+                } else {
+                    val
+                };
                 exec.set_terminator(Instr::Branch { target: merge_id });
                 incoming.push((val, exec.id));
             }
@@ -1422,7 +1458,7 @@ impl LoweringContext {
             merge.add_instr(Instr::Phi {
                 dst,
                 incoming,
-                ty: NirTy::new(Ty::Unknown, self.mode),
+                ty: NirTy::new(result_ty.clone(), self.mode),
             });
             self.split_current_block(nir_block, merge);
             Some(dst)
@@ -2371,7 +2407,7 @@ impl LoweringContext {
             // flow, e.g. empty arm list).
             TypedExprKind::MatchExpr { scrutinee, arms } => {
                 let scrut_val = self.lower_expr(scrutinee, nir_block);
-                match self.lower_match(scrut_val, &scrutinee.ty, arms, nir_block) {
+                match self.lower_match(scrut_val, &scrutinee.ty, arms, &expr.ty, nir_block) {
                     Some(v) => v,
                     None => self.unit_value(nir_block),
                 }

@@ -1,0 +1,94 @@
+import @ui
+
+fn draw_metric(x: Int, y: Int, width: Int, label: String, value: String, detail: String) -> Int32:
+    let panel = ui::windows.fill_rect(x, y, width, 146, 34, 39, 48)
+    if panel != 0:
+        return panel
+    let accent = ui::windows.fill_rect(x, y, 4, 146, 90, 160, 255)
+    if accent != 0:
+        return accent
+    let heading = ui::windows.draw_text(x + 16, y + 32, label, 170, 180, 194)
+    if heading != 0:
+        return heading
+    let metric = ui::windows.draw_text(x + 16, y + 74, value, 238, 241, 245)
+    if metric != 0:
+        return metric
+    ui::windows.draw_text(x + 16, y + 112, detail, 110, 205, 155)
+
+fn render(message: String, refresh_count: Int) -> Int32:
+    let clear = ui::windows.begin_native_frame(ui::theme.dark_theme().background)
+    if clear != 0:
+        return clear
+    let header = ui::windows.fill_rect(0, 0, 400, 104, 29, 34, 43)
+    if header != 0:
+        return header
+    let title = ui::windows.draw_text(24, 42, "Noctivue Operations", 238, 241, 245)
+    if title != 0:
+        return title
+    let subtitle = ui::windows.draw_text(24, 76, "Product metrics  /  Last 30 days", 170, 180, 194)
+    if subtitle != 0:
+        return subtitle
+    let first = draw_metric(20, 124, 174, "Revenue", "$128.4k", "+12.8%")
+    if first != 0:
+        return first
+    let second = draw_metric(206, 124, 174, "Active users", "8,294", "+6.2%")
+    if second != 0:
+        return second
+    let third = draw_metric(20, 286, 174, "Conversion", "4.82%", "+0.4%")
+    if third != 0:
+        return third
+    let fourth = draw_metric(206, 286, 174, "Orders", "1,392", "-2.1%")
+    if fourth != 0:
+        return fourth
+    let action_heading = ui::windows.draw_text(24, 480, "QUICK ACTION", 170, 180, 194)
+    if action_heading != 0:
+        return action_heading
+    let updated = ui::windows.draw_text(24, 620, message, 170, 180, 194)
+    if updated != 0:
+        return updated
+    let counter = ui::windows.draw_text(24, 662, "Refreshes: {refresh_count}", 110, 205, 155)
+    if counter != 0:
+        return counter
+    ui::windows.present()
+
+main():
+    let opened = ui::windows.open("Noctivue Operations", 400, 875)
+    if opened != 0:
+        println("ui-m2-android: window open failed ({opened})")
+        return
+    let refresh = ui::windows.add_button(1, 24, 510, 352, 64, "Refresh snapshot")
+    if refresh != 0:
+        println("ui-m2-android: refresh button creation failed ({refresh})")
+        ui::windows.close()
+        return
+    var refresh_count = 0
+    let first_frame = render("Dashboard ready. Tap to refresh.", refresh_count)
+    if first_frame != 0:
+        println("ui-m2-android: initial frame failed ({first_frame})")
+        ui::windows.close()
+        return
+    var running = true
+    while running:
+        match ui::windows.wait_event():
+            Err(error):
+                println("ui-m2-android: event loop failed: {error}")
+                running = false
+            Ok(result):
+                match result:
+                    None:
+                        running = true
+                    Some(event):
+                        if ui::application.should_close(event):
+                            running = false
+                        else:
+                            match ui::events.activated_control_id(event):
+                                Some(id):
+                                    if id == 1:
+                                        refresh_count = refresh_count + 1
+                                        let frame = render("Snapshot updated.", refresh_count)
+                                        if frame != 0:
+                                            println("ui-m2-android: redraw failed ({frame})")
+                                            running = false
+                                None:
+                                    running = true
+    ui::windows.close()

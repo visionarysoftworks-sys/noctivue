@@ -108,6 +108,7 @@ pub struct RtRefs {
     pub str_from_int: Option<FuncRef>,
     pub str_from_float: Option<FuncRef>,
     pub str_from_bool: Option<FuncRef>,
+    pub str_from_char: Option<FuncRef>,
     pub str_concat: Option<FuncRef>,
     pub sleep_ms: Option<FuncRef>,
     pub fs_exists: Option<FuncRef>,
@@ -139,6 +140,7 @@ impl Default for RtRefs {
             str_from_int: None,
             str_from_float: None,
             str_from_bool: None,
+            str_from_char: None,
             str_concat: None,
             sleep_ms: None,
             fs_exists: None,
@@ -635,10 +637,11 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
                     call_one(builder, ctx.rt.str_from_float, &[s])
                 }
                 Ty::Bool => call_one(builder, ctx.rt.str_from_bool, &[s]),
+                Ty::Char => call_one(builder, ctx.rt.str_from_char, &[s]),
                 // String-to-String is the identity (interpolation of an
                 // already-string part emits ToString per lowering.rs).
                 Ty::String => s,
-                // Char/Unit/aggregates: no runtime helper yet — Step 2+.
+                // Unit/aggregates do not have string conversions.
                 _ => return false,
             };
             ctx.set(builder, *dst, v);

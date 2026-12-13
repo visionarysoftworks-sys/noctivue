@@ -6,14 +6,21 @@ import gui::widget as widget_api
 
 export fn commands_for_widget(widget: widget_api::Widget) -> Result<[canvas::DrawCommand], String>:
     if !widget.state.visible:
-        Ok([])
-    else:
-        if !geometry::valid_hit_rect(widget.bounds):
-            Err("cannot render a widget with invalid or empty bounds")
-        else:
-            match text_position(widget):
-                Err(error): Err(error)
-                Ok(position): build_widget_commands(widget, position)
+        return no_commands()
+    if !geometry::valid_hit_rect(widget.bounds):
+        return render_error("cannot render a widget with invalid or empty bounds")
+    match text_position(widget):
+        Err(error):
+            return render_error(error)
+        Ok(position):
+            return build_widget_commands(widget, position)
+
+fn no_commands() -> Result<[canvas::DrawCommand], String>:
+    let commands: [canvas::DrawCommand] = []
+    Ok(commands)
+
+fn render_error(message: String) -> Result<[canvas::DrawCommand], String>:
+    Err(message)
 
 fn build_widget_commands(widget: widget_api::Widget, position: canvas::Point) -> Result<[canvas::DrawCommand], String>:
     var commands = [PushClip(widget.bounds)]
