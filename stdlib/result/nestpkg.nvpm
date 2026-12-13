@@ -1,0 +1,6 @@
+package:
+    name: result
+    version: 0.0.1
+    description: Represent success or failure with explicit, composable error propagation.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

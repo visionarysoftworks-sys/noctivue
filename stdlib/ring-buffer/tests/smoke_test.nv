@@ -1,0 +1,16 @@
+//! Scaffold contract: the declared surface is present, ordered and unique.
+
+import api
+
+fn main():
+    assert(api::package_name() == "ring-buffer", "package name")
+    let caps = api::capabilities()
+    assert(caps.length == api::capability_count(), "count matches the list")
+    assert(caps.length > 0, "the surface is not empty")
+    var i = 0
+    while i < caps.length:
+        var j = i + 1
+        while j < caps.length:
+            assert(caps[i] != caps[j], "duplicate capability")
+            j = j + 1
+        i = i + 1

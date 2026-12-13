@@ -1,0 +1,6 @@
+package:
+    name: source_span
+    version: 0.0.1
+    description: Represent byte/token ranges in source files consistently.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

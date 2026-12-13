@@ -1,0 +1,7 @@
+//! `byte-order` public surface. Import this barrel, not `api` directly.
+//!
+//! No renderer, platform adapter, or global state lives here.
+
+import api
+
+export *

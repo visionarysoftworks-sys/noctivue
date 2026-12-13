@@ -1,0 +1,6 @@
+package:
+    name: error_context
+    version: 0.0.1
+    description: Attach structured context and causal information to failures.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

@@ -1,0 +1,6 @@
+package:
+    name: error_chain
+    version: 0.0.1
+    description: Preserve nested causes while rendering concise user-facing errors.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

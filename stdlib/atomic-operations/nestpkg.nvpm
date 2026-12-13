@@ -1,0 +1,6 @@
+package:
+    name: atomic_operations
+    version: 0.0.1
+    description: Provide atomic operations primitives with explicit cancellation, fairness, memory-ordering and shutdown semantics.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

@@ -1,0 +1,6 @@
+package:
+    name: maybe
+    version: 0.0.1
+    description: Provide optional-value operations and safe defaulting helpers.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

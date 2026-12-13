@@ -1,0 +1,25 @@
+//! Hashing - declared foundation surface.
+//!
+//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
+//! planned primitive list; implementations land here module by module and the
+//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+
+export fn package_name() -> String:
+    "hashing"
+
+export fn package_priority() -> String:
+    "P0 - Launch critical"
+
+/// Planned primitives, in contract order.
+export fn capabilities() -> [String]:
+    [
+        "HashAlgorithm (sha256, blake2, fnv)",
+        "hash(data) -> [Int]",
+        "hash_hex(data)",
+        "Hasher (incremental: update / finish)",
+        "constant_time_eq(a, b)",
+        "algorithm_name"
+    ]
+
+export fn capability_count() -> Int:
+    capabilities().length

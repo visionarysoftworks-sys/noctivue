@@ -1,0 +1,6 @@
+package:
+    name: unified_cancellation_scope
+    version: 0.0.1
+    description: One cancellation scope shared by async tasks, HTTP, database, filesystem and GUI calls.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

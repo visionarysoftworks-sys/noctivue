@@ -1,0 +1,6 @@
+package:
+    name: effect_tracking
+    version: 0.0.1
+    description: Declare and check effects (I/O, network, time, randomness) in function signatures.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

@@ -1,0 +1,27 @@
+//! Outcome - declared foundation surface.
+//!
+//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
+//! planned primitive list; implementations land here module by module and the
+//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+
+export fn package_name() -> String:
+    "outcome"
+
+export fn package_priority() -> String:
+    "P0 - Launch critical"
+
+/// Planned primitives, in contract order.
+export fn capabilities() -> [String]:
+    [
+        "Outcome<T, E>",
+        "success / failure / cancelled / partial",
+        "is_terminal",
+        "map / map_error",
+        "unwrap_or",
+        "merge",
+        "cancelled(reason)",
+        "describe"
+    ]
+
+export fn capability_count() -> Int:
+    capabilities().length

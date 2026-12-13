@@ -1,0 +1,25 @@
+//! CLI Arguments - declared foundation surface.
+//!
+//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
+//! planned primitive list; implementations land here module by module and the
+//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+
+export fn package_name() -> String:
+    "cli-arguments"
+
+export fn package_priority() -> String:
+    "P1 - Launch differentiator"
+
+/// Planned primitives, in contract order.
+export fn capabilities() -> [String]:
+    [
+        "ArgSpec \{ name, short, long, takes_value, required \}",
+        "parse(args, specs)",
+        "flag(name) / positional(index)",
+        "help_text",
+        "ParseError \{ kind, message \}",
+        "unknown argument errors"
+    ]
+
+export fn capability_count() -> Int:
+    capabilities().length

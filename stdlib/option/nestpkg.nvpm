@@ -1,0 +1,6 @@
+package:
+    name: option
+    version: 0.0.1
+    description: Represent a value that may be absent without sentinel values.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

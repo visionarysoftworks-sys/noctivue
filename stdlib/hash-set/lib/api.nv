@@ -1,0 +1,25 @@
+//! Hash Set - declared foundation surface.
+//!
+//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
+//! planned primitive list; implementations land here module by module and the
+//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+
+export fn package_name() -> String:
+    "hash-set"
+
+export fn package_priority() -> String:
+    "P2 - Post-launch / specialist"
+
+/// Planned primitives, in contract order.
+export fn capabilities() -> [String]:
+    [
+        "HashSet<T>",
+        "insert / remove / contains",
+        "length / is_empty",
+        "union / intersection / difference",
+        "to_array",
+        "is_subset"
+    ]
+
+export fn capability_count() -> Int:
+    capabilities().length

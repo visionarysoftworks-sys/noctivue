@@ -1,0 +1,6 @@
+package:
+    name: cancellation
+    version: 0.0.1
+    description: Provide cancellation primitives with explicit cancellation, fairness, memory-ordering and shutdown semantics.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

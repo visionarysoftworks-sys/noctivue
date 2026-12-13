@@ -1,0 +1,6 @@
+package:
+    name: backtrace
+    version: 0.0.1
+    description: Capture and symbolize call stacks for debugging and crash reports.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

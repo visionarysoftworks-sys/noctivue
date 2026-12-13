@@ -1,0 +1,6 @@
+package:
+    name: unicode_normalization
+    version: 0.0.1
+    description: Normalize text using Unicode normalization forms.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

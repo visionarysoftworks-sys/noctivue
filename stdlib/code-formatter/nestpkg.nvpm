@@ -1,0 +1,6 @@
+package:
+    name: code_formatter
+    version: 0.0.1
+    description: Provide code formatter tooling for reproducible, secure and ergonomic development workflows, with machine-readable output.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

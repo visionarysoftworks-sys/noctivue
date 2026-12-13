@@ -1,0 +1,25 @@
+//! Stable Hash - declared foundation surface.
+//!
+//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
+//! planned primitive list; implementations land here module by module and the
+//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+
+export fn package_name() -> String:
+    "stable-hash"
+
+export fn package_priority() -> String:
+    "P0 - Launch critical"
+
+/// Planned primitives, in contract order.
+export fn capabilities() -> [String]:
+    [
+        "hash_bytes / hash_string / hash_int",
+        "combine(a, b)",
+        "to_hex",
+        "equals(a, b)",
+        "empty_hash",
+        "documented algorithm id"
+    ]
+
+export fn capability_count() -> Int:
+    capabilities().length

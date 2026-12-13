@@ -1,0 +1,6 @@
+package:
+    name: validation_core
+    version: 0.0.1
+    description: Provide the validation core primitive or service with consistent semantics, useful formatting, and integration with Noctivue diagnostics.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

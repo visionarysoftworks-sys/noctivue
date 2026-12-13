@@ -1,0 +1,26 @@
+//! UTF-8 - declared foundation surface.
+//!
+//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
+//! planned primitive list; implementations land here module by module and the
+//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+
+export fn package_name() -> String:
+    "utf8"
+
+export fn package_priority() -> String:
+    "P0 - Launch critical"
+
+/// Planned primitives, in contract order.
+export fn capabilities() -> [String]:
+    [
+        "validate(bytes) -> Result<(), Utf8Error>",
+        "decode(bytes) -> Result<[Int] codepoints, Utf8Error>",
+        "encode(codepoints) -> [Int]",
+        "byte_length(text)",
+        "char_boundaries(text)",
+        "replace_invalid(bytes)",
+        "is_ascii(bytes)"
+    ]
+
+export fn capability_count() -> Int:
+    capabilities().length

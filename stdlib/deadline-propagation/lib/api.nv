@@ -1,0 +1,25 @@
+//! Deadline Propagation - declared foundation surface.
+//!
+//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
+//! planned primitive list; implementations land here module by module and the
+//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+
+export fn package_name() -> String:
+    "deadline-propagation"
+
+export fn package_priority() -> String:
+    "P0 - Launch critical"
+
+/// Planned primitives, in contract order.
+export fn capabilities() -> [String]:
+    [
+        "Deadline",
+        "expired(deadline)",
+        "remaining(deadline)",
+        "with_deadline(scope, deadline)",
+        "propagate(parent, child)",
+        "sub_timeout(deadline, duration)"
+    ]
+
+export fn capability_count() -> Int:
+    capabilities().length

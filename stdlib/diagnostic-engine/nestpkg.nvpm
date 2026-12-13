@@ -1,0 +1,6 @@
+package:
+    name: diagnostic_engine
+    version: 0.0.1
+    description: Create structured compiler and runtime diagnostics with source spans and fix suggestions.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

@@ -1,0 +1,24 @@
+//! Invariant Checks - declared foundation surface.
+//!
+//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
+//! planned primitive list; implementations land here module by module and the
+//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+
+export fn package_name() -> String:
+    "invariant-checks"
+
+export fn package_priority() -> String:
+    "P0 - Launch critical"
+
+/// Planned primitives, in contract order.
+export fn capabilities() -> [String]:
+    [
+        "Invariant \{ name, check \}",
+        "check / check_all",
+        "Violation \{ name, message \}",
+        "is_valid",
+        "report"
+    ]
+
+export fn capability_count() -> Int:
+    capabilities().length

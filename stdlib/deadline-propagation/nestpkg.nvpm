@@ -1,0 +1,6 @@
+package:
+    name: deadline_propagation
+    version: 0.0.1
+    description: Propagate absolute deadlines across threads, processes and network hops automatically.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

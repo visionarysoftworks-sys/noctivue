@@ -1,0 +1,25 @@
+//! Identity - declared foundation surface.
+//!
+//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
+//! planned primitive list; implementations land here module by module and the
+//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+
+export fn package_name() -> String:
+    "identity"
+
+export fn package_priority() -> String:
+    "P0 - Launch critical"
+
+/// Planned primitives, in contract order.
+export fn capabilities() -> [String]:
+    [
+        "Id<T>",
+        "from_int / value",
+        "next(source) explicit allocator",
+        "is_valid",
+        "equals",
+        "key"
+    ]
+
+export fn capability_count() -> Int:
+    capabilities().length

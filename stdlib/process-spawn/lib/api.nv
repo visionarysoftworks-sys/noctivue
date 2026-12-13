@@ -1,0 +1,25 @@
+//! Process Spawn - declared foundation surface.
+//!
+//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
+//! planned primitive list; implementations land here module by module and the
+//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+
+export fn package_name() -> String:
+    "process-spawn"
+
+export fn package_priority() -> String:
+    "P0 - Launch critical"
+
+/// Planned primitives, in contract order.
+export fn capabilities() -> [String]:
+    [
+        "Command \{ program, args, env, cwd, stdin, stdout, stderr \}",
+        "spawn / wait / output",
+        "kill / terminate",
+        "ExitStatus integration",
+        "ProcessId",
+        "pipe capture"
+    ]
+
+export fn capability_count() -> Int:
+    capabilities().length

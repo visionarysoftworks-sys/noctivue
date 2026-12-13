@@ -1,0 +1,27 @@
+//! Binary Reader - declared foundation surface.
+//!
+//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
+//! planned primitive list; implementations land here module by module and the
+//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+
+export fn package_name() -> String:
+    "binary-reader"
+
+export fn package_priority() -> String:
+    "P0 - Launch critical"
+
+/// Planned primitives, in contract order.
+export fn capabilities() -> [String]:
+    [
+        "BinaryReader",
+        "read_u8/u16/u32/u64",
+        "read_i8/i16/i32/i64",
+        "read_bytes(count)",
+        "read_string(length)",
+        "position / remaining",
+        "endian",
+        "bounds errors"
+    ]
+
+export fn capability_count() -> Int:
+    capabilities().length

@@ -1,0 +1,6 @@
+package:
+    name: outcome
+    version: 0.0.1
+    description: Represent operation completion states including cancellation and partial success.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

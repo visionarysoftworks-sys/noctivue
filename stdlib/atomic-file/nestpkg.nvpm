@@ -1,0 +1,6 @@
+package:
+    name: atomic_file
+    version: 0.0.1
+    description: Write files using safe temporary-file and atomic-replacement patterns.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

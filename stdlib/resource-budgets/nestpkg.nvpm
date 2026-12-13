@@ -1,0 +1,6 @@
+package:
+    name: resource_budgets
+    version: 0.0.1
+    description: Enforce memory, CPU-time, task, recursion and payload budgets per scope.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

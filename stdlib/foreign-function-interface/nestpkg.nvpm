@@ -1,0 +1,6 @@
+package:
+    name: foreign_function_interface
+    version: 0.0.1
+    description: Define safe wrappers and ownership rules for calls across language boundaries.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue
