@@ -1,0 +1,65 @@
+//! Mapping contract: construction, validation, containment, overlap.
+
+import mapping
+
+fn expect_mapping(generated_start: Int, generated_end: Int, original_start: Int, file: String) -> mapping::Mapping:
+    match mapping::make_mapping(generated_start, generated_end, original_start, file):
+        Ok(value): value
+        Err(e): panic("expected a valid mapping: {e}")
+
+fn expect_rejected(generated_start: Int, generated_end: Int, original_start: Int, file: String):
+    match mapping::make_mapping(generated_start, generated_end, original_start, file):
+        Ok(_): panic("expected the mapping to be rejected")
+        Err(e): assert(e.length > 0, "rejection message is not empty")
+
+fn test_new():
+    let entry = expect_mapping(10, 20, 100, "src/main.nv")
+    assert(entry.generated_start == 10, "generated_start field")
+    assert(entry.generated_end == 20, "generated_end field")
+    assert(entry.original_start == 100, "original_start field")
+    assert(entry.file == "src/main.nv", "file field")
+    assert(mapping::mapping_length(entry) == 10, "length")
+    assert(!mapping::mapping_is_empty(entry), "not empty")
+    let empty = expect_mapping(5, 5, 7, "a.nv")
+    assert(mapping::mapping_length(empty) == 0, "empty length")
+    assert(mapping::mapping_is_empty(empty), "empty")
+
+fn test_rejections():
+    expect_rejected(-1, 10, 0, "a.nv"); expect_rejected(0, -1, 0, "a.nv")
+    expect_rejected(0, 10, -1, "a.nv"); expect_rejected(10, 5, 0, "a.nv")
+    expect_rejected(0, 10, 0, ""); expect_rejected(0, 10, 0, "line\nbreak.nv")
+    expect_rejected(0, 10, 0, "carriage\rreturn.nv")
+
+fn test_contains():
+    let entry = expect_mapping(10, 20, 0, "a.nv")
+    assert(mapping::mapping_contains(entry, 10), "start is contained")
+    assert(mapping::mapping_contains(entry, 15), "middle is contained")
+    assert(mapping::mapping_contains(entry, 19), "last offset is contained")
+    assert(!mapping::mapping_contains(entry, 20), "end is excluded")
+    assert(!mapping::mapping_contains(entry, 9), "before is excluded")
+    assert(!mapping::mapping_contains(entry, -1), "negative is excluded")
+    let empty = expect_mapping(10, 10, 0, "a.nv")
+    assert(!mapping::mapping_contains(empty, 10), "empty contains nothing")
+
+fn test_overlaps():
+    let a = expect_mapping(0, 10, 0, "a.nv"); let b = expect_mapping(5, 15, 0, "a.nv")
+    assert(mapping::mapping_overlaps(a, b), "overlap")
+    assert(mapping::mapping_overlaps(b, a), "overlap is symmetric")
+    let touching = expect_mapping(10, 20, 0, "a.nv")
+    assert(!mapping::mapping_overlaps(a, touching), "touching does not overlap")
+    let disjoint = expect_mapping(11, 20, 0, "a.nv")
+    assert(!mapping::mapping_overlaps(a, disjoint), "disjoint does not overlap")
+    let contained = expect_mapping(2, 4, 0, "a.nv")
+    assert(mapping::mapping_overlaps(a, contained), "contained overlaps")
+    let empty_a = expect_mapping(5, 5, 0, "a.nv"); let empty_b = expect_mapping(5, 5, 0, "a.nv")
+    assert(!mapping::mapping_overlaps(empty_a, empty_b), "empty never overlaps")
+    assert(!mapping::mapping_overlaps(empty_a, a), "empty versus non-empty")
+
+fn test_describe():
+    let entry = expect_mapping(10, 20, 100, "src/main.nv")
+    let shown = mapping::describe_mapping(entry)
+    assert(shown == "10..20->100 src/main.nv", "describe format")
+
+fn main():
+    test_new(); test_rejections(); test_contains(); test_overlaps(); test_describe()
+    println("mapping tests passed")

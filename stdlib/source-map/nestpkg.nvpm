@@ -1,6 +1,6 @@
 package:
     name: source_map
     version: 0.0.1
-    description: Provide the source map primitive or service with consistent semantics, useful formatting, and integration with Noctivue diagnostics.
+    description: Map positions in generated text back to original source positions - mappings, lookup, composition and a stable line format.
     license: MIT
     x-repository: https://github.com/visionarysoftworks-sys/noctivue

@@ -1,0 +1,54 @@
+//! Ordering contract: domain rank first, numeric field second.
+
+import code
+
+fn parse_or_panic(text: String) -> code::ErrorCode:
+    match code::parse(text):
+        Ok(candidate): candidate
+        Err(e): panic("expected {text} to parse: {e}")
+
+fn expect_order(left_text: String, right_text: String, want: Int):
+    let left = parse_or_panic(left_text)
+    let right = parse_or_panic(right_text)
+    let got = code::compare(left, right)
+    assert(got == want, "compare({left_text}, {right_text}) = {got}, want {want}")
+
+fn test_numbers():
+    expect_order("E0001", "E0002", 0 - 1)
+    expect_order("E0002", "E0001", 1)
+    expect_order("E0101", "E0101", 0)
+    expect_order("E0000", "E0999", 0 - 1)
+    expect_order("E0999", "E0998", 1)
+    println("numbers: ok")
+
+fn test_domains():
+    expect_order("E0999", "E1000", 0 - 1)
+    expect_order("E1999", "E2000", 0 - 1)
+    expect_order("E2999", "E3000", 0 - 1)
+    expect_order("E3000", "E0000", 1)
+    expect_order("E1000", "E0999", 1)
+    println("domains: ok")
+
+fn test_unknown_domain():
+    let unknown = code::ErrorCode { domain: "zzz", number: 0 }
+    let user = parse_or_panic("E3000")
+    let got = code::compare(unknown, user)
+    assert(got == 1, "unknown domain sorts after reserved domains")
+    let reverse = code::compare(user, unknown)
+    assert(reverse == 0 - 1, "unknown ordering is antisymmetric")
+    println("unknown domain: ok")
+
+fn test_equality():
+    let first = parse_or_panic("E0200")
+    let second = parse_or_panic("E0200")
+    assert(code::equals(first, second), "same code equals itself")
+    let other = parse_or_panic("E0201")
+    assert(!code::equals(first, other), "different code is not equal")
+    println("equality: ok")
+
+fn main():
+    test_numbers()
+    test_domains()
+    test_unknown_domain()
+    test_equality()
+    println("order tests passed")

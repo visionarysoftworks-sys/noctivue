@@ -1,7 +1,17 @@
 //! `error-codes` public surface. Import this barrel, not `api` directly.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! - `code` - `ErrorCode`, `parse`, `format`, `domain_of`, `number_of`,
+//!   `is_valid`, `next_in_domain`, `compare`, `equals`;
+//! - `domain` - reserved domain names, ranges and membership;
+//! - `catalog` - known compiler diagnostics and their names;
+//! - `api` - package metadata.
+//!
+//! `digits` is internal and deliberately not re-exported. No renderer,
+//! platform adapter, or global state lives here.
 
 import api
+import catalog
+import code
+import domain
 
 export *

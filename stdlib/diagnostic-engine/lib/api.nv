@@ -1,8 +1,8 @@
-//! Diagnostic Engine - declared foundation surface.
+//! Diagnostic Engine - package metadata and implemented surface.
 //!
-//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
-//! planned primitive list; implementations land here module by module and the
-//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+//! The contract is frozen in `docs/STDLIB_FOUNDATION.md`; the implementation
+//! lives in `severity`, `diagnostic`, `collection`, `text` and `json`,
+//! re-exported by `main`.
 
 export fn package_name() -> String:
     "diagnostic-engine"
@@ -10,16 +10,20 @@ export fn package_name() -> String:
 export fn package_priority() -> String:
     "P0 - Launch critical"
 
-/// Planned primitives, in contract order.
+/// Implemented primitives, in contract order.
 export fn capabilities() -> [String]:
     [
         "Severity (error, warning, note, help)",
-        "Diagnostic",
-        "code / message / span / labels / notes / fixes",
+        "severity_name / severity_rank / severity_from_name",
+        "Diagnostic (severity, code, message, span, labels, notes)",
+        "diagnostic(severity, code, message, start, end)",
+        "with_label / with_note",
         "emit",
-        "render_text / render_json",
+        "count_by_severity / has_errors",
         "filter_by_severity",
-        "count_by_severity"
+        "sort_deterministic",
+        "render_text / render_json",
+        "json_escape"
     ]
 
 export fn capability_count() -> Int:

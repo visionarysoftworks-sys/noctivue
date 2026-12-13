@@ -1,1 +1,70 @@
+//! io/buffer — an append-only text buffer value.
+//!
+//! A `Buffer` owns one `String`. Every operation is pure: `append` returns a
+//! new `Buffer` and never mutates its argument, because Noctivue structs are
+//! passed by value. Write code as `buffer = buffer::append(buffer, text)`.
+//!
+//! Lengths are UTF-8 byte lengths (`String.length`); [`char_length`] counts
+//! `Char` values instead. There is no raw-byte mode: the language has no byte
+//! type, and a `[Int]` byte list would be move-only and cannot grow portably
+//! (`list_append_builtin` is missing in native backends). Binary data belongs
+//! in `stdlib/byte-order` over `[Int]`.
+//!
+//! There is no capacity hint. `String` exposes no capacity contract, so any
+//! number would be invented rather than measured; see the domain README.
 
+/// A growable text accumulator. Construct with [`new`] or [`from_text`].
+export struct Buffer:
+    text: String
+
+/// An empty buffer.
+export fn new() -> Buffer:
+    Buffer { text: "" }
+
+/// A buffer that already contains `text`.
+export fn from_text(text: String) -> Buffer:
+    Buffer { text: text }
+
+/// `buffer` with `text` appended.
+export fn append(buffer: Buffer, text: String) -> Buffer:
+    Buffer { text: buffer.text + text }
+
+/// `buffer` with `text` and a trailing newline appended.
+export fn append_line(buffer: Buffer, text: String) -> Buffer:
+    Buffer { text: buffer.text + text + "\n" }
+
+/// `buffer` with one character appended.
+export fn append_char(buffer: Buffer, c: Char) -> Buffer:
+    let piece = "{c}"; Buffer { text: buffer.text + piece }
+
+/// Buffered text as UTF-8 bytes (`String.length`).
+export fn length(buffer: Buffer) -> Int:
+    buffer.text.length
+
+/// Number of `Char` values in the buffer.
+export fn char_length(buffer: Buffer) -> Int:
+    char_count(buffer.text)
+
+/// True when the buffer holds no text.
+export fn is_empty(buffer: Buffer) -> Bool:
+    buffer.text.length == 0
+
+/// A new empty buffer; the old contents are dropped.
+export fn clear(buffer: Buffer) -> Buffer:
+    Buffer { text: "" }
+
+/// The buffered text.
+export fn contents(buffer: Buffer) -> String:
+    buffer.text
+
+/// INTERNAL — number of `Char` values in `text`.
+///
+/// `String.length` counts UTF-8 bytes while `s[i]` indexes characters, so the
+/// walk advances a byte budget by each character's encoded width. Exported
+/// only because the linker drops private items of dependency files; callers
+/// outside this module should use [`char_length`].
+export fn char_count(text: String) -> Int:
+    var index = 0; var bytes = 0
+    while bytes < text.length:
+        let c = text[index]; let width = "{c}".length; bytes = bytes + width; index = index + 1
+    index

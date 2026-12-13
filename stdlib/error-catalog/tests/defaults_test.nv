@@ -1,0 +1,67 @@
+//! defaults contract: the shipped compiler catalog is complete,
+//! valid, and renders the real compiler messages.
+
+import catalog
+import defaults
+import render
+import severity
+
+fn test_size_and_codes():
+    let book = defaults::default_catalog()
+    assert(catalog::catalog_size(book) == 8, "eight shipped definitions")
+    let sorted = catalog::codes(book)
+    assert(sorted[0] == "E0001", "E0001 first")
+    assert(sorted[1] == "E0002", "E0002 second")
+    assert(sorted[2] == "E0003", "E0003 third")
+    assert(sorted[3] == "E0200", "E0200 fourth")
+    assert(sorted[4] == "E0201", "E0201 fifth")
+    assert(sorted[5] == "E0203", "E0203 sixth")
+    assert(sorted[6] == "E0205", "E0205 seventh")
+    assert(sorted[7] == "W0101", "W0101 last")
+
+fn test_valid():
+    let book = defaults::default_catalog()
+    let problems = catalog::validate_catalog(book)
+    assert(problems.length == 0, "the shipped catalog validates")
+
+fn test_definition_fields():
+    let book = defaults::default_catalog()
+    match catalog::lookup(book, "E0200"):
+        Some(found):
+            assert(found.name == "type_mismatch", "E0200 name")
+            let kind = severity::severity_name(found.severity)
+            assert(kind == "error", "E0200 severity")
+        None: panic("E0200 must be in the default catalog")
+    match catalog::lookup_name(book, "private_item_used"):
+        Some(found):
+            assert(found.code == "W0101", "W0101 code")
+            let kind = severity::severity_name(found.severity)
+            assert(kind == "warning", "W0101 is a warning")
+        None: panic("private_item_used must be in the default catalog")
+
+fn test_render_compiler_messages():
+    let book = defaults::default_catalog()
+    let mismatch = ["assignment", "Int", "String"]
+    match render::render(book, "E0200", mismatch):
+        Ok(text):
+            assert(text == "type mismatch in assignment: expected `Int`, found `String`", "E0200 message")
+        Err(e): panic("E0200 should render: {e}")
+    let unknown = ["foo"]
+    match render::render(book, "E0201", unknown):
+        Ok(text): assert(text == "unknown identifier `foo`", "E0201 message")
+        Err(e): panic("E0201 should render: {e}")
+    let control = ["break"]
+    match render::render(book, "E0205", control):
+        Ok(text): assert(text == "`break` outside of a loop", "E0205 message")
+        Err(e): panic("E0205 should render: {e}")
+    let none: [String] = []
+    match render::render(book, "E0002", none):
+        Ok(text): assert(text == "tabs and spaces must not be mixed in indentation", "E0002 message")
+        Err(e): panic("E0002 should render: {e}")
+
+fn main():
+    test_size_and_codes()
+    test_valid()
+    test_definition_fields()
+    test_render_compiler_messages()
+    println("defaults tests passed")

@@ -1,0 +1,180 @@
+//! context - the `ErrorContext` record, its validated builders and the
+//! record invariants.
+//!
+//! One rich error record that every layer can attach context to. It is a
+//! plain struct so it crosses module and package boundaries without a
+//! wrapper. Fields are public, but the `with_*` builders keep the
+//! invariants that [`validate`] checks:
+//!
+//! - `message` is never empty;
+//! - `has_span` is false exactly when both span endpoints are 0, and a
+//!   present span satisfies `0 <= span_start <= span_end`;
+//! - every metadata entry is a 2-element `[key, value]` list with a
+//!   non-empty key. Entries keep insertion order and duplicate keys are
+//!   preserved (metadata is an ordered bag, not a map).
+//!
+//! `code`, `cause` and metadata values are free-form: the empty string
+//! means "absent" for `code` and `cause`.
+
+export struct ErrorContext:
+    message: String
+    code: String
+    span_start: Int
+    span_end: Int
+    has_span: Bool
+    cause: String
+    metadata: [[String]]
+
+/// Build a context carrying `message` and nothing else.
+///
+/// Rejects the empty message; whitespace is a non-empty message.
+export fn new(message: String) -> Result<ErrorContext, String>:
+    if message.length == 0:
+        Err("error context message must not be empty")
+    else:
+        let empty_metadata: [[String]] = []
+        let context = ErrorContext { message: message, code: "", span_start: 0, span_end: 0, has_span: false, cause: "", metadata: empty_metadata }
+        Ok(context)
+
+/// Replace the message. Rejects the empty message.
+export fn with_message(ctx: ErrorContext, message: String) -> Result<ErrorContext, String>:
+    if message.length == 0:
+        Err("error context message must not be empty")
+    else:
+        let updated = ErrorContext { message: message, code: ctx.code, span_start: ctx.span_start, span_end: ctx.span_end, has_span: ctx.has_span, cause: ctx.cause, metadata: ctx.metadata }
+        Ok(updated)
+
+/// Set the machine-readable code. Any string is valid: the empty string
+/// means "no code" and clears it. The `Result` keeps the builder chain
+/// uniform (every `with_*` can be sequenced with `?`).
+export fn with_code(ctx: ErrorContext, code: String) -> Result<ErrorContext, String>:
+    let updated = ErrorContext { message: ctx.message, code: code, span_start: ctx.span_start, span_end: ctx.span_end, has_span: ctx.has_span, cause: ctx.cause, metadata: ctx.metadata }
+    Ok(updated)
+
+/// Attach (or replace) the half-open source span `[start, end)`.
+///
+/// Rejects a negative endpoint or an inverted range; `start == end` is a
+/// valid empty span and still sets `has_span` to true.
+export fn with_span(ctx: ErrorContext, start: Int, end: Int) -> Result<ErrorContext, String>:
+    if start < 0:
+        Err("span start must be non-negative: {start}")
+    else:
+        if end < 0:
+            Err("span end must be non-negative: {end}")
+        else:
+            if end < start:
+                Err("span is inverted: {start}..{end}")
+            else:
+                let updated = ErrorContext { message: ctx.message, code: ctx.code, span_start: start, span_end: end, has_span: true, cause: ctx.cause, metadata: ctx.metadata }
+                Ok(updated)
+
+/// Set the cause text. Any string is valid: the empty string means "no
+/// cause" and clears it.
+///
+/// A cause set here is opaque text. `chain_length` (in `chain`) counts
+/// the canonical `caused by:` markers that `merge` writes into it.
+export fn with_cause(ctx: ErrorContext, cause: String) -> Result<ErrorContext, String>:
+    let updated = ErrorContext { message: ctx.message, code: ctx.code, span_start: ctx.span_start, span_end: ctx.span_end, has_span: ctx.has_span, cause: cause, metadata: ctx.metadata }
+    Ok(updated)
+
+/// Append a `[key, value]` metadata entry.
+///
+/// Rejects an empty key. Entries are appended in call order and a
+/// repeated key is kept next to the earlier one; use `validate` to
+/// re-check a hand-built record.
+export fn with_metadata(ctx: ErrorContext, key: String, value: String) -> Result<ErrorContext, String>:
+    if key.length == 0:
+        Err("metadata key must not be empty")
+    else:
+        let entry = [key, value]
+        let entries = list_append_builtin(ctx.metadata, entry)
+        let updated = ErrorContext { message: ctx.message, code: ctx.code, span_start: ctx.span_start, span_end: ctx.span_end, has_span: ctx.has_span, cause: ctx.cause, metadata: entries }
+        Ok(updated)
+
+/// Human-readable message.
+export fn message(ctx: ErrorContext) -> String:
+    ctx.message
+
+/// Machine-readable code, or "" when absent.
+export fn code(ctx: ErrorContext) -> String:
+    ctx.code
+
+/// First span offset (inclusive), or 0 when no span is attached.
+export fn span_start(ctx: ErrorContext) -> Int:
+    ctx.span_start
+
+/// One past the last span offset (exclusive), or 0 when no span is
+/// attached.
+export fn span_end(ctx: ErrorContext) -> Int:
+    ctx.span_end
+
+/// True when a span was attached with `with_span`.
+export fn has_span(ctx: ErrorContext) -> Bool:
+    ctx.has_span
+
+/// Cause text, or "" when absent.
+export fn cause(ctx: ErrorContext) -> String:
+    ctx.cause
+
+/// Metadata entries in insertion order, each a 2-element `[key, value]`.
+export fn metadata(ctx: ErrorContext) -> [[String]]:
+    ctx.metadata
+
+/// True when the record carries nothing at all: an empty message and no
+/// code, span, cause or metadata. A record from `new` is never empty.
+export fn is_empty(ctx: ErrorContext) -> Bool:
+    var empty = ctx.message.length == 0
+    empty = empty && ctx.code.length == 0
+    empty = empty && ctx.has_span == false
+    empty = empty && ctx.cause.length == 0
+    empty = empty && ctx.metadata.length == 0
+    empty
+
+/// Re-check every invariant of a (possibly hand-built) record.
+///
+/// Returns the record itself on success, so it composes as
+/// `let checked = validate(raw)?`.
+export fn validate(ctx: ErrorContext) -> Result<ErrorContext, String>:
+    if ctx.message.length == 0:
+        Err("error context message must not be empty")
+    else:
+        var problem = ""
+        if ctx.has_span:
+            if ctx.span_start < 0:
+                problem = "span start must be non-negative: {ctx.span_start}"
+            else:
+                if ctx.span_end < ctx.span_start:
+                    problem = "span is inverted: {ctx.span_start}..{ctx.span_end}"
+        else:
+            if ctx.span_start != 0:
+                problem = "span start must be 0 when has_span is false: {ctx.span_start}"
+            else:
+                if ctx.span_end != 0:
+                    problem = "span end must be 0 when has_span is false: {ctx.span_end}"
+        if problem.length > 0:
+            Err(problem)
+        else:
+            match metadata_error(ctx.metadata):
+                Some(metadata_problem): Err(metadata_problem)
+                None: Ok(ctx)
+
+/// INTERNAL - the first metadata problem, or None when every entry is a
+/// 2-element pair with a non-empty key. Exported only because the linker
+/// drops private helpers of dependency files.
+export fn metadata_error(entries: [[String]]) -> Option<String>:
+    var i = 0
+    var problem = ""
+    while i < entries.length:
+        let pair = entries[i]
+        if pair.length != 2:
+            if problem.length == 0:
+                problem = "metadata entry must be a [key, value] pair: index {i}"
+        else:
+            if pair[0].length == 0:
+                if problem.length == 0:
+                    problem = "metadata key must not be empty: index {i}"
+        i = i + 1
+    if problem.length == 0:
+        None
+    else:
+        Some(problem)

@@ -1,0 +1,64 @@
+//! Diagnostic record: validated construction and ordered label/note
+//! accumulation.
+
+import diagnostic
+import severity
+
+fn expect_ok(code: String, message: String, start: Int, end: Int) -> diagnostic::Diagnostic:
+    match diagnostic::diagnostic(severity::Error, code, message, start, end):
+        Ok(d): d
+        Err(e): panic("expected diagnostic to build: {e}")
+
+fn expect_err(code: String, message: String, start: Int, end: Int, wanted: String):
+    match diagnostic::diagnostic(severity::Error, code, message, start, end):
+        Ok(_): panic("expected {wanted} to be rejected")
+        Err(e): assert(e.length > 0, "error message for {wanted}")
+
+fn main():
+    let d = expect_ok("E0001", "boom", 10, 20)
+    assert(d.code == "E0001", "code")
+    assert(d.message == "boom", "message")
+    assert(d.span_start == 10, "span start")
+    assert(d.span_end == 20, "span end")
+    assert(d.severity == severity::Error, "severity")
+    assert(d.labels.length == 0, "no labels")
+    assert(d.notes.length == 0, "no notes")
+    assert(diagnostic::span_length(d) == 10, "span length")
+    assert(diagnostic::is_error(d), "is error")
+
+    // The empty span is a valid insertion point.
+    let empty = expect_ok("E0002", "insert here", 7, 7)
+    assert(diagnostic::span_length(empty) == 0, "empty span length")
+    assert(empty.span_start == 7, "empty span start")
+
+    // Invalid spans and empty required text are rejected, never clamped.
+    expect_err("E0001", "m", 0 - 1, 5, "a negative start")
+    expect_err("E0001", "m", 0, 0 - 1, "a negative end")
+    expect_err("E0001", "m", 9, 3, "an inverted span")
+    expect_err("", "m", 0, 1, "an empty code")
+    expect_err("E0001", "", 0, 1, "an empty message")
+
+    // Labels and notes append in call order.
+    let label_a = diagnostic::Label { start: 10, end: 12, message: "first" }
+    let label_b = diagnostic::Label { start: 14, end: 16, message: "second" }
+    let with_a = diagnostic::with_label(d, label_a)
+    let with_b = diagnostic::with_label(with_a, label_b)
+    assert(with_b.labels.length == 2, "two labels")
+    assert(with_b.labels[0].message == "first", "label order 0")
+    assert(with_b.labels[1].message == "second", "label order 1")
+    assert(with_b.labels[1].start == 14, "label span")
+
+    let noted = diagnostic::with_note(with_b, "note one")
+    let noted_two = diagnostic::with_note(noted, "note two")
+    assert(noted_two.notes.length == 2, "two notes")
+    assert(noted_two.notes[0] == "note one", "note order 0")
+    assert(noted_two.notes[1] == "note two", "note order 1")
+
+    // The original record is untouched by the functional helpers.
+    assert(with_b.notes.length == 0, "with_label kept the notes")
+
+    match diagnostic::diagnostic(severity::Warning, "W0001", "careful", 0, 3):
+        Ok(warning):
+            assert(diagnostic::is_error(warning) == false, "warning is not an error")
+        Err(e):
+            panic("expected warning to build: {e}")

@@ -1,8 +1,8 @@
-//! Error Catalog - declared foundation surface.
+//! error-catalog/api - package metadata for the implemented surface.
 //!
-//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
-//! planned primitive list; implementations land here module by module and the
-//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+//! The catalog value and its operations live in `catalog.nv`, template
+//! rendering in `render.nv`, the shipped compiler catalog in
+//! `defaults.nv`, and severity ordering in `severity.nv`.
 
 export fn package_name() -> String:
     "error-catalog"
@@ -10,15 +10,17 @@ export fn package_name() -> String:
 export fn package_priority() -> String:
     "P0 - Launch critical"
 
-/// Planned primitives, in contract order.
+/// Implemented primitives, in contract order.
 export fn capabilities() -> [String]:
     [
-        "ErrorDefinition",
-        "code / name / severity / template",
-        "register / lookup",
-        "render(code, args)",
-        "catalog_size",
-        "validate_catalog"
+        "Severity (Error, Warning, Note, Help) / severity_name / severity_rank",
+        "ErrorDefinition \{ code, name, severity, template \}",
+        "ErrorCatalog \{ entries \} / empty_catalog",
+        "register / lookup / lookup_name",
+        "render(code, args) / render_template",
+        "catalog_size / codes",
+        "validate_catalog",
+        "default_catalog"
     ]
 
 export fn capability_count() -> Int:

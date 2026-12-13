@@ -1,0 +1,150 @@
+//! render - fill an error template from a catalog entry.
+//!
+//! ## Placeholder grammar
+//!
+//! A template is ordinary text with two special forms:
+//!
+//! - `{N}` where `N` is one or more ASCII digits: replaced by
+//!   `args[N]`. `{0}` is the first argument. Leading zeros are read as a
+//!   number (`{01}` is argument 1). An index too large for `Int`
+//!   saturates at 1000000000 instead of overflowing, and is reported as a
+//!   missing argument like any other index past the list.
+//! - `{{` and `}}`: literal braces, emitted as `{` and `}`. They are the
+//!   only escape; `{{0}}` renders the literal text `{0}` and does not
+//!   consume an argument.
+//!
+//! Anything else is left exactly as written:
+//!
+//! - a brace group that is not a digit placeholder (`{name}`, `{}`,
+//!   `{-1}`) passes through unchanged, together with its braces;
+//! - a lone `}` passes through unchanged;
+//! - an unterminated `{` at the end of the template passes through
+//!   unchanged.
+//!
+//! ## Errors
+//!
+//! `render` fails, never guesses, when:
+//!
+//! - the code is not in the catalog;
+//! - a `{N}` placeholder has no argument `N` (the message names the
+//!   code and the missing index).
+//!
+//! All other text is preserved, including multi-byte characters: the
+//! scanner spends a byte budget, so it never walks off a non-ASCII
+//! template.
+
+import catalog
+
+/// Value of an ASCII digit char, or -1 when `c` is not a digit.
+fn digit_value(c: Char) -> Int:
+    if c == '0':
+        0
+    else:
+        if c == '1':
+            1
+        else:
+            if c == '2':
+                2
+            else:
+                if c == '3':
+                    3
+                else:
+                    if c == '4':
+                        4
+                    else:
+                        if c == '5':
+                            5
+                        else:
+                            if c == '6':
+                                6
+                            else:
+                                if c == '7':
+                                    7
+                                else:
+                                    if c == '8':
+                                        8
+                                    else:
+                                        if c == '9':
+                                            9
+                                        else:
+                                            0 - 1
+
+/// Fill `template` for `code` with `args`; see the module docs for the
+/// grammar and the error cases.
+export fn render_template(code: String, template: String, args: [String]) -> Result<String, String>:
+    var out = ""
+    var i = 0
+    var budget = template.length
+    var problem = ""
+    while budget > 0 && problem == "":
+        let c = template[i]
+        let cs = "{c}"
+        if c == '{':
+            if budget > 1 && template[i + 1] == '{':
+                out = out + "\{"
+                budget = budget - 2
+                i = i + 2
+            else:
+                var j = i + 1
+                var index = 0
+                var digits = 0
+                var remaining = budget - 1
+                var scanning = true
+                while remaining > 0 && scanning:
+                    let d = template[j]
+                    let ds = "{d}"
+                    let dv = digit_value(d)
+                    if dv < 0:
+                        scanning = false
+                    else:
+                        // Saturate rather than risk signed overflow on a
+                        // pathological run of digits: any value past the cap
+                        // is far beyond any real argument list.
+                        index = index * 10 + dv
+                        if index > 1000000000:
+                            index = 1000000000
+                        digits = digits + 1
+                        remaining = remaining - ds.length
+                        j = j + 1
+                if digits > 0 && remaining > 0 && template[j] == '}':
+                    if index >= args.length:
+                        problem = "missing argument {index} for error code `{code}`"
+                    else:
+                        out = out + args[index]
+                    budget = remaining - 1
+                    i = j + 1
+                else:
+                    // Not a placeholder: emit the brace and rescan after it,
+                    // so the rest of the group is copied verbatim.
+                    out = out + "\{"
+                    budget = budget - 1
+                    i = i + 1
+        else:
+            if c == '}':
+                if budget > 1 && template[i + 1] == '}':
+                    out = out + "\}"
+                    budget = budget - 2
+                    i = i + 2
+                else:
+                    out = out + "\}"
+                    budget = budget - 1
+                    i = i + 1
+            else:
+                out = out + cs
+                budget = budget - cs.length
+                i = i + 1
+    if problem != "":
+        Err(problem)
+    else:
+        Ok(out)
+
+/// Look `code` up in `catalog` and fill its template with `args`.
+///
+/// Fails when the code is unknown or a placeholder has no argument; see
+/// [`render_template`].
+export fn render(catalog: ErrorCatalog, code: String, args: [String]) -> Result<String, String>:
+    match lookup(catalog, code):
+        None:
+            Err("unknown error code `{code}`")
+        Some(definition):
+            render_template(code, definition.template, args)

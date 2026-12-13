@@ -1,0 +1,23 @@
+//! Minimal error-context usage: build a record, merge a cause, render it.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import chain
+import context
+import rendering
+
+fn expect(result: Result<context::ErrorContext, String>) -> context::ErrorContext:
+    match result:
+        Ok(value): value
+        Err(e): panic("unexpected error: {e}")
+
+fn main():
+    let base = expect(context::new("failed to open config"))
+    let coded = expect(context::with_code(base, "E104"))
+    let spanned = expect(context::with_span(coded, 12, 20))
+    let tagged = expect(context::with_metadata(spanned, "path", "config.nv"))
+    let denied = expect(context::with_code(expect(context::new("permission denied")), "E403"))
+    let merged = chain::merge(tagged, denied)
+    println(rendering::render(merged))
+    println(rendering::render_multiline(merged))
+    let depth = chain::chain_length(merged)
+    println("chain length: {depth}")

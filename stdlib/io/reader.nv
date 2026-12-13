@@ -1,1 +1,229 @@
+//! io/reader — a pure cursor over a `String`.
+//!
+//! A `Reader` remembers a source and a CHARACTER position. `s[i]` indexes
+//! characters while `String.length` counts UTF-8 bytes, so the character count
+//! is computed once at construction and cached in the reader.
+//!
+//! Reads are pure: each one returns a step value holding the payload plus the
+//! advanced reader. Reassign the reader to keep consuming:
+//!
+//!     var r = reader::new("42 apples")
+//!     let step = reader::read_int(r)
+//!     r = step.rest
+//!
+//! Positions are character indices, never byte offsets. No file descriptor or
+//! global state is involved; host input belongs to `stdin`, which this runtime
+//! does not provide yet.
 
+/// A cursor over `source`. Construct with [`new`].
+///
+/// `offset` counts `Char` values; `end` caches the source's character count.
+export struct Reader:
+    source: String
+    offset: Int
+    end: Int
+
+/// The result of [`read_char`].
+export struct CharRead:
+    value: Option<Char>
+    rest: Reader
+
+/// The result of [`read_line`]. `value` excludes the newline (and a CRLF `\r`).
+export struct LineRead:
+    value: Option<String>
+    rest: Reader
+
+/// The result of [`read_word`].
+export struct WordRead:
+    value: Option<String>
+    rest: Reader
+
+/// The result of [`read_while`].
+export struct TextRead:
+    text: String
+    rest: Reader
+
+/// The result of [`read_int`].
+export struct IntRead:
+    value: Result<Int, String>
+    rest: Reader
+
+/// A reader at the start of `source`.
+export fn new(source: String) -> Reader:
+    Reader { source: source, offset: 0, end: reader_char_count(source) }
+
+/// Current character position.
+export fn position(reader: Reader) -> Int:
+    reader.offset
+
+/// Characters left before the end of the source.
+export fn remaining(reader: Reader) -> Int:
+    reader.end - reader.offset
+
+/// True when the reader is at the end of the source.
+export fn eof(reader: Reader) -> Bool:
+    reader.offset >= reader.end
+
+/// The next character without consuming it, or `None` at the end.
+export fn peek(reader: Reader) -> Option<Char>:
+    if reader.offset >= reader.end:
+        None
+    else:
+        Some(reader.source[reader.offset])
+
+/// Consume one character. `value` is `None` at the end, and `rest` is then
+/// unchanged.
+export fn read_char(reader: Reader) -> CharRead:
+    if reader.offset >= reader.end:
+        CharRead { value: None, rest: reader }
+    else:
+        let c = reader.source[reader.offset]
+        let next = Reader { source: reader.source, offset: reader.offset + 1, end: reader.end }
+        CharRead { value: Some(c), rest: next }
+
+/// Consume one line, up to but not including `\n`; a trailing `\r` (CRLF) is
+/// also dropped from the value. `None` means end of input, and `rest` is then
+/// unchanged.
+export fn read_line(reader: Reader) -> LineRead:
+    if reader.offset >= reader.end:
+        LineRead { value: None, rest: reader }
+    else:
+        var stop = reader.offset
+        while stop < reader.end && reader.source[stop] != '\n':
+            stop = stop + 1
+        var line_end = stop
+        if line_end > reader.offset && reader.source[line_end - 1] == '\r':
+            line_end = line_end - 1
+        let line = reader_copy_range(reader.source, reader.offset, line_end); var next = stop
+        if stop < reader.end:
+            next = stop + 1
+        let rest = Reader { source: reader.source, offset: next, end: reader.end }
+        LineRead { value: Some(line), rest: rest }
+
+/// Consume one whitespace-separated word. Leading whitespace is skipped;
+/// `None` means only whitespace remained, and `rest` is then at the end.
+export fn read_word(reader: Reader) -> WordRead:
+    var start = reader.offset
+    while start < reader.end && reader_is_space(reader.source[start]):
+        start = start + 1
+    if start >= reader.end:
+        let rest = Reader { source: reader.source, offset: start, end: reader.end }
+        WordRead { value: None, rest: rest }
+    else:
+        var stop = start
+        while stop < reader.end && reader_is_space(reader.source[stop]) == false:
+            stop = stop + 1
+        let word = reader_copy_range(reader.source, start, stop)
+        let rest = Reader { source: reader.source, offset: stop, end: reader.end }
+        WordRead { value: Some(word), rest: rest }
+
+/// Consume characters while they occur in `accept`. Returns the consumed text
+/// (possibly empty) and the advanced reader.
+export fn read_while(reader: Reader, accept: String) -> TextRead:
+    var stop = reader.offset
+    while stop < reader.end && reader_char_in(reader.source[stop], accept):
+        stop = stop + 1
+    let text = reader_copy_range(reader.source, reader.offset, stop)
+    let rest = Reader { source: reader.source, offset: stop, end: reader.end }
+    TextRead { text: text, rest: rest }
+
+/// Consume an optionally signed decimal integer after skipping whitespace.
+///
+/// The accepted range is the full `Int` range
+/// (`-9223372036854775808..=9223372036854775807`); a magnitude that does not
+/// fit is an error rather than a wrapped value. On success `rest` is after the
+/// last digit; on error `rest` is the original reader, unchanged.
+export fn read_int(reader: Reader) -> IntRead:
+    var i = reader.offset
+    while i < reader.end && reader_is_space(reader.source[i]):
+        i = i + 1
+    let token_start = i + 0; var negative = false
+    if i < reader.end && (reader.source[i] == '-' || reader.source[i] == '+'):
+        negative = reader.source[i] == '-'; i = i + 1
+    var digits = 0; var acc = 0; var overflow = false; let floor = 0 - 922337203685477580
+    while i < reader.end:
+        let d = reader_digit_value(reader.source[i])
+        if d < 0:
+            break
+        if acc < floor || acc == floor && d > 8:
+            overflow = true
+        else:
+            acc = acc * 10 - d
+        digits = digits + 1; i = i + 1
+    let minimum = 0 - 9223372036854775807 - 1
+    if digits == 0:
+        IntRead { value: Err("read_int: expected a digit at position {token_start}"), rest: reader }
+    else:
+        if overflow || negative == false && acc == minimum:
+            IntRead { value: Err("read_int: integer out of range at position {token_start}"), rest: reader }
+        else:
+            let rest = Reader { source: reader.source, offset: i, end: reader.end }
+            if negative:
+                IntRead { value: Ok(acc), rest: rest }
+            else:
+                IntRead { value: Ok(0 - acc), rest: rest }
+
+/// INTERNAL — number of `Char` values in `text`.
+///
+/// Exported only because the linker drops private items of dependency files.
+export fn reader_char_count(text: String) -> Int:
+    var index = 0; var bytes = 0
+    while bytes < text.length:
+        let c = text[index]; let width = "{c}".length; bytes = bytes + width; index = index + 1
+    index
+
+/// INTERNAL — the character range `[start, stop)` as a fresh string.
+export fn reader_copy_range(text: String, start: Int, stop: Int) -> String:
+    var out = ""; var i = start
+    while i < stop:
+        let c = text[i]; let piece = "{c}"; out = out + piece; i = i + 1
+    out
+
+/// INTERNAL — true for space, tab, newline and carriage return.
+export fn reader_is_space(c: Char) -> Bool:
+    c == ' ' || c == '\t' || c == '\n' || c == '\r'
+
+/// INTERNAL — true when `c` occurs in `set`.
+export fn reader_char_in(c: Char, set: String) -> Bool:
+    var i = 0; var found = false; var bytes = 0
+    while bytes < set.length:
+        let candidate = set[i]; let width = "{candidate}".length
+        if candidate == c:
+            found = true
+        bytes = bytes + width; i = i + 1
+    found
+
+/// INTERNAL — value of an ASCII digit, or -1. The language has no
+/// `char -> Int` conversion, so the ten literals are matched explicitly.
+export fn reader_digit_value(c: Char) -> Int:
+    if c == '0':
+        0
+    else:
+        if c == '1':
+            1
+        else:
+            if c == '2':
+                2
+            else:
+                if c == '3':
+                    3
+                else:
+                    if c == '4':
+                        4
+                    else:
+                        if c == '5':
+                            5
+                        else:
+                            if c == '6':
+                                6
+                            else:
+                                if c == '7':
+                                    7
+                                else:
+                                    if c == '8':
+                                        8
+                                    else:
+                                        if c == '9':
+                                            9
+                                        else:
+                                            0 - 1

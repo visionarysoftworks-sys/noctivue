@@ -1,13 +1,25 @@
 //! math/basic — small, source-level integer helpers.
 //!
 //! These functions use the language's ordinary `Int` operations; they do
-//! not provide checked or arbitrary-precision arithmetic. For functions
-//! whose result can exceed `Int`, callers must keep the exact result
-//! representable. Overflow behavior is not part of this module's contract.
+//! not provide arbitrary-precision arithmetic. `Int` is signed 64-bit and
+//! overflow behavior is not promised to wrap, so the functions whose
+//! result can exceed `Int` either document that the exact result must be
+//! representable or ship a checked twin returning `Result<Int, String>`
+//! (`mul_checked`, `pow_int_checked`, `factorial_checked`).
+//!
+//! The signed range is exposed by `int_max()` / `int_min()`.
 
-/// Absolute value. The exact result must be representable as an `Int`.
-/// `Native: yes`
-fn abs(x: Int) -> Int:
+/// Largest value an `Int` can hold, 2^63 - 1.
+export fn int_max() -> Int:
+    9223372036854775807
+
+/// Smallest value an `Int` can hold, -2^63.
+export fn int_min() -> Int:
+    0 - int_max() - 1
+
+/// Absolute value. The exact result must be representable as an `Int`
+/// (`abs(int_min())` overflows). `Native: yes`
+export fn abs(x: Int) -> Int:
     if x < 0:
         0 - x
     else:
@@ -15,7 +27,7 @@ fn abs(x: Int) -> Int:
 
 /// The smaller of `a` and `b`.
 /// `Native: yes`
-fn min_int(a: Int, b: Int) -> Int:
+export fn min_int(a: Int, b: Int) -> Int:
     if a < b:
         a
     else:
@@ -23,16 +35,44 @@ fn min_int(a: Int, b: Int) -> Int:
 
 /// The larger of `a` and `b`.
 /// `Native: yes`
-fn max_int(a: Int, b: Int) -> Int:
+export fn max_int(a: Int, b: Int) -> Int:
     if a > b:
         a
     else:
         b
 
+/// Smallest element of `xs`, or `None` when `xs` is empty.
+///
+/// Absence is not an error (stdlib/SPEC.md E2). `Native: loop`
+export fn min_of(xs: [Int]) -> Option<Int>:
+    if xs.length == 0:
+        None
+    else:
+        var best = xs[0]; var i = 1
+        while i < xs.length:
+            if xs[i] < best:
+                best = xs[i]
+            i = i + 1
+        Some(best)
+
+/// Largest element of `xs`, or `None` when `xs` is empty.
+///
+/// Absence is not an error (stdlib/SPEC.md E2). `Native: loop`
+export fn max_of(xs: [Int]) -> Option<Int>:
+    if xs.length == 0:
+        None
+    else:
+        var best = xs[0]; var i = 1
+        while i < xs.length:
+            if xs[i] > best:
+                best = xs[i]
+            i = i + 1
+        Some(best)
+
 /// Clamp `v` to the inclusive interval `[lo, hi]`.
 ///
 /// Panics when `lo > hi` (a violated precondition). `Native: yes`
-fn clamp_int(v: Int, lo: Int, hi: Int) -> Int:
+export fn clamp_int(v: Int, lo: Int, hi: Int) -> Int:
     if lo > hi:
         panic("clamp_int: lo > hi")
     var result = v
@@ -42,12 +82,57 @@ fn clamp_int(v: Int, lo: Int, hi: Int) -> Int:
         result = hi
     result
 
+/// Checked `a * b` over the signed 64-bit `Int` range.
+///
+/// Returns `Err` instead of relying on overflow behavior. Exported as an
+/// internal building block of `pow_int_checked`/`factorial_checked`; it is
+/// also useful on its own. `Native: loop`
+export fn mul_checked(a: Int, b: Int) -> Result<Int, String>:
+    if a == 0 || b == 0:
+        Ok(0)
+    else:
+        if a == 0 - 1:
+            if b == int_min():
+                Err("mul_checked: overflow")
+            else:
+                Ok(0 - b)
+        else:
+            if b == 0 - 1:
+                if a == int_min():
+                    Err("mul_checked: overflow")
+                else:
+                    Ok(0 - a)
+            else:
+                let hi = int_max(); let lo = int_min()
+                if a > 0:
+                    if b > 0:
+                        if a > hi / b:
+                            Err("mul_checked: overflow")
+                        else:
+                            Ok(a * b)
+                    else:
+                        if b < lo / a:
+                            Err("mul_checked: overflow")
+                        else:
+                            Ok(a * b)
+                else:
+                    if b > 0:
+                        if a < lo / b:
+                            Err("mul_checked: overflow")
+                        else:
+                            Ok(a * b)
+                    else:
+                        if b < hi / a:
+                            Err("mul_checked: overflow")
+                        else:
+                            Ok(a * b)
+
 /// Raise `base` to a non-negative integer power.
 ///
 /// `pow_int(x, 0)` is `1`, including when `x` is zero. Panics when
-/// `exp < 0`; the exact result must be representable as an `Int`.
-/// `Native: loop`
-fn pow_int(base: Int, exp: Int) -> Int:
+/// `exp < 0`; the exact result must be representable as an `Int` (see
+/// `pow_int_checked` when that is not known). `Native: loop`
+export fn pow_int(base: Int, exp: Int) -> Int:
     if exp < 0:
         panic("pow_int: negative exponent")
     else:
@@ -60,11 +145,40 @@ fn pow_int(base: Int, exp: Int) -> Int:
                 factor = factor * factor
         result
 
+/// Overflow-checked `base` raised to `exp`.
+///
+/// `Ok(1)` for any `base` when `exp` is zero. `Err` when `exp < 0` or
+/// when the exact result does not fit in an `Int`. `Native: loop`
+export fn pow_int_checked(base: Int, exp: Int) -> Result<Int, String>:
+    if exp < 0:
+        Err("pow_int_checked: negative exponent")
+    else:
+        var result = 1; var factor = base; var e = exp; var failure = ""
+        while e > 0 && failure == "":
+            if e % 2 == 1:
+                match mul_checked(result, factor):
+                    Ok(value):
+                        result = value
+                    Err(message):
+                        failure = message
+            if failure == "":
+                e = e / 2
+                if e > 0:
+                    match mul_checked(factor, factor):
+                        Ok(value):
+                            factor = value
+                        Err(message):
+                            failure = message
+        if failure == "":
+            Ok(result)
+        else:
+            Err(failure)
+
 /// Greatest common divisor, returned non-negative; `gcd(0, 0)` is `0`.
 ///
 /// The exact result must be representable as an `Int`. Negative operands
 /// are supported without first taking their absolute values. `Native: loop`
-fn gcd(a: Int, b: Int) -> Int:
+export fn gcd(a: Int, b: Int) -> Int:
     var x = a; var y = b
     while y != 0:
         if y == 0 - 1:
@@ -78,18 +192,18 @@ fn gcd(a: Int, b: Int) -> Int:
 
 /// Whether `x` is divisible by two, including for negative integers.
 /// `Native: yes`
-fn is_even(x: Int) -> Bool:
+export fn is_even(x: Int) -> Bool:
     x % 2 == 0
 
 /// Whether `x` is not divisible by two, including for negative integers.
 /// `Native: yes`
-fn is_odd(x: Int) -> Bool:
+export fn is_odd(x: Int) -> Bool:
     x % 2 != 0
 
 /// Absolute difference between `a` and `b`.
 ///
 /// The exact difference must be representable as an `Int`. `Native: yes`
-fn abs_diff(a: Int, b: Int) -> Int:
+export fn abs_diff(a: Int, b: Int) -> Int:
     if a > b:
         a - b
     else:
@@ -97,7 +211,7 @@ fn abs_diff(a: Int, b: Int) -> Int:
 
 /// Return `1` for positive values, `-1` for negative values, and `0` for zero.
 /// `Native: yes`
-fn sign(x: Int) -> Int:
+export fn sign(x: Int) -> Int:
     var result = 0
     if x > 0:
         result = 1
@@ -107,9 +221,9 @@ fn sign(x: Int) -> Int:
 
 /// Factorial, with `factorial(0) = factorial(1) = 1`.
 ///
-/// Panics when `n < 0`. The exact result must be representable as an `Int`.
-/// `Native: loop`
-fn factorial(n: Int) -> Int:
+/// Panics when `n < 0`. The exact result must be representable as an `Int`
+/// (see `factorial_checked` when that is not known). `Native: loop`
+export fn factorial(n: Int) -> Int:
     if n < 0:
         panic("factorial: negative input")
     else:
@@ -118,11 +232,32 @@ fn factorial(n: Int) -> Int:
             result = result * i; i = i + 1
         result
 
+/// Overflow-checked factorial, with `factorial_checked(0) == Ok(1)`.
+///
+/// `Err` when `n < 0` or the exact result does not fit in an `Int`
+/// (`20!` fits, `21!` does not). `Native: loop`
+export fn factorial_checked(n: Int) -> Result<Int, String>:
+    if n < 0:
+        Err("factorial_checked: negative input")
+    else:
+        var result = 1; var i = 2; var failure = ""
+        while i <= n && failure == "":
+            match mul_checked(result, i):
+                Ok(value):
+                    result = value
+                Err(message):
+                    failure = message
+            i = i + 1
+        if failure == "":
+            Ok(result)
+        else:
+            Err(failure)
+
 /// Fibonacci sequence with `fibonacci(0) = 0` and `fibonacci(1) = 1`.
 ///
 /// Panics when `n < 0`. The exact result must be representable as an `Int`.
 /// `Native: loop`
-fn fibonacci(n: Int) -> Int:
+export fn fibonacci(n: Int) -> Int:
     if n < 0:
         panic("fibonacci: negative input")
     if n == 0:
@@ -138,7 +273,7 @@ fn fibonacci(n: Int) -> Int:
 /// Values below two are not prime. The divisor bound uses division rather
 /// than `d * d`, avoiding an overflowing square for large positive inputs.
 /// `Native: loop`
-fn is_prime(n: Int) -> Bool:
+export fn is_prime(n: Int) -> Bool:
     var prime = n % 2 != 0; var limit = n
     if n < 2:
         prime = false; limit = 0
@@ -154,12 +289,28 @@ fn is_prime(n: Int) -> Bool:
             d = d + 2
     prime
 
+/// Smallest prime strictly greater than `n`.
+///
+/// `next_prime(n)` is `2` for every `n < 2`. Panics when no larger prime
+/// fits in an `Int`: 9223372036854775783 is the largest prime below 2^63,
+/// so there is nothing to return at or above it. `Native: loop`
+export fn next_prime(n: Int) -> Int:
+    if n < 2:
+        2
+    else:
+        if n >= 9223372036854775783:
+            panic("next_prime: no larger prime fits in Int")
+        var candidate = n + 1
+        while is_prime(candidate) == false:
+            candidate = candidate + 1
+        candidate
+
 /// Least common multiple, returned non-negative; zero if either input is zero.
 ///
 /// The exact result must be representable as an `Int`. Division by the
 /// greatest common divisor precedes multiplication to avoid an unnecessary
 /// oversized intermediate. `Native: loop`
-fn lcm(a: Int, b: Int) -> Int:
+export fn lcm(a: Int, b: Int) -> Int:
     let g = gcd(a, b)
     if g == 0:
         0

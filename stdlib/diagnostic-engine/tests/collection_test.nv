@@ -1,0 +1,93 @@
+//! Collection: stable append, counting, filtering and deterministic
+//! ordering (including stability for equal keys).
+
+import collection
+import diagnostic
+import severity
+
+fn make(level: severity::Severity, code: String, message: String, start: Int) -> diagnostic::Diagnostic:
+    match diagnostic::diagnostic(level, code, message, start, start + 1):
+        Ok(d): d
+        Err(e): panic("build {code}: {e}")
+
+fn expect_codes(items: [diagnostic::Diagnostic], wanted: String):
+    var out = ""
+    for item in items:
+        if out.length > 0:
+            out = out + ","
+        out = out + item.code
+    assert(out == wanted, "codes: expected {wanted}, got {out}")
+
+fn main():
+    let e1 = make(severity::Error, "E1", "first error", 20)
+    let w1 = make(severity::Warning, "W1", "a warning", 1)
+    let n1 = make(severity::Note, "N1", "a note", 5)
+
+    // Stable append.
+    var items: [diagnostic::Diagnostic] = []
+    items = collection::emit(items, e1)
+    items = collection::emit(items, w1)
+    items = collection::emit(items, n1)
+    expect_codes(items, "E1,W1,N1")
+
+    // Counting by severity.
+    assert(collection::count_by_severity(items, severity::Error) == 1, "one error")
+    assert(collection::count_by_severity(items, severity::Warning) == 1, "one warning")
+    assert(collection::count_by_severity(items, severity::Note) == 1, "one note")
+    assert(collection::count_by_severity(items, severity::Help) == 0, "no help")
+    assert(collection::has_errors(items), "has errors")
+
+    let notes_only = collection::filter_by_severity(items, severity::Note)
+    expect_codes(notes_only, "N1")
+    let help_only = collection::filter_by_severity(items, severity::Help)
+    assert(help_only.length == 0, "no help entries")
+    assert(collection::has_errors(help_only) == false, "no errors in an empty list")
+
+    // Deterministic order: severity rank descending, then span start,
+    // then code, then message.
+    let a = make(severity::Error, "E2", "later error", 20)
+    let b = make(severity::Note, "N1", "a note", 5)
+    let c = make(severity::Error, "E1", "span ten", 10)
+    let d = make(severity::Warning, "W1", "a warning", 1)
+    let e = make(severity::Error, "E0", "zzz", 10)
+    let f = make(severity::Error, "E0", "aaa", 10)
+
+    var unsorted: [diagnostic::Diagnostic] = []
+    unsorted = collection::emit(unsorted, a)
+    unsorted = collection::emit(unsorted, b)
+    unsorted = collection::emit(unsorted, c)
+    unsorted = collection::emit(unsorted, d)
+    unsorted = collection::emit(unsorted, e)
+    unsorted = collection::emit(unsorted, f)
+
+    let sorted = collection::sort_deterministic(unsorted)
+    expect_codes(sorted, "E0,E0,E1,E2,W1,N1")
+    // Same code E0: "aaa" sorts before "zzz".
+    assert(sorted[0].message == "aaa", "message tiebreak first")
+    assert(sorted[1].message == "zzz", "message tiebreak second")
+    assert(sorted[2].code == "E1", "span tiebreak after code")
+
+    // The input list is not mutated by the sort.
+    expect_codes(unsorted, "E2,N1,E1,W1,E0,E0")
+
+    // Stability: equal keys keep insertion order. The second E0/aaa record
+    // carries a label, so the two are distinguishable despite equal keys.
+    let plain = make(severity::Error, "E9", "same", 3)
+    let mark = diagnostic::Label { start: 3, end: 4, message: "marked" }
+    let marked = diagnostic::with_label(plain, mark)
+    var ties: [diagnostic::Diagnostic] = []
+    ties = collection::emit(ties, plain)
+    ties = collection::emit(ties, marked)
+    let stable = collection::sort_deterministic(ties)
+    assert(stable.length == 2, "two ties")
+    assert(stable[0].labels.length == 0, "first tie stays first")
+    assert(stable[1].labels.length == 1, "second tie stays second")
+
+    // Sorting an empty list is empty, and one element is already sorted.
+    var none: [diagnostic::Diagnostic] = []
+    let sorted_none = collection::sort_deterministic(none)
+    assert(sorted_none.length == 0, "empty sorts to empty")
+    var one: [diagnostic::Diagnostic] = []
+    one = collection::emit(one, e1)
+    let sorted_one = collection::sort_deterministic(one)
+    expect_codes(sorted_one, "E1")

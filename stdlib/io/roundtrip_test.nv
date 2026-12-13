@@ -1,0 +1,23 @@
+//! Round trip: what `writer` produces, `reader` consumes.
+
+import reader
+import writer
+
+fn main():
+    var w = writer::new(); w = writer::write_line(w, "alpha 1"); w = writer::write_line(w, "beta 2")
+    w = writer::write_text(w, "gamma 3"); let text = writer::contents(w); var r = reader::new(text)
+    r = expect_line(r, "alpha 1"); r = expect_line(r, "beta 2"); r = expect_line(r, "gamma 3")
+    assert(reader::eof(r), "all written text was read"); let f = writer::flush(w)
+    let fresh = reader::new(f.contents); let word = reader::read_word(fresh)
+    match word.value:
+        Some(w1): assert(w1 == "alpha", "flush contents start with the first word")
+        None: assert(false, "flush contents should not be empty")
+    assert(writer::is_empty(f.writer), "flush leaves an empty writer")
+    println("roundtrip_test: ok")
+
+fn expect_line(r: reader::Reader, want: String) -> reader::Reader:
+    let step = reader::read_line(r); let rest = step.rest
+    match step.value:
+        Some(line): assert(line == want, "expected {want}, got {line}")
+        None: assert(false, "expected {want}, got end of input")
+    rest

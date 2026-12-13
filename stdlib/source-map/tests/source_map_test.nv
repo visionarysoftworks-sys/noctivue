@@ -1,0 +1,132 @@
+//! SourceMap contract: sorted insert, overlap rejection, boundary offsets,
+//! gaps, and entry counting.
+
+import mapping
+import source_map
+
+fn make(gs: Int, ge: Int, os: Int) -> mapping::Mapping:
+    match mapping::make_mapping(gs, ge, os, "app.nv"):
+        Ok(value): value
+        Err(e): panic("expected a valid mapping: {e}")
+
+fn expect_added(map: source_map::SourceMap, entry: mapping::Mapping) -> source_map::SourceMap:
+    match source_map::add_mapping(map, entry):
+        Ok(next): next
+        Err(e): panic("expected the mapping to be added: {e}")
+
+fn build(entries: [mapping::Mapping]) -> source_map::SourceMap:
+    var map = source_map::empty_map()
+    for entry in entries:
+        map = expect_added(map, entry)
+    map
+
+fn starts(map: source_map::SourceMap) -> [Int]:
+    var out: [Int] = []
+    for entry in source_map::entries(map):
+        out = list_append_builtin(out, entry.generated_start)
+    out
+
+fn test_empty():
+    let map = source_map::empty_map()
+    assert(source_map::mapping_count(map) == 0, "empty has no mappings")
+    assert(source_map::entries(map).length == 0, "empty entries")
+    match source_map::lookup(map, 0):
+        Some(_): panic("empty map must not resolve")
+        None: assert(true, "empty map returns None")
+
+fn test_sorting():
+    let map = build([make(20, 30, 200), make(0, 10, 100), make(10, 20, 150)])
+    assert(source_map::mapping_count(map) == 3, "three mappings"); let order = starts(map)
+    assert(order[0] == 0, "sorted first"); assert(order[1] == 10, "sorted second")
+    assert(order[2] == 20, "sorted third")
+    match source_map::lookup(map, 15):
+        Some(entry): assert(entry.original_start == 150, "lookup finds the sorted middle")
+        None: panic("middle must resolve")
+
+fn test_overlap_rejection():
+    let map = build([make(0, 10, 0)])
+    match source_map::add_mapping(map, make(5, 15, 0)):
+        Ok(_): panic("overlapping mapping must be rejected")
+        Err(e): assert(e.length > 0, "overlap error has a message")
+    match source_map::add_mapping(map, make(2, 3, 0)):
+        Ok(_): panic("contained mapping must be rejected")
+        Err(_): assert(true, "contained overlap rejected")
+    match source_map::add_mapping(map, make(9, 11, 0)):
+        Ok(_): panic("crossing mapping must be rejected")
+        Err(_): assert(true, "crossing overlap rejected")
+    let touching = expect_added(map, make(10, 20, 20))
+    assert(source_map::mapping_count(touching) == 2, "touching is accepted")
+    let empty_at_start = expect_added(map, make(0, 0, 0))
+    assert(source_map::mapping_count(empty_at_start) == 2, "an empty range at the boundary is accepted")
+
+fn test_inverted_and_negative():
+    match mapping::make_mapping(10, 5, 0, "a.nv"):
+        Ok(_): panic("inverted range must be rejected")
+        Err(_): assert(true, "inverted rejected")
+    match mapping::make_mapping(-1, 5, 0, "a.nv"):
+        Ok(_): panic("negative start must be rejected")
+        Err(_): assert(true, "negative rejected")
+
+fn test_boundaries():
+    let map = build([make(10, 20, 100)])
+    match source_map::lookup(map, 9):
+        Some(_): panic("before the range must miss")
+        None: assert(true, "before misses")
+    match source_map::lookup(map, 10):
+        Some(entry): assert(entry.original_start == 100, "start is inclusive")
+        None: panic("start must resolve")
+    match source_map::lookup(map, 19):
+        Some(entry): assert(entry.original_start == 100, "last offset resolves")
+        None: panic("last offset must resolve")
+    match source_map::lookup(map, 20):
+        Some(_): panic("end is exclusive")
+        None: assert(true, "end is exclusive")
+    match source_map::lookup(map, 21):
+        Some(_): panic("after the range must miss")
+        None: assert(true, "after misses")
+
+fn test_gaps():
+    let map = build([make(0, 5, 0), make(10, 15, 5)])
+    match source_map::lookup(map, 7):
+        Some(_): panic("a gap must return None")
+        None: assert(true, "gap returns None")
+    match source_map::lookup(map, 5):
+        Some(_): panic("touching the end of one range must miss")
+        None: assert(true, "range end is a gap")
+    match source_map::lookup(map, 10):
+        Some(_): assert(true, "next range starts")
+        None: panic("next range must start at 10")
+
+fn test_origin_and_file():
+    let map = build([make(10, 20, 100)])
+    match source_map::origin_of(map, 10):
+        Some(origin): assert(origin == 100, "origin at start")
+        None: panic("origin at start must resolve")
+    match source_map::origin_of(map, 15):
+        Some(origin): assert(origin == 105, "origin is projected inside the mapping")
+        None: panic("origin in the middle must resolve")
+    match source_map::origin_of(map, 20):
+        Some(_): panic("origin past the end must miss")
+        None: assert(true, "origin past the end misses")
+    match source_map::file_of(map, 12):
+        Some(name): assert(name == "app.nv", "file at offset")
+        None: panic("file must resolve")
+    match source_map::file_of(map, 1):
+        Some(_): panic("file before the mapping must miss")
+        None: assert(true, "file before misses")
+
+fn test_empty_mapping():
+    let map = build([make(5, 5, 0)])
+    match source_map::lookup(map, 5):
+        Some(_): panic("an empty mapping contains no offset")
+        None: assert(true, "empty mapping never matches")
+    let both = expect_added(map, make(5, 10, 3))
+    assert(source_map::mapping_count(both) == 2, "empty does not block a real range")
+    match source_map::lookup(both, 5):
+        Some(entry): assert(entry.original_start == 3, "the non-empty mapping answers")
+        None: panic("non-empty mapping must answer")
+
+fn main():
+    test_empty(); test_sorting(); test_overlap_rejection(); test_inverted_and_negative()
+    test_boundaries(); test_gaps(); test_origin_and_file(); test_empty_mapping()
+    println("source_map tests passed")

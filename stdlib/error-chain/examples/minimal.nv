@@ -1,0 +1,32 @@
+//! Minimal `error-chain` tour. Run from the package directory:
+//!
+//!     noct run examples/minimal.nv
+
+import chain
+import render
+
+fn push_or_panic(value: chain::ErrorChain, message: String, code: String) -> chain::ErrorChain:
+    match chain::push(value, message, code):
+        Ok(next): next
+        Err(e): panic("push failed: {e}")
+
+fn main():
+    let root = push_or_panic(chain::empty(), "disk full", "E_IO")
+    let cache = push_or_panic(root, "writing cache", "E_CACHE")
+    let document = push_or_panic(cache, "saving document", "E_DOC")
+    let count = chain::length(document)
+    println("layers: {count}")
+    match chain::root_cause(document):
+        Some(layer): println("root cause: {layer.message} ({layer.code})")
+        None: println("root cause: none")
+    match chain::outermost(document):
+        Some(layer): println("outermost: {layer.message} ({layer.code})")
+        None: println("outermost: none")
+    println("render:")
+    println(render::render(document))
+    println("inline:")
+    println(render::render_inline(document))
+    let bounded = chain::truncate(document, 2)
+    let bounded_count = chain::length(bounded)
+    println("truncated layers: {bounded_count}")
+    println(render::render(bounded))

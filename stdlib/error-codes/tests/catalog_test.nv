@@ -1,0 +1,58 @@
+//! Catalog contract: every known example parses and has a name; lookup
+//! rejects unknown text and unknown codes.
+
+import catalog
+import code
+
+fn test_examples():
+    let examples = catalog::known_examples()
+    assert(examples.length == catalog::known_count(), "count matches the list")
+    assert(examples.length > 0, "the catalog is not empty")
+    var i = 0
+    while i < examples.length:
+        let text = examples[i]
+        match catalog::lookup_name_text(text):
+            Some(name):
+                assert(name.length > 0, "name of {text} is not empty")
+            None:
+                assert(false, "no name for known example {text}")
+        match code::parse(text):
+            Ok(_):
+                assert(true, "known example parses")
+            Err(e):
+                assert(false, "known example {text} does not parse: {e}")
+        var j = i + 1
+        while j < examples.length:
+            assert(examples[i] != examples[j], "duplicate known example")
+            j = j + 1
+        i = i + 1
+    println("examples: ok")
+
+fn test_lookup():
+    match catalog::lookup_name_text("E0200"):
+        Some(name):
+            assert(name == "typecheck: type mismatch", "E0200 is a type mismatch")
+        None:
+            assert(false, "E0200 is in the catalog")
+    match catalog::lookup_name_text("E0310"):
+        Some(name):
+            assert(name == "borrowck: use after move", "E0310 is use after move")
+        None:
+            assert(false, "E0310 is in the catalog")
+    match catalog::lookup_name_text("not a code"):
+        Some(_):
+            assert(false, "garbage has no name")
+        None:
+            assert(true, "garbage is rejected")
+    let unknown = code::ErrorCode { domain: "user", number: 3000 }
+    match catalog::lookup_name(unknown):
+        Some(_):
+            assert(false, "E3000 is not in the catalog")
+        None:
+            assert(true, "unknown code has no name")
+    println("lookup: ok")
+
+fn main():
+    test_examples()
+    test_lookup()
+    println("catalog tests passed")

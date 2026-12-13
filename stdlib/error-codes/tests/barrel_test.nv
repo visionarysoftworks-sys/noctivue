@@ -1,0 +1,30 @@
+//! Barrel contract: `lib/main.nv` exposes the flat items and the module
+//! namespaces, so a consumer can use either spelling.
+
+import main
+
+fn main():
+    match parse("E0200"):
+        Ok(candidate):
+            let shown = format(candidate)
+            assert(shown == "E0200", "flat format")
+            let name = domain_of(candidate)
+            assert(name == "language", "flat domain_of")
+            let number = number_of(candidate)
+            assert(number == 200, "flat number_of")
+        Err(e):
+            assert(false, "barrel parse failed: {e}")
+    match main::code::parse("E1000"):
+        Ok(candidate):
+            let name = main::domain::name_for_number(candidate.number)
+            assert(name == "runtime", "nested namespace ownership")
+        Err(e):
+            assert(false, "nested parse failed: {e}")
+    assert(main::is_reserved_domain("user"), "flat domain predicate")
+    assert(main::domain::is_reserved_domain("package"), "nested domain predicate")
+    let pkg = main::api::package_name()
+    assert(pkg == "error-codes", "package name through the barrel")
+    let caps = main::api::capabilities()
+    let count = main::api::capability_count()
+    assert(caps.length == count, "capability count")
+    println("barrel: ok")

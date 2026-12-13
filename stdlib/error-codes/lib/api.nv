@@ -1,8 +1,5 @@
-//! Error Codes - declared foundation surface.
-//!
-//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
-//! planned primitive list; implementations land here module by module and the
-//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+//! error_codes/api - package metadata and the implemented primitive
+//! surface. The contract is frozen in `docs/STDLIB_FOUNDATION.md`.
 
 export fn package_name() -> String:
     "error-codes"
@@ -10,15 +7,17 @@ export fn package_name() -> String:
 export fn package_priority() -> String:
     "P0 - Launch critical"
 
-/// Planned primitives, in contract order.
+/// Implemented primitives, in contract order.
 export fn capabilities() -> [String]:
     [
-        "ErrorCode",
-        "parse / format",
-        "domain_of (language, runtime, package, user)",
-        "is_valid",
-        "range constants",
-        "next_in_domain"
+        "ErrorCode \{ domain: String, number: Int \}",
+        "parse / format / from_number",
+        "domain_of / number_of",
+        "is_valid / is_valid_text / is_reserved_domain",
+        "language / runtime / package / user min and max",
+        "next_in_domain (overflow-safe)",
+        "compare / equals",
+        "known_examples / lookup_name"
     ]
 
 export fn capability_count() -> Int:

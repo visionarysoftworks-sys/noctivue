@@ -1,0 +1,68 @@
+//! `next_in_domain`: increments within a domain and refuses to overflow.
+
+import code
+
+fn parse_or_panic(text: String) -> code::ErrorCode:
+    match code::parse(text):
+        Ok(candidate): candidate
+        Err(e): panic("expected {text} to parse: {e}")
+
+fn expect_next(text: String, want: String):
+    let start = parse_or_panic(text)
+    match code::next_in_domain(start):
+        Ok(advanced):
+            let rendered = code::format(advanced)
+            assert(rendered == want, "next of {text} is {rendered}, want {want}")
+        Err(e):
+            assert(false, "expected {text} to advance: {e}")
+
+fn expect_overflow(text: String):
+    let start = parse_or_panic(text)
+    match code::next_in_domain(start):
+        Ok(advanced):
+            let rendered = code::format(advanced)
+            assert(false, "expected {text} to overflow, got {rendered}")
+        Err(e):
+            assert(e.length > 0, "overflow message is not empty")
+
+fn test_increments():
+    expect_next("E0000", "E0001")
+    expect_next("E0001", "E0002")
+    expect_next("E0100", "E0101")
+    expect_next("E0998", "E0999")
+    expect_next("E1000", "E1001")
+    expect_next("E1998", "E1999")
+    expect_next("E2000", "E2001")
+    expect_next("E2998", "E2999")
+    expect_next("E3000", "E3001")
+    expect_next("E3998", "E3999")
+    println("increments: ok")
+
+fn test_overflow():
+    expect_overflow("E0999")
+    expect_overflow("E1999")
+    expect_overflow("E2999")
+    expect_overflow("E3999")
+    println("overflow at max: ok")
+
+fn test_invalid_input():
+    let mismatch = code::ErrorCode { domain: "language", number: 1000 }
+    match code::next_in_domain(mismatch):
+        Ok(advanced):
+            let rendered = code::format(advanced)
+            assert(false, "expected a mismatch to be refused, got {rendered}")
+        Err(e):
+            assert(e.length > 0, "invalid-code message is not empty")
+    let out_of_range = code::ErrorCode { domain: "language", number: 10000 }
+    match code::next_in_domain(out_of_range):
+        Ok(_):
+            assert(false, "expected an out-of-range code to be refused")
+        Err(e):
+            assert(e.length > 0, "out-of-range message is not empty")
+    println("invalid input: ok")
+
+fn main():
+    test_increments()
+    test_overflow()
+    test_invalid_input()
+    println("next tests passed")

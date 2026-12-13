@@ -1,0 +1,155 @@
+//! domain - the reserved error-code domains and their numeric ranges.
+//!
+//! A canonical code is `E` followed by exactly four digits, so the
+//! numeric field spans `0000..9999`. Four thousand numbers are reserved,
+//! one thousand per domain, in a fixed order:
+//!
+//! | domain   | range         |
+//! |----------|---------------|
+//! | language | E0000 - E0999 |
+//! | runtime  | E1000 - E1999 |
+//! | package  | E2000 - E2999 |
+//! | user     | E3000 - E3999 |
+//!
+//! `E4000` - `E9999` are unassigned: well-formed spellings that no domain
+//! owns. `code::parse` rejects them instead of inventing a domain, which
+//! is what makes "unknown domain" a real error rather than a silent
+//! fallback.
+//!
+//! The ranges are FUNCTIONS, not constants, because the language has no
+//! module constants. The compiler's real diagnostics (`E0001` lexer,
+//! `E0101` module resolution, `E0200` type mismatch, `E0310` borrowck,
+//! ...) all start with a zero digit and therefore belong to `language`.
+
+/// Number of reserved domains.
+export fn domain_count() -> Int:
+    4
+
+/// Reserved domain names, in canonical order.
+export fn domain_names() -> [String]:
+    ["language", "runtime", "package", "user"]
+
+/// True when `name` is one of the four reserved domain names.
+///
+/// Exact and case-sensitive: `"Language"` and `"user "` are not reserved.
+export fn is_reserved_domain(name: String) -> Bool:
+    if name == "language":
+        true
+    else:
+        if name == "runtime":
+            true
+        else:
+            if name == "package":
+                true
+            else:
+                name == "user"
+
+/// Sort rank of a domain name: language 0, runtime 1, package 2, user 3.
+/// Anything else (including the `"unknown"` placeholder) ranks 4, so an
+/// unknown domain sorts after every reserved one deterministically.
+export fn rank(name: String) -> Int:
+    if name == "language":
+        0
+    else:
+        if name == "runtime":
+            1
+        else:
+            if name == "package":
+                2
+            else:
+                if name == "user":
+                    3
+                else:
+                    4
+
+/// Domain that owns `number`, or `"unknown"` outside `0..3999`.
+export fn name_for_number(number: Int) -> String:
+    if number < 0:
+        "unknown"
+    else:
+        if number <= language_max():
+            "language"
+        else:
+            if number <= runtime_max():
+                "runtime"
+            else:
+                if number <= package_max():
+                    "package"
+                else:
+                    if number <= user_max():
+                        "user"
+                    else:
+                        "unknown"
+
+/// First number reserved for the language domain.
+export fn language_min() -> Int:
+    0
+
+/// Last number reserved for the language domain.
+export fn language_max() -> Int:
+    999
+
+/// First number reserved for the runtime domain.
+export fn runtime_min() -> Int:
+    1000
+
+/// Last number reserved for the runtime domain.
+export fn runtime_max() -> Int:
+    1999
+
+/// First number reserved for the package domain.
+export fn package_min() -> Int:
+    2000
+
+/// Last number reserved for the package domain.
+export fn package_max() -> Int:
+    2999
+
+/// First number reserved for the user domain.
+export fn user_min() -> Int:
+    3000
+
+/// Last number reserved for the user domain.
+export fn user_max() -> Int:
+    3999
+
+/// Lower bound of a reserved domain, or -1 when `name` is not reserved.
+export fn min_for_name(name: String) -> Int:
+    if name == "language":
+        language_min()
+    else:
+        if name == "runtime":
+            runtime_min()
+        else:
+            if name == "package":
+                package_min()
+            else:
+                if name == "user":
+                    user_min()
+                else:
+                    0 - 1
+
+/// Upper bound of a reserved domain, or -1 when `name` is not reserved.
+export fn max_for_name(name: String) -> Int:
+    if name == "language":
+        language_max()
+    else:
+        if name == "runtime":
+            runtime_max()
+        else:
+            if name == "package":
+                package_max()
+            else:
+                if name == "user":
+                    user_max()
+                else:
+                    0 - 1
+
+/// True when `number` lies in the reserved range of the named domain.
+export fn contains_number(name: String, number: Int) -> Bool:
+    let low = min_for_name(name)
+    let high = max_for_name(name)
+    if low < 0:
+        false
+    else:
+        number >= low && number <= high

@@ -1,0 +1,165 @@
+//! ErrorChain contract: ordering, push/pop, empty errors, truncation,
+//! find, render stability, duplicate codes.
+
+import chain
+import render
+
+fn expect_ok(result: Result<chain::ErrorChain, String>) -> chain::ErrorChain:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected an Ok chain: {e}")
+
+fn expect_err(result: Result<chain::ErrorChain, String>) -> String:
+    match result:
+        Ok(_): panic("expected an Err chain")
+        Err(e): e
+
+fn push_or_panic(value: chain::ErrorChain, message: String, code: String) -> chain::ErrorChain:
+    let pushed = chain::push(value, message, code)
+    expect_ok(pushed)
+
+fn sample() -> chain::ErrorChain:
+    let root = push_or_panic(chain::empty(), "disk full", "E_IO")
+    let context = push_or_panic(root, "writing cache", "E_CACHE")
+    push_or_panic(context, "saving document", "E_DOC")
+
+fn wide_sample() -> chain::ErrorChain:
+    let root = push_or_panic(chain::empty(), "r0", "E0")
+    let one = push_or_panic(root, "c1", "E1")
+    let two = push_or_panic(one, "c2", "E2")
+    let three = push_or_panic(two, "c3", "E3")
+    push_or_panic(three, "c4", "E4")
+
+fn test_ordering():
+    let value = sample()
+    assert(chain::length(value) == 3, "three layers")
+    assert(!chain::is_empty(value), "a built chain is not empty")
+    match chain::root_cause(value):
+        Some(layer):
+            assert(layer.message == "disk full", "root cause is index 0")
+            assert(layer.code == "E_IO", "root cause code")
+        None: assert(false, "root cause is missing")
+    match chain::outermost(value):
+        Some(layer):
+            assert(layer.message == "saving document", "outermost is the last layer")
+            assert(layer.code == "E_DOC", "outermost code")
+        None: assert(false, "outermost is missing")
+    let between = chain::contexts(value)
+    assert(between.length == 2, "two contexts")
+    assert(between[0].message == "writing cache", "contexts are inner to outer")
+    assert(between[1].message == "saving document", "contexts keep chain order")
+    println("ordering: ok")
+
+fn test_push_pop():
+    let empty_chain = chain::empty()
+    assert(chain::is_empty(empty_chain), "fresh chain is empty")
+    assert(chain::length(empty_chain) == 0, "fresh chain length")
+    let one = push_or_panic(empty_chain, "root", "E1")
+    let two = push_or_panic(one, "context", "E2")
+    assert(chain::length(two) == 2, "push appends one layer")
+    let popped = expect_ok(chain::pop(two))
+    assert(chain::length(popped) == 1, "pop removes one layer")
+    match chain::outermost(popped):
+        Some(layer): assert(layer.message == "root", "pop removes the outermost")
+        None: assert(false, "popped chain lost its root")
+    let emptied = expect_ok(chain::pop(popped))
+    assert(chain::is_empty(emptied), "pop can empty a chain")
+    println("push/pop: ok")
+
+fn test_empty_errors():
+    let value = chain::empty()
+    let pop_message = expect_err(chain::pop(value))
+    assert(pop_message.length > 0, "pop on empty has a message")
+    let push_result = chain::push(chain::empty(), "", "E_EMPTY")
+    let push_message = expect_err(push_result)
+    assert(push_message.length > 0, "empty message is rejected")
+    let no_code = push_or_panic(chain::empty(), "no code", "")
+    match chain::outermost(no_code):
+        Some(layer): assert(layer.code == "", "empty code is allowed")
+        None: assert(false, "no-code chain lost its layer")
+    match chain::root_cause(chain::empty()):
+        Some(_): assert(false, "empty chain has no root")
+        None: assert(true, "empty chain has no root")
+    match chain::outermost(chain::empty()):
+        Some(_): assert(false, "empty chain has no outermost")
+        None: assert(true, "empty chain has no outermost")
+    assert(chain::contexts(chain::empty()).length == 0, "empty chain has no contexts")
+    println("empty errors: ok")
+
+fn test_truncate():
+    let value = wide_sample()
+    let all = chain::truncate(value, 9)
+    assert(chain::length(all) == 5, "limit above length keeps every layer")
+    let exact = chain::truncate(value, 5)
+    assert(chain::length(exact) == 5, "limit equal to length keeps every layer")
+    let three = chain::truncate(value, 3)
+    assert(chain::length(three) == 3, "truncate to three")
+    match chain::root_cause(three):
+        Some(layer): assert(layer.message == "r0", "truncate keeps the root")
+        None: assert(false, "truncated chain lost its root")
+    match chain::outermost(three):
+        Some(layer): assert(layer.message == "c4", "truncate keeps the outermost")
+        None: assert(false, "truncated chain lost its outermost")
+    let kept_context = three.layers[1]
+    assert(kept_context.message == "c3", "truncate keeps the most recent contexts")
+    let one = chain::truncate(value, 1)
+    assert(chain::length(one) == 1, "limit one")
+    match chain::root_cause(one):
+        Some(layer): assert(layer.message == "r0", "limit one keeps the root")
+        None: assert(false, "limit one lost the root")
+    let none = chain::truncate(value, 0)
+    assert(chain::is_empty(none), "limit zero is empty")
+    let negative = chain::truncate(value, -3)
+    assert(chain::is_empty(negative), "negative limit is empty")
+    println("truncate: ok")
+
+fn test_find():
+    let value = sample()
+    match chain::find_code(value, "E_IO"):
+        Some(index): assert(index == 0, "root code index")
+        None: assert(false, "root code not found")
+    match chain::find_code(value, "E_CACHE"):
+        Some(index): assert(index == 1, "context code index")
+        None: assert(false, "context code not found")
+    match chain::find_code(value, "E_DOC"):
+        Some(index): assert(index == 2, "outermost code index")
+        None: assert(false, "outermost code not found")
+    match chain::find_code(value, "E_MISSING"):
+        Some(_): assert(false, "unknown code was found")
+        None: assert(true, "unknown code is absent")
+    println("find: ok")
+
+fn test_duplicate_codes():
+    let root = push_or_panic(chain::empty(), "first", "DUP")
+    let middle = push_or_panic(root, "second", "OTHER")
+    let outer = push_or_panic(middle, "third", "DUP")
+    assert(chain::length(outer) == 3, "duplicate chain length")
+    match chain::find_code(outer, "DUP"):
+        Some(index): assert(index == 0, "duplicate code resolves to the root-most index")
+        None: assert(false, "duplicate code not found")
+    println("duplicate codes: ok")
+
+fn test_render():
+    let value = sample()
+    let expected = "[E_DOC] saving document\ncaused by: [E_CACHE] writing cache\ncaused by: [E_IO] disk full"
+    assert(render::render(value) == expected, "render format")
+    let again = sample()
+    assert(render::render(again) == expected, "render is stable")
+    let inline_expected = "[E_DOC] saving document <- [E_CACHE] writing cache <- [E_IO] disk full"
+    assert(render::render_inline(value) == inline_expected, "render_inline format")
+    assert(render::render(chain::empty()) == "", "empty chain renders empty")
+    assert(render::render_inline(chain::empty()) == "", "empty chain inlines empty")
+    let bare = push_or_panic(chain::empty(), "plain", "")
+    assert(render::render(bare) == "plain", "empty code renders without brackets")
+    assert(render::render_layer(bare.layers[0]) == "plain", "render_layer without code")
+    println("render: ok")
+
+fn main():
+    test_ordering()
+    test_push_pop()
+    test_empty_errors()
+    test_truncate()
+    test_find()
+    test_duplicate_codes()
+    test_render()
+    println("error-chain tests passed")

@@ -1,0 +1,95 @@
+//! math/basic contract: the existing helpers plus the checked-arithmetic,
+//! next-prime, and list min/max additions.
+//!
+//! Run from the domain root: `noct run tests/basic_test.nv`.
+
+import math::basic
+
+fn expect_ok(actual: Result<Int, String>, expected: Int, label: String):
+    match actual:
+        Ok(value):
+            assert(value == expected, label)
+        Err(_):
+            assert(false, label)
+
+fn expect_err(actual: Result<Int, String>, label: String):
+    match actual:
+        Ok(_):
+            assert(false, label)
+        Err(_):
+            assert(true, label)
+
+fn expect_some(actual: Option<Int>, expected: Int, label: String):
+    match actual:
+        Some(value):
+            assert(value == expected, label)
+        None:
+            assert(false, label)
+
+fn expect_none(actual: Option<Int>, label: String):
+    match actual:
+        Some(_):
+            assert(false, label)
+        None:
+            assert(true, label)
+
+main():
+    // Range facts.
+    assert(int_max() == 9223372036854775807, "int_max")
+    assert(int_min() == 0 - int_max() - 1, "int_min")
+    // Existing scalar helpers.
+    assert(abs(0 - 5) == 5, "abs negative")
+    assert(abs(5) == 5, "abs positive"); assert(min_int(3, 7) == 3, "min_int")
+    assert(max_int(3, 7) == 7, "max_int"); assert(clamp_int(10, 0, 5) == 5, "clamp high")
+    assert(clamp_int(0 - 10, 0, 5) == 0, "clamp low")
+    assert(clamp_int(3, 0, 5) == 3, "clamp inside"); assert(pow_int(2, 10) == 1024, "pow_int")
+    assert(pow_int(0, 0) == 1, "pow_int zero exponent")
+    assert(gcd(0 - 54, 24) == 6, "gcd mixed signs"); assert(gcd(0, 0) == 0, "gcd zero")
+    assert(lcm(0 - 6, 4) == 12, "lcm"); assert(lcm(0, 7) == 0, "lcm zero")
+    assert(is_even(0 - 4), "is_even negative"); assert(is_odd(0 - 3), "is_odd negative")
+    assert(abs_diff(3, 10) == 7, "abs_diff"); assert(sign(0 - 9) == 0 - 1, "sign negative")
+    assert(sign(0) == 0, "sign zero"); assert(sign(9) == 1, "sign positive")
+    assert(factorial(5) == 120, "factorial"); assert(fibonacci(10) == 55, "fibonacci")
+    assert(is_prime(2), "two is prime"); assert(is_prime(97), "97 is prime")
+    assert(is_prime(1) == false, "one is not prime")
+    assert(is_prime(0 - 11) == false, "negative is not prime")
+    // Checked multiplication.
+    expect_ok(mul_checked(6, 7), 42, "mul_checked small")
+    expect_ok(mul_checked(0, int_max()), 0, "mul_checked zero")
+    expect_ok(mul_checked(int_min(), 1), int_min(), "mul_checked min by one")
+    expect_ok(mul_checked(0 - 1, int_max()), 0 - int_max(), "mul_checked negate max")
+    expect_err(mul_checked(int_max(), 2), "mul_checked max overflow")
+    expect_err(mul_checked(int_min(), 0 - 1), "mul_checked min negate overflow")
+    expect_ok(
+    mul_checked(0 - 4611686018427387904, 0 - 1),
+    4611686018427387904,
+    "mul_checked -2^62 by -1",
+)
+    expect_err(mul_checked(0 - 4611686018427387904, 0 - 2), "mul_checked -2^62 by -2 overflows")
+    expect_ok(mul_checked(0 - 3, 0 - 3), 9, "mul_checked both negative")
+    // Checked powers.
+    expect_ok(pow_int_checked(2, 10), 1024, "pow checked small")
+    expect_ok(pow_int_checked(0, 0), 1, "pow checked zero exponent")
+    expect_ok(pow_int_checked(10, 18), 1000000000000000000, "pow checked 10^18")
+    expect_ok(pow_int_checked(0 - 2, 63), int_min(), "pow checked -2^63 fits")
+    expect_err(pow_int_checked(2, 63), "pow checked 2^63 overflows")
+    expect_err(pow_int_checked(2, 64), "pow checked 2^64 overflows")
+    expect_err(pow_int_checked(10, 19), "pow checked 10^19 overflows")
+    expect_err(pow_int_checked(2, 0 - 1), "pow checked negative exponent")
+    // Checked factorials.
+    expect_ok(factorial_checked(0), 1, "factorial checked zero")
+    expect_ok(factorial_checked(5), 120, "factorial checked five")
+    expect_ok(factorial_checked(20), 2432902008176640000, "factorial checked twenty")
+    expect_err(factorial_checked(21), "factorial checked 21 overflows")
+    expect_err(factorial_checked(0 - 1), "factorial checked negative")
+    // Next prime.
+    assert(next_prime(0 - 10) == 2, "next_prime below two")
+    assert(next_prime(0) == 2, "next_prime zero"); assert(next_prime(1) == 2, "next_prime one")
+    assert(next_prime(2) == 3, "next_prime two"); assert(next_prime(3) == 5, "next_prime three")
+    assert(next_prime(13) == 17, "next_prime prime input")
+    assert(next_prime(14) == 17, "next_prime composite input")
+    assert(next_prime(100) == 101, "next_prime 100")
+    // List minimum / maximum.
+    expect_none(min_of([]), "min_of empty")
+    expect_none(max_of([]), "max_of empty"); expect_some(min_of([3, 0 - 1, 2]), 0 - 1, "min_of")
+    expect_some(max_of([3, 0 - 1, 2]), 3, "max_of"); println("basic_test: ok")

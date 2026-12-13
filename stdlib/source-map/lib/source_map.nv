@@ -1,0 +1,182 @@
+//! source_map - an ordered, non-overlapping set of [`Mapping`]s.
+//!
+//! A [`SourceMap`] answers "which original position does this generated
+//! offset come from?" for generated/compiled text. Mappings are kept
+//! sorted by `generated_start` and their generated ranges never overlap,
+//! so a generated offset is answered by at most one mapping.
+//!
+//! Every operation is pure and returns a fresh value. `add_mapping`
+//! rejects a mapping that overlaps an existing generated range instead of
+//! silently shadowing it.
+
+import mapping::Mapping
+import mapping::mapping_contains
+import mapping::mapping_overlaps
+
+/// An ordered set of mappings with non-overlapping generated ranges,
+/// sorted by `generated_start`.
+export struct SourceMap:
+    mappings: [Mapping]
+
+/// The map with no mappings. Every lookup on it returns `None`.
+export fn empty_map() -> SourceMap:
+    SourceMap { mappings: [] }
+
+/// Insert `entry`, keeping the map sorted by `generated_start`.
+///
+/// Rejects (as `Err`) a mapping whose generated range overlaps an
+/// existing one. Touching half-open ranges (`0..5` then `5..10`) are
+/// accepted, and empty mappings never overlap, so several may share an
+/// offset.
+export fn add_mapping(map: SourceMap, entry: Mapping) -> Result<SourceMap, String>:
+    if overlaps_existing(map, entry):
+        Err("mapping overlaps an existing generated range: {entry.generated_start}..{entry.generated_end}")
+    else:
+        let sorted = insert_sorted(map.mappings, entry); Ok(SourceMap { mappings: sorted })
+
+/// INTERNAL - true when `entry` overlaps any mapping already in `map`.
+export fn overlaps_existing(map: SourceMap, entry: Mapping) -> Bool:
+    var found = false
+    for current in map.mappings:
+        if mapping_overlaps(current, entry):
+            found = true
+    found
+
+/// INTERNAL - copy `entries` with `entry` inserted before the first
+/// mapping that starts later. Equal starts keep insertion order, so the
+/// order is deterministic (existing mappings first).
+export fn insert_sorted(entries: [Mapping], entry: Mapping) -> [Mapping]:
+    var out: [Mapping] = []; var placed = false
+    for current in entries:
+        if !placed && entry.generated_start < current.generated_start:
+            out = list_append_builtin(out, entry); placed = true
+        out = list_append_builtin(out, current)
+    if !placed:
+        out = list_append_builtin(out, entry)
+    out
+
+/// The mapping containing `generated_offset`, if any.
+///
+/// Containment is half-open `[generated_start, generated_end)`: the start
+/// is included, the end excluded, and a gap between mappings returns
+/// `None`.
+export fn lookup(map: SourceMap, generated_offset: Int) -> Option<Mapping>:
+    var found = 0 - 1; var i = 0
+    for entry in map.mappings:
+        if found < 0:
+            if mapping_contains(entry, generated_offset):
+                found = i
+        i = i + 1
+    if found < 0:
+        None
+    else:
+        Some(map.mappings[found])
+
+/// The original offset for `generated_offset`, if a mapping contains it.
+///
+/// The offset is projected inside the mapping - `original_start` plus the
+/// distance from `generated_start` - so a position in the middle of a
+/// generated range maps to the middle of the original range, not just to
+/// its start.
+export fn origin_of(map: SourceMap, generated_offset: Int) -> Option<Int>:
+    match lookup(map, generated_offset):
+        Some(entry): Some(entry.original_start + (generated_offset - entry.generated_start))
+        None: None
+
+/// The original file for `generated_offset`, if a mapping contains it.
+export fn file_of(map: SourceMap, generated_offset: Int) -> Option<String>:
+    match lookup(map, generated_offset):
+        Some(entry): Some(entry.file)
+        None: None
+
+/// All mappings, in sorted order (a fresh list owned by the caller).
+export fn entries(map: SourceMap) -> [Mapping]:
+    let all = map.mappings; all
+
+/// Number of mappings.
+export fn mapping_count(map: SourceMap) -> Int:
+    map.mappings.length
+
+/// Chain two maps: `outer` maps generated positions to intermediate
+/// ("middle") positions, `inner` maps middle positions to original ones.
+///
+/// Each outer mapping is intersected with every inner mapping that
+/// overlaps its middle range; each intersection becomes one composed
+/// mapping whose original offset is projected inside the inner mapping.
+/// Gaps in either map produce no composed mapping.
+///
+/// Both maps must describe the same file chain (all mappings of one map
+/// share a file, and the two maps name the same file), otherwise the
+/// composition is rejected as incompatible. This models a same-file
+/// pipeline such as source -> formatted -> minified; a cross-file chain
+/// has no field to check the intermediate identity against.
+export fn compose(outer: SourceMap, inner: SourceMap) -> Result<SourceMap, String>:
+    let outer_file = map_file(outer)?; let inner_file = map_file(inner)?
+    if outer.mappings.length == 0:
+        Ok(empty_map())
+    else:
+        if inner.mappings.length == 0:
+            Ok(empty_map())
+        else:
+            if outer_file != inner_file:
+                Err("cannot compose maps for different files: {outer_file} and {inner_file}")
+            else:
+                compose_mappings(outer, inner)
+
+/// INTERNAL - the single file a non-empty map refers to, or `""` for an
+/// empty map. A map that mixes files cannot be composed.
+export fn map_file(map: SourceMap) -> Result<String, String>:
+    if map.mappings.length == 0:
+        Ok("")
+    else:
+        let first = map.mappings[0].file; var same = true
+        for entry in map.mappings:
+            if entry.file != first:
+                same = false
+        if same:
+            Ok(first)
+        else:
+            Err("source map mixes files and cannot be composed")
+
+/// INTERNAL - the actual composition once files are known to agree.
+export fn compose_mappings(outer: SourceMap, inner: SourceMap) -> Result<SourceMap, String>:
+    var out = empty_map(); var failed = false; var message = ""
+    for o in outer.mappings:
+        let middle_start = o.original_start
+        let middle_end = o.original_start + (o.generated_end - o.generated_start)
+        for i in inner.mappings:
+            let overlap_start = larger_int(middle_start, i.generated_start)
+            let overlap_end = smaller_int(middle_end, i.generated_end)
+            if overlap_start < overlap_end && !failed:
+                let gen_start = o.generated_start + (overlap_start - middle_start)
+                let gen_end = o.generated_start + (overlap_end - middle_start)
+                let orig_start = i.original_start + (overlap_start - i.generated_start)
+                let candidate = Mapping {
+    generated_start: gen_start,
+    generated_end: gen_end,
+    original_start: orig_start,
+    file: i.file,
+}
+                match add_mapping(out, candidate):
+                    Ok(next):
+                        out = next
+                    Err(e):
+                        failed = true; message = e
+    if failed:
+        Err(message)
+    else:
+        Ok(out)
+
+/// INTERNAL - the larger of two offsets.
+export fn larger_int(a: Int, b: Int) -> Int:
+    if a > b:
+        a
+    else:
+        b
+
+/// INTERNAL - the smaller of two offsets.
+export fn smaller_int(a: Int, b: Int) -> Int:
+    if a < b:
+        a
+    else:
+        b

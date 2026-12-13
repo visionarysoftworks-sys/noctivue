@@ -1,0 +1,85 @@
+//! catalog contract: size, sorted codes, validation problems.
+
+import catalog
+import severity
+
+fn make(code: String, name: String, kind: severity::Severity, template: String) -> catalog::ErrorDefinition:
+    let item = catalog::ErrorDefinition { code: code, name: name, severity: kind, template: template }
+    item
+
+fn register_ok(book: catalog::ErrorCatalog, item: catalog::ErrorDefinition) -> catalog::ErrorCatalog:
+    match catalog::register(book, item):
+        Ok(updated): updated
+        Err(e): panic("expected registration to succeed: {e}")
+
+fn test_size():
+    let empty = catalog::empty_catalog()
+    assert(catalog::catalog_size(empty) == 0, "empty size")
+    let one = register_ok(empty, make("E1", "one", severity::Error, "t"))
+    assert(catalog::catalog_size(one) == 1, "size after one")
+    let two = register_ok(one, make("E2", "two", severity::Warning, "t"))
+    assert(catalog::catalog_size(two) == 2, "size after two")
+
+fn test_codes_sorted():
+    var book = catalog::empty_catalog()
+    book = register_ok(book, make("W0101", "w", severity::Warning, "t"))
+    book = register_ok(book, make("E0200", "m", severity::Error, "t"))
+    book = register_ok(book, make("E0001", "a", severity::Error, "t"))
+    book = register_ok(book, make("A0002", "z", severity::Note, "t"))
+    let sorted = catalog::codes(book)
+    assert(sorted.length == 4, "one code per entry")
+    assert(sorted[0] == "A0002", "first sorted")
+    assert(sorted[1] == "E0001", "second sorted")
+    assert(sorted[2] == "E0200", "third sorted")
+    assert(sorted[3] == "W0101", "fourth sorted")
+
+fn test_codes_keeps_duplicates():
+    let first = make("E1", "first", severity::Error, "t")
+    let second = make("E1", "second", severity::Note, "t")
+    let book = catalog::ErrorCatalog { entries: [first, second] }
+    let sorted = catalog::codes(book)
+    assert(sorted.length == 2, "duplicates are not collapsed")
+    assert(sorted[0] == "E1", "duplicate a")
+    assert(sorted[1] == "E1", "duplicate b")
+
+fn test_codes_empty():
+    let sorted = catalog::codes(catalog::empty_catalog())
+    assert(sorted.length == 0, "no codes in the empty catalog")
+
+fn test_validate_valid():
+    var book = catalog::empty_catalog()
+    book = register_ok(book, make("E1", "one", severity::Error, "t"))
+    book = register_ok(book, make("E2", "two", severity::Warning, "t"))
+    let problems = catalog::validate_catalog(book)
+    assert(problems.length == 0, "a registered catalog is valid")
+
+fn test_validate_problems():
+    let zero = make("E1", "one", severity::Error, "t")
+    let one = make("E1", "two", severity::Warning, "")
+    let two = make("", "one", severity::Note, "t")
+    let book = catalog::ErrorCatalog { entries: [zero, one, two] }
+    let problems = catalog::validate_catalog(book)
+    assert(problems.length == 4, "four problems expected")
+    assert(problems[0] == "entry 1: empty template", "empty template first")
+    assert(problems[1] == "entry 1: duplicate code `E1` (also entry 0)", "duplicate code")
+    assert(problems[2] == "entry 2: empty code", "empty code")
+    assert(problems[3] == "entry 2: duplicate name `one` (also entry 0)", "duplicate name")
+
+fn test_validate_empty_fields():
+    let bad = make("", "", severity::Help, "")
+    let book = catalog::ErrorCatalog { entries: [bad] }
+    let problems = catalog::validate_catalog(book)
+    assert(problems.length == 3, "three empty fields")
+    assert(problems[0] == "entry 0: empty code", "empty code")
+    assert(problems[1] == "entry 0: empty name", "empty name")
+    assert(problems[2] == "entry 0: empty template", "empty template")
+
+fn main():
+    test_size()
+    test_codes_sorted()
+    test_codes_keeps_duplicates()
+    test_codes_empty()
+    test_validate_valid()
+    test_validate_problems()
+    test_validate_empty_fields()
+    println("catalog tests passed")

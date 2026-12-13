@@ -1,6 +1,6 @@
 package:
     name: error_catalog
     version: 0.0.1
-    description: Provide the error catalog primitive or service with consistent semantics, useful formatting, and integration with Noctivue diagnostics.
+    description: Named, documented error definitions with severities and message templates - registration, lookup, placeholder rendering, validation and the shipped Noctivue compiler catalog.
     license: MIT
     x-repository: https://github.com/visionarysoftworks-sys/noctivue

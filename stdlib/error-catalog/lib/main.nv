@@ -1,7 +1,23 @@
-//! `error-catalog` public surface. Import this barrel, not `api` directly.
+//! `error-catalog` public surface. Import this barrel, not a module
+//! directly.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! One import exposes five namespaces:
+//!
+//! - `severity` - `Severity` and its name/rank;
+//! - `catalog` - `ErrorDefinition`, `ErrorCatalog`, `empty_catalog`,
+//!   `register`, `lookup`, `lookup_name`, `catalog_size`, `codes`,
+//!   `validate_catalog`;
+//! - `render` - `render` and `render_template`;
+//! - `defaults` - `default_catalog`, the shipped compiler codes;
+//! - `api` - package metadata.
+//!
+//! No I/O, global state or platform adapter lives here: every operation
+//! is a pure function of its arguments.
 
 import api
+import catalog
+import defaults
+import render
+import severity
 
 export *

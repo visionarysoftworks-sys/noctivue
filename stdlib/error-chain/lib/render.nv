@@ -1,0 +1,54 @@
+//! render - stable text for an `ErrorChain`.
+//!
+//! The display order is OUTERMOST first: `render` prints the layer a
+//! caller saw first, then each cause inward, ending at the root cause.
+//! This reverses the stored order (index 0 is the root cause) so the
+//! output reads like a conventional `caused by` report.
+
+import chain
+
+/// Format one layer as `"[CODE] message"`, or `"message"` when the code
+/// is empty.
+export fn render_layer(layer: chain::ErrorLayer) -> String:
+    if layer.code.length == 0:
+        layer.message
+    else:
+        "[{layer.code}] {layer.message}"
+
+/// Multi-line report: the outermost layer, then one `"caused by: ..."`
+/// line per inner layer, ending at the root cause.
+///
+/// The empty chain renders as `""`.
+export fn render(value: chain::ErrorChain) -> String:
+    let total = value.layers.length
+    if total == 0:
+        ""
+    else:
+        let outer = value.layers[total - 1]
+        var out = render_layer(outer)
+        var i = total - 2
+        while i >= 0:
+            let layer = value.layers[i]
+            let text = render_layer(layer)
+            out = out + "\ncaused by: " + text
+            i = i - 1
+        out
+
+/// One-line report: the same outermost-first order as `render`, joined
+/// with `" <- "` (read `A <- B` as "A was caused by B").
+///
+/// The empty chain renders as `""`.
+export fn render_inline(value: chain::ErrorChain) -> String:
+    let total = value.layers.length
+    if total == 0:
+        ""
+    else:
+        let outer = value.layers[total - 1]
+        var out = render_layer(outer)
+        var i = total - 2
+        while i >= 0:
+            let layer = value.layers[i]
+            let text = render_layer(layer)
+            out = out + " <- " + text
+            i = i - 1
+        out

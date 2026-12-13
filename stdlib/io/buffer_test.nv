@@ -1,0 +1,37 @@
+//! Buffer contract: append forms, length units, purity, clear.
+
+import buffer
+
+fn main():
+    test_empty(); test_append(); test_unicode(); test_purity(); println("buffer_test: ok")
+
+fn test_empty():
+    let b = buffer::new(); assert(buffer::is_empty(b), "new is empty")
+    assert(buffer::length(b) == 0, "new has zero byte length")
+    assert(buffer::char_length(b) == 0, "new has zero char length")
+    assert(buffer::contents(b) == "", "new has no contents")
+
+fn test_append():
+    let b = buffer::append(buffer::new(), "hello")
+    assert(buffer::contents(b) == "hello", "append text")
+    assert(buffer::length(b) == 5, "append byte length")
+    assert(buffer::is_empty(b) == false, "append is not empty")
+    let line = buffer::append_line(b, "world")
+    assert(buffer::contents(line) == "helloworld\n", "append_line adds one newline")
+    let ch = buffer::append_char(line, '!')
+    assert(buffer::contents(ch) == "helloworld\n!", "append_char")
+    let seeded = buffer::from_text("seed"); assert(buffer::contents(seeded) == "seed", "from_text")
+    let cleared = buffer::clear(ch); assert(buffer::is_empty(cleared), "clear empties")
+    assert(buffer::contents(cleared) == "", "clear contents")
+
+fn test_unicode():
+    let b = buffer::from_text("λ🙂"); assert(buffer::char_length(b) == 2, "two characters")
+    assert(buffer::length(b) == 6, "lambda is 2 bytes, emoji is 4")
+    let more = buffer::append_char(b, 'a')
+    assert(buffer::char_length(more) == 3, "three characters")
+    assert(buffer::length(more) == 7, "one ASCII byte more")
+
+fn test_purity():
+    let original = buffer::from_text("abc"); let extended = buffer::append(original, "def")
+    assert(buffer::contents(original) == "abc", "append does not mutate its argument")
+    assert(buffer::contents(extended) == "abcdef", "append returns the extension")

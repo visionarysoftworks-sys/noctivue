@@ -1,0 +1,68 @@
+//! ErrorContext construction, accessors and the simple builder setters.
+
+import context
+
+fn expect(result: Result<context::ErrorContext, String>) -> context::ErrorContext:
+    match result:
+        Ok(value): value
+        Err(e): panic("unexpected error: {e}")
+
+fn expect_err(result: Result<context::ErrorContext, String>, what: String):
+    match result:
+        Ok(_): panic("expected {what} to be rejected")
+        Err(e): assert(e.length > 0, "rejection message is not empty")
+
+fn test_new_defaults():
+    let ctx = expect(context::new("boom"))
+    assert(context::message(ctx) == "boom", "message")
+    assert(context::code(ctx) == "", "code defaults to empty")
+    assert(context::has_span(ctx) == false, "no span by default")
+    assert(context::span_start(ctx) == 0, "span start defaults to 0")
+    assert(context::span_end(ctx) == 0, "span end defaults to 0")
+    assert(context::cause(ctx) == "", "cause defaults to empty")
+    assert(context::metadata(ctx).length == 0, "metadata defaults to empty")
+    assert(context::is_empty(ctx) == false, "a named context is not empty")
+    match context::validate(ctx):
+        Ok(_): assert(true, "new is valid")
+        Err(e): panic("new returned an invalid context: {e}")
+
+fn test_empty_message():
+    expect_err(context::new(""), "an empty message")
+    let ctx = expect(context::new("keep"))
+    expect_err(context::with_message(ctx, ""), "an empty replacement message")
+    let renamed = expect(context::with_message(ctx, "renamed"))
+    assert(context::message(renamed) == "renamed", "message replaced")
+    assert(context::message(ctx) == "keep", "original untouched")
+
+fn test_with_code():
+    let ctx = expect(context::new("boom"))
+    let coded = expect(context::with_code(ctx, "E104"))
+    assert(context::code(coded) == "E104", "code set")
+    let cleared = expect(context::with_code(coded, ""))
+    assert(context::code(cleared) == "", "empty code clears")
+
+fn test_with_cause():
+    let ctx = expect(context::new("boom"))
+    let caused = expect(context::with_cause(ctx, "disk full"))
+    assert(context::cause(caused) == "disk full", "cause set")
+    let cleared = expect(context::with_cause(caused, ""))
+    assert(context::cause(cleared) == "", "empty cause clears")
+
+fn test_is_empty():
+    let no_metadata: [[String]] = []
+    let blank = context::ErrorContext { message: "", code: "", span_start: 0, span_end: 0, has_span: false, cause: "", metadata: no_metadata }
+    assert(context::is_empty(blank), "a blank record is empty")
+    let named = expect(context::new("boom"))
+    assert(context::is_empty(named) == false, "a message makes it non-empty")
+    let coded = expect(context::with_code(named, "E1"))
+    assert(context::is_empty(coded) == false, "a code makes it non-empty")
+    let spanned = expect(context::with_span(named, 0, 0))
+    assert(context::is_empty(spanned) == false, "an explicit span makes it non-empty")
+
+fn main():
+    test_new_defaults()
+    test_empty_message()
+    test_with_code()
+    test_with_cause()
+    test_is_empty()
+    println("context tests passed")

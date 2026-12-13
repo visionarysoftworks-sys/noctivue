@@ -1,7 +1,20 @@
-//! `error-context` public surface. Import this barrel, not `api` directly.
+//! `error-context` public surface. Import this barrel, not the modules
+//! directly, when consuming the package.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! One import exposes four namespaces:
+//!
+//! - `context` - `ErrorContext`, `new`, the `with_*` builders, the field
+//!   accessors, `is_empty` and `validate`;
+//! - `rendering` - `render` and `render_multiline`;
+//! - `chain` - `chain_length` and `merge`;
+//! - `api` - package metadata and the capability list.
+//!
+//! No renderer, platform adapter, or global state lives here: every
+//! operation is a pure function of its arguments.
 
 import api
+import chain
+import context
+import rendering
 
 export *

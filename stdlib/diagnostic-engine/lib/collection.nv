@@ -1,0 +1,111 @@
+//! collection - a stable diagnostic sink and deterministic queries over
+//! collected diagnostics.
+//!
+//! Every operation here is pure: it takes a list and returns a fresh list
+//! (or a scalar) and never mutates the input. The ordering rules are part
+//! of the contract so two runs over the same diagnostics always report in
+//! the same order, regardless of how the list was assembled.
+
+import diagnostic
+import severity
+
+/// Append one diagnostic, preserving the existing order (stable append).
+///
+/// Uses the language's `list_append_builtin` growth primitive, like
+/// `stdlib/collections`: the language has no `push` syntax and `+` does not
+/// concatenate lists.
+export fn emit(items: [diagnostic::Diagnostic], item: diagnostic::Diagnostic) -> [diagnostic::Diagnostic]:
+    list_append_builtin(items, item)
+
+/// Number of diagnostics whose severity equals `level`.
+export fn count_by_severity(items: [diagnostic::Diagnostic], level: severity::Severity) -> Int:
+    var count = 0
+    for item in items:
+        if item.severity == level:
+            count = count + 1
+    count
+
+/// True when at least one diagnostic is an error.
+export fn has_errors(items: [diagnostic::Diagnostic]) -> Bool:
+    var found = false
+    for item in items:
+        if item.severity == severity::Error:
+            found = true
+    found
+
+/// Keep only the diagnostics whose severity equals `level`.
+///
+/// Relative order is preserved.
+export fn filter_by_severity(items: [diagnostic::Diagnostic], level: severity::Severity) -> [diagnostic::Diagnostic]:
+    var out: [diagnostic::Diagnostic] = []
+    for item in items:
+        if item.severity == level:
+            out = list_append_builtin(out, item)
+    out
+
+/// Deterministic total order over diagnostics, as -1 / 0 / 1.
+///
+/// Keys, in order:
+///
+/// 1. severity rank, DESCENDING (errors before warnings before notes
+///    before help);
+/// 2. primary span start, ASCENDING;
+/// 3. code, ASCENDING by string order;
+/// 4. message, ASCENDING by string order.
+///
+/// Diagnostics equal on all four keys compare as 0; a stable sort then
+/// keeps their insertion order.
+export fn compare_diagnostics(a: diagnostic::Diagnostic, b: diagnostic::Diagnostic) -> Int:
+    let rank_a = severity::severity_rank(a.severity)
+    let rank_b = severity::severity_rank(b.severity)
+    if rank_a > rank_b:
+        0 - 1
+    else:
+        if rank_a < rank_b:
+            1
+        else:
+            if a.span_start < b.span_start:
+                0 - 1
+            else:
+                if a.span_start > b.span_start:
+                    1
+                else:
+                    if a.code < b.code:
+                        0 - 1
+                    else:
+                        if a.code > b.code:
+                            1
+                        else:
+                            if a.message < b.message:
+                                0 - 1
+                            else:
+                                if a.message > b.message:
+                                    1
+                                else:
+                                    0
+
+/// Stable insertion sort by [`compare_diagnostics`].
+///
+/// Equal keys keep their original relative order, so the result depends
+/// only on the input sequence, never on timing or hashing.
+export fn sort_deterministic(items: [diagnostic::Diagnostic]) -> [diagnostic::Diagnostic]:
+    var out = items
+    var i = 1
+    while i < out.length:
+        let item = out[i]
+        var j = i - 1
+        var moving = true
+        while moving:
+            if j < 0:
+                moving = false
+            else:
+                let prev = out[j]
+                let cmp = compare_diagnostics(prev, item)
+                if cmp > 0:
+                    out[j + 1] = prev
+                    j = j - 1
+                else:
+                    moving = false
+        out[j + 1] = item
+        i = i + 1
+    out

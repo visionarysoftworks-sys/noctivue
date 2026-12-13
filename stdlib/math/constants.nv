@@ -1,18 +1,76 @@
 //! math/constants — mathematical constants as fn accessors.
 //!
-//! Status: runnable (M3 foundation, stdlib/SPEC.md §5.6). Accessors, not
-//! const globals: const items are invisible to the type checker today
-//! (SPEC.md C2). SCREAMING_CASE names are reserved for the future const
-//! form; call these until then.
+//! Status: runnable (M3 foundation, stdlib/SPEC.md §5.6), extended with
+//! integer-width facts. Accessors, not const globals: const items are
+//! invisible to the type checker today (SPEC.md C2). SCREAMING_CASE
+//! names are reserved for the future const form; call these until then.
+//!
+//! `Float` is the language's 64-bit IEEE 754 type and float literals are
+//! supported, so the float constants below are real values, not
+//! approximations of a missing type. NaN and infinities are deliberately
+//! absent: the language has no literal spelling for them, and a computed
+//! NaN would make every comparison silently false. Code that needs them
+//! can compute them and handle the IEEE semantics explicitly.
+//!
+//! The signed `Int` range itself (`int_max`/`int_min`) lives in
+//! `math/basic.nv`, next to the checked arithmetic that uses it.
+
+/// Number of bits in an `Int` (signed two's complement).
+export fn int_bits() -> Int:
+    64
+
+/// Smallest value an 8-bit signed integer can hold.
+export fn i8_min() -> Int:
+    0 - 128
+
+/// Largest value an 8-bit signed integer can hold.
+export fn i8_max() -> Int:
+    127
+
+/// Smallest value a 16-bit signed integer can hold.
+export fn i16_min() -> Int:
+    0 - 32768
+
+/// Largest value a 16-bit signed integer can hold.
+export fn i16_max() -> Int:
+    32767
+
+/// Smallest value a 32-bit signed integer can hold.
+export fn i32_min() -> Int:
+    0 - 2147483648
+
+/// Largest value a 32-bit signed integer can hold.
+export fn i32_max() -> Int:
+    2147483647
+
+/// Largest value an 8-bit unsigned integer can hold.
+export fn u8_max() -> Int:
+    255
+
+/// Largest value a 16-bit unsigned integer can hold.
+export fn u16_max() -> Int:
+    65535
+
+/// Largest value a 32-bit unsigned integer can hold.
+export fn u32_max() -> Int:
+    4294967295
+
+/// The difference between `1.0` and the next representable `Float` above it.
+export fn float_epsilon() -> Float:
+    2.220446049250313e-16
+
+/// Largest finite `Float` value.
+export fn float_max() -> Float:
+    1.7976931348623157e308
 
 /// The circle constant.
-fn pi() -> Float:
+export fn pi() -> Float:
     3.141592653589793
 
 /// Two pi.
-fn tau() -> Float:
+export fn tau() -> Float:
     6.283185307179586
 
 /// Euler's number.
-fn e_const() -> Float:
+export fn e_const() -> Float:
     2.718281828459045

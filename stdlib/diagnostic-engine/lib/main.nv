@@ -1,7 +1,18 @@
-//! `diagnostic-engine` public surface. Import this barrel, not `api` directly.
+//! `diagnostic-engine` public surface: structured diagnostics with spans,
+//! labels, notes, deterministic ordering and text/JSON rendering.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! One import exposes every module: `severity` (the level enum), `diagnostic`
+//! (the record and its validated constructor), `collection` (the stable sink
+//! and queries), `text` (the human renderer) and `json` (the machine
+//! renderer and escaping). Nothing here reads source text, touches the
+//! filesystem, or keeps global state: a diagnostic is plain data and every
+//! function is a pure function of its arguments.
 
 import api
+import collection
+import diagnostic
+import json
+import severity
+import text
 
 export *

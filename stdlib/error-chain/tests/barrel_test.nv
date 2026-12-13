@@ -1,0 +1,20 @@
+//! Barrel contract: `lib/main.nv` exposes the module namespaces, so a
+//! consumer can reach `chain`, `render`, and `api` through one import.
+
+import main
+
+fn main():
+    let empty_chain = main::chain::empty()
+    assert(main::chain::is_empty(empty_chain), "empty through the barrel")
+    let pushed = main::chain::push(empty_chain, "boom", "E1")
+    match pushed:
+        Ok(value):
+            let count = main::chain::length(value)
+            assert(count == 1, "push through the barrel")
+            let shown = main::render::render(value)
+            assert(shown == "[E1] boom", "render through the barrel")
+        Err(e):
+            assert(false, "barrel push failed: {e}")
+    let name = main::api::package_name()
+    assert(name == "error-chain", "package name through the barrel")
+    println("barrel: ok")

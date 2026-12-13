@@ -1,0 +1,23 @@
+//! text - the human-readable single-record renderer.
+//!
+//! The shape is a compact docket, one diagnostic per call, with no
+//! trailing newline and no source excerpt (the record carries spans but no
+//! source text): a header line `error[E0001]: message`, an arrow line with
+//! the primary span, then one line per label and one per note.
+//!
+//! Every line is derived from the record alone, so the same diagnostic
+//! always renders byte-for-byte identically.
+
+import diagnostic
+import severity
+
+/// Render one diagnostic as a stable text record (no trailing newline).
+export fn render_text(d: diagnostic::Diagnostic) -> String:
+    let level = severity::severity_name(d.severity)
+    var out = "{level}[{d.code}]: {d.message}"
+    out = out + "\n  --> " + "{d.span_start}..{d.span_end}"
+    for label in d.labels:
+        out = out + "\n  = " + "{label.start}..{label.end}: " + label.message
+    for note in d.notes:
+        out = out + "\n  = note: " + note
+    out

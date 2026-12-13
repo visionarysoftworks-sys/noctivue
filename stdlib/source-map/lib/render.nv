@@ -1,0 +1,73 @@
+//! render - the stable line format for a [`SourceMap`], and its inverse.
+//!
+//! One mapping per line, in sorted order:
+//!
+//! ```text
+//! generated_start..generated_end->original_start file
+//! ```
+//!
+//! Lines are joined with `"\n"` and there is no trailing newline, so the
+//! empty map renders as the empty string. The file name runs to the end of
+//! the line and may contain spaces; it may not contain a newline (rejected
+//! by `mapping::make_mapping`), which is what makes the format reversible.
+//! `render` is deterministic: equal maps always produce equal text.
+
+import mapping::Mapping
+import mapping::make_mapping
+import mapping::describe_mapping
+import source_map::SourceMap
+import text::text_index_of_char
+import text::text_copy_range
+import text::text_is_ascii
+
+/// Render a map as stable `"gen->orig file"` lines, sorted by
+/// `generated_start`. The empty map renders as `""`.
+export fn render(map: SourceMap) -> String:
+    var out = ""; var first = true
+    for entry in map.mappings:
+        if !first:
+            out = out + "\n"
+        out = out + describe_mapping(entry); first = false
+    out
+
+/// Parse one rendered line back into a [`Mapping`].
+///
+/// The line must be ASCII (offsets and delimiters are; file names outside
+/// ASCII are a documented limitation of the string model). Numeric fields
+/// accept whatever `to_int` accepts; [`make_mapping`] then rejects
+/// negatives, inverted ranges and an empty file.
+export fn parse_line(line: String) -> Result<Mapping, String>:
+    if !text_is_ascii(line):
+        Err("mapping line contains non-ASCII text: {line}")
+    else:
+        let first_dot = text_index_of_char(line, '.', 0, line.length)
+        if first_dot < 0:
+            Err("mapping line is missing `..`: {line}")
+        else:
+            let second_dot = text_index_of_char(line, '.', first_dot + 1, line.length)
+            if second_dot != first_dot + 1:
+                Err("mapping line is missing `..`: {line}")
+            else:
+                let arrow = text_index_of_char(line, '>', second_dot + 1, line.length)
+                let dash = text_index_of_char(line, '-', second_dot + 1, line.length)
+                if arrow < 0 || dash != arrow - 1:
+                    Err("mapping line is missing `->`: {line}")
+                else:
+                    let space = text_index_of_char(line, ' ', arrow + 1, line.length)
+                    if space < 0:
+                        Err("mapping line is missing the file name: {line}")
+                    else:
+                        let gen_start_part = text_copy_range(line, 0, first_dot)
+                        let gen_end_part = text_copy_range(line, second_dot + 1, dash)
+                        let orig_part = text_copy_range(line, arrow + 1, space)
+                        let file_part = text_copy_range(line, space + 1, line.length)
+                        let gen_start = parse_offset_field(gen_start_part, "generated_start", line)?
+                        let gen_end = parse_offset_field(gen_end_part, "generated_end", line)?
+                        let orig_start = parse_offset_field(orig_part, "original_start", line)?
+                        make_mapping(gen_start, gen_end, orig_start, file_part)
+
+/// INTERNAL - parse one numeric field, naming it in the error.
+export fn parse_offset_field(part: String, label: String, line: String) -> Result<Int, String>:
+    match to_int(part):
+        Some(value): Ok(value)
+        None: Err("invalid {label} in mapping line: {line}")

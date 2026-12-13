@@ -1,0 +1,34 @@
+//! Writer contract: accumulation, flush, length units, purity.
+
+import writer
+
+fn main():
+    test_empty(); test_writes(); test_all(); test_flush(); println("writer_test: ok")
+
+fn test_empty():
+    let w = writer::new(); assert(writer::is_empty(w), "new is empty")
+    assert(writer::length(w) == 0, "new has zero length")
+    assert(writer::contents(w) == "", "new has no contents")
+
+fn test_writes():
+    let w = writer::write_text(writer::new(), "hello")
+    assert(writer::contents(w) == "hello", "write_text")
+    assert(writer::length(w) == 5, "write_text length"); let line = writer::write_line(w, " world")
+    assert(writer::contents(line) == "hello world\n", "write_line adds a newline")
+    let ch = writer::write_char(line, '!')
+    assert(writer::contents(ch) == "hello world\n!", "write_char")
+    assert(writer::is_empty(ch) == false, "written text is not empty")
+
+fn test_all():
+    let parts = ["a", "b", "c"]; let w = writer::write_all(writer::new(), parts)
+    assert(writer::contents(w) == "abc", "write_all appends every part")
+    assert(writer::length(w) == 3, "write_all length")
+    let empty = writer::write_all(writer::new(), [])
+    assert(writer::is_empty(empty), "write_all of nothing is empty")
+
+fn test_flush():
+    let w = writer::write_text(writer::new(), "done"); let f = writer::flush(w)
+    assert(f.contents == "done", "flush returns the contents")
+    assert(writer::is_empty(f.writer), "flush resets the writer")
+    assert(writer::contents(w) == "done", "flush is pure"); let cleared = writer::clear(w)
+    assert(writer::is_empty(cleared), "clear empties")

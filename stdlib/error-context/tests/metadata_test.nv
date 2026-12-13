@@ -1,0 +1,60 @@
+//! Metadata is an ordered bag: insertion order, duplicates, key rules.
+
+import context
+
+fn expect(result: Result<context::ErrorContext, String>) -> context::ErrorContext:
+    match result:
+        Ok(value): value
+        Err(e): panic("unexpected error: {e}")
+
+fn expect_err(result: Result<context::ErrorContext, String>, what: String):
+    match result:
+        Ok(_): panic("expected {what} to be rejected")
+        Err(e): assert(e.length > 0, "rejection message is not empty")
+
+fn test_ordering_and_duplicates():
+    let ctx = expect(context::new("boom"))
+    let first = expect(context::with_metadata(ctx, "b", "2"))
+    let second = expect(context::with_metadata(first, "a", "1"))
+    let third = expect(context::with_metadata(second, "b", "3"))
+    let entries = context::metadata(third)
+    assert(entries.length == 3, "three entries")
+    assert(entries[0][0] == "b", "first key")
+    assert(entries[0][1] == "2", "first value")
+    assert(entries[1][0] == "a", "second key keeps insertion order")
+    assert(entries[1][1] == "1", "second value")
+    assert(entries[2][0] == "b", "duplicate key is kept")
+    assert(entries[2][1] == "3", "duplicate key holds the later value")
+    match context::validate(third):
+        Ok(_): assert(true, "duplicates are valid metadata")
+        Err(e): panic("metadata rejected: {e}")
+
+fn test_empty_key():
+    let ctx = expect(context::new("boom"))
+    expect_err(context::with_metadata(ctx, "", "v"), "an empty metadata key")
+    match context::with_metadata(ctx, "", "v"):
+        Ok(_): panic("empty key accepted")
+        Err(e): assert(e == "metadata key must not be empty", "empty key message")
+
+fn test_empty_value_allowed():
+    let ctx = expect(context::new("boom"))
+    let tagged = expect(context::with_metadata(ctx, "k", ""))
+    let entries = context::metadata(tagged)
+    assert(entries.length == 1, "one entry")
+    assert(entries[0][0] == "k", "key")
+    assert(entries[0][1] == "", "empty value is kept")
+
+fn test_entries_are_independent():
+    let ctx = expect(context::new("boom"))
+    let one = expect(context::with_metadata(ctx, "a", "1"))
+    let two = expect(context::with_metadata(ctx, "b", "2"))
+    assert(context::metadata(one).length == 1, "first record stays at one entry")
+    assert(context::metadata(two).length == 1, "second record starts from the source")
+    assert(context::metadata(ctx).length == 0, "the source record stays empty")
+
+fn main():
+    test_ordering_and_duplicates()
+    test_empty_key()
+    test_empty_value_allowed()
+    test_entries_are_independent()
+    println("metadata tests passed")

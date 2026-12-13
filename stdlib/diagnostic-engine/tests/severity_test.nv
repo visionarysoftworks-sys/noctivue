@@ -1,0 +1,48 @@
+//! Severity vocabulary: stable names, ranks and name parsing.
+
+import severity
+
+fn expect_name(value: severity::Severity, wanted: String):
+    let actual = severity::severity_name(value)
+    assert(actual == wanted, "severity name: expected {wanted}, got {actual}")
+
+fn expect_rank(value: severity::Severity, wanted: Int):
+    let actual = severity::severity_rank(value)
+    assert(actual == wanted, "severity rank: expected {wanted}, got {actual}")
+
+fn expect_parsed(name: String, wanted: String):
+    match severity::severity_from_name(name):
+        Ok(value):
+            let actual = severity::severity_name(value)
+            assert(actual == wanted, "parse `{name}` gave `{actual}`")
+        Err(e):
+            panic("expected `{name}` to parse: {e}")
+
+fn main():
+    expect_name(severity::Error, "error")
+    expect_name(severity::Warning, "warning")
+    expect_name(severity::Note, "note")
+    expect_name(severity::Help, "help")
+
+    expect_rank(severity::Error, 3)
+    expect_rank(severity::Warning, 2)
+    expect_rank(severity::Note, 1)
+    expect_rank(severity::Help, 0)
+    assert(severity::severity_rank(severity::Error) > severity::severity_rank(severity::Warning), "error above warning")
+    assert(severity::severity_rank(severity::Warning) > severity::severity_rank(severity::Note), "warning above note")
+    assert(severity::severity_rank(severity::Note) > severity::severity_rank(severity::Help), "note above help")
+
+    expect_parsed("error", "error")
+    expect_parsed("warning", "warning")
+    expect_parsed("note", "note")
+    expect_parsed("help", "help")
+
+    match severity::severity_from_name("fatal"):
+        Ok(_): panic("unknown severity name must fail")
+        Err(e): assert(e.length > 0, "unknown severity has a message")
+    match severity::severity_from_name(""):
+        Ok(_): panic("empty severity name must fail")
+        Err(e): assert(e.length > 0, "empty severity has a message")
+    match severity::severity_from_name("Error"):
+        Ok(_): panic("severity names are lowercase")
+        Err(e): assert(e.length > 0, "case-sensitive message")

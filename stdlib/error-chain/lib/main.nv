@@ -1,7 +1,11 @@
 //! `error-chain` public surface. Import this barrel, not `api` directly.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! One import exposes three namespaces: `chain` (the `ErrorChain` value
+//! and its operations), `render` (stable text output) and `api` (package
+//! metadata). No renderer, platform adapter, or global state lives here.
 
+import chain
+import render
 import api
 
 export *

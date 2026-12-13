@@ -1,0 +1,73 @@
+//! chain - causal depth and context merging.
+//!
+//! A merged context keeps the outer record and folds the inner one into
+//! `cause` as rendered text. `chain_length` measures that text: 0 when
+//! there is no cause, otherwise 1 plus the number of canonical
+//! `caused by:` markers inside it.
+
+import context
+import rendering
+
+/// INTERNAL - marker `merge` writes between causes; `chain_length`
+/// counts it. Exported only because the linker drops private helpers of
+/// dependency files.
+export fn chain_marker() -> String:
+    "caused by:"
+
+/// Number of contexts in the causal chain encoded in `cause`:
+/// 0 when `cause` is empty, otherwise 1 plus the number of nested
+/// `caused by:` markers.
+///
+/// This is a structural count over the canonical text `merge` produces;
+/// a free-form cause set with `with_cause` counts as depth 1 unless it
+/// happens to contain the marker itself.
+export fn chain_length(ctx: context::ErrorContext) -> Int:
+    if ctx.cause.length == 0:
+        0
+    else:
+        1 + count_marker(ctx.cause, chain_marker())
+
+/// Merge `inner` into `outer`: the outer message, code, span and
+/// metadata are kept, and `inner` is rendered into the cause.
+///
+/// If `outer` already has a cause, the new one is appended after a
+/// `caused by:` marker, so repeated merges form one linear chain
+/// (`outer caused by: inner caused by: root`).
+export fn merge(outer: context::ErrorContext, inner: context::ErrorContext) -> context::ErrorContext:
+    var cause = rendering::render(inner)
+    if outer.cause.length > 0:
+        cause = outer.cause + " " + chain_marker() + " " + cause
+    let merged = context::ErrorContext { message: outer.message, code: outer.code, span_start: outer.span_start, span_end: outer.span_end, has_span: outer.has_span, cause: cause, metadata: outer.metadata }
+    merged
+
+/// INTERNAL - non-overlapping occurrences of an ASCII `marker` in
+/// `text`.
+///
+/// `String.length` counts UTF-8 bytes while `text[i]` counts characters,
+/// so the walk spends a byte budget instead of comparing against
+/// `text.length`. The marker must be ASCII for `marker[i]` to index
+/// characters and bytes alike; `count_marker` is only used with the
+/// ASCII chain marker.
+export fn count_marker(text: String, marker: String) -> Int:
+    if marker.length == 0:
+        0
+    else:
+        var count = 0
+        var progress = 0
+        var i = 0
+        var budget = text.length
+        while budget > 0:
+            let c = text[i]
+            if c == marker[progress]:
+                progress = progress + 1
+                if progress == marker.length:
+                    count = count + 1
+                    progress = 0
+            else:
+                if c == marker[0]:
+                    progress = 1
+                else:
+                    progress = 0
+            budget = budget - "{c}".length
+            i = i + 1
+        count

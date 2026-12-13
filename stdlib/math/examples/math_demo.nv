@@ -1,0 +1,42 @@
+//! math domain demo: integer helpers, statistics, constants, trigonometry.
+//!
+//! Run from the domain root: `noct run examples/math_demo.nv`.
+//!
+//! Imports are flat (`import math::basic`), so the exported names are used
+//! unqualified, matching the stdlib concatenation model.
+
+import math::basic
+import math::constants
+import math::statistics
+import math::trigonometry
+
+fn show_stat(label: String, value: Result<Int, String>):
+    match value:
+        Ok(number):
+            println("{label}: {number}")
+        Err(message):
+            println("{label}: error ({message})")
+
+main():
+    let g = gcd(54, 24); println("gcd(54, 24) = {g}"); let p = next_prime(100)
+    println("next_prime(100) = {p}")
+    match pow_int_checked(2, 62):
+        Ok(value):
+            println("2^62 = {value}")
+        Err(message):
+            println("2^62 overflowed: {message}")
+    match pow_int_checked(2, 63):
+        Ok(value):
+            println("2^63 = {value}")
+        Err(message):
+            println("2^63 refused: {message}")
+    let values = [4, 1, 4, 2, 9]; println("values = [4, 1, 4, 2, 9]"); show_stat("sum", sum(values))
+    show_stat("mean", mean(values)); show_stat("median", median(values))
+    show_stat("mode", mode(values)); show_stat("variance", variance(values))
+    show_stat("stddev", stddev(values)); show_stat("sum of []", sum([])); let angle = pi() / 4.0
+    let s = sin(angle); let c = cos(angle); println("sin(pi/4) = {s}"); println("cos(pi/4) = {c}")
+    match sqrt(2.0):
+        Ok(root):
+            println("sqrt(2) = {root}")
+        Err(message):
+            println("sqrt(2) failed: {message}")

@@ -1,0 +1,51 @@
+//! Span attachment: endpoints, replacement and rejection rules.
+
+import context
+
+fn expect(result: Result<context::ErrorContext, String>) -> context::ErrorContext:
+    match result:
+        Ok(value): value
+        Err(e): panic("unexpected error: {e}")
+
+fn expect_err(result: Result<context::ErrorContext, String>, what: String):
+    match result:
+        Ok(_): panic("expected {what} to be rejected")
+        Err(e): assert(e.length > 0, "rejection message is not empty")
+
+fn test_valid_spans():
+    let ctx = expect(context::new("boom"))
+    let spanned = expect(context::with_span(ctx, 3, 7))
+    assert(context::has_span(spanned), "span attached")
+    assert(context::span_start(spanned) == 3, "span start")
+    assert(context::span_end(spanned) == 7, "span end")
+    let empty = expect(context::with_span(ctx, 5, 5))
+    assert(context::has_span(empty), "an empty span is still attached")
+    assert(context::span_start(empty) == 5, "empty span start")
+    assert(context::span_end(empty) == 5, "empty span end")
+    let zero = expect(context::with_span(ctx, 0, 0))
+    assert(context::has_span(zero), "a 0..0 span is attached")
+    let replaced = expect(context::with_span(spanned, 10, 12))
+    assert(context::span_start(replaced) == 10, "span replaced: start")
+    assert(context::span_end(replaced) == 12, "span replaced: end")
+
+fn test_rejected_spans():
+    let ctx = expect(context::new("boom"))
+    expect_err(context::with_span(ctx, -1, 0), "a negative start")
+    expect_err(context::with_span(ctx, 0, -1), "a negative end")
+    expect_err(context::with_span(ctx, -2, -1), "two negative endpoints")
+    expect_err(context::with_span(ctx, 5, 4), "an inverted span")
+    match context::with_span(ctx, 5, 4):
+        Ok(_): panic("inverted span accepted")
+        Err(e): assert(e == "span is inverted: 5..4", "inversion message")
+
+fn test_original_untouched():
+    let ctx = expect(context::new("boom"))
+    let spanned = expect(context::with_span(ctx, 1, 2))
+    assert(context::has_span(ctx) == false, "the source record keeps no span")
+    assert(context::has_span(spanned), "the result has the span")
+
+fn main():
+    test_valid_spans()
+    test_rejected_spans()
+    test_original_untouched()
+    println("span tests passed")

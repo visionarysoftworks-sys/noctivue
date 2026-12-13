@@ -1,0 +1,77 @@
+//! catalog - a small, honest index of real compiler diagnostics.
+//!
+//! These are codes actually emitted by this compiler, with the phase
+//! and meaning taken from the compiler sources/docs. The list is NOT the
+//! full compiler code space: it is a set of known examples for tests,
+//! tooling demos and `error-context`-style lookups.
+//!
+//! All entries are in the `language` domain, because every real
+//! diagnostic observed so far is `E0xxx`. The runtime, package and user
+//! domains are reserved for their respective producers and have no
+//! named entries here yet.
+
+import code
+
+/// Canonical spellings of the known compiler diagnostics.
+export fn known_examples() -> [String]:
+    [
+        "E0001",
+        "E0002",
+        "E0003",
+        "E0010",
+        "E0101",
+        "E0200",
+        "E0201",
+        "E0203",
+        "E0205",
+        "E0310"
+    ]
+
+/// Number of known examples.
+export fn known_count() -> Int:
+    known_examples().length
+
+/// Human-readable name of a known code, or `None`.
+///
+/// Matching is on the full numeric field, so `E0001` and a hypothetical
+/// `E1001` never alias.
+export fn lookup_name(candidate: code::ErrorCode) -> Option<String>:
+    let number = candidate.number
+    if number == 1:
+        Some("lexer: invalid token")
+    else:
+        if number == 2:
+            Some("lexer: mixed tabs and spaces in indentation")
+        else:
+            if number == 3:
+                Some("lexer: dedent does not match an enclosing level")
+            else:
+                if number == 10:
+                    Some("resolver: dependency cycle")
+                else:
+                    if number == 101:
+                        Some("modules: cannot resolve imported module")
+                    else:
+                        if number == 200:
+                            Some("typecheck: type mismatch")
+                        else:
+                            if number == 201:
+                                Some("typecheck: unknown identifier")
+                            else:
+                                if number == 203:
+                                    Some("typecheck: ? applied to a non-Result/Option")
+                                else:
+                                    if number == 205:
+                                        Some("typecheck: break/continue outside a loop")
+                                    else:
+                                        if number == 310:
+                                            Some("borrowck: use after move")
+                                        else:
+                                            None
+
+/// Name of a known code given its canonical spelling, or `None` when the
+/// text is not a valid code or the code is not in the catalog.
+export fn lookup_name_text(text: String) -> Option<String>:
+    match code::parse(text):
+        Ok(candidate): lookup_name(candidate)
+        Err(_): None

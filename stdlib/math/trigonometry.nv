@@ -1,5 +1,116 @@
-//! math/trigonometry — trig functions (no code yet).
+//! math/trigonometry — Float trigonometry from ordinary arithmetic.
 //!
-//! Status: reserved (M4+). Unblocks when: Float builtins (sin, cos, atan)
-//! land — these cannot be written in pure .nv. Zero items by design
-//! (SPEC.md §6).
+//! Status: runnable, but explicitly approximate. The language has `Float`
+//! (64-bit IEEE 754) and the arithmetic operators `+ - * / %`, and no
+//! math builtins: there is no `sin`, `cos`, `tan`, `sqrt`, `floor`, or
+//! `atan`. Nothing here pretends otherwise:
+//!
+//! - `sin`/`cos` reduce the angle to `[-pi, pi]` and evaluate the Taylor
+//!   series with 13 terms. For the reduced range the truncation error is
+//!   below 1e-12 in absolute value (the first omitted term is smaller
+//!   than that), and the accumulated float error is far smaller.
+//!   Range reduction uses `%`, so precision degrades for arguments whose
+//!   magnitude is huge relative to 2*pi; that is a documented limit, not
+//!   a promise of exactness.
+//! - `tan` is `sin/cos` and returns `Err` near odd multiples of pi/2.
+//! - `sqrt` is Newton's method after normalizing by powers of four; it
+//!   returns `Err` for negative input.
+//! - Inverse trig (`asin`, `acos`, `atan`), `exp`, and `log` are not
+//!   provided: there are no builtins for them and no honest short
+//!   implementation in this module's scope.
+//!
+//! The module is self-contained under the concatenation model: it mirrors
+//! `pi`/`tau` as `trig_pi`/`trig_tau` instead of importing
+//! `math/constants`, and a test pins the mirrored values to the originals.
+
+/// The circle constant, mirrored from `math/constants::pi`.
+export fn trig_pi() -> Float:
+    3.141592653589793
+
+/// Two pi, mirrored from `math/constants::tau`.
+export fn trig_tau() -> Float:
+    6.283185307179586
+
+/// Reduce an angle to the interval `[-pi, pi]`.
+///
+/// Exposed as an internal helper because the linker drops unexported
+/// dependency items. `Native: loop`
+export fn trig_reduce_angle(x: Float) -> Float:
+    let turn = trig_tau(); let half = trig_pi(); var r = x % turn
+    if r > half:
+        r = r - turn
+    if r < 0.0 - half:
+        r = r + turn
+    r
+
+/// Taylor series for sine on an already reduced angle.
+///
+/// Internal helper: 13 terms, absolute truncation error below 1e-12 on
+/// `[-pi, pi]`. `Native: loop`
+export fn trig_sin_series(x: Float) -> Float:
+    var term = x; var result = x; var n = 1.0
+    while n < 14.0:
+        let denom = 2.0 * n * (2.0 * n + 1.0); term = term * (0.0 - x * x) / denom
+        result = result + term; n = n + 1.0
+    result
+
+/// Taylor series for cosine on an already reduced angle.
+///
+/// Internal helper: 13 terms, absolute truncation error below 1e-12 on
+/// `[-pi, pi]`. `Native: loop`
+export fn trig_cos_series(x: Float) -> Float:
+    var term = 1.0; var result = 1.0; var n = 1.0
+    while n < 14.0:
+        let denom = (2.0 * n - 1.0) * (2.0 * n); term = term * (0.0 - x * x) / denom
+        result = result + term; n = n + 1.0
+    result
+
+/// Sine of `x` (radians), absolute error below 1e-12 for moderate `x`.
+export fn sin(x: Float) -> Float:
+    trig_sin_series(trig_reduce_angle(x))
+
+/// Cosine of `x` (radians), absolute error below 1e-12 for moderate `x`.
+export fn cos(x: Float) -> Float:
+    trig_cos_series(trig_reduce_angle(x))
+
+/// Tangent of `x` (radians).
+///
+/// Returns `Err` when `cos(x)` is within 1e-12 of zero (odd multiples of
+/// pi/2), where the tangent is undefined. Otherwise `Ok(sin(x)/cos(x))`.
+export fn tan(x: Float) -> Result<Float, String>:
+    let c = cos(x)
+    if c < 1e-12 && c > 0.0 - 1e-12:
+        Err("tan: undefined near an odd multiple of pi/2")
+    else:
+        Ok(sin(x) / c)
+
+/// Square root of a non-negative `Float`.
+///
+/// Normalizes by powers of four so Newton's method starts near the
+/// answer even for very small or very large inputs, then iterates 60
+/// times (quadratic convergence, far past f64 precision). Returns `Err`
+/// for negative input. `sqrt(0.0)` is exactly `0.0`.
+export fn sqrt(x: Float) -> Result<Float, String>:
+    if x < 0.0:
+        Err("sqrt: negative input")
+    else:
+        if x == 0.0:
+            Ok(0.0)
+        else:
+            var scaled = x; var factor = 1.0
+            while scaled > 4.0:
+                scaled = scaled / 4.0; factor = factor * 2.0
+            while scaled < 0.25:
+                scaled = scaled * 4.0; factor = factor / 2.0
+            var guess = 1.0; var i = 0
+            while i < 60:
+                guess = 0.5 * (guess + scaled / guess); i = i + 1
+            Ok(guess * factor)
+
+/// Convert degrees to radians.
+export fn degrees_to_radians(degrees: Float) -> Float:
+    degrees * trig_pi() / 180.0
+
+/// Convert radians to degrees.
+export fn radians_to_degrees(radians: Float) -> Float:
+    radians * 180.0 / trig_pi()

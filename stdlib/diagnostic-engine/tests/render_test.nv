@@ -1,0 +1,60 @@
+//! Renderers: the text docket and the hand-written JSON, plus JSON string
+//! escaping for quotes, backslashes, newlines and control characters.
+
+import diagnostic
+import json
+import severity
+import text
+
+fn build(level: severity::Severity, code: String, message: String, start: Int, end: Int) -> diagnostic::Diagnostic:
+    match diagnostic::diagnostic(level, code, message, start, end):
+        Ok(d): d
+        Err(e): panic("build {code}: {e}")
+
+fn expect_text(d: diagnostic::Diagnostic, wanted: String):
+    let actual = text::render_text(d)
+    assert(actual == wanted, "text: expected `{wanted}`, got `{actual}`")
+
+fn expect_json(d: diagnostic::Diagnostic, wanted: String):
+    let actual = json::render_json(d)
+    assert(actual == wanted, "json: expected `{wanted}`, got `{actual}`")
+
+fn expect_escape(input: String, wanted: String):
+    let actual = json::json_escape(input)
+    assert(actual == wanted, "escape: expected `{wanted}`, got `{actual}`")
+
+fn main():
+    // Text rendering.
+    let plain = build(severity::Error, "E0001", "boom", 4, 9)
+    expect_text(plain, "error[E0001]: boom\n  --> 4..9")
+
+    let label = diagnostic::Label { start: 4, end: 6, message: "first" }
+    let labelled = diagnostic::with_label(plain, label)
+    let noted = diagnostic::with_note(labelled, "check this")
+    expect_text(noted, "error[E0001]: boom\n  --> 4..9\n  = 4..6: first\n  = note: check this")
+
+    let warning = build(severity::Warning, "W1", "careful", 0, 3)
+    expect_text(warning, "warning[W1]: careful\n  --> 0..3")
+
+    // JSON rendering, fixed field order.
+    expect_json(plain, "\{\"severity\":\"error\",\"code\":\"E0001\",\"message\":\"boom\",\"span\":\{\"start\":4,\"end\":9\},\"labels\":[],\"notes\":[]\}")
+    expect_json(noted, "\{\"severity\":\"error\",\"code\":\"E0001\",\"message\":\"boom\",\"span\":\{\"start\":4,\"end\":9\},\"labels\":[\{\"start\":4,\"end\":6,\"message\":\"first\"\}],\"notes\":[\"check this\"]\}")
+
+    let escaped_message = "a\"b\\c\nd\u{1}"
+    let escaped = build(severity::Note, "N1", escaped_message, 1, 2)
+    expect_json(escaped, "\{\"severity\":\"note\",\"code\":\"N1\",\"message\":\"a\\\"b\\\\c\\nd\\u0001\",\"span\":\{\"start\":1,\"end\":2\},\"labels\":[],\"notes\":[]\}")
+
+    // JSON string escaping.
+    expect_escape("plain", "plain")
+    expect_escape("", "")
+    expect_escape("a\"b", "a\\\"b")
+    expect_escape("a\\b", "a\\\\b")
+    expect_escape("a\nb", "a\\nb")
+    expect_escape("a\rb", "a\\rb")
+    expect_escape("a\tb", "a\\tb")
+    expect_escape("\u{0}", "\\u0000")
+    expect_escape("a\u{1}b", "a\\u0001b")
+    expect_escape("\u{1f}", "\\u001f")
+    // Non-ASCII text is valid JSON and passes through unchanged.
+    expect_escape("héllo", "héllo")
+    expect_escape("日本", "日本")

@@ -1,0 +1,17 @@
+//! Host stream contract: stdin is unavailable, stderr has no stream, and
+//! stdout reaches the runtime's output builtins.
+
+import stderr
+import stdin
+import stdout
+
+fn main():
+    assert(stdin::stdin_available() == false, "stdin is unavailable")
+    match stdin::stdin_read_line():
+        Ok(_): assert(false, "stdin read should fail")
+        Err(e): assert(e == "stdin: this runtime has no stdin read builtin", "stdin error")
+    assert(stderr::stderr_available() == false, "stderr is unavailable")
+    match stderr::stderr_write("ignored"):
+        Ok(_): assert(false, "stderr write should fail")
+        Err(e): assert(e == "stderr: this runtime has no separate error stream; use stdout", "stderr error")
+    stdout::stdout_write("host_test: "); stdout::stdout_writeln("ok")

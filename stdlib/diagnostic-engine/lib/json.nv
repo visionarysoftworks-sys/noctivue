@@ -1,0 +1,116 @@
+//! json - the machine-readable renderer and its string escaping.
+//!
+//! The JSON is written by hand (no serializer dependency) but follows one
+//! fixed field order, so the output is stable and diffable:
+//!
+//! ```json
+//! {"severity":"error","code":"E0001","message":"m","span":{"start":1,"end":2},"labels":[{"start":1,"end":2,"message":"l"}],"notes":["n"]}
+//! ```
+//!
+//! Escaping handles the two mandatory characters (`"` and `\`), the three
+//! short control escapes (`\n`, `\r`, `\t`), and every other C0 control
+//! character as `\u00XX`. Everything else, including non-ASCII text, is
+//! passed through unchanged (UTF-8 is valid JSON).
+
+import diagnostic
+import severity
+
+/// One lowercase hexadecimal digit for `n` in 0..15.
+///
+/// INTERNAL: exported because the linker drops private items of dependency
+/// files; application code should not call it.
+export fn hex_digit(n: Int) -> String:
+    let alphabet = "0123456789abcdef"
+    let c = alphabet[n]
+    "{c}"
+
+/// The `\u00XX` escape for a C0 control character, or `""` when `c` is not
+/// one.
+///
+/// INTERNAL: exported for linking; use [`json_escape`] instead.
+export fn control_escape(c: Char) -> String:
+    // The 32 C0 controls, in code order. Their byte index and character
+    // index agree (each is one byte), so the scan is exact.
+    let controls = "\u{0}\u{1}\u{2}\u{3}\u{4}\u{5}\u{6}\u{7}\u{8}\u{9}\u{a}\u{b}\u{c}\u{d}\u{e}\u{f}\u{10}\u{11}\u{12}\u{13}\u{14}\u{15}\u{16}\u{17}\u{18}\u{19}\u{1a}\u{1b}\u{1c}\u{1d}\u{1e}\u{1f}"
+    var i = 0
+    var found = 0 - 1
+    while i < controls.length:
+        if controls[i] == c:
+            found = i
+        i = i + 1
+    if found < 0:
+        ""
+    else:
+        let hi = hex_digit(found / 16)
+        let lo = hex_digit(found % 16)
+        "\\u00{hi}{lo}"
+
+/// Escape `text` for a JSON string literal (without the surrounding quotes).
+///
+/// The walk spends a byte budget rather than comparing against
+/// `text.length`: `String.length` counts UTF-8 bytes while `text[i]` counts
+/// characters, so a byte budget is the only index arithmetic that is safe
+/// for non-ASCII input.
+export fn json_escape(text: String) -> String:
+    var out = ""
+    var i = 0
+    var budget = text.length
+    while budget > 0:
+        let c = text[i]
+        let piece = "{c}"
+        if c == '"':
+            out = out + "\\\""
+        else:
+            if c == '\\':
+                out = out + "\\\\"
+            else:
+                if c == '\n':
+                    out = out + "\\n"
+                else:
+                    if c == '\r':
+                        out = out + "\\r"
+                    else:
+                        if c == '\t':
+                            out = out + "\\t"
+                        else:
+                            let escaped = control_escape(c)
+                            if escaped.length > 0:
+                                out = out + escaped
+                            else:
+                                out = out + piece
+        budget = budget - piece.length
+        i = i + 1
+    out
+
+/// Render one diagnostic as a single-line JSON object.
+///
+/// Field order is fixed: `severity`, `code`, `message`, `span`
+/// (`start`, `end`), `labels`, `notes`.
+export fn render_json(d: diagnostic::Diagnostic) -> String:
+    let level = severity::severity_name(d.severity)
+    let code = json_escape(d.code)
+    let message = json_escape(d.message)
+    let span_start_text = "{d.span_start}"
+    let span_end_text = "{d.span_end}"
+    var labels_json = ""
+    var i = 0
+    while i < d.labels.length:
+        let label = d.labels[i]
+        let label_message = json_escape(label.message)
+        if i > 0:
+            labels_json = labels_json + ","
+        labels_json = labels_json + "\{\"start\":" + "{label.start}" + ",\"end\":" + "{label.end}" + ",\"message\":\"" + label_message + "\"\}"
+        i = i + 1
+    var notes_json = ""
+    var j = 0
+    while j < d.notes.length:
+        if j > 0:
+            notes_json = notes_json + ","
+        let note = json_escape(d.notes[j])
+        notes_json = notes_json + "\"" + note + "\""
+        j = j + 1
+    let head = "\{\"severity\":\"" + level + "\",\"code\":\"" + code + "\",\"message\":\"" + message + "\""
+    let span = ",\"span\":\{\"start\":" + span_start_text + ",\"end\":" + span_end_text + "\}"
+    let labels = ",\"labels\":[" + labels_json + "]"
+    let notes = ",\"notes\":[" + notes_json + "]\}"
+    head + span + labels + notes

@@ -1,1 +1,63 @@
+//! io/writer — a text writer that accumulates into a `String`.
+//!
+//! A `Writer` is a pure value: every write returns a new `Writer`, so the
+//! caller reassigns (`writer = writer::write_text(writer, "x")`). No file
+//! descriptor, handle, or global state is involved; [`flush`] hands back the
+//! accumulated text together with a fresh empty writer.
+//!
+//! Lengths are UTF-8 byte lengths (`String.length`), matching the text that
+//! would be emitted by `io_write`. There is no partial-write state, so
+//! [`write_all`] is the list form of [`write_text`], not a retry loop.
 
+/// A text accumulator. Construct with [`new`].
+export struct Writer:
+    text: String
+
+/// The result of [`flush`]: everything written so far, plus an empty writer.
+export struct Flush:
+    contents: String
+    writer: Writer
+
+/// An empty writer.
+export fn new() -> Writer:
+    Writer { text: "" }
+
+/// `writer` with `text` appended.
+export fn write_text(writer: Writer, text: String) -> Writer:
+    Writer { text: writer.text + text }
+
+/// `writer` with `text` and a trailing newline appended.
+export fn write_line(writer: Writer, text: String) -> Writer:
+    Writer { text: writer.text + text + "\n" }
+
+/// `writer` with every string in `parts` appended in order.
+export fn write_all(writer: Writer, parts: [String]) -> Writer:
+    var out = writer
+    for part in parts:
+        out = Writer { text: out.text + part }
+    out
+
+/// `writer` with one character appended.
+export fn write_char(writer: Writer, c: Char) -> Writer:
+    let piece = "{c}"; Writer { text: writer.text + piece }
+
+/// Everything written so far.
+export fn contents(writer: Writer) -> String:
+    writer.text
+
+/// Length of the accumulated text in UTF-8 bytes.
+export fn length(writer: Writer) -> Int:
+    writer.text.length
+
+/// True when nothing has been written.
+export fn is_empty(writer: Writer) -> Bool:
+    writer.text.length == 0
+
+/// A fresh empty writer; the old contents are dropped.
+export fn clear(writer: Writer) -> Writer:
+    Writer { text: "" }
+
+/// Return the accumulated text and reset: `flush.contents` is everything
+/// written so far and `flush.writer` is empty.
+export fn flush(writer: Writer) -> Flush:
+    Flush { contents: writer.text, writer: Writer { text: "" } }

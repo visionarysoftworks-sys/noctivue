@@ -1,0 +1,71 @@
+//! math/statistics contract: documented integer semantics and explicit
+//! empty-list errors.
+//!
+//! Run from the domain root: `noct run tests/statistics_test.nv`.
+
+import math::statistics
+
+fn expect_ok(actual: Result<Int, String>, expected: Int, label: String):
+    match actual:
+        Ok(value):
+            assert(value == expected, label)
+        Err(_):
+            assert(false, label)
+
+fn expect_err(actual: Result<Int, String>, label: String):
+    match actual:
+        Ok(_):
+            assert(false, label)
+        Err(_):
+            assert(true, label)
+
+main():
+    // Empty lists are errors, never silent zeros.
+    expect_err(sum([]), "sum empty")
+    expect_err(min([]), "min empty"); expect_err(max([]), "max empty")
+    expect_err(mean([]), "mean empty"); expect_err(median([]), "median empty")
+    expect_err(mode([]), "mode empty"); expect_err(variance([]), "variance empty")
+    expect_err(stddev([]), "stddev empty")
+    // Sum / min / max.
+    expect_ok(sum([1, 2, 3]), 6, "sum")
+    expect_ok(sum([0 - 5]), 0 - 5, "sum negative"); expect_ok(min([3, 0 - 2, 7]), 0 - 2, "min")
+    expect_ok(max([3, 0 - 2, 7]), 7, "max")
+    // Mean truncates toward zero.
+    expect_ok(mean([1, 2, 4]), 2, "mean truncates 7/3")
+    expect_ok(mean([0 - 3, 0]), 0 - 1, "mean truncates toward zero")
+    expect_ok(mean([5]), 5, "mean single")
+    // Rank selection, duplicates included.
+    assert(kth_smallest([5, 1, 3, 1], 0) == 1, "kth 0")
+    assert(kth_smallest([5, 1, 3, 1], 1) == 1, "kth 1 duplicate")
+    assert(kth_smallest([5, 1, 3, 1], 2) == 3, "kth 2")
+    assert(kth_smallest([5, 1, 3, 1], 3) == 5, "kth 3")
+    // Median: odd count is the middle, even count averages the middles.
+    expect_ok(median([3, 1, 2]), 2, "median odd")
+    expect_ok(median([4, 1, 3, 2]), 2, "median even")
+    expect_ok(median([1, 2]), 1, "median even truncates")
+    expect_ok(median([7]), 7, "median single")
+    expect_ok(median([2, 2, 2, 2]), 2, "median duplicates")
+    // Mode: most frequent, ties to the smallest value.
+    expect_ok(mode([1, 2, 2, 3]), 2, "mode")
+    expect_ok(mode([3, 1, 3, 1]), 1, "mode tie picks smallest")
+    expect_ok(mode([5]), 5, "mode single")
+    expect_ok(mode([0 - 1, 0 - 1, 4]), 0 - 1, "mode negative")
+    // Population variance, rounded down.
+    expect_ok(variance([2, 4, 6]), 2, "variance 2,4,6")
+    expect_ok(variance([4]), 0, "variance single")
+    expect_ok(variance([1, 2, 3, 4]), 1, "variance 1..4")
+    expect_ok(variance([2, 2, 2]), 0, "variance constant")
+    expect_ok(variance([0 - 2, 0, 2]), 2, "variance negative values")
+    // Integer square root.
+    assert(isqrt(0) == 0, "isqrt 0")
+    assert(isqrt(1) == 1, "isqrt 1"); assert(isqrt(2) == 1, "isqrt 2")
+    assert(isqrt(3) == 1, "isqrt 3"); assert(isqrt(4) == 2, "isqrt 4")
+    assert(isqrt(8) == 2, "isqrt 8"); assert(isqrt(9) == 3, "isqrt 9")
+    assert(isqrt(15) == 3, "isqrt 15"); assert(isqrt(16) == 4, "isqrt 16")
+    assert(isqrt(99) == 9, "isqrt 99"); assert(isqrt(100) == 10, "isqrt 100")
+    assert(isqrt(9223372036854775807) == 3037000499, "isqrt int_max")
+    // Standard deviation is the floor of sqrt(variance).
+    expect_ok(stddev([2, 4, 6]), 1, "stddev floors sqrt(2)")
+    expect_ok(stddev([5, 5, 5]), 0, "stddev constant")
+    assert(stddev_of_variance(9) == 3, "stddev_of_variance 9")
+    assert(stddev_of_variance(0) == 0, "stddev_of_variance 0"); println("statistics_test: ok")

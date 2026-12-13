@@ -1,0 +1,71 @@
+//! Causal depth and merging: outer keeps its fields, inner becomes cause.
+
+import chain
+import context
+import rendering
+
+fn expect(result: Result<context::ErrorContext, String>) -> context::ErrorContext:
+    match result:
+        Ok(value): value
+        Err(e): panic("unexpected error: {e}")
+
+fn named(message: String) -> context::ErrorContext:
+    expect(context::new(message))
+
+fn test_chain_length():
+    let plain = named("boom")
+    assert(chain::chain_length(plain) == 0, "no cause means depth 0")
+    let caused = expect(context::with_cause(plain, "disk full"))
+    assert(chain::chain_length(caused) == 1, "one cause means depth 1")
+    let cleared = expect(context::with_cause(caused, ""))
+    assert(chain::chain_length(cleared) == 0, "cleared cause means depth 0")
+
+fn test_merge():
+    let outer = expect(context::with_code(named("write failed"), "W1"))
+    let inner0 = named("disk full")
+    let inner1 = expect(context::with_code(inner0, "E2"))
+    let inner2 = expect(context::with_span(inner1, 5, 9))
+    let merged = chain::merge(outer, inner2)
+    assert(context::message(merged) == "write failed", "outer message keeps")
+    assert(context::code(merged) == "W1", "outer code keeps")
+    assert(context::has_span(merged) == false, "outer span (none) keeps")
+    assert(context::cause(merged) == "disk full [E2] @5..9", "inner rendered into cause")
+    assert(chain::chain_length(merged) == 1, "one link")
+    let shown = rendering::render(merged)
+    assert(shown == "write failed [W1] caused by: disk full [E2] @5..9", "merged render")
+    let again = rendering::render(merged)
+    assert(shown == again, "merged render is stable")
+
+fn test_nested_chain():
+    let root = named("no space")
+    let mid = chain::merge(named("disk full"), root)
+    assert(chain::chain_length(mid) == 1, "one level")
+    let top = chain::merge(named("write failed"), mid)
+    assert(chain::chain_length(top) == 2, "two levels")
+    let outer = chain::merge(named("save failed"), top)
+    assert(chain::chain_length(outer) == 3, "three levels")
+    let shown = rendering::render(outer)
+    let expected = "save failed caused by: write failed caused by: disk full caused by: no space"
+    assert(shown == expected, "linear chain render")
+
+fn test_merge_extends_existing_cause():
+    let outer = expect(context::with_cause(named("outer"), "already"))
+    let merged = chain::merge(outer, named("inner"))
+    assert(context::cause(merged) == "already caused by: inner", "existing cause extended")
+    assert(chain::chain_length(merged) == 2, "extended depth")
+
+fn test_merge_keeps_outer_metadata():
+    let outer = expect(context::with_metadata(named("outer"), "layer", "top"))
+    let merged = chain::merge(outer, expect(context::with_metadata(named("inner"), "layer", "bottom")))
+    let entries = context::metadata(merged)
+    assert(entries.length == 1, "outer metadata keeps")
+    assert(entries[0][1] == "top", "outer metadata value")
+    assert(context::cause(merged) == "inner (layer=bottom)", "inner metadata survives in the cause text")
+
+fn main():
+    test_chain_length()
+    test_merge()
+    test_nested_chain()
+    test_merge_extends_existing_cause()
+    test_merge_keeps_outer_metadata()
+    println("chain tests passed")

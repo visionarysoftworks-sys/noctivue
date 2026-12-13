@@ -1,8 +1,8 @@
-//! Error Context - declared foundation surface.
+//! Error Context package metadata and the implemented primitive surface.
 //!
-//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
-//! planned primitive list; implementations land here module by module and the
-//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+//! The record and its builders live in `context`, the text forms in
+//! `rendering`, and causal depth/merging in `chain`; this module only
+//! names the package and its contract.
 
 export fn package_name() -> String:
     "error-context"
@@ -10,15 +10,15 @@ export fn package_name() -> String:
 export fn package_priority() -> String:
     "P0 - Launch critical"
 
-/// Planned primitives, in contract order.
+/// Implemented primitives, in contract order.
 export fn capabilities() -> [String]:
     [
-        "ErrorContext",
-        "message / code / span / cause",
-        "with_context",
-        "metadata(key, value)",
-        "chain_length",
-        "render"
+        "ErrorContext \{ message, code, span_start, span_end, has_span, cause, metadata \}",
+        "new / with_message / with_code / with_span / with_cause / with_metadata",
+        "message / code / span_start / span_end / has_span / cause / metadata",
+        "chain_length / merge",
+        "render / render_multiline",
+        "is_empty / validate"
     ]
 
 export fn capability_count() -> Int:

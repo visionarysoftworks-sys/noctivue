@@ -46,8 +46,6 @@ const RESERVED: &[&str] = &[
     "stdlib/collections/set.nv",
     "stdlib/collections/stack.nv",
     "stdlib/collections/queue.nv",
-    "stdlib/math/statistics.nv",
-    "stdlib/math/trigonometry.nv",
     "stdlib/strings/builder.nv",
     "stdlib/strings/unicode.nv",
     "stdlib/testing/test.nv",

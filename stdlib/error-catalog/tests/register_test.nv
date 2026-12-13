@@ -1,0 +1,65 @@
+//! register contract: success, duplicates, empty fields, size.
+
+import catalog
+import severity
+
+fn make(code: String, name: String, kind: severity::Severity, template: String) -> catalog::ErrorDefinition:
+    let item = catalog::ErrorDefinition { code: code, name: name, severity: kind, template: template }
+    item
+
+fn register_ok(book: catalog::ErrorCatalog, item: catalog::ErrorDefinition) -> catalog::ErrorCatalog:
+    match catalog::register(book, item):
+        Ok(updated): updated
+        Err(e): panic("expected registration to succeed: {e}")
+
+fn expect_reason(book: catalog::ErrorCatalog, item: catalog::ErrorDefinition, reason: String):
+    match catalog::register(book, item):
+        Ok(_): panic("expected registration to fail with `{reason}`")
+        Err(e): assert(e == reason, "expected `{reason}`, got `{e}`")
+
+fn test_success():
+    let empty = catalog::empty_catalog()
+    assert(catalog::catalog_size(empty) == 0, "empty catalog has no entries")
+    let first = make("E0200", "type_mismatch", severity::Error, "type mismatch")
+    let one = register_ok(empty, first)
+    assert(catalog::catalog_size(one) == 1, "one entry after registering one")
+    let second = make("W0101", "private_item_used", severity::Warning, "private item")
+    let two = register_ok(one, second)
+    assert(catalog::catalog_size(two) == 2, "two entries after registering two")
+
+fn test_duplicate_code():
+    let first = make("E0200", "type_mismatch", severity::Error, "type mismatch")
+    let book = register_ok(catalog::empty_catalog(), first)
+    let same_code = make("E0200", "another_name", severity::Note, "another template")
+    expect_reason(book, same_code, "duplicate error code `E0200`")
+
+fn test_duplicate_name():
+    let first = make("E0200", "type_mismatch", severity::Error, "type mismatch")
+    let book = register_ok(catalog::empty_catalog(), first)
+    let same_name = make("E9999", "type_mismatch", severity::Note, "another template")
+    expect_reason(book, same_name, "duplicate error name `type_mismatch`")
+
+fn test_empty_fields():
+    let empty = catalog::empty_catalog()
+    let no_code = make("", "some_name", severity::Error, "template")
+    expect_reason(empty, no_code, "error definition code must not be empty")
+    let no_name = make("E0001", "", severity::Error, "template")
+    expect_reason(empty, no_name, "error definition name must not be empty")
+    let no_template = make("E0001", "some_name", severity::Error, "")
+    expect_reason(empty, no_template, "error definition template must not be empty")
+
+fn test_rejected_does_not_change_input():
+    let first = make("E0200", "type_mismatch", severity::Error, "type mismatch")
+    let book = register_ok(catalog::empty_catalog(), first)
+    let clash = make("E0200", "other", severity::Note, "other")
+    match catalog::register(book, clash):
+        Ok(_): panic("expected a duplicate rejection")
+        Err(_): assert(catalog::catalog_size(book) == 1, "rejected registration leaves the input intact")
+
+fn main():
+    test_success()
+    test_duplicate_code()
+    test_duplicate_name()
+    test_empty_fields()
+    test_rejected_does_not_change_input()
+    println("register tests passed")

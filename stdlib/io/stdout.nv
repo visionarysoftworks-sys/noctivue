@@ -1,12 +1,19 @@
-
 //! io/stdout — standard output helpers.
 //!
-//! Status: runnable M4 interpreter surface.
+//! Status: runnable M4 interpreter surface. `io_write`/`io_writeln` are the
+//! runtime's output builtins; they write UTF-8 text to stdout and are the
+//! only host-IO stream this runtime provides. Errors are not recoverable
+//! here: the builtins have no error channel, so a failed write cannot be
+//! observed (platform limitation).
 
 /// Write text without a newline.
-fn stdout_write(text: String):
+export fn stdout_write(text: String):
     io_write(text)
 
 /// Write text followed by a newline.
-fn stdout_writeln(text: String):
+export fn stdout_writeln(text: String):
     io_writeln(text)
+
+/// Write one character without a newline.
+export fn stdout_write_char(c: Char):
+    let text = "{c}"; io_write(text)

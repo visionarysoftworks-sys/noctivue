@@ -1,0 +1,26 @@
+//! Barrel contract: `lib/main.nv` exposes both flat items and module
+//! namespaces.
+
+import main
+
+fn main():
+    match diagnostic(severity::Error, "E1", "flat", 0, 1):
+        Ok(d):
+            let rendered = render_text(d)
+            assert(rendered == "error[E1]: flat\n  --> 0..1", "flat render through the barrel")
+        Err(e):
+            assert(false, "flat diagnostic failed: {e}")
+    match main::diagnostic::diagnostic(Warning, "W1", "nested", 2, 3):
+        Ok(d):
+            let encoded = main::json::render_json(d)
+            assert(encoded.length > 0, "nested json render")
+            let rank = main::severity::severity_rank(Warning)
+            assert(rank == 2, "nested severity rank")
+        Err(e):
+            assert(false, "nested diagnostic failed: {e}")
+    let name = main::api::package_name()
+    assert(name == "diagnostic-engine", "package name through the barrel")
+    let caps = main::api::capabilities()
+    let count = main::api::capability_count()
+    assert(caps.length == count, "capability count")
+    println("barrel: ok")

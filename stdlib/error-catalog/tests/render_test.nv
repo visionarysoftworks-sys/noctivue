@@ -1,0 +1,101 @@
+//! render contract: substitution, brace escaping, unknown placeholders,
+//! missing arguments and unknown codes.
+
+import catalog
+import render
+import severity
+
+fn make(code: String, name: String, kind: severity::Severity, template: String) -> catalog::ErrorDefinition:
+    let item = catalog::ErrorDefinition { code: code, name: name, severity: kind, template: template }
+    item
+
+fn sample_book() -> catalog::ErrorCatalog:
+    let plain = make("E1", "plain", severity::Error, "value \{0\} and \{1\}")
+    let braces = make("E2", "braces", severity::Warning, "braces \{\{ and \}\} with \{0\}")
+    let literal = make("E3", "literal", severity::Note, "literal \{\{0\}\} only")
+    let named = make("E4", "named", severity::Help, "\{name\} stays \{0\}")
+    let stray = make("E5", "stray", severity::Note, "tail \} and \{ open")
+    let unicode = make("E6", "unicode", severity::Note, "café \{0\} ✓")
+    let repeated = make("E7", "repeated", severity::Error, "\{0\}-\{0\} / \{01\}")
+    let book = catalog::ErrorCatalog { entries: [plain, braces, literal, named, stray, unicode, repeated] }
+    book
+
+fn render_ok(book: catalog::ErrorCatalog, code: String, args: [String]) -> String:
+    match render::render(book, code, args):
+        Ok(text): text
+        Err(e): panic("expected render to succeed: {e}")
+
+fn expect_reason(book: catalog::ErrorCatalog, code: String, args: [String], reason: String):
+    match render::render(book, code, args):
+        Ok(text): panic("expected render to fail, got `{text}`")
+        Err(e): assert(e == reason, "expected `{reason}`, got `{e}`")
+
+fn test_substitution():
+    let book = sample_book()
+    let two = ["a", "b"]
+    assert(render_ok(book, "E1", two) == "value a and b", "two placeholders")
+    let reordered = ["b", "a"]
+    assert(render_ok(book, "E1", reordered) == "value b and a", "arguments are positional")
+
+fn test_escaping():
+    let book = sample_book()
+    let args = ["x"]
+    assert(render_ok(book, "E2", args) == "braces \{ and \} with x", "\{\{ and \}\} are literal braces")
+    let none: [String] = []
+    assert(render_ok(book, "E3", none) == "literal \{0\} only", "\{\{0\}\} is not a placeholder")
+
+fn test_unknown_placeholders_untouched():
+    let book = sample_book()
+    let args = ["x"]
+    assert(render_ok(book, "E4", args) == "\{name\} stays x", "named placeholder passes through")
+    let none: [String] = []
+    assert(render_ok(book, "E5", none) == "tail \} and \{ open", "stray braces pass through")
+
+fn test_unicode_text():
+    let book = sample_book()
+    let args = ["ok"]
+    assert(render_ok(book, "E6", args) == "café ok ✓", "multi-byte text around a placeholder")
+
+fn test_repeated_and_leading_zero():
+    let book = sample_book()
+    let args = ["x", "y"]
+    assert(render_ok(book, "E7", args) == "x-x / y", "repeated placeholder and \{01\}")
+
+fn test_missing_argument():
+    let book = sample_book()
+    let one = ["a"]
+    expect_reason(book, "E1", one, "missing argument 1 for error code `E1`")
+    let none: [String] = []
+    expect_reason(book, "E1", none, "missing argument 0 for error code `E1`")
+
+fn test_huge_index_saturates():
+    let none: [String] = []
+    match render::render_template("X1", "\{99999999999999999999\}", none):
+        Ok(_): panic("expected a missing argument")
+        Err(e): assert(e == "missing argument 1000000000 for error code `X1`", "saturated index: {e}")
+
+fn test_unknown_code():
+    let book = sample_book()
+    let none: [String] = []
+    expect_reason(book, "Z9", none, "unknown error code `Z9`")
+
+fn test_render_template_directly():
+    let none: [String] = []
+    match render::render_template("X1", "no placeholders", none):
+        Ok(text): assert(text == "no placeholders", "template without placeholders")
+        Err(e): panic("expected success: {e}")
+    match render::render_template("X1", "\{0\}", none):
+        Ok(_): panic("expected a missing argument")
+        Err(e): assert(e == "missing argument 0 for error code `X1`", "direct template error")
+
+fn main():
+    test_substitution()
+    test_escaping()
+    test_unknown_placeholders_untouched()
+    test_unicode_text()
+    test_repeated_and_leading_zero()
+    test_huge_index_saturates()
+    test_missing_argument()
+    test_unknown_code()
+    test_render_template_directly()
+    println("render tests passed")

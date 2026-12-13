@@ -1,0 +1,65 @@
+//! `validate` re-checks hand-built records against every invariant.
+
+import context
+
+fn expect(result: Result<context::ErrorContext, String>) -> context::ErrorContext:
+    match result:
+        Ok(value): value
+        Err(e): panic("unexpected error: {e}")
+
+fn expect_err(result: Result<context::ErrorContext, String>, what: String):
+    match result:
+        Ok(_): panic("expected {what} to be rejected")
+        Err(e): assert(e.length > 0, "rejection message is not empty")
+
+fn raw(message: String, code: String, start: Int, end: Int, has: Bool, cause: String, entries: [[String]]) -> context::ErrorContext:
+    context::ErrorContext { message: message, code: code, span_start: start, span_end: end, has_span: has, cause: cause, metadata: entries }
+
+fn no_entries() -> [[String]]:
+    []
+
+fn test_valid_round_trip():
+    let ctx = expect(context::new("boom"))
+    match context::validate(ctx):
+        Ok(value): assert(context::message(value) == "boom", "validate returns the record")
+        Err(e): panic("valid record rejected: {e}")
+    let spanned = expect(context::with_span(ctx, 3, 3))
+    match context::validate(spanned):
+        Ok(_): assert(true, "empty span at a point is valid")
+        Err(e): panic("empty span rejected: {e}")
+
+fn test_empty_message():
+    expect_err(context::validate(raw("", "", 0, 0, false, "", no_entries())), "an empty message")
+
+fn test_bad_span():
+    expect_err(context::validate(raw("boom", "", -1, 0, true, "", no_entries())), "a negative span start")
+    expect_err(context::validate(raw("boom", "", 9, 3, true, "", no_entries())), "an inverted span")
+    expect_err(context::validate(raw("boom", "", 4, 0, false, "", no_entries())), "a span start without has_span")
+    expect_err(context::validate(raw("boom", "", 0, 4, false, "", no_entries())), "a span end without has_span")
+    match context::validate(raw("boom", "", 9, 3, true, "", no_entries())):
+        Ok(_): panic("inverted span accepted")
+        Err(e): assert(e == "span is inverted: 9..3", "inversion message")
+
+fn test_bad_metadata():
+    let short = ["only-key"]
+    let short_entries = list_append_builtin(no_entries(), short)
+    expect_err(context::validate(raw("boom", "", 0, 0, false, "", short_entries)), "a 1-element metadata entry")
+    let empty_key = ["", "value"]
+    let empty_key_entries = list_append_builtin(no_entries(), empty_key)
+    expect_err(context::validate(raw("boom", "", 0, 0, false, "", empty_key_entries)), "an empty metadata key")
+
+fn test_valid_hand_built():
+    let pair = ["key", "value"]
+    let entries = list_append_builtin(no_entries(), pair)
+    let built = raw("boom", "E1", 3, 7, true, "cause", entries)
+    match context::validate(built):
+        Ok(value): assert(context::code(value) == "E1", "hand-built record accepted")
+        Err(e): panic("valid hand-built record rejected: {e}")
+
+fn main():
+    test_valid_round_trip()
+    test_empty_message()
+    test_bad_span()
+    test_bad_metadata()
+    test_valid_hand_built()
+    println("validate tests passed")

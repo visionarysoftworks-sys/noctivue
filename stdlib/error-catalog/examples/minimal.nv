@@ -1,0 +1,48 @@
+//! Minimal `error-catalog` usage: inspect the shipped compiler catalog,
+//! render a message, register a custom definition and validate.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import catalog
+import defaults
+import render
+import severity
+
+fn show(book: catalog::ErrorCatalog, code: String, args: [String]):
+    match render::render(book, code, args):
+        Ok(text): println("{code}: {text}")
+        Err(e): println("{code}: <{e}>")
+
+fn main():
+    let book = defaults::default_catalog()
+    let count = catalog::catalog_size(book)
+    println("default catalog: {count} definitions")
+    let sorted = catalog::codes(book)
+    var i = 0
+    while i < sorted.length:
+        println("  {sorted[i]}")
+        i = i + 1
+
+    let mismatch = ["assignment", "Int", "String"]
+    show(book, "E0200", mismatch)
+    let unknown = ["foo"]
+    show(book, "E0201", unknown)
+    let none: [String] = []
+    show(book, "E0002", none)
+    show(book, "Z9999", none)
+
+    let custom = catalog::ErrorDefinition {
+        code: "APP001",
+        name: "config_missing",
+        severity: severity::Warning,
+        template: "config key `\{0\}` is missing; using `\{1\}`"
+    }
+    match catalog::register(book, custom):
+        Ok(extended):
+            let grown = catalog::catalog_size(extended)
+            println("after register: {grown} definitions")
+            let args = ["theme", "dark"]
+            show(extended, "APP001", args)
+            let problems = catalog::validate_catalog(extended)
+            println("problems: {problems.length}")
+        Err(e):
+            println("register failed: {e}")

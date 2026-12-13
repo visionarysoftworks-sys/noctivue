@@ -1,0 +1,70 @@
+//! Stable single-line and multi-line rendering, pinned exactly.
+
+import context
+import rendering
+
+fn expect(result: Result<context::ErrorContext, String>) -> context::ErrorContext:
+    match result:
+        Ok(value): value
+        Err(e): panic("unexpected error: {e}")
+
+fn full() -> context::ErrorContext:
+    let base = expect(context::new("failed to open config"))
+    let coded = expect(context::with_code(base, "E104"))
+    let spanned = expect(context::with_span(coded, 12, 20))
+    let one = expect(context::with_metadata(spanned, "path", "a.nv"))
+    let two = expect(context::with_metadata(one, "op", "open"))
+    expect(context::with_cause(two, "permission denied"))
+
+fn test_single_line():
+    let ctx = full()
+    let shown = rendering::render(ctx)
+    let expected = "failed to open config [E104] @12..20 (path=a.nv, op=open) caused by: permission denied"
+    assert(shown == expected, "single-line format")
+    let again = rendering::render(ctx)
+    assert(shown == again, "render is stable")
+
+fn test_multiline():
+    let ctx = full()
+    let shown = rendering::render_multiline(ctx)
+    let expected = "failed to open config\n  code: E104\n  span: 12..20\n  metadata:\n    path: a.nv\n    op: open\n  caused by: permission denied"
+    assert(shown == expected, "multi-line format")
+    let again = rendering::render_multiline(ctx)
+    assert(shown == again, "render_multiline is stable")
+
+fn test_minimal_forms():
+    let ctx = expect(context::new("boom"))
+    assert(rendering::render(ctx) == "boom", "bare message")
+    assert(rendering::render_multiline(ctx) == "boom", "bare message multi-line")
+    let coded = expect(context::with_code(ctx, "E1"))
+    assert(rendering::render(coded) == "boom [E1]", "code only")
+    assert(rendering::render_multiline(coded) == "boom\n  code: E1", "code only multi-line")
+    let spanned = expect(context::with_span(ctx, 1, 2))
+    assert(rendering::render(spanned) == "boom @1..2", "span only")
+    assert(rendering::render_multiline(spanned) == "boom\n  span: 1..2", "span only multi-line")
+    let empty_span = expect(context::with_span(ctx, 4, 4))
+    assert(rendering::render(empty_span) == "boom @4..4", "empty span renders both endpoints")
+
+fn test_metadata_order_in_render():
+    let ctx = expect(context::new("boom"))
+    let one = expect(context::with_metadata(ctx, "z", "9"))
+    let two = expect(context::with_metadata(one, "a", "1"))
+    assert(rendering::render(two) == "boom (z=9, a=1)", "insertion order, not sorted")
+    let dup = expect(context::with_metadata(two, "z", "0"))
+    assert(rendering::render(dup) == "boom (z=9, a=1, z=0)", "duplicates render in place")
+
+fn test_malformed_metadata_never_panics():
+    let ctx = expect(context::new("boom"))
+    let pair = ["only-key"]
+    let entries = list_append_builtin(context::metadata(ctx), pair)
+    let raw = context::ErrorContext { message: context::message(ctx), code: context::code(ctx), span_start: context::span_start(ctx), span_end: context::span_end(ctx), has_span: context::has_span(ctx), cause: context::cause(ctx), metadata: entries }
+    assert(rendering::render(raw) == "boom (<invalid>)", "malformed pair in single line")
+    assert(rendering::render_multiline(raw) == "boom\n  metadata:\n    <invalid metadata entry>", "malformed pair multi-line")
+
+fn main():
+    test_single_line()
+    test_multiline()
+    test_minimal_forms()
+    test_metadata_order_in_render()
+    test_malformed_metadata_never_panics()
+    println("render tests passed")

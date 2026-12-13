@@ -1,0 +1,30 @@
+//! Barrel contract: `lib/main.nv` exposes the flat items and the
+//! module namespaces, so a consumer can use either spelling.
+
+import main
+
+fn main():
+    match main::new("boom"):
+        Ok(ctx):
+            match main::with_code(ctx, "E1"):
+                Ok(coded):
+                    let shown = main::render(coded)
+                    assert(shown == "boom [E1]", "flat render through the barrel")
+                Err(e):
+                    assert(false, "with_code failed: {e}")
+        Err(e):
+            assert(false, "new failed: {e}")
+    match main::context::new("nested"):
+        Ok(ctx):
+            let shown = main::rendering::render(ctx)
+            assert(shown == "nested", "nested namespace render")
+            let merged = main::chain::merge(ctx, ctx)
+            assert(main::chain::chain_length(merged) == 1, "nested namespace chain")
+        Err(e):
+            assert(false, "nested new failed: {e}")
+    let name = main::api::package_name()
+    assert(name == "error-context", "package name through the barrel")
+    let caps = main::api::capabilities()
+    let count = main::api::capability_count()
+    assert(caps.length == count, "capability count")
+    println("barrel: ok")

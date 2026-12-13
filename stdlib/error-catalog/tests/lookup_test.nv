@@ -1,0 +1,74 @@
+//! lookup contract: by code, by name, missing, first match wins.
+
+import catalog
+import severity
+
+fn make(code: String, name: String, kind: severity::Severity, template: String) -> catalog::ErrorDefinition:
+    let item = catalog::ErrorDefinition { code: code, name: name, severity: kind, template: template }
+    item
+
+fn book_with_two() -> catalog::ErrorCatalog:
+    let first = make("E0200", "type_mismatch", severity::Error, "type mismatch")
+    let second = make("W0101", "private_item_used", severity::Warning, "private item")
+    let book = catalog::ErrorCatalog { entries: [first, second] }
+    book
+
+fn has_code(book: catalog::ErrorCatalog, code: String) -> Bool:
+    match catalog::lookup(book, code):
+        Some(_): true
+        None: false
+
+fn has_name(book: catalog::ErrorCatalog, name: String) -> Bool:
+    match catalog::lookup_name(book, name):
+        Some(_): true
+        None: false
+
+fn test_by_code():
+    let book = book_with_two()
+    match catalog::lookup(book, "E0200"):
+        Some(found):
+            assert(found.code == "E0200", "code field")
+            assert(found.name == "type_mismatch", "name field")
+            assert(found.template == "type mismatch", "template field")
+            let kind = severity::severity_name(found.severity)
+            assert(kind == "error", "severity field")
+        None: panic("E0200 should be found")
+
+fn test_by_name():
+    let book = book_with_two()
+    match catalog::lookup_name(book, "private_item_used"):
+        Some(found):
+            assert(found.code == "W0101", "code of the named entry")
+            let kind = severity::severity_name(found.severity)
+            assert(kind == "warning", "severity of the named entry")
+        None: panic("private_item_used should be found")
+
+fn test_missing():
+    let book = book_with_two()
+    assert(!has_code(book, "Z9999"), "unknown code is None")
+    assert(!has_name(book, "no_such_name"), "unknown name is None")
+    assert(!has_code(book, ""), "empty code is None")
+    let empty = catalog::empty_catalog()
+    assert(!has_code(empty, "E0200"), "empty catalog has no codes")
+
+fn test_first_match_wins():
+    let first = make("E0200", "first_name", severity::Error, "first")
+    let second = make("E0200", "second_name", severity::Note, "second")
+    let book = catalog::ErrorCatalog { entries: [first, second] }
+    match catalog::lookup(book, "E0200"):
+        Some(found): assert(found.name == "first_name", "first duplicate wins")
+        None: panic("duplicate catalog should still match")
+
+fn test_repeated_lookups():
+    let book = book_with_two()
+    assert(has_code(book, "E0200"), "first lookup")
+    assert(has_code(book, "W0101"), "second lookup")
+    assert(has_code(book, "E0200"), "the catalog stays usable after lookups")
+
+fn main():
+    test_by_code()
+    test_by_name()
+    test_missing()
+    test_first_match_wins()
+    test_repeated_lookups()
+    println("lookup tests passed")

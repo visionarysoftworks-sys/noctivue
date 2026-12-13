@@ -1,0 +1,189 @@
+//! catalog - named, documented error definitions and the catalog that
+//! holds them.
+//!
+//! An [`ErrorDefinition`] is pure data: a machine `code` (for example
+//! `E0200`), a stable snake_case `name`, a [`severity::Severity`] and a
+//! message `template` with `{0}`, `{1}`, ... placeholders. An
+//! [`ErrorCatalog`] is an ordered list of definitions.
+//!
+//! Every operation returns a fresh value and never mutates its input:
+//! [`register`] appends and returns a new catalog, and the lookups return
+//! a fresh definition. A catalog is not required to be valid to be
+//! stored; [`validate_catalog`] reports structural problems, while
+//! [`register`] rejects them one at a time as they are added.
+//!
+//! ## Ownership
+//!
+//! Values are passed by value. `ErrorDefinition` contains an enum and
+//! `ErrorCatalog` contains a list, so under the language's move rules a
+//! caller should treat a catalog as consumed by a call that returns a new
+//! one. The current interpreter copies these values, so reusing a catalog
+//! after a lookup also works, but code that needs to be portable should
+//! keep one catalog and derive everything from it in order.
+
+import severity
+
+/// One named, documented error.
+///
+/// - `code`: machine code, conventionally a letter prefix and digits
+///   (`E0200`, `W0101`). Must be non-empty in a registered catalog.
+/// - `name`: stable snake_case identifier (`type_mismatch`). Must be
+///   non-empty and unique in a registered catalog.
+/// - `severity`: how urgent the error is; see [`severity`].
+/// - `template`: message with `{0}`, `{1}`, ... placeholders filled by
+///   `render::render`. Must be non-empty in a registered catalog.
+export struct ErrorDefinition:
+    code: String
+    name: String
+    severity: severity::Severity
+    template: String
+
+/// An ordered collection of error definitions.
+///
+/// Order is insertion order; [`codes`] returns the sorted view. Nothing
+/// here enforces uniqueness by itself - [`register`] does - so a catalog
+/// built by hand can be invalid, which is exactly what
+/// [`validate_catalog`] reports.
+export struct ErrorCatalog:
+    entries: [ErrorDefinition]
+
+/// The catalog with no definitions.
+export fn empty_catalog() -> ErrorCatalog:
+    ErrorCatalog { entries: [] }
+
+/// Number of definitions in the catalog.
+export fn catalog_size(catalog: ErrorCatalog) -> Int:
+    catalog.entries.length
+
+/// INTERNAL - first entry matching `key`, by code or by name.
+///
+/// A fresh `ErrorDefinition` is rebuilt from the found entry's fields
+/// rather than returning the stored value, so the catalog stays usable
+/// under the language's move rules. First match wins when a hand-built
+/// catalog contains duplicates.
+fn find(catalog: ErrorCatalog, key: String, by_code: Bool) -> Option<ErrorDefinition>:
+    var i = 0
+    var found = false
+    var result = ErrorDefinition { code: "", name: "", severity: severity::Note, template: "" }
+    while i < catalog.entries.length:
+        let entry = catalog.entries[i]
+        if !found:
+            var matches = false
+            if by_code:
+                matches = entry.code == key
+            else:
+                matches = entry.name == key
+            if matches:
+                result = ErrorDefinition { code: entry.code, name: entry.name, severity: entry.severity, template: entry.template }
+                found = true
+        i = i + 1
+    if found:
+        Some(result)
+    else:
+        None
+
+/// The definition with `code`, or `None` when the catalog has no such
+/// code.
+export fn lookup(catalog: ErrorCatalog, code: String) -> Option<ErrorDefinition>:
+    find(catalog, code, true)
+
+/// The definition with `name`, or `None` when the catalog has no such
+/// name.
+export fn lookup_name(catalog: ErrorCatalog, name: String) -> Option<ErrorDefinition>:
+    find(catalog, name, false)
+
+/// Append `definition`, rejecting a definition that would make the
+/// catalog ambiguous.
+///
+/// Rejected (as `Err`, with a specific message):
+/// - an empty `code`, `name` or `template` (checked in that order);
+/// - a `code` already present in the catalog;
+/// - a `name` already present in the catalog.
+///
+/// `severity` is always acceptable: every enum value is a valid
+/// severity. On success the returned catalog has one more entry, in
+/// insertion order.
+export fn register(catalog: ErrorCatalog, definition: ErrorDefinition) -> Result<ErrorCatalog, String>:
+    if definition.code == "":
+        Err("error definition code must not be empty")
+    else:
+        if definition.name == "":
+            Err("error definition name must not be empty")
+        else:
+            if definition.template == "":
+                Err("error definition template must not be empty")
+            else:
+                var i = 0
+                var problem = ""
+                while i < catalog.entries.length && problem == "":
+                    let entry = catalog.entries[i]
+                    if entry.code == definition.code:
+                        problem = "duplicate error code `{definition.code}`"
+                    else:
+                        if entry.name == definition.name:
+                            problem = "duplicate error name `{definition.name}`"
+                    i = i + 1
+                if problem != "":
+                    Err(problem)
+                else:
+                    let entries = list_append_builtin(catalog.entries, definition)
+                    let updated = ErrorCatalog { entries: entries }
+                    Ok(updated)
+
+/// Every code in the catalog, sorted ascending (lexicographic by
+/// `String` comparison, which for ASCII codes is the natural order).
+///
+/// Duplicates are kept: this is a sorted view of the entries, not a set.
+/// Sorting is insertion sort, so the order is deterministic and stable
+/// for equal codes.
+export fn codes(catalog: ErrorCatalog) -> [String]:
+    var out: [String] = []
+    var i = 0
+    while i < catalog.entries.length:
+        out = list_append_builtin(out, catalog.entries[i].code)
+        i = i + 1
+    var j = 1
+    while j < out.length:
+        let key = out[j]
+        var k = j - 1
+        var placed = false
+        while k >= 0 && !placed:
+            let previous = out[k]
+            if previous > key:
+                out[k + 1] = previous
+                k = k - 1
+            else:
+                placed = true
+        out[k + 1] = key
+        j = j + 1
+    out
+
+/// Structural problems with the catalog, in a deterministic order:
+/// entry by entry, and within an entry the empty-field checks first
+/// (`code`, `name`, `template`), then duplicates against every earlier
+/// entry (`code`, then `name`).
+///
+/// An empty list means the catalog is well formed. Messages name the
+/// entry index and the offending field, for example
+/// ``entry 1: duplicate code `E0200` (also entry 0)``.
+export fn validate_catalog(catalog: ErrorCatalog) -> [String]:
+    var problems: [String] = []
+    var i = 0
+    while i < catalog.entries.length:
+        let entry = catalog.entries[i]
+        if entry.code == "":
+            problems = list_append_builtin(problems, "entry {i}: empty code")
+        if entry.name == "":
+            problems = list_append_builtin(problems, "entry {i}: empty name")
+        if entry.template == "":
+            problems = list_append_builtin(problems, "entry {i}: empty template")
+        var j = 0
+        while j < i:
+            let earlier = catalog.entries[j]
+            if earlier.code == entry.code:
+                problems = list_append_builtin(problems, "entry {i}: duplicate code `{entry.code}` (also entry {j})")
+            if earlier.name == entry.name:
+                problems = list_append_builtin(problems, "entry {i}: duplicate name `{entry.name}` (also entry {j})")
+            j = j + 1
+        i = i + 1
+    problems

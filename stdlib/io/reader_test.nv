@@ -1,0 +1,115 @@
+//! Reader contract: cursor positions, lines, words, character classes,
+//! and checked integer parsing.
+
+import reader
+
+fn main():
+    test_cursor(); test_chars(); test_lines(); test_words(); test_while(); test_ints()
+    println("reader_test: ok")
+
+fn test_cursor():
+    let r = reader::new("abc"); assert(reader::position(r) == 0, "starts at 0")
+    assert(reader::remaining(r) == 3, "three chars remain")
+    assert(reader::eof(r) == false, "not eof")
+    assert(reader::peek(r) == Some('a'), "peek does not consume")
+    assert(reader::position(r) == 0, "peek leaves position"); let empty = reader::new("")
+    assert(reader::eof(empty), "empty source is eof")
+    assert(reader::remaining(empty) == 0, "empty source has nothing remaining")
+
+fn test_chars():
+    var r = reader::new("λa"); assert(reader::remaining(r) == 2, "char count, not byte count")
+    let first = reader::read_char(r); let rest = first.rest
+    match first.value:
+        Some(c): assert(c == 'λ', "first char")
+        None: assert(false, "expected first char")
+    r = rest; assert(reader::position(r) == 1, "position advances by one char")
+    assert(reader::remaining(r) == 1, "one char remains"); let second = reader::read_char(r)
+    let rest2 = second.rest
+    match second.value:
+        Some(c): assert(c == 'a', "second char")
+        None: assert(false, "expected second char")
+    let third = reader::read_char(rest2); let rest3 = third.rest
+    match third.value:
+        Some(_): assert(false, "expected end of input")
+        None: assert(true, "end has no char")
+    assert(reader::eof(rest3), "char reader reached eof")
+
+fn test_lines():
+    let r = reader::new("one\ntwo\r\n\nlast"); let l1 = reader::read_line(r); let rest = l1.rest
+    match l1.value:
+        Some(line): assert(line == "one", "first line")
+        None: assert(false, "expected first line")
+    let l2 = reader::read_line(rest); let rest2 = l2.rest
+    match l2.value:
+        Some(line): assert(line == "two", "CRLF drops both newline chars")
+        None: assert(false, "expected second line")
+    let l3 = reader::read_line(rest2); let rest3 = l3.rest
+    match l3.value:
+        Some(line): assert(line == "", "empty line")
+        None: assert(false, "expected empty line")
+    let l4 = reader::read_line(rest3); let rest4 = l4.rest
+    match l4.value:
+        Some(line): assert(line == "last", "final line without newline")
+        None: assert(false, "expected final line")
+    let l5 = reader::read_line(rest4); let rest5 = l5.rest
+    match l5.value:
+        Some(_): assert(false, "expected end of input")
+        None: assert(true, "end has no line")
+    assert(reader::eof(rest5), "line reader reached eof")
+
+fn test_words():
+    let r = reader::new("  hello\tworld\n"); let w1 = reader::read_word(r); let rest = w1.rest
+    match w1.value:
+        Some(word): assert(word == "hello", "first word")
+        None: assert(false, "expected first word")
+    let w2 = reader::read_word(rest); let rest2 = w2.rest
+    match w2.value:
+        Some(word): assert(word == "world", "second word")
+        None: assert(false, "expected second word")
+    let w3 = reader::read_word(rest2); let rest3 = w3.rest
+    match w3.value:
+        Some(_): assert(false, "expected no word")
+        None: assert(true, "only whitespace left")
+    assert(reader::eof(rest3), "word reader reached eof")
+
+fn test_while():
+    let r = reader::new("123abc"); let digits = reader::read_while(r, "0123456789")
+    assert(digits.text == "123", "read_while digits")
+    assert(reader::position(digits.rest) == 3, "read_while advances")
+    let none = reader::read_while(digits.rest, "0123456789")
+    assert(none.text == "", "no digits after")
+    assert(reader::position(none.rest) == 3, "empty read_while does not advance")
+    let unicode = reader::read_while(reader::new("λ🙂ab"), "λ🙂")
+    assert(unicode.text == "λ🙂", "multi-byte accept set")
+    assert(reader::position(unicode.rest) == 2, "read_while counts chars")
+
+fn check_ok(r: reader::Reader, want: Int) -> reader::Reader:
+    let step = reader::read_int(r); let rest = step.rest
+    match step.value:
+        Ok(n): assert(n == want, "expected {want}, got {n}")
+        Err(e): assert(false, "expected {want}, got error {e}")
+    rest
+
+fn check_err(r: reader::Reader) -> reader::Reader:
+    let step = reader::read_int(r); let rest = step.rest
+    match step.value:
+        Ok(n): assert(false, "expected an error, got {n}")
+        Err(_): assert(true, "rejected as expected")
+    rest
+
+fn test_ints():
+    var r = reader::new("42 rest"); r = check_ok(r, 42)
+    assert(reader::position(r) == 2, "int stops at the space")
+    r = check_ok(reader::new("  -7 "), -7)
+    assert(reader::position(r) == 4, "leading whitespace is skipped")
+    r = check_ok(reader::new("+5"), 5); assert(reader::position(r) == 2, "plus sign is accepted")
+    r = check_ok(reader::new("12x"), 12)
+    assert(reader::position(r) == 2, "int stops at a non-digit")
+    r = check_ok(reader::new("9223372036854775807"), 9223372036854775807)
+    r = check_ok(reader::new("-9223372036854775808"), 0 - 9223372036854775807 - 1)
+    r = check_err(reader::new("9223372036854775808"))
+    r = check_err(reader::new("-9223372036854775809")); r = check_err(reader::new(""))
+    r = check_err(reader::new("   ")); r = check_err(reader::new("abc"))
+    r = check_err(reader::new("-")); let bad = reader::new("oops")
+    let bad_step = reader::read_int(bad)
+    assert(reader::position(bad_step.rest) == 0, "error leaves the reader unchanged")

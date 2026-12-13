@@ -1,0 +1,35 @@
+//! Severity - how urgent an error definition is.
+//!
+//! Four levels, totally ordered by [`severity_rank`]:
+//! `Help` (0) < `Note` (1) < `Warning` (2) < `Error` (3).
+//!
+//! The variants are declared with `()` but used BARE (`Error`, not
+//! `Error()`), as the language requires for unit variants.
+
+export enum Severity:
+    Error()
+    Warning()
+    Note()
+    Help()
+
+/// Lowercase wire name: `error`, `warning`, `note` or `help`.
+///
+/// This is the stable spelling used in catalogs, reports and tests.
+export fn severity_name(value: Severity) -> String:
+    match value:
+        Error: "error"
+        Warning: "warning"
+        Note: "note"
+        Help: "help"
+
+/// Numeric urgency: `Help` 0, `Note` 1, `Warning` 2, `Error` 3.
+///
+/// Higher is more severe, so comparing ranks orders a mixed list of
+/// diagnostics from least to most urgent. The mapping is total and
+/// stable; the exact numbers are part of the contract (tests pin them).
+export fn severity_rank(value: Severity) -> Int:
+    match value:
+        Error: 3
+        Warning: 2
+        Note: 1
+        Help: 0

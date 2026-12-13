@@ -1,0 +1,67 @@
+//! math/trigonometry contract: documented approximation bounds, the
+//! undefined-tangent error, and square-root normalization.
+//!
+//! Run from the domain root: `noct run tests/trigonometry_test.nv`.
+
+import math::trigonometry
+import math::constants
+
+fn approx(a: Float, b: Float, tolerance: Float) -> Bool:
+    var delta = a - b
+    if delta < 0.0:
+        delta = 0.0 - delta
+    delta <= tolerance
+
+fn expect_tan_ok(actual: Result<Float, String>, expected: Float, label: String):
+    match actual:
+        Ok(value):
+            assert(approx(value, expected, 1e-9), label)
+        Err(_):
+            assert(false, label)
+
+fn expect_float_err(actual: Result<Float, String>, label: String):
+    match actual:
+        Ok(_):
+            assert(false, label)
+        Err(_):
+            assert(true, label)
+
+fn expect_sqrt_ok(x: Float, expected: Float, tolerance: Float, label: String):
+    match sqrt(x):
+        Ok(value):
+            assert(approx(value, expected, tolerance), label)
+        Err(_):
+            assert(false, label)
+
+main():
+    // The mirrored constants agree with math/constants exactly.
+    assert(trig_pi() == pi(), "mirrored pi")
+    assert(trig_tau() == tau(), "mirrored tau")
+    // Exact anchor points.
+    assert(sin(0.0) == 0.0, "sin zero")
+    assert(cos(0.0) == 1.0, "cos zero"); let half = pi() / 2.0; let sin_half = sin(half)
+    assert(approx(sin_half, 1.0, 1e-12), "sin pi/2"); let cos_pi = cos(pi())
+    assert(approx(cos_pi, 0.0 - 1.0, 1e-12), "cos pi"); let sin_sixth = sin(pi() / 6.0)
+    assert(approx(sin_sixth, 0.5, 1e-12), "sin pi/6"); let cos_third = cos(pi() / 3.0)
+    assert(approx(cos_third, 0.5, 1e-12), "cos pi/3")
+    // Range reduction: period and odd symmetry.
+    let shifted = sin(pi() + 0.5)
+    let plain = sin(0.5); assert(approx(shifted, 0.0 - plain, 1e-12), "sin period")
+    let negative = sin(0.0 - 0.5); assert(approx(negative, 0.0 - plain, 1e-12), "sin odd")
+    // Tangent.
+    expect_tan_ok(tan(0.0), 0.0, "tan zero")
+    expect_tan_ok(tan(pi() / 4.0), 1.0, "tan pi/4")
+    expect_float_err(tan(pi() / 2.0), "tan pi/2 undefined")
+    // Square root.
+    expect_sqrt_ok(4.0, 2.0, 1e-12, "sqrt 4")
+    expect_sqrt_ok(2.0, 1.4142135623730951, 1e-12, "sqrt 2")
+    expect_sqrt_ok(0.25, 0.5, 1e-12, "sqrt 0.25")
+    expect_sqrt_ok(10000000000.0, 100000.0, 1e-6, "sqrt large")
+    expect_sqrt_ok(1e-300, 1e-150, 1e-160, "sqrt tiny"); expect_sqrt_ok(0.0, 0.0, 0.0, "sqrt zero")
+    expect_float_err(sqrt(0.0 - 1.0), "sqrt negative is an error")
+    // Degree/radian conversion.
+    let radians = degrees_to_radians(180.0)
+    assert(approx(radians, pi(), 1e-12), "180 degrees is pi")
+    let degrees = radians_to_degrees(pi())
+    assert(approx(degrees, 180.0, 1e-12), "pi radians is 180 degrees")
+    println("trigonometry_test: ok")

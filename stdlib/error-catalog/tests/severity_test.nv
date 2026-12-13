@@ -1,0 +1,26 @@
+//! Severity contract: wire names, numeric ranks, total order.
+
+import severity
+
+fn test_names():
+    assert(severity::severity_name(severity::Error) == "error", "error name")
+    assert(severity::severity_name(severity::Warning) == "warning", "warning name")
+    assert(severity::severity_name(severity::Note) == "note", "note name")
+    assert(severity::severity_name(severity::Help) == "help", "help name")
+
+fn test_ranks():
+    assert(severity::severity_rank(severity::Error) == 3, "error rank")
+    assert(severity::severity_rank(severity::Warning) == 2, "warning rank")
+    assert(severity::severity_rank(severity::Note) == 1, "note rank")
+    assert(severity::severity_rank(severity::Help) == 0, "help rank")
+
+fn test_order():
+    assert(severity::severity_rank(severity::Help) < severity::severity_rank(severity::Note), "help below note")
+    assert(severity::severity_rank(severity::Note) < severity::severity_rank(severity::Warning), "note below warning")
+    assert(severity::severity_rank(severity::Warning) < severity::severity_rank(severity::Error), "warning below error")
+
+fn main():
+    test_names()
+    test_ranks()
+    test_order()
+    println("severity tests passed")

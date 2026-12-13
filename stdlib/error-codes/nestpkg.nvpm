@@ -1,6 +1,6 @@
 package:
     name: error_codes
     version: 0.0.1
-    description: Provide the error codes primitive or service with consistent semantics, useful formatting, and integration with Noctivue diagnostics.
+    description: Stable E-codes shared by the compiler, runtime and packages - strict parsing/formatting, reserved domains and ranges, overflow-safe succession, ordering, and a catalog of real compiler diagnostics.
     license: MIT
     x-repository: https://github.com/visionarysoftworks-sys/noctivue

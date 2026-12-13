@@ -1,0 +1,83 @@
+//! rendering - stable text forms for an `ErrorContext`.
+//!
+//! Both renderers are pure and deterministic: the same record always
+//! produces the same text, and every optional section is emitted only
+//! when present. The formats are documented on [`render`] and
+//! [`render_multiline`]; tests pin them exactly, so changing them is a
+//! contract change.
+
+import context
+
+/// Stable single-line form:
+///
+/// `message [code] @start..end (key=value, key=value) caused by: cause`
+///
+/// Each bracketed section is omitted when absent, in that order. A
+/// metadata entry that is not a 2-element pair renders as `<invalid>`
+/// (the record should have been rejected by `validate` first).
+export fn render(ctx: context::ErrorContext) -> String:
+    var out = ctx.message
+    if ctx.code.length > 0:
+        out = out + " [" + ctx.code + "]"
+    if ctx.has_span:
+        out = out + " @{ctx.span_start}..{ctx.span_end}"
+    if ctx.metadata.length > 0:
+        out = out + " (" + render_metadata_inline(ctx.metadata) + ")"
+    if ctx.cause.length > 0:
+        out = out + " caused by: " + ctx.cause
+    out
+
+/// Stable multi-line form, one field per line:
+///
+/// ```text
+/// message
+///   code: CODE
+///   span: start..end
+///   metadata:
+///     key: value
+///   caused by: cause
+/// ```
+///
+/// Optional sections are omitted when absent; metadata keeps insertion
+/// order. A malformed metadata entry renders as
+/// `<invalid metadata entry>` and never panics.
+export fn render_multiline(ctx: context::ErrorContext) -> String:
+    var out = ctx.message
+    if ctx.code.length > 0:
+        out = out + "\n  code: " + ctx.code
+    if ctx.has_span:
+        out = out + "\n  span: {ctx.span_start}..{ctx.span_end}"
+    if ctx.metadata.length > 0:
+        out = out + "\n  metadata:"
+        out = out + render_metadata_lines(ctx.metadata)
+    if ctx.cause.length > 0:
+        out = out + "\n  caused by: " + ctx.cause
+    out
+
+/// INTERNAL - `key=value, key=value` in insertion order.
+export fn render_metadata_inline(entries: [[String]]) -> String:
+    var out = ""
+    var i = 0
+    while i < entries.length:
+        let pair = entries[i]
+        if i > 0:
+            out = out + ", "
+        if pair.length == 2:
+            out = out + pair[0] + "=" + pair[1]
+        else:
+            out = out + "<invalid>"
+        i = i + 1
+    out
+
+/// INTERNAL - one indented `\n    key: value` line per entry.
+export fn render_metadata_lines(entries: [[String]]) -> String:
+    var out = ""
+    var i = 0
+    while i < entries.length:
+        let pair = entries[i]
+        if pair.length == 2:
+            out = out + "\n    " + pair[0] + ": " + pair[1]
+        else:
+            out = out + "\n    <invalid metadata entry>"
+        i = i + 1
+    out

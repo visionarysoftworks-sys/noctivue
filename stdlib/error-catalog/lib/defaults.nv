@@ -1,0 +1,52 @@
+//! defaults - the catalog of real Noctivue compiler diagnostics shipped
+//! with this package.
+//!
+//! Every entry is taken from the compiler source: the code, the message
+//! template and the severity match what the compiler emits today.
+//! Templates are normalized to this package's placeholder form
+//! (`{0}`, `{1}`, ...) where the compiler formats values into its
+//! message.
+//!
+//! The catalog is built through [`catalog::register`], so its own
+//! invariants (unique code, unique name, non-empty fields) are enforced
+//! at construction. A failure there is a programming error in this
+//! module, not a user error, so it panics.
+
+import catalog
+import severity
+
+/// Shorthand for one catalog entry.
+fn definition(code: String, name: String, kind: severity::Severity, template: String) -> catalog::ErrorDefinition:
+    catalog::ErrorDefinition { code: code, name: name, severity: kind, template: template }
+
+/// Register `item` or fail loudly: the default catalog is a constant
+/// compiled into this package, so a rejection means this module is
+/// internally inconsistent.
+fn add(book: catalog::ErrorCatalog, item: catalog::ErrorDefinition) -> catalog::ErrorCatalog:
+    match catalog::register(book, item):
+        Ok(updated): updated
+        Err(problem): panic("default error catalog is invalid: {problem}")
+
+/// The default catalog of Noctivue compiler error codes.
+///
+/// Included codes:
+///
+/// - `E0001` lexer: unrecognised character
+/// - `E0002` lexer: tabs and spaces mixed in indentation
+/// - `E0003` lexer: dedent does not match an enclosing level
+/// - `E0200` type checker: type mismatch
+/// - `E0201` type checker: unknown identifier
+/// - `E0203` type checker: `?` on a non-Result/Option
+/// - `E0205` type checker: `break`/`continue` outside a loop
+/// - `W0101` modules: private item used from an imported module
+export fn default_catalog() -> catalog::ErrorCatalog:
+    var current = catalog::empty_catalog()
+    current = add(current, definition("E0001", "lex_invalid_character", severity::Error, "unrecognised character `\{0\}`"))
+    current = add(current, definition("E0002", "lex_mixed_indentation", severity::Error, "tabs and spaces must not be mixed in indentation"))
+    current = add(current, definition("E0003", "lex_mismatched_dedent", severity::Error, "dedent does not match any enclosing indentation level"))
+    current = add(current, definition("E0200", "type_mismatch", severity::Error, "type mismatch in \{0\}: expected `\{1\}`, found `\{2\}`"))
+    current = add(current, definition("E0201", "unknown_identifier", severity::Error, "unknown identifier `\{0\}`"))
+    current = add(current, definition("E0203", "try_on_non_result", severity::Error, "`?` applied to non-Result/Option type `\{0\}`"))
+    current = add(current, definition("E0205", "loop_control_outside_loop", severity::Error, "`\{0\}` outside of a loop"))
+    current = add(current, definition("W0101", "private_item_used", severity::Warning, "`\{0\}` is private in imported module `\{1\}`; add `export` to use it here"))
+    current

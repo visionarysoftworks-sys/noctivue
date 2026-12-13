@@ -1,0 +1,84 @@
+//! Render contract: stable lines, empty map, and parse_line round-trip.
+
+import mapping
+import source_map
+import render
+
+fn make(gs: Int, ge: Int, os: Int, file: String) -> mapping::Mapping:
+    match mapping::make_mapping(gs, ge, os, file):
+        Ok(value): value
+        Err(e): panic("expected a valid mapping: {e}")
+
+fn build(entries: [mapping::Mapping]) -> source_map::SourceMap:
+    var map = source_map::empty_map()
+    for entry in entries:
+        match source_map::add_mapping(map, entry):
+            Ok(next):
+                map = next
+            Err(e):
+                panic("expected the mapping to be added: {e}")
+    map
+
+fn test_render_stable():
+    let map = build([make(20, 30, 200, "b.nv"), make(0, 10, 100, "a.nv")])
+    let text = render::render(map)
+    assert(text == "0..10->100 a.nv\n20..30->200 b.nv", "sorted stable lines")
+    let again = render::render(map); assert(text == again, "render is deterministic")
+    assert(render::render(source_map::empty_map()) == "", "empty map renders empty")
+
+fn test_render_multi_file():
+    let map = build([make(0, 5, 1, "src/a.nv"), make(5, 9, 2, "src/b.nv")])
+    let text = render::render(map)
+    assert(text == "0..5->1 src/a.nv\n5..9->2 src/b.nv", "per-mapping files")
+
+fn test_parse_line():
+    match render::parse_line("10..20->100 src/main.nv"):
+        Ok(entry):
+            assert(entry.generated_start == 10, "parsed start")
+            assert(entry.generated_end == 20, "parsed end")
+            assert(entry.original_start == 100, "parsed origin")
+            assert(entry.file == "src/main.nv", "parsed file")
+        Err(e): panic("expected a valid line: {e}")
+    match render::parse_line("0..5->7 file with spaces.nv"):
+        Ok(entry): assert(entry.file == "file with spaces.nv", "file may contain spaces")
+        Err(e): panic("expected a file with spaces: {e}")
+
+fn test_parse_rejections():
+    expect_parse_error(""); expect_parse_error("10->100 a.nv")
+    expect_parse_error("10..20 100 a.nv"); expect_parse_error("10..20->100")
+    expect_parse_error("x..20->100 a.nv"); expect_parse_error("20..10->100 a.nv")
+    expect_parse_error("10..20->-1 a.nv"); expect_parse_error("10..20->100 ")
+    expect_parse_error("10..20->100 é.nv")
+
+fn expect_parse_error(line: String):
+    match render::parse_line(line):
+        Ok(_): panic("expected the line to be rejected: {line}")
+        Err(e): assert(e.length > 0, "parse error has a message")
+
+fn test_round_trip():
+    let map = build([make(0, 10, 100, "a.nv"), make(20, 30, 200, "dir/b with space.nv")])
+    let text = render::render(map); let lines = split_lines(text)
+    assert(lines.length == 2, "two lines"); var i = 0
+    for entry in source_map::entries(map):
+        match render::parse_line(lines[i]):
+            Ok(parsed):
+                assert(parsed.generated_start == entry.generated_start, "round-trip start")
+                assert(parsed.generated_end == entry.generated_end, "round-trip end")
+                assert(parsed.original_start == entry.original_start, "round-trip origin")
+                assert(parsed.file == entry.file, "round-trip file")
+            Err(e): panic("round-trip failed: {e}")
+        i = i + 1
+
+/// Split on '\n' - the language has no split builtin.
+fn split_lines(text: String) -> [String]:
+    var out: [String] = []; var current = ""
+    for c in text:
+        if c == '\n':
+            out = list_append_builtin(out, current); current = ""
+        else:
+            current = current + "{c}"
+    out = list_append_builtin(out, current); out
+
+fn main():
+    test_render_stable(); test_render_multi_file(); test_parse_line(); test_parse_rejections()
+    test_round_trip(); println("render tests passed")

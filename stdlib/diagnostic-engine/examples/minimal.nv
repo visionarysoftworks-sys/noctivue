@@ -1,0 +1,40 @@
+//! Minimal `diagnostic-engine` tour: build records, attach evidence, sort,
+//! count, filter, and render both formats.
+//!
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import collection
+import diagnostic
+import json
+import severity
+import text
+
+fn make(level: severity::Severity, code: String, message: String, start: Int, end: Int) -> diagnostic::Diagnostic:
+    match diagnostic::diagnostic(level, code, message, start, end):
+        Ok(d): d
+        Err(e): panic("bad diagnostic: {e}")
+
+fn main():
+    let warning = make(severity::Warning, "W0100", "unused variable `x`", 12, 13)
+    let mark = diagnostic::Label { start: 12, end: 13, message: "declared here" }
+    let marked = diagnostic::with_label(warning, mark)
+    let hinted = diagnostic::with_note(marked, "prefix it with `_` to keep it")
+    let error = make(severity::Error, "E0100", "unknown name `foo`", 4, 7)
+
+    var items: [diagnostic::Diagnostic] = []
+    items = collection::emit(items, hinted)
+    items = collection::emit(items, error)
+    let sorted = collection::sort_deterministic(items)
+
+    let errors = collection::count_by_severity(sorted, severity::Error)
+    let warnings = collection::count_by_severity(sorted, severity::Warning)
+    let any_errors = collection::has_errors(sorted)
+    println("errors: {errors}, warnings: {warnings}, has errors: {any_errors}")
+
+    let only_errors = collection::filter_by_severity(sorted, severity::Error)
+    println("error records: {only_errors.length}")
+
+    for item in sorted:
+        println("")
+        println(text::render_text(item))
+        println(json::render_json(item))

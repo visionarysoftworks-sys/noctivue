@@ -1,0 +1,177 @@
+//! code - `ErrorCode`: the canonical `E` + four-digit spelling, its
+//! parser/renderer, and the operations shared by the compiler, runtime
+//! and packages.
+//!
+//! ## Representation choice
+//!
+//! `ErrorCode` stores the parsed pieces - `domain: String` and
+//! `number: Int` - rather than the canonical text. Reasons:
+//!
+//! - `domain_of` / `number_of` are then O(1) field reads, and domain
+//!   comparisons do not re-scan a string;
+//! - `number` is the FULL four-digit value (`E1001` has number 1001), so
+//!   `format` is pure zero-padding and `number_of` returns exactly the
+//!   number a reader sees in the spelling;
+//! - the pair can still be invalid if built as a literal, which is why
+//!   `is_valid` exists and `next_in_domain` refuses invalid input.
+//!
+//! The canonical spelling is `E` + exactly four ASCII digits. `parse`
+//! accepts only that spelling: no lowercase `e`, no short form `E101`,
+//! no spaces, no sign. `format` is total and is the exact inverse of
+//! `parse` on every valid code.
+
+import digits
+import domain
+
+/// A parsed error code: the owning domain and the full numeric field.
+export struct ErrorCode:
+    domain: String
+    number: Int
+
+/// Highest number the four-digit field can spell, assigned or not.
+export fn field_max() -> Int:
+    9999
+
+/// Parse the canonical `E` + four-digit spelling.
+///
+/// Rejects: the empty string, a wrong length (`E101`, `E01011`), a
+/// missing or lowercase prefix (`0101`, `e0101`), a non-digit
+/// (`E01A1`), non-ASCII input (`Eé01`), and an unassigned numeric block
+/// (`E4000` - `E9999`, which has no reserved domain).
+export fn parse(text: String) -> Result<ErrorCode, String>:
+    if text.length == 0:
+        Err("empty error code")
+    else:
+        if text.length != 5:
+            Err("error code must be exactly 5 characters (E + 4 digits): {text}")
+        else:
+            var i = 0
+            var budget = text.length
+            var number = 0
+            var prefix = true
+            var ok = true
+            while budget > 0:
+                let c = text[i]
+                let cs = "{c}"
+                if cs.length != 1:
+                    ok = false
+                    budget = 0
+                else:
+                    if prefix:
+                        if c != 'E':
+                            ok = false
+                        prefix = false
+                    else:
+                        let d = digits::digit_value(c)
+                        if d < 0:
+                            ok = false
+                        else:
+                            number = number * 10 + d
+                    budget = budget - 1
+                    i = i + 1
+            if ok == false:
+                Err("malformed error code (expected E followed by 4 digits): {text}")
+            else:
+                from_number(number)
+
+/// Build a code from its full numeric field.
+///
+/// Rejects a negative number or one above `9999` as out of range, and
+/// `4000..9999` as an unknown domain. This is the shared tail of `parse`
+/// and the checked constructor for callers that already have a number.
+export fn from_number(number: Int) -> Result<ErrorCode, String>:
+    if number < 0:
+        Err("error-code number is out of range: {number}")
+    else:
+        if number > field_max():
+            Err("error-code number is out of range: {number} (the field is four digits)")
+        else:
+            if number > domain::user_max():
+                Err("unknown error-code domain for number {number}: reserved ranges are E0000-E0999 language, E1000-E1999 runtime, E2000-E2999 package, E3000-E3999 user")
+            else:
+                let name = domain::name_for_number(number)
+                let made = ErrorCode { domain: name, number: number }
+                Ok(made)
+
+/// Canonical spelling: `E` plus the zero-padded numeric field.
+///
+/// Total: an out-of-range `number` renders as an overlong or signed
+/// spelling (`E10000`, `E-0001`) instead of being truncated into a
+/// different valid code. `format` after a successful `parse` round-trips.
+export fn format(candidate: ErrorCode) -> String:
+    let body = digits::pad4(candidate.number)
+    "E" + body
+
+/// Owning domain of the code (`"language"`, `"runtime"`, `"package"`,
+/// `"user"`, or whatever the literal holds).
+export fn domain_of(candidate: ErrorCode) -> String:
+    candidate.domain
+
+/// Full numeric field of the code (`E1001` -> 1001).
+export fn number_of(candidate: ErrorCode) -> Int:
+    candidate.number
+
+/// True when the fields agree: the number is reserved AND its owning
+/// domain equals the stored domain.
+///
+/// `ErrorCode { domain: "runtime", number: 200 }` is false because 200
+/// belongs to language.
+export fn is_valid(candidate: ErrorCode) -> Bool:
+    let number = candidate.number
+    let name = candidate.domain
+    var ok = number >= 0 && number <= domain::user_max()
+    if ok:
+        let expected = domain::name_for_number(number)
+        if expected != name:
+            ok = false
+    ok
+
+/// True when the code's canonical spelling parses to the same fields.
+export fn is_valid_text(text: String) -> Bool:
+    match parse(text):
+        Ok(candidate): is_valid(candidate)
+        Err(_): false
+
+/// Next code in the same domain.
+///
+/// Overflow-safe: the domain maximum is checked before incrementing, so
+/// `E0999`, `E1999`, `E2999` and `E3999` return `Err` rather than
+/// wrapping into the next domain (or past `Int`). Invalid codes are
+/// refused too.
+export fn next_in_domain(candidate: ErrorCode) -> Result<ErrorCode, String>:
+    if is_valid(candidate) == false:
+        let bad = format(candidate)
+        Err("cannot advance an invalid error code: {bad}")
+    else:
+        let name = candidate.domain
+        let number = candidate.number
+        let top = domain::max_for_name(name)
+        if number >= top:
+            let bad = format(candidate)
+            Err("error code {bad} is the last in the {name} domain (max {top})")
+        else:
+            let advanced = ErrorCode { domain: name, number: number + 1 }
+            Ok(advanced)
+
+/// Total order: domain rank first (language, runtime, package, user,
+/// then unknown), numeric field second. Returns -1, 0 or 1.
+export fn compare(a: ErrorCode, b: ErrorCode) -> Int:
+    let rank_a = domain::rank(a.domain)
+    let rank_b = domain::rank(b.domain)
+    if rank_a < rank_b:
+        0 - 1
+    else:
+        if rank_a > rank_b:
+            1
+        else:
+            if a.number < b.number:
+                0 - 1
+            else:
+                if a.number > b.number:
+                    1
+                else:
+                    0
+
+/// True when `compare(a, b) == 0`.
+export fn equals(a: ErrorCode, b: ErrorCode) -> Bool:
+    compare(a, b) == 0

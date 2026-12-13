@@ -1,0 +1,97 @@
+//! mapping - one generated-range to original-position correspondence.
+//!
+//! A [`Mapping`] says: the generated text range
+//! `[generated_start, generated_end)` came from original text beginning at
+//! `original_start` in `file`. The generated range is half-open - the start
+//! offset is included, the end offset is excluded - so a mapping of
+//! `10..20` answers for offsets 10 through 19 and not for 20.
+//!
+//! Offsets are `Int` byte offsets, the unit the lexer, diagnostics and
+//! `source-span` use. Every value is immutable data and every operation
+//! returns a fresh value; constructors validate instead of trusting the
+//! caller.
+
+/// A half-open generated range `[generated_start, generated_end)` mapped
+/// onto original text starting at `original_start` in `file`.
+///
+/// `file` names the original source file. It may contain spaces but not a
+/// newline: [`render`] emits one mapping per line.
+export struct Mapping:
+    generated_start: Int
+    generated_end: Int
+    original_start: Int
+    file: String
+
+/// Build a mapping, rejecting negative offsets, an inverted generated
+/// range (`generated_end < generated_start`), an empty file name, and a
+/// file name containing a newline.
+///
+/// `generated_start == generated_end` is allowed and yields an empty
+/// mapping: it is a valid insertion point that contains no offset and
+/// never overlaps another mapping.
+export fn make_mapping(generated_start: Int, generated_end: Int, original_start: Int, file: String) -> Result<Mapping, String>:
+    if generated_start < 0:
+        Err("mapping generated_start must be non-negative: {generated_start}")
+    else:
+        if generated_end < 0:
+            Err("mapping generated_end must be non-negative: {generated_end}")
+        else:
+            if original_start < 0:
+                Err("mapping original_start must be non-negative: {original_start}")
+            else:
+                if generated_end < generated_start:
+                    Err("mapping generated range is inverted: {generated_start}..{generated_end}")
+                else:
+                    if file.length == 0:
+                        Err("mapping file must not be empty")
+                    else:
+                        if file_has_newline(file):
+                            Err("mapping file must not contain a newline: {file}")
+                        else:
+                            let made = Mapping {
+    generated_start: generated_start,
+    generated_end: generated_end,
+    original_start: original_start,
+    file: file,
+}
+                            Ok(made)
+
+/// INTERNAL - true when `name` contains `'\n'` or `'\r'`.
+export fn file_has_newline(name: String) -> Bool:
+    var found = false
+    for c in name:
+        if c == '\n' || c == '\r':
+            found = true
+    found
+
+/// Number of generated offsets covered: `generated_end - generated_start`.
+export fn mapping_length(entry: Mapping) -> Int:
+    entry.generated_end - entry.generated_start
+
+/// True when the mapping is empty (`generated_start == generated_end`).
+export fn mapping_is_empty(entry: Mapping) -> Bool:
+    entry.generated_start == entry.generated_end
+
+/// True when `offset` lies in `[generated_start, generated_end)`.
+///
+/// The start is included and the end excluded; an empty mapping contains
+/// no offset at all.
+export fn mapping_contains(entry: Mapping, offset: Int) -> Bool:
+    entry.generated_start <= offset && offset < entry.generated_end
+
+/// True when two mappings share at least one generated offset.
+///
+/// Half-open: `0..5` and `5..10` touch but do not overlap, and an empty
+/// mapping never overlaps anything, including another empty mapping.
+export fn mapping_overlaps(a: Mapping, b: Mapping) -> Bool:
+    if mapping_is_empty(a) || mapping_is_empty(b):
+        false
+    else:
+        a.generated_start < b.generated_end && b.generated_start < a.generated_end
+
+/// Stable one-line form: `"generated_start..generated_end->original_start file"`.
+///
+/// This is exactly the line [`render::render`] emits and
+/// [`render::parse_line`] accepts, so the format is defined here once.
+export fn describe_mapping(entry: Mapping) -> String:
+    "{entry.generated_start}..{entry.generated_end}->{entry.original_start} {entry.file}"

@@ -1,0 +1,40 @@
+//! Minimal source-map usage: build a map, look positions up, compose and
+//! render it. Run from the package root: `noct run examples/minimal.nv`.
+
+import mapping
+import source_map
+import render
+
+fn make(generated_start: Int, generated_end: Int, original_start: Int, file: String) -> mapping::Mapping:
+    match mapping::make_mapping(generated_start, generated_end, original_start, file):
+        Ok(value): value
+        Err(e): panic("invalid mapping: {e}")
+
+fn add(map: source_map::SourceMap, entry: mapping::Mapping) -> source_map::SourceMap:
+    match source_map::add_mapping(map, entry):
+        Ok(next): next
+        Err(e): panic("unexpected overlap: {e}")
+
+fn main():
+    var map = source_map::empty_map(); map = add(map, make(0, 10, 100, "src/main.nv"))
+    map = add(map, make(20, 30, 300, "src/main.nv"))
+    match source_map::origin_of(map, 5):
+        Some(origin): println("origin of 5: {origin}")
+        None: println("origin of 5: none")
+    match source_map::file_of(map, 25):
+        Some(name): println("file of 25: {name}")
+        None: println("file of 25: none")
+    match source_map::origin_of(map, 15):
+        Some(origin): println("origin of 15: {origin}")
+        None: println("origin of 15: none")
+    println("rendered:"); println(render::render(map))
+    // Chain: generated -> middle (map above) -> original (inner below).
+    var inner = source_map::empty_map()
+    inner = add(inner, make(100, 110, 1000, "src/main.nv"))
+    match source_map::compose(map, inner):
+        Ok(composed):
+            match source_map::origin_of(composed, 5):
+                Some(origin): println("composed origin of 5: {origin}")
+                None: println("composed origin of 5: none")
+        Err(e):
+            println("compose error: {e}")

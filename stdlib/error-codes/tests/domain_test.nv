@@ -1,0 +1,93 @@
+//! Domain contract: reserved names, ranges, ownership and membership.
+
+import domain
+
+fn expect_owner(number: Int, want: String):
+    let got = domain::name_for_number(number)
+    assert(got == want, "owner of {number} is {got}, want {want}")
+
+fn test_names():
+    let names = domain::domain_names()
+    assert(names.length == domain::domain_count(), "domain count matches the list")
+    assert(names.length == 4, "four reserved domains")
+    assert(domain::is_reserved_domain("language"), "language is reserved")
+    assert(domain::is_reserved_domain("runtime"), "runtime is reserved")
+    assert(domain::is_reserved_domain("package"), "package is reserved")
+    assert(domain::is_reserved_domain("user"), "user is reserved")
+    assert(!domain::is_reserved_domain(""), "empty is not reserved")
+    assert(!domain::is_reserved_domain("Language"), "names are case-sensitive")
+    assert(!domain::is_reserved_domain("user "), "names are exact")
+    assert(!domain::is_reserved_domain("compiler"), "compiler is not a domain")
+    assert(!domain::is_reserved_domain("unknown"), "unknown is a placeholder, not a domain")
+    var i = 0
+    while i < names.length:
+        var j = i + 1
+        while j < names.length:
+            assert(names[i] != names[j], "duplicate domain name")
+            j = j + 1
+        i = i + 1
+    println("names: ok")
+
+fn test_ranges():
+    assert(domain::language_min() == 0, "language min")
+    assert(domain::language_max() == 999, "language max")
+    assert(domain::runtime_min() == 1000, "runtime min")
+    assert(domain::runtime_max() == 1999, "runtime max")
+    assert(domain::package_min() == 2000, "package min")
+    assert(domain::package_max() == 2999, "package max")
+    assert(domain::user_min() == 3000, "user min")
+    assert(domain::user_max() == 3999, "user max")
+    assert(domain::runtime_min() == domain::language_max() + 1, "ranges are contiguous")
+    assert(domain::package_min() == domain::runtime_max() + 1, "ranges are contiguous")
+    assert(domain::user_min() == domain::package_max() + 1, "ranges are contiguous")
+    println("ranges: ok")
+
+fn test_lookup():
+    let names = domain::domain_names()
+    var i = 0
+    while i < names.length:
+        let name = names[i]
+        let low = domain::min_for_name(name)
+        let high = domain::max_for_name(name)
+        assert(low >= 0, "reserved domain has a minimum")
+        assert(high >= low, "reserved domain has a valid maximum")
+        assert(domain::contains_number(name, low), "minimum is contained")
+        assert(domain::contains_number(name, high), "maximum is contained")
+        assert(!domain::contains_number(name, low - 1), "one below is excluded")
+        assert(!domain::contains_number(name, high + 1), "one above is excluded")
+        i = i + 1
+    let missing = 0 - 1
+    assert(domain::min_for_name("compiler") == missing, "unknown domain has no minimum")
+    assert(domain::max_for_name("compiler") == missing, "unknown domain has no maximum")
+    assert(!domain::contains_number("compiler", 0), "unknown domain contains nothing")
+    println("lookup: ok")
+
+fn test_ownership():
+    expect_owner(0, "language")
+    expect_owner(1, "language")
+    expect_owner(999, "language")
+    expect_owner(1000, "runtime")
+    expect_owner(1999, "runtime")
+    expect_owner(2000, "package")
+    expect_owner(2999, "package")
+    expect_owner(3000, "user")
+    expect_owner(3999, "user")
+    expect_owner(4000, "unknown")
+    expect_owner(9999, "unknown")
+    expect_owner(0 - 1, "unknown")
+    println("ownership: ok")
+
+fn test_rank():
+    assert(domain::rank("language") < domain::rank("runtime"), "language before runtime")
+    assert(domain::rank("runtime") < domain::rank("package"), "runtime before package")
+    assert(domain::rank("package") < domain::rank("user"), "package before user")
+    assert(domain::rank("user") < domain::rank("unknown"), "unknown sorts last")
+    println("rank: ok")
+
+fn main():
+    test_names()
+    test_ranges()
+    test_lookup()
+    test_ownership()
+    test_rank()
+    println("domain tests passed")

@@ -1,5 +1,172 @@
-//! math/statistics — descriptive statistics (no code yet).
+//! math/statistics — descriptive statistics over `[Int]`.
 //!
-//! Status: reserved (M4+). Unblocks when: Float builtins (sqrt, floor)
-//! and list-push land — mean/median/variance need both (SPEC.md C5).
-//! Zero items by design (SPEC.md §6).
+//! Status: runnable. Every function returns `Result<Int, String>`; an
+//! empty list is always an explicit `Err`, never a silent zero
+//! (stdlib/SPEC.md E3, and the zero-items rule: a reserved-state file is
+//! header-only, and an input with zero items is reported, not fabricated).
+//!
+//! Integer semantics are documented per function:
+//! - `mean` truncates toward zero;
+//! - `median` averages the two middle values for an even count and
+//!   truncates toward zero;
+//! - `variance` is the population variance, rounded down (integer
+//!   division of a non-negative numerator);
+//! - `stddev` is `isqrt(variance)`, i.e. the floor of the standard
+//!   deviation.
+//!
+//! Arithmetic is ordinary `Int` arithmetic. Exact intermediates must stay
+//! representable in a signed 64-bit `Int`; overflow behavior is not
+//! promised. The algorithms are O(n^2) and never grow or mutate the input
+//! list, so they work without list-push support.
+
+/// Sum of `xs`; `Err` when `xs` is empty.
+export fn sum(xs: [Int]) -> Result<Int, String>:
+    if xs.length == 0:
+        Err("statistics: sum of an empty list")
+    else:
+        var total = 0
+        for x in xs:
+            total = total + x
+        Ok(total)
+
+/// Smallest element; `Err` when `xs` is empty.
+export fn min(xs: [Int]) -> Result<Int, String>:
+    if xs.length == 0:
+        Err("statistics: min of an empty list")
+    else:
+        var best = xs[0]; var i = 1
+        while i < xs.length:
+            if xs[i] < best:
+                best = xs[i]
+            i = i + 1
+        Ok(best)
+
+/// Largest element; `Err` when `xs` is empty.
+export fn max(xs: [Int]) -> Result<Int, String>:
+    if xs.length == 0:
+        Err("statistics: max of an empty list")
+    else:
+        var best = xs[0]; var i = 1
+        while i < xs.length:
+            if xs[i] > best:
+                best = xs[i]
+            i = i + 1
+        Ok(best)
+
+/// Arithmetic mean, truncated toward zero; `Err` when `xs` is empty.
+///
+/// The truncation is toward zero, so a negative mean rounds up: the mean
+/// of `[-3, 0]` is `-1`, not `-2`.
+export fn mean(xs: [Int]) -> Result<Int, String>:
+    if xs.length == 0:
+        Err("statistics: mean of an empty list")
+    else:
+        var total = 0
+        for x in xs:
+            total = total + x
+        Ok(total / xs.length)
+
+/// Element at 0-based rank `k` in ascending order, without sorting.
+///
+/// Panics when `xs` is empty or `k` is out of range. Ranking counts
+/// elements, so duplicates are handled: a value `v` occupies the ranks
+/// from "number of elements below `v`" through "plus the number equal to
+/// `v`". `Native: loop`
+export fn kth_smallest(xs: [Int], k: Int) -> Int:
+    if xs.length == 0:
+        panic("kth_smallest: empty list")
+    if k < 0 || k >= xs.length:
+        panic("kth_smallest: rank out of range")
+    var result = xs[0]; var found = false; var i = 0
+    while i < xs.length && found == false:
+        let value = xs[i]; var less = 0; var equal = 0; var j = 0
+        while j < xs.length:
+            if xs[j] < value:
+                less = less + 1
+            if xs[j] == value:
+                equal = equal + 1
+            j = j + 1
+        if less <= k && k < less + equal:
+            result = value; found = true
+        i = i + 1
+    result
+
+/// Median: middle element for an odd count, truncated average of the two
+/// middle elements for an even count. `Err` when `xs` is empty.
+///
+/// The even-count average is `(lower + upper) / 2`, so it can overflow
+/// when both middles are near the `Int` limits.
+export fn median(xs: [Int]) -> Result<Int, String>:
+    if xs.length == 0:
+        Err("statistics: median of an empty list")
+    else:
+        let n = xs.length
+        if n % 2 == 1:
+            Ok(kth_smallest(xs, n / 2))
+        else:
+            let lower = kth_smallest(xs, n / 2 - 1); let upper = kth_smallest(xs, n / 2)
+            Ok((lower + upper) / 2)
+
+/// Most frequent value; ties go to the smallest value. `Err` when empty.
+export fn mode(xs: [Int]) -> Result<Int, String>:
+    if xs.length == 0:
+        Err("statistics: mode of an empty list")
+    else:
+        var best_value = xs[0]; var best_count = 0; var i = 0
+        while i < xs.length:
+            let value = xs[i]; var count = 0; var j = 0
+            while j < xs.length:
+                if xs[j] == value:
+                    count = count + 1
+                j = j + 1
+            if count > best_count || count == best_count && value < best_value:
+                best_value = value; best_count = count
+            i = i + 1
+        Ok(best_value)
+
+/// Population variance, rounded down; `Err` when `xs` is empty.
+///
+/// Computed with the exact integer identity
+/// `(n * sum(x^2) - sum(x)^2) / n^2`, so no truncation happens before the
+/// final division. Both `x * x` and the numerator must be representable.
+export fn variance(xs: [Int]) -> Result<Int, String>:
+    if xs.length == 0:
+        Err("statistics: variance of an empty list")
+    else:
+        let n = xs.length; var total = 0; var total_sq = 0
+        for x in xs:
+            total = total + x; total_sq = total_sq + x * x
+        Ok((n * total_sq - total * total) / (n * n))
+
+/// Floor of the square root of a non-negative `Int`.
+///
+/// Panics on a negative input. Uses Newton's method with integer
+/// division; the result `r` satisfies `r * r <= n < (r + 1) * (r + 1)`.
+/// `Native: loop`
+export fn isqrt(n: Int) -> Int:
+    if n < 0:
+        panic("isqrt: negative input")
+    if n < 2:
+        n
+    else:
+        var x = n / 2 + 1; var y = (x + n / x) / 2
+        while y < x:
+            x = y; y = (x + n / x) / 2
+        x
+
+/// Floor of the standard deviation for a known variance.
+///
+/// This is the helper form for callers that already computed `variance`.
+/// Panics on a negative variance.
+export fn stddev_of_variance(v: Int) -> Int:
+    isqrt(v)
+
+/// Population standard deviation, rounded down (`isqrt(variance(xs))`).
+/// `Err` when `xs` is empty.
+export fn stddev(xs: [Int]) -> Result<Int, String>:
+    let v = variance(xs)
+    match v:
+        Ok(value):
+            Ok(isqrt(value))
+        Err(message):
+            Err(message)

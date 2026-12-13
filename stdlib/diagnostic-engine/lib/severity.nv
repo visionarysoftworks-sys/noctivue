@@ -1,0 +1,52 @@
+//! severity - the four diagnostic levels, their stable names and their
+//! deterministic sorting rank.
+//!
+//! The vocabulary is shared by the text and JSON renderers: a severity is
+//! named exactly once here (`error`, `warning`, `note`, `help`) so the two
+//! renderers cannot drift. Unit variants are declared `Name()` and used
+//! bare, per the language convention.
+
+export enum Severity:
+    Error()
+    Warning()
+    Note()
+    Help()
+
+/// Lowercase stable name: `error`, `warning`, `note` or `help`.
+export fn severity_name(value: Severity) -> String:
+    match value:
+        Error: "error"
+        Warning: "warning"
+        Note: "note"
+        Help: "help"
+
+/// Sorting rank: `Error` 3, `Warning` 2, `Note` 1, `Help` 0.
+///
+/// Higher is louder, so a descending rank sort puts errors first. The
+/// numbers are part of the observable ordering contract: they may gain
+/// gaps in a future release but never change relative order.
+export fn severity_rank(value: Severity) -> Int:
+    match value:
+        Error: 3
+        Warning: 2
+        Note: 1
+        Help: 0
+
+/// Parse a lowercase severity name.
+///
+/// Unknown input is an error, never a silent default: a typo in a
+/// diagnostic filter must not quietly select `Error`.
+export fn severity_from_name(name: String) -> Result<Severity, String>:
+    if name == "error":
+        Ok(Error)
+    else:
+        if name == "warning":
+            Ok(Warning)
+        else:
+            if name == "note":
+                Ok(Note)
+            else:
+                if name == "help":
+                    Ok(Help)
+                else:
+                    Err("unknown severity name `{name}`: expected `error`, `warning`, `note` or `help`")

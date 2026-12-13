@@ -1,0 +1,112 @@
+//! Parsing contract: canonical round trips, invalid spellings, and the
+//! checked numeric constructor.
+
+import code
+
+fn expect(text: String, want_domain: String, want_number: Int):
+    match code::parse(text):
+        Ok(candidate):
+            assert(candidate.domain == want_domain, "domain of {text}")
+            assert(candidate.number == want_number, "number of {text}")
+            let rendered = code::format(candidate)
+            assert(rendered == text, "round trip of {text} gave {rendered}")
+        Err(e):
+            assert(false, "expected {text} to parse: {e}")
+
+fn expect_err(text: String):
+    match code::parse(text):
+        Ok(candidate):
+            let rendered = code::format(candidate)
+            assert(false, "expected `{text}` to be rejected, got {rendered}")
+        Err(e):
+            assert(e.length > 0, "rejection message for `{text}` is not empty")
+
+fn expect_number(number: Int, want_domain: String, want_text: String):
+    match code::from_number(number):
+        Ok(candidate):
+            assert(candidate.domain == want_domain, "domain of number {number}")
+            let rendered = code::format(candidate)
+            assert(rendered == want_text, "number {number} renders {rendered}, want {want_text}")
+        Err(e):
+            assert(false, "expected number {number} to be accepted: {e}")
+
+fn expect_number_err(number: Int):
+    match code::from_number(number):
+        Ok(candidate):
+            let rendered = code::format(candidate)
+            assert(false, "expected number {number} to be rejected, got {rendered}")
+        Err(e):
+            assert(e.length > 0, "rejection message for number {number} is not empty")
+
+fn test_round_trip():
+    expect("E0000", "language", 0)
+    expect("E0001", "language", 1)
+    expect("E0101", "language", 101)
+    expect("E0999", "language", 999)
+    expect("E1000", "runtime", 1000)
+    expect("E1500", "runtime", 1500)
+    expect("E1999", "runtime", 1999)
+    expect("E2000", "package", 2000)
+    expect("E2999", "package", 2999)
+    expect("E3000", "user", 3000)
+    expect("E3999", "user", 3999)
+    println("round trips: ok")
+
+fn test_invalid_spellings():
+    expect_err("")
+    expect_err("E")
+    expect_err("E1")
+    expect_err("E010")
+    expect_err("E01011")
+    expect_err("0101")
+    expect_err("e0101")
+    expect_err("X0101")
+    expect_err("E01A1")
+    expect_err("E 101")
+    expect_err(" E0101")
+    expect_err("E0101 ")
+    expect_err("E-101")
+    expect_err("Eé01")
+    println("invalid spellings: ok")
+
+fn test_domain_gaps():
+    expect_err("E4000")
+    expect_err("E5000")
+    expect_err("E9999")
+    println("unassigned domains: ok")
+
+fn test_from_number():
+    expect_number(0, "language", "E0000")
+    expect_number(101, "language", "E0101")
+    expect_number(999, "language", "E0999")
+    expect_number(1000, "runtime", "E1000")
+    expect_number(1999, "runtime", "E1999")
+    expect_number(2000, "package", "E2000")
+    expect_number(2999, "package", "E2999")
+    expect_number(3000, "user", "E3000")
+    expect_number(3999, "user", "E3999")
+    expect_number_err(0 - 1)
+    expect_number_err(4000)
+    expect_number_err(9999)
+    expect_number_err(10000)
+    println("from_number: ok")
+
+fn test_validity():
+    assert(code::is_valid_text("E0101"), "canonical code is valid")
+    assert(!code::is_valid_text("E5000"), "unassigned domain is not valid")
+    assert(!code::is_valid_text("bogus"), "garbage is not valid")
+    let mismatch = code::ErrorCode { domain: "runtime", number: 200 }
+    assert(!code::is_valid(mismatch), "domain must agree with the number")
+    let out_of_range = code::ErrorCode { domain: "language", number: 10000 }
+    assert(!code::is_valid(out_of_range), "out-of-range number is invalid")
+    let negative = code::ErrorCode { domain: "language", number: 0 - 1 }
+    assert(!code::is_valid(negative), "negative number is invalid")
+    println("validity: ok")
+
+fn main():
+    test_round_trip()
+    test_invalid_spellings()
+    test_domain_gaps()
+    test_from_number()
+    test_validity()
+    println("parse tests passed")

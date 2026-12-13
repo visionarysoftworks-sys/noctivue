@@ -1,8 +1,7 @@
-//! Error Chain - declared foundation surface.
+//! Error Chain - package metadata for the implemented foundation surface.
 //!
-//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
-//! planned primitive list; implementations land here module by module and the
-//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+//! The chain value and its operations live in `chain.nv`; text output
+//! lives in `render.nv`.
 
 export fn package_name() -> String:
     "error-chain"
@@ -10,15 +9,17 @@ export fn package_name() -> String:
 export fn package_priority() -> String:
     "P0 - Launch critical"
 
-/// Planned primitives, in contract order.
+/// Implemented primitives, in contract order.
 export fn capabilities() -> [String]:
     [
-        "ErrorChain",
-        "push / pop",
-        "root_cause",
+        "ErrorLayer / ErrorChain",
+        "empty / push / pop",
         "length / is_empty",
+        "root_cause / outermost",
         "contexts",
-        "render"
+        "find_code",
+        "truncate",
+        "render / render_inline"
     ]
 
 export fn capability_count() -> Int:

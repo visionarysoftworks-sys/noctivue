@@ -1,7 +1,17 @@
-//! `source-map` public surface. Import this barrel, not `api` directly.
+//! `source-map` public surface. Import this barrel, not the modules
+//! directly, when consuming the package.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! One import exposes five namespaces: `mapping` (a single generated to
+//! original correspondence), `source_map` (the ordered map, lookup and
+//! composition), `render` (the stable line format and its parser), `text`
+//! (internal character scanning) and `api` (package metadata). No
+//! renderer, platform adapter, or global state lives here: every
+//! operation is a pure function of its arguments.
 
+import mapping
+import source_map
+import render
+import text
 import api
 
 export *

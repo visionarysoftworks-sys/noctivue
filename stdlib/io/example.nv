@@ -1,0 +1,36 @@
+//! End-to-end example: read a small table with `reader`, format it with
+//! `writer`, and collect names with `buffer`.
+//!
+//! Run from the domain root: `noct run example.nv`
+
+import buffer
+import reader
+import writer
+import stdout
+
+fn main():
+    let input = "Ada 36\nGrace 85\nLinus 54\n"; var r = reader::new(input); var out = writer::new()
+    var names = buffer::new(); var people = 0; var total = 0
+    while reader::eof(r) == false:
+        let line = reader::read_line(r); r = line.rest
+        match line.value:
+            Some(text):
+                let lr = reader::new(text); let name_step = reader::read_word(lr)
+                let age_step = reader::read_int(name_step.rest)
+                match name_step.value:
+                    Some(name):
+                        match age_step.value:
+                            Ok(age):
+                                people = people + 1; total = total + age
+                                out = writer::write_line(out, "{name}: {age}")
+                                names = buffer::append_line(names, name)
+                            Err(e):
+                                out = writer::write_line(out, "skip: {e}")
+                    None:
+                        out = writer::write_line(out, "skip: empty line")
+            None:
+                out = writer::write_line(out, "done")
+    out = writer::write_text(out, "names in buffer order:"); out = writer::write_line(out, "")
+    out = writer::write_text(out, buffer::contents(names))
+    out = writer::write_line(out, "people: {people}, total: {total}")
+    stdout::stdout_write(writer::contents(out))

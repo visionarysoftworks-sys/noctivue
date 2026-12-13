@@ -1,0 +1,59 @@
+//! Minimal error-codes usage: parse, render, classify, advance and
+//! compare. Run from the package root: `noct run examples/minimal.nv`.
+
+import catalog
+import code
+import domain
+
+fn show(text: String):
+    match code::parse(text):
+        Ok(candidate):
+            let shown = code::format(candidate)
+            let name = code::domain_of(candidate)
+            let number = code::number_of(candidate)
+            println("{shown}: domain {name}, number {number}")
+            match catalog::lookup_name(candidate):
+                Some(label): println("  known: {label}")
+                None: println("  known: not in the catalog")
+        Err(e):
+            println("rejected {text}: {e}")
+
+fn show_next(text: String):
+    match code::parse(text):
+        Ok(candidate):
+            match code::next_in_domain(candidate):
+                Ok(advanced):
+                    let shown = code::format(advanced)
+                    println("next after {text}: {shown}")
+                Err(e):
+                    println("{text} cannot advance: {e}")
+        Err(e):
+            println("rejected {text}: {e}")
+
+fn show_order(left_text: String, right_text: String):
+    match code::parse(left_text):
+        Ok(left):
+            match code::parse(right_text):
+                Ok(right):
+                    let order = code::compare(left, right)
+                    println("compare {left_text} vs {right_text}: {order}")
+                Err(e):
+                    println("rejected {right_text}: {e}")
+        Err(e):
+            println("rejected {left_text}: {e}")
+
+fn main():
+    show("E0001")
+    show("E0200")
+    show("E1000")
+    show("E5000")
+
+    show_next("E0001")
+    show_next("E0999")
+    show_next("E3999")
+
+    show_order("E0200", "E0201")
+    show_order("E0999", "E1000")
+
+    let names = domain::domain_names()
+    println("reserved domains: {names.length}")

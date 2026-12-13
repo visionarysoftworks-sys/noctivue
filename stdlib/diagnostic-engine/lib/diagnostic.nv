@@ -1,0 +1,79 @@
+//! diagnostic - the compiler-grade diagnostic record.
+//!
+//! A `Diagnostic` is plain data: a severity, a stable code, a summary
+//! message, a primary half-open byte span `[span_start, span_end)`, and any
+//! number of secondary labels and notes. It carries no source text and no
+//! renderer state, so it can cross a process boundary as JSON and be
+//! rendered later by whichever front end needs it.
+//!
+//! Construction validates the span and the required text; labels and
+//! notes are appended in call order and never reordered. Because enums are
+//! move-only in this language, the `with_*` helpers return a fresh record
+//! instead of mutating in place.
+
+import severity
+
+/// A secondary location attached to a diagnostic: a half-open byte range
+/// plus the message that explains why it matters.
+export struct Label:
+    start: Int
+    end: Int
+    message: String
+
+/// One structured diagnostic.
+///
+/// `span_start`/`span_end` are the primary location; `labels` are extra
+/// evidence (each with its own span) and `notes` are free-form remarks.
+/// Both lists preserve insertion order.
+export struct Diagnostic:
+    severity: severity::Severity
+    code: String
+    message: String
+    span_start: Int
+    span_end: Int
+    labels: [Label]
+    notes: [String]
+
+/// Build a diagnostic with no labels and no notes.
+///
+/// Rejects, as `Err`, a negative endpoint, an inverted span
+/// (`end < start`), an empty code, and an empty message. `start == end` is
+/// allowed: it is the empty span, a valid insertion point.
+export fn diagnostic(level: severity::Severity, code: String, message: String, start: Int, end: Int) -> Result<Diagnostic, String>:
+    if start < 0:
+        Err("diagnostic span start must be non-negative: {start}")
+    else:
+        if end < 0:
+            Err("diagnostic span end must be non-negative: {end}")
+        else:
+            if end < start:
+                Err("diagnostic span is inverted: {start}..{end}")
+            else:
+                if code.length == 0:
+                    Err("diagnostic code must not be empty")
+                else:
+                    if message.length == 0:
+                        Err("diagnostic message must not be empty")
+                    else:
+                        let no_labels: [Label] = []
+                        let no_notes: [String] = []
+                        let created = Diagnostic { severity: level, code: code, message: message, span_start: start, span_end: end, labels: no_labels, notes: no_notes }
+                        Ok(created)
+
+/// Append one secondary label. Order is preserved.
+export fn with_label(d: Diagnostic, label: Label) -> Diagnostic:
+    let merged = list_append_builtin(d.labels, label)
+    Diagnostic { severity: d.severity, code: d.code, message: d.message, span_start: d.span_start, span_end: d.span_end, labels: merged, notes: d.notes }
+
+/// Append one note. Order is preserved.
+export fn with_note(d: Diagnostic, note: String) -> Diagnostic:
+    let merged = list_append_builtin(d.notes, note)
+    Diagnostic { severity: d.severity, code: d.code, message: d.message, span_start: d.span_start, span_end: d.span_end, labels: d.labels, notes: merged }
+
+/// Number of bytes covered by the primary span.
+export fn span_length(d: Diagnostic) -> Int:
+    d.span_end - d.span_start
+
+/// True when the severity is `Error`.
+export fn is_error(d: Diagnostic) -> Bool:
+    d.severity == severity::Error

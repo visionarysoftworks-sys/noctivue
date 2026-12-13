@@ -1,1 +1,24 @@
+//! io/stdin — standard input.
+//!
+//! Status: unavailable. The runtime exposes `io_write`/`io_writeln` for
+//! output but no stdin read builtin, so this module reports the limitation
+//! instead of inventing a native handle. Feed a `String` to
+//! `io/reader` for in-memory parsing.
 
+/// True when this runtime can read from stdin. Always false today.
+export fn stdin_available() -> Bool:
+    false
+
+/// Read one line from stdin.
+///
+/// The runtime has no stdin read builtin, so this always returns an error.
+/// The error is explicit rather than an empty string so a caller cannot
+/// mistake "no input" for "no feature".
+export fn stdin_read_line() -> Result<String, String>:
+    Err("stdin: this runtime has no stdin read builtin")
+
+/// Read all of stdin.
+///
+/// Same limitation as [`stdin_read_line`]: always an error today.
+export fn stdin_read_all() -> Result<String, String>:
+    Err("stdin: this runtime has no stdin read builtin")

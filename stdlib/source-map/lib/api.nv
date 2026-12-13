@@ -1,8 +1,8 @@
-//! Source Map - declared foundation surface.
+//! Source Map package metadata and the implemented primitive surface.
 //!
-//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
-//! planned primitive list; implementations land here module by module and the
-//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+//! The code lives in `mapping` (one correspondence), `source_map` (the
+//! ordered map and composition) and `render` (the stable line format);
+//! this module only names the package and its contract.
 
 export fn package_name() -> String:
     "source-map"
@@ -10,15 +10,18 @@ export fn package_name() -> String:
 export fn package_priority() -> String:
     "P0 - Launch critical"
 
-/// Planned primitives, in contract order.
+/// Implemented primitives, in contract order.
 export fn capabilities() -> [String]:
     [
-        "Mapping \{ generated, original \}",
-        "add_mapping / lookup",
-        "origin_of(generated)",
-        "entries",
-        "compose",
-        "render"
+        "Mapping \{ generated_start, generated_end, original_start, file \}",
+        "make_mapping / mapping_length / mapping_contains / mapping_overlaps",
+        "describe_mapping(entry)",
+        "empty_map() / SourceMap \{ mappings \}",
+        "add_mapping(map, entry): overlap rejection, sorted insert",
+        "lookup(map, generated_offset) / origin_of / file_of",
+        "entries(map) / mapping_count(map)",
+        "compose(outer, inner)",
+        "render(map) / parse_line(line)"
     ]
 
 export fn capability_count() -> Int:

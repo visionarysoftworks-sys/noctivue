@@ -1,4 +1,23 @@
-
-//! io/stderr — standard error placeholder.
+//! io/stderr — standard error.
 //!
-//! Status: reserved until diagnostics gain a separate runtime stream.
+//! Status: reserved. The runtime has one output stream (stdout); diagnostics
+//! share it and there is no separate stderr stream. Writes report the
+//! limitation instead of silently redirecting, and no native handle is
+//! invented.
+
+/// True when the runtime has a separate stderr stream. Always false today.
+export fn stderr_available() -> Bool:
+    false
+
+/// Write text to stderr.
+///
+/// No separate stream exists, so this always returns an error rather than
+/// writing to stdout behind the caller's back.
+export fn stderr_write(text: String) -> Result<Unit, String>:
+    Err("stderr: this runtime has no separate error stream; use stdout")
+
+/// Write text and a newline to stderr.
+///
+/// Same limitation as [`stderr_write`]: always an error today.
+export fn stderr_writeln(text: String) -> Result<Unit, String>:
+    Err("stderr: this runtime has no separate error stream; use stdout")
