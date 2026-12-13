@@ -9,6 +9,11 @@ export enum LayoutDirection:
     Horizontal()
     Vertical()
 
+fn is_horizontal(direction: LayoutDirection) -> Bool:
+    match direction:
+        Horizontal(): true
+        Vertical(): false
+
 export struct Insets:
     top: Int
     right: Int
@@ -68,7 +73,7 @@ export fn linear_slot(area: Rect, direction: LayoutDirection, gap: Int, count: I
         match geometry::checked_multiply(gap, count - 1):
             Err(error): Err(error)
             Ok(total_gap):
-                if direction == Horizontal:
+                if is_horizontal(direction):
                     match geometry::checked_subtract(area.width, total_gap):
                         Err(error): Err(error)
                         Ok(available):

@@ -373,7 +373,8 @@ fn required_runtime_imports(module: &NirModule) -> Result<HashSet<RuntimeImport>
                     | Instr::OptionNone { .. }
                     | Instr::OptionSome { .. }
                     | Instr::ResultOk { .. }
-                    | Instr::ResultErr { .. } => {
+                    | Instr::ResultErr { .. }
+                    | Instr::ListAppend { .. } => {
                         imports.insert(RuntimeImport::Alloc);
                     }
                     Instr::Add { ty, .. } if matches!(ty.inner, Ty::String) => {
@@ -504,21 +505,18 @@ pub fn support_issue(module: &NirModule) -> Option<String> {
                     }
                 }
                 if let Instr::ICmp { lhs, .. } = instruction {
-                    if matches!(
-                        value_types.get(lhs),
-                        Some(
-                            Ty::String
-                                | Ty::Named(_, _)
-                                | Ty::Option(_)
-                                | Ty::Result(_, _)
-                                | Ty::List(_)
-                                | Ty::Tuple(_)
-                        )
-                    ) {
-                        return Some(
-                            "WASM equality on strings and aggregate handles is not supported; handle identity is not value equality"
-                                .to_string(),
-                        );
+                    if let Some(
+                        ty @ (Ty::Named(_, _)
+                        | Ty::Option(_)
+                        | Ty::Result(_, _)
+                        | Ty::List(_)
+                        | Ty::Tuple(_)),
+                    ) = value_types.get(lhs)
+                    {
+                        return Some(format!(
+                            "function `{}` uses WASM equality on aggregate type `{ty}`; handle identity is not value equality",
+                            function.name
+                        ));
                     }
                 }
                 if !is_supported_instruction(instruction) {
@@ -634,6 +632,7 @@ fn instruction_nir_type(instruction: &Instr) -> Option<&NirTy> {
         | Instr::OptionNone { ty, .. }
         | Instr::ResultOk { ty, .. }
         | Instr::ResultErr { ty, .. } => Some(ty),
+        Instr::ListAppend { element_ty, .. } => Some(element_ty),
         _ => None,
     }
 }
@@ -658,6 +657,7 @@ fn is_supported_instruction(instruction: &Instr) -> bool {
             | Instr::FieldSet { .. }
             | Instr::ListLen { .. }
             | Instr::ListIndex { .. }
+            | Instr::ListAppend { .. }
             | Instr::EnumTag { .. }
             | Instr::EnumPayload { .. }
             | Instr::EnumNew { .. }
@@ -686,6 +686,8 @@ struct WasmFunctionEmitter<'a> {
     value_types: HashMap<ValueId, Ty>,
     value_locals: HashMap<ValueId, u32>,
     edge_temps: HashMap<(BlockId, BlockId, ValueId), u32>,
+    string_eq_locals: Option<[u32; 5]>,
+    list_scratch_local: Option<u32>,
     pc_local: u32,
     locals: Vec<ValType>,
     blocks: HashMap<BlockId, &'a Block>,
@@ -720,6 +722,34 @@ impl<'a> WasmFunctionEmitter<'a> {
         }
         let pc_local = param_count + locals.len() as u32;
         locals.push(ValType::I32);
+        let needs_string_eq = function.blocks.iter().any(|block| {
+            block.instrs.iter().any(|instruction| {
+                matches!(
+                    instruction,
+                    Instr::ICmp { lhs, .. } if matches!(value_types.get(lhs), Some(Ty::String))
+                )
+            })
+        });
+        let string_eq_locals = if needs_string_eq {
+            let first_local = param_count + locals.len() as u32;
+            locals.extend([ValType::I32; 5]);
+            Some(std::array::from_fn(|index| first_local + index as u32))
+        } else {
+            None
+        };
+        let needs_list_append = function.blocks.iter().any(|block| {
+            block
+                .instrs
+                .iter()
+                .any(|instruction| matches!(instruction, Instr::ListAppend { .. }))
+        });
+        let list_scratch_local = if needs_list_append {
+            let local = param_count + locals.len() as u32;
+            locals.push(ValType::I32);
+            Some(local)
+        } else {
+            None
+        };
 
         let blocks: HashMap<_, _> = function
             .blocks
@@ -735,6 +765,8 @@ impl<'a> WasmFunctionEmitter<'a> {
             value_types,
             value_locals,
             edge_temps: HashMap::new(),
+            string_eq_locals,
+            list_scratch_local,
             pc_local,
             locals,
             blocks,
@@ -857,10 +889,26 @@ impl<'a> WasmFunctionEmitter<'a> {
                     )));
                 }
                 for (value, _) in incoming {
-                    if self.value_types.get(value) != Some(inferred_ty) {
+                    if self
+                        .value_types
+                        .get(value)
+                        .and_then(|value_ty| merge_phi_types(value_ty, inferred_ty))
+                        .as_ref()
+                        != Some(inferred_ty)
+                    {
+                        let incoming_types = incoming
+                            .iter()
+                            .map(|(value, predecessor)| {
+                                format!(
+                                    "{value} from {predecessor}: {:?}",
+                                    self.value_types.get(value)
+                                )
+                            })
+                            .collect::<Vec<_>>()
+                            .join(", ");
                         return Err(wasm_error(format!(
-                            "Phi {dst} in `{}` merges incompatible value types",
-                            self.function.name
+                            "Phi {dst} in `{}` merges incompatible value types ({incoming_types})",
+                            self.function.name,
                         )));
                     }
                 }
@@ -992,34 +1040,38 @@ impl<'a> WasmFunctionEmitter<'a> {
             }
             Instr::ICmp { dst, op, lhs, rhs } => {
                 let ty = self.value_type(*lhs)?;
-                self.local_get(body, *lhs)?;
-                self.local_get(body, *rhs)?;
-                let signed = ty.is_signed_integer();
-                let instruction = match (wasm_val_type(ty)?, op) {
-                    (ValType::I32, CmpOp::Eq) => Instruction::I32Eq,
-                    (ValType::I32, CmpOp::Ne) => Instruction::I32Ne,
-                    (ValType::I32, CmpOp::Lt) if signed => Instruction::I32LtS,
-                    (ValType::I32, CmpOp::Lt) => Instruction::I32LtU,
-                    (ValType::I32, CmpOp::Le) if signed => Instruction::I32LeS,
-                    (ValType::I32, CmpOp::Le) => Instruction::I32LeU,
-                    (ValType::I32, CmpOp::Gt) if signed => Instruction::I32GtS,
-                    (ValType::I32, CmpOp::Gt) => Instruction::I32GtU,
-                    (ValType::I32, CmpOp::Ge) if signed => Instruction::I32GeS,
-                    (ValType::I32, CmpOp::Ge) => Instruction::I32GeU,
-                    (ValType::I64, CmpOp::Eq) => Instruction::I64Eq,
-                    (ValType::I64, CmpOp::Ne) => Instruction::I64Ne,
-                    (ValType::I64, CmpOp::Lt) if signed => Instruction::I64LtS,
-                    (ValType::I64, CmpOp::Lt) => Instruction::I64LtU,
-                    (ValType::I64, CmpOp::Le) if signed => Instruction::I64LeS,
-                    (ValType::I64, CmpOp::Le) => Instruction::I64LeU,
-                    (ValType::I64, CmpOp::Gt) if signed => Instruction::I64GtS,
-                    (ValType::I64, CmpOp::Gt) => Instruction::I64GtU,
-                    (ValType::I64, CmpOp::Ge) if signed => Instruction::I64GeS,
-                    (ValType::I64, CmpOp::Ge) => Instruction::I64GeU,
-                    _ => return Err(wasm_error(format!("ICmp does not support `{ty}`"))),
-                };
-                body.instruction(&instruction);
-                self.local_set(body, *dst)
+                if matches!(ty, Ty::String) {
+                    self.emit_string_compare(body, *dst, *lhs, *rhs, *op)
+                } else {
+                    self.local_get(body, *lhs)?;
+                    self.local_get(body, *rhs)?;
+                    let signed = ty.is_signed_integer();
+                    let instruction = match (wasm_val_type(ty)?, op) {
+                        (ValType::I32, CmpOp::Eq) => Instruction::I32Eq,
+                        (ValType::I32, CmpOp::Ne) => Instruction::I32Ne,
+                        (ValType::I32, CmpOp::Lt) if signed => Instruction::I32LtS,
+                        (ValType::I32, CmpOp::Lt) => Instruction::I32LtU,
+                        (ValType::I32, CmpOp::Le) if signed => Instruction::I32LeS,
+                        (ValType::I32, CmpOp::Le) => Instruction::I32LeU,
+                        (ValType::I32, CmpOp::Gt) if signed => Instruction::I32GtS,
+                        (ValType::I32, CmpOp::Gt) => Instruction::I32GtU,
+                        (ValType::I32, CmpOp::Ge) if signed => Instruction::I32GeS,
+                        (ValType::I32, CmpOp::Ge) => Instruction::I32GeU,
+                        (ValType::I64, CmpOp::Eq) => Instruction::I64Eq,
+                        (ValType::I64, CmpOp::Ne) => Instruction::I64Ne,
+                        (ValType::I64, CmpOp::Lt) if signed => Instruction::I64LtS,
+                        (ValType::I64, CmpOp::Lt) => Instruction::I64LtU,
+                        (ValType::I64, CmpOp::Le) if signed => Instruction::I64LeS,
+                        (ValType::I64, CmpOp::Le) => Instruction::I64LeU,
+                        (ValType::I64, CmpOp::Gt) if signed => Instruction::I64GtS,
+                        (ValType::I64, CmpOp::Gt) => Instruction::I64GtU,
+                        (ValType::I64, CmpOp::Ge) if signed => Instruction::I64GeS,
+                        (ValType::I64, CmpOp::Ge) => Instruction::I64GeU,
+                        _ => return Err(wasm_error(format!("ICmp does not support `{ty}`"))),
+                    };
+                    body.instruction(&instruction);
+                    self.local_set(body, *dst)
+                }
             }
             Instr::FCmp { dst, op, lhs, rhs } => {
                 let ty = self.value_type(*lhs)?;
@@ -1080,6 +1132,12 @@ impl<'a> WasmFunctionEmitter<'a> {
                 val,
             } => self.emit_field_set(body, *dst, *obj, field, *val),
             Instr::ListLen { dst, src } => self.emit_list_len(body, *dst, *src),
+            Instr::ListAppend {
+                dst,
+                src,
+                value,
+                element_ty,
+            } => self.emit_list_append(body, *dst, *src, *value, &element_ty.inner),
             Instr::ListIndex {
                 dst,
                 src,
@@ -1107,6 +1165,85 @@ impl<'a> WasmFunctionEmitter<'a> {
                 "instruction `{instruction}` is not supported by the WASM backend"
             ))),
         }
+    }
+
+    fn emit_string_compare(
+        &self,
+        body: &mut Function,
+        dst: ValueId,
+        lhs: ValueId,
+        rhs: ValueId,
+        op: CmpOp,
+    ) -> Result<(), BackendError> {
+        if !matches!(op, CmpOp::Eq | CmpOp::Ne) {
+            return Err(wasm_error(format!(
+                "string comparison does not support `{op:?}`"
+            )));
+        }
+        let [left_data, right_data, length, index, equal] = self
+            .string_eq_locals
+            .ok_or_else(|| wasm_error("missing temporary locals for string comparison"))?;
+
+        self.local_get(body, lhs)?;
+        body.instruction(&Instruction::I32Load(memory_arg(0, 2)));
+        body.instruction(&Instruction::LocalSet(left_data));
+        self.local_get(body, rhs)?;
+        body.instruction(&Instruction::I32Load(memory_arg(0, 2)));
+        body.instruction(&Instruction::LocalSet(right_data));
+
+        self.local_get(body, lhs)?;
+        body.instruction(&Instruction::I32Load(memory_arg(4, 2)));
+        self.local_get(body, rhs)?;
+        body.instruction(&Instruction::I32Load(memory_arg(4, 2)));
+        body.instruction(&Instruction::I32Ne);
+        body.instruction(&Instruction::If(BlockType::Result(ValType::I32)));
+        body.instruction(&Instruction::I32Const(0));
+        body.instruction(&Instruction::Else);
+
+        self.local_get(body, lhs)?;
+        body.instruction(&Instruction::I32Load(memory_arg(4, 2)));
+        body.instruction(&Instruction::LocalSet(length));
+        body.instruction(&Instruction::I32Const(0));
+        body.instruction(&Instruction::LocalSet(index));
+        body.instruction(&Instruction::I32Const(1));
+        body.instruction(&Instruction::LocalSet(equal));
+
+        body.instruction(&Instruction::Block(BlockType::Empty));
+        body.instruction(&Instruction::Loop(BlockType::Empty));
+        body.instruction(&Instruction::LocalGet(index));
+        body.instruction(&Instruction::LocalGet(length));
+        body.instruction(&Instruction::I32GeU);
+        body.instruction(&Instruction::BrIf(1));
+
+        body.instruction(&Instruction::LocalGet(left_data));
+        body.instruction(&Instruction::LocalGet(index));
+        body.instruction(&Instruction::I32Add);
+        body.instruction(&Instruction::I32Load8U(memory_arg(0, 0)));
+        body.instruction(&Instruction::LocalGet(right_data));
+        body.instruction(&Instruction::LocalGet(index));
+        body.instruction(&Instruction::I32Add);
+        body.instruction(&Instruction::I32Load8U(memory_arg(0, 0)));
+        body.instruction(&Instruction::I32Ne);
+        body.instruction(&Instruction::If(BlockType::Empty));
+        body.instruction(&Instruction::I32Const(0));
+        body.instruction(&Instruction::LocalSet(equal));
+        body.instruction(&Instruction::Br(2));
+        body.instruction(&Instruction::End);
+
+        body.instruction(&Instruction::LocalGet(index));
+        body.instruction(&Instruction::I32Const(1));
+        body.instruction(&Instruction::I32Add);
+        body.instruction(&Instruction::LocalSet(index));
+        body.instruction(&Instruction::Br(0));
+        body.instruction(&Instruction::End);
+        body.instruction(&Instruction::End);
+        body.instruction(&Instruction::LocalGet(equal));
+        body.instruction(&Instruction::End);
+
+        if op == CmpOp::Ne {
+            body.instruction(&Instruction::I32Eqz);
+        }
+        self.local_set(body, dst)
     }
 
     fn emit_constant(
@@ -1386,9 +1523,10 @@ impl<'a> WasmFunctionEmitter<'a> {
                             "WASM struct `{name}` has no field `{value}`"
                         )));
                     };
-                    if self.value_type(*field)? != expected {
+                    let actual = self.value_type(*field)?;
+                    if actual != expected {
                         return Err(wasm_error(format!(
-                            "WASM value type does not match field `{value}` of `{name}`"
+                            "WASM value type `{actual}` does not match field `{value}` of `{name}` (`{expected}`)"
                         )));
                     }
                 }
@@ -1590,6 +1728,104 @@ impl<'a> WasmFunctionEmitter<'a> {
             }
         }
         self.local_set(body, dst)
+    }
+
+    fn emit_list_append(
+        &self,
+        body: &mut Function,
+        dst: ValueId,
+        src: ValueId,
+        value: ValueId,
+        element_ty: &Ty,
+    ) -> Result<(), BackendError> {
+        let Ty::List(source_element_ty) = self.value_type(src)? else {
+            return Err(wasm_error("WASM ListAppend source is not a list"));
+        };
+        if source_element_ty.as_ref() != element_ty || self.value_type(value)? != element_ty {
+            return Err(wasm_error("WASM ListAppend element type mismatch"));
+        }
+        let scratch = self
+            .list_scratch_local
+            .ok_or_else(|| wasm_error("missing temporary local for list append"))?;
+
+        self.local_get(body, src)?;
+        body.instruction(&Instruction::I32Load(memory_arg(0, 2)));
+        body.instruction(&Instruction::I32Const(536_870_909));
+        body.instruction(&Instruction::I32GtU);
+        body.instruction(&Instruction::If(BlockType::Empty));
+        body.instruction(&Instruction::Unreachable);
+        body.instruction(&Instruction::End);
+
+        self.local_get(body, src)?;
+        body.instruction(&Instruction::I32Load(memory_arg(0, 2)));
+        body.instruction(&Instruction::I32Const(1));
+        body.instruction(&Instruction::I32Add);
+        body.instruction(&Instruction::I32Const(AGGREGATE_SLOT_SIZE as i32));
+        body.instruction(&Instruction::I32Mul);
+        body.instruction(&Instruction::I32Const(8));
+        body.instruction(&Instruction::I32Add);
+        body.instruction(&Instruction::I32Const(AGGREGATE_SLOT_SIZE as i32));
+        let alloc = self
+            .host_functions
+            .alloc
+            .ok_or_else(|| wasm_error("list append requires `noctivue:memory.alloc`"))?;
+        body.instruction(&Instruction::Call(alloc));
+        self.local_set(body, dst)?;
+
+        self.local_get(body, dst)?;
+        self.local_get(body, src)?;
+        body.instruction(&Instruction::I32Load(memory_arg(0, 2)));
+        body.instruction(&Instruction::I32Const(1));
+        body.instruction(&Instruction::I32Add);
+        body.instruction(&Instruction::I32Store(memory_arg(0, 2)));
+
+        body.instruction(&Instruction::I32Const(0));
+        body.instruction(&Instruction::LocalSet(scratch));
+        body.instruction(&Instruction::Block(BlockType::Empty));
+        body.instruction(&Instruction::Loop(BlockType::Empty));
+        body.instruction(&Instruction::LocalGet(scratch));
+        self.local_get(body, src)?;
+        body.instruction(&Instruction::I32Load(memory_arg(0, 2)));
+        body.instruction(&Instruction::I32GeU);
+        body.instruction(&Instruction::BrIf(1));
+
+        self.local_get(body, dst)?;
+        body.instruction(&Instruction::I32Const(8));
+        body.instruction(&Instruction::LocalGet(scratch));
+        body.instruction(&Instruction::I32Const(3));
+        body.instruction(&Instruction::I32Shl);
+        body.instruction(&Instruction::I32Add);
+        body.instruction(&Instruction::I32Add);
+        self.local_get(body, src)?;
+        body.instruction(&Instruction::I32Const(8));
+        body.instruction(&Instruction::LocalGet(scratch));
+        body.instruction(&Instruction::I32Const(3));
+        body.instruction(&Instruction::I32Shl);
+        body.instruction(&Instruction::I32Add);
+        body.instruction(&Instruction::I32Add);
+        body.instruction(&Instruction::I64Load(memory_arg(0, 3)));
+        body.instruction(&Instruction::I64Store(memory_arg(0, 3)));
+
+        body.instruction(&Instruction::LocalGet(scratch));
+        body.instruction(&Instruction::I32Const(1));
+        body.instruction(&Instruction::I32Add);
+        body.instruction(&Instruction::LocalSet(scratch));
+        body.instruction(&Instruction::Br(0));
+        body.instruction(&Instruction::End);
+        body.instruction(&Instruction::End);
+
+        self.local_get(body, dst)?;
+        body.instruction(&Instruction::I32Const(8));
+        self.local_get(body, src)?;
+        body.instruction(&Instruction::I32Load(memory_arg(0, 2)));
+        body.instruction(&Instruction::I32Const(3));
+        body.instruction(&Instruction::I32Shl);
+        body.instruction(&Instruction::I32Add);
+        body.instruction(&Instruction::I32Add);
+        self.local_get(body, value)?;
+        self.convert_value_to_slot(body, element_ty)?;
+        body.instruction(&Instruction::I64Store(memory_arg(0, 3)));
+        Ok(())
     }
 
     fn emit_list_index(
@@ -2044,6 +2280,7 @@ fn collect_value_types(function: &NirFunction) -> Result<HashMap<ValueId, Ty>, B
     let mut types = HashMap::new();
     let mut pending_moves = Vec::new();
     let mut pending_phis = Vec::new();
+    let mut pending_list_appends = Vec::new();
     for (index, block) in function.blocks.iter().enumerate() {
         for (value, ty) in &block.params {
             types.insert(*value, ty.inner.clone());
@@ -2112,6 +2349,14 @@ fn collect_value_types(function: &NirFunction) -> Result<HashMap<ValueId, Ty>, B
                 Instr::Call { dst, ret_ty, .. } => {
                     types.insert(*dst, ret_ty.inner.clone());
                 }
+                Instr::ListAppend {
+                    dst,
+                    src,
+                    value,
+                    element_ty,
+                } => {
+                    pending_list_appends.push((*dst, *src, *value, element_ty.inner.clone()));
+                }
                 Instr::Phi { dst, ty, incoming } => {
                     if matches!(ty.inner, Ty::Unknown) {
                         pending_phis.push((
@@ -2135,8 +2380,29 @@ fn collect_value_types(function: &NirFunction) -> Result<HashMap<ValueId, Ty>, B
         let mut changed = false;
         for (dst, src) in &pending_moves {
             if let Some(ty) = types.get(src).cloned() {
-                if types.get(dst) != Some(&ty) {
-                    types.insert(*dst, ty);
+                if refine_value_type(&mut types, *dst, ty) {
+                    changed = true;
+                }
+            }
+        }
+        for (dst, src, value, element_ty) in &pending_list_appends {
+            let mut merged_element_ty = Some(element_ty.clone());
+            if let Some(Ty::List(source_element_ty)) = types.get(src) {
+                merged_element_ty =
+                    merged_element_ty.and_then(|ty| merge_phi_types(&ty, source_element_ty));
+            }
+            if let Some(value_ty) = types.get(value) {
+                merged_element_ty = merged_element_ty.and_then(|ty| merge_phi_types(&ty, value_ty));
+            }
+            if let Some(element_ty) = merged_element_ty {
+                if matches!(element_ty, Ty::Unknown) {
+                    continue;
+                }
+                let list_ty = Ty::List(Box::new(element_ty));
+                if refine_value_type(&mut types, *src, list_ty.clone()) {
+                    changed = true;
+                }
+                if refine_value_type(&mut types, *dst, list_ty) {
                     changed = true;
                 }
             }
@@ -2147,13 +2413,12 @@ fn collect_value_types(function: &NirFunction) -> Result<HashMap<ValueId, Ty>, B
                 .filter_map(|value| types.get(value))
                 .collect();
             if let Some(first) = incoming_types.first() {
-                let merged = incoming_types.iter().skip(1).try_fold(
-                    (**first).clone(),
-                    |merged, ty| merge_phi_types(&merged, ty),
-                );
+                let merged = incoming_types
+                    .iter()
+                    .skip(1)
+                    .try_fold((**first).clone(), |merged, ty| merge_phi_types(&merged, ty));
                 if let Some(merged) = merged {
-                    if types.get(dst) != Some(&merged) {
-                        types.insert(*dst, merged);
+                    if refine_value_type(&mut types, *dst, merged) {
                         changed = true;
                     }
                 }
@@ -2180,6 +2445,20 @@ fn collect_value_types(function: &NirFunction) -> Result<HashMap<ValueId, Ty>, B
         }
     }
     Ok(types)
+}
+
+fn refine_value_type(types: &mut HashMap<ValueId, Ty>, value: ValueId, inferred: Ty) -> bool {
+    let refined = match types.get(&value) {
+        Some(existing) => merge_phi_types(existing, &inferred),
+        None => Some(inferred),
+    };
+    if let Some(refined) = refined {
+        if types.get(&value) != Some(&refined) {
+            types.insert(value, refined);
+            return true;
+        }
+    }
+    false
 }
 
 fn merge_phi_types(left: &Ty, right: &Ty) -> Option<Ty> {
@@ -2280,10 +2559,7 @@ mod tests {
         success.add_instr(Instr::ResultOk {
             dst: ValueId(0),
             val: ValueId(2),
-            ty: NirTy::native(Ty::Result(
-                Box::new(Ty::Int),
-                Box::new(Ty::Unknown),
-            )),
+            ty: NirTy::native(Ty::Result(Box::new(Ty::Int), Box::new(Ty::Unknown))),
         });
         function.add_block(success);
 
@@ -2291,10 +2567,7 @@ mod tests {
         failure.add_instr(Instr::ResultErr {
             dst: ValueId(1),
             val: ValueId(3),
-            ty: NirTy::native(Ty::Result(
-                Box::new(Ty::Unknown),
-                Box::new(Ty::String),
-            )),
+            ty: NirTy::native(Ty::Result(Box::new(Ty::Unknown), Box::new(Ty::String))),
         });
         function.add_block(failure);
 

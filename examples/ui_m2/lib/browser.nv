@@ -1,0 +1,57 @@
+import gui::canvas as canvas
+import gui::events as events
+import gui::widget as widget
+import gui::widget_interaction as interaction
+
+extern "C" fn noctivue_dom_create_button(id: Int32, x: Int, y: Int, width: Int, height: Int, label: String) -> Int32
+extern "C" fn noctivue_dom_create_text_field(id: Int32, x: Int, y: Int, width: Int, height: Int, label: String, placeholder: String) -> Int32
+extern "C" fn noctivue_dom_set_status(text: String) -> Int32
+extern "C" fn noctivue_dom_set_status_handle(text_handle: Int32) -> Int32
+
+fn app_widgets() -> [widget::Widget]:
+    let save = widget.button(canvas.rect(24, 132, 140, 36), "Save")
+    let name = widget.text_field(canvas.rect(24, 72, 320, 36), "Name", "Enter your name")
+    [name, save]
+
+extern "C" export fn browser_save(value_handle: Int32) -> Int32:
+    match events::decode_native_event(5, 1, 0, 0, ""):
+        Err(_):
+            let status: Int32 = -1
+            status
+        Ok(event):
+            let _updated_widgets = interaction::update_widgets(app_widgets(), event)
+            var status: Int32 = 0
+            unsafe:
+                status = noctivue_dom_set_status_handle(value_handle)
+            status
+
+main():
+    let widgets = app_widgets()
+    let name = widgets[0]
+    let save = widgets[1]
+    var name_status: Int32 = 0
+    var save_status: Int32 = 0
+    unsafe:
+        name_status = noctivue_dom_create_text_field(
+            2,
+            name.bounds.origin.x,
+            name.bounds.origin.y,
+            name.bounds.width,
+            name.bounds.height,
+            name.text,
+            name.state.placeholder,
+        )
+        save_status = noctivue_dom_create_button(
+            1,
+            save.bounds.origin.x,
+            save.bounds.origin.y,
+            save.bounds.width,
+            save.bounds.height,
+            save.text,
+        )
+    if name_status != 0 || save_status != 0:
+        unsafe:
+            noctivue_dom_set_status("Could not create the browser UI.")
+    else:
+        unsafe:
+            noctivue_dom_set_status("Enter a name and activate Save.")

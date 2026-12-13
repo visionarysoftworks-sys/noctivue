@@ -5,7 +5,7 @@ import gui::windows as windows_api
 import strings::string as string_api
 
 export fn acquire(spec: assets_api::FontSpec) -> Result<Int32, String>:
-    if spec.source == System:
+    if assets_api::is_system_source(spec.source):
         windows_api::create_font(spec.family, spec.size, spec.weight, spec.italic)
     else:
         if !supports_native_font_file(spec.path):

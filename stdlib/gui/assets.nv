@@ -32,6 +32,11 @@ export struct FontSpec:
     weight: Int
     italic: Bool
 
+export fn is_system_source(source: AssetSource) -> Bool:
+    match source:
+        System: true
+        Bundled: false
+
 export fn empty_catalog() -> AssetCatalog:
     AssetCatalog { assets: [] }
 
@@ -110,7 +115,7 @@ export fn bundled_font(family: String, asset_id: String, path: String, size: Int
 
 export fn font_asset(font: FontSpec) -> Asset:
     var id = font.asset_id
-    if font.source == System:
+    if is_system_source(font.source):
         id = font.family
     Asset { id: id, kind: Font, source: font.source, path: font.path, alternative_text: "" }
 

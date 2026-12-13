@@ -52,6 +52,19 @@ export struct WidgetStyle:
     density: Density
     font_family: String
 
+fn emphasis_code(emphasis: Emphasis) -> Int:
+    match emphasis:
+        Primary: 0
+        Secondary: 1
+        Quiet: 2
+        Destructive: 3
+
+fn density_code(density: Density) -> Int:
+    match density:
+        CompactDensity: 0
+        ComfortableDensity: 1
+        SpaciousDensity: 2
+
 export fn light_tokens() -> DesignTokens:
     DesignTokens {
     background: canvas.rgb(250, 250, 252),
@@ -123,7 +136,7 @@ export fn widget_style(tokens: DesignTokens) -> WidgetStyle:
 }
 
 export fn with_emphasis(style: WidgetStyle, emphasis: Emphasis, tokens: DesignTokens) -> WidgetStyle:
-    if emphasis == Primary:
+    if emphasis_code(emphasis) == 0:
         WidgetStyle {
     background: tokens.accent,
     foreground: tokens.surface,
@@ -137,7 +150,7 @@ export fn with_emphasis(style: WidgetStyle, emphasis: Emphasis, tokens: DesignTo
     font_family: style.font_family,
 }
     else:
-        if emphasis == Destructive:
+        if emphasis_code(emphasis) == 3:
             WidgetStyle {
     background: tokens.danger,
     foreground: tokens.surface,
@@ -151,7 +164,7 @@ export fn with_emphasis(style: WidgetStyle, emphasis: Emphasis, tokens: DesignTo
     font_family: style.font_family,
 }
         else:
-            if emphasis == Quiet:
+            if emphasis_code(emphasis) == 2:
                 WidgetStyle {
     background: tokens.background,
     foreground: tokens.foreground,
@@ -179,7 +192,7 @@ export fn with_emphasis(style: WidgetStyle, emphasis: Emphasis, tokens: DesignTo
 }
 
 export fn with_density(style: WidgetStyle, density: Density, tokens: DesignTokens) -> WidgetStyle:
-    if density == CompactDensity:
+    if density_code(density) == 0:
         WidgetStyle {
     background: style.background,
     foreground: style.foreground,
@@ -193,7 +206,7 @@ export fn with_density(style: WidgetStyle, density: Density, tokens: DesignToken
     font_family: style.font_family,
 }
     else:
-        if density == SpaciousDensity:
+        if density_code(density) == 2:
             WidgetStyle {
     background: style.background,
     foreground: style.foreground,

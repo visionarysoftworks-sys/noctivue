@@ -1,0 +1,102 @@
+//! Platform-neutral widget interaction state transitions.
+
+import gui::events as events_api
+import gui::canvas as canvas
+import gui::geometry as geometry_api
+import gui::widget as widget_api
+
+export fn update_widgets(widgets: [widget_api::Widget], event: GuiEvent) -> [widget_api::Widget]:
+    match event:
+        Input(input):
+            match input:
+                PointerMoved(x, y):
+                    update_pointer_interaction(widgets, x, y, false, false, false, false)
+                PointerDown(x, y, button):
+                    update_pointer_interaction(widgets, x, y, true, false, false, events_api::pointer_button_code(button) == 1)
+                PointerUp(x, y, button):
+                    update_pointer_interaction(widgets, x, y, false, true, false, events_api::pointer_button_code(button) == 1)
+                PointerCancelled:
+                    update_pointer_interaction(widgets, 0, 0, false, false, true, false)
+                KeyDown(key):
+                    update_keyboard_interaction(widgets, key, true, false)
+                KeyRepeat(key):
+                    update_keyboard_interaction(widgets, key, true, false)
+                KeyUp(key):
+                    update_keyboard_interaction(widgets, key, false, true)
+                _:
+                    widgets
+        _:
+            widgets
+
+fn update_pointer_interaction(widgets: [widget_api::Widget], x: Int, y: Int, pointer_down: Bool, pointer_up: Bool, pointer_cancelled: Bool, primary_button: Bool) -> [widget_api::Widget]:
+    var target_index: Int = -1
+    var index: Int = 0
+    if !pointer_cancelled:
+        for widget in widgets:
+            if widget.enabled && point_inside(widget.bounds, x, y):
+                target_index = index
+            index = index + 1
+    var updated_widgets: [widget_api::Widget] = []
+    index = 0
+    for widget in widgets:
+        let hovered = !pointer_cancelled && widget.enabled && index == target_index
+        var pressed = widget.state.pressed
+        if pointer_down:
+            pressed = hovered && primary_button
+        if pointer_up || pointer_cancelled:
+            pressed = false
+        var updated = widget_api::with_interaction(widget, widget.state.focused, hovered, pressed)
+        if pointer_up && primary_button && hovered && widget.state.pressed && is_checkable_role(widget.role):
+            if is_radio_button_role(widget.role):
+                updated = widget_api::with_checked(updated, true)
+            else:
+                updated = widget_api::with_checked(updated, !widget.state.checked)
+        updated_widgets = list_append_builtin(updated_widgets, updated)
+        index = index + 1
+    updated_widgets
+
+fn update_keyboard_interaction(widgets: [widget_api::Widget], key: String, key_down: Bool, key_up: Bool) -> [widget_api::Widget]:
+    if key != "Enter" && key != "Space":
+        widgets
+    else:
+        var target_index: Int = -1
+        var index: Int = 0
+        for widget in widgets:
+            if widget.enabled && widget.focusable && widget.state.focused:
+                target_index = index
+            index = index + 1
+        var updated_widgets: [widget_api::Widget] = []
+        index = 0
+        for widget in widgets:
+            var pressed = widget.state.pressed
+            if index == target_index && key_down:
+                pressed = true
+            if index == target_index && key_up:
+                pressed = false
+            var updated = widget_api::with_interaction(widget, widget.state.focused, widget.state.hovered, pressed)
+            if index == target_index && key_up && widget.state.pressed && is_checkable_role(widget.role):
+                if is_radio_button_role(widget.role):
+                    updated = widget_api::with_checked(updated, true)
+                else:
+                    updated = widget_api::with_checked(updated, !widget.state.checked)
+            updated_widgets = list_append_builtin(updated_widgets, updated)
+            index = index + 1
+        updated_widgets
+
+fn is_checkable_role(role: widget_api::AccessibilityRole) -> Bool:
+    match role:
+        CheckBoxRole: true
+        RadioButtonRole: true
+        SwitchRole: true
+        _: false
+
+fn is_radio_button_role(role: widget_api::AccessibilityRole) -> Bool:
+    match role:
+        RadioButtonRole: true
+        _: false
+
+fn point_inside(bounds: canvas::Rect, x: Int, y: Int) -> Bool:
+    if !geometry_api::valid_hit_rect(bounds):
+        false
+    else:
+        x >= bounds.origin.x && y >= bounds.origin.y && x < bounds.origin.x + bounds.width && y < bounds.origin.y + bounds.height

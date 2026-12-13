@@ -26,6 +26,19 @@ export struct DrawBatchKey:
     clip_id: Int
     texture_id: Int
 
+fn phase_code(phase: FramePhase) -> Int:
+    match phase:
+        FrameIdle: 0
+        FrameCollectingEvents: 1
+        FrameApplyingState: 2
+        FrameResolvingLayout: 3
+        FrameBuildingDrawList: 4
+        FrameDrawListBuilt: 5
+        FramePresented: 6
+
+fn phase_is(phase: FramePhase, expected: FramePhase) -> Bool:
+    phase_code(phase) == phase_code(expected)
+
 export fn clean() -> DirtyFlags:
     DirtyFlags { layout: false, style: false, paint: false, text: false }
 
@@ -64,7 +77,7 @@ export fn new_frame_state() -> FrameState:
     FrameState { phase: FrameIdle, dirty: clean(), event_count: 0, presented_frames: 0 }
 
 export fn begin_frame(state: FrameState) -> Result<FrameState, String>:
-    if state.phase == FrameIdle || state.phase == FramePresented:
+    if phase_is(state.phase, FrameIdle) || phase_is(state.phase, FramePresented):
         Ok(
     FrameState {
     phase: FrameCollectingEvents,
@@ -77,7 +90,7 @@ export fn begin_frame(state: FrameState) -> Result<FrameState, String>:
         Err("cannot begin a frame before the previous frame completes")
 
 export fn collect_events(state: FrameState, count: Int) -> Result<FrameState, String>:
-    if state.phase != FrameCollectingEvents:
+    if !phase_is(state.phase, FrameCollectingEvents):
         Err("events can only be collected at the start of a frame")
     else:
         if count < 0:
@@ -93,7 +106,7 @@ export fn collect_events(state: FrameState, count: Int) -> Result<FrameState, St
 )
 
 export fn apply_state_changes(state: FrameState, changed: DirtyFlags) -> Result<FrameState, String>:
-    if state.phase != FrameApplyingState:
+    if !phase_is(state.phase, FrameApplyingState):
         Err("state changes require a completed event collection phase")
     else:
         Ok(
@@ -106,7 +119,7 @@ export fn apply_state_changes(state: FrameState, changed: DirtyFlags) -> Result<
 )
 
 export fn resolve_layout(state: FrameState) -> Result<FrameState, String>:
-    if state.phase != FrameResolvingLayout:
+    if !phase_is(state.phase, FrameResolvingLayout):
         Err("layout resolution is out of frame order")
     else:
         Ok(
@@ -119,7 +132,7 @@ export fn resolve_layout(state: FrameState) -> Result<FrameState, String>:
 )
 
 export fn build_draw_list(state: FrameState) -> Result<FrameState, String>:
-    if state.phase != FrameBuildingDrawList:
+    if !phase_is(state.phase, FrameBuildingDrawList):
         Err("draw-list construction is out of frame order")
     else:
         Ok(
@@ -135,7 +148,7 @@ export fn should_present(state: FrameState, animation_active: Bool) -> Bool:
     is_dirty(state.dirty) || animation_active
 
 export fn present_frame(state: FrameState, animation_active: Bool) -> Result<FrameState, String>:
-    if state.phase != FrameDrawListBuilt:
+    if !phase_is(state.phase, FrameDrawListBuilt):
         Err("a frame can only be presented after draw-list construction")
     else:
         var frames = state.presented_frames

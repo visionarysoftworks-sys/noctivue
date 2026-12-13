@@ -50,13 +50,23 @@ fn wasm_accepts_host_imports_and_string_interpolation() {
 }
 
 #[test]
-fn wasm_rejects_string_handle_equality() {
+fn wasm_compiles_string_value_equality() {
     let module = lower(
-        "main():\n    let left = \"same\"\n    let right = \"same\"\n    print(\"{left == right}\")\n",
+        "main():\n    let left = \"same\"\n    let right = \"same\"\n    print(\"{left == right}\")\n    print(\"{left != right}\")\n",
     );
-    let error = backends::compile(BackendKind::Wasm, &module, &BackendOptions::default())
-        .expect_err("string handle identity must not stand in for value equality");
-    assert!(error.message.contains("handle identity"));
+    let artifact = backends::compile(BackendKind::Wasm, &module, &BackendOptions::default())
+        .expect("string equality compares UTF-8 values");
+    assert!(artifact.bytes.starts_with(b"\0asm\x01\0\0\0"));
+}
+
+#[test]
+fn wasm_compiles_dynamic_list_append() {
+    let module = lower(
+        "fn append_one() -> [Int]:\n    var values: [Int] = []\n    values = list_append_builtin(values, 2)\n    values\n\nmain():\n    let values = append_one()\n    return\n",
+    );
+    let artifact = backends::compile(BackendKind::Wasm, &module, &BackendOptions::default())
+        .expect("emit dynamic list append");
+    assert!(artifact.bytes.starts_with(b"\0asm\x01\0\0\0"));
 }
 
 #[test]

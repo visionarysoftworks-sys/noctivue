@@ -761,8 +761,13 @@ export fn with_style(widget: Widget, style: design::WidgetStyle) -> Widget:
     style,
 )
 
+fn is_image_role(role: AccessibilityRole) -> Bool:
+    match role:
+        ImageRole: true
+        _: false
+
 export fn with_image(widget: Widget, image_id: Int32) -> Result<Widget, String>:
-    if widget.role != ImageRole:
+    if !is_image_role(widget.role):
         Err("image resources can only be bound to image-role widgets")
     else:
         if image_id <= 0:

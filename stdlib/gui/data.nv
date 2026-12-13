@@ -18,6 +18,11 @@ export struct PageSlice:
     end_index: Int
     page_count: Int
 
+fn direction_code(direction: SortDirection) -> Int:
+    match direction:
+        Ascending: 0
+        Descending: 1
+
 export fn sort_state(column: String) -> SortState:
     SortState { column: column, direction: Ascending }
 
@@ -25,7 +30,7 @@ export fn toggle_sort(state: SortState, column: String) -> SortState:
     if state.column != column:
         SortState { column: column, direction: Ascending }
     else:
-        if state.direction == Ascending:
+        if direction_code(state.direction) == 0:
             SortState { column: column, direction: Descending }
         else:
             SortState { column: column, direction: Ascending }

@@ -1,0 +1,48 @@
+//! Platform-neutral retained-tree interaction updates.
+
+import gui::pipeline as pipeline_api
+import gui::retained as retained_api
+import gui::widget as widget_api
+import gui::widget_interaction as widget_interaction_api
+
+export fn update_widgets(widgets: [widget_api::Widget], event: GuiEvent) -> [widget_api::Widget]:
+    widget_interaction_api::update_widgets(widgets, event)
+
+export fn update_retained_tree(tree: retained_api::RetainedTree, event: GuiEvent) -> retained_api::RetainedTree:
+    var widgets: [widget_api::Widget] = []
+    for node in tree.nodes:
+        widgets = list_append_builtin(widgets, node.widget)
+    let updated_widgets = widget_interaction_api::update_widgets(widgets, event)
+    var nodes: [retained_api::RetainedNode] = []
+    var index: Int = 0
+    for node in tree.nodes:
+        if interaction_changed(node.widget, updated_widgets[index]):
+            nodes = list_append_builtin(nodes, retained_api::RetainedNode {
+                id: node.id,
+                parent_id: node.parent_id,
+                widget: updated_widgets[index],
+                layout: node.layout,
+                constraints: node.constraints,
+                dirty: pipeline_api::merge_dirty(node.dirty, pipeline_api::paint_dirty()),
+                cached_commands: node.cached_commands,
+                cached_bounds: node.cached_bounds,
+                has_layout_cache: node.has_layout_cache,
+                has_paint_cache: node.has_paint_cache,
+                has_bounds_cache: node.has_bounds_cache,
+            })
+        else:
+            nodes = list_append_builtin(nodes, node)
+        index = index + 1
+    retained_api::RetainedTree {
+        nodes: nodes,
+        root_area: tree.root_area,
+        has_root_area: tree.has_root_area,
+        layout_passes: tree.layout_passes,
+        layout_cache_hits: tree.layout_cache_hits,
+        draw_rebuilds: tree.draw_rebuilds,
+        draw_cache_hits: tree.draw_cache_hits,
+        requires_full_repaint: tree.requires_full_repaint,
+    }
+
+fn interaction_changed(first: widget_api::Widget, second: widget_api::Widget) -> Bool:
+    first.state.focused != second.state.focused || first.state.hovered != second.state.hovered || first.state.pressed != second.state.pressed || first.state.checked != second.state.checked
