@@ -7,10 +7,12 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 static PINNED_ROOT: &str =
     "sha256:579443a1249d066377f7d66656bcde067acdf053dd4d15cf286df81fbc7f26fe";
 const TEST_SEED: &str = "4242424242424242424242424242424242424242424242424242424242424242";
+static NEXT_PROJECT_ID: AtomicU64 = AtomicU64::new(0);
 
 fn noct_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_noct"))
@@ -24,8 +26,24 @@ fn fixture_index() -> PathBuf {
     manifest_dir().join("tests/fixtures/registry-production")
 }
 
-fn semver_project() -> PathBuf {
-    manifest_dir().join("../libs/semver")
+fn publish_project() -> PathBuf {
+    let id = NEXT_PROJECT_ID.fetch_add(1, Ordering::Relaxed);
+    let project = std::env::temp_dir().join(format!(
+        "noct-registry-publish-test-{}-{id}",
+        std::process::id()
+    ));
+    fs::create_dir_all(project.join("lib")).unwrap();
+    fs::write(
+        project.join("nestpkg.nvpm"),
+        "package:\n    name: registry_publish_test\n    version: 1.0.0\n    description: Registry publish test fixture\n",
+    )
+    .unwrap();
+    fs::write(
+        project.join("lib/main.nv"),
+        "main():\n    println(\"registry publish fixture\")\n",
+    )
+    .unwrap();
+    project
 }
 
 fn run(args: &[&str], index: &Path) -> Output {
@@ -60,7 +78,15 @@ fn registry_verify_accepts_the_installed_catalog_fixture() {
     let output = run(&["registry", "verify"], &fixture_index());
     assert!(output.status.success(), "{}", output_text(&output));
     let text = output_text(&output);
-    assert!(text.contains("snapshot 2"), "{text}");
+    let catalog: serde_json::Value =
+        serde_json::from_slice(&fs::read(fixture_index().join("index/v1/catalog.json")).unwrap())
+            .unwrap();
+    let snapshot = catalog["snapshot_version"].as_u64().unwrap();
+    assert!(
+        !catalog["packages"].as_array().unwrap().is_empty(),
+        "fixture catalog should contain package records"
+    );
+    assert!(text.contains(&format!("snapshot {snapshot}")), "{text}");
     assert!(text.contains(PINNED_ROOT), "{text}");
 }
 
@@ -95,7 +121,7 @@ fn registry_verify_rejects_a_tampered_catalog() {
 #[test]
 fn registry_publish_dry_run_changes_nothing() {
     let before = fs::read(fixture_index().join("index/v1/catalog.json")).unwrap();
-    let project = semver_project();
+    let project = publish_project();
     let project_arg = project.to_string_lossy().to_string();
     let output = run(
         &["registry", "publish", &project_arg, "--dry-run"],
@@ -103,17 +129,21 @@ fn registry_publish_dry_run_changes_nothing() {
     );
     assert!(output.status.success(), "{}", output_text(&output));
     let text = output_text(&output);
-    assert!(text.contains("semver@0.2.0"), "{text}");
+    assert!(text.contains("registry_publish_test@1.0.0"), "{text}");
     assert!(text.contains("sha256:"), "{text}");
-    assert!(text.contains("release tag: semver-0.2.0"), "{text}");
+    assert!(
+        text.contains("release tag: registry_publish_test-1.0.0"),
+        "{text}"
+    );
     assert!(text.contains("dry run: nothing uploaded"), "{text}");
     let after = fs::read(fixture_index().join("index/v1/catalog.json")).unwrap();
     assert_eq!(before, after, "dry run mutated the catalog fixture");
+    fs::remove_dir_all(project).unwrap();
 }
 
 #[test]
 fn registry_publish_requires_explicit_yes_for_a_real_release() {
-    let project = semver_project();
+    let project = publish_project();
     let project_arg = project.to_string_lossy().to_string();
     let output = run(&["registry", "publish", &project_arg], &fixture_index());
     assert!(!output.status.success(), "real publish proceeded without --yes");
@@ -122,4 +152,5 @@ fn registry_publish_requires_explicit_yes_for_a_real_release() {
         "{}",
         output_text(&output)
     );
+    fs::remove_dir_all(project).unwrap();
 }
