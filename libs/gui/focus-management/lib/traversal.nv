@@ -1,0 +1,51 @@
+//! Keyboard traversal: map normalized event-routing key events onto ring
+//! movement.
+//!
+//! Tab moves forward and Shift+Tab moves backward. Only key-down and
+//! key-repeat count, so a key-up never moves focus a second time. Every other
+//! event leaves the ring unchanged.
+
+import gui_event_routing::event
+import gui_widget_core::composition
+import ring
+
+export enum TraversalDirection:
+    Forward()
+    Backward()
+
+export fn direction_name(direction: TraversalDirection) -> String:
+    match direction:
+        Forward: "forward"
+        Backward: "backward"
+
+/// The traversal direction for an event, or `None` when the event does not
+/// move focus. Shift+Tab is a Tab key event with the shift modifier set.
+export fn traversal_direction(event_value: event::Event) -> Option<TraversalDirection>:
+    match event::key_payload(event_value):
+        None: None
+        Some(payload):
+            if payload.action == event::KeyDown || payload.action == event::KeyRepeat:
+                if payload.key == "Tab":
+                    if payload.modifiers.shift:
+                        Some(Backward)
+                    else:
+                        Some(Forward)
+                else:
+                    None
+            else:
+                None
+
+export fn is_traversal_event(event_value: event::Event) -> Bool:
+    match traversal_direction(event_value):
+        Some(_): true
+        None: false
+
+/// Apply Tab/Shift+Tab to a ring. Non-traversal events return the ring
+/// unchanged; an empty or fully ineligible ring is an error from the ring step.
+export fn traverse(ring_value: ring::FocusRing, arena: composition::WidgetArena, event_value: event::Event) -> Result<ring::FocusRing, String>:
+    match traversal_direction(event_value):
+        None: Ok(ring_value)
+        Some(direction):
+            match direction:
+                Forward: ring::ring_next(ring_value, arena)
+                Backward: ring::ring_previous(ring_value, arena)

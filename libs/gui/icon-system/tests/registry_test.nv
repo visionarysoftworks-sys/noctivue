@@ -1,0 +1,67 @@
+//! Registry contract: unique names, deterministic scan, abstract sources.
+
+import names
+import optical
+import registry
+
+fn expect_id(name: String) -> names::IconId:
+    match names::icon_id(name):
+        Ok(id): id
+        Err(e): panic("expected `{name}`: {e}")
+
+main():
+    var icons = registry::empty_registry()
+    assert(registry::icon_count(icons) == 0, "empty registry")
+    assert(registry::registry_names(icons).length == 0, "empty names"); let star = expect_id("star")
+    let arrow = expect_id("arrow.left"); let centered = optical::centered()
+    let star_glyph = registry::Glyph("★")
+    let star_definition = registry::icon_definition(star, star_glyph, centered)
+    match registry::register(icons, star_definition):
+        Ok(updated):
+            icons = updated
+        Err(e):
+            panic("register star: {e}")
+    // Duplicate names are rejected, with the name in the error.
+    match registry::register(icons, star_definition):
+        Ok(_): panic("duplicate must fail")
+        Err(e): assert(e == "duplicate icon `star`", "duplicate error")
+    assert(registry::icon_count(icons) == 1, "duplicate is not stored")
+    // Insertion order is preserved, not sorted.
+    let nudge = optical::optical_alignment(1, -1)
+    let arrow_command = registry::Command("arrow-left")
+    let arrow_definition = registry::icon_definition(arrow, arrow_command, nudge)
+    match registry::register(icons, arrow_definition):
+        Ok(updated):
+            icons = updated
+        Err(e):
+            panic("register arrow: {e}")
+    let names_in_order = registry::registry_names(icons)
+    assert(names_in_order.length == 2, "two icons")
+    assert(names_in_order[0] == "star", "first registered first")
+    assert(names_in_order[1] == "arrow.left", "second registered second")
+    // Lookup is by stable identity.
+    match registry::lookup(icons, star):
+        Ok(definition):
+            assert(registry::source_kind(definition.source) == "glyph", "glyph kind")
+            assert(registry::source_value(definition.source) == "★", "glyph value")
+            assert(registry::describe_source(definition.source) == "glyph:★", "glyph description")
+            assert(optical::optical_eq(definition.optical, centered), "centered optical")
+        Err(e): panic("lookup star: {e}")
+    match registry::lookup(icons, arrow):
+        Ok(definition):
+            assert(registry::describe_source(definition.source) == "command:arrow-left", "command description")
+            assert(optical::describe(definition.optical) == "1,-1", "optical metadata preserved")
+        Err(e): panic("lookup arrow: {e}")
+    // Unknown names are errors, and `find` returns None.
+    let missing = expect_id("missing")
+    match registry::lookup(icons, missing):
+        Ok(_): panic("unknown icon must fail")
+        Err(e): assert(e == "unknown icon `missing`", "unknown icon error")
+    match registry::find(icons, missing):
+        Some(_): panic("find must return None")
+        None: assert(true, "find returns None")
+    assert(!registry::has(icons, missing), "missing is not present")
+    assert(registry::has(icons, star), "star is present")
+    // Sources compare structurally.
+    assert(registry::source_eq(star_glyph, registry::Glyph("★")), "same glyph")
+    assert(!registry::source_eq(star_glyph, registry::Command("★")), "different kind")

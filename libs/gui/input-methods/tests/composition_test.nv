@@ -1,0 +1,171 @@
+//! Composition state and session: validated preedit/caret/selection, commit
+//! insertion with caret advance, cancellation that drops only the preedit, and
+//! the display preview.
+
+import composition
+import range
+
+fn expect_state(result: Result<composition::CompositionState, String>) -> composition::CompositionState:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected state: {e}")
+
+fn expect_state_error(result: Result<composition::CompositionState, String>) -> String:
+    match result:
+        Ok(_): panic("expected a state error")
+        Err(e): e
+
+fn expect_session(result: Result<composition::CompositionSession, String>) -> composition::CompositionSession:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected session: {e}")
+
+fn expect_session_error(result: Result<composition::CompositionSession, String>) -> String:
+    match result:
+        Ok(_): panic("expected a session error")
+        Err(e): e
+
+fn expect_text(result: Result<String, String>) -> String:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected text: {e}")
+
+fn text_range(start: Int, end: Int) -> range::TextRange:
+    match range::range(start, end):
+        Ok(value): value
+        Err(e): panic("expected range: {e}")
+
+fn at(offset: Int) -> range::TextRange:
+    match range::caret(offset):
+        Ok(value): value
+        Err(e): panic("expected caret: {e}")
+
+fn main():
+    // Empty state.
+    let empty = composition::empty_state()
+    assert(empty.preedit == "", "empty preedit")
+    assert(composition::preedit_length(empty) == 0, "empty length")
+    assert(composition::caret_offset(empty) == 0, "empty caret")
+    assert(!composition::has_selection(empty), "empty has no selection")
+    // Valid state with a caret and a selection inside the preedit.
+    let value = expect_state(composition::composition_state("abc", at(1), text_range(0, 2)))
+    assert(value.preedit == "abc", "state preedit")
+    assert(composition::caret_offset(value) == 1, "state caret")
+    assert(composition::has_selection(value), "state selection")
+    let described = composition::state_describe(value)
+    assert(described == "preedit(\"abc\") caret 1 selection 0..2", "state description")
+    match composition::validate_state(value):
+        Ok(valid): assert(valid.preedit == "abc", "valid state")
+        Err(e): panic("expected a valid state: {e}")
+    // Invalid states: out-of-range caret, non-collapsed caret, bad selection.
+    let past_four = at(4)
+    let zero_caret = at(0)
+    assert(
+    expect_state_error(composition::composition_state("abc", past_four, zero_caret)) == "range end exceeds the text length",
+    "caret past preedit",
+)
+    assert(
+    expect_state_error(composition::composition_state("abc", text_range(1, 2), at(0))) == "composition caret must be a collapsed range",
+    "caret must collapse",
+)
+    assert(
+    expect_state_error(composition::composition_state("abc", at(1), text_range(1, 4))) == "range end exceeds the text length",
+    "selection past preedit",
+)
+    let inverted = range::TextRange { start: 2, end: 1 }
+    assert(
+    expect_state_error(composition::composition_state("abc", at(1), inverted)) == "range end must not precede range start",
+    "selection inverted",
+)
+    // set_preedit moves the caret and selection to the new end.
+    let replaced = composition::set_preedit(value, "xy")
+    assert(replaced.preedit == "xy", "replaced preedit")
+    assert(composition::caret_offset(replaced) == 2, "replaced caret")
+    assert(!composition::has_selection(replaced), "replaced selection collapses")
+    // Caret movement collapses the selection; bounds are enforced.
+    let moved = expect_state(composition::move_caret(value, 2))
+    assert(composition::caret_offset(moved) == 2, "moved caret")
+    assert(!composition::has_selection(moved), "moving collapses selection")
+    assert(
+    expect_state_error(composition::move_caret(value, 4)) == "range end exceeds the text length",
+    "move past preedit",
+)
+    assert(
+    expect_state_error(composition::move_caret(value, 0 - 1)) == "caret offset must not be negative",
+    "move negative",
+)
+    // Selection replacement keeps the caret.
+    let selected = expect_state(composition::set_selection(value, text_range(1, 3)))
+    assert(composition::caret_offset(selected) == 1, "selection keeps caret")
+    assert(selected.selection.start == 1, "selection start")
+    assert(selected.selection.end == 3, "selection end")
+    assert(
+    expect_state_error(composition::set_selection(value, text_range(1, 4))) == "range end exceeds the text length",
+    "selection past preedit",
+)
+    // Session start validates the caret against the text.
+    let session = expect_session(composition::start("Hello world", 6))
+    assert(session.text == "Hello world", "session text")
+    assert(session.caret == 6, "session caret")
+    assert(composition::preedit_length(session.state) == 0, "session starts empty")
+    assert(
+    expect_session_error(composition::start("Hello", 6)) == "composition caret must be within the text",
+    "start past text",
+)
+    assert(
+    expect_session_error(composition::start("Hello", 0 - 1)) == "composition caret must be within the text",
+    "start negative",
+)
+    // A hand-built session that skips validation is rejected.
+    let bad_session = composition::CompositionSession { text: "hi", caret: 5, state: composition::empty_state() }
+    assert(
+    expect_session_error(composition::validate(bad_session)) == "composition caret must be within the text",
+    "session caret past text",
+)
+    // update validates the preedit ranges.
+    let updated = expect_session(composition::update(session, "にほ", at(1), text_range(0, 1)))
+    assert(updated.state.preedit == "にほ", "updated preedit")
+    assert(updated.caret == 6, "update keeps session caret"); let past = at(4); let zero = at(0)
+    assert(
+    expect_session_error(composition::update(session, "abc", past, zero)) == "range end exceeds the text length",
+    "update past preedit",
+)
+    // Commit inserts at the caret, advances it, and clears the preedit.
+    let composed = expect_session(composition::update(session, "にほん", at(3), text_range(0, 3)))
+    let committed = expect_session(composition::commit(composed, "日本"))
+    assert(committed.text == "Hello 日本world", "commit inserts at caret")
+    assert(committed.caret == 8, "commit advances caret")
+    assert(composition::preedit_length(committed.state) == 0, "commit clears preedit")
+    assert(!composition::has_selection(committed.state), "commit clears selection")
+    // Commit at the front and at the end.
+    let front_base = expect_session(composition::start("bc", 0))
+    let front = expect_session(composition::commit(front_base, "a"))
+    assert(front.text == "abc", "commit at front"); assert(front.caret == 1, "front caret")
+    let back_base = expect_session(composition::start("ab", 2))
+    let back = expect_session(composition::commit(back_base, "c"))
+    assert(back.text == "abc", "commit at end"); assert(back.caret == 3, "end caret")
+    // Empty committed text is rejected: cancel is the way to drop a preedit.
+    assert(
+    expect_session_error(composition::commit(session, "")) == "committed text must not be empty",
+    "empty commit",
+)
+    // Commit re-validates the session first.
+    assert(
+    expect_session_error(composition::commit(bad_session, "x")) == "composition caret must be within the text",
+    "invalid commit",
+)
+    // Cancel drops the preedit only.
+    let cancelled = composition::cancel(composed)
+    assert(cancelled.text == "Hello world", "cancel keeps text")
+    assert(cancelled.caret == 6, "cancel keeps caret")
+    assert(composition::preedit_length(cancelled.state) == 0, "cancel drops preedit")
+    assert(!composition::has_selection(cancelled.state), "cancel drops selection")
+    // Preview overlays the preedit without committing it.
+    let preview_base = expect_session(composition::start("ac", 1))
+    let preview_one = at(1); let preview_two = at(1)
+    let preview_session = expect_session(composition::update(preview_base, "b", preview_one, preview_two))
+    assert(expect_text(composition::preview(preview_session)) == "abc", "preview overlays preedit")
+    assert(preview_session.text == "ac", "preview does not commit")
+    match composition::preview(bad_session):
+        Ok(_): panic("invalid session must not preview")
+        Err(e): assert(e == "composition caret must be within the text", "preview validates")

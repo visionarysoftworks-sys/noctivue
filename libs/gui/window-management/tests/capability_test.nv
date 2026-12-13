@@ -1,0 +1,87 @@
+//! Capability contract: reporting, refusal, negotiation, effective scale.
+
+import config
+import capability
+
+fn expect_capabilities(value: Result<capability::WindowCapabilities, String>) -> capability::WindowCapabilities:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected capabilities: {e}")
+
+fn expect_config(value: Result<config::WindowConfig, String>) -> config::WindowConfig:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected config: {e}")
+
+main():
+    let basic = capability::basic_capabilities()
+    assert(capability::supports(basic, capability::Resizable), "basic resizable")
+    assert(capability::supports(basic, capability::Decorations), "basic decorations")
+    assert(!capability::supports(basic, capability::HighDpi), "basic has no high dpi")
+    assert(capability::describe_capabilities(basic) == "resizable,decorations", "basic describe")
+
+    let none = capability::no_capabilities()
+    assert(!capability::supports(none, capability::Resizable), "none has nothing")
+    assert(capability::describe_capabilities(none) == "none", "none describe")
+
+    let everything = capability::desktop_capabilities()
+    for item in [
+        capability::Resizable,
+        capability::Decorations,
+        capability::HighDpi,
+        capability::MultipleWindows,
+        capability::Transparency,
+        capability::AlwaysOnTop,
+        capability::Fullscreen,
+        capability::CustomTitleBar,
+    ]:
+        assert(capability::supports(everything, item), "desktop supports all")
+
+    // Duplicates collapse, first-seen order kept.
+    let duplicated = capability::capabilities([capability::Resizable, capability::Resizable, capability::Decorations])
+    assert(duplicated.supported.length == 2, "duplicates removed")
+
+    // Names round-trip.
+    for item in everything.supported:
+        let name = capability::capability_name(item)
+        match capability::capability_from_name(name):
+            Ok(parsed): assert(capability::capability_name(parsed) == name, "capability round trip")
+            Err(e): panic("expected capability: {e}")
+    match capability::capability_from_name("bogus"):
+        Ok(_): panic("unknown capability must fail")
+        Err(_): assert(true, "unknown capability refused")
+
+    // Requiring one capability is explicit.
+    match capability::require_capability(basic, capability::Resizable):
+        Ok(_): assert(true, "basic can resize")
+        Err(e): panic("expected resize capability: {e}")
+    match capability::require_capability(basic, capability::Transparency):
+        Ok(_): panic("basic cannot be transparent")
+        Err(_): assert(true, "missing capability refused")
+
+    // Negotiation refuses what the adapter cannot honor.
+    let base = config::default_config("Demo")
+    match capability::negotiate_config(base, none):
+        Ok(_): panic("decorations must be refused")
+        Err(_): assert(true, "decorations refused")
+    var plain = config::with_decorations(base, false)
+    plain = config::with_resizable(plain, false)
+    match capability::negotiate_config(plain, none):
+        Ok(_): assert(true, "plain window negotiates")
+        Err(e): panic("plain window must negotiate: {e}")
+    let hidpi = expect_config(config::with_scale(plain, 144))
+    match capability::negotiate_config(hidpi, none):
+        Ok(_): panic("high dpi must be refused")
+        Err(_): assert(true, "high dpi refused")
+    match capability::negotiate_config(hidpi, everything):
+        Ok(_): assert(true, "hidpi negotiates on desktop")
+        Err(e): panic("desktop must allow hidpi: {e}")
+
+    // Effective scale never lies about the adapter.
+    assert(capability::effective_scale(hidpi, basic) == 96, "basic falls back to 96")
+    assert(capability::effective_scale(hidpi, everything) == 144, "desktop keeps 144")
+
+    // Adapter profiles carry a stable name.
+    let profile = capability::adapter_profile("test-adapter", basic)
+    assert(profile.name == "test-adapter", "profile name")
+    assert(capability::supports(profile.capabilities, capability::Resizable), "profile caps")

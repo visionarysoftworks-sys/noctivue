@@ -1,0 +1,69 @@
+//! Character-indexed string helpers shared by metrics and line breaking.
+//!
+//! `String.length` counts UTF-8 bytes while `s[i]` indexes characters, so every
+//! walk tracks both: a character index for indexing and a byte budget for
+//! termination. No normalization or case folding is performed.
+
+/// Number of runtime `Char` values in `value`.
+export fn char_count(value: String) -> Int:
+    var remaining = value.length
+    var count = 0
+    while remaining > 0:
+        let c = value[count]
+        let encoded = "{c}"
+        remaining = remaining - encoded.length
+        count = count + 1
+    count
+
+/// Text of the character range `[start, end)`, materialised by concatenation.
+export fn copy_range(value: String, start: Int, end: Int) -> String:
+    var out = ""
+    var index = start
+    var budget = end - start
+    while budget > 0:
+        let c = value[index]
+        let encoded = "{c}"
+        out = out + encoded
+        budget = budget - encoded.length
+        index = index + 1
+    out
+
+/// Split on one character, keeping empty segments: `"a.b"` becomes
+/// `["a", "b"]`, `".a"` becomes `["", "a"]`, and `""` becomes `[""]`.
+export fn split_on(value: String, separator: Char) -> [String]:
+    var out: [String] = []
+    var current = ""
+    var index = 0
+    var remaining = value.length
+    while remaining > 0:
+        let c = value[index]
+        let encoded = "{c}"
+        if c == separator:
+            out = list_append_builtin(out, current)
+            current = ""
+        else:
+            current = current + encoded
+        remaining = remaining - encoded.length
+        index = index + 1
+    list_append_builtin(out, current)
+
+/// Non-empty words separated by spaces or tabs.
+export fn split_words(value: String) -> [String]:
+    var out: [String] = []
+    var current = ""
+    var index = 0
+    var remaining = value.length
+    while remaining > 0:
+        let c = value[index]
+        let encoded = "{c}"
+        if c == ' ' || c == '\t':
+            if current != "":
+                out = list_append_builtin(out, current)
+                current = ""
+        else:
+            current = current + encoded
+        remaining = remaining - encoded.length
+        index = index + 1
+    if current != "":
+        out = list_append_builtin(out, current)
+    out

@@ -1,0 +1,164 @@
+//! Stable, round-trippable textual forms for focus rings and scope stacks.
+//!
+//! - Ring key: comma-separated widget keys; the current entry is prefixed with
+//!   `*`. An empty ring is the empty string. Example: `*/0/1,/0/2`.
+//! - Scope stack key: `id:modal` entries separated by `;`, outermost first,
+//!   where modal is `1` or `0`. An empty stack is the empty string. Example:
+//!   `/:0;/0/2:1`.
+//!
+//! The formats contain no whitespace, no locale-dependent text, and no
+//! allocator-dependent values, so two runs over the same state serialize
+//! identically. Parsing rejects malformed input instead of repairing it.
+
+import gui_widget_core::identity
+import ring
+import scope
+
+fn split(text: String, separator: Char) -> [String]:
+    var parts: [String] = []
+    var current = ""
+    var i = 0
+    while i < text.length:
+        let c = text[i]
+        if c == separator:
+            parts = list_append_builtin(parts, current)
+            current = ""
+        else:
+            current = current + "{c}"
+        i = i + 1
+    parts = list_append_builtin(parts, current)
+    parts
+
+fn trim_first(text: String) -> String:
+    var out = ""
+    var i = 1
+    while i < text.length:
+        out = out + "{text[i]}"
+        i = i + 1
+    out
+
+fn take(text: String, count: Int) -> String:
+    var out = ""
+    var i = 0
+    while i < count && i < text.length:
+        out = out + "{text[i]}"
+        i = i + 1
+    out
+
+/// Stable key for a ring: `*/0/1,/0/2`, or `""` when the order is empty.
+export fn ring_key(ring_value: ring::FocusRing) -> String:
+    var out = ""
+    var i = 0
+    for id in ring::ring_order(ring_value):
+        let key = identity::id_key(id)
+        var part = key
+        if i == ring::ring_index(ring_value):
+            part = "*" + key
+        if out == "":
+            out = part
+        else:
+            out = out + "," + part
+        i = i + 1
+    out
+
+/// Parse [`ring_key`]. Rejects empty entries, invalid ids, duplicates, and
+/// more than one current marker.
+export fn parse_ring_key(text: String) -> Result<ring::FocusRing, String>:
+    if text == "":
+        Ok(ring::empty_ring())
+    else:
+        let parts = split(text, ',')
+        var ids: [identity::WidgetId] = []
+        var index = 0 - 1
+        var marked = 0
+        var failed = false
+        var message = ""
+        var at = 0
+        for part in parts:
+            if !failed:
+                var body = part
+                var current = false
+                if body.length > 0 && body[0] == '*':
+                    current = true
+                    body = trim_first(body)
+                if body == "":
+                    failed = true
+                    message = "focus ring entry is empty"
+                else:
+                    match identity::parse_key(body):
+                        Err(e):
+                            failed = true
+                            message = e
+                        Ok(id):
+                            if current:
+                                marked = marked + 1
+                                index = at
+                            ids = list_append_builtin(ids, id)
+                at = at + 1
+        if failed:
+            Err(message)
+        else:
+            if marked > 1:
+                Err("focus ring key marks more than one current entry")
+            else:
+                match ring::ring_from_ids(ids):
+                    Err(e): Err(e)
+                    Ok(base):
+                        let parsed = ring::FocusRing { order: ring::ring_order(base), index: index }
+                        Ok(parsed)
+
+/// Stable key for a scope stack: `/:0;/0/2:1`, or `""` when empty.
+export fn scope_stack_key(stack: scope::ScopeStack) -> String:
+    var out = ""
+    for entry in scope::scope_entries(stack):
+        let key = identity::id_key(entry.root)
+        var modal_text = "0"
+        if entry.modal:
+            modal_text = "1"
+        let part = key + ":" + modal_text
+        if out == "":
+            out = part
+        else:
+            out = out + ";" + part
+    out
+
+/// Parse [`scope_stack_key`]. Rejects malformed entries, invalid ids, and
+/// modal markers other than `0` or `1`.
+export fn parse_scope_stack_key(text: String) -> Result<scope::ScopeStack, String>:
+    if text == "":
+        Ok(scope::empty_scope_stack())
+    else:
+        let parts = split(text, ';')
+        var stack = scope::empty_scope_stack()
+        var failed = false
+        var message = ""
+        for part in parts:
+            if !failed:
+                if part.length < 2:
+                    failed = true
+                    message = "focus scope entry is malformed"
+                else:
+                    let modal_char = part[part.length - 1]
+                    let colon = part[part.length - 2]
+                    if colon != ':':
+                        failed = true
+                        message = "focus scope entry must end with `:0` or `:1`"
+                    else:
+                        let id_text = take(part, part.length - 2)
+                        match identity::parse_key(id_text):
+                            Err(e):
+                                failed = true
+                                message = e
+                            Ok(id):
+                                if modal_char == '1':
+                                    stack = scope::enter_scope(stack, scope::modal_scope(id))
+                                else:
+                                    if modal_char == '0':
+                                        stack = scope::enter_scope(stack, scope::root_scope(id))
+                                    else:
+                                        failed = true
+                                        message = "focus scope modal marker must be `0` or `1`"
+        if failed:
+            Err(message)
+        else:
+            Ok(stack)

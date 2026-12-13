@@ -1,0 +1,24 @@
+//! Package entry point: one import of `main` exposes every namespace through
+//! `export *`, so a consumer can reach modules without more head imports.
+
+import main as entry
+
+fn main():
+    match entry::range::caret(2):
+        Ok(value):
+            let described = entry::range::range_describe(value)
+            assert(described == "2", "entry point exposes range")
+        Err(e):
+            panic("expected caret: {e}")
+    let bare = entry::capabilities::no_capabilities()
+    let described = entry::capabilities::describe(bare)
+    assert(described == "none", "entry point exposes capabilities")
+    let empty = entry::composition::empty_state()
+    assert(entry::composition::preedit_length(empty) == 0, "entry point exposes composition")
+    let length = entry::text::text_length("abc"); assert(length == 3, "entry point exposes text")
+    match entry::mapping::outcome_from_name("updated"):
+        Ok(value):
+            let name = entry::mapping::outcome_name(value)
+            assert(name == "updated", "entry point exposes mapping")
+        Err(e):
+            panic("expected outcome: {e}")

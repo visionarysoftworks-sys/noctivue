@@ -1,0 +1,19 @@
+//! `gui_window_management` 0.0.1 public surface.
+//!
+//! One import exposes the window namespaces:
+//! `size` (logical sizes and limits), `scale` (DPI conversion),
+//! `hints` (adapter property bag), `config` (window configuration),
+//! `lifecycle` (state machine), `capability` (adapter capabilities),
+//! `event_map` (event-routing bridge), and `window` (the aggregate).
+//! Nothing here assumes a renderer or a native window handle.
+
+import size
+import scale
+import hints
+import config
+import lifecycle
+import capability
+import event_map
+import window
+
+export *

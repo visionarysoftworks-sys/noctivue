@@ -1,0 +1,27 @@
+//! Optical alignment metadata for icons.
+//!
+//! Offsets are logical units relative to the icon's design box, positive to
+//! the right and down. They are metadata only: this package never draws, so
+//! the renderer decides how (and whether) to apply them.
+
+export struct OpticalAlignment:
+    x_offset: Int
+    y_offset: Int
+
+/// No adjustment.
+export fn centered() -> OpticalAlignment:
+    OpticalAlignment { x_offset: 0, y_offset: 0 }
+
+export fn optical_alignment(x_offset: Int, y_offset: Int) -> OpticalAlignment:
+    OpticalAlignment { x_offset: x_offset, y_offset: y_offset }
+
+export fn optical_eq(a: OpticalAlignment, b: OpticalAlignment) -> Bool:
+    a.x_offset == b.x_offset && a.y_offset == b.y_offset
+
+/// Sum two adjustments: an icon's designed alignment plus a per-use nudge.
+export fn combine(a: OpticalAlignment, b: OpticalAlignment) -> OpticalAlignment:
+    OpticalAlignment { x_offset: a.x_offset + b.x_offset, y_offset: a.y_offset + b.y_offset }
+
+/// Stable textual form for logs and tests: `x,y`.
+export fn describe(value: OpticalAlignment) -> String:
+    let x = value.x_offset; let y = value.y_offset; "{x},{y}"

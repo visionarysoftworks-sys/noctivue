@@ -1,0 +1,9 @@
+package:
+    name: gui_typography
+    version: 0.0.1
+    description: Font-family, style, weight, and size requests with a deterministic fallback chain, pure text metric estimates, measured-width line breaking, and theme typography integration for the Noctivue GUI feature libraries; no platform font loading.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue
+dependencies:
+    gui_widget_core: =0.0.2
+    gui_theme_engine: =0.0.1

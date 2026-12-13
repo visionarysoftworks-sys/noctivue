@@ -1,0 +1,95 @@
+//! Capability reporting: feature names round-trip, support is explicit, and
+//! capability-gated operations refuse with a specific unsupported error.
+
+import capabilities
+import range
+
+fn expect_caps(result: Result<capabilities::CandidateWindow, String>) -> capabilities::CandidateWindow:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected candidate window: {e}")
+
+fn expect_surrounding(result: Result<capabilities::SurroundingText, String>) -> capabilities::SurroundingText:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected surrounding text: {e}")
+
+fn expect_feature(result: Result<capabilities::PlatformFeature, String>) -> capabilities::PlatformFeature:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected feature: {e}")
+
+fn text_range(start: Int, end: Int) -> range::TextRange:
+    match range::range(start, end):
+        Ok(value): value
+        Err(e): panic("expected range: {e}")
+
+fn main():
+    // Nothing supported.
+    let bare = capabilities::no_capabilities()
+    assert(capabilities::describe(bare) == "none", "bare description")
+    assert(capabilities::supported_features(bare).length == 0, "bare features")
+    assert(!capabilities::supports(bare, capabilities::FeaturePreedit), "bare has no preedit")
+    // Everything supported.
+    let full = capabilities::full_capabilities()
+    let full_names = capabilities::describe(full)
+    assert(
+    full_names == "preedit,commit,surrounding_text,candidate_window,cursor_position,delete_surrounding",
+    "full description",
+)
+    assert(capabilities::supported_features(full).length == 6, "full feature count")
+    for feature in capabilities::all_features():
+        assert(capabilities::supports(full, feature), "full supports every feature")
+    // Explicit set with mixed support.
+    let mixed = capabilities::platform_capabilities(true, false, true, false, true, false)
+    assert(capabilities::supports(mixed, capabilities::FeaturePreedit), "mixed preedit")
+    assert(!capabilities::supports(mixed, capabilities::FeatureCommit), "mixed commit")
+    assert(
+    capabilities::describe(mixed) == "preedit,surrounding_text,cursor_position",
+    "mixed description",
+)
+    // Feature names round-trip; unknown names fail.
+    for feature in capabilities::all_features():
+        let name = capabilities::feature_name(feature)
+        let parsed = expect_feature(capabilities::feature_from_name(name))
+        assert(capabilities::feature_name(parsed) == name, "feature round trip")
+    match capabilities::feature_from_name("nope"):
+        Ok(_): panic("unknown feature must fail")
+        Err(e): assert(e == "unknown platform feature `nope`", "unknown feature message")
+    // require_support is the explicit refusal point.
+    match capabilities::require_support(full, capabilities::FeatureCommit):
+        Ok(value): assert(value, "supported feature returns true")
+        Err(e): panic("expected support: {e}")
+    match capabilities::require_support(bare, capabilities::FeatureCommit):
+        Ok(_): panic("bare platform must refuse commit")
+        Err(e): assert(e == "platform does not support `commit`", "unsupported message")
+    // Candidate window is gated and validated.
+    let window = expect_caps(capabilities::candidate_window(full, 5, 2))
+    assert(window.page_size == 5, "candidate page size")
+    assert(window.selected == 2, "candidate selected")
+    match capabilities::candidate_window(bare, 5, 2):
+        Ok(_): panic("bare platform must refuse a candidate window")
+        Err(e): assert(e == "platform does not support `candidate_window`", "candidate refusal")
+    match capabilities::candidate_window(full, 0, 0):
+        Ok(_): panic("zero page size must fail")
+        Err(e): assert(e == "candidate window page size must be positive", "candidate page size message")
+    match capabilities::candidate_window(full, 5, 5):
+        Ok(_): panic("selection outside the page must fail")
+        Err(e): assert(e == "candidate window selection is outside the page", "candidate selection message")
+    match capabilities::candidate_window(full, 5, 0 - 1):
+        Ok(_): panic("negative selection must fail")
+        Err(e): assert(e == "candidate window selection is outside the page", "candidate negative message")
+    // Surrounding text is gated, sliced by character, and validated.
+    let around = expect_surrounding(capabilities::surrounding_text(full, "hello world", text_range(6, 11)))
+    assert(around.before == "hello ", "surrounding before")
+    assert(around.selected == "world", "surrounding selected")
+    assert(around.after == "", "surrounding after")
+    let wide = expect_surrounding(capabilities::surrounding_text(full, "にほんご", text_range(1, 3)))
+    assert(wide.before == "に", "wide before"); assert(wide.selected == "ほん", "wide selected")
+    assert(wide.after == "ご", "wide after")
+    match capabilities::surrounding_text(bare, "hello", text_range(0, 1)):
+        Ok(_): panic("bare platform must refuse surrounding text")
+        Err(e): assert(e == "platform does not support `surrounding_text`", "surrounding refusal")
+    match capabilities::surrounding_text(full, "hi", text_range(0, 3)):
+        Ok(_): panic("range past text must fail")
+        Err(e): assert(e == "range end exceeds the text length", "surrounding range message")

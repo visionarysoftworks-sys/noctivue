@@ -1,0 +1,54 @@
+//! Hint bag: deterministic property order, typed reads, merge overrides.
+
+import gui_widget_core::properties
+import hints
+
+main():
+    let empty = hints::empty_hints()
+    assert(hints::hint_count(empty) == 0, "empty bag")
+    assert(hints::describe_hints(empty) == "none", "empty describe")
+    assert(hints::hint_names(empty).length == 0, "empty names")
+
+    // Typed hints are just widget-core properties.
+    var bag = hints::set_hint(empty, properties::custom_text_property("app-id", "noctivue"))
+    bag = hints::set_hint(bag, properties::text_property(properties::Name, "Demo"))
+    bag = hints::set_hint(bag, properties::flag_property(properties::Visible, true))
+    bag = hints::set_hint(bag, properties::number_property(properties::StyleToken, 7))
+    assert(hints::hint_count(bag) == 4, "four hints")
+    assert(hints::has_hint(bag, properties::Name), "name present")
+    assert(!hints::has_hint(bag, properties::Label), "label absent")
+    match hints::text_hint(bag, properties::Name):
+        Some(text): assert(text == "Demo", "text hint")
+        None: panic("expected name hint")
+    match hints::flag_hint(bag, properties::Visible):
+        Some(flag): assert(flag, "flag hint")
+        None: panic("expected visible hint")
+    match hints::number_hint(bag, properties::StyleToken):
+        Some(number): assert(number == 7, "number hint")
+        None: panic("expected style hint")
+    match hints::find_hint(bag, properties::Name):
+        Some(found): assert(properties::property_name(found) == "name", "found hint")
+        None: panic("expected found hint")
+
+    // Names keep first-seen order.
+    let names = hints::hint_names(bag)
+    assert(names[0] == "app-id", "custom hint first")
+    assert(names[1] == "name", "name second")
+    assert(hints::describe_hints(bag) == "app-id,name,visible,style-token", "describe order")
+
+    // Setting the same custom hint replaces in place, never appends.
+    let replaced = hints::set_hint(bag, properties::custom_text_property("app-id", "other"))
+    assert(hints::hint_count(replaced) == 4, "replace keeps count")
+    let replaced_names = hints::hint_names(replaced)
+    assert(replaced_names[0] == "app-id", "replace keeps position")
+
+    // Merge applies overrides left to right.
+    let overrides = [
+        properties::text_property(properties::Name, "Changed"),
+        properties::custom_text_property("extra", "x"),
+    ]
+    let merged = hints::merge_hints(bag, overrides)
+    assert(hints::hint_count(merged) == 5, "merge appends one")
+    match hints::text_hint(merged, properties::Name):
+        Some(text): assert(text == "Changed", "merge overrides")
+        None: panic("expected merged name")

@@ -1,0 +1,36 @@
+//! Widget-property projection for icon requests.
+//!
+//! `gui_widget_core` property bags are the transport between a widget and a
+//! renderer. A request projects to `Name` (the icon identifier), `StyleToken`
+//! (when the tint is a token), and custom `icon.*` properties for the rest.
+//! This is a one-way projection: the request stays the source of truth.
+
+import gui_widget_core::properties
+import names
+import request
+
+/// Project a request into an ordered widget property list:
+/// `Name`, `StyleToken` (token tints only), `icon.size`, `icon.tint`,
+/// `icon.optical-x`, and `icon.optical-y`.
+export fn request_properties(value: request::IconRequest) -> [properties::Property]:
+    var out: [properties::Property] = []; let icon_name = names::icon_name(value.icon)
+    out = list_append_builtin(out, properties::text_property(properties::Name, icon_name))
+    let size = value.size
+    out = list_append_builtin(out, properties::custom_text_property("icon.size", "{size}"))
+    let tint = request::describe_tint(value.tint)
+    out = list_append_builtin(out, properties::custom_text_property("icon.tint", tint))
+    let token = request::tint_style_token(value.tint)
+    if token != "":
+        out = list_append_builtin(out, properties::text_property(properties::StyleToken, token))
+    let x = value.optical.x_offset
+    out = list_append_builtin(out, properties::custom_text_property("icon.optical-x", "{x}"))
+    let y = value.optical.y_offset
+    out = list_append_builtin(out, properties::custom_text_property("icon.optical-y", "{y}")); out
+
+/// The icon identifier carried by `Name`, if any.
+export fn request_icon_name(props: [properties::Property]) -> Option<String>:
+    properties::property_text(props, properties::Name)
+
+/// The tint token carried by `StyleToken`, if any.
+export fn request_tint_token(props: [properties::Property]) -> Option<String>:
+    properties::property_text(props, properties::StyleToken)

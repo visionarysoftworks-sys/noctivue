@@ -1,0 +1,9 @@
+package:
+    name: gui_icon_system
+    version: 0.0.1
+    description: Named icon identifiers, validated size/tint requests, a deterministic icon catalog, and abstract glyph/command/asset resolution for the Noctivue GUI feature libraries; no renderer assumptions.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue
+dependencies:
+    gui_widget_core: =0.0.2
+    gui_theme_engine: =0.0.1

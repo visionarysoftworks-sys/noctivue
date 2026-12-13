@@ -1,0 +1,188 @@
+//! Platform capability reporting for input methods.
+//!
+//! An adapter declares what its platform actually supports; the rest of the
+//! package asks instead of assuming. Unsupported behavior is an explicit
+//! `Err`, never a silent fallback, so a widget can show a real IME or refuse
+//! the composition cleanly.
+//!
+//! Variant names carry a `Feature` prefix because linked enum variants share
+//! one flat namespace with every dependency (for example event-routing's
+//! `TextKind::Preedit`).
+
+import range
+import text
+
+export enum PlatformFeature:
+    FeaturePreedit()
+    FeatureCommit()
+    FeatureSurroundingText()
+    FeatureCandidateWindow()
+    FeatureCursorPosition()
+    FeatureDeleteSurrounding()
+
+export struct PlatformCapabilities:
+    preedit: Bool
+    commit: Bool
+    surrounding_text: Bool
+    candidate_window: Bool
+    cursor_position: Bool
+    delete_surrounding: Bool
+
+/// Text around the current selection, as an IME would request it.
+export struct SurroundingText:
+    before: String
+    selected: String
+    after: String
+
+/// One page of candidates and the selected index inside it.
+export struct CandidateWindow:
+    page_size: Int
+    selected: Int
+
+/// A platform with no input-method support at all.
+export fn no_capabilities() -> PlatformCapabilities:
+    PlatformCapabilities {
+    preedit: false,
+    commit: false,
+    surrounding_text: false,
+    candidate_window: false,
+    cursor_position: false,
+    delete_surrounding: false,
+}
+
+/// A platform that supports every feature this package reports.
+export fn full_capabilities() -> PlatformCapabilities:
+    PlatformCapabilities {
+    preedit: true,
+    commit: true,
+    surrounding_text: true,
+    candidate_window: true,
+    cursor_position: true,
+    delete_surrounding: true,
+}
+
+/// Explicit capability set; every field is named at the call site.
+export fn platform_capabilities(preedit: Bool, commit: Bool, surrounding_text: Bool, candidate_window: Bool, cursor_position: Bool, delete_surrounding: Bool) -> PlatformCapabilities:
+    PlatformCapabilities {
+    preedit: preedit,
+    commit: commit,
+    surrounding_text: surrounding_text,
+    candidate_window: candidate_window,
+    cursor_position: cursor_position,
+    delete_surrounding: delete_surrounding,
+}
+
+/// Every feature in a stable reporting order.
+export fn all_features() -> [PlatformFeature]:
+    [
+    FeaturePreedit,
+    FeatureCommit,
+    FeatureSurroundingText,
+    FeatureCandidateWindow,
+    FeatureCursorPosition,
+    FeatureDeleteSurrounding,
+]
+
+export fn feature_name(feature: PlatformFeature) -> String:
+    match feature:
+        FeaturePreedit: "preedit"
+        FeatureCommit: "commit"
+        FeatureSurroundingText: "surrounding_text"
+        FeatureCandidateWindow: "candidate_window"
+        FeatureCursorPosition: "cursor_position"
+        FeatureDeleteSurrounding: "delete_surrounding"
+
+export fn feature_from_name(name: String) -> Result<PlatformFeature, String>:
+    if name == "preedit":
+        Ok(FeaturePreedit)
+    else:
+        if name == "commit":
+            Ok(FeatureCommit)
+        else:
+            if name == "surrounding_text":
+                Ok(FeatureSurroundingText)
+            else:
+                if name == "candidate_window":
+                    Ok(FeatureCandidateWindow)
+                else:
+                    if name == "cursor_position":
+                        Ok(FeatureCursorPosition)
+                    else:
+                        if name == "delete_surrounding":
+                            Ok(FeatureDeleteSurrounding)
+                        else:
+                            Err("unknown platform feature `{name}`")
+
+export fn supports(caps: PlatformCapabilities, feature: PlatformFeature) -> Bool:
+    match feature:
+        FeaturePreedit: caps.preedit
+        FeatureCommit: caps.commit
+        FeatureSurroundingText: caps.surrounding_text
+        FeatureCandidateWindow: caps.candidate_window
+        FeatureCursorPosition: caps.cursor_position
+        FeatureDeleteSurrounding: caps.delete_surrounding
+
+/// `Ok(true)` when supported; otherwise an explicit unsupported error naming
+/// the feature.
+export fn require_support(caps: PlatformCapabilities, feature: PlatformFeature) -> Result<Bool, String>:
+    if supports(caps, feature):
+        Ok(true)
+    else:
+        let name = feature_name(feature); Err("platform does not support `{name}`")
+
+/// Supported features in [`all_features`] order.
+export fn supported_features(caps: PlatformCapabilities) -> [PlatformFeature]:
+    var out: [PlatformFeature] = []
+    for feature in all_features():
+        if supports(caps, feature):
+            out = list_append_builtin(out, feature)
+    out
+
+/// Stable comma-separated report, or `none`.
+export fn describe(caps: PlatformCapabilities) -> String:
+    var out = ""
+    for feature in supported_features(caps):
+        let name = feature_name(feature)
+        if out == "":
+            out = name
+        else:
+            out = out + "," + name
+    if out == "":
+        "none"
+    else:
+        out
+
+/// Ask for a candidate window page. Requires `CandidateWindow`; `page_size`
+/// must be positive and `selected` must index inside the page.
+export fn candidate_window(caps: PlatformCapabilities, page_size: Int, selected: Int) -> Result<CandidateWindow, String>:
+    match require_support(caps, FeatureCandidateWindow):
+        Err(e): Err(e)
+        Ok(_):
+            if page_size <= 0:
+                Err("candidate window page size must be positive")
+            else:
+                if selected < 0 || selected >= page_size:
+                    Err("candidate window selection is outside the page")
+                else:
+                    Ok(CandidateWindow { page_size: page_size, selected: selected })
+
+/// The text around `selection`. Requires `SurroundingText` and a range that is
+/// valid for `value`.
+export fn surrounding_text(caps: PlatformCapabilities, value: String, selection: range::TextRange) -> Result<SurroundingText, String>:
+    match require_support(caps, FeatureSurroundingText):
+        Err(e): Err(e)
+        Ok(_):
+            let length = text::text_length(value)
+            match range::validate_range(selection, length):
+                Err(e): Err(e)
+                Ok(valid):
+                    match text::text_slice(value, 0, valid.start):
+                        Err(e): Err(e)
+                        Ok(before):
+                            match text::text_slice(value, valid.start, valid.end):
+                                Err(e): Err(e)
+                                Ok(selected):
+                                    match text::text_slice(value, valid.end, length):
+                                        Err(e): Err(e)
+                                        Ok(after):
+                                            Ok(SurroundingText { before: before, selected: selected, after: after })

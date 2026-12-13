@@ -1,0 +1,75 @@
+//! Stable icon identifiers.
+//!
+//! A name is the registry key, so validation is deliberately strict:
+//! lowercase ASCII letters and digits, with single `.`, `-`, or `_`
+//! separators between segments. Validation returns the same string on
+//! success, so callers never keep a second unvalidated copy.
+
+import strings::string as string_api
+
+export struct IconId:
+    name: String
+
+/// Longest accepted name, in characters.
+export fn max_name_length() -> Int:
+    64
+
+fn is_lower(c: Char) -> Bool:
+    c >= 'a' && c <= 'z'
+
+fn is_digit(c: Char) -> Bool:
+    c >= '0' && c <= '9'
+
+fn is_separator(c: Char) -> Bool:
+    c == '.' || c == '-' || c == '_'
+
+/// Validate an icon name: non-empty, at most 64 characters, starts with a
+/// lowercase letter, and contains only lowercase letters, digits, and single
+/// `.`/`-`/`_` separators that never lead, trail, or repeat.
+export fn validate_name(name: String) -> Result<String, String>:
+    if name == "":
+        Err("icon name must not be empty")
+    else:
+        let length = string_api.string_len(name)
+        if length > max_name_length():
+            Err("icon name must be at most 64 characters, got {length}")
+        else:
+            let first = name[0]
+            if !is_lower(first):
+                Err("icon name must start with a lowercase letter, got `{name}`")
+            else:
+                var i = 0; var previous_separator = false; var problem = ""
+                while i < length:
+                    let c = name[i]
+                    if is_lower(c) || is_digit(c):
+                        previous_separator = false
+                    else:
+                        if is_separator(c):
+                            if previous_separator:
+                                problem = "icon name `{name}` has consecutive separators"
+                            else:
+                                if i == length - 1:
+                                    problem = "icon name `{name}` must not end with a separator"
+                                else:
+                                    previous_separator = true
+                        else:
+                            problem = "icon name `{name}` may only contain lowercase letters, digits, `.`, `-`, and `_`"
+                    i = i + 1
+                if problem != "":
+                    Err(problem)
+                else:
+                    Ok(name)
+
+/// Validate and wrap a name. The `IconId` cannot be built from an invalid name
+/// through this constructor.
+export fn icon_id(name: String) -> Result<IconId, String>:
+    match validate_name(name):
+        Ok(valid): Ok(IconId { name: valid })
+        Err(e): Err(e)
+
+export fn icon_name(id: IconId) -> String:
+    id.name
+
+/// Structural equality (the language has no `==` for structs).
+export fn icon_eq(a: IconId, b: IconId) -> Bool:
+    a.name == b.name

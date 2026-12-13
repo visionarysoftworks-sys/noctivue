@@ -1,0 +1,118 @@
+//! Pure text metric estimates: width, height, and line count.
+//!
+//! These are ESTIMATES, not shaping. No font is loaded, no glyph is measured,
+//! and kerning, ligatures, and bidirectional reordering are ignored. The model
+//! is a deterministic integer approximation in the request's size units:
+//!
+//! - Every character has an advance in milli-em: space 0.30, tab 1.20, narrow
+//!   glyphs (`i l I ! | . , ; :`) 0.30, wide glyphs (`W M m w @ %`) 0.90,
+//!   newline 0, and everything else 0.60 (digits included). Non-ASCII
+//!   characters are classified by UTF-8 width: 2 bytes 0.60 em, 3 or 4 bytes
+//!   1.00 em, because CJK and emoji are wide.
+//! - The advance is scaled by the request size and by a weight factor that
+//!   grows linearly from 1.00 at weight 100 to 1.18 at weight 1000.
+//! - Line height is 1.25 em, rounded up to whole units.
+//!
+//! Monotonicity is intentional: a larger size or weight never estimates a
+//! narrower character, and a longer string never estimates a narrower line.
+//! Functions assume a validated request (`font::validate_request`); platform
+//! adapters should replace these numbers with real font metrics when available.
+
+import font
+import text
+
+fn is_narrow(c: Char) -> Bool:
+    c == 'i' || c == 'l' || c == 'I' || c == '!' || c == '|' || c == '.' || c == ',' || c == ';' || c == ':'
+
+fn is_wide(c: Char) -> Bool:
+    c == 'W' || c == 'M' || c == 'm' || c == 'w' || c == '@' || c == '%'
+
+fn char_advance(c: Char) -> Int:
+    let encoded = "{c}"
+    if encoded.length == 1:
+        if c == '\n':
+            0
+        else:
+            if c == ' ':
+                300
+            else:
+                if c == '\t':
+                    1200
+                else:
+                    if is_narrow(c):
+                        300
+                    else:
+                        if is_wide(c):
+                            900
+                        else:
+                            600
+    else:
+        if encoded.length == 2:
+            600
+        else:
+            1000
+
+fn weight_factor(weight: Int) -> Int:
+    1000 + (weight - 100) * 200 / 1000
+
+/// Estimated advance of one character for a request, in size units.
+export fn char_width(c: Char, request: font::FontRequest) -> Int:
+    let advance = char_advance(c)
+    let base = advance * request.size / 1000
+    base * weight_factor(request.weight) / 1000
+
+/// Estimated width of one line of text: the sum of character advances.
+export fn text_width(value: String, request: font::FontRequest) -> Int:
+    var width = 0
+    var index = 0
+    var remaining = value.length
+    while remaining > 0:
+        let c = value[index]
+        let encoded = "{c}"
+        width = width + char_width(c, request)
+        remaining = remaining - encoded.length
+        index = index + 1
+    width
+
+/// Estimated line height: 1.25 em, rounded up.
+export fn line_height(request: font::FontRequest) -> Int:
+    (request.size * 5 + 3) / 4
+
+/// Height of `lines` lines; zero for a non-positive count.
+export fn height_for_lines(request: font::FontRequest, lines: Int) -> Int:
+    if lines <= 0:
+        0
+    else:
+        lines * line_height(request)
+
+/// Number of explicit lines: newline count plus one.
+export fn line_count_explicit(value: String) -> Int:
+    var lines = 1
+    var index = 0
+    var remaining = value.length
+    while remaining > 0:
+        let c = value[index]
+        let encoded = "{c}"
+        if c == '\n':
+            lines = lines + 1
+        remaining = remaining - encoded.length
+        index = index + 1
+    lines
+
+export struct TextMetrics:
+    width: Int
+    height: Int
+    line_count: Int
+
+/// Metrics for unwrapped text: the widest explicit line, the height of all
+/// explicit lines, and the explicit line count.
+export fn measure(value: String, request: font::FontRequest) -> TextMetrics:
+    let lines = text::split_on(value, '\n')
+    var widest = 0
+    for line in lines:
+        let width = text_width(line, request)
+        if width > widest:
+            widest = width
+    let height = height_for_lines(request, lines.length)
+    let result = TextMetrics { width: widest, height: height, line_count: lines.length }
+    result

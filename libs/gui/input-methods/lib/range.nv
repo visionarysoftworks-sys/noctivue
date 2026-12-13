@@ -1,0 +1,76 @@
+//! Validated text ranges for composition carets and selections.
+//!
+//! Offsets count runtime `Char` values and a range is half-open: it covers
+//! `[start, end)`. A caret is a collapsed range (`start == end`). Validation is
+//! fail-closed: inverted or out-of-bounds ranges are errors, never clamped.
+
+import text
+
+export struct TextRange:
+    start: Int
+    end: Int
+
+/// A range with ordered, non-negative bounds.
+export fn range(start: Int, end: Int) -> Result<TextRange, String>:
+    if start < 0:
+        Err("range start must not be negative")
+    else:
+        if end < start:
+            Err("range end must not precede range start")
+        else:
+            Ok(TextRange { start: start, end: end })
+
+/// A collapsed range at `offset`.
+export fn caret(offset: Int) -> Result<TextRange, String>:
+    if offset < 0:
+        Err("caret offset must not be negative")
+    else:
+        Ok(TextRange { start: offset, end: offset })
+
+/// Characters covered by `value` (`end - start`).
+export fn range_length(value: TextRange) -> Int:
+    value.end - value.start
+
+/// Whether `value` covers no characters.
+export fn range_is_caret(value: TextRange) -> Bool:
+    value.start == value.end
+
+export fn range_eq(a: TextRange, b: TextRange) -> Bool:
+    a.start == b.start && a.end == b.end
+
+/// Whether `offset` lies inside `value`, inclusive of the end boundary so a
+/// caret at the boundary counts as contained.
+export fn range_contains(value: TextRange, offset: Int) -> Bool:
+    offset >= value.start && offset <= value.end
+
+/// Stable description: `3` for a caret, `3..7` for a span.
+export fn range_describe(value: TextRange) -> String:
+    if range_is_caret(value):
+        "{value.start}"
+    else:
+        "{value.start}..{value.end}"
+
+/// Validate `value` against a text of `text_length` characters. Rejects
+/// negative text lengths, negative starts, inverted ranges, and ends past the
+/// text.
+export fn validate_range(value: TextRange, text_length: Int) -> Result<TextRange, String>:
+    if text_length < 0:
+        Err("text length must not be negative")
+    else:
+        if value.start < 0:
+            Err("range start must not be negative")
+        else:
+            if value.end < value.start:
+                Err("range end must not precede range start")
+            else:
+                if value.end > text_length:
+                    Err("range end exceeds the text length")
+                else:
+                    Ok(value)
+
+/// The characters of `value_text` covered by `value`, after validation.
+export fn range_text(value_text: String, value: TextRange) -> Result<String, String>:
+    let length = text::text_length(value_text)
+    match validate_range(value, length):
+        Err(e): Err(e)
+        Ok(valid): text::text_slice(value_text, valid.start, valid.end)

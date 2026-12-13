@@ -1,0 +1,68 @@
+//! Size contract: positive extents, closed limits, per-axis clamping.
+
+import size
+
+fn expect_size(value: Result<size::LogicalSize, String>) -> size::LogicalSize:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected size: {e}")
+
+fn expect_limits(value: Result<size::SizeLimits, String>) -> size::SizeLimits:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected limits: {e}")
+
+main():
+    // Sizes are strictly positive.
+    let extent = expect_size(size::size(800, 600))
+    assert(extent.width == 800 && extent.height == 600, "size keeps extents")
+    assert(size::size_describe(extent) == "800x600", "size describe")
+    match size::size(0, 600):
+        Ok(_): panic("zero width must fail")
+        Err(_): assert(true, "zero width refused")
+    match size::size(800, -1):
+        Ok(_): panic("negative height must fail")
+        Err(_): assert(true, "negative height refused")
+
+    // Limits are a closed range with positive extents.
+    let bounds = expect_limits(size::limits(100, 50, 400, 300))
+    assert(bounds.minimum.width == 100 && bounds.maximum.width == 400, "width range")
+    assert(bounds.minimum.height == 50 && bounds.maximum.height == 300, "height range")
+    assert(size::valid_limits(bounds), "valid limits")
+    match size::limits(100, 50, 99, 300):
+        Ok(_): panic("inverted width range must fail")
+        Err(_): assert(true, "inverted width range refused")
+    match size::limits(0, 50, 400, 300):
+        Ok(_): panic("non-positive minimum must fail")
+        Err(_): assert(true, "non-positive minimum refused")
+
+    // Clamping moves each axis independently.
+    let clamped = size::clamp_window_size(bounds, expect_size(size::size(10, 1000)))
+    assert(clamped.width == 100, "width clamped up")
+    assert(clamped.height == 300, "height clamped down")
+    let inside = size::clamp_window_size(bounds, expect_size(size::size(200, 200)))
+    assert(size::size_equal(inside, expect_size(size::size(200, 200))), "inside unchanged")
+    assert(size::contains_size(bounds, inside), "inside is contained")
+    assert(size::contains_size(bounds, clamped), "clamped is contained")
+
+    // The default range is permissive but bounded by the platform maximum.
+    let open = size::default_limits()
+    assert(open.minimum.width == 1 && open.minimum.height == 1, "default minimum")
+    assert(open.maximum.width == size::max_extent(), "default maximum")
+    let huge = expect_size(size::size(size::max_extent(), size::max_extent()))
+    assert(size::size_equal(size::clamp_window_size(open, huge), huge), "default does not clamp")
+
+    // A hand-built invalid range is rejected, not repaired.
+    let bad_minimum = size::LogicalSize { width: 0, height: 1 }
+    let bad_maximum = size::LogicalSize { width: 10, height: 10 }
+    let bad = size::SizeLimits { minimum: bad_minimum, maximum: bad_maximum }
+    assert(!size::valid_limits(bad), "hand-built invalid limits are invalid")
+    match size::require_limits(bad):
+        Ok(_): panic("invalid limits must fail")
+        Err(_): assert(true, "invalid limits refused")
+
+    // A non-positive candidate is refused instead of silently clamped.
+    let zero = size::LogicalSize { width: 0, height: 0 }
+    match size::require_size_in_limits(bounds, zero):
+        Ok(_): panic("non-positive candidate must fail")
+        Err(_): assert(true, "non-positive candidate refused")

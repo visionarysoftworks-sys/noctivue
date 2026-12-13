@@ -1,0 +1,72 @@
+//! Theme integration: `typography.<role>.<property>` tokens become requests.
+//!
+//! `gui_theme_engine` owns the token values; this module is the only place in
+//! the package that knows the typography token naming. A widget's `StyleToken`
+//! property may name a typography token (`typography.title.size` or
+//! `typography.title`), in which case that role is used; otherwise the default
+//! `body` role applies. Unknown roles surface as the theme engine's
+//! missing-token error, never a silent substitute.
+
+import font
+import gui_theme_engine::resolve
+import gui_theme_engine::theme
+import gui_theme_engine::typography
+import gui_widget_core::properties
+import text
+
+/// Role used when nothing selects one.
+export fn default_role() -> String:
+    "body"
+
+/// Token name for one typography property, e.g. `typography.body.size`.
+export fn role_token(role: String, property: String) -> String:
+    "typography.{role}.{property}"
+
+/// `typography.<role>[.<property>]` selects `Some(role)`; anything else is
+/// `None`.
+export fn role_from_token(name: String) -> Option<String>:
+    let parts = text::split_on(name, '.')
+    if parts.length >= 2 && parts[0] == "typography":
+        Some(parts[1])
+    else:
+        None
+
+/// The role named by a widget's `StyleToken` property, or `None`.
+export fn role_from_style_token(props: [properties::Property]) -> Option<String>:
+    match properties::property_text(props, properties::StyleToken):
+        Some(name): role_from_token(name)
+        None: None
+
+/// The theme's `TypeStyle` for a role: family, size, weight, and line height
+/// resolved together.
+export fn role_style(value: theme::Theme, role: String) -> Result<typography::TypeStyle, String>:
+    let family_name = role_token(role, "family")
+    let size_name = role_token(role, "size")
+    let weight_name = role_token(role, "weight")
+    let line_name = role_token(role, "line-height")
+    let family = resolve::resolve_text(value, family_name)?
+    let size = resolve::resolve_length(value, size_name)?
+    let weight = resolve::resolve_number(value, weight_name)?
+    let line_height = resolve::resolve_length(value, line_name)?
+    let style = typography::type_style(family, size, weight, line_height)
+    Ok(style)
+
+/// The theme's line height for a role, in the theme's length unit.
+export fn line_height_from_theme(value: theme::Theme, role: String) -> Result<Int, String>:
+    let name = role_token(role, "line-height")
+    resolve::resolve_length(value, name)
+
+/// A validated font request from a theme role. Style is upright: theme tokens
+/// carry no style axis.
+export fn font_request_from_theme(value: theme::Theme, role: String) -> Result<font::FontRequest, String>:
+    let style = role_style(value, role)?
+    font::font_request(style.family, font::Upright, style.weight, style.size)
+
+/// Request for a widget: its `StyleToken` typography role, or `body`.
+export fn font_request_from_properties(
+    props: [properties::Property],
+    value: theme::Theme,
+) -> Result<font::FontRequest, String>:
+    match role_from_style_token(props):
+        Some(role): font_request_from_theme(value, role)
+        None: font_request_from_theme(value, default_role())

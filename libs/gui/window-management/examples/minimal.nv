@@ -1,0 +1,70 @@
+//! Minimal window-management usage: configure, negotiate, open, feed events.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import gui_event_routing::event
+import gui_widget_core::properties
+import capability
+import config
+import scale
+import size
+import window
+
+fn expect_limits(value: Result<size::SizeLimits, String>) -> size::SizeLimits:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected limits: {e}")
+
+fn expect_config(value: Result<config::WindowConfig, String>) -> config::WindowConfig:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected config: {e}")
+
+fn expect_event(value: Result<event::Event, String>) -> event::Event:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected event: {e}")
+
+fn expect_window(value: Result<window::Window, String>) -> window::Window:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected window: {e}")
+
+fn expect_text(value: Result<String, String>) -> String:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected text: {e}")
+
+main():
+    // A desktop-sized window limited to a sane range, at 144 DPI.
+    let bounds = expect_limits(size::limits(320, 200, 1920, 1080))
+    let base = config::default_config("Noctivue window")
+    let limited = expect_config(config::with_limits(base, bounds))
+    let hidpi = expect_config(config::with_scale(limited, 144))
+    let hint = properties::custom_text_property("app-id", "noctivue.example")
+    let configured = config::with_hint(hidpi, hint)
+
+    // The adapter must support decorations, resizing, and high DPI.
+    let caps = capability::desktop_capabilities()
+    let negotiated = expect_config(capability::negotiate_config(configured, caps))
+    println("capabilities: " + capability::describe_capabilities(caps))
+    println("configured: " + config::describe_config(negotiated))
+
+    // Open, show, focus.
+    let opened = expect_window(window::window_open(negotiated))
+    let shown = expect_window(window::window_show(opened))
+    let focused = expect_window(window::window_focus(shown))
+    println("opened: " + window::describe_window(focused))
+
+    // A native resize arrives as physical pixels; the window converts and
+    // clamps it, and keeps its lifecycle state.
+    let resize = expect_event(event::resize_event(1600, 900, 144))
+    let resized = expect_window(window::window_handle_event(focused, resize))
+    println("resized: " + window::describe_window(resized))
+    let scale_text = expect_text(scale::scale_text(resized.config.scale))
+    println("scale: " + scale_text)
+
+    // Closing is terminal.
+    let closed = expect_window(window::window_close(resized))
+    println("closed: " + window::describe_window(closed))
+    let open = window::window_is_open(closed)
+    println("still open: {open}")

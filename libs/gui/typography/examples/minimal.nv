@@ -1,0 +1,53 @@
+//! Minimal typography usage: a validated request, a fallback choice, metric
+//! estimates, measured-width wrapping, and a theme-resolved role.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import fallback
+import font
+import line_break
+import metrics
+import theme_adapter
+import gui_theme_engine::theme
+
+fn expect_request(value: Result<font::FontRequest, String>) -> font::FontRequest:
+    match value:
+        Ok(request): request
+        Err(e): panic("expected request: {e}")
+
+fn expect_stack(value: Result<fallback::FontStack, String>) -> fallback::FontStack:
+    match value:
+        Ok(stack): stack
+        Err(e): panic("expected stack: {e}")
+
+fn expect_family(value: Result<String, String>) -> String:
+    match value:
+        Ok(family): family
+        Err(e): panic("expected family: {e}")
+
+fn expect_lines(value: Result<[String], String>) -> [String]:
+    match value:
+        Ok(lines): lines
+        Err(e): panic("expected lines: {e}")
+
+fn main():
+    let request = expect_request(font::font_request("Inter", font::Italic, 600, 16))
+    let described = font::describe_request(request)
+    println("request: {described}")
+
+    let stack = expect_stack(fallback::font_stack(["Inter", "system-ui", "sans-serif"]))
+    let family = expect_family(fallback::first_available(stack, ["sans-serif", "system-ui"]))
+    println("fallback: {family}")
+
+    let width = metrics::text_width("Hello, Noctivue!", request)
+    let height = metrics::line_height(request)
+    println("estimated width: {width}, line height: {height}")
+
+    let lines = expect_lines(line_break::break_lines("The quick brown fox jumps over the lazy dog", request, 80))
+    println("lines at 80 units:")
+    for line in lines:
+        println("  {line}")
+
+    let light = theme::light_theme()
+    let body = expect_request(theme_adapter::font_request_from_theme(light, "body"))
+    let body_description = font::describe_request(body)
+    println("theme body: {body_description}")

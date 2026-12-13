@@ -1,0 +1,146 @@
+//! Map normalized event-routing events onto the composition state machine.
+//!
+//! Text events drive preedit and commit, control keys move the preedit caret
+//! or cancel, and a window blur/close cancels the composition. Capability
+//! checks happen at the boundary: a platform without preedit or commit support
+//! gets an explicit unsupported error instead of a silently ignored event.
+
+import capabilities
+import composition
+import gui_event_routing::event
+
+export enum InputOutcome:
+    InputUnchanged()
+    InputUpdated()
+    InputCommitted()
+    InputCancelled()
+
+export struct MappedInput:
+    session: composition::CompositionSession
+    outcome: InputOutcome
+
+export fn outcome_name(outcome: InputOutcome) -> String:
+    match outcome:
+        InputUnchanged: "unchanged"
+        InputUpdated: "updated"
+        InputCommitted: "committed"
+        InputCancelled: "cancelled"
+
+export fn outcome_from_name(name: String) -> Result<InputOutcome, String>:
+    if name == "unchanged":
+        Ok(InputUnchanged)
+    else:
+        if name == "updated":
+            Ok(InputUpdated)
+        else:
+            if name == "committed":
+                Ok(InputCommitted)
+            else:
+                if name == "cancelled":
+                    Ok(InputCancelled)
+                else:
+                    Err("unknown input outcome `{name}`")
+
+fn mapped(session: composition::CompositionSession, outcome: InputOutcome) -> MappedInput:
+    MappedInput { session: session, outcome: outcome }
+
+/// Apply one text event: `Preedit` replaces the preedit (requires `Preedit`),
+/// `Commit` inserts the text at the caret (requires `Commit`).
+export fn apply_text(session: composition::CompositionSession, caps: capabilities::PlatformCapabilities, event_value: event::Event) -> Result<MappedInput, String>:
+    match event::text_payload(event_value):
+        None: Err("event has no text payload")
+        Some(payload):
+            match composition::validate(session):
+                Err(e): Err(e)
+                Ok(valid):
+                    if payload.kind == event::Preedit:
+                        match capabilities::require_support(caps, capabilities::FeaturePreedit):
+                            Err(e): Err(e)
+                            Ok(_):
+                                let next = composition::set_session_preedit(valid, payload.text)
+                                Ok(mapped(next, InputUpdated))
+                    else:
+                        match capabilities::require_support(caps, capabilities::FeatureCommit):
+                            Err(e): Err(e)
+                            Ok(_):
+                                match composition::commit(valid, payload.text):
+                                    Err(e): Err(e)
+                                    Ok(next): Ok(mapped(next, InputCommitted))
+
+fn move_to(session: composition::CompositionSession, target: Int) -> Result<MappedInput, String>:
+    let current = composition::caret_offset(session.state)
+    match composition::move_session_caret(session, target):
+        Err(e): Err(e)
+        Ok(next):
+            if target == current:
+                Ok(mapped(next, InputUnchanged))
+            else:
+                Ok(mapped(next, InputUpdated))
+
+fn move_by(session: composition::CompositionSession, delta: Int) -> Result<MappedInput, String>:
+    let current = composition::caret_offset(session.state)
+    let length = composition::preedit_length(session.state); var target = current + delta
+    if target < 0:
+        target = 0
+    if target > length:
+        target = length
+    move_to(session, target)
+
+/// Apply one key event. Only key down/repeat act: Escape cancels, Enter
+/// commits the current preedit, arrows/Home/End move the preedit caret, and
+/// every other key leaves the session unchanged.
+export fn apply_key(session: composition::CompositionSession, event_value: event::Event) -> Result<MappedInput, String>:
+    match event::key_payload(event_value):
+        None: Err("event has no keyboard payload")
+        Some(payload):
+            if payload.action == event::KeyUp:
+                Ok(mapped(session, InputUnchanged))
+            else:
+                if payload.key == "Escape":
+                    Ok(mapped(composition::cancel(session), InputCancelled))
+                else:
+                    if payload.key == "Enter":
+                        let length = composition::preedit_length(session.state)
+                        if length == 0:
+                            Ok(mapped(session, InputUnchanged))
+                        else:
+                            let preedit = session.state.preedit
+                            match composition::commit(session, preedit):
+                                Err(e): Err(e)
+                                Ok(next): Ok(mapped(next, InputCommitted))
+                    else:
+                        if payload.key == "ArrowLeft":
+                            move_by(session, 0 - 1)
+                        else:
+                            if payload.key == "ArrowRight":
+                                move_by(session, 1)
+                            else:
+                                if payload.key == "Home":
+                                    move_to(session, 0)
+                                else:
+                                    if payload.key == "End":
+                                        let length = composition::preedit_length(session.state)
+                                        move_to(session, length)
+                                    else:
+                                        Ok(mapped(session, InputUnchanged))
+
+/// Apply any event this package understands. Window blur and close cancel the
+/// composition; pointer, resize, and unrelated lifecycle events are rejected.
+export fn apply(session: composition::CompositionSession, caps: capabilities::PlatformCapabilities, event_value: event::Event) -> Result<MappedInput, String>:
+    if event::event_is_text(event_value):
+        apply_text(session, caps, event_value)
+    else:
+        if event::event_is_keyboard(event_value):
+            apply_key(session, event_value)
+        else:
+            if event::event_is_lifecycle(event_value):
+                match event::lifecycle_payload(event_value):
+                    None: Err("event has no lifecycle payload")
+                    Some(payload):
+                        if payload.kind == event::WindowBlurred || payload.kind == event::WindowClosed:
+                            Ok(mapped(composition::cancel(session), InputCancelled))
+                        else:
+                            Ok(mapped(session, InputUnchanged))
+            else:
+                let name = event::event_name(event_value)
+                Err("event `{name}` does not map to composition input")

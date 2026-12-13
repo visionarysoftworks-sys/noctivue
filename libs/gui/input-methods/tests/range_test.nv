@@ -1,0 +1,128 @@
+//! Text helpers and caret/selection ranges: character indexing, half-open
+//! spans, collapse, containment, and fail-closed validation.
+
+import range
+import text
+
+fn expect_text(result: Result<String, String>) -> String:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected text: {e}")
+
+fn expect_text_error(result: Result<String, String>) -> String:
+    match result:
+        Ok(_): panic("expected a text error")
+        Err(e): e
+
+fn expect_range(result: Result<range::TextRange, String>) -> range::TextRange:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected range: {e}")
+
+fn expect_range_error(result: Result<range::TextRange, String>) -> String:
+    match result:
+        Ok(_): panic("expected a range error")
+        Err(e): e
+
+fn main():
+    // Text helpers count runtime characters, not bytes.
+    assert(text::text_length("") == 0, "empty length")
+    assert(text::text_length("abc") == 3, "ascii length")
+    assert(text::text_length("にほん") == 3, "wide characters count once")
+    assert(text::text_is_empty(""), "empty text")
+    assert(!text::text_is_empty("a"), "non-empty text")
+    assert(expect_text(text::text_slice("hello", 1, 4)) == "ell", "ascii slice")
+    assert(expect_text(text::text_slice("にほん", 1, 3)) == "ほん", "wide slice")
+    assert(expect_text(text::text_slice("abc", 0, 0)) == "", "empty slice")
+    assert(expect_text(text::text_insert("ac", 1, "b")) == "abc", "insert middle")
+    assert(expect_text(text::text_insert("bc", 0, "a")) == "abc", "insert front")
+    assert(expect_text(text::text_insert("ab", 2, "c")) == "abc", "insert end")
+    // Invalid text operations fail closed.
+    assert(
+    expect_text_error(text::text_slice("abc", -1, 2)) == "text slice start must not be negative",
+    "negative slice start",
+)
+    assert(
+    expect_text_error(text::text_slice("abc", 2, 1)) == "text slice end must not precede its start",
+    "inverted slice",
+)
+    assert(
+    expect_text_error(text::text_slice("abc", 0, 4)) == "text slice end exceeds the text length",
+    "slice overflow",
+)
+    assert(
+    expect_text_error(text::text_insert("abc", -1, "x")) == "text insert offset must not be negative",
+    "negative insert",
+)
+    assert(
+    expect_text_error(text::text_insert("abc", 4, "x")) == "text insert offset exceeds the text length",
+    "insert overflow",
+)
+    match text::text_char_at("ab", 1):
+        Some(value): assert(value == 'b', "char at index")
+        None: panic("expected a character")
+    match text::text_char_at("ab", 2):
+        Some(_): panic("out-of-range char must be None")
+        None: assert(true, "out-of-range char is None")
+    match text::text_char_at("ab", -1):
+        Some(_): panic("negative char must be None")
+        None: assert(true, "negative char is None")
+    // Ranges are ordered and half-open.
+    let span = expect_range(range::range(2, 5))
+    assert(span.start == 2, "span start"); assert(span.end == 5, "span end")
+    assert(range::range_length(span) == 3, "span length")
+    assert(!range::range_is_caret(span), "span is not a caret")
+    assert(range::range_describe(span) == "2..5", "span description")
+    let collapsed = expect_range(range::caret(3))
+    assert(range::range_is_caret(collapsed), "caret is collapsed")
+    assert(range::range_length(collapsed) == 0, "caret length")
+    assert(range::range_describe(collapsed) == "3", "caret description")
+    assert(range::range_eq(span, expect_range(range::range(2, 5))), "range equality")
+    assert(!range::range_eq(span, collapsed), "range inequality")
+    // Containment includes both boundaries.
+    assert(range::range_contains(span, 2), "contains start")
+    assert(range::range_contains(span, 4), "contains inside")
+    assert(range::range_contains(span, 5), "contains end")
+    assert(!range::range_contains(span, 1), "does not contain before")
+    assert(!range::range_contains(span, 6), "does not contain after")
+    // Invalid constructors.
+    assert(
+    expect_range_error(range::range(-1, 2)) == "range start must not be negative",
+    "negative range start",
+)
+    assert(
+    expect_range_error(range::range(4, 2)) == "range end must not precede range start",
+    "inverted range",
+)
+    assert(
+    expect_range_error(range::caret(-1)) == "caret offset must not be negative",
+    "negative caret",
+)
+    // Validation against a text length.
+    match range::validate_range(span, 5):
+        Ok(valid): assert(range::range_eq(valid, span), "valid range")
+        Err(e): panic("expected a valid range: {e}")
+    match range::validate_range(span, 4):
+        Ok(_): panic("range past the text must fail")
+        Err(e): assert(e == "range end exceeds the text length", "range overflow message")
+    match range::validate_range(span, -1):
+        Ok(_): panic("negative text length must fail")
+        Err(e): assert(e == "text length must not be negative", "negative text length message")
+    let inverted = range::TextRange { start: 4, end: 2 }
+    match range::validate_range(inverted, 5):
+        Ok(_): panic("inverted range must fail")
+        Err(e): assert(e == "range end must not precede range start", "inverted range message")
+    let negative = range::TextRange { start: 0 - 1, end: 1 }
+    match range::validate_range(negative, 5):
+        Ok(_): panic("negative range must fail")
+        Err(e): assert(e == "range start must not be negative", "negative range message")
+    // Range text is character-indexed and validated.
+    assert(expect_text(range::range_text("hello", span)) == "llo", "range text")
+    assert(
+    expect_text(range::range_text("にほんご", expect_range(range::range(1, 3)))) == "ほん",
+    "wide range text",
+)
+    assert(
+    expect_text_error(range::range_text("hi", expect_range(range::range(1, 3)))) == "range end exceeds the text length",
+    "range text overflow",
+)

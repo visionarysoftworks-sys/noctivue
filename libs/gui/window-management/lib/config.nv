@@ -1,0 +1,169 @@
+//! Platform-neutral window configuration.
+//!
+//! A configuration is plain data: title, logical size, closed size limits,
+//! resizable/decorations flags, scale in DPI, and an adapter hint bag. Every
+//! setter returns a new value. Size setters clamp into the limits; a scale
+//! setter validates the DPI range instead of silently repairing it.
+
+import gui_widget_core::properties
+import hints
+import scale
+import size
+
+export struct WindowConfig:
+    title: String
+    size: size::LogicalSize
+    limits: size::SizeLimits
+    resizable: Bool
+    decorations: Bool
+    scale: Int
+    hints: [properties::Property]
+
+/// 800x600, permissive limits, resizable with decorations, 96 DPI.
+export fn default_config(title: String) -> WindowConfig:
+    let extent = size::LogicalSize { width: 800, height: 600 }
+    let limits = size::default_limits()
+    let hint_list = hints::empty_hints()
+    WindowConfig {
+        title: title,
+        size: extent,
+        limits: limits,
+        resizable: true,
+        decorations: true,
+        scale: scale::reference_dpi(),
+        hints: hint_list,
+    }
+
+/// Re-check a hand-built configuration.
+export fn validate_config(value: WindowConfig) -> Result<WindowConfig, String>:
+    match size::require_limits(value.limits):
+        Err(error): Err(error)
+        Ok(limits):
+            if !size::size_is_positive(value.size):
+                Err("window size width and height must be positive")
+            else:
+                if !size::contains_size(limits, value.size):
+                    Err("window size must be inside the configured limits")
+                else:
+                    match scale::validate_dpi(value.scale):
+                        Err(error): Err(error)
+                        Ok(_): Ok(value)
+
+export fn with_title(value: WindowConfig, title: String) -> WindowConfig:
+    WindowConfig {
+        title: title,
+        size: value.size,
+        limits: value.limits,
+        resizable: value.resizable,
+        decorations: value.decorations,
+        scale: value.scale,
+        hints: value.hints,
+    }
+
+/// Set the logical size, clamped into the current limits.
+export fn with_size(value: WindowConfig, candidate: size::LogicalSize) -> WindowConfig:
+    let clamped = size::clamp_window_size(value.limits, candidate)
+    WindowConfig {
+        title: value.title,
+        size: clamped,
+        limits: value.limits,
+        resizable: value.resizable,
+        decorations: value.decorations,
+        scale: value.scale,
+        hints: value.hints,
+    }
+
+/// Replace the limits after validating them; the current size is clamped.
+export fn with_limits(value: WindowConfig, candidate: size::SizeLimits) -> Result<WindowConfig, String>:
+    match size::require_limits(candidate):
+        Err(error): Err(error)
+        Ok(limits):
+            let clamped = size::clamp_window_size(limits, value.size)
+            let next = WindowConfig {
+                title: value.title,
+                size: clamped,
+                limits: limits,
+                resizable: value.resizable,
+                decorations: value.decorations,
+                scale: value.scale,
+                hints: value.hints,
+            }
+            Ok(next)
+
+export fn with_resizable(value: WindowConfig, resizable: Bool) -> WindowConfig:
+    WindowConfig {
+        title: value.title,
+        size: value.size,
+        limits: value.limits,
+        resizable: resizable,
+        decorations: value.decorations,
+        scale: value.scale,
+        hints: value.hints,
+    }
+
+export fn with_decorations(value: WindowConfig, decorations: Bool) -> WindowConfig:
+    WindowConfig {
+        title: value.title,
+        size: value.size,
+        limits: value.limits,
+        resizable: value.resizable,
+        decorations: decorations,
+        scale: value.scale,
+        hints: value.hints,
+    }
+
+/// Set the scale in DPI; outside 48..768 is an error.
+export fn with_scale(value: WindowConfig, dpi: Int) -> Result<WindowConfig, String>:
+    match scale::validate_dpi(dpi):
+        Err(error): Err(error)
+        Ok(valid):
+            let next = WindowConfig {
+                title: value.title,
+                size: value.size,
+                limits: value.limits,
+                resizable: value.resizable,
+                decorations: value.decorations,
+                scale: valid,
+                hints: value.hints,
+            }
+            Ok(next)
+
+export fn with_hint(value: WindowConfig, hint: properties::Property) -> WindowConfig:
+    let next_hints = hints::set_hint(value.hints, hint)
+    WindowConfig {
+        title: value.title,
+        size: value.size,
+        limits: value.limits,
+        resizable: value.resizable,
+        decorations: value.decorations,
+        scale: value.scale,
+        hints: next_hints,
+    }
+
+export fn with_hints(value: WindowConfig, overrides: [properties::Property]) -> WindowConfig:
+    let next_hints = hints::merge_hints(value.hints, overrides)
+    WindowConfig {
+        title: value.title,
+        size: value.size,
+        limits: value.limits,
+        resizable: value.resizable,
+        decorations: value.decorations,
+        scale: value.scale,
+        hints: next_hints,
+    }
+
+/// Stable, field-complete description for logs and exact test assertions.
+export fn describe_config(value: WindowConfig) -> String:
+    let extent = size::size_describe(value.size)
+    let dpi = "{value.scale}"
+    var out = value.title + " " + extent + " @" + dpi + "dpi"
+    if value.resizable:
+        out = out + " resizable"
+    else:
+        out = out + " fixed"
+    if value.decorations:
+        out = out + " decorations"
+    else:
+        out = out + " borderless"
+    let hint_text = hints::describe_hints(value.hints)
+    out + " hints:" + hint_text

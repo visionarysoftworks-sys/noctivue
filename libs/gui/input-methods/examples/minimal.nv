@@ -1,0 +1,55 @@
+//! Minimal input-methods usage: report capabilities, start a composition,
+//! update the preedit, commit it, cancel one, and show a capability refusal.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import capabilities
+import composition
+import mapping
+import gui_event_routing::event
+
+fn expect_event(result: Result<event::Event, String>) -> event::Event:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected event: {e}")
+
+fn expect_session(result: Result<composition::CompositionSession, String>) -> composition::CompositionSession:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected session: {e}")
+
+fn expect_text(result: Result<String, String>) -> String:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected text: {e}")
+
+fn expect_mapped(result: Result<mapping::MappedInput, String>) -> mapping::MappedInput:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected mapped input: {e}")
+
+fn main():
+    let caps = capabilities::full_capabilities(); let supported = capabilities::describe(caps)
+    println("capabilities: {supported}")
+    let session = expect_session(composition::start("Hello world", 6))
+    let preedit_event = expect_event(event::text_preedit("にほん"))
+    let preedit = expect_mapped(mapping::apply(session, caps, preedit_event))
+    let outcome = mapping::outcome_name(preedit.outcome); println("preedit outcome: {outcome}")
+    let preview = expect_text(composition::preview(preedit.session)); println("preview: {preview}")
+    let left_event = expect_event(event::key_down("ArrowLeft", event::no_modifiers()))
+    let moved = expect_mapped(mapping::apply(preedit.session, caps, left_event))
+    let moved_outcome = mapping::outcome_name(moved.outcome)
+    println("arrow outcome: {moved_outcome}")
+    let commit_event = expect_event(event::text_commit("日本"))
+    let committed = expect_mapped(mapping::apply(moved.session, caps, commit_event))
+    let commit_outcome = mapping::outcome_name(committed.outcome)
+    println("commit outcome: {commit_outcome}"); println("text: {committed.session.text}")
+    println("caret: {committed.session.caret}")
+    let escape_event = expect_event(event::key_down("Escape", event::no_modifiers()))
+    let cancelled = expect_mapped(mapping::apply(committed.session, caps, escape_event))
+    let cancel_outcome = mapping::outcome_name(cancelled.outcome)
+    println("cancel outcome: {cancel_outcome}"); let bare = capabilities::no_capabilities()
+    let refused_event = expect_event(event::text_preedit("にほん"))
+    let refused = mapping::apply(session, bare, refused_event)
+    match refused:
+        Ok(_): println("unexpected: bare platform accepted a preedit")
+        Err(e): println("refused: {e}")

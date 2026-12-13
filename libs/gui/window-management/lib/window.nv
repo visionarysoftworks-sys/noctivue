@@ -1,0 +1,76 @@
+//! One window: configuration plus lifecycle state.
+//!
+//! The aggregate is a value. Lifecycle actions go through the state machine in
+//! `lifecycle`, configuration edits go through `config` (size setters clamp,
+//! scale setters validate), and routed events go through `event_map`. Nothing
+//! holds a native handle: an adapter owns that and feeds normalized events in.
+
+import gui_event_routing::event
+import config
+import event_map
+import lifecycle
+import size
+
+export struct Window:
+    state: lifecycle::WindowState
+    config: config::WindowConfig
+
+/// Validate the configuration and start in `Created`.
+export fn window_open(value: config::WindowConfig) -> Result<Window, String>:
+    match config::validate_config(value):
+        Err(error): Err(error)
+        Ok(valid):
+            let window = Window { state: lifecycle::Created, config: valid }
+            Ok(window)
+
+fn transition(window: Window, action: lifecycle::WindowAction) -> Result<Window, String>:
+    match lifecycle::apply_action(window.state, action):
+        Err(error): Err(error)
+        Ok(next):
+            let updated = Window { state: next, config: window.config }
+            Ok(updated)
+
+export fn window_show(window: Window) -> Result<Window, String>:
+    transition(window, lifecycle::Show)
+
+export fn window_focus(window: Window) -> Result<Window, String>:
+    transition(window, lifecycle::Focus)
+
+export fn window_blur(window: Window) -> Result<Window, String>:
+    transition(window, lifecycle::Blur)
+
+export fn window_hide(window: Window) -> Result<Window, String>:
+    transition(window, lifecycle::Hide)
+
+export fn window_close(window: Window) -> Result<Window, String>:
+    transition(window, lifecycle::Close)
+
+/// Set the logical size, clamped into the configured limits.
+export fn window_resize(window: Window, candidate: size::LogicalSize) -> Window:
+    let next = config::with_size(window.config, candidate)
+    Window { state: window.state, config: next }
+
+/// Set the scale in DPI (validated, 48..768).
+export fn window_set_scale(window: Window, dpi: Int) -> Result<Window, String>:
+    match config::with_scale(window.config, dpi):
+        Err(error): Err(error)
+        Ok(next):
+            let updated = Window { state: window.state, config: next }
+            Ok(updated)
+
+/// Apply a routed resize/lifecycle event to this window.
+export fn window_handle_event(window: Window, event_value: event::Event) -> Result<Window, String>:
+    match event_map::apply_window_event(window.state, window.config, event_value):
+        Err(error): Err(error)
+        Ok(update):
+            let updated = Window { state: update.state, config: update.config }
+            Ok(updated)
+
+export fn window_is_open(window: Window) -> Bool:
+    lifecycle::is_alive(window.state)
+
+/// Stable description: `shown 800x600 @96dpi ...`.
+export fn describe_window(window: Window) -> String:
+    let state_text = lifecycle::state_name(window.state)
+    let config_text = config::describe_config(window.config)
+    state_text + " " + config_text

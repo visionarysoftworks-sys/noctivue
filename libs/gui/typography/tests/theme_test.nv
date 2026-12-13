@@ -1,0 +1,75 @@
+//! Theme integration contract: role tokens to requests, overrides, widget props.
+
+import font
+import gui_theme_engine::theme
+import gui_theme_engine::tokens
+import gui_widget_core::properties
+import theme_adapter
+
+fn expect_request(value: Result<font::FontRequest, String>) -> font::FontRequest:
+    match value:
+        Ok(request): request
+        Err(e): panic("expected request: {e}")
+
+main():
+    let light = theme::light_theme()
+
+    // Default ramp resolves into validated requests.
+    let body = expect_request(theme_adapter::font_request_from_theme(light, "body"))
+    assert(body.family == "system-ui", "body family")
+    assert(body.size == 14, "body size")
+    assert(body.weight == 400, "body weight")
+    assert(font::style_eq(body.style, font::Upright), "theme style is upright")
+    let title = expect_request(theme_adapter::font_request_from_theme(light, "title"))
+    assert(title.size == 22 && title.weight == 600, "title style")
+
+    // Unknown roles surface the theme engine's missing-token error.
+    match theme_adapter::font_request_from_theme(light, "huge"):
+        Ok(_): panic("unknown role must fail")
+        Err(e): assert(e == "theme `light` has no token `typography.huge.family`", "unknown role message")
+
+    // Line height is the theme token, not the metric estimate.
+    match theme_adapter::line_height_from_theme(light, "body"):
+        Ok(height): assert(height == 20, "body line height")
+        Err(e): panic("expected line height: {e}")
+
+    // Overrides are last-wins and do not mutate the original theme.
+    let overridden = theme::with_override(light, tokens::length_token("typography.body.size", 18))
+    let resized = expect_request(theme_adapter::font_request_from_theme(overridden, "body"))
+    assert(resized.size == 18, "override applied")
+    assert(body.size == 14, "original unchanged")
+
+    // Widget integration: StyleToken selects the typography role.
+    let empty = properties::empty_properties()
+    let plain = expect_request(theme_adapter::font_request_from_properties(empty, light))
+    assert(plain.size == 14, "default role is body")
+    let display_props = properties::set_property(empty, properties::text_property(properties::StyleToken, "typography.display.size"))
+    let display = expect_request(theme_adapter::font_request_from_properties(display_props, light))
+    assert(display.size == 32 && display.weight == 700, "style token selects display")
+    let color_props = properties::set_property(empty, properties::text_property(properties::StyleToken, "color.accent"))
+    let fallback_body = expect_request(theme_adapter::font_request_from_properties(color_props, light))
+    assert(fallback_body.size == 14, "non-typography token keeps body")
+
+    // Role parsing.
+    match theme_adapter::role_from_token("typography.title.weight"):
+        Some(role): assert(role == "title", "role parsed")
+        None: panic("role must parse")
+    match theme_adapter::role_from_token("spacing.md"):
+        Some(_): panic("spacing is not typography")
+        None: assert(true, "non-typography token")
+    match theme_adapter::role_from_token("typography"):
+        Some(_): panic("bare prefix is not a role")
+        None: assert(true, "bare prefix")
+
+    // A wrong token kind is an error from the theme engine, not a default.
+    let wrong = theme::with_override(light, tokens::text_token("typography.body.weight", "heavy"))
+    match theme_adapter::font_request_from_theme(wrong, "body"):
+        Ok(_): panic("text weight must fail")
+        Err(e): assert(e.length > 0, "wrong kind message")
+
+    // The style keeps the theme's line height available separately.
+    match theme_adapter::role_style(light, "caption"):
+        Ok(style):
+            assert(style.size == 12, "caption size")
+            assert(style.line_height == 16, "caption line height")
+        Err(e): panic("expected caption style: {e}")

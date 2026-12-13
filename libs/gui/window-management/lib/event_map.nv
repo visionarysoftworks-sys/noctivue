@@ -1,0 +1,94 @@
+//! Event-routing -> window state mapping.
+//!
+//! `gui_event_routing` normalizes resize and lifecycle events; this module is
+//! the only place they touch a window. Resize payloads are physical pixels, so
+//! they are converted to logical size at the reported DPI and clamped into the
+//! configured limits. Lifecycle payloads drive the same state machine as direct
+//! actions, so an event cannot reach an illegal state either.
+//!
+//! Widget attach/detach lifecycle events do not change a window; other event
+//! families are rejected because they are not window events.
+
+import gui_event_routing::event
+import config
+import lifecycle
+import scale
+import size
+
+export struct WindowUpdate:
+    state: lifecycle::WindowState
+    config: config::WindowConfig
+
+export fn window_update(state: lifecycle::WindowState, value: config::WindowConfig) -> WindowUpdate:
+    WindowUpdate { state: state, config: value }
+
+/// Lifecycle kind -> window action. Widget attach/detach have no window action.
+export fn action_for_lifecycle(kind: event::LifecycleKind) -> Option<lifecycle::WindowAction>:
+    if kind == event::WindowOpened:
+        Some(lifecycle::Show)
+    else:
+        if kind == event::WindowClosed:
+            Some(lifecycle::Close)
+        else:
+            if kind == event::WindowFocused:
+                Some(lifecycle::Focus)
+            else:
+                if kind == event::WindowBlurred:
+                    Some(lifecycle::Blur)
+                else:
+                    None
+
+/// Apply a lifecycle kind. Widget attach/detach leave the state unchanged.
+export fn apply_lifecycle_kind(state: lifecycle::WindowState, kind: event::LifecycleKind) -> Result<lifecycle::WindowState, String>:
+    match action_for_lifecycle(kind):
+        Some(action): lifecycle::apply_action(state, action)
+        None:
+            if kind == event::WidgetAttached || kind == event::WidgetDetached:
+                Ok(state)
+            else:
+                Err("unknown lifecycle kind")
+
+export fn apply_lifecycle_event(state: lifecycle::WindowState, event_value: event::Event) -> Result<lifecycle::WindowState, String>:
+    match event::lifecycle_payload(event_value):
+        Some(payload): apply_lifecycle_kind(state, payload.kind)
+        None: Err("event has no lifecycle payload")
+
+/// Apply a resize event: physical pixels -> logical size at the event DPI,
+/// clamped into the configured limits, and the window scale is updated.
+export fn apply_resize_event(value: config::WindowConfig, event_value: event::Event) -> Result<config::WindowConfig, String>:
+    match event::validate_event(event_value):
+        Err(error): Err(error)
+        Ok(valid):
+            match event::resize_payload(valid):
+                None: Err("event has no resize payload")
+                Some(payload):
+                    match scale::validate_dpi(payload.dpi):
+                        Err(error): Err(error)
+                        Ok(dpi):
+                            let physical = size::LogicalSize { width: payload.width, height: payload.height }
+                            match scale::physical_to_logical(physical, dpi):
+                                Err(error): Err(error)
+                                Ok(logical):
+                                    let clamped = size::clamp_window_size(value.limits, logical)
+                                    match config::with_scale(value, dpi):
+                                        Err(error): Err(error)
+                                        Ok(scaled): Ok(config::with_size(scaled, clamped))
+
+/// Apply any window event: resize updates the configuration, lifecycle updates
+/// the state. Anything else is an explicit error.
+export fn apply_window_event(state: lifecycle::WindowState, value: config::WindowConfig, event_value: event::Event) -> Result<WindowUpdate, String>:
+    if event::event_is_resize(event_value):
+        match apply_resize_event(value, event_value):
+            Err(error): Err(error)
+            Ok(next):
+                let update = WindowUpdate { state: state, config: next }
+                Ok(update)
+    else:
+        if event::event_is_lifecycle(event_value):
+            match apply_lifecycle_event(state, event_value):
+                Err(error): Err(error)
+                Ok(next):
+                    let update = WindowUpdate { state: next, config: value }
+                    Ok(update)
+        else:
+            Err("event does not update window state")

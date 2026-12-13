@@ -1,0 +1,16 @@
+//! `gui-input-methods` 0.0.1 public surface.
+//!
+//! One import exposes the input-method namespaces:
+//! `text` (character-indexed helpers), `range` (validated caret/selection
+//! ranges), `capabilities` (platform feature reporting), `composition`
+//! (preedit/caret/selection state and commit/cancel), and `mapping`
+//! (event-routing text/key events onto the state machine).
+//! Nothing here assumes a renderer; native adapters stay in the runtime.
+
+import text
+import range
+import capabilities
+import composition
+import mapping
+
+export *

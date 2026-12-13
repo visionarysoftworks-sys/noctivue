@@ -1,0 +1,90 @@
+//! Aggregate window contract: lifecycle actions, clamping edits, event handling.
+
+import gui_event_routing::event
+import config
+import lifecycle
+import size
+import window
+
+fn expect_window(value: Result<window::Window, String>) -> window::Window:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected window: {e}")
+
+fn expect_event(value: Result<event::Event, String>) -> event::Event:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected event: {e}")
+
+fn expect_limits(value: Result<size::SizeLimits, String>) -> size::SizeLimits:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected limits: {e}")
+
+fn expect_config(value: Result<config::WindowConfig, String>) -> config::WindowConfig:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected config: {e}")
+
+main():
+    let base = config::default_config("App")
+    let opened = expect_window(window::window_open(base))
+    assert(opened.state == lifecycle::Created, "opens created")
+    assert(window::window_is_open(opened), "created is open")
+
+    // The full lifecycle through the aggregate.
+    let shown = expect_window(window::window_show(opened))
+    assert(shown.state == lifecycle::Shown, "shown")
+    let focused = expect_window(window::window_focus(shown))
+    assert(focused.state == lifecycle::Focused, "focused")
+    let blurred = expect_window(window::window_blur(focused))
+    assert(blurred.state == lifecycle::Shown, "blurred")
+    let hidden = expect_window(window::window_hide(blurred))
+    assert(hidden.state == lifecycle::Hidden, "hidden")
+    let reshown = expect_window(window::window_show(hidden))
+    assert(reshown.state == lifecycle::Shown, "reshown")
+    let closed = expect_window(window::window_close(reshown))
+    assert(closed.state == lifecycle::Closed, "closed")
+    assert(!window::window_is_open(closed), "closed is not open")
+    match window::window_show(closed):
+        Ok(_): panic("closed cannot show")
+        Err(_): assert(true, "closed refused")
+
+    // Edits clamp or validate, they never change the state.
+    let bounds = expect_limits(size::limits(100, 50, 400, 300))
+    let limited = expect_window(window::window_open(config::default_config("Limited")))
+    let resized = window::window_resize(limited, size::LogicalSize { width: 0, height: 5000 })
+    assert(resized.config.size.width == 1, "default min width clamps")
+    assert(resized.config.size.height == 5000, "default max does not clamp")
+    assert(resized.state == lifecycle::Created, "resize keeps state")
+    let bounded = expect_window(window::window_open(config::default_config("Bounded")))
+    let with_bounds = expect_config(config::with_limits(bounded.config, bounds))
+    let rebounded = expect_window(window::window_open(with_bounds))
+    let clamped = window::window_resize(rebounded, size::LogicalSize { width: 5, height: 5000 })
+    assert(clamped.config.size.width == 100, "bounded width clamps")
+    assert(clamped.config.size.height == 300, "bounded height clamps")
+
+    let hidpi = expect_window(window::window_set_scale(clamped, 144))
+    assert(hidpi.config.scale == 144, "scale set")
+    match window::window_set_scale(hidpi, 1000):
+        Ok(_): panic("out-of-range dpi must fail")
+        Err(_): assert(true, "out-of-range dpi refused")
+
+    // Routed events through the aggregate.
+    let shown_again = expect_window(window::window_show(hidpi))
+    let focus_event = event::lifecycle_event(event::WindowFocused)
+    let focused_again = expect_window(window::window_handle_event(shown_again, focus_event))
+    assert(focused_again.state == lifecycle::Focused, "event focuses")
+    let resize = expect_event(event::resize_event(1920, 1080, 96))
+    let resized_again = expect_window(window::window_handle_event(focused_again, resize))
+    assert(resized_again.state == lifecycle::Focused, "resize keeps focus")
+    assert(resized_again.config.size.width == 400, "resize clamps to the window limits")
+    match window::window_handle_event(resized_again, event::pointer_moved(1, 2)):
+        Ok(_): panic("pointer is not a window event")
+        Err(_): assert(true, "pointer refused")
+
+    // Stable description.
+    let demo = expect_window(window::window_open(config::default_config("Demo")))
+    let demo_shown = expect_window(window::window_show(demo))
+    let described = window::describe_window(demo_shown)
+    assert(described == "shown Demo 800x600 @96dpi resizable decorations hints:none", "describe window")

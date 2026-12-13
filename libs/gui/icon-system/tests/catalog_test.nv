@@ -1,0 +1,61 @@
+//! Catalog contract: deterministic name order independent of registration.
+
+import catalog
+import names
+import optical
+import registry
+
+fn expect_id(name: String) -> names::IconId:
+    match names::icon_id(name):
+        Ok(id): id
+        Err(e): panic("expected `{name}`: {e}")
+
+fn add_icon(icons: registry::IconRegistry, name: String, source: registry::IconSource) -> registry::IconRegistry:
+    let id = expect_id(name); let alignment = optical::centered()
+    let definition = registry::icon_definition(id, source, alignment)
+    match registry::register(icons, definition):
+        Ok(updated): updated
+        Err(e): panic("register `{name}`: {e}")
+
+main():
+    // Same definitions, opposite registration order.
+    var first = registry::empty_registry()
+    first = add_icon(first, "zap", registry::Glyph("⚡"))
+    first = add_icon(first, "arrow.left", registry::Command("arrow-left"))
+    first = add_icon(first, "star", registry::Asset("icons/star"))
+    var second = registry::empty_registry()
+    second = add_icon(second, "star", registry::Asset("icons/star"))
+    second = add_icon(second, "zap", registry::Glyph("⚡"))
+    second = add_icon(second, "arrow.left", registry::Command("arrow-left"))
+    // Registry order differs...
+    let first_registry_names = registry::registry_names(first)
+    assert(first_registry_names[0] == "zap", "registry keeps insertion order")
+    // ...but catalogs agree: ascending name order.
+    let catalog_a = catalog::catalog_from_registry(first)
+    let catalog_b = catalog::catalog_from_registry(second)
+    let names_a = catalog::catalog_names(catalog_a); let names_b = catalog::catalog_names(catalog_b)
+    assert(catalog::catalog_count(catalog_a) == 3, "three entries")
+    assert(names_a.length == 3, "three names")
+    assert(names_a[0] == "arrow.left", "first is arrow.left")
+    assert(names_a[1] == "star", "second is star"); assert(names_a[2] == "zap", "third is zap")
+    assert(names_a[0] == names_b[0], "order is independent of insertion")
+    assert(names_a[1] == names_b[1], "order is independent of insertion")
+    assert(names_a[2] == names_b[2], "order is independent of insertion")
+    // Lookup and unknown-name errors.
+    let star = expect_id("star")
+    match catalog::catalog_lookup(catalog_a, star):
+        Ok(definition):
+            assert(
+    registry::describe_source(definition.source) == "asset:icons/star",
+    "source survives sorting",
+)
+        Err(e): panic("catalog lookup: {e}")
+    assert(catalog::catalog_has(catalog_a, star), "catalog has star")
+    let missing = expect_id("missing")
+    assert(!catalog::catalog_has(catalog_a, missing), "catalog lacks missing")
+    match catalog::catalog_lookup(catalog_a, missing):
+        Ok(_): panic("unknown icon must fail")
+        Err(e): assert(e == "unknown icon `missing`", "unknown icon error")
+    match catalog::catalog_find(catalog_a, missing):
+        Some(_): panic("find must return None")
+        None: assert(true, "find returns None")

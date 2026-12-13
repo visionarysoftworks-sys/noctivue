@@ -1,0 +1,61 @@
+//! Character-indexed text helpers.
+//!
+//! Offsets count runtime `Char` values, the same unit as `string[index]`, not
+//! bytes or grapheme clusters. Every fallible helper validates its bounds and
+//! fails closed instead of clamping or panicking.
+
+import strings::string as string_api
+import strings::format as format_api
+
+/// Number of runtime `Char` values in `value`.
+export fn text_length(value: String) -> Int:
+    string_api::string_len(value)
+
+/// Whether `value` has no characters.
+export fn text_is_empty(value: String) -> Bool:
+    text_length(value) == 0
+
+/// Half-open slice `[start, end)`; both bounds must be ordered and inside the
+/// text.
+export fn text_slice(value: String, start: Int, end: Int) -> Result<String, String>:
+    let length = text_length(value)
+    if start < 0:
+        Err("text slice start must not be negative")
+    else:
+        if end < start:
+            Err("text slice end must not precede its start")
+        else:
+            if end > length:
+                Err("text slice end exceeds the text length")
+            else:
+                var out = ""; var i = start
+                while i < end:
+                    out = out + format_api::format_char(value[i]); i = i + 1
+                Ok(out)
+
+/// Insert `insertion` at `offset`, keeping the text before and after it.
+export fn text_insert(value: String, offset: Int, insertion: String) -> Result<String, String>:
+    let length = text_length(value)
+    if offset < 0:
+        Err("text insert offset must not be negative")
+    else:
+        if offset > length:
+            Err("text insert offset exceeds the text length")
+        else:
+            var before = ""; var i = 0
+            while i < offset:
+                before = before + format_api::format_char(value[i]); i = i + 1
+            var after = ""; i = offset
+            while i < length:
+                after = after + format_api::format_char(value[i]); i = i + 1
+            Ok(before + insertion + after)
+
+/// Character at `index`, or `None` when it is out of bounds.
+export fn text_char_at(value: String, index: Int) -> Option<Char>:
+    if index < 0:
+        None
+    else:
+        if index < text_length(value):
+            Some(value[index])
+        else:
+            None

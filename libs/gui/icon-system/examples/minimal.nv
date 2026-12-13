@@ -1,0 +1,74 @@
+//! Minimal icon-system usage: register icons, build a deterministic catalog,
+//! resolve a request against a theme, and report errors.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import gui_theme_engine::color
+import gui_theme_engine::theme
+import catalog
+import names
+import optical
+import registry
+import request
+import resolve
+
+fn expect_id(name: String) -> names::IconId:
+    match names::icon_id(name):
+        Ok(id): id
+        Err(e): panic("expected `{name}`: {e}")
+
+fn expect_tint(name: String) -> request::IconTint:
+    match request::token_tint(name):
+        Ok(tint): tint
+        Err(e): panic("expected tint `{name}`: {e}")
+
+fn add_icon(icons: registry::IconRegistry, name: String, source: registry::IconSource) -> registry::IconRegistry:
+    let id = expect_id(name); let alignment = optical::centered()
+    let definition = registry::icon_definition(id, source, alignment)
+    match registry::register(icons, definition):
+        Ok(updated): updated
+        Err(e): panic("register `{name}`: {e}")
+
+fn expect_request(id: names::IconId, size: Int, tint: request::IconTint) -> request::IconRequest:
+    match request::icon_request(id, size, tint):
+        Ok(value): value
+        Err(e): panic("expected request: {e}")
+
+fn main():
+    var icons = registry::empty_registry(); icons = add_icon(icons, "star", registry::Glyph("★"))
+    icons = add_icon(icons, "check", registry::Asset("icons/check"))
+    icons = add_icon(icons, "menu", registry::Command("menu"))
+    let catalog_icons = catalog::catalog_from_registry(icons)
+    let catalog_names = catalog::catalog_names(catalog_icons)
+    let catalog_count = catalog::catalog_count(catalog_icons)
+    println("catalog: {catalog_count} icons")
+    for name in catalog_names:
+        println("  {name}")
+    let light = theme::light_theme(); let star = expect_id("star")
+    let accent = expect_tint("color.accent"); let base = expect_request(star, 20, accent)
+    let nudged = request::with_optical(base, optical::optical_alignment(0, 1))
+    match resolve::resolve_request(catalog_icons, nudged, light):
+        Ok(resolution):
+            let described = resolve::describe_resolution(resolution)
+            println("resolved: {described}")
+        Err(e): println("resolve failed: {e}")
+    // An explicit color tint does not consult the theme.
+    match color::rgb(255, 0, 0):
+        Ok(red):
+            let red_request = expect_request(star, 16, request::color_tint(red))
+            match resolve::resolve_request(catalog_icons, red_request, light):
+                Ok(resolution):
+                    let described = resolve::describe_resolution(resolution)
+                    println("explicit: {described}")
+                Err(e): println("explicit failed: {e}")
+        Err(e): println("invalid color: {e}")
+    // Unknown icons and missing theme tokens are visible errors.
+    let missing = expect_id("missing")
+    let missing_request = expect_request(missing, 16, accent)
+    match resolve::resolve_request(catalog_icons, missing_request, light):
+        Ok(_): println("unexpected success")
+        Err(e): println("unknown icon: {e}")
+    let missing_tint = expect_tint("color.missing")
+    let missing_token_request = expect_request(star, 16, missing_tint)
+    match resolve::resolve_request(catalog_icons, missing_token_request, light):
+        Ok(_): println("unexpected success")
+        Err(e): println("missing tint: {e}")

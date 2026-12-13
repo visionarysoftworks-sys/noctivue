@@ -1,0 +1,127 @@
+//! A deterministic focus ring over an ordered list of widget ids.
+//!
+//! The ring stores the full candidate order plus the current index (-1 when
+//! nothing is focused). Traversal skips widgets that cannot take focus right
+//! now (missing, disabled, hidden, or not focusable) and wraps around at both
+//! ends. The stored order is never reordered behind the caller's back, so
+//! rebuilding after flag changes is unnecessary: eligibility is checked during
+//! the step.
+
+import gui_widget_core::composition
+import gui_widget_core::identity
+import order
+import transfer
+
+export struct FocusRing:
+    order: [identity::WidgetId]
+    index: Int
+
+export fn empty_ring() -> FocusRing:
+    FocusRing { order: [], index: 0 - 1 }
+
+/// A ring over the arena's pre-order, with nothing focused.
+export fn ring_from_arena(arena: composition::WidgetArena) -> FocusRing:
+    FocusRing { order: order::arena_order(arena), index: 0 - 1 }
+
+/// A ring over an explicit order. Invalid ids and duplicates are rejected; the
+/// ring starts with nothing focused.
+export fn ring_from_ids(ids: [identity::WidgetId]) -> Result<FocusRing, String>:
+    match order::explicit_order(ids):
+        Err(e): Err(e)
+        Ok(valid):
+            let created = FocusRing { order: valid, index: 0 - 1 }
+            Ok(created)
+
+export fn ring_order(ring_value: FocusRing) -> [identity::WidgetId]:
+    ring_value.order
+
+export fn ring_index(ring_value: FocusRing) -> Int:
+    ring_value.index
+
+export fn ring_count(ring_value: FocusRing) -> Int:
+    ring_value.order.length
+
+export fn ring_is_empty(ring_value: FocusRing) -> Bool:
+    ring_value.order.length == 0
+
+export fn ring_current(ring_value: FocusRing) -> Option<identity::WidgetId>:
+    if ring_value.index < 0 || ring_value.index >= ring_value.order.length:
+        None
+    else:
+        Some(ring_value.order[ring_value.index])
+
+/// Drop the current entry but keep the candidate order.
+export fn ring_clear(ring_value: FocusRing) -> FocusRing:
+    FocusRing { order: ring_value.order, index: 0 - 1 }
+
+/// Structural equality: same index and the same ids element by element.
+export fn ring_eq(a: FocusRing, b: FocusRing) -> Bool:
+    var same = a.index == b.index
+    same = same && a.order.length == b.order.length
+    if same:
+        var i = 0
+        while i < a.order.length:
+            if !identity::id_eq(a.order[i], b.order[i]):
+                same = false
+            i = i + 1
+    same
+
+fn ring_eligible(arena: composition::WidgetArena, id: identity::WidgetId) -> Bool:
+    match transfer::focus_eligibility(arena, id):
+        Ok(_): true
+        Err(_): false
+
+fn ring_step(ring_value: FocusRing, arena: composition::WidgetArena, direction: Int) -> Result<FocusRing, String>:
+    if ring_value.order.length == 0:
+        Err("focus ring is empty")
+    else:
+        var cursor = 0
+        if ring_value.index >= 0 && ring_value.index < ring_value.order.length:
+            if direction > 0:
+                cursor = (ring_value.index + 1) % ring_value.order.length
+            else:
+                cursor = (ring_value.index - 1 + ring_value.order.length) % ring_value.order.length
+        else:
+            if direction < 0:
+                cursor = ring_value.order.length - 1
+        var step = 0
+        var found = 0 - 1
+        while step < ring_value.order.length && found < 0:
+            let candidate = ring_value.order[cursor]
+            if ring_eligible(arena, candidate):
+                found = cursor
+            else:
+                if direction > 0:
+                    cursor = (cursor + 1) % ring_value.order.length
+                else:
+                    cursor = (cursor - 1 + ring_value.order.length) % ring_value.order.length
+            step = step + 1
+        if found < 0:
+            Err("focus ring has no eligible widget")
+        else:
+            let moved = FocusRing { order: ring_value.order, index: found }
+            Ok(moved)
+
+/// Move to the next eligible widget, wrapping. From "nothing focused" this is
+/// the first eligible entry.
+export fn ring_next(ring_value: FocusRing, arena: composition::WidgetArena) -> Result<FocusRing, String>:
+    ring_step(ring_value, arena, 1)
+
+/// Move to the previous eligible widget, wrapping. From "nothing focused" this
+/// is the last eligible entry.
+export fn ring_previous(ring_value: FocusRing, arena: composition::WidgetArena) -> Result<FocusRing, String>:
+    ring_step(ring_value, arena, 0 - 1)
+
+/// Transfer focus to `id`: it must be in the ring and eligible in the arena.
+/// Disabled, hidden, non-focusable, unknown, and out-of-ring targets are
+/// rejected with a specific message.
+export fn ring_focus(ring_value: FocusRing, arena: composition::WidgetArena, id: identity::WidgetId) -> Result<FocusRing, String>:
+    let at = order::order_index(ring_value.order, id)
+    if at < 0:
+        Err("focus target is not in the focus ring")
+    else:
+        match transfer::focus_eligibility(arena, id):
+            Err(reason): Err(transfer::rejection_message(reason, id))
+            Ok(_):
+                let moved = FocusRing { order: ring_value.order, index: at }
+                Ok(moved)

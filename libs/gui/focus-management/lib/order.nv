@@ -1,0 +1,99 @@
+//! Deterministic focus order over semantic widget identity.
+//!
+//! A focus order is a plain list of [`identity::WidgetId`] values. The default
+//! is the widget arena's pre-order, which is exactly lexicographic path order
+//! (root first, then children by slot). An explicit order is caller supplied
+//! and validated: every id must be a valid widget id and ids must be unique.
+//!
+//! Nothing here depends on a renderer, a pointer, or a global registry: the
+//! same arena always produces the same order.
+
+import gui_widget_core::composition
+import gui_widget_core::identity
+
+/// The default focus order: the whole arena in pre-order, root first.
+export fn arena_order(arena: composition::WidgetArena) -> [identity::WidgetId]:
+    composition::preorder(arena)
+
+/// Index of `id` in `order`, or -1 when it is absent.
+export fn order_index(order: [identity::WidgetId], id: identity::WidgetId) -> Int:
+    var found = -1
+    var i = 0
+    for candidate in order:
+        if identity::id_eq(candidate, id):
+            if found < 0:
+                found = i
+        i = i + 1
+    found
+
+export fn order_contains(order: [identity::WidgetId], id: identity::WidgetId) -> Bool:
+    order_index(order, id) >= 0
+
+/// Validate every id and reject duplicates. Returns a fresh copy of the list,
+/// so callers cannot mutate the ring's order through the result.
+export fn explicit_order(ids: [identity::WidgetId]) -> Result<[identity::WidgetId], String>:
+    var out: [identity::WidgetId] = []
+    var failed = false
+    var message = ""
+    for id in ids:
+        match identity::validate(id):
+            Err(e):
+                if !failed:
+                    failed = true
+                    message = e
+            Ok(valid):
+                if !failed:
+                    if order_contains(out, valid):
+                        failed = true
+                        message = "focus order contains a duplicate widget id"
+                    else:
+                        out = list_append_builtin(out, valid)
+    if failed:
+        Err(message)
+    else:
+        Ok(out)
+
+/// Stable comma-separated key for an order: `/0,/0/1,/0/2`. An empty order is
+/// the empty string. Round-trips through [`parse_order_key`].
+export fn order_key(order: [identity::WidgetId]) -> String:
+    var out = ""
+    for id in order:
+        let key = identity::id_key(id)
+        if out == "":
+            out = key
+        else:
+            out = out + "," + key
+    out
+
+/// Parse [`order_key`]: every entry must be a valid unique widget id.
+export fn parse_order_key(text: String) -> Result<[identity::WidgetId], String>:
+    if text == "":
+        let empty: [identity::WidgetId] = []
+        Ok(empty)
+    else:
+        var parts: [String] = []
+        var current = ""
+        var i = 0
+        while i < text.length:
+            if text[i] == ',':
+                parts = list_append_builtin(parts, current)
+                current = ""
+            else:
+                current = current + "{text[i]}"
+            i = i + 1
+        parts = list_append_builtin(parts, current)
+        var ids: [identity::WidgetId] = []
+        var failed = false
+        var message = ""
+        for part in parts:
+            if !failed:
+                match identity::parse_key(part):
+                    Err(e):
+                        failed = true
+                        message = e
+                    Ok(id):
+                        ids = list_append_builtin(ids, id)
+        if failed:
+            Err(message)
+        else:
+            explicit_order(ids)

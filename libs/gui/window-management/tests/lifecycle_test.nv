@@ -1,0 +1,75 @@
+//! Lifecycle contract: only legal transitions, explicit errors otherwise.
+
+import lifecycle
+
+fn expect_state(value: Result<lifecycle::WindowState, String>) -> lifecycle::WindowState:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected state: {e}")
+
+fn expect_illegal(state: lifecycle::WindowState, action: lifecycle::WindowAction):
+    match lifecycle::apply_action(state, action):
+        Ok(next): panic("expected illegal transition, got {lifecycle::state_name(next)}")
+        Err(_): assert(true, "illegal transition refused")
+
+main():
+    // The happy path through every state.
+    var current = lifecycle::initial_state()
+    assert(lifecycle::state_name(current) == "created", "starts created")
+    current = expect_state(lifecycle::apply_action(current, lifecycle::Show))
+    assert(lifecycle::state_name(current) == "shown", "shown after show")
+    current = expect_state(lifecycle::apply_action(current, lifecycle::Focus))
+    assert(lifecycle::state_name(current) == "focused", "focused after focus")
+    current = expect_state(lifecycle::apply_action(current, lifecycle::Blur))
+    assert(lifecycle::state_name(current) == "shown", "shown after blur")
+    current = expect_state(lifecycle::apply_action(current, lifecycle::Hide))
+    assert(lifecycle::state_name(current) == "hidden", "hidden after hide")
+    current = expect_state(lifecycle::apply_action(current, lifecycle::Show))
+    assert(lifecycle::state_name(current) == "shown", "shown after re-show")
+    current = expect_state(lifecycle::apply_action(current, lifecycle::Close))
+    assert(lifecycle::state_name(current) == "closed", "closed after close")
+    assert(!lifecycle::is_alive(current), "closed is not alive")
+    assert(!lifecycle::is_visible(current), "closed is not visible")
+
+    // Hiding a focused window blurs it implicitly.
+    let focused = expect_state(lifecycle::apply_action(lifecycle::Shown, lifecycle::Focus))
+    let hidden = expect_state(lifecycle::apply_action(focused, lifecycle::Hide))
+    assert(lifecycle::state_name(hidden) == "hidden", "focused hides")
+
+    // Close from every living state.
+    assert(lifecycle::can_apply(lifecycle::Created, lifecycle::Close), "created closes")
+    assert(lifecycle::can_apply(lifecycle::Shown, lifecycle::Close), "shown closes")
+    assert(lifecycle::can_apply(lifecycle::Focused, lifecycle::Close), "focused closes")
+    assert(lifecycle::can_apply(lifecycle::Hidden, lifecycle::Close), "hidden closes")
+
+    // Illegal transitions are errors, never silent no-ops.
+    expect_illegal(lifecycle::Created, lifecycle::Focus)
+    expect_illegal(lifecycle::Created, lifecycle::Hide)
+    expect_illegal(lifecycle::Created, lifecycle::Blur)
+    expect_illegal(lifecycle::Shown, lifecycle::Show)
+    expect_illegal(lifecycle::Shown, lifecycle::Blur)
+    expect_illegal(lifecycle::Focused, lifecycle::Show)
+    expect_illegal(lifecycle::Focused, lifecycle::Focus)
+    expect_illegal(lifecycle::Hidden, lifecycle::Hide)
+    expect_illegal(lifecycle::Hidden, lifecycle::Focus)
+    expect_illegal(lifecycle::Closed, lifecycle::Show)
+    expect_illegal(lifecycle::Closed, lifecycle::Close)
+    assert(!lifecycle::can_apply(lifecycle::Closed, lifecycle::Show), "closed cannot show")
+    assert(lifecycle::allowed_actions(lifecycle::Closed).length == 0, "closed is terminal")
+
+    // Allowed actions agree with can_apply.
+    for action in lifecycle::allowed_actions(lifecycle::Shown):
+        assert(lifecycle::can_apply(lifecycle::Shown, action), "allowed action applies")
+
+    // Names round-trip.
+    for action in lifecycle::allowed_actions(lifecycle::Focused):
+        let name = lifecycle::action_name(action)
+        match lifecycle::action_from_name(name):
+            Ok(parsed): assert(lifecycle::action_name(parsed) == name, "action round trip")
+            Err(e): panic("expected action: {e}")
+    match lifecycle::state_from_name("hidden"):
+        Ok(parsed): assert(lifecycle::state_name(parsed) == "hidden", "state round trip")
+        Err(e): panic("expected state: {e}")
+    match lifecycle::state_from_name("bogus"):
+        Ok(_): panic("unknown state must fail")
+        Err(_): assert(true, "unknown state refused")

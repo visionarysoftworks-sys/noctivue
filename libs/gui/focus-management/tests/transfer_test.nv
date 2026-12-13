@@ -1,0 +1,110 @@
+//! Focus transfer: eligibility rejection for unknown, disabled, hidden, and
+//! non-focusable widgets; applying focus keeps a single focused widget.
+
+import gui_widget_core::composition
+import gui_widget_core::identity
+import gui_widget_core::semantics
+import gui_widget_core::state
+import transfer
+
+fn expect_arena(result: Result<composition::WidgetArena, String>) -> composition::WidgetArena:
+    match result:
+        Ok(arena): arena
+        Err(e): panic("expected arena: {e}")
+
+fn expect_id(result: Result<identity::WidgetId, String>) -> identity::WidgetId:
+    match result:
+        Ok(id): id
+        Err(e): panic("expected id: {e}")
+
+fn child(parent: identity::WidgetId, slot: Int) -> identity::WidgetId:
+    expect_id(identity::child_id(parent, slot))
+
+fn insert_button(arena: composition::WidgetArena, parent: identity::WidgetId, slot: Int) -> composition::WidgetArena:
+    match composition::insert(arena, Some(parent), slot, semantics::Button, [], state::interactive_flags()):
+        Ok(next): next
+        Err(e): panic("insert: {e}")
+
+fn build() -> composition::WidgetArena:
+    var arena = expect_arena(composition::insert_root(composition::empty_arena(), semantics::Generic, [], state::default_flags()))
+    let root = identity::root_id()
+    arena = insert_button(arena, root, 0)
+    arena = insert_button(arena, root, 1)
+    arena
+
+fn with_flags(arena: composition::WidgetArena, id: identity::WidgetId, flags: state::WidgetFlags) -> composition::WidgetArena:
+    match composition::set_flags(arena, id, flags):
+        Ok(next): next
+        Err(e): panic("set flags: {e}")
+
+fn focused(arena: composition::WidgetArena, id: identity::WidgetId) -> Bool:
+    match composition::flags_of(arena, id):
+        Some(flags): flags.focused
+        None: false
+
+main():
+    let arena = build()
+    let root = identity::root_id()
+    let first = child(root, 0)
+    let second = child(root, 1)
+
+    assert(!transfer::can_focus(arena, root), "the non-focusable root is rejected")
+    assert(transfer::can_focus(arena, first), "an interactive button is eligible")
+
+    match transfer::focus_eligibility(arena, child(root, 7)):
+        Ok(_): panic("unknown widget must be rejected")
+        Err(reason): assert(transfer::rejection_name(reason) == "unknown", "unknown reason")
+
+    let disabled = with_flags(arena, first, state::set_enabled(state::interactive_flags(), false))
+    match transfer::focus_eligibility(disabled, first):
+        Ok(_): panic("disabled widget must be rejected")
+        Err(reason): assert(transfer::rejection_name(reason) == "disabled", "disabled reason")
+
+    let hidden = with_flags(arena, first, state::set_visible(state::interactive_flags(), false))
+    match transfer::focus_eligibility(hidden, first):
+        Ok(_): panic("hidden widget must be rejected")
+        Err(reason):
+            assert(transfer::rejection_name(reason) == "hidden", "hidden reason")
+            let message = transfer::rejection_message(reason, first)
+            assert(message == "cannot focus widget `/0`: hidden", "hidden message")
+
+    match transfer::focus_eligibility(arena, root):
+        Ok(_): panic("non-focusable widget must be rejected")
+        Err(reason): assert(transfer::rejection_name(reason) == "not-focusable", "focusable reason")
+
+    // A validated transfer records both ends without changing anything.
+    match transfer::transfer(arena, Some(first), second):
+        Err(reason):
+            let name = transfer::rejection_name(reason)
+            panic("expected transfer: {name}")
+        Ok(change):
+            assert(identity::id_eq(change.to, second), "transfer target")
+            match change.from:
+                Some(id): assert(identity::id_eq(id, first), "transfer source")
+                None: panic("transfer source must be present")
+    match transfer::transfer(arena, None, root):
+        Ok(_): panic("transfer to the root must be rejected")
+        Err(reason): assert(transfer::rejection_name(reason) == "not-focusable", "transfer rejection")
+
+    // Applying focus blurs every other focused widget.
+    let focused_first = expect_arena(transfer::focus_widget(arena, first))
+    assert(focused(arena, first) == false, "the original arena is untouched")
+    assert(focused(focused_first, first), "first is focused")
+
+    let focused_second = expect_arena(transfer::focus_widget(focused_first, second))
+    assert(!focused(focused_second, first), "previous focus is blurred")
+    assert(focused(focused_second, second), "second is focused")
+
+    // A rejected transfer leaves the arena exactly as it was.
+    let hidden_second = with_flags(focused_first, second, state::set_visible(state::interactive_flags(), false))
+    match transfer::focus_widget(hidden_second, second):
+        Ok(_): panic("hidden transfer must fail")
+        Err(e): assert(e == "cannot focus widget `/1`: hidden", "focus error message")
+    assert(focused(hidden_second, first), "rejected transfer keeps the old focus")
+
+    // blur_all clears focus without touching structure.
+    let blurred = transfer::blur_all(focused_second)
+    assert(!focused(blurred, second), "blur_all clears focus")
+    assert(composition::record_count(blurred) == composition::record_count(focused_second), "blur_all keeps records")
+    let twice = transfer::blur_all(blurred)
+    assert(!focused(twice, second), "blur_all is idempotent")

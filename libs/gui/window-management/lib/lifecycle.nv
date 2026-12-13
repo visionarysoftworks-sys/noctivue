@@ -1,0 +1,153 @@
+//! Window lifecycle as an explicit state machine.
+//!
+//! States: `Created`, `Shown`, `Focused`, `Hidden`, `Closed`. Actions: `Show`,
+//! `Focus`, `Blur`, `Hide`, `Close`. Only the transitions in [`apply_action`]
+//! are legal; anything else is an error naming both the state and the action.
+//! Every transition returns a new state, nothing is global or implicit.
+//!
+//! ```text
+//! Created --Show--> Shown --Focus--> Focused
+//!    |               |  ^            |  |
+//!    |               |  +----Blur----+  |
+//!    |              Hide             Hide
+//!    |               v                v
+//!    |             Hidden <-----------+
+//!    |               |
+//!    |              Show --> Shown
+//!    +---Close-------+---> Closed
+//! ```
+
+export enum WindowState:
+    Created()
+    Shown()
+    Focused()
+    Hidden()
+    Closed()
+
+export enum WindowAction:
+    Show()
+    Focus()
+    Blur()
+    Hide()
+    Close()
+
+export fn initial_state() -> WindowState:
+    Created
+
+export fn state_name(state: WindowState) -> String:
+    match state:
+        Created: "created"
+        Shown: "shown"
+        Focused: "focused"
+        Hidden: "hidden"
+        Closed: "closed"
+
+export fn state_from_name(name: String) -> Result<WindowState, String>:
+    if name == "created":
+        Ok(Created)
+    else:
+        if name == "shown":
+            Ok(Shown)
+        else:
+            if name == "focused":
+                Ok(Focused)
+            else:
+                if name == "hidden":
+                    Ok(Hidden)
+                else:
+                    if name == "closed":
+                        Ok(Closed)
+                    else:
+                        Err("unknown window state `{name}`")
+
+export fn action_name(action: WindowAction) -> String:
+    match action:
+        Show: "show"
+        Focus: "focus"
+        Blur: "blur"
+        Hide: "hide"
+        Close: "close"
+
+export fn action_from_name(name: String) -> Result<WindowAction, String>:
+    if name == "show":
+        Ok(Show)
+    else:
+        if name == "focus":
+            Ok(Focus)
+        else:
+            if name == "blur":
+                Ok(Blur)
+            else:
+                if name == "hide":
+                    Ok(Hide)
+                else:
+                    if name == "close":
+                        Ok(Close)
+                    else:
+                        Err("unknown window action `{name}`")
+
+/// A window that has not been destroyed.
+export fn is_alive(state: WindowState) -> Bool:
+    match state:
+        Closed: false
+        _: true
+
+/// A window the user can see (focused or merely shown).
+export fn is_visible(state: WindowState) -> Bool:
+    match state:
+        Shown: true
+        Focused: true
+        _: false
+
+fn illegal(state: WindowState, action: WindowAction) -> Result<WindowState, String>:
+    let state_text = state_name(state)
+    let action_text = action_name(action)
+    Err("window action `{action_text}` is not legal from state `{state_text}`")
+
+/// Apply one action. Legal transitions:
+///
+/// - Created: Show -> Shown, Close -> Closed
+/// - Shown: Focus -> Focused, Hide -> Hidden, Close -> Closed
+/// - Focused: Blur -> Shown, Hide -> Hidden, Close -> Closed
+/// - Hidden: Show -> Shown, Close -> Closed
+/// - Closed: none
+export fn apply_action(state: WindowState, action: WindowAction) -> Result<WindowState, String>:
+    match state:
+        Created:
+            match action:
+                Show: Ok(Shown)
+                Close: Ok(Closed)
+                _: illegal(state, action)
+        Shown:
+            match action:
+                Focus: Ok(Focused)
+                Hide: Ok(Hidden)
+                Close: Ok(Closed)
+                _: illegal(state, action)
+        Focused:
+            match action:
+                Blur: Ok(Shown)
+                Hide: Ok(Hidden)
+                Close: Ok(Closed)
+                _: illegal(state, action)
+        Hidden:
+            match action:
+                Show: Ok(Shown)
+                Close: Ok(Closed)
+                _: illegal(state, action)
+        Closed:
+            illegal(state, action)
+
+export fn can_apply(state: WindowState, action: WindowAction) -> Bool:
+    match apply_action(state, action):
+        Ok(_): true
+        Err(_): false
+
+/// The legal actions from a state, in a fixed order.
+export fn allowed_actions(state: WindowState) -> [WindowAction]:
+    match state:
+        Created: [Show, Close]
+        Shown: [Focus, Hide, Close]
+        Focused: [Blur, Hide, Close]
+        Hidden: [Show, Close]
+        Closed: []

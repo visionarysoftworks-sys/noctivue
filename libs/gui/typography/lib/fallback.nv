@@ -1,0 +1,76 @@
+//! Deterministic font fallback over caller-supplied availability.
+//!
+//! There is no platform font discovery: the caller reports which family names
+//! exist, and the first family in the stack that appears in that list wins.
+//! Exhaustion is a named error (`font-family-exhausted`) that lists the chain.
+//! Matching is exact and case-sensitive, so the same inputs always select the
+//! same family.
+
+import font
+
+export struct FontStack:
+    families: [String]
+
+fn contains_family(families: [String], family: String) -> Bool:
+    var found = false
+    for candidate in families:
+        if candidate == family:
+            found = true
+    found
+
+fn describe_families(families: [String]) -> String:
+    var out = ""
+    for family in families:
+        if out != "":
+            out = out + ", "
+        out = out + family
+    out
+
+/// A non-empty stack of non-empty family names.
+export fn font_stack(families: [String]) -> Result<FontStack, String>:
+    if families.length == 0:
+        Err("font stack must contain at least one family")
+    else:
+        var empty = false
+        for family in families:
+            if family == "":
+                empty = true
+        if empty:
+            Err("font stack families must not be empty")
+        else:
+            let stack = FontStack { families: families }
+            Ok(stack)
+
+/// The platform-neutral default stack.
+export fn default_stack() -> FontStack:
+    FontStack { families: ["system-ui", "sans-serif"] }
+
+export fn stack_families(stack: FontStack) -> [String]:
+    stack.families
+
+/// First family in stack order that the caller reports as available.
+export fn first_available(stack: FontStack, available: [String]) -> Result<String, String>:
+    for family in stack.families:
+        if contains_family(available, family):
+            return Ok(family)
+    let names = describe_families(stack.families)
+    Err("font-family-exhausted: none of [{names}] is available")
+
+/// The request family first, then stack families, without duplicates.
+export fn chain_for(request: font::FontRequest, stack: FontStack) -> FontStack:
+    var families: [String] = [request.family]
+    for family in stack.families:
+        if !contains_family(families, family):
+            families = list_append_builtin(families, family)
+    let chain = FontStack { families: families }
+    chain
+
+/// Resolve a request's family against a stack and the available families.
+export fn resolve_request(
+    request: font::FontRequest,
+    stack: FontStack,
+    available: [String],
+) -> Result<font::FontRequest, String>:
+    let chain = chain_for(request, stack)
+    let family = first_available(chain, available)?
+    font::request_with_family(request, family)

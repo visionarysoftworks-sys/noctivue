@@ -1,0 +1,74 @@
+//! Line breaking contract: width bounds, progress, newlines, wrapped metrics.
+
+import font
+import line_break
+import metrics
+
+fn expect_request(value: Result<font::FontRequest, String>) -> font::FontRequest:
+    match value:
+        Ok(request): request
+        Err(e): panic("expected request: {e}")
+
+fn expect_lines(value: Result<[String], String>) -> [String]:
+    match value:
+        Ok(lines): lines
+        Err(e): panic("expected lines: {e}")
+
+fn expect_metrics(value: Result<metrics::TextMetrics, String>) -> metrics::TextMetrics:
+    match value:
+        Ok(measured): measured
+        Err(e): panic("expected metrics: {e}")
+
+fn lines_at(value: String, request: font::FontRequest, max_width: Int) -> Int:
+    let lines = expect_lines(line_break::break_lines(value, request, max_width))
+    lines.length
+
+main():
+    let request = expect_request(font::font_request("Inter", font::Upright, 400, 14))
+    let max_width = 100
+
+    // Invalid limits fail closed.
+    match line_break::break_lines("abc", request, 0):
+        Ok(_): panic("zero width must fail")
+        Err(e): assert(e == "line width must be positive, got 0", "width message")
+    match line_break::break_lines("abc", request, -5):
+        Ok(_): panic("negative width must fail")
+        Err(_): assert(true, "negative width refused")
+
+    // Short text stays on one line.
+    let one = expect_lines(line_break::break_lines("short words", request, 1000))
+    assert(one.length == 1 && one[0] == "short words", "fits on one line")
+
+    // Wrapping respects the measured width.
+    let value = "The quick brown fox jumps over the lazy dog"
+    let lines = expect_lines(line_break::break_lines(value, request, max_width))
+    assert(lines.length > 1, "wraps")
+    for line in lines:
+        assert(metrics::text_width(line, request) <= max_width, "line fits")
+
+    // Wider limits never need more lines for this text.
+    assert(lines_at(value, request, 40) >= lines_at(value, request, 80), "80 no worse than 40")
+    assert(lines_at(value, request, 80) >= lines_at(value, request, 160), "160 no worse than 80")
+
+    // A long word is hard-broken with progress on every line.
+    let broken = expect_lines(line_break::break_lines("abcdefghijklmnopqrstuvwxyz", request, 30))
+    assert(broken.length > 1, "long word splits")
+    for line in broken:
+        assert(line.length > 0, "no empty chunk")
+
+    // Explicit newlines are preserved, including empty paragraphs.
+    let explicit = expect_lines(line_break::break_lines("a\n\nb", request, 1000))
+    assert(explicit.length == 3, "explicit lines kept")
+    assert(explicit[0] == "a", "first explicit line")
+    assert(explicit[1] == "", "empty explicit line")
+    assert(explicit[2] == "b", "last explicit line")
+
+    // Empty text still produces one line.
+    let empty = expect_lines(line_break::break_lines("", request, max_width))
+    assert(empty.length == 1 && empty[0] == "", "empty text is one empty line")
+
+    // Wrapped metrics agree with the broken lines.
+    let measured = expect_metrics(line_break::measure_wrapped(value, request, max_width))
+    assert(measured.line_count == lines.length, "measure matches break")
+    assert(measured.height == measured.line_count * metrics::line_height(request), "wrapped height")
+    assert(measured.width <= max_width, "wrapped width bounded")

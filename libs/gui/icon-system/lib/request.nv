@@ -1,0 +1,92 @@
+//! Icon requests: a validated size, a tint source, and optical metadata.
+//!
+//! A request is plain data. Constructors reject a non-positive size, and the
+//! tint is either a theme token name or an explicit color. Resolving a request
+//! to a concrete tint lives in the `resolve` module.
+
+import gui_theme_engine::color
+import names
+import optical
+
+export enum IconTint:
+    TokenTint(String)
+    ColorTint(color::Color)
+
+export struct IconRequest:
+    icon: names::IconId
+    size: Int
+    tint: IconTint
+    optical: optical::OpticalAlignment
+
+/// Sizes are logical units and must be positive.
+export fn validate_size(size: Int) -> Result<Int, String>:
+    if size <= 0:
+        Err("icon size must be greater than 0, got {size}")
+    else:
+        Ok(size)
+
+/// A tint by theme token name. The name resolves later through the theme.
+export fn token_tint(name: String) -> Result<IconTint, String>:
+    if name == "":
+        Err("icon tint token must not be empty")
+    else:
+        Ok(TokenTint(name))
+
+/// A tint by explicit color; no theme is consulted.
+export fn color_tint(value: color::Color) -> IconTint:
+    ColorTint(value)
+
+/// The token name of a token tint, or `None` for an explicit color.
+export fn tint_token(tint: IconTint) -> Option<String>:
+    match tint:
+        TokenTint(name): Some(name)
+        ColorTint(_): None
+
+/// The explicit color of a color tint, or `None` for a token tint.
+export fn tint_color(tint: IconTint) -> Option<color::Color>:
+    match tint:
+        TokenTint(_): None
+        ColorTint(value): Some(value)
+
+/// The token name for a token tint, or `""` for an explicit color. Useful for
+/// projecting a request into a widget property bag.
+export fn tint_style_token(tint: IconTint) -> String:
+    match tint:
+        TokenTint(name): name
+        ColorTint(_): ""
+
+/// Stable textual form: `token:color.accent` or `color:#286edc`.
+export fn describe_tint(tint: IconTint) -> String:
+    match tint:
+        TokenTint(name): "token:{name}"
+        ColorTint(value):
+            let hex = color::to_hex(value); "color:{hex}"
+
+/// Structural equality via the stable textual form.
+export fn tint_eq(a: IconTint, b: IconTint) -> Bool:
+    describe_tint(a) == describe_tint(b)
+
+/// A request with no optical nudge.
+export fn icon_request(id: names::IconId, size: Int, tint: IconTint) -> Result<IconRequest, String>:
+    let alignment = optical::centered(); icon_request_aligned(id, size, tint, alignment)
+
+/// A request with an explicit per-use optical nudge.
+export fn icon_request_aligned(id: names::IconId, size: Int, tint: IconTint, alignment: optical::OpticalAlignment) -> Result<IconRequest, String>:
+    match validate_size(size):
+        Err(e): Err(e)
+        Ok(valid):
+            let request = IconRequest { icon: id, size: valid, tint: tint, optical: alignment }
+            Ok(request)
+
+export fn with_size(request: IconRequest, size: Int) -> Result<IconRequest, String>:
+    match validate_size(size):
+        Err(e): Err(e)
+        Ok(valid):
+            let updated = IconRequest { icon: request.icon, size: valid, tint: request.tint, optical: request.optical }
+            Ok(updated)
+
+export fn with_tint(request: IconRequest, tint: IconTint) -> IconRequest:
+    IconRequest { icon: request.icon, size: request.size, tint: tint, optical: request.optical }
+
+export fn with_optical(request: IconRequest, alignment: optical::OpticalAlignment) -> IconRequest:
+    IconRequest { icon: request.icon, size: request.size, tint: request.tint, optical: alignment }

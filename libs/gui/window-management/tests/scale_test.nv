@@ -1,0 +1,79 @@
+//! Scale contract: DPI bounds, half-up rounding, round trips, overflow safety.
+
+import gui_event_routing::event
+import size
+import scale
+
+fn expect_dpi(value: Result<Int, String>) -> Int:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected dpi: {e}")
+
+fn expect_size(value: Result<size::LogicalSize, String>) -> size::LogicalSize:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected size: {e}")
+
+main():
+    // DPI bounds are the event-routing contract.
+    assert(expect_dpi(scale::validate_dpi(event::default_dpi())) == 96, "default dpi")
+    assert(expect_dpi(scale::validate_dpi(event::min_dpi())) == 48, "min dpi")
+    assert(expect_dpi(scale::validate_dpi(event::max_dpi())) == 768, "max dpi")
+    match scale::validate_dpi(47):
+        Ok(_): panic("dpi below minimum must fail")
+        Err(_): assert(true, "low dpi refused")
+    match scale::validate_dpi(769):
+        Ok(_): panic("dpi above maximum must fail")
+        Err(_): assert(true, "high dpi refused")
+    assert(scale::clamp_dpi(0) == 48, "clamp low")
+    assert(scale::clamp_dpi(1000) == 768, "clamp high")
+    assert(scale::clamp_dpi(144) == 144, "clamp keeps valid")
+
+    // Percent scale is rounded.
+    assert(expect_dpi(scale::scale_percent(96)) == 100, "96 is 100 percent")
+    assert(expect_dpi(scale::scale_percent(144)) == 150, "144 is 150 percent")
+    assert(expect_dpi(scale::scale_percent(192)) == 200, "192 is 200 percent")
+    assert(expect_dpi(scale::scale_percent(48)) == 50, "48 is 50 percent")
+    assert(expect_dpi(scale::scale_percent(768)) == 800, "768 is 800 percent")
+    match scale::scale_text(144):
+        Ok(text): assert(text == "150%", "scale text")
+        Err(e): panic("expected scale text: {e}")
+    assert(expect_dpi(scale::dpi_from_scale_percent(150)) == 144, "percent round trip")
+
+    // Half-up rounding.
+    assert(expect_dpi(scale::round_divide(5, 2)) == 3, "5/2 rounds up")
+    assert(expect_dpi(scale::round_divide(4, 2)) == 2, "4/2 exact")
+    assert(expect_dpi(scale::round_divide(1, 2)) == 1, "1/2 rounds up")
+    match scale::round_divide(-1, 2):
+        Ok(_): panic("negative numerator must fail")
+        Err(_): assert(true, "negative numerator refused")
+    match scale::round_divide(1, 0):
+        Ok(_): panic("zero denominator must fail")
+        Err(_): assert(true, "zero denominator refused")
+
+    // Logical <-> physical at common densities.
+    let logical = size::LogicalSize { width: 800, height: 600 }
+    let at_96 = expect_size(scale::logical_to_physical(logical, 96))
+    assert(at_96.width == 800 && at_96.height == 600, "96 dpi is identity")
+    let at_192 = expect_size(scale::logical_to_physical(logical, 192))
+    assert(at_192.width == 1600 && at_192.height == 1200, "192 dpi doubles")
+    let at_144 = expect_size(scale::logical_to_physical(logical, 144))
+    assert(at_144.width == 1200 && at_144.height == 900, "144 dpi is 1.5x")
+
+    let back = expect_size(scale::physical_to_logical(at_144, 144))
+    assert(back.width == 800 && back.height == 600, "round trip at 144")
+
+    let tiny = size::LogicalSize { width: 1, height: 3 }
+    let tiny_physical = expect_size(scale::logical_to_physical(tiny, 144))
+    assert(tiny_physical.width == 2, "1 at 1.5x rounds to 2")
+    assert(tiny_physical.height == 5, "3 at 1.5x rounds to 5")
+    let one = size::LogicalSize { width: 1, height: 2 }
+    let tiny_logical = expect_size(scale::physical_to_logical(one, 144))
+    assert(tiny_logical.width == 1, "1 physical at 1.5x rounds to 1")
+    assert(tiny_logical.height == 1, "2 physical at 1.5x rounds to 1")
+
+    // Huge extents fail instead of wrapping.
+    let huge = size::LogicalSize { width: 9223372036854775807, height: 1 }
+    match scale::logical_to_physical(huge, 768):
+        Ok(_): panic("overflow must fail")
+        Err(_): assert(true, "overflow refused")

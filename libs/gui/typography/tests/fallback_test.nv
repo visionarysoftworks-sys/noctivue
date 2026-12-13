@@ -1,0 +1,72 @@
+//! Fallback contract: stack validation, first-available selection, exhaustion.
+
+import fallback
+import font
+
+fn expect_request(value: Result<font::FontRequest, String>) -> font::FontRequest:
+    match value:
+        Ok(request): request
+        Err(e): panic("expected request: {e}")
+
+fn expect_stack(value: Result<fallback::FontStack, String>) -> fallback::FontStack:
+    match value:
+        Ok(stack): stack
+        Err(e): panic("expected stack: {e}")
+
+fn expect_family(value: Result<String, String>) -> String:
+    match value:
+        Ok(family): family
+        Err(e): panic("expected family: {e}")
+
+main():
+    // Stack validation.
+    match fallback::font_stack([]):
+        Ok(_): panic("empty stack must fail")
+        Err(e): assert(e == "font stack must contain at least one family", "empty stack message")
+    match fallback::font_stack(["alpha", ""]):
+        Ok(_): panic("empty family must fail")
+        Err(e): assert(e == "font stack families must not be empty", "empty family message")
+
+    let stack = expect_stack(fallback::font_stack(["alpha", "beta", "gamma"]))
+    let families = fallback::stack_families(stack)
+    assert(families.length == 3 && families[0] == "alpha", "stack order kept")
+
+    // First in STACK order wins, not first in the available list.
+    let chosen = expect_family(fallback::first_available(stack, ["gamma", "beta"]))
+    assert(chosen == "beta", "stack order decides")
+    let second = expect_family(fallback::first_available(stack, ["gamma"]))
+    assert(second == "gamma", "next available family")
+    let exact = expect_family(fallback::first_available(stack, ["alpha"]))
+    assert(exact == "alpha", "primary family")
+
+    // Exhaustion is a named error listing the chain.
+    match fallback::first_available(stack, ["delta"]):
+        Ok(_): panic("exhaustion must fail")
+        Err(e):
+            assert(e == "font-family-exhausted: none of [alpha, beta, gamma] is available", "exhaustion message")
+
+    // The request family leads the chain, followed by stack families, deduped.
+    let request = expect_request(font::font_request("beta", font::Italic, 500, 12))
+    let chain = fallback::chain_for(request, stack)
+    let chained = fallback::stack_families(chain)
+    assert(chained.length == 3, "duplicate removed")
+    assert(chained[0] == "beta", "request family first")
+    assert(chained[1] == "alpha", "stack order preserved")
+    assert(chained[2] == "gamma", "remaining family")
+
+    // resolve_request changes only the family.
+    let resolved = expect_request(fallback::resolve_request(request, stack, ["gamma"]))
+    assert(resolved.family == "gamma", "fallback family applied")
+    assert(resolved.weight == 500 && resolved.size == 12, "other fields kept")
+    assert(font::style_eq(resolved.style, font::Italic), "style kept")
+    let again = expect_request(fallback::resolve_request(request, stack, ["gamma"]))
+    assert(font::request_eq(resolved, again), "deterministic")
+
+    // Exhaustion also surfaces through resolve_request.
+    match fallback::resolve_request(request, stack, ["delta"]):
+        Ok(_): panic("resolve exhaustion must fail")
+        Err(e): assert(e.length > 0, "resolve exhaustion message")
+
+    // The default stack is stable.
+    let defaults = fallback::stack_families(fallback::default_stack())
+    assert(defaults.length == 2 && defaults[0] == "system-ui", "default stack")

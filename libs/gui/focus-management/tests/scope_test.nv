@@ -1,0 +1,115 @@
+//! Focus scopes: enter/exit, nesting validation, modal marking, and ring
+//! isolation by the active scope.
+
+import gui_widget_core::composition
+import gui_widget_core::identity
+import gui_widget_core::semantics
+import gui_widget_core::state
+import ring
+import scope
+
+fn expect_arena(result: Result<composition::WidgetArena, String>) -> composition::WidgetArena:
+    match result:
+        Ok(arena): arena
+        Err(e): panic("expected arena: {e}")
+
+fn expect_id(result: Result<identity::WidgetId, String>) -> identity::WidgetId:
+    match result:
+        Ok(id): id
+        Err(e): panic("expected id: {e}")
+
+fn child(parent: identity::WidgetId, slot: Int) -> identity::WidgetId:
+    expect_id(identity::child_id(parent, slot))
+
+fn insert_button(arena: composition::WidgetArena, parent: identity::WidgetId, slot: Int) -> composition::WidgetArena:
+    match composition::insert(arena, Some(parent), slot, semantics::Button, [], state::interactive_flags()):
+        Ok(next): next
+        Err(e): panic("insert: {e}")
+
+fn build() -> composition::WidgetArena:
+    var arena = expect_arena(composition::insert_root(composition::empty_arena(), semantics::Generic, [], state::default_flags()))
+    let root = identity::root_id()
+    arena = insert_button(arena, root, 0)
+    arena = insert_button(arena, root, 1)
+    arena = insert_button(arena, child(root, 1), 0)
+    arena = insert_button(arena, child(root, 1), 1)
+    arena
+
+fn current_key(value: ring::FocusRing) -> String:
+    match ring::ring_current(value):
+        Some(id): identity::id_key(id)
+        None: "none"
+
+fn expect_ring(result: Result<ring::FocusRing, String>) -> ring::FocusRing:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected ring: {e}")
+
+main():
+    let arena = build()
+    let root = identity::root_id()
+    let panel = child(root, 1)
+    let inside = child(panel, 0)
+
+    let empty = scope::empty_scope_stack()
+    assert(scope::scope_stack_depth(empty) == 0, "empty stack depth")
+    match scope::active_scope(empty):
+        Some(_): panic("empty stack has no active scope")
+        None: assert(true, "empty stack has no active scope")
+    match scope::exit_scope(empty):
+        Ok(_): panic("cannot exit an empty stack")
+        Err(e): assert(e == "cannot exit an empty focus scope stack", "empty exit message")
+    assert(!scope::scope_is_modal(empty), "empty stack is not modal")
+
+    var scopes = scope::enter_scope(empty, scope::root_scope(panel))
+    assert(scope::scope_stack_depth(scopes) == 1, "one scope")
+    match scope::active_scope(scopes):
+        Some(entry):
+            assert(identity::id_eq(entry.root, panel), "active scope root")
+            assert(!entry.modal, "root scope is not modal")
+            assert(scope::scope_contains(entry, inside), "scope contains descendants")
+            assert(scope::scope_contains(entry, panel), "scope contains its root")
+            assert(scope::scope_isolates(entry, root), "scope isolates the outside")
+            assert(scope::scope_depth(entry) == 1, "scope depth")
+        None: panic("expected an active scope")
+
+    // Ring isolation filters the order and preserves the current entry by id.
+    let target = child(panel, 1)
+    let full = ring::ring_from_arena(arena)
+    let focused = expect_ring(ring::ring_focus(full, arena, target))
+    let scoped = scope::ring_in_scope(focused, scopes)
+    assert(ring::ring_count(scoped) == 3, "scope keeps /1 and its descendants")
+    assert(current_key(scoped) == "/1/1", "current entry survives filtering")
+
+    // A current entry outside the scope is cleared.
+    let outside = expect_ring(ring::ring_focus(full, arena, child(root, 0)))
+    let filtered_out = scope::ring_in_scope(outside, scopes)
+    assert(current_key(filtered_out) == "none", "outside current is cleared")
+
+    // Without a scope the ring is unchanged.
+    let unchanged = scope::ring_in_scope(outside, empty)
+    assert(ring::ring_eq(unchanged, outside), "no scope means no filtering")
+
+    // Nested scopes must stay inside the active one.
+    match scope::enter_scope_in(scopes, arena, scope::modal_scope(inside)):
+        Ok(nested):
+            assert(scope::scope_stack_depth(nested) == 2, "nested scope depth")
+            assert(scope::scope_is_modal(nested), "innermost modal flag")
+            match scope::exit_scope(nested):
+                Ok(parent):
+                    assert(scope::scope_stack_depth(parent) == 1, "exit restores parent")
+                Err(e): panic("expected exit: {e}")
+        Err(e): panic("expected nested scope: {e}")
+
+    match scope::enter_scope_in(scopes, arena, scope::root_scope(child(root, 0))):
+        Ok(_): panic("a scope may not escape the active one")
+        Err(e): assert(e == "focus scope must be nested inside the active scope", "escape message")
+
+    match scope::enter_scope_in(scopes, arena, scope::root_scope(child(root, 7))):
+        Ok(_): panic("a scope needs a known widget")
+        Err(e): assert(e == "cannot enter a scope for an unknown widget", "unknown scope message")
+
+    // Duplicate scopes serialize as nested entries; the stack is a plain value.
+    let repeated = scope::enter_scope(scopes, scope::root_scope(panel))
+    assert(scope::scope_stack_depth(repeated) == 2, "duplicate scope entry is recorded")
+    assert(scope::scope_stack_depth(scopes) == 1, "original stack is untouched")

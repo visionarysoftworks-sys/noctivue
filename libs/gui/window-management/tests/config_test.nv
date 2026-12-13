@@ -1,0 +1,90 @@
+//! Configuration contract: defaults, validation, clamping setters, hints.
+
+import gui_widget_core::properties
+import config
+import hints
+import size
+
+fn expect_limits(value: Result<size::SizeLimits, String>) -> size::SizeLimits:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected limits: {e}")
+
+fn expect_size(value: Result<size::LogicalSize, String>) -> size::LogicalSize:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected size: {e}")
+
+fn expect_config(value: Result<config::WindowConfig, String>) -> config::WindowConfig:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected config: {e}")
+
+main():
+    let base = config::default_config("Demo")
+    assert(base.title == "Demo", "title")
+    assert(base.size.width == 800 && base.size.height == 600, "default size")
+    assert(base.resizable && base.decorations, "default flags")
+    assert(base.scale == 96, "default scale")
+    assert(hints::hint_count(base.hints) == 0, "no default hints")
+    match config::validate_config(base):
+        Ok(_): assert(true, "default config is valid")
+        Err(e): panic("default config must validate: {e}")
+
+    // Size setters clamp into the limits.
+    let bounds = expect_limits(size::limits(100, 50, 400, 300))
+    let limited = expect_config(config::with_limits(base, bounds))
+    let small = config::with_size(limited, expect_size(size::size(10, 1000)))
+    assert(small.size.width == 100, "width clamped up")
+    assert(small.size.height == 300, "height clamped down")
+    let large = config::with_size(limited, expect_size(size::size(1000, 1000)))
+    assert(large.size.width == 400 && large.size.height == 300, "both clamped down")
+
+    // Inverted limits are refused, leaving the caller with an error.
+    let inverted = size::SizeLimits {
+        minimum: expect_size(size::size(500, 500)),
+        maximum: expect_size(size::size(100, 100)),
+    }
+    match config::with_limits(base, inverted):
+        Ok(_): panic("inverted limits must fail")
+        Err(_): assert(true, "inverted limits refused")
+
+    // Scale is validated.
+    let hidpi = expect_config(config::with_scale(base, 144))
+    assert(hidpi.scale == 144, "scale set")
+    match config::with_scale(base, 47):
+        Ok(_): panic("low dpi must fail")
+        Err(_): assert(true, "low dpi refused")
+
+    // Flags are plain replacements.
+    assert(!config::with_resizable(base, false).resizable, "resizable off")
+    assert(!config::with_decorations(base, false).decorations, "decorations off")
+
+    // Hints are adapter data and merge deterministically.
+    let app = properties::custom_text_property("app-id", "noctivue")
+    let hinted = config::with_hint(base, app)
+    assert(hints::hint_count(hinted.hints) == 1, "one hint")
+    let replaced = config::with_hint(hinted, properties::custom_text_property("app-id", "other"))
+    assert(hints::hint_count(replaced.hints) == 1, "hint replaced in place")
+    match hints::text_hint(replaced.hints, properties::Custom):
+        Some(text): assert(text == "other", "hint value replaced")
+        None: panic("expected custom hint")
+
+    // A hand-built configuration that skips the setters is re-checked.
+    let out_of_range = size::LogicalSize { width: 1000, height: 1000 }
+    let hint_list = hints::empty_hints()
+    let invalid = config::WindowConfig {
+        title: "Bad",
+        size: out_of_range,
+        limits: bounds,
+        resizable: true,
+        decorations: true,
+        scale: 96,
+        hints: hint_list,
+    }
+    match config::validate_config(invalid):
+        Ok(_): panic("out-of-range config must fail")
+        Err(_): assert(true, "out-of-range config refused")
+
+    // Stable description.
+    assert(config::describe_config(base) == "Demo 800x600 @96dpi resizable decorations hints:none", "describe config")

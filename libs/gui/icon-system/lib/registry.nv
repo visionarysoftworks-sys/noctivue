@@ -1,0 +1,90 @@
+//! Icon definitions and the registration registry.
+//!
+//! A registry is an ordered list, not a map: registration preserves insertion
+//! order, duplicate names are rejected, and lookup is a deterministic scan.
+//! An `IconDefinition` names an abstract source (glyph, command, or asset id);
+//! choosing a concrete representation is the renderer's job.
+
+import names
+import optical
+
+export enum IconSource:
+    Glyph(String)
+    Command(String)
+    Asset(String)
+
+export struct IconDefinition:
+    id: names::IconId
+    source: IconSource
+    optical: optical::OpticalAlignment
+
+export struct IconRegistry:
+    entries: [IconDefinition]
+
+export fn icon_definition(id: names::IconId, source: IconSource, alignment: optical::OpticalAlignment) -> IconDefinition:
+    IconDefinition { id: id, source: source, optical: alignment }
+
+/// Kind name for errors and logs: `glyph`, `command`, or `asset`.
+export fn source_kind(source: IconSource) -> String:
+    match source:
+        Glyph(_): "glyph"
+        Command(_): "command"
+        Asset(_): "asset"
+
+/// The payload string (glyph text, command name, or asset id).
+export fn source_value(source: IconSource) -> String:
+    match source:
+        Glyph(value): value
+        Command(value): value
+        Asset(value): value
+
+/// Stable textual form: `glyph:★`, `command:star`, `asset:icons/star`.
+export fn describe_source(source: IconSource) -> String:
+    match source:
+        Glyph(value): "glyph:{value}"
+        Command(value): "command:{value}"
+        Asset(value): "asset:{value}"
+
+/// Structural equality; the variant prefix makes the textual form unique.
+export fn source_eq(a: IconSource, b: IconSource) -> Bool:
+    describe_source(a) == describe_source(b)
+
+export fn empty_registry() -> IconRegistry:
+    IconRegistry { entries: [] }
+
+export fn icon_count(registry: IconRegistry) -> Int:
+    registry.entries.length
+
+export fn find(registry: IconRegistry, id: names::IconId) -> Option<IconDefinition>:
+    var found: Option<IconDefinition> = None
+    for entry in registry.entries:
+        if names::icon_eq(entry.id, id):
+            if found == None:
+                found = Some(entry)
+    found
+
+/// Lookup with a specific unknown-name error.
+export fn lookup(registry: IconRegistry, id: names::IconId) -> Result<IconDefinition, String>:
+    match find(registry, id):
+        Some(definition): Ok(definition)
+        None: Err("unknown icon `{id.name}`")
+
+export fn has(registry: IconRegistry, id: names::IconId) -> Bool:
+    match find(registry, id):
+        Some(_): true
+        None: false
+
+/// Register one definition. Names are unique: the second registration fails.
+export fn register(registry: IconRegistry, definition: IconDefinition) -> Result<IconRegistry, String>:
+    match find(registry, definition.id):
+        Some(_): Err("duplicate icon `{definition.id.name}`")
+        None:
+            let entries = list_append_builtin(registry.entries, definition)
+            let updated = IconRegistry { entries: entries }; Ok(updated)
+
+/// Names in registration order.
+export fn registry_names(registry: IconRegistry) -> [String]:
+    var out: [String] = []
+    for entry in registry.entries:
+        out = list_append_builtin(out, names::icon_name(entry.id))
+    out

@@ -1,0 +1,114 @@
+//! Logical window sizes and closed minimum/maximum limits.
+//!
+//! A window size is a positive logical-pixel extent on each axis. Limits are a
+//! closed range per axis (`0 < minimum <= maximum`) and clamping is total:
+//! every operation returns a value inside the range instead of guessing.
+//! Nothing here knows about a renderer, a native handle, or a screen.
+
+export struct LogicalSize:
+    width: Int
+    height: Int
+
+export struct SizeLimits:
+    minimum: LogicalSize
+    maximum: LogicalSize
+
+/// Largest representable `Int`, used as the default maximum extent.
+export fn max_extent() -> Int:
+    9223372036854775807
+
+/// A positive logical size, or a specific error for the failing axis.
+export fn size(width: Int, height: Int) -> Result<LogicalSize, String>:
+    if width <= 0:
+        Err("window width must be positive")
+    else:
+        if height <= 0:
+            Err("window height must be positive")
+        else:
+            let value = LogicalSize { width: width, height: height }
+            Ok(value)
+
+export fn size_equal(a: LogicalSize, b: LogicalSize) -> Bool:
+    a.width == b.width && a.height == b.height
+
+export fn size_is_positive(value: LogicalSize) -> Bool:
+    value.width > 0 && value.height > 0
+
+/// Stable description for logs and tests: `800x600`.
+export fn size_describe(value: LogicalSize) -> String:
+    let width = "{value.width}"
+    let height = "{value.height}"
+    width + "x" + height
+
+/// Closed per-axis limits. Both extents must be positive and each maximum must
+/// not be below its minimum.
+export fn limits(min_width: Int, min_height: Int, max_width: Int, max_height: Int) -> Result<SizeLimits, String>:
+    if min_width <= 0 || min_height <= 0:
+        Err("window minimum size must be positive")
+    else:
+        if max_width < min_width || max_height < min_height:
+            Err("window maximum size must not be smaller than the minimum")
+        else:
+            let minimum = LogicalSize { width: min_width, height: min_height }
+            let maximum = LogicalSize { width: max_width, height: max_height }
+            let value = SizeLimits { minimum: minimum, maximum: maximum }
+            Ok(value)
+
+/// One by one up to the platform maximum: the permissive default.
+export fn default_limits() -> SizeLimits:
+    let maximum = max_extent()
+    let minimum = LogicalSize { width: 1, height: 1 }
+    let upper = LogicalSize { width: maximum, height: maximum }
+    SizeLimits { minimum: minimum, maximum: upper }
+
+export fn valid_limits(value: SizeLimits) -> Bool:
+    if value.minimum.width <= 0 || value.minimum.height <= 0:
+        false
+    else:
+        if value.maximum.width < value.minimum.width || value.maximum.height < value.minimum.height:
+            false
+        else:
+            true
+
+/// Re-check hand-built limits that skipped [`limits`].
+export fn require_limits(value: SizeLimits) -> Result<SizeLimits, String>:
+    if !valid_limits(value):
+        Err("window limits require positive extents and maximum >= minimum on each axis")
+    else:
+        Ok(value)
+
+export fn contains_size(value: SizeLimits, candidate: LogicalSize) -> Bool:
+    if candidate.width < value.minimum.width || candidate.width > value.maximum.width:
+        false
+    else:
+        if candidate.height < value.minimum.height || candidate.height > value.maximum.height:
+            false
+        else:
+            true
+
+fn clamp_extent(value: Int, minimum: Int, maximum: Int) -> Int:
+    var result = value
+    if result < minimum:
+        result = minimum
+    if result > maximum:
+        result = maximum
+    result
+
+/// Clamp each axis into the range. A candidate outside one axis only moves
+/// that axis.
+export fn clamp_window_size(value: SizeLimits, candidate: LogicalSize) -> LogicalSize:
+    let width = clamp_extent(candidate.width, value.minimum.width, value.maximum.width)
+    let height = clamp_extent(candidate.height, value.minimum.height, value.maximum.height)
+    LogicalSize { width: width, height: height }
+
+/// Clamp and reject an invalid candidate (a non-positive extent is a caller
+/// bug, not something to repair silently).
+export fn require_size_in_limits(value: SizeLimits, candidate: LogicalSize) -> Result<LogicalSize, String>:
+    if !valid_limits(value):
+        Err("window limits require positive extents and maximum >= minimum on each axis")
+    else:
+        if !size_is_positive(candidate):
+            Err("window size width and height must be positive")
+        else:
+            let clamped = clamp_window_size(value, candidate)
+            Ok(clamped)

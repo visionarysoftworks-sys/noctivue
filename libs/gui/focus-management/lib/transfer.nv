@@ -1,0 +1,107 @@
+//! Focus eligibility and transfer.
+//!
+//! Only an existing, enabled, visible, focusable widget may receive focus.
+//! Rejections are typed ([`FocusRejection`]) instead of being silently ignored,
+//! and applying a transfer updates the arena's flags deterministically: every
+//! other focused widget is blurred first, so at most one widget is focused.
+
+import gui_widget_core::composition
+import gui_widget_core::identity
+import gui_widget_core::state
+
+/// Why a widget cannot take focus.
+export enum FocusRejection:
+    Unknown()
+    Disabled()
+    Hidden()
+    NotFocusable()
+
+export fn rejection_name(rejection: FocusRejection) -> String:
+    match rejection:
+        Unknown: "unknown"
+        Disabled: "disabled"
+        Hidden: "hidden"
+        NotFocusable: "not-focusable"
+
+/// Stable message for logs and error values: `cannot focus widget `/0/1`: hidden`.
+export fn rejection_message(rejection: FocusRejection, id: identity::WidgetId) -> String:
+    let key = identity::id_key(id)
+    let reason = rejection_name(rejection)
+    "cannot focus widget `{key}`: {reason}"
+
+/// The widget's flags when it may take focus, otherwise the typed reason.
+export fn focus_eligibility(arena: composition::WidgetArena, id: identity::WidgetId) -> Result<state::WidgetFlags, FocusRejection>:
+    match composition::record(arena, id):
+        None: Err(Unknown)
+        Some(record):
+            if !record.flags.enabled:
+                Err(Disabled)
+            else:
+                if !record.flags.visible:
+                    Err(Hidden)
+                else:
+                    if !record.flags.focusable:
+                        Err(NotFocusable)
+                    else:
+                        Ok(record.flags)
+
+export fn can_focus(arena: composition::WidgetArena, id: identity::WidgetId) -> Bool:
+    match focus_eligibility(arena, id):
+        Ok(_): true
+        Err(_): false
+
+/// A validated transfer from an optional previous target to a new one. The
+/// `from` id is recorded for logs and adapters; it does not have to be focused
+/// or even present any more (focus can be stale after a subtree is removed).
+export struct FocusTransfer:
+    from: Option<identity::WidgetId>
+    to: identity::WidgetId
+
+/// Validate `to` and build the transfer value. `Err` carries why `to` cannot be
+/// focused; nothing is changed.
+export fn transfer(arena: composition::WidgetArena, from: Option<identity::WidgetId>, to: identity::WidgetId) -> Result<FocusTransfer, FocusRejection>:
+    match focus_eligibility(arena, to):
+        Err(reason): Err(reason)
+        Ok(_):
+            let change = FocusTransfer { from: from, to: to }
+            Ok(change)
+
+fn blur_if_focused(arena: composition::WidgetArena, id: identity::WidgetId) -> composition::WidgetArena:
+    match composition::flags_of(arena, id):
+        None: arena
+        Some(flags):
+            if flags.focused:
+                match composition::set_flags(arena, id, state::blur(flags)):
+                    Ok(next): next
+                    Err(_): arena
+            else:
+                arena
+
+/// Blur every focused widget, keeping all other flags. Deterministic and
+/// idempotent; the arena is otherwise unchanged.
+export fn blur_all(arena: composition::WidgetArena) -> composition::WidgetArena:
+    let ids = composition::preorder(arena)
+    var current = arena
+    for id in ids:
+        current = blur_if_focused(current, id)
+    current
+
+/// Validate `id`, blur every other focused widget, and focus `id`. The arena's
+/// structural invariants are preserved; an ineligible target is an error and
+/// leaves the caller's arena untouched (the value is rebuilt, never mutated).
+export fn focus_widget(arena: composition::WidgetArena, id: identity::WidgetId) -> Result<composition::WidgetArena, String>:
+    match focus_eligibility(arena, id):
+        Err(reason): Err(rejection_message(reason, id))
+        Ok(_):
+            let cleared = blur_all(arena)
+            match composition::flags_of(cleared, id):
+                None: Err("cannot focus an unknown widget")
+                Some(flags):
+                    match state::focus(flags):
+                        Err(e): Err(e)
+                        Ok(focused): composition::set_flags(cleared, id, focused)
+
+/// Apply an already validated transfer. Equivalent to [`focus_widget`] on the
+/// transfer target; the previous target is blurred by the same rule.
+export fn apply_transfer(arena: composition::WidgetArena, change: FocusTransfer) -> Result<composition::WidgetArena, String>:
+    focus_widget(arena, change.to)

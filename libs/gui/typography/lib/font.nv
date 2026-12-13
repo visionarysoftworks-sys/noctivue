@@ -1,0 +1,153 @@
+//! Font requests: family, style, weight, and size as validated values.
+//!
+//! Nothing here discovers, loads, or shapes a font. A `FontRequest` is a
+//! platform-free description that a renderer or a native adapter may consume.
+//! Weight is an integer in `1..=1000` (CSS numeric weights) and size is a
+//! positive integer in caller-defined logical units.
+
+export enum FontStyle:
+    Upright()
+    Italic()
+    Oblique()
+
+export fn style_name(style: FontStyle) -> String:
+    match style:
+        Upright: "upright"
+        Italic: "italic"
+        Oblique: "oblique"
+
+/// Parse a style name; `normal` is accepted as a synonym for `upright`.
+export fn style_from_name(name: String) -> Result<FontStyle, String>:
+    if name == "upright" || name == "normal":
+        Ok(Upright)
+    else:
+        if name == "italic":
+            Ok(Italic)
+        else:
+            if name == "oblique":
+                Ok(Oblique)
+            else:
+                Err("unknown font style `{name}`; expected upright, italic, or oblique")
+
+export fn style_eq(a: FontStyle, b: FontStyle) -> Bool:
+    match a:
+        Upright:
+            match b:
+                Upright: true
+                _: false
+        Italic:
+            match b:
+                Italic: true
+                _: false
+        Oblique:
+            match b:
+                Oblique: true
+                _: false
+
+/// True for italic and oblique styles.
+export fn style_is_slanted(style: FontStyle) -> Bool:
+    match style:
+        Upright: false
+        _: true
+
+/// Thinnest valid weight.
+export fn min_weight() -> Int:
+    1
+
+/// Heaviest valid weight.
+export fn max_weight() -> Int:
+    1000
+
+export fn normal_weight() -> Int:
+    400
+
+export fn bold_weight() -> Int:
+    700
+
+export fn weight_valid(weight: Int) -> Bool:
+    weight >= min_weight() && weight <= max_weight()
+
+/// The weight unchanged when valid, otherwise an error naming the range.
+export fn validate_weight(weight: Int) -> Result<Int, String>:
+    if weight_valid(weight):
+        Ok(weight)
+    else:
+        Err("font weight {weight} is outside 1..=1000")
+
+/// The size unchanged when positive, otherwise an error.
+export fn validate_size(size: Int) -> Result<Int, String>:
+    if size > 0:
+        Ok(size)
+    else:
+        Err("font size {size} must be positive")
+
+/// `normal` for 400, `bold` for 700, otherwise the numeric weight.
+export fn weight_name(weight: Int) -> String:
+    if weight == normal_weight():
+        "normal"
+    else:
+        if weight == bold_weight():
+            "bold"
+        else:
+            "{weight}"
+
+export struct FontRequest:
+    family: String
+    style: FontStyle
+    weight: Int
+    size: Int
+
+/// A validated request: non-empty family, weight in `1..=1000`, size > 0.
+export fn font_request(family: String, style: FontStyle, weight: Int, size: Int) -> Result<FontRequest, String>:
+    if family == "":
+        Err("font family must not be empty")
+    else:
+        let checked_weight = validate_weight(weight)?
+        let checked_size = validate_size(size)?
+        let request = FontRequest {
+            family: family,
+            style: style,
+            weight: checked_weight,
+            size: checked_size,
+        }
+        Ok(request)
+
+/// The platform-neutral default: `system-ui`, upright, 400, 14.
+export fn default_request() -> FontRequest:
+    FontRequest { family: "system-ui", style: Upright, weight: normal_weight(), size: 14 }
+
+/// Re-check a request built field by field (struct fields are public).
+export fn validate_request(request: FontRequest) -> Result<FontRequest, String>:
+    if request.family == "":
+        Err("font family must not be empty")
+    else:
+        let checked_weight = validate_weight(request.weight)?
+        let checked_size = validate_size(request.size)?
+        let checked = FontRequest {
+            family: request.family,
+            style: request.style,
+            weight: checked_weight,
+            size: checked_size,
+        }
+        Ok(checked)
+
+export fn request_with_family(request: FontRequest, family: String) -> Result<FontRequest, String>:
+    font_request(family, request.style, request.weight, request.size)
+
+export fn request_with_style(request: FontRequest, style: FontStyle) -> FontRequest:
+    FontRequest { family: request.family, style: style, weight: request.weight, size: request.size }
+
+export fn request_with_weight(request: FontRequest, weight: Int) -> Result<FontRequest, String>:
+    font_request(request.family, request.style, weight, request.size)
+
+export fn request_with_size(request: FontRequest, size: Int) -> Result<FontRequest, String>:
+    font_request(request.family, request.style, request.weight, size)
+
+export fn request_eq(a: FontRequest, b: FontRequest) -> Bool:
+    a.family == b.family && a.weight == b.weight && a.size == b.size && style_eq(a.style, b.style)
+
+/// Stable one-line form, e.g. `system-ui upright normal 14`.
+export fn describe_request(request: FontRequest) -> String:
+    let style = style_name(request.style)
+    let weight = weight_name(request.weight)
+    "{request.family} {style} {weight} {request.size}"

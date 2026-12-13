@@ -1,0 +1,14 @@
+//! `gui_typography` 0.0.1 public surface.
+//!
+//! One import exposes the typography namespaces: `font` (validated requests),
+//! `fallback` (deterministic family selection), `metrics` (pure estimates),
+//! `line_break` (measured-width wrapping), and `theme_adapter` (theme tokens to
+//! requests). Nothing here loads a platform font.
+
+import font
+import fallback
+import metrics
+import line_break
+import theme_adapter
+
+export *

@@ -1,0 +1,76 @@
+//! Focus order: arena pre-order, explicit order validation, lookup, and the
+//! stable order key.
+
+import gui_widget_core::composition
+import gui_widget_core::identity
+import gui_widget_core::semantics
+import gui_widget_core::state
+import order
+
+fn expect_arena(result: Result<composition::WidgetArena, String>) -> composition::WidgetArena:
+    match result:
+        Ok(arena): arena
+        Err(e): panic("expected arena: {e}")
+
+fn expect_id(result: Result<identity::WidgetId, String>) -> identity::WidgetId:
+    match result:
+        Ok(id): id
+        Err(e): panic("expected id: {e}")
+
+fn expect_order(result: Result<[identity::WidgetId], String>) -> [identity::WidgetId]:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected order: {e}")
+
+fn child(parent: identity::WidgetId, slot: Int) -> identity::WidgetId:
+    expect_id(identity::child_id(parent, slot))
+
+fn insert_button(arena: composition::WidgetArena, parent: identity::WidgetId, slot: Int) -> composition::WidgetArena:
+    match composition::insert(arena, Some(parent), slot, semantics::Button, [], state::interactive_flags()):
+        Ok(next): next
+        Err(e): panic("insert: {e}")
+
+fn build() -> composition::WidgetArena:
+    var arena = expect_arena(composition::insert_root(composition::empty_arena(), semantics::Generic, [], state::default_flags()))
+    let root = identity::root_id()
+    arena = insert_button(arena, root, 0)
+    arena = insert_button(arena, root, 1)
+    arena = insert_button(arena, child(root, 1), 0)
+    arena = insert_button(arena, child(root, 1), 1)
+    arena
+
+main():
+    let arena = build()
+    let ids = order::arena_order(arena)
+    assert(ids.length == 5, "preorder has every widget")
+    let key = order::order_key(ids)
+    assert(key == "/,/0,/1,/1/0,/1/1", "preorder is lexicographic path order")
+
+    // Deterministic: the same arena always yields the same order.
+    let again = order::order_key(order::arena_order(arena))
+    assert(again == key, "order is deterministic")
+
+    let target = child(child(identity::root_id(), 1), 0)
+    assert(order::order_index(ids, target) == 3, "index of /1/0")
+    assert(order::order_contains(ids, target), "contains /1/0")
+    let missing = child(identity::root_id(), 7)
+    assert(order::order_index(ids, missing) == 0 - 1, "missing index is -1")
+    assert(!order::order_contains(ids, missing), "does not contain /7")
+
+    // Explicit orders are validated copies.
+    let explicit = expect_order(order::explicit_order([target, identity::root_id()]))
+    assert(explicit.length == 2, "explicit length")
+    assert(order::order_key(explicit) == "/1/0,/", "explicit preserves caller order")
+
+    match order::explicit_order([target, target]):
+        Ok(_): panic("duplicate ids must be rejected")
+        Err(e): assert(e == "focus order contains a duplicate widget id", "duplicate message")
+
+    // Stable key round trip.
+    let parsed = expect_order(order::parse_order_key(key))
+    assert(order::order_key(parsed) == key, "order key round trip")
+    let empty = expect_order(order::parse_order_key(""))
+    assert(empty.length == 0, "empty key parses to an empty order")
+    match order::parse_order_key("not-an-id"):
+        Ok(_): panic("invalid key must be rejected")
+        Err(e): assert(e.length > 0, "invalid key has a message")

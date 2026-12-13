@@ -1,0 +1,70 @@
+//! Resolution: a request plus a catalog plus a theme become an abstract icon.
+//!
+//! Resolution never draws. It picks the definition's abstract source
+//! (glyph/command/asset id), resolves the tint (a theme token or an explicit
+//! color), and merges the icon's designed optical alignment with the
+//! request's. A renderer consumes `IconResolution` and chooses the actual
+//! representation.
+
+import gui_theme_engine::color
+import gui_theme_engine::resolve as theme_resolve
+import gui_theme_engine::theme
+import catalog
+import names
+import optical
+import registry
+import request
+
+export struct IconResolution:
+    icon: names::IconId
+    size: Int
+    tint: color::Color
+    source: registry::IconSource
+    optical: optical::OpticalAlignment
+
+/// Resolve a tint: token tints go through the theme, explicit colors pass
+/// through unchanged. Missing or non-color tokens are theme errors.
+export fn resolve_tint(tint: request::IconTint, value: theme::Theme) -> Result<color::Color, String>:
+    match request::tint_token(tint):
+        Some(name): theme_resolve::resolve_color(value, name)
+        None:
+            match request::tint_color(tint):
+                Some(explicit): Ok(explicit)
+                None: Err("icon tint has neither a token nor a color")
+
+/// Resolve one icon's definition from a catalog.
+export fn resolve_icon(icons: catalog::IconCatalog, id: names::IconId) -> Result<registry::IconDefinition, String>:
+    catalog::catalog_lookup(icons, id)
+
+/// Resolve one icon to its stable abstract source description.
+export fn resolve_source(icons: catalog::IconCatalog, id: names::IconId) -> Result<String, String>:
+    match catalog::catalog_lookup(icons, id):
+        Err(e): Err(e)
+        Ok(definition): Ok(registry::describe_source(definition.source))
+
+/// Resolve a full request. Unknown icons, missing tokens, and non-color tints
+/// are errors; the first failure wins in that fixed order.
+export fn resolve_request(icons: catalog::IconCatalog, req: request::IconRequest, value: theme::Theme) -> Result<IconResolution, String>:
+    match catalog::catalog_lookup(icons, req.icon):
+        Err(e): Err(e)
+        Ok(definition):
+            match resolve_tint(req.tint, value):
+                Err(e): Err(e)
+                Ok(tint_color):
+                    let merged = optical::combine(definition.optical, req.optical)
+                    let resolution = IconResolution {
+    icon: definition.id,
+    size: req.size,
+    tint: tint_color,
+    source: definition.source,
+    optical: merged,
+}
+                    Ok(resolution)
+
+/// Stable summary for logs and tests:
+/// `star size=16 tint=#286edc source=glyph:★ optical=0,0`.
+export fn describe_resolution(resolution: IconResolution) -> String:
+    let name = names::icon_name(resolution.icon); let tint_hex = color::to_hex(resolution.tint)
+    let source = registry::describe_source(resolution.source)
+    let alignment = optical::describe(resolution.optical)
+    "{name} size={resolution.size} tint={tint_hex} source={source} optical={alignment}"

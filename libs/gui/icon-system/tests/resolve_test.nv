@@ -1,0 +1,110 @@
+//! Resolution contract: catalog lookup, theme tint resolution, optical merge.
+
+import gui_theme_engine::color
+import gui_theme_engine::resolve as theme_resolve
+import gui_theme_engine::theme
+import catalog
+import names
+import optical
+import registry
+import request
+import resolve
+
+fn expect_id(name: String) -> names::IconId:
+    match names::icon_id(name):
+        Ok(id): id
+        Err(e): panic("expected `{name}`: {e}")
+
+fn expect_tint(name: String) -> request::IconTint:
+    match request::token_tint(name):
+        Ok(tint): tint
+        Err(e): panic("expected tint `{name}`: {e}")
+
+fn expect_rgb(red: Int, green: Int, blue: Int) -> color::Color:
+    match color::rgb(red, green, blue):
+        Ok(value): value
+        Err(e): panic("expected color: {e}")
+
+fn expect_theme_color(value: theme::Theme, name: String) -> color::Color:
+    match theme_resolve::resolve_color(value, name):
+        Ok(c): c
+        Err(e): panic("expected token `{name}`: {e}")
+
+fn expect_request(id: names::IconId, size: Int, tint: request::IconTint) -> request::IconRequest:
+    match request::icon_request(id, size, tint):
+        Ok(value): value
+        Err(e): panic("expected request: {e}")
+
+fn build_catalog() -> catalog::IconCatalog:
+    var icons = registry::empty_registry(); let star = expect_id("star")
+    let star_optical = optical::optical_alignment(1, -1); let star_source = registry::Glyph("★")
+    let star_definition = registry::icon_definition(star, star_source, star_optical)
+    match registry::register(icons, star_definition):
+        Ok(updated):
+            icons = updated
+        Err(e):
+            panic("register star: {e}")
+    let check = expect_id("check"); let check_optical = optical::centered()
+    let check_source = registry::Asset("icons/check")
+    let check_definition = registry::icon_definition(check, check_source, check_optical)
+    match registry::register(icons, check_definition):
+        Ok(updated):
+            icons = updated
+        Err(e):
+            panic("register check: {e}")
+    catalog::catalog_from_registry(icons)
+
+main():
+    let icons = build_catalog(); let light = theme::light_theme(); let star = expect_id("star")
+    let accent = expect_tint("color.accent")
+    // Tint resolution: token tints use the theme, colors pass through.
+    let expected_accent = expect_theme_color(light, "color.accent")
+    match resolve::resolve_tint(accent, light):
+        Ok(value): assert(color::color_eq(value, expected_accent), "token tint resolves")
+        Err(e): panic("resolve accent: {e}")
+    let red = expect_rgb(255, 0, 0); let red_tint = request::color_tint(red)
+    match resolve::resolve_tint(red_tint, light):
+        Ok(value): assert(color::color_eq(value, red), "explicit tint passes through")
+        Err(e): panic("resolve red: {e}")
+    // Missing and non-color tokens are theme errors.
+    let missing_tint = expect_tint("color.missing")
+    match resolve::resolve_tint(missing_tint, light):
+        Ok(_): panic("missing token must fail")
+        Err(e): assert(e == "theme `light` has no token `color.missing`", "missing token error")
+    let length_tint = expect_tint("spacing.md")
+    match resolve::resolve_tint(length_tint, light):
+        Ok(_): panic("length token must fail")
+        Err(e): assert(e == "token `spacing.md` is a length, not a color", "wrong kind error")
+    // Full request: definition optical (1,-1) plus request nudge (0,2).
+    let base_request = expect_request(star, 16, accent)
+    let nudged_request = request::with_optical(base_request, optical::optical_alignment(0, 2))
+    match resolve::resolve_request(icons, nudged_request, light):
+        Ok(resolution):
+            assert(resolution.size == 16, "size")
+            assert(names::icon_eq(resolution.icon, star), "icon")
+            assert(color::color_eq(resolution.tint, expected_accent), "tint")
+            assert(registry::describe_source(resolution.source) == "glyph:★", "source")
+            assert(optical::describe(resolution.optical) == "1,1", "optical merge")
+            let accent_hex = color::to_hex(expected_accent)
+            let described = resolve::describe_resolution(resolution)
+            assert(
+    described == "star size=16 tint={accent_hex} source=glyph:★ optical=1,1",
+    "stable description",
+)
+        Err(e): panic("resolve request: {e}")
+    // Unknown icons fail first, before tint resolution.
+    let missing = expect_id("missing")
+    let unknown_request = expect_request(missing, 16, missing_tint)
+    match resolve::resolve_request(icons, unknown_request, light):
+        Ok(_): panic("unknown icon must fail")
+        Err(e): assert(e == "unknown icon `missing`", "unknown icon first")
+    // Source-only resolution.
+    match resolve::resolve_source(icons, star):
+        Ok(description): assert(description == "glyph:★", "source description")
+        Err(e): panic("resolve source: {e}")
+    match resolve::resolve_source(icons, missing):
+        Ok(_): panic("unknown source must fail")
+        Err(e): assert(e == "unknown icon `missing`", "unknown source error")
+    match resolve::resolve_icon(icons, star):
+        Ok(definition): assert(optical::describe(definition.optical) == "1,-1", "definition optical")
+        Err(e): panic("resolve icon: {e}")

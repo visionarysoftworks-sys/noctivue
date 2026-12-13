@@ -1,0 +1,72 @@
+//! Deterministic icon catalog.
+//!
+//! A catalog is the registry snapshot sorted by icon name. Sorting is the
+//! only ordering rule, so two catalogs built from the same definitions always
+//! agree regardless of registration order, and lookups/errors are stable.
+
+import names
+import registry
+
+export struct IconCatalog:
+    entries: [registry::IconDefinition]
+
+fn string_less(a: String, b: String) -> Bool:
+    let a_length = a.length; let b_length = b.length; var i = 0; var decided = false
+    var result = false
+    while i < a_length && i < b_length && !decided:
+        if a[i] != b[i]:
+            result = a[i] < b[i]; decided = true
+        i = i + 1
+    if decided:
+        result
+    else:
+        a_length < b_length
+
+fn insert_sorted(entries: [registry::IconDefinition], definition: registry::IconDefinition) -> [registry::IconDefinition]:
+    var out: [registry::IconDefinition] = []; var inserted = false
+    for existing in entries:
+        if !inserted && string_less(definition.id.name, existing.id.name):
+            out = list_append_builtin(out, definition); inserted = true
+        out = list_append_builtin(out, existing)
+    if !inserted:
+        out = list_append_builtin(out, definition)
+    out
+
+fn sorted(entries: [registry::IconDefinition]) -> [registry::IconDefinition]:
+    var out: [registry::IconDefinition] = []
+    for entry in entries:
+        out = insert_sorted(out, entry)
+    out
+
+/// Snapshot a registry in ascending name order.
+export fn catalog_from_registry(icons: registry::IconRegistry) -> IconCatalog:
+    let entries = sorted(icons.entries); IconCatalog { entries: entries }
+
+export fn catalog_count(catalog: IconCatalog) -> Int:
+    catalog.entries.length
+
+/// Names in deterministic (ascending) order.
+export fn catalog_names(catalog: IconCatalog) -> [String]:
+    var out: [String] = []
+    for entry in catalog.entries:
+        out = list_append_builtin(out, names::icon_name(entry.id))
+    out
+
+export fn catalog_find(catalog: IconCatalog, id: names::IconId) -> Option<registry::IconDefinition>:
+    var found: Option<registry::IconDefinition> = None
+    for entry in catalog.entries:
+        if names::icon_eq(entry.id, id):
+            if found == None:
+                found = Some(entry)
+    found
+
+/// Lookup with a specific unknown-name error.
+export fn catalog_lookup(catalog: IconCatalog, id: names::IconId) -> Result<registry::IconDefinition, String>:
+    match catalog_find(catalog, id):
+        Some(definition): Ok(definition)
+        None: Err("unknown icon `{id.name}`")
+
+export fn catalog_has(catalog: IconCatalog, id: names::IconId) -> Bool:
+    match catalog_find(catalog, id):
+        Some(_): true
+        None: false

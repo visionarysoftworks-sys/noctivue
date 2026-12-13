@@ -1,0 +1,16 @@
+//! `gui_icon_system` 0.0.1 public surface.
+//!
+//! One import exposes the icon namespaces: `names`, `optical`, `registry`,
+//! `catalog`, `request`, `resolve`, and `widgets`.
+//! Nothing here assumes a renderer; an icon resolution is abstract data
+//! (glyph text, command name, or asset id) that a renderer interprets.
+
+import names
+import optical
+import registry
+import catalog
+import request
+import resolve
+import widgets
+
+export *

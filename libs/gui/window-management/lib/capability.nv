@@ -1,0 +1,149 @@
+//! Adapter capability reporting and explicit refusal.
+//!
+//! A platform adapter reports what it can actually do; window configuration is
+//! negotiated against that report instead of assuming a desktop. Unsupported
+//! requests fail with a named error, never a silent downgrade.
+
+import config
+import scale
+
+export enum WindowCapability:
+    Resizable()
+    Decorations()
+    HighDpi()
+    MultipleWindows()
+    Transparency()
+    AlwaysOnTop()
+    Fullscreen()
+    CustomTitleBar()
+
+export struct WindowCapabilities:
+    supported: [WindowCapability]
+
+export struct AdapterProfile:
+    name: String
+    capabilities: WindowCapabilities
+
+fn contains_capability(items: [WindowCapability], capability: WindowCapability) -> Bool:
+    var found = false
+    for item in items:
+        if item == capability:
+            found = true
+    found
+
+/// Build a capability set; duplicates are removed and first-seen order kept.
+export fn capabilities(items: [WindowCapability]) -> WindowCapabilities:
+    var out: [WindowCapability] = []
+    for item in items:
+        if !contains_capability(out, item):
+            out = list_append_builtin(out, item)
+    WindowCapabilities { supported: out }
+
+/// Nothing but the mandatory baseline.
+export fn no_capabilities() -> WindowCapabilities:
+    capabilities([])
+
+/// The common desktop baseline: fixed or resizable decorated windows.
+export fn basic_capabilities() -> WindowCapabilities:
+    capabilities([Resizable, Decorations])
+
+/// Every capability this contract names.
+export fn desktop_capabilities() -> WindowCapabilities:
+    capabilities([
+        Resizable,
+        Decorations,
+        HighDpi,
+        MultipleWindows,
+        Transparency,
+        AlwaysOnTop,
+        Fullscreen,
+        CustomTitleBar,
+    ])
+
+export fn supports(caps: WindowCapabilities, capability: WindowCapability) -> Bool:
+    contains_capability(caps.supported, capability)
+
+export fn capability_name(capability: WindowCapability) -> String:
+    match capability:
+        Resizable: "resizable"
+        Decorations: "decorations"
+        HighDpi: "high-dpi"
+        MultipleWindows: "multiple-windows"
+        Transparency: "transparency"
+        AlwaysOnTop: "always-on-top"
+        Fullscreen: "fullscreen"
+        CustomTitleBar: "custom-title-bar"
+
+export fn capability_from_name(name: String) -> Result<WindowCapability, String>:
+    if name == "resizable":
+        Ok(Resizable)
+    else:
+        if name == "decorations":
+            Ok(Decorations)
+        else:
+            if name == "high-dpi":
+                Ok(HighDpi)
+            else:
+                if name == "multiple-windows":
+                    Ok(MultipleWindows)
+                else:
+                    if name == "transparency":
+                        Ok(Transparency)
+                    else:
+                        if name == "always-on-top":
+                            Ok(AlwaysOnTop)
+                        else:
+                            if name == "fullscreen":
+                                Ok(Fullscreen)
+                            else:
+                                if name == "custom-title-bar":
+                                    Ok(CustomTitleBar)
+                                else:
+                                    Err("unknown window capability `{name}`")
+
+/// Comma-separated capability names, or `none`.
+export fn describe_capabilities(caps: WindowCapabilities) -> String:
+    if caps.supported.length == 0:
+        "none"
+    else:
+        var out = ""
+        for item in caps.supported:
+            let name = capability_name(item)
+            if out == "":
+                out = name
+            else:
+                out = out + "," + name
+        out
+
+export fn adapter_profile(name: String, caps: WindowCapabilities) -> AdapterProfile:
+    AdapterProfile { name: name, capabilities: caps }
+
+/// Require one capability, returning the set unchanged on success.
+export fn require_capability(caps: WindowCapabilities, capability: WindowCapability) -> Result<WindowCapabilities, String>:
+    if supports(caps, capability):
+        Ok(caps)
+    else:
+        let name = capability_name(capability)
+        Err("window capability `{name}` is not supported by this adapter")
+
+/// Reject a configuration the adapter cannot honor, then re-validate it.
+/// Requesting a feature is always explicit: no flag is silently flipped.
+export fn negotiate_config(value: config::WindowConfig, caps: WindowCapabilities) -> Result<config::WindowConfig, String>:
+    if value.decorations && !supports(caps, Decorations):
+        Err("window decorations are not supported by this adapter")
+    else:
+        if value.resizable && !supports(caps, Resizable):
+            Err("resizable windows are not supported by this adapter")
+        else:
+            if value.scale != scale::reference_dpi() && !supports(caps, HighDpi):
+                Err("high-dpi scaling is not supported by this adapter")
+            else:
+                config::validate_config(value)
+
+/// The scale an adapter can actually honor: the requested scale with high-DPI
+/// support, otherwise the reference density.
+export fn effective_scale(value: config::WindowConfig, caps: WindowCapabilities) -> Int:
+    if supports(caps, HighDpi):
+        value.scale
+    else:
+        scale::reference_dpi()

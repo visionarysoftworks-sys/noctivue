@@ -1,0 +1,84 @@
+//! Greedy line breaking by measured width.
+//!
+//! Measurement is `metrics`' pure estimate, so breaking is deterministic and
+//! platform-free. Words break at spaces or tabs; a word wider than the limit is
+//! hard-broken by characters so every line makes progress. Explicit newlines
+//! always start a new line, and an empty paragraph stays an empty line.
+
+import font
+import metrics
+import text
+
+fn break_word(word: String, request: font::FontRequest, max_width: Int) -> [String]:
+    var chunks: [String] = []
+    var current = ""
+    var index = 0
+    var remaining = word.length
+    while remaining > 0:
+        let c = word[index]
+        let encoded = "{c}"
+        let candidate = current + encoded
+        if current != "" && metrics::text_width(candidate, request) > max_width:
+            chunks = list_append_builtin(chunks, current)
+            current = encoded
+        else:
+            current = candidate
+        remaining = remaining - encoded.length
+        index = index + 1
+    if current != "":
+        chunks = list_append_builtin(chunks, current)
+    chunks
+
+fn break_paragraph(paragraph: String, request: font::FontRequest, max_width: Int) -> [String]:
+    let words = text::split_words(paragraph)
+    if words.length == 0:
+        [""]
+    else:
+        var lines: [String] = []
+        var current = ""
+        for word in words:
+            for chunk in break_word(word, request, max_width):
+                if current == "":
+                    current = chunk
+                else:
+                    let candidate = current + " " + chunk
+                    if metrics::text_width(candidate, request) <= max_width:
+                        current = candidate
+                    else:
+                        lines = list_append_builtin(lines, current)
+                        current = chunk
+        list_append_builtin(lines, current)
+
+/// Break text into lines no wider than `max_width`, except a single character
+/// that is wider on its own. Always returns at least one line.
+export fn break_lines(
+    value: String,
+    request: font::FontRequest,
+    max_width: Int,
+) -> Result<[String], String>:
+    if max_width <= 0:
+        Err("line width must be positive, got {max_width}")
+    else:
+        var out: [String] = []
+        for paragraph in text::split_on(value, '\n'):
+            for line in break_paragraph(paragraph, request, max_width):
+                out = list_append_builtin(out, line)
+        Ok(out)
+
+/// Metrics of the wrapped text: widest resulting line, total height, and line
+/// count. The width is measured after breaking, so it never exceeds
+/// `max_width` unless a single character is wider on its own.
+export fn measure_wrapped(
+    value: String,
+    request: font::FontRequest,
+    max_width: Int,
+) -> Result<metrics::TextMetrics, String>:
+    let lines = break_lines(value, request, max_width)?
+    var widest = 0
+    for line in lines:
+        let width = metrics::text_width(line, request)
+        if width > widest:
+            widest = width
+    let height = metrics::height_for_lines(request, lines.length)
+    let result = metrics::TextMetrics { width: widest, height: height, line_count: lines.length }
+    Ok(result)

@@ -1,0 +1,76 @@
+//! Minimal focus-management usage: build a small widget arena, walk a focus
+//! ring with Tab and Shift+Tab, enter a focus scope, and print the stable keys.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import gui_event_routing::event
+import gui_widget_core::composition
+import gui_widget_core::identity
+import gui_widget_core::semantics
+import gui_widget_core::state
+import ring
+import scope
+import serialize
+import traversal
+
+fn expect_arena(result: Result<composition::WidgetArena, String>) -> composition::WidgetArena:
+    match result:
+        Ok(arena): arena
+        Err(e): panic("expected arena: {e}")
+
+fn expect_id(result: Result<identity::WidgetId, String>) -> identity::WidgetId:
+    match result:
+        Ok(id): id
+        Err(e): panic("expected id: {e}")
+
+fn expect_event(result: Result<event::Event, String>) -> event::Event:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected event: {e}")
+
+fn expect_ring(result: Result<ring::FocusRing, String>) -> ring::FocusRing:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected ring: {e}")
+
+fn child(parent: identity::WidgetId, slot: Int) -> identity::WidgetId:
+    expect_id(identity::child_id(parent, slot))
+
+fn insert_button(arena: composition::WidgetArena, parent: identity::WidgetId, slot: Int) -> composition::WidgetArena:
+    match composition::insert(arena, Some(parent), slot, semantics::Button, [], state::interactive_flags()):
+        Ok(next): next
+        Err(e): panic("insert: {e}")
+
+fn main():
+    var arena = expect_arena(composition::insert_root(composition::empty_arena(), semantics::Generic, [], state::default_flags()))
+    let root = identity::root_id()
+    arena = insert_button(arena, root, 0)
+    arena = insert_button(arena, root, 1)
+    let panel = child(root, 1)
+    arena = insert_button(arena, panel, 0)
+    arena = insert_button(arena, panel, 1)
+
+    var focus = ring::ring_from_arena(arena)
+    let tab = expect_event(event::key_down("Tab", event::no_modifiers()))
+    focus = expect_ring(traversal::traverse(focus, arena, tab))
+    focus = expect_ring(traversal::traverse(focus, arena, tab))
+    focus = expect_ring(traversal::traverse(focus, arena, tab))
+    focus = expect_ring(traversal::traverse(focus, arena, tab))
+    let forward = serialize::ring_key(focus)
+    println("tab x4: {forward}")
+
+    let shift_tab = expect_event(event::key_down("Tab", event::modifier_flags(true, false, false, false)))
+    focus = expect_ring(traversal::traverse(focus, arena, shift_tab))
+    let backward = serialize::ring_key(focus)
+    println("shift+tab: {backward}")
+
+    var scopes = scope::empty_scope_stack()
+    scopes = scope::enter_scope(scopes, scope::root_scope(panel))
+    let scoped = scope::ring_in_scope(focus, scopes)
+    let scoped_key = serialize::ring_key(scoped)
+    println("scoped ring: {scoped_key}")
+    let scope_key = serialize::scope_stack_key(scopes)
+    println("scopes: {scope_key}")
+
+    let next_in_scope = expect_ring(ring::ring_next(scoped, arena))
+    let wrapped = serialize::ring_key(next_in_scope)
+    println("scoped next: {wrapped}")

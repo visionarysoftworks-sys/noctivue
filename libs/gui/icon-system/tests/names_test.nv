@@ -1,0 +1,51 @@
+//! Icon identifier contract: strict names, stable identity, no unvalidated ids.
+
+import names
+
+fn expect_invalid(name: String):
+    match names::validate_name(name):
+        Ok(_): panic("expected `{name}` to be invalid")
+        Err(e): assert(e != "", "invalid name reports an error")
+
+fn expect_valid(name: String) -> names::IconId:
+    match names::icon_id(name):
+        Ok(id): id
+        Err(e): panic("expected `{name}` to be valid: {e}")
+
+main():
+    // Valid shapes: single words, dotted, dashed, underscored, digits after
+    // the first letter.
+    assert(names::max_name_length() == 64, "max name length")
+    let star = expect_valid("star"); assert(names::icon_name(star) == "star", "round trip")
+    let dotted = expect_valid("arrow.left")
+    assert(names::icon_name(dotted) == "arrow.left", "dotted round trip")
+    let dashed = expect_valid("media-play")
+    assert(names::icon_name(dashed) == "media-play", "dashed round trip")
+    let underscored = expect_valid("status_ok")
+    assert(names::icon_name(underscored) == "status_ok", "underscored round trip")
+    let digits = expect_valid("check2")
+    assert(names::icon_name(digits) == "check2", "digits round trip")
+    // Invalid shapes.
+    expect_invalid("")
+    expect_invalid("Star"); expect_invalid("1star"); expect_invalid("-star")
+    expect_invalid("star-"); expect_invalid("star..left"); expect_invalid("star left")
+    expect_invalid("star/two"); expect_invalid("star:two"); expect_invalid("stär")
+    // Length boundary: 64 is accepted, 65 is not.
+    var long_name = ""
+    var i = 0
+    while i < 64:
+        long_name = long_name + "a"; i = i + 1
+    let boundary = expect_valid(long_name)
+    assert(names::icon_name(boundary) == long_name, "64 characters accepted")
+    let too_long = long_name + "a"; expect_invalid(too_long)
+    // Identity is structural: equal names are equal ids, never aliases.
+    let star_again = expect_valid("star")
+    assert(names::icon_eq(star, star_again), "equal names are equal ids")
+    assert(!names::icon_eq(star, dotted), "different names differ")
+    // The error message names the offending value.
+    match names::validate_name("Star"):
+        Ok(_): panic("uppercase must fail")
+        Err(e): assert(e == "icon name must start with a lowercase letter, got `Star`", "first-letter error")
+    match names::validate_name("star..left"):
+        Ok(_): panic("empty segment must fail")
+        Err(e): assert(e == "icon name `star..left` has consecutive separators", "separator error")

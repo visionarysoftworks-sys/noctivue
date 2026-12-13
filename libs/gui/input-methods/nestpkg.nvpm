@@ -1,0 +1,9 @@
+package:
+    name: gui_input_methods
+    version: 0.0.1
+    description: IME composition state with validated caret and selection ranges, commit and cancellation handling, platform capability reporting, and mapping from normalized text/key events for the Noctivue GUI feature libraries; no renderer assumptions.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue
+dependencies:
+    gui_event_routing: =0.0.1
+    gui_widget_core: =0.0.2

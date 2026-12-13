@@ -1,0 +1,137 @@
+//! DPI and scale conversion: logical pixels <-> physical pixels.
+//!
+//! The reference density is 96 logical pixels per inch (the same default as
+//! `gui_event_routing::event`). Conversion is integer-only, rounds half up, and
+//! checks multiplication *before* it runs: a huge size returns `Err` instead of
+//! wrapping around. Accepted DPI is the event-routing range, 48..768.
+
+import gui_event_routing::event
+import size
+
+/// Reference density (96 logical pixels per inch).
+export fn reference_dpi() -> Int:
+    event::default_dpi()
+
+/// Largest representable `Int`.
+fn max_int() -> Int:
+    9223372036854775807
+
+fn checked_multiply(first: Int, second: Int) -> Result<Int, String>:
+    if first < 0 || second < 0:
+        Err("scale arithmetic requires non-negative values")
+    else:
+        if first == 0 || second == 0:
+            Ok(0)
+        else:
+            if first > max_int() / second:
+                Err("integer multiplication overflow")
+            else:
+                Ok(first * second)
+
+/// Round `numerator / denominator` half up. Both must be non-negative and the
+/// denominator positive.
+export fn round_divide(numerator: Int, denominator: Int) -> Result<Int, String>:
+    if numerator < 0:
+        Err("rounding requires a non-negative numerator")
+    else:
+        if denominator <= 0:
+            Err("rounding requires a positive denominator")
+        else:
+            let quotient = numerator / denominator
+            let remainder = numerator % denominator
+            match checked_multiply(remainder, 2):
+                Err(error): Err(error)
+                Ok(doubled):
+                    if doubled >= denominator:
+                        Ok(quotient + 1)
+                    else:
+                        Ok(quotient)
+
+/// The DPI range is owned by event-routing so resize events and window setup
+/// agree; this re-checks it for hand-built configurations.
+export fn validate_dpi(dpi: Int) -> Result<Int, String>:
+    let minimum = event::min_dpi()
+    let maximum = event::max_dpi()
+    if dpi < minimum || dpi > maximum:
+        Err("window scale dpi must be between {minimum} and {maximum}")
+    else:
+        Ok(dpi)
+
+/// Clamp a reported DPI into the accepted range (for adapters that report a
+/// value outside the contract). Configuration still validates strictly.
+export fn clamp_dpi(dpi: Int) -> Int:
+    let minimum = event::min_dpi()
+    let maximum = event::max_dpi()
+    var result = dpi
+    if result < minimum:
+        result = minimum
+    if result > maximum:
+        result = maximum
+    result
+
+/// Scale as a rounded percentage: 96 -> 100, 144 -> 150.
+export fn scale_percent(dpi: Int) -> Result<Int, String>:
+    match validate_dpi(dpi):
+        Err(error): Err(error)
+        Ok(valid):
+            match checked_multiply(valid, 100):
+                Err(error): Err(error)
+                Ok(scaled): round_divide(scaled, event::default_dpi())
+
+/// Human-readable scale: `150%`.
+export fn scale_text(dpi: Int) -> Result<String, String>:
+    match scale_percent(dpi):
+        Err(error): Err(error)
+        Ok(percent):
+            let text = "{percent}%"
+            Ok(text)
+
+/// Inverse of [`scale_percent`], validated.
+export fn dpi_from_scale_percent(percent: Int) -> Result<Int, String>:
+    if percent <= 0:
+        Err("scale percent must be positive")
+    else:
+        match checked_multiply(percent, event::default_dpi()):
+            Err(error): Err(error)
+            Ok(scaled):
+                match round_divide(scaled, 100):
+                    Err(error): Err(error)
+                    Ok(dpi): validate_dpi(dpi)
+
+fn to_physical_extent(extent: Int, dpi: Int) -> Result<Int, String>:
+    match checked_multiply(extent, dpi):
+        Err(error): Err(error)
+        Ok(scaled): round_divide(scaled, event::default_dpi())
+
+fn to_logical_extent(extent: Int, dpi: Int) -> Result<Int, String>:
+    match checked_multiply(extent, event::default_dpi()):
+        Err(error): Err(error)
+        Ok(scaled): round_divide(scaled, dpi)
+
+/// Logical size -> physical pixels at `dpi`, rounded per axis.
+export fn logical_to_physical(value: size::LogicalSize, dpi: Int) -> Result<size::LogicalSize, String>:
+    match validate_dpi(dpi):
+        Err(error): Err(error)
+        Ok(valid):
+            match to_physical_extent(value.width, valid):
+                Err(error): Err(error)
+                Ok(width):
+                    match to_physical_extent(value.height, valid):
+                        Err(error): Err(error)
+                        Ok(height):
+                            let result = size::LogicalSize { width: width, height: height }
+                            Ok(result)
+
+/// Physical pixels -> logical size at `dpi`, rounded per axis.
+export fn physical_to_logical(value: size::LogicalSize, dpi: Int) -> Result<size::LogicalSize, String>:
+    match validate_dpi(dpi):
+        Err(error): Err(error)
+        Ok(valid):
+            match to_logical_extent(value.width, valid):
+                Err(error): Err(error)
+                Ok(width):
+                    match to_logical_extent(value.height, valid):
+                        Err(error): Err(error)
+                        Ok(height):
+                            let result = size::LogicalSize { width: width, height: height }
+                            Ok(result)

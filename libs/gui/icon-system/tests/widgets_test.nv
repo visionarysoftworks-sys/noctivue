@@ -1,0 +1,64 @@
+//! Widget projection: an icon request becomes widget-core properties.
+
+import gui_widget_core::properties
+import gui_theme_engine::color
+import names
+import optical
+import request
+import widgets
+
+fn expect_id(name: String) -> names::IconId:
+    match names::icon_id(name):
+        Ok(id): id
+        Err(e): panic("expected `{name}`: {e}")
+
+fn expect_tint(name: String) -> request::IconTint:
+    match request::token_tint(name):
+        Ok(tint): tint
+        Err(e): panic("expected tint `{name}`: {e}")
+
+fn expect_rgb(red: Int, green: Int, blue: Int) -> color::Color:
+    match color::rgb(red, green, blue):
+        Ok(value): value
+        Err(e): panic("expected color: {e}")
+
+fn expect_request_aligned(id: names::IconId, size: Int, tint: request::IconTint, alignment: optical::OpticalAlignment) -> request::IconRequest:
+    match request::icon_request_aligned(id, size, tint, alignment):
+        Ok(value): value
+        Err(e): panic("expected request: {e}")
+
+fn expect_request(id: names::IconId, size: Int, tint: request::IconTint) -> request::IconRequest:
+    match request::icon_request(id, size, tint):
+        Ok(value): value
+        Err(e): panic("expected request: {e}")
+
+main():
+    let star = expect_id("star"); let tint = expect_tint("color.accent")
+    let alignment = optical::optical_alignment(1, -2)
+    let base = expect_request_aligned(star, 24, tint, alignment)
+    let props = widgets::request_properties(base)
+    assert(properties::property_count(props) == 6, "six properties")
+    // Order is stable: Name, icon.size, icon.tint, StyleToken, optical x, y.
+    assert(properties::property_name(props[0]) == "name", "first is name")
+    assert(properties::property_name(props[1]) == "icon.size", "second is size")
+    assert(properties::property_name(props[2]) == "icon.tint", "third is tint")
+    assert(properties::property_name(props[3]) == "style-token", "token tint adds style-token")
+    assert(properties::property_name(props[4]) == "icon.optical-x", "fifth is optical x")
+    assert(properties::property_name(props[5]) == "icon.optical-y", "sixth is optical y")
+    match widgets::request_icon_name(props):
+        Some(name): assert(name == "star", "name property")
+        None: panic("expected a name property")
+    match widgets::request_tint_token(props):
+        Some(token): assert(token == "color.accent", "tint token property")
+        None: panic("expected a style token")
+    // An explicit color tint has no StyleToken property.
+    let red = expect_rgb(255, 0, 0)
+    let red_tint = request::color_tint(red); let red_request = expect_request(star, 12, red_tint)
+    let red_props = widgets::request_properties(red_request)
+    assert(properties::property_count(red_props) == 5, "color tint has five properties")
+    match widgets::request_tint_token(red_props):
+        Some(_): panic("color tint has no style token")
+        None: assert(true, "color tint has no style token")
+    match widgets::request_icon_name(red_props):
+        Some(name): assert(name == "star", "color request name")
+        None: panic("expected a name property")

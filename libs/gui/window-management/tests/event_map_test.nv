@@ -1,0 +1,99 @@
+//! Event mapping: resize conversion/clamping, lifecycle transitions, refusal.
+
+import gui_event_routing::event
+import config
+import event_map
+import lifecycle
+import size
+
+fn expect_event(value: Result<event::Event, String>) -> event::Event:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected event: {e}")
+
+fn expect_config(value: Result<config::WindowConfig, String>) -> config::WindowConfig:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected config: {e}")
+
+fn expect_state(value: Result<lifecycle::WindowState, String>) -> lifecycle::WindowState:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected state: {e}")
+
+fn expect_limits(value: Result<size::SizeLimits, String>) -> size::SizeLimits:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected limits: {e}")
+
+fn expect_update(value: Result<event_map::WindowUpdate, String>) -> event_map::WindowUpdate:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected update: {e}")
+
+main():
+    // Lifecycle kind -> action.
+    match event_map::action_for_lifecycle(event::WindowOpened):
+        Some(action): assert(action == lifecycle::Show, "opened is show")
+        None: panic("opened must map")
+    match event_map::action_for_lifecycle(event::WidgetAttached):
+        Some(_): panic("widget attach has no window action")
+        None: assert(true, "widget attach ignored")
+
+    // Lifecycle events drive the same state machine.
+    let opened = event::lifecycle_event(event::WindowOpened)
+    assert(expect_state(event_map::apply_lifecycle_event(lifecycle::Created, opened)) == lifecycle::Shown, "opened shows")
+    let focused = event::lifecycle_event(event::WindowFocused)
+    assert(expect_state(event_map::apply_lifecycle_event(lifecycle::Shown, focused)) == lifecycle::Focused, "focused focuses")
+    let blurred = event::lifecycle_event(event::WindowBlurred)
+    assert(expect_state(event_map::apply_lifecycle_event(lifecycle::Focused, blurred)) == lifecycle::Shown, "blurred shows")
+    let closed = event::lifecycle_event(event::WindowClosed)
+    assert(expect_state(event_map::apply_lifecycle_event(lifecycle::Shown, closed)) == lifecycle::Closed, "closed closes")
+
+    // Illegal event transitions fail exactly like direct actions.
+    match event_map::apply_lifecycle_event(lifecycle::Created, focused):
+        Ok(_): panic("cannot focus a created window")
+        Err(_): assert(true, "illegal lifecycle event refused")
+    let attached = event::lifecycle_event(event::WidgetAttached)
+    assert(expect_state(event_map::apply_lifecycle_event(lifecycle::Hidden, attached)) == lifecycle::Hidden, "attach leaves state")
+    match event_map::apply_lifecycle_event(lifecycle::Created, event::pointer_moved(1, 2)):
+        Ok(_): panic("pointer is not lifecycle")
+        Err(_): assert(true, "non-lifecycle refused")
+
+    // Resize: physical pixels become logical size at the event DPI.
+    let base = config::default_config("Resize")
+    let resize = expect_event(event::resize_event(1920, 1080, 144))
+    let scaled = expect_config(event_map::apply_resize_event(base, resize))
+    assert(scaled.size.width == 1280 && scaled.size.height == 720, "logical size at 144 dpi")
+    assert(scaled.scale == 144, "scale updated")
+    let identity_resize = expect_event(event::resize_event(800, 600, 96))
+    let identity = expect_config(event_map::apply_resize_event(base, identity_resize))
+    assert(identity.size.width == 800 && identity.size.height == 600, "96 dpi is identity")
+
+    // Resize is clamped into the configured limits.
+    let bounds = expect_limits(size::limits(100, 50, 400, 300))
+    let limited = expect_config(config::with_limits(base, bounds))
+    let clamped = expect_config(event_map::apply_resize_event(limited, resize))
+    assert(clamped.size.width == 400 && clamped.size.height == 300, "resize clamped")
+    assert(clamped.scale == 144, "clamped keeps scale")
+
+    // Hand-built events that skipped the constructor are re-validated.
+    let bad_payload = event::ResizeEvent { width: 100, height: 100, dpi: 1000 }
+    let bad_event = event::ResizeInput(bad_payload)
+    match event_map::apply_resize_event(base, bad_event):
+        Ok(_): panic("out-of-range dpi must fail")
+        Err(_): assert(true, "out-of-range dpi refused")
+    match event_map::apply_resize_event(base, event::pointer_moved(1, 2)):
+        Ok(_): panic("pointer is not resize")
+        Err(_): assert(true, "non-resize refused")
+
+    // Aggregate mapping keeps the untouched half.
+    let update = expect_update(event_map::apply_window_event(lifecycle::Created, base, opened))
+    assert(update.state == lifecycle::Shown, "aggregate state")
+    assert(update.config.size.width == 800, "aggregate keeps config")
+    let resize_update = expect_update(event_map::apply_window_event(lifecycle::Shown, base, resize))
+    assert(resize_update.state == lifecycle::Shown, "aggregate keeps state")
+    assert(resize_update.config.scale == 144, "aggregate updates config")
+    match event_map::apply_window_event(lifecycle::Shown, base, event::pointer_moved(1, 2)):
+        Ok(_): panic("pointer does not update a window")
+        Err(_): assert(true, "non-window event refused")

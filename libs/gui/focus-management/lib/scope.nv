@@ -1,0 +1,113 @@
+//! Focus scopes: a scope is a widget subtree rooted at a semantic widget id.
+//!
+//! The innermost scope on the stack isolates traversal: only ids inside it
+//! participate. Modal scopes are marked so adapters can treat them specially
+//! (for example dismissing on Escape); filtering itself is the same for modal
+//! and non-modal scopes. Scopes nest: a new scope must live inside the active
+//! one, never outside it.
+
+import gui_widget_core::composition
+import gui_widget_core::identity
+import order
+import ring
+
+export struct FocusScope:
+    root: identity::WidgetId
+    modal: Bool
+
+export struct ScopeStack:
+    scopes: [FocusScope]
+
+export fn empty_scope_stack() -> ScopeStack:
+    ScopeStack { scopes: [] }
+
+export fn focus_scope(root: identity::WidgetId, modal: Bool) -> FocusScope:
+    FocusScope { root: root, modal: modal }
+
+export fn root_scope(root: identity::WidgetId) -> FocusScope:
+    FocusScope { root: root, modal: false }
+
+export fn modal_scope(root: identity::WidgetId) -> FocusScope:
+    FocusScope { root: root, modal: true }
+
+/// True when `id` is the scope root or lies below it.
+export fn scope_contains(entry: FocusScope, id: identity::WidgetId) -> Bool:
+    identity::id_has_prefix(id, entry.root)
+
+/// Depth of the scope root in the widget tree (the root widget is 0).
+export fn scope_depth(entry: FocusScope) -> Int:
+    identity::id_depth(entry.root)
+
+export fn scope_entries(stack: ScopeStack) -> [FocusScope]:
+    stack.scopes
+
+/// Push a scope. The stack is a plain value; nothing global changes.
+export fn enter_scope(stack: ScopeStack, entry: FocusScope) -> ScopeStack:
+    let scopes = list_append_builtin(stack.scopes, entry)
+    ScopeStack { scopes: scopes }
+
+/// Pop the innermost scope. An empty stack has no scope to leave.
+export fn exit_scope(stack: ScopeStack) -> Result<ScopeStack, String>:
+    if stack.scopes.length == 0:
+        Err("cannot exit an empty focus scope stack")
+    else:
+        var out: [FocusScope] = []
+        var i = 0
+        while i < stack.scopes.length - 1:
+            out = list_append_builtin(out, stack.scopes[i])
+            i = i + 1
+        Ok(ScopeStack { scopes: out })
+
+/// The innermost active scope, or `None` for the implicit whole-tree scope.
+export fn active_scope(stack: ScopeStack) -> Option<FocusScope>:
+    if stack.scopes.length == 0:
+        None
+    else:
+        Some(stack.scopes[stack.scopes.length - 1])
+
+export fn scope_stack_depth(stack: ScopeStack) -> Int:
+    stack.scopes.length
+
+export fn scope_is_modal(stack: ScopeStack) -> Bool:
+    match active_scope(stack):
+        None: false
+        Some(entry): entry.modal
+
+/// True when `id` is outside the scope (and therefore isolated).
+export fn scope_isolates(entry: FocusScope, id: identity::WidgetId) -> Bool:
+    !scope_contains(entry, id)
+
+/// Enter a scope only when its root exists in the arena and lies inside the
+/// currently active scope. Re-entering the active root is allowed; escaping
+/// outward is not.
+export fn enter_scope_in(stack: ScopeStack, arena: composition::WidgetArena, entry: FocusScope) -> Result<ScopeStack, String>:
+    if !composition::contains(arena, entry.root):
+        Err("cannot enter a scope for an unknown widget")
+    else:
+        match active_scope(stack):
+            None: Ok(enter_scope(stack, entry))
+            Some(active):
+                if !scope_contains(active, entry.root):
+                    Err("focus scope must be nested inside the active scope")
+                else:
+                    Ok(enter_scope(stack, entry))
+
+/// Restrict a ring to the active scope without mutating the original ring.
+/// With no active scope the ring is returned unchanged. The current entry is
+/// preserved by id when it is inside the scope, otherwise it is cleared.
+export fn ring_in_scope(ring_value: ring::FocusRing, stack: ScopeStack) -> ring::FocusRing:
+    match active_scope(stack):
+        None: ring_value
+        Some(entry):
+            var ids: [identity::WidgetId] = []
+            for id in ring::ring_order(ring_value):
+                if scope_contains(entry, id):
+                    ids = list_append_builtin(ids, id)
+            var index = 0 - 1
+            match ring::ring_current(ring_value):
+                None:
+                    index = 0 - 1
+                Some(current):
+                    index = order::order_index(ids, current)
+            let filtered = ring::FocusRing { order: ids, index: index }
+            filtered

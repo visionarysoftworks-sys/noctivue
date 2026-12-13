@@ -1,0 +1,107 @@
+//! Font request contract: weight and size validation, style names, request edits.
+
+import font
+
+fn expect_request(value: Result<font::FontRequest, String>) -> font::FontRequest:
+    match value:
+        Ok(request): request
+        Err(e): panic("expected request: {e}")
+
+fn expect_weight(value: Result<Int, String>) -> Int:
+    match value:
+        Ok(weight): weight
+        Err(e): panic("expected weight: {e}")
+
+main():
+    // Weight boundaries are inclusive.
+    assert(font::weight_valid(1), "1 is valid")
+    assert(font::weight_valid(1000), "1000 is valid")
+    assert(!font::weight_valid(0), "0 is invalid")
+    assert(!font::weight_valid(1001), "1001 is invalid")
+    assert(expect_weight(font::validate_weight(400)) == 400, "400 accepted")
+    assert(expect_weight(font::validate_weight(1000)) == 1000, "1000 accepted")
+    match font::validate_weight(0):
+        Ok(_): panic("weight 0 must fail")
+        Err(e): assert(e == "font weight 0 is outside 1..=1000", "weight message")
+    match font::validate_weight(1001):
+        Ok(_): panic("weight 1001 must fail")
+        Err(e): assert(e.length > 0, "weight 1001 message")
+
+    // Size must be positive.
+    match font::validate_size(0):
+        Ok(_): panic("size 0 must fail")
+        Err(e): assert(e == "font size 0 must be positive", "size message")
+    match font::validate_size(-4):
+        Ok(_): panic("negative size must fail")
+        Err(e): assert(e.length > 0, "negative size message")
+    match font::validate_size(1):
+        Ok(size): assert(size == 1, "size 1 accepted")
+        Err(e): panic("size 1 must be valid: {e}")
+
+    // Style names round trip; `normal` is a synonym for upright.
+    match font::style_from_name("italic"):
+        Ok(style): assert(font::style_eq(style, font::Italic), "italic round trip")
+        Err(e): panic("italic must parse: {e}")
+    match font::style_from_name("oblique"):
+        Ok(style): assert(font::style_eq(style, font::Oblique), "oblique round trip")
+        Err(e): panic("oblique must parse: {e}")
+    match font::style_from_name("normal"):
+        Ok(style): assert(font::style_eq(style, font::Upright), "normal is upright")
+        Err(e): panic("normal must parse: {e}")
+    match font::style_from_name("slanted"):
+        Ok(_): panic("unknown style must fail")
+        Err(e): assert(e == "unknown font style `slanted`; expected upright, italic, or oblique", "style message")
+    assert(font::style_name(font::Upright) == "upright", "upright name")
+    assert(!font::style_is_slanted(font::Upright), "upright is not slanted")
+    assert(font::style_is_slanted(font::Italic), "italic is slanted")
+    assert(font::style_is_slanted(font::Oblique), "oblique is slanted")
+
+    // Request construction validates every field.
+    let request = expect_request(font::font_request("Inter", font::Upright, 500, 16))
+    assert(request.family == "Inter", "family kept")
+    assert(request.weight == 500, "weight kept")
+    assert(request.size == 16, "size kept")
+    match font::font_request("", font::Upright, 400, 12):
+        Ok(_): panic("empty family must fail")
+        Err(e): assert(e == "font family must not be empty", "family message")
+    match font::font_request("Inter", font::Upright, 0, 12):
+        Ok(_): panic("invalid weight must fail")
+        Err(_): assert(true, "weight validated by request")
+    match font::font_request("Inter", font::Upright, 400, 0):
+        Ok(_): panic("invalid size must fail")
+        Err(_): assert(true, "size validated by request")
+
+    // Field-by-field construction is re-validated.
+    let unchecked = font::FontRequest { family: "Inter", style: font::Upright, weight: 0, size: 12 }
+    match font::validate_request(unchecked):
+        Ok(_): panic("unchecked weight must fail")
+        Err(_): assert(true, "validate_request checks weight")
+    let checked = expect_request(font::validate_request(request))
+    assert(font::request_eq(checked, request), "validate returns the same request")
+
+    // Edits keep the other fields and validate the changed one.
+    let heavier = expect_request(font::request_with_weight(request, 700))
+    assert(heavier.weight == 700 && heavier.size == 16, "weight edit")
+    match font::request_with_weight(request, 1001):
+        Ok(_): panic("weight edit must validate")
+        Err(_): assert(true, "weight edit validated")
+    let larger = expect_request(font::request_with_size(request, 24))
+    assert(larger.size == 24 && larger.weight == 500, "size edit")
+    match font::request_with_size(request, 0):
+        Ok(_): panic("size edit must validate")
+        Err(_): assert(true, "size edit validated")
+    let renamed = expect_request(font::request_with_family(request, "Georgia"))
+    assert(renamed.family == "Georgia" && renamed.size == 16, "family edit")
+    match font::request_with_family(request, ""):
+        Ok(_): panic("family edit must validate")
+        Err(_): assert(true, "family edit validated")
+    let slanted = font::request_with_style(request, font::Italic)
+    assert(font::style_eq(slanted.style, font::Italic), "style edit")
+    assert(!font::request_eq(slanted, request), "different style differs")
+    let copy = font::request_with_style(request, font::Upright)
+    assert(font::request_eq(copy, request), "same fields are equal")
+
+    // Stable description.
+    assert(font::describe_request(request) == "Inter upright 500 16", "numeric weight description")
+    assert(font::describe_request(heavier) == "Inter upright bold 16", "bold keyword")
+    assert(font::weight_name(400) == "normal", "normal keyword")

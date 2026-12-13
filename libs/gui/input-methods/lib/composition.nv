@@ -1,0 +1,167 @@
+//! IME composition state over a text session.
+//! 
+//! A `CompositionState` is the preedit text plus its caret and selection,
+//! both expressed as validated [`range::TextRange`] values inside the preedit.
+//! A `CompositionSession` adds the surrounding committed text and the caret
+//! offset where the preedit is anchored.
+//! 
+//! Composition never mutates the committed text until it is committed:
+//! `preview` overlays the preedit for display, `commit` inserts the committed
+//! text at the caret and advances it, and `cancel` drops only the preedit.
+
+import range
+import text
+
+export struct CompositionState:
+    preedit: String
+    caret: range::TextRange
+    selection: range::TextRange
+
+export struct CompositionSession:
+    text: String
+    caret: Int
+    state: CompositionState
+
+/// No preedit, caret and selection collapsed at the start.
+export fn empty_state() -> CompositionState:
+    let caret_zero = range::TextRange { start: 0, end: 0 }
+    let selection_zero = range::TextRange { start: 0, end: 0 }
+    CompositionState { preedit: "", caret: caret_zero, selection: selection_zero }
+
+/// Validate and build a composition state. The caret must be collapsed and
+/// both ranges must lie inside the preedit.
+export fn composition_state(preedit: String, caret_value: range::TextRange, selection_value: range::TextRange) -> Result<CompositionState, String>:
+    let length = text::text_length(preedit)
+    match range::validate_range(caret_value, length):
+        Err(e): Err(e)
+        Ok(caret_valid):
+            if !range::range_is_caret(caret_valid):
+                Err("composition caret must be a collapsed range")
+            else:
+                match range::validate_range(selection_value, length):
+                    Err(e): Err(e)
+                    Ok(selection_valid):
+                        Ok(CompositionState { preedit: preedit, caret: caret_valid, selection: selection_valid })
+
+/// Re-check a hand-built state.
+export fn validate_state(value: CompositionState) -> Result<CompositionState, String>:
+    composition_state(value.preedit, value.caret, value.selection)
+
+export fn preedit_length(value: CompositionState) -> Int:
+    text::text_length(value.preedit)
+
+export fn caret_offset(value: CompositionState) -> Int:
+    value.caret.start
+
+export fn has_selection(value: CompositionState) -> Bool:
+    !range::range_is_caret(value.selection)
+
+/// Stable description for logs: `preedit("abc") caret 1 selection 0..2`.
+export fn state_describe(value: CompositionState) -> String:
+    let caret_text = range::range_describe(value.caret)
+    let selection_text = range::range_describe(value.selection)
+    "preedit(\"{value.preedit}\") caret {caret_text} selection {selection_text}"
+
+/// Replace the preedit, moving the caret to its end and collapsing the
+/// selection there.
+export fn set_preedit(value: CompositionState, preedit: String) -> CompositionState:
+    let length = text::text_length(preedit)
+    let caret_end = range::TextRange { start: length, end: length }
+    let selection_end = range::TextRange { start: length, end: length }
+    CompositionState { preedit: preedit, caret: caret_end, selection: selection_end }
+
+/// Move the caret inside the preedit and collapse the selection onto it.
+export fn move_caret(value: CompositionState, offset: Int) -> Result<CompositionState, String>:
+    let length = preedit_length(value)
+    match range::caret(offset):
+        Err(e): Err(e)
+        Ok(next):
+            match range::validate_range(next, length):
+                Err(e): Err(e)
+                Ok(caret_valid):
+                    let collapsed = range::TextRange { start: offset, end: offset }
+                    Ok(CompositionState { preedit: value.preedit, caret: caret_valid, selection: collapsed })
+
+/// Replace the selection inside the preedit, keeping the caret.
+export fn set_selection(value: CompositionState, selection_value: range::TextRange) -> Result<CompositionState, String>:
+    let length = preedit_length(value)
+    match range::validate_range(selection_value, length):
+        Err(e): Err(e)
+        Ok(selection_valid):
+            Ok(CompositionState { preedit: value.preedit, caret: value.caret, selection: selection_valid })
+
+/// Start a session at `caret_offset` in `value`; the caret must be inside the
+/// text.
+export fn start(value: String, caret_offset: Int) -> Result<CompositionSession, String>:
+    let length = text::text_length(value)
+    if caret_offset < 0 || caret_offset > length:
+        Err("composition caret must be within the text")
+    else:
+        let initial = empty_state()
+        Ok(CompositionSession { text: value, caret: caret_offset, state: initial })
+
+/// Re-check a hand-built session: caret inside the text and a valid state.
+export fn validate(value: CompositionSession) -> Result<CompositionSession, String>:
+    let length = text::text_length(value.text)
+    if value.caret < 0 || value.caret > length:
+        Err("composition caret must be within the text")
+    else:
+        match validate_state(value.state):
+            Err(e): Err(e)
+            Ok(state_valid):
+                Ok(CompositionSession { text: value.text, caret: value.caret, state: state_valid })
+
+/// Replace the preedit inside an existing session.
+export fn update(value: CompositionSession, preedit: String, caret_value: range::TextRange, selection_value: range::TextRange) -> Result<CompositionSession, String>:
+    match composition_state(preedit, caret_value, selection_value):
+        Err(e): Err(e)
+        Ok(next):
+            Ok(CompositionSession { text: value.text, caret: value.caret, state: next })
+
+/// Replace the preedit and move the caret to its end.
+export fn set_session_preedit(value: CompositionSession, preedit: String) -> CompositionSession:
+    let next = set_preedit(value.state, preedit)
+    CompositionSession { text: value.text, caret: value.caret, state: next }
+
+/// Move the caret inside the preedit.
+export fn move_session_caret(value: CompositionSession, offset: Int) -> Result<CompositionSession, String>:
+    match move_caret(value.state, offset):
+        Err(e): Err(e)
+        Ok(next):
+            Ok(CompositionSession { text: value.text, caret: value.caret, state: next })
+
+/// Replace the selection inside the preedit.
+export fn set_session_selection(value: CompositionSession, selection_value: range::TextRange) -> Result<CompositionSession, String>:
+    match set_selection(value.state, selection_value):
+        Err(e): Err(e)
+        Ok(next):
+            Ok(CompositionSession { text: value.text, caret: value.caret, state: next })
+
+/// Insert `committed` at the session caret, advance the caret past it, and
+/// clear the preedit. The session is validated first, and empty committed text
+/// is rejected because cancelling is the way to drop a preedit.
+export fn commit(value: CompositionSession, committed: String) -> Result<CompositionSession, String>:
+    match validate(value):
+        Err(e): Err(e)
+        Ok(valid):
+            let advance = text::text_length(committed)
+            if advance == 0:
+                Err("committed text must not be empty")
+            else:
+                match text::text_insert(valid.text, valid.caret, committed):
+                    Err(e): Err(e)
+                    Ok(next_text):
+                        let next_caret = valid.caret + advance; let cleared = empty_state()
+                        Ok(CompositionSession { text: next_text, caret: next_caret, state: cleared })
+
+/// Drop the preedit only: the committed text and caret are untouched.
+export fn cancel(value: CompositionSession) -> CompositionSession:
+    let cleared = empty_state()
+    CompositionSession { text: value.text, caret: value.caret, state: cleared }
+
+/// The committed text with the preedit overlaid at the caret, for display.
+export fn preview(value: CompositionSession) -> Result<String, String>:
+    match validate(value):
+        Err(e): Err(e)
+        Ok(valid):
+            text::text_insert(valid.text, valid.caret, valid.state.preedit)

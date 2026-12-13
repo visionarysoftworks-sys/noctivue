@@ -1,0 +1,61 @@
+//! Metric estimate contract: purity, monotonicity, line height, Unicode.
+
+import font
+import metrics
+import text
+
+fn expect_request(value: Result<font::FontRequest, String>) -> font::FontRequest:
+    match value:
+        Ok(request): request
+        Err(e): panic("expected request: {e}")
+
+main():
+    let small = expect_request(font::font_request("Inter", font::Upright, 400, 10))
+    let large = expect_request(font::font_request("Inter", font::Upright, 400, 20))
+    let bold = expect_request(font::font_request("Inter", font::Upright, 700, 10))
+
+    // Width is non-negative and empty text is zero.
+    assert(metrics::text_width("", small) == 0, "empty width is zero")
+    let short = metrics::text_width("ab", small)
+    let long = metrics::text_width("abcd", small)
+    assert(short > 0, "non-empty width is positive")
+    assert(long > short, "longer text is wider")
+
+    // Monotone in size and weight.
+    let wider = metrics::text_width("abcd", large)
+    assert(wider > long, "larger size is wider")
+    let heavy = metrics::text_width("abcd", bold)
+    assert(heavy >= long, "heavier weight is not narrower")
+    assert(metrics::char_width('W', large) > metrics::char_width('W', small), "size scales advance")
+    assert(metrics::char_width('W', small) > metrics::char_width('i', small), "wide beats narrow")
+
+    // Purity: the same input gives the same estimate.
+    assert(metrics::text_width("abcd", small) == long, "deterministic")
+
+    // Line height grows with size and height is lines times line height.
+    assert(metrics::line_height(small) > 0, "positive line height")
+    assert(metrics::line_height(large) > metrics::line_height(small), "line height grows with size")
+    assert(metrics::height_for_lines(small, 0) == 0, "zero lines is zero height")
+    assert(metrics::height_for_lines(small, 3) == 3 * metrics::line_height(small), "height per line")
+
+    // Explicit line counting.
+    assert(metrics::line_count_explicit("") == 1, "empty text is one line")
+    assert(metrics::line_count_explicit("a") == 1, "one line")
+    assert(metrics::line_count_explicit("a\nb\nc") == 3, "three lines")
+
+    // Unwrapped metrics: widest explicit line, all lines high.
+    let measured = metrics::measure("abc\nd", small)
+    assert(measured.line_count == 2, "measure line count")
+    assert(measured.height == 2 * metrics::line_height(small), "measure height")
+    assert(measured.width == metrics::text_width("abc", small), "widest line")
+
+    // Unicode: character indexing counts characters, not UTF-8 bytes.
+    assert(text::char_count("abc") == 3, "three ASCII chars")
+    assert(text::char_count("日本語") == 3, "three CJK chars")
+    assert("日本語".length > 3, "byte length differs")
+    assert(metrics::char_width('日', small) > metrics::char_width('a', small), "CJK is wide")
+
+    // Range helpers are character-indexed.
+    assert(text::copy_range("a日b", 1, 2) == "日", "copy range by char")
+    assert(text::split_on("a.b", '.') == ["a", "b"], "split keeps segments")
+    assert(text::split_words("  a\tb  ").length == 2, "words skip separators")

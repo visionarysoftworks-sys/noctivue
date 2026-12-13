@@ -1,0 +1,92 @@
+//! Tab/Shift+Tab mapping from normalized event-routing key events.
+
+import gui_event_routing::event
+import gui_widget_core::composition
+import gui_widget_core::identity
+import gui_widget_core::semantics
+import gui_widget_core::state
+import ring
+import traversal
+
+fn expect_arena(result: Result<composition::WidgetArena, String>) -> composition::WidgetArena:
+    match result:
+        Ok(arena): arena
+        Err(e): panic("expected arena: {e}")
+
+fn expect_id(result: Result<identity::WidgetId, String>) -> identity::WidgetId:
+    match result:
+        Ok(id): id
+        Err(e): panic("expected id: {e}")
+
+fn expect_event(result: Result<event::Event, String>) -> event::Event:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected event: {e}")
+
+fn expect_ring(result: Result<ring::FocusRing, String>) -> ring::FocusRing:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected ring: {e}")
+
+fn child(parent: identity::WidgetId, slot: Int) -> identity::WidgetId:
+    expect_id(identity::child_id(parent, slot))
+
+fn insert_button(arena: composition::WidgetArena, parent: identity::WidgetId, slot: Int) -> composition::WidgetArena:
+    match composition::insert(arena, Some(parent), slot, semantics::Button, [], state::interactive_flags()):
+        Ok(next): next
+        Err(e): panic("insert: {e}")
+
+fn build() -> composition::WidgetArena:
+    var arena = expect_arena(composition::insert_root(composition::empty_arena(), semantics::Generic, [], state::default_flags()))
+    let root = identity::root_id()
+    arena = insert_button(arena, root, 0)
+    arena = insert_button(arena, root, 1)
+    arena
+
+fn current_key(value: ring::FocusRing) -> String:
+    match ring::ring_current(value):
+        Some(id): identity::id_key(id)
+        None: "none"
+
+fn describe_direction(value: event::Event) -> String:
+    match traversal::traversal_direction(value):
+        Some(direction): traversal::direction_name(direction)
+        None: "none"
+
+main():
+    let arena = build()
+    let shift = event::modifier_flags(true, false, false, false)
+    let tab_down = expect_event(event::key_down("Tab", event::no_modifiers()))
+    let tab_repeat = expect_event(event::key_repeat("Tab", event::no_modifiers()))
+    let tab_up = expect_event(event::key_up("Tab", event::no_modifiers()))
+    let shift_tab = expect_event(event::key_down("Tab", shift))
+    let enter = expect_event(event::key_down("Enter", event::no_modifiers()))
+    let text = expect_event(event::text_commit("x"))
+
+    assert(describe_direction(tab_down) == "forward", "Tab is forward")
+    assert(describe_direction(tab_repeat) == "forward", "repeated Tab is forward")
+    assert(describe_direction(shift_tab) == "backward", "Shift+Tab is backward")
+    assert(describe_direction(tab_up) == "none", "key up does not traverse")
+    assert(describe_direction(enter) == "none", "Enter does not traverse")
+    assert(describe_direction(text) == "none", "text does not traverse")
+
+    assert(traversal::is_traversal_event(tab_down), "Tab is a traversal event")
+    assert(!traversal::is_traversal_event(enter), "Enter is not a traversal event")
+
+    var focus = ring::ring_from_arena(arena)
+    focus = expect_ring(traversal::traverse(focus, arena, tab_down))
+    assert(current_key(focus) == "/0", "Tab moves forward")
+    focus = expect_ring(traversal::traverse(focus, arena, tab_down))
+    assert(current_key(focus) == "/1", "Tab moves forward again")
+    focus = expect_ring(traversal::traverse(focus, arena, shift_tab))
+    assert(current_key(focus) == "/0", "Shift+Tab moves backward")
+    focus = expect_ring(traversal::traverse(focus, arena, shift_tab))
+    assert(current_key(focus) == "/1", "Shift+Tab wraps backward")
+
+    let unchanged = expect_ring(traversal::traverse(focus, arena, enter))
+    assert(ring::ring_eq(unchanged, focus), "non-traversal events leave the ring unchanged")
+
+    let empty = ring::empty_ring()
+    match traversal::traverse(empty, arena, tab_down):
+        Ok(_): panic("an empty ring cannot traverse")
+        Err(e): assert(e == "focus ring is empty", "empty ring message")

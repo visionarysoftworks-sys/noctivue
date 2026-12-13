@@ -1,0 +1,59 @@
+//! Adapter hint bag over widget-core typed properties.
+//!
+//! Window configuration is deliberately closed: title, size, limits, flags,
+//! scale. Anything a specific adapter understands but this contract does not
+//! (application id, urgency, taskbar grouping, ...) travels as a
+//! `gui_widget_core::properties::Property` bag. This module only manages the
+//! bag; it never interprets an adapter's hint names.
+//!
+//! The bag is the widget-core deterministic ordered property list, so setting
+//! the same hint twice replaces in place and iteration order is reproducible.
+
+import gui_widget_core::properties
+
+export fn empty_hints() -> [properties::Property]:
+    properties::empty_properties()
+
+/// Set (replace or append) one hint.
+export fn set_hint(hints: [properties::Property], hint: properties::Property) -> [properties::Property]:
+    properties::set_property(hints, hint)
+
+/// Apply overrides left to right; later hints win.
+export fn merge_hints(base: [properties::Property], overrides: [properties::Property]) -> [properties::Property]:
+    properties::merge_properties(base, overrides)
+
+export fn hint_count(hints: [properties::Property]) -> Int:
+    properties::property_count(hints)
+
+/// Stable names in first-seen order (custom hints by their own name).
+export fn hint_names(hints: [properties::Property]) -> [String]:
+    properties::property_names(hints)
+
+export fn has_hint(hints: [properties::Property], key: properties::PropertyKey) -> Bool:
+    properties::has_property(hints, key)
+
+export fn find_hint(hints: [properties::Property], key: properties::PropertyKey) -> Option<properties::Property>:
+    properties::find_property(hints, key)
+
+export fn text_hint(hints: [properties::Property], key: properties::PropertyKey) -> Option<String>:
+    properties::property_text(hints, key)
+
+export fn flag_hint(hints: [properties::Property], key: properties::PropertyKey) -> Option<Bool>:
+    properties::property_flag(hints, key)
+
+export fn number_hint(hints: [properties::Property], key: properties::PropertyKey) -> Option<Int>:
+    properties::property_number(hints, key)
+
+/// Comma-separated hint names, or `none`.
+export fn describe_hints(hints: [properties::Property]) -> String:
+    let names = hint_names(hints)
+    if names.length == 0:
+        "none"
+    else:
+        var out = ""
+        for name in names:
+            if out == "":
+                out = name
+            else:
+                out = out + "," + name
+        out

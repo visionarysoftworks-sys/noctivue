@@ -1,0 +1,97 @@
+//! Stable serialization: ring keys and scope stack keys round-trip and reject
+//! malformed input.
+
+import gui_widget_core::composition
+import gui_widget_core::identity
+import gui_widget_core::semantics
+import gui_widget_core::state
+import ring
+import scope
+import serialize
+
+fn expect_arena(result: Result<composition::WidgetArena, String>) -> composition::WidgetArena:
+    match result:
+        Ok(arena): arena
+        Err(e): panic("expected arena: {e}")
+
+fn expect_id(result: Result<identity::WidgetId, String>) -> identity::WidgetId:
+    match result:
+        Ok(id): id
+        Err(e): panic("expected id: {e}")
+
+fn expect_ring(result: Result<ring::FocusRing, String>) -> ring::FocusRing:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected ring: {e}")
+
+fn expect_scopes(result: Result<scope::ScopeStack, String>) -> scope::ScopeStack:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected scopes: {e}")
+
+fn child(parent: identity::WidgetId, slot: Int) -> identity::WidgetId:
+    expect_id(identity::child_id(parent, slot))
+
+fn insert_button(arena: composition::WidgetArena, parent: identity::WidgetId, slot: Int) -> composition::WidgetArena:
+    match composition::insert(arena, Some(parent), slot, semantics::Button, [], state::interactive_flags()):
+        Ok(next): next
+        Err(e): panic("insert: {e}")
+
+fn build() -> composition::WidgetArena:
+    var arena = expect_arena(composition::insert_root(composition::empty_arena(), semantics::Generic, [], state::default_flags()))
+    let root = identity::root_id()
+    arena = insert_button(arena, root, 0)
+    arena = insert_button(arena, root, 1)
+    arena
+
+main():
+    let arena = build()
+    let root = identity::root_id()
+    let target = child(root, 1)
+
+    // Ring keys.
+    assert(serialize::ring_key(ring::empty_ring()) == "", "empty ring key")
+    let initial = ring::ring_from_arena(arena)
+    assert(serialize::ring_key(initial) == "/,/0,/1", "no current marker when nothing is focused")
+    let focused = expect_ring(ring::ring_focus(initial, arena, target))
+    let key = serialize::ring_key(focused)
+    assert(key == "/,/0,*/1", "current entry is marked")
+
+    let parsed = expect_ring(serialize::parse_ring_key(key))
+    assert(ring::ring_eq(parsed, focused), "ring key round trip")
+    let empty_ring = expect_ring(serialize::parse_ring_key(""))
+    assert(ring::ring_is_empty(empty_ring), "empty key parses to an empty ring")
+
+    match serialize::parse_ring_key("*/0,*/1"):
+        Ok(_): panic("multiple current markers must be rejected")
+        Err(e): assert(e == "focus ring key marks more than one current entry", "multiple marker message")
+    match serialize::parse_ring_key("/0,,/1"):
+        Ok(_): panic("empty entries must be rejected")
+        Err(e): assert(e == "focus ring entry is empty", "empty entry message")
+    match serialize::parse_ring_key("/0,/0"):
+        Ok(_): panic("duplicates must be rejected")
+        Err(e): assert(e == "focus order contains a duplicate widget id", "duplicate message")
+    match serialize::parse_ring_key("bogus"):
+        Ok(_): panic("invalid ids must be rejected")
+        Err(e): assert(e.length > 0, "invalid id message")
+
+    // Scope stack keys.
+    assert(serialize::scope_stack_key(scope::empty_scope_stack()) == "", "empty scope key")
+    var scopes = scope::enter_scope(scope::empty_scope_stack(), scope::root_scope(root))
+    scopes = scope::enter_scope(scopes, scope::modal_scope(target))
+    let scope_key = serialize::scope_stack_key(scopes)
+    assert(scope_key == "/:0;/1:1", "scope stack key")
+    let parsed_scopes = expect_scopes(serialize::parse_scope_stack_key(scope_key))
+    assert(scope::scope_stack_depth(parsed_scopes) == 2, "scope round trip depth")
+    assert(serialize::scope_stack_key(parsed_scopes) == scope_key, "scope key round trip")
+    assert(scope::scope_is_modal(parsed_scopes), "innermost modal survives")
+
+    match serialize::parse_scope_stack_key("/0"):
+        Ok(_): panic("malformed scope entries must be rejected")
+        Err(e): assert(e == "focus scope entry must end with `:0` or `:1`", "malformed scope message")
+    match serialize::parse_scope_stack_key("/0:2"):
+        Ok(_): panic("invalid modal markers must be rejected")
+        Err(e): assert(e == "focus scope modal marker must be `0` or `1`", "modal marker message")
+    match serialize::parse_scope_stack_key("/0x:1"):
+        Ok(_): panic("invalid ids must be rejected")
+        Err(e): assert(e.length > 0, "invalid scope id message")

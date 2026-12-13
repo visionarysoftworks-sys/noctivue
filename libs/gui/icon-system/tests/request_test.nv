@@ -1,0 +1,93 @@
+//! Request contract: positive sizes, tint sources, optical metadata.
+
+import gui_theme_engine::color
+import names
+import optical
+import request
+
+fn expect_id(name: String) -> names::IconId:
+    match names::icon_id(name):
+        Ok(id): id
+        Err(e): panic("expected `{name}`: {e}")
+
+fn expect_rgb(red: Int, green: Int, blue: Int) -> color::Color:
+    match color::rgb(red, green, blue):
+        Ok(value): value
+        Err(e): panic("expected color: {e}")
+
+fn expect_tint(name: String) -> request::IconTint:
+    match request::token_tint(name):
+        Ok(tint): tint
+        Err(e): panic("expected tint `{name}`: {e}")
+
+fn expect_request(id: names::IconId, size: Int, tint: request::IconTint) -> request::IconRequest:
+    match request::icon_request(id, size, tint):
+        Ok(value): value
+        Err(e): panic("expected request: {e}")
+
+main():
+    let star = expect_id("star")
+    // Size must be positive.
+    match request::validate_size(0):
+        Ok(_): panic("zero must fail")
+        Err(e): assert(e == "icon size must be greater than 0, got 0", "zero error")
+    match request::validate_size(-3):
+        Ok(_): panic("negative must fail")
+        Err(e): assert(e == "icon size must be greater than 0, got -3", "negative error")
+    match request::validate_size(1):
+        Ok(valid): assert(valid == 1, "one is valid")
+        Err(e): panic("one must be valid: {e}")
+    match request::validate_size(4096):
+        Ok(valid): assert(valid == 4096, "large is valid")
+        Err(e): panic("large must be valid: {e}")
+    // Tint names must not be empty.
+    match request::token_tint(""):
+        Ok(_): panic("empty token must fail")
+        Err(e): assert(e == "icon tint token must not be empty", "empty tint error")
+    // Token tint.
+    let accent = expect_tint("color.accent")
+    assert(request::describe_tint(accent) == "token:color.accent", "token description")
+    match request::tint_token(accent):
+        Some(name): assert(name == "color.accent", "token name")
+        None: panic("expected a token tint")
+    match request::tint_color(accent):
+        Some(_): panic("token tint has no color")
+        None: assert(true, "token tint has no color")
+    // Explicit color tint.
+    let red = expect_rgb(255, 0, 0)
+    let red_tint = request::color_tint(red)
+    assert(request::describe_tint(red_tint) == "color:#ff0000", "color description")
+    match request::tint_color(red_tint):
+        Some(value): assert(color::color_eq(value, red), "color payload")
+        None: panic("expected a color tint")
+    assert(request::tint_eq(accent, expect_tint("color.accent")), "equal tints")
+    assert(!request::tint_eq(accent, red_tint), "different tints")
+    // Request construction validates size and defaults optical to centered.
+    match request::icon_request(star, 0, accent):
+        Ok(_): panic("zero-size request must fail")
+        Err(e): assert(e == "icon size must be greater than 0, got 0", "request size error")
+    match request::icon_request(star, 16, accent):
+        Ok(value):
+            assert(value.size == 16, "size"); assert(names::icon_eq(value.icon, star), "icon")
+            assert(request::tint_eq(value.tint, accent), "tint")
+            assert(optical::optical_eq(value.optical, optical::centered()), "centered by default")
+        Err(e): panic("valid request: {e}")
+    // Updates keep the rest of the request and validate again.
+    let base_request = expect_request(star, 16, accent)
+    match request::with_size(base_request, -1):
+        Ok(_): panic("invalid resize must fail")
+        Err(e): assert(e == "icon size must be greater than 0, got -1", "resize error")
+    match request::with_size(base_request, 32):
+        Ok(resized): assert(resized.size == 32, "resized")
+        Err(e): panic("resize: {e}")
+    let retinted = request::with_tint(base_request, red_tint)
+    assert(request::tint_eq(retinted.tint, red_tint), "retinted")
+    assert(retinted.size == 16, "retint keeps size")
+    let nudged = request::with_optical(base_request, optical::optical_alignment(2, -2))
+    assert(optical::describe(nudged.optical) == "2,-2", "optical nudge")
+    // Optical metadata arithmetic.
+    let a = optical::optical_alignment(1, -1)
+    let b = optical::optical_alignment(-2, 4); let combined = optical::combine(a, b)
+    assert(optical::describe(combined) == "-1,3", "combined offsets")
+    assert(optical::optical_eq(combined, optical::optical_alignment(-1, 3)), "combined equality")
+    assert(!optical::optical_eq(a, b), "different alignments")

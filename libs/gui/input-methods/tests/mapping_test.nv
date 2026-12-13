@@ -1,0 +1,145 @@
+//! Event mapping: text events drive preedit/commit, control keys move or
+//! cancel, capability refusal is explicit, and unrelated events are rejected.
+
+import capabilities
+import composition
+import mapping
+import gui_event_routing::event
+
+fn expect_event(result: Result<event::Event, String>) -> event::Event:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected event: {e}")
+
+fn expect_session(result: Result<composition::CompositionSession, String>) -> composition::CompositionSession:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected session: {e}")
+
+fn expect_mapped(result: Result<mapping::MappedInput, String>) -> mapping::MappedInput:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected mapped input: {e}")
+
+fn expect_mapped_error(result: Result<mapping::MappedInput, String>) -> String:
+    match result:
+        Ok(_): panic("expected a mapping error")
+        Err(e): e
+
+fn main():
+    let caps = capabilities::full_capabilities(); let bare = capabilities::no_capabilities()
+    let session = expect_session(composition::start("hello", 5))
+    // Preedit text replaces the preedit and moves its caret to the end.
+    let preedit = expect_mapped(mapping::apply(session, caps, expect_event(event::text_preedit("にほ"))))
+    assert(preedit.outcome == mapping::InputUpdated, "preedit outcome")
+    assert(preedit.session.state.preedit == "にほ", "preedit text")
+    assert(composition::caret_offset(preedit.session.state) == 2, "preedit caret")
+    assert(preedit.session.text == "hello", "preedit keeps text")
+    assert(preedit.session.caret == 5, "preedit keeps session caret")
+    // Commit inserts at the caret and advances it.
+    let committed = expect_mapped(mapping::apply(preedit.session, caps, expect_event(event::text_commit("日本"))))
+    assert(committed.outcome == mapping::InputCommitted, "commit outcome")
+    assert(committed.session.text == "hello日本", "commit text")
+    assert(committed.session.caret == 7, "commit caret")
+    assert(composition::preedit_length(committed.session.state) == 0, "commit clears preedit")
+    // Capability refusal is explicit for both preedit and commit.
+    let refused_preedit = expect_mapped_error(mapping::apply(session, bare, expect_event(event::text_preedit("x"))))
+    assert(refused_preedit == "platform does not support `preedit`", "preedit refusal")
+    let refused_commit = expect_mapped_error(mapping::apply(session, bare, expect_event(event::text_commit("x"))))
+    assert(refused_commit == "platform does not support `commit`", "commit refusal")
+    // Escape cancels the preedit only.
+    let escaped = expect_mapped(
+    mapping::apply(
+    preedit.session,
+    caps,
+    expect_event(event::key_down("Escape", event::no_modifiers())),
+),
+)
+    assert(escaped.outcome == mapping::InputCancelled, "escape outcome")
+    assert(escaped.session.text == "hello", "escape keeps text")
+    assert(escaped.session.caret == 5, "escape keeps caret")
+    assert(composition::preedit_length(escaped.session.state) == 0, "escape drops preedit")
+    // Enter commits the current preedit.
+    let entered = expect_mapped(
+    mapping::apply(preedit.session, caps, expect_event(event::key_down("Enter", event::no_modifiers()))),
+)
+    assert(entered.outcome == mapping::InputCommitted, "enter outcome")
+    assert(entered.session.text == "helloにほ", "enter commits preedit")
+    assert(entered.session.caret == 7, "enter advances caret")
+    let empty_enter = expect_mapped(
+    mapping::apply(session, caps, expect_event(event::key_down("Enter", event::no_modifiers()))),
+)
+    assert(empty_enter.outcome == mapping::InputUnchanged, "enter without preedit is unchanged")
+    // Arrow keys, Home, and End move the preedit caret.
+    let left = expect_mapped(
+    mapping::apply(
+    preedit.session,
+    caps,
+    expect_event(event::key_down("ArrowLeft", event::no_modifiers())),
+),
+)
+    assert(left.outcome == mapping::InputUpdated, "left outcome")
+    assert(composition::caret_offset(left.session.state) == 1, "left caret")
+    let right = expect_mapped(
+    mapping::apply(
+    left.session,
+    caps,
+    expect_event(event::key_down("ArrowRight", event::no_modifiers())),
+),
+)
+    assert(composition::caret_offset(right.session.state) == 2, "right caret")
+    let home = expect_mapped(
+    mapping::apply(right.session, caps, expect_event(event::key_down("Home", event::no_modifiers()))),
+)
+    assert(composition::caret_offset(home.session.state) == 0, "home caret")
+    let end = expect_mapped(
+    mapping::apply(home.session, caps, expect_event(event::key_down("End", event::no_modifiers()))),
+)
+    assert(composition::caret_offset(end.session.state) == 2, "end caret")
+    let at_home = expect_mapped(
+    mapping::apply(
+    home.session,
+    caps,
+    expect_event(event::key_down("ArrowLeft", event::no_modifiers())),
+),
+)
+    assert(at_home.outcome == mapping::InputUnchanged, "left at start is unchanged")
+    // Key up and unrelated keys leave the session unchanged.
+    let released = expect_mapped(
+    mapping::apply(
+    preedit.session,
+    caps,
+    expect_event(event::key_up("ArrowLeft", event::no_modifiers())),
+),
+)
+    assert(released.outcome == mapping::InputUnchanged, "key up is unchanged")
+    let plain = expect_mapped(
+    mapping::apply(preedit.session, caps, expect_event(event::key_down("a", event::no_modifiers()))),
+)
+    assert(plain.outcome == mapping::InputUnchanged, "plain key is unchanged")
+    // A window blur or close cancels; other lifecycle events do not.
+    let blurred = expect_mapped(mapping::apply(preedit.session, caps, event::lifecycle_event(event::WindowBlurred)))
+    assert(blurred.outcome == mapping::InputCancelled, "blur cancels")
+    assert(composition::preedit_length(blurred.session.state) == 0, "blur drops preedit")
+    let focused = expect_mapped(mapping::apply(preedit.session, caps, event::lifecycle_event(event::WindowFocused)))
+    assert(focused.outcome == mapping::InputUnchanged, "focus is unchanged")
+    // Family mismatches and unrelated events are explicit errors.
+    assert(
+    expect_mapped_error(
+    mapping::apply_text(session, caps, expect_event(event::key_down("a", event::no_modifiers()))),
+) == "event has no text payload",
+    "text family mismatch",
+)
+    assert(
+    expect_mapped_error(mapping::apply_key(session, expect_event(event::text_preedit("x")))) == "event has no keyboard payload",
+    "key family mismatch",
+)
+    assert(
+    expect_mapped_error(mapping::apply(session, caps, event::pointer_moved(1, 2))) == "event `pointer.moved` does not map to composition input",
+    "pointer is not mapped",
+)
+    // Outcome names are stable.
+    assert(mapping::outcome_name(mapping::InputUnchanged) == "unchanged", "unchanged name")
+    assert(mapping::outcome_name(mapping::InputUpdated) == "updated", "updated name")
+    assert(mapping::outcome_name(mapping::InputCommitted) == "committed", "committed name")
+    assert(mapping::outcome_name(mapping::InputCancelled) == "cancelled", "cancelled name")

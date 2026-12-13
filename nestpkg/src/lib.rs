@@ -2507,7 +2507,18 @@ pub fn check_lock_current(manifest: &Manifest, lock: &Lockfile) -> Vec<String> {
             }
         }
     }
-    let mut stale: Vec<&&str> = locked.keys().filter(|n| !required.contains(**n)).collect();
+    // A registry lock legitimately carries the full transitive closure, and
+    // the lock has no dependency edges to tell a transitive from a leftover.
+    // Only non-registry entries (path/git are direct-only sources) can be
+    // proven stale; an unused registry entry is harmless because nothing
+    // resolves or fetches it.
+    let mut stale: Vec<&&str> = locked
+        .iter()
+        .filter(|(name, entry)| {
+            !required.contains(**name) && !matches!(entry.source, Source::Registry)
+        })
+        .map(|(name, _)| name)
+        .collect();
     stale.sort();
     for name in stale {
         problems.push(format!(
@@ -2971,6 +2982,26 @@ x-notes:
         let lock = parse_lockfile(lock_text).expect("lock must parse");
         assert!(check_lock_current(&m, &lock).is_empty());
 
+        // A registry entry that is not a direct dependency is the transitive
+        // closure, not a stale entry: it must be accepted.
+        let mut with_transitive = lock.clone();
+        with_transitive.packages.push(LockedPackage {
+            name: "transitive_dep".to_string(),
+            version: SemVer {
+                major: 1,
+                minor: 0,
+                patch: 0,
+            },
+            source: Source::Registry,
+            content: Some(format!("sha256:{}", "cd".repeat(32))),
+            tier: Tier::Native,
+            signed_by: Some("key:1".to_string()),
+            experimental: false,
+            opt_in: false,
+            integration: None,
+        });
+        assert!(check_lock_current(&m, &with_transitive).is_empty());
+
         // Drifted lock: wrong version, wrong tier, missing entry,
         // stale entry, changed path.
         let mut bad = lock.clone();
@@ -2996,10 +3027,10 @@ x-notes:
                 minor: 0,
                 patch: 0,
             },
-            source: Source::Registry,
-            content: Some(format!("sha256:{}", "cd".repeat(32))),
+            source: Source::Path("../ghost".to_string()),
+            content: None,
             tier: Tier::Native,
-            signed_by: Some("key:1".to_string()),
+            signed_by: None,
             experimental: false,
             opt_in: false,
             integration: None,

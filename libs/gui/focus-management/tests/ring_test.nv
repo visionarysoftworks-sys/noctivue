@@ -1,0 +1,121 @@
+//! Focus ring: next/previous with wrap, skipping ineligible widgets, transfer
+//! into the ring, clearing, and structural equality.
+
+import gui_widget_core::composition
+import gui_widget_core::identity
+import gui_widget_core::semantics
+import gui_widget_core::state
+import ring
+
+fn expect_arena(result: Result<composition::WidgetArena, String>) -> composition::WidgetArena:
+    match result:
+        Ok(arena): arena
+        Err(e): panic("expected arena: {e}")
+
+fn expect_id(result: Result<identity::WidgetId, String>) -> identity::WidgetId:
+    match result:
+        Ok(id): id
+        Err(e): panic("expected id: {e}")
+
+fn expect_ring(result: Result<ring::FocusRing, String>) -> ring::FocusRing:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected ring: {e}")
+
+fn child(parent: identity::WidgetId, slot: Int) -> identity::WidgetId:
+    expect_id(identity::child_id(parent, slot))
+
+fn insert_button(arena: composition::WidgetArena, parent: identity::WidgetId, slot: Int) -> composition::WidgetArena:
+    match composition::insert(arena, Some(parent), slot, semantics::Button, [], state::interactive_flags()):
+        Ok(next): next
+        Err(e): panic("insert: {e}")
+
+fn build() -> composition::WidgetArena:
+    var arena = expect_arena(composition::insert_root(composition::empty_arena(), semantics::Generic, [], state::default_flags()))
+    let root = identity::root_id()
+    arena = insert_button(arena, root, 0)
+    arena = insert_button(arena, root, 1)
+    arena = insert_button(arena, child(root, 1), 0)
+    arena = insert_button(arena, child(root, 1), 1)
+    arena
+
+fn with_flags(arena: composition::WidgetArena, id: identity::WidgetId, flags: state::WidgetFlags) -> composition::WidgetArena:
+    match composition::set_flags(arena, id, flags):
+        Ok(next): next
+        Err(e): panic("set flags: {e}")
+
+fn current_key(value: ring::FocusRing) -> String:
+    match ring::ring_current(value):
+        Some(id): identity::id_key(id)
+        None: "none"
+
+main():
+    let arena = build()
+    var focus = ring::ring_from_arena(arena)
+    assert(ring::ring_count(focus) == 5, "ring covers the arena")
+    assert(ring::ring_index(focus) == 0 - 1, "nothing focused initially")
+    assert(current_key(focus) == "none", "no current entry")
+
+    // Forward with wrap: the non-focusable root is skipped.
+    focus = expect_ring(ring::ring_next(focus, arena))
+    assert(current_key(focus) == "/0", "first eligible is /0")
+    focus = expect_ring(ring::ring_next(focus, arena))
+    assert(current_key(focus) == "/1", "next is /1")
+    focus = expect_ring(ring::ring_next(focus, arena))
+    focus = expect_ring(ring::ring_next(focus, arena))
+    assert(current_key(focus) == "/1/1", "last eligible is /1/1")
+    focus = expect_ring(ring::ring_next(focus, arena))
+    assert(current_key(focus) == "/0", "next wraps to /0")
+
+    // Backward with wrap.
+    focus = expect_ring(ring::ring_previous(focus, arena))
+    assert(current_key(focus) == "/1/1", "previous wraps to /1/1")
+    focus = expect_ring(ring::ring_previous(focus, arena))
+    assert(current_key(focus) == "/1/0", "previous is /1/0")
+
+    // Backward from nothing focuses the last eligible entry.
+    let none = ring::empty_ring()
+    assert(ring::ring_is_empty(none), "empty ring")
+    match ring::ring_next(none, arena):
+        Ok(_): panic("an empty ring cannot move")
+        Err(e): assert(e == "focus ring is empty", "empty ring message")
+
+    let from_nothing = ring::ring_from_arena(arena)
+    let last = expect_ring(ring::ring_previous(from_nothing, arena))
+    assert(current_key(last) == "/1/1", "previous from nothing is the last eligible")
+
+    // Transfer into the ring validates membership and eligibility.
+    let target = child(identity::root_id(), 1)
+    let focused = expect_ring(ring::ring_focus(focus, arena, target))
+    assert(current_key(focused) == "/1", "explicit transfer")
+    match ring::ring_focus(focused, arena, child(identity::root_id(), 7)):
+        Ok(_): panic("unknown target must be rejected")
+        Err(e): assert(e == "focus target is not in the focus ring", "out of ring message")
+
+    let hidden_arena = with_flags(arena, target, state::set_visible(state::interactive_flags(), false))
+    match ring::ring_focus(focused, hidden_arena, target):
+        Ok(_): panic("hidden target must be rejected")
+        Err(e): assert(e.length > 0, "hidden target message")
+
+    // Disabled and hidden widgets are skipped by traversal.
+    let skip_arena = with_flags(arena, child(identity::root_id(), 0), state::set_enabled(state::interactive_flags(), false))
+    var skipping = ring::ring_from_arena(skip_arena)
+    skipping = expect_ring(ring::ring_next(skipping, skip_arena))
+    assert(current_key(skipping) == "/1", "disabled /0 is skipped")
+
+    let hidden_skip = with_flags(arena, child(identity::root_id(), 1), state::set_visible(state::interactive_flags(), false))
+    var hidden_ring = ring::ring_from_arena(hidden_skip)
+    hidden_ring = expect_ring(ring::ring_next(hidden_ring, hidden_skip))
+    hidden_ring = expect_ring(ring::ring_next(hidden_ring, hidden_skip))
+    assert(current_key(hidden_ring) == "/1/0", "hidden /1 and its subtree parent are skipped")
+
+    // Clearing keeps the order but drops the current entry.
+    let cleared = ring::ring_clear(focused)
+    assert(ring::ring_count(cleared) == 5, "clear keeps the order")
+    assert(current_key(cleared) == "none", "clear drops current")
+    assert(ring::ring_eq(focused, expect_ring(ring::ring_focus(ring::ring_from_arena(arena), arena, target))), "ring equality")
+
+    // Explicit rings reject duplicates.
+    match ring::ring_from_ids([target, target]):
+        Ok(_): panic("duplicate ring ids must be rejected")
+        Err(e): assert(e.length > 0, "duplicate ring message")
