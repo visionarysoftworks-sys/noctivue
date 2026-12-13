@@ -82,7 +82,9 @@ Android NativeActivity support uses the same Winit and softbuffer renderer.
 The adapter handles activity lifecycle, touch-to-pointer input, and bundled
 asset access; the CLI now builds and signs a debug APK. No live-device
 acceptance has been performed, and Android text input/IME composition remain
-unverified. Browser support is not implemented.
+unverified. `examples/ui_m2/web/` contains a limited WASM-to-semantic-HTML
+dashboard proof of concept; the managed `libs/ui` browser adapter and its
+WCAG 2.2 AA acceptance are not implemented.
 
 To graduate the experimental backend, exercise it on both operating systems:
 open and expose windows, resize and move them between mixed-DPI displays,

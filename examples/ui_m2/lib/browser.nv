@@ -3,55 +3,67 @@ import gui::events as events
 import gui::widget as widget
 import gui::widget_interaction as interaction
 
-extern "C" fn noctivue_dom_create_button(id: Int32, x: Int, y: Int, width: Int, height: Int, label: String) -> Int32
-extern "C" fn noctivue_dom_create_text_field(id: Int32, x: Int, y: Int, width: Int, height: Int, label: String, placeholder: String) -> Int32
+extern "C" fn noctivue_dom_create_dashboard(title: String, subtitle: String) -> Int32
+extern "C" fn noctivue_dom_create_metric(id: Int32, label: String, value: String, detail: String) -> Int32
+extern "C" fn noctivue_dom_create_button(id: Int32, label: String) -> Int32
 extern "C" fn noctivue_dom_set_status(text: String) -> Int32
-extern "C" fn noctivue_dom_set_status_handle(text_handle: Int32) -> Int32
+
+fn dashboard_metrics() -> [widget::Widget]:
+    let revenue = widget.with_value(widget.card(canvas.rect(0, 0, 1, 1), "Revenue"), "$128,430")
+    let active_users = widget.with_value(widget.card(canvas.rect(0, 0, 1, 1), "Active users"), "8,294")
+    let conversion = widget.with_value(widget.card(canvas.rect(0, 0, 1, 1), "Conversion"), "4.82%")
+    let orders = widget.with_value(widget.card(canvas.rect(0, 0, 1, 1), "Orders"), "1,392")
+    [revenue, active_users, conversion, orders]
 
 fn app_widgets() -> [widget::Widget]:
-    let save = widget.button(canvas.rect(24, 132, 140, 36), "Save")
-    let name = widget.text_field(canvas.rect(24, 72, 320, 36), "Name", "Enter your name")
-    [name, save]
+    let metrics = dashboard_metrics()
+    let refresh = widget.button(canvas.rect(0, 0, 160, 40), "Refresh snapshot")
+    [metrics[0], metrics[1], metrics[2], metrics[3], refresh]
 
-extern "C" export fn browser_save(value_handle: Int32) -> Int32:
+fn render_metric(id: Int32, metric: widget::Widget, detail: String) -> Int32:
+    var status: Int32 = -1
+    unsafe:
+        status = noctivue_dom_create_metric(id, metric.text, metric.state.value, detail)
+    status
+
+extern "C" export fn browser_refresh(refresh_count: Int32) -> Int32:
     match events::decode_native_event(5, 1, 0, 0, ""):
         Err(_):
             let status: Int32 = -1
             status
         Ok(event):
             let _updated_widgets = interaction::update_widgets(app_widgets(), event)
+            var message = "Snapshot refreshed {refresh_count} times."
+            if refresh_count == 1:
+                message = "Snapshot refreshed 1 time."
             var status: Int32 = 0
             unsafe:
-                status = noctivue_dom_set_status_handle(value_handle)
+                status = noctivue_dom_set_status(message)
             status
 
 main():
-    let widgets = app_widgets()
-    let name = widgets[0]
-    let save = widgets[1]
-    var name_status: Int32 = 0
-    var save_status: Int32 = 0
+    let metrics = dashboard_metrics()
+    let refresh = widget.button(canvas.rect(0, 0, 160, 40), "Refresh snapshot")
+    var status: Int32 = 0
     unsafe:
-        name_status = noctivue_dom_create_text_field(
-            2,
-            name.bounds.origin.x,
-            name.bounds.origin.y,
-            name.bounds.width,
-            name.bounds.height,
-            name.text,
-            name.state.placeholder,
+        status = noctivue_dom_create_dashboard(
+            "Noctivue Operations",
+            "Product metrics · Last 30 days",
         )
-        save_status = noctivue_dom_create_button(
-            1,
-            save.bounds.origin.x,
-            save.bounds.origin.y,
-            save.bounds.width,
-            save.bounds.height,
-            save.text,
-        )
-    if name_status != 0 || save_status != 0:
+    if status == 0:
+        status = render_metric(1, metrics[0], "+12.8% vs prior period")
+    if status == 0:
+        status = render_metric(2, metrics[1], "+6.2% vs prior period")
+    if status == 0:
+        status = render_metric(3, metrics[2], "+0.4% vs prior period")
+    if status == 0:
+        status = render_metric(4, metrics[3], "-2.1% vs prior period")
+    if status == 0:
         unsafe:
-            noctivue_dom_set_status("Could not create the browser UI.")
+            status = noctivue_dom_create_button(1, refresh.text)
+    if status == 0:
+        unsafe:
+            status = noctivue_dom_set_status("Dashboard ready. Snapshot loaded.")
     else:
         unsafe:
-            noctivue_dom_set_status("Enter a name and activate Save.")
+            noctivue_dom_set_status("Could not render the Noctivue dashboard.")

@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Noctivue UI-M2 Browser Demo</title>
+    <title>Noctivue UI-M2 Dashboard</title>
     <style>
       :root {
         color-scheme: light;
@@ -17,76 +17,120 @@
         padding: 2rem;
       }
 
-      main {
-        max-width: 46rem;
+      .page {
+        max-width: 64rem;
         margin: 0 auto;
-        padding: 1.5rem;
+        padding: 2rem;
         border: 1px solid #d5dbe7;
         border-radius: 0.75rem;
         background: white;
         box-shadow: 0 0.5rem 1.5rem #17203312;
       }
 
-      #ui-stage {
-        position: relative;
-        min-height: 12rem;
-        margin-top: 1rem;
+      header {
+        margin-bottom: 1.5rem;
+      }
+
+      h1 {
+        margin: 0;
+        font-size: 1.75rem;
+      }
+
+      header p,
+      .metric-card p {
+        margin: 0.25rem 0 0;
+        color: #526078;
+      }
+
+      .metrics {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 1rem;
+      }
+
+      .metric-card {
+        min-width: 0;
+        padding: 1rem;
         border: 1px solid #d5dbe7;
-        border-radius: 0.5rem;
+        border-radius: 0.625rem;
         background: #fbfcfe;
       }
 
-      .nv-label {
-        position: absolute;
+      .metric-card h2 {
+        margin: 0;
         color: #39445a;
-        font-size: 0.875rem;
+        font-size: 0.95rem;
+        font-weight: 600;
       }
 
-      .nv-control {
-        position: absolute;
-        box-sizing: border-box;
-        min-height: 2.25rem;
-        border: 1px solid #9aa6ba;
+      .metric-value {
+        display: block;
+        margin-top: 0.4rem;
+        font-size: 1.75rem;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .dashboard-actions {
+        margin-top: 1.5rem;
+      }
+
+      button {
+        min-height: 2.75rem;
+        padding: 0.5rem 1rem;
+        border: 0;
         border-radius: 0.375rem;
-        background: white;
-        color: inherit;
-        font: inherit;
-      }
-
-      input.nv-control {
-        padding: 0.375rem 0.625rem;
-      }
-
-      button.nv-control {
-        padding: 0.375rem 1rem;
-        border-color: #3157c8;
         background: #3157c8;
         color: white;
+        font: inherit;
+        font-weight: 600;
         cursor: pointer;
       }
 
-      button.nv-control:hover {
+      button:hover {
         background: #2446ac;
+      }
+
+      button:focus-visible {
+        outline: 3px solid #172033;
+        outline-offset: 3px;
       }
 
       #status {
         min-height: 1.5rem;
-        margin-top: 1rem;
+        margin: 1rem 0 0;
         color: #39445a;
+      }
+
+      @media (max-width: 760px) {
+        body {
+          padding: 1rem;
+        }
+
+        .page {
+          padding: 1.25rem;
+        }
+
+        .metrics {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+      }
+
+      @media (max-width: 420px) {
+        .metrics {
+          grid-template-columns: 1fr;
+        }
       }
     </style>
   </head>
   <body>
-    <main>
-      <h1>Noctivue UI-M2</h1>
-      <p>This browser host renders the Noctivue widget descriptions as semantic HTML controls.</p>
-      <div id="ui-stage" aria-label="Noctivue application"></div>
-      <div id="status" role="status" aria-live="polite"></div>
-    </main>
+    <div class="page">
+      <main id="dashboard" aria-label="Loading Noctivue dashboard"></main>
+      <p id="status" role="status" aria-live="polite"></p>
+    </div>
     <script type="module">
       import { mountNoctivue } from "./host.mjs";
 
-      const root = document.querySelector("#ui-stage");
+      const root = document.querySelector("#dashboard");
       const status = document.querySelector("#status");
       const wasmUrl = new URL("../../../target/ui-m2-browser.wasm", import.meta.url);
       const response = await fetch(wasmUrl);

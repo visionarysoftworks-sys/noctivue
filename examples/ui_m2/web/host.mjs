@@ -4,6 +4,7 @@ const textEncoder = new TextEncoder();
 function createBrowserHost(root, status, documentRef) {
   let instance;
   let heapPointer;
+  let refreshCount = 0;
 
   function memory() {
     if (!instance) {
@@ -60,76 +61,68 @@ function createBrowserHost(root, status, documentRef) {
     return descriptorPointer;
   }
 
-  function position(element, x, y, width, height) {
-    const [left, top, elementWidth, elementHeight] = [x, y, width, height].map(Number);
-    if (![left, top, elementWidth, elementHeight].every(Number.isSafeInteger) ||
-        elementWidth < 0 || elementHeight < 0) {
-      return false;
-    }
-    element.style.left = `${left}px`;
-    element.style.top = `${top}px`;
-    element.style.width = `${elementWidth}px`;
-    element.style.height = `${elementHeight}px`;
-    return true;
-  }
-
-  function createTextField(id, x, y, width, height, labelText, placeholder) {
-    if (!Number.isInteger(id) || id < 0) {
-      return -1;
-    }
-    const label = documentRef.createElement("label");
-    const input = documentRef.createElement("input");
-    const controlId = `noctivue-control-${id}`;
-    label.className = "nv-label";
-    label.htmlFor = controlId;
-    label.textContent = readString(labelText);
-    input.id = controlId;
-    input.className = "nv-control";
-    input.type = "text";
-    input.placeholder = readString(placeholder);
-    input.setAttribute("aria-label", label.textContent);
-    const top = Number(y);
-    if (!Number.isSafeInteger(top) ||
-        !position(label, x, top - 25, width, 20) ||
-        !position(input, x, top, width, height)) {
-      return -1;
-    }
-    root.append(label, input);
+  function createDashboard(titleHandle, subtitleHandle) {
+    const header = documentRef.createElement("header");
+    const heading = documentRef.createElement("h1");
+    const subtitle = documentRef.createElement("p");
+    const metrics = documentRef.createElement("section");
+    const actions = documentRef.createElement("div");
+    heading.id = "dashboard-title";
+    heading.textContent = readString(titleHandle);
+    subtitle.textContent = readString(subtitleHandle);
+    metrics.className = "metrics";
+    metrics.setAttribute("aria-label", "Key metrics");
+    actions.className = "dashboard-actions";
+    header.append(heading, subtitle);
+    root.replaceChildren(header, metrics, actions);
+    root.setAttribute("aria-labelledby", heading.id);
     return 0;
   }
 
-  function createButton(id, x, y, width, height, labelText) {
+  function createMetric(id, labelHandle, valueHandle, detailHandle) {
+    if (!Number.isInteger(id) || id < 1) {
+      return -1;
+    }
+    const card = documentRef.createElement("article");
+    const label = documentRef.createElement("h2");
+    const value = documentRef.createElement("strong");
+    const detail = documentRef.createElement("p");
+    card.className = "metric-card";
+    card.dataset.metricId = String(id);
+    label.textContent = readString(labelHandle);
+    value.className = "metric-value";
+    value.textContent = readString(valueHandle);
+    detail.textContent = readString(detailHandle);
+    card.append(label, value, detail);
+    root.querySelector(".metrics").append(card);
+    return 0;
+  }
+
+  function createButton(id, labelHandle) {
     if (!Number.isInteger(id) || id < 0) {
       return -1;
     }
     const button = documentRef.createElement("button");
     button.id = `noctivue-control-${id}`;
-    button.className = "nv-control";
     button.type = "button";
-    button.textContent = readString(labelText);
-    if (!position(button, x, y, width, height)) {
-      return -1;
-    }
+    button.textContent = readString(labelHandle);
     button.addEventListener("click", () => {
-      const value = root.querySelector("input")?.value ?? "";
-      const result = instance.exports.browser_save(writeString(value));
+      refreshCount += 1;
+      const result = instance.exports.browser_refresh(refreshCount);
       if (result !== 0) {
-        throw new Error(`Noctivue Save callback failed with status ${result}`);
+        throw new Error(`Noctivue refresh callback failed with status ${result}`);
       }
     });
-    root.append(button);
+    root.querySelector(".dashboard-actions").append(button);
     return 0;
   }
 
   const imports = {
     "noctivue.host": {
+      noctivue_dom_create_dashboard: createDashboard,
+      noctivue_dom_create_metric: createMetric,
       noctivue_dom_create_button: createButton,
-      noctivue_dom_create_text_field: createTextField,
       noctivue_dom_set_status: (handle) => {
-        status.textContent = readString(handle);
-        return 0;
-      },
-      noctivue_dom_set_status_handle: (handle) => {
         status.textContent = readString(handle);
         return 0;
       },
@@ -139,7 +132,8 @@ function createBrowserHost(root, status, documentRef) {
     },
     "noctivue:string": {
       concat_utf8: (left, right) => writeString(readString(left) + readString(right)),
-      from_i64: (value, signed) => writeString(signed ? BigInt.asIntN(64, value).toString() : BigInt.asUintN(64, value).toString()),
+      from_i64: (value, signed) =>
+        writeString(signed ? BigInt.asIntN(64, value).toString() : BigInt.asUintN(64, value).toString()),
     },
   };
 

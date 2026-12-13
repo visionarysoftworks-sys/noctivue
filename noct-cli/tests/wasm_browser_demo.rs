@@ -47,3 +47,56 @@ fn browser_renders_dashboard_values_from_wasm_exports() {
     );
     cleanup.expect("remove test directory");
 }
+
+#[test]
+#[ignore = "requires npm ci and Playwright Chromium; run explicitly in browser-enabled CI"]
+fn ui_m2_browser_dashboard_renders_and_supports_keyboard_refresh() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("workspace root")
+        .to_path_buf();
+    let source = root.join("examples").join("ui_m2").join("lib").join("browser.nv");
+    let browser_test = root
+        .join("examples")
+        .join("ui_m2")
+        .join("web")
+        .join("tests")
+        .join("browser.cjs");
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!(
+        "noctivue-ui-m2-browser-{}-{id}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).expect("create test directory");
+    let wasm = dir.join("ui-m2-browser.wasm");
+
+    let build = Command::new(PathBuf::from(env!("CARGO_BIN_EXE_noct")))
+        .arg("build")
+        .arg(&source)
+        .arg("--backend")
+        .arg("wasm")
+        .arg(format!("--emit-wasm={}", wasm.display()))
+        .current_dir(&root)
+        .output()
+        .expect("run UI-M2 browser WASM build");
+    assert!(
+        build.status.success(),
+        "UI-M2 browser WASM build failed:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+
+    let browser = Command::new("node")
+        .arg(&browser_test)
+        .arg(&wasm)
+        .current_dir(&root)
+        .output()
+        .expect("run UI-M2 Playwright browser test");
+    let cleanup = std::fs::remove_dir_all(&dir);
+    assert!(
+        browser.status.success(),
+        "UI-M2 browser host failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&browser.stdout),
+        String::from_utf8_lossy(&browser.stderr)
+    );
+    cleanup.expect("remove test directory");
+}
