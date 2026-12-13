@@ -1,0 +1,36 @@
+//! Package entry point: one import of `main` exposes every namespace through
+//! `export *`, so a consumer can reach modules without more head imports.
+
+import main as entry
+import gui_widget_core::identity
+
+fn main():
+    let seeded = entry::area_state::area_state("one\ntwo")
+    var value = entry::area_state::empty_area()
+    match seeded:
+        Ok(created):
+            value = created
+        Err(e): panic("expected area: {e}")
+    assert(entry::lines::line_count(value.value) == 2, "entry point exposes the line model")
+    assert(entry::area_state::current_line(value) == 1, "entry point exposes state helpers")
+    let inserted = entry::editing::insert_text(value, "\nthree")
+    match inserted:
+        Ok(grown):
+            assert(grown.value == "one\ntwo\nthree", "entry point exposes editing")
+        Err(e): panic("expected insert: {e}")
+    let selected = entry::navigation::select_all(value)
+    assert(entry::clipboard::copy(selected) == "one\ntwo", "entry point exposes clipboard")
+    assert(entry::navigation::selection_text(selected) == "one\ntwo", "entry point exposes navigation")
+    let scrolled = entry::scrolling::scroll_to_caret(value, 80, 40, 10, 8)
+    match scrolled:
+        Ok(framed):
+            assert(framed.scroll_line == 0, "entry point exposes scrolling")
+        Err(e): panic("expected scroll: {e}")
+    let session = entry::ime::set_composition(value, "x")
+    match session:
+        Ok(composition):
+            assert(entry::ime::preedit_text(composition) == "x", "entry point exposes ime")
+        Err(e): panic("expected composition: {e}")
+    let accessible = entry::access::to_accessible_node(value, identity::root_id(), "Notes")
+    assert(accessible.name == "Notes", "entry point exposes access")
+    assert(entry::area_state::has_selection(selected), "entry point exposes selection state")

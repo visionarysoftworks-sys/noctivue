@@ -1,0 +1,34 @@
+//! Clipboard actions over a text area.
+//!
+//! `copy` and `cut` produce the payload an adapter hands to the platform
+//! clipboard; `cut` does not mutate the area (values are immutable), so pair it
+//! with [`cut_state`]. `paste` keeps line breaks - unlike a single-line input -
+//! and normalizes platform endings (`\r\n`, `\r`) to `\n` before inserting.
+
+import area_state
+import editing
+import navigation
+import ops
+
+/// The selected text, or `""` when nothing is selected.
+export fn copy(current: area_state::TextAreaState) -> String:
+    navigation::selection_text(current)
+
+/// The text a cut would place on the clipboard: exactly [`copy`]. Apply
+/// [`cut_state`] to remove it from the area.
+export fn cut(current: area_state::TextAreaState) -> String:
+    navigation::selection_text(current)
+
+/// The area after removing the selection (a cut).
+export fn cut_state(current: area_state::TextAreaState) -> area_state::TextAreaState:
+    editing::delete_selection(current)
+
+/// Normalize platform line endings to `\n` without dropping line breaks.
+export fn normalize_line_endings(text: String) -> String:
+    ops::ops_normalize_newlines(text)
+
+/// Insert clipboard text at the caret, replacing the selection. Newlines are
+/// preserved (normalized to `\n`); the line limit still applies.
+export fn paste(current: area_state::TextAreaState, text: String) -> Result<area_state::TextAreaState, String>:
+    let normalized_text = ops::ops_normalize_newlines(text)
+    editing::insert_text(current, normalized_text)

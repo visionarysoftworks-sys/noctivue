@@ -1,0 +1,67 @@
+//! Caret movement across lines, preferred-column clamping, Home/End, document
+//! bounds, paging, and selection extension.
+
+import area_state
+import navigation
+
+fn area(value: String) -> area_state::TextAreaState:
+    let result = area_state::area_state(value)
+    match result:
+        Ok(created): created
+        Err(e): panic("expected area: {e}")
+
+fn at(value: String, offset: Int) -> area_state::TextAreaState:
+    let base = area(value)
+    area_state::area_rebuild(base, base.value, offset, offset, offset)
+
+fn main():
+    let two_lines = area("ab\ncde")
+    // Left at a line start crosses onto the previous line's end.
+    let line_one_start = at("ab\ncde", 3)
+    assert(navigation::move_caret(line_one_start, navigation::MoveLeft).caret == 2, "left crosses the newline")
+    // Right at a line end crosses into the next line.
+    let line_zero_end = at("ab\ncde", 2)
+    assert(navigation::move_caret(line_zero_end, navigation::MoveRight).caret == 3, "right crosses the newline")
+    // Vertical movement keeps the column and clamps it to a shorter line.
+    let long_line = at("abcdef\nxy", 5)
+    let down = navigation::move_caret(long_line, navigation::MoveDown)
+    assert(down.caret == 9, "down keeps the preferred column clamped to the line")
+    let up_again = navigation::move_caret(down, navigation::MoveUp)
+    assert(up_again.caret == 2, "up re-derives the column from the clamped caret")
+    // Home/End are line-relative; document moves are separate.
+    assert(navigation::move_caret(two_lines, navigation::MoveLineStart).caret == 3, "home goes to the line start")
+    assert(navigation::move_caret(two_lines, navigation::MoveLineEnd).caret == 6, "end goes to the line end")
+    assert(navigation::move_caret(two_lines, navigation::MoveDocumentStart).caret == 0, "document start")
+    assert(navigation::move_caret(two_lines, navigation::MoveDocumentEnd).caret == 6, "document end")
+    // Page moves cover whole lines.
+    let many = area("0\n1\n2\n3\n4")
+    let at_last = at("0\n1\n2\n3\n4", 8)
+    assert(navigation::move_caret(at_last, navigation::MovePageUp(2)).caret == 4, "page up two lines")
+    let at_first = at("0\n1\n2\n3\n4", 0)
+    assert(navigation::move_caret(at_first, navigation::MovePageDown(2)).caret == 4, "page down two lines")
+    assert(navigation::move_caret(at_first, navigation::MovePageDown(-3)).caret == 0, "negative page is zero")
+    // Shift extends from an anchor; the range stays ordered.
+    let extended = navigation::extend_caret(line_one_start, navigation::MoveLeft)
+    assert(extended.caret == 2, "extend caret")
+    assert(extended.selection_start == 2, "extend start")
+    assert(extended.selection_end == 3, "extend end")
+    let extended_up = navigation::extend_caret(line_one_start, navigation::MoveUp)
+    assert(extended_up.caret == 0, "extend up caret")
+    assert(extended_up.selection_start == 0, "extend up start")
+    assert(extended_up.selection_end == 3, "extend up covers the newline")
+    // A plain move collapses an active selection onto its edge.
+    let all = navigation::select_all(two_lines)
+    assert(all.selection_start == 0, "select all start")
+    assert(all.selection_end == 6, "select all end")
+    assert(all.caret == 6, "select all caret")
+    assert(navigation::move_caret(all, navigation::MoveLeft).caret == 0, "left collapses to start")
+    assert(navigation::move_caret(all, navigation::MoveRight).caret == 6, "right collapses to end")
+    // Selection text preserves newlines.
+    assert(navigation::selection_text(all) == "ab\ncde", "selection text keeps newlines")
+    assert(navigation::selection_text(two_lines) == "", "collapsed selection is empty")
+    // Movement names are stable.
+    assert(navigation::caret_move_name(navigation::MoveUp) == "up", "name up")
+    assert(navigation::caret_move_name(navigation::MovePageDown(3)) == "page-down", "name page down")
+    // Out-of-range hand-built states are clamped, not fatal.
+    let hostile = at("ab", 99)
+    assert(navigation::move_caret(hostile, navigation::MoveLeft).caret == 1, "hostile caret clamps first")

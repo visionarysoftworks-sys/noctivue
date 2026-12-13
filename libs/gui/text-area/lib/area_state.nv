@@ -1,0 +1,350 @@
+//! The multi-line text area value and its editing invariants.
+//!
+//! `TextAreaState` is plain immutable data: every transition returns a new
+//! value, nothing is global, and no renderer is assumed. Offsets count runtime
+//! `Char` values, the same unit as `string[index]`, not bytes or grapheme
+//! clusters. The value uses `\n` as its only line separator; platform line
+//! endings are normalized on the way in (`paste`, `insert_text`).
+//!
+//! The invariants of a well-formed state are:
+//!
+//! - the value contains no `\r`;
+//! - `0 <= selection_start <= selection_end <= value length`;
+//! - `0 <= caret <= value length`;
+//! - a collapsed selection means `caret == selection_start`;
+//! - a non-collapsed selection means `caret` is one of its two edges;
+//! - `0 <= scroll_line < line count` and
+//!   `0 <= scroll_column <= length of the scrolled line`;
+//! - `max_lines >= 0`.
+//!
+//! Constructors produce valid states. Hand-built states are re-checked by
+//! [`validate`] and clamped by [`normalized`] before editing; nothing panics on
+//! an out-of-range offset.
+
+import lines
+import ops
+
+/// The observable state of one multi-line text area.
+export struct TextAreaState:
+    value: String
+    caret: Int
+    selection_start: Int
+    selection_end: Int
+    scroll_line: Int
+    scroll_column: Int
+    focused: Bool
+    enabled: Bool
+    placeholder: String
+    max_lines: Int
+
+/// An empty, enabled, unfocused area with no placeholder and no line limit.
+export fn empty_area() -> TextAreaState:
+    TextAreaState {
+        value: "",
+        caret: 0,
+        selection_start: 0,
+        selection_end: 0,
+        scroll_line: 0,
+        scroll_column: 0,
+        focused: false,
+        enabled: true,
+        placeholder: "",
+        max_lines: 0,
+    }
+
+/// A valid area for `value`: caret and collapsed selection at the end, scroll
+/// at the origin, no line limit. Fails when the value contains a carriage
+/// return, because the line model is `\n`-only and silent rewriting would hide
+/// a caller bug; normalize with `clipboard::normalize_line_endings` first.
+export fn area_state(value: String) -> Result<TextAreaState, String>:
+    if contains_carriage_return(value):
+        Err("text area value must use \\n line breaks (normalize \\r\\n and \\r first)")
+    else:
+        let length = ops::ops_length(value)
+        let empty = empty_area()
+        Ok(area_rebuild(empty, value, length, length, length))
+
+/// INTERNAL - rebuild a state from the editing fields while preserving scroll,
+/// focus, enabled, placeholder, and the line limit. Exported because the linker
+/// drops private helpers of dependency files; not part of the stable surface.
+export fn area_rebuild(
+    current: TextAreaState,
+    value: String,
+    caret: Int,
+    selection_start: Int,
+    selection_end: Int,
+) -> TextAreaState:
+    TextAreaState {
+        value: value,
+        caret: caret,
+        selection_start: selection_start,
+        selection_end: selection_end,
+        scroll_line: current.scroll_line,
+        scroll_column: current.scroll_column,
+        focused: current.focused,
+        enabled: current.enabled,
+        placeholder: current.placeholder,
+        max_lines: current.max_lines,
+    }
+
+/// INTERNAL - replace only the scroll origin.
+export fn area_with_scroll(current: TextAreaState, scroll_line: Int, scroll_column: Int) -> TextAreaState:
+    TextAreaState {
+        value: current.value,
+        caret: current.caret,
+        selection_start: current.selection_start,
+        selection_end: current.selection_end,
+        scroll_line: scroll_line,
+        scroll_column: scroll_column,
+        focused: current.focused,
+        enabled: current.enabled,
+        placeholder: current.placeholder,
+        max_lines: current.max_lines,
+    }
+
+/// INTERNAL - replace only the presentation fields.
+export fn area_with_fields(
+    current: TextAreaState,
+    focused: Bool,
+    enabled: Bool,
+    placeholder: String,
+    max_lines: Int,
+) -> TextAreaState:
+    TextAreaState {
+        value: current.value,
+        caret: current.caret,
+        selection_start: current.selection_start,
+        selection_end: current.selection_end,
+        scroll_line: current.scroll_line,
+        scroll_column: current.scroll_column,
+        focused: focused,
+        enabled: enabled,
+        placeholder: placeholder,
+        max_lines: max_lines,
+    }
+
+fn contains_carriage_return(value: String) -> Bool:
+    let length = ops::ops_length(value)
+    var found = false
+    var i = 0
+    while i < length:
+        if value[i] == '\r':
+            found = true
+        i = i + 1
+    found
+
+/// Clamp a possibly hand-built state into the documented invariants: offsets
+/// are bounded by the text length, an inverted selection is ordered, the caret
+/// is snapped onto a selection edge, and the scroll origin lies on a real line.
+/// Values are never clamped silently in [`validate`]; this is the explicit
+/// repair used before an edit so an adversarial state cannot panic.
+export fn normalized(current: TextAreaState) -> TextAreaState:
+    let length = ops::ops_length(current.value)
+    var caret = current.caret
+    if caret < 0:
+        caret = 0
+    if caret > length:
+        caret = length
+    var start = current.selection_start
+    var end = current.selection_end
+    if start < 0:
+        start = 0
+    if end < 0:
+        end = 0
+    if start > length:
+        start = length
+    if end > length:
+        end = length
+    if start > end:
+        let swap = start; start = end; end = swap
+    if start == end:
+        start = caret
+        end = caret
+    else:
+        if caret <= start:
+            caret = start
+        else:
+            if caret >= end:
+                caret = end
+            else:
+                caret = end
+    var scroll_line = current.scroll_line
+    if scroll_line < 0:
+        scroll_line = 0
+    let total_lines = lines::line_count(current.value)
+    if scroll_line > total_lines - 1:
+        scroll_line = total_lines - 1
+    var scroll_column = current.scroll_column
+    if scroll_column < 0:
+        scroll_column = 0
+    let line_length = lines::line_length(current.value, scroll_line)
+    if scroll_column > line_length:
+        scroll_column = line_length
+    let rebuilt = area_rebuild(current, current.value, caret, start, end)
+    area_with_scroll(rebuilt, scroll_line, scroll_column)
+
+/// Re-check a hand-built state without repairing it.
+export fn validate(current: TextAreaState) -> Result<TextAreaState, String>:
+    let length = ops::ops_length(current.value)
+    if contains_carriage_return(current.value):
+        Err("text area value must use \\n line breaks (normalize \\r\\n and \\r first)")
+    else:
+        if current.caret < 0 || current.caret > length:
+            Err("caret must be within the text")
+        else:
+            if current.selection_start < 0:
+                Err("selection start must not be negative")
+            else:
+                if current.selection_end < current.selection_start:
+                    Err("selection end must not precede its start")
+                else:
+                    if current.selection_end > length:
+                        Err("selection end must not exceed the text length")
+                    else:
+                        if current.selection_start == current.selection_end:
+                            if current.caret != current.selection_start:
+                                Err("a collapsed selection requires the caret at its offset")
+                            else:
+                                validate_scroll(current)
+                        else:
+                            if current.caret != current.selection_start && current.caret != current.selection_end:
+                                Err("caret must be one of the selection edges")
+                            else:
+                                validate_scroll(current)
+
+fn validate_scroll(current: TextAreaState) -> Result<TextAreaState, String>:
+    if current.max_lines < 0:
+        Err("max lines must not be negative")
+    else:
+        if current.scroll_line < 0:
+            Err("scroll line must not be negative")
+        else:
+            let total_lines = lines::line_count(current.value)
+            if current.scroll_line > total_lines - 1:
+                Err("scroll line must lie on a line of the text")
+            else:
+                if current.scroll_column < 0:
+                    Err("scroll column must not be negative")
+                else:
+                    let line_length = lines::line_length(current.value, current.scroll_line)
+                    if current.scroll_column > line_length:
+                        Err("scroll column must not exceed the scrolled line length")
+                    else:
+                        Ok(current)
+
+/// Replace the value, clamping the caret, selection, and scroll into it.
+export fn set_area_value(current: TextAreaState, value: String) -> TextAreaState:
+    let draft = area_rebuild(current, value, current.caret, current.selection_start, current.selection_end)
+    normalized(draft)
+
+/// Replace the placeholder text.
+export fn set_area_placeholder(current: TextAreaState, placeholder: String) -> TextAreaState:
+    area_with_fields(current, current.focused, current.enabled, placeholder, current.max_lines)
+
+/// Replace the line limit. `0` (or less) means unlimited; the limit only
+/// constrains future edits, existing lines are never truncated. A negative
+/// limit is rejected.
+export fn set_area_max_lines(current: TextAreaState, limit: Int) -> Result<TextAreaState, String>:
+    if limit < 0:
+        Err("max lines must not be negative")
+    else:
+        Ok(area_with_fields(current, current.focused, current.enabled, current.placeholder, limit))
+
+/// Focus the area. A disabled area cannot take focus.
+export fn focus_area(current: TextAreaState) -> Result<TextAreaState, String>:
+    if !current.enabled:
+        Err("cannot focus a disabled text area")
+    else:
+        Ok(area_with_fields(current, true, current.enabled, current.placeholder, current.max_lines))
+
+/// Remove focus. Always legal.
+export fn blur_area(current: TextAreaState) -> TextAreaState:
+    area_with_fields(current, false, current.enabled, current.placeholder, current.max_lines)
+
+/// Enable or disable the area. Disabling clears focus; the value, selection,
+/// scroll, placeholder, and line limit are preserved.
+export fn set_area_enabled(current: TextAreaState, enabled: Bool) -> TextAreaState:
+    if enabled:
+        area_with_fields(current, current.focused, true, current.placeholder, current.max_lines)
+    else:
+        area_with_fields(current, false, false, current.placeholder, current.max_lines)
+
+export fn is_focused(current: TextAreaState) -> Bool:
+    current.focused
+
+export fn is_enabled(current: TextAreaState) -> Bool:
+    current.enabled
+
+export fn value_length(current: TextAreaState) -> Int:
+    ops::ops_length(current.value)
+
+export fn has_selection(current: TextAreaState) -> Bool:
+    current.selection_start != current.selection_end
+
+/// Whether the placeholder is currently displayed: the value is empty and a
+/// placeholder is set.
+export fn placeholder_shown(current: TextAreaState) -> Bool:
+    ops::ops_length(current.value) == 0 && current.placeholder != ""
+
+/// Zero-based line containing the caret.
+export fn current_line(current: TextAreaState) -> Int:
+    lines::line_index_of(current.value, current.caret)
+
+/// Zero-based column of the caret inside its line.
+export fn current_column(current: TextAreaState) -> Int:
+    current.caret - lines::line_start(current.value, current_line(current))
+
+/// Stable, single-line description for logs and exact test assertions:
+/// `value("a\nb") caret=3 selection=1..3 scroll=0:0 lines=2 max_lines=unlimited`.
+/// Line breaks, carriage returns, tabs, quotes, and backslashes in the value are
+/// escaped so the result never spans lines.
+export fn describe(current: TextAreaState) -> String:
+    let escaped = escape_text(current.value)
+    let caret_text = "{current.caret}"
+    let start_text = "{current.selection_start}"
+    let end_text = "{current.selection_end}"
+    let scroll_line_text = "{current.scroll_line}"
+    let scroll_column_text = "{current.scroll_column}"
+    let total_lines = lines::line_count(current.value)
+    let line_text = "{total_lines}"
+    var out = "value(\"" + escaped + "\") caret=" + caret_text
+    out = out + " selection=" + start_text + ".." + end_text
+    out = out + " scroll=" + scroll_line_text + ":" + scroll_column_text
+    out = out + " lines=" + line_text
+    if current.max_lines == 0:
+        out = out + " max_lines=unlimited"
+    else:
+        out = out + " max_lines={current.max_lines}"
+    if current.focused:
+        out = out + " focused"
+    if !current.enabled:
+        out = out + " disabled"
+    if current.placeholder != "":
+        let placeholder = escape_text(current.placeholder)
+        out = out + " placeholder(\"" + placeholder + "\")"
+    out
+
+fn escape_text(value: String) -> String:
+    let length = ops::ops_length(value)
+    var out = ""
+    var i = 0
+    while i < length:
+        let c = value[i]
+        if c == '\\':
+            out = out + "\\\\"
+        else:
+            if c == '"':
+                out = out + "\\\""
+            else:
+                if c == '\n':
+                    out = out + "\\n"
+                else:
+                    if c == '\r':
+                        out = out + "\\r"
+                    else:
+                        if c == '\t':
+                            out = out + "\\t"
+                        else:
+                            out = out + ops::ops_char_text(c)
+        i = i + 1
+    out

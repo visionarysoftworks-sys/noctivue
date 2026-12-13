@@ -1,0 +1,62 @@
+lock_version: 1
+packages:
+    gui_accessibility_tree:
+        version: 0.0.2
+        source: registry
+        content: sha256:6cfb6f6397c32a8d3d9537f243c8db5a9f9d3fd47a61b292f7c1214d59d76d05
+        tier: native
+        signed_by: noctivue-publisher-2026
+    gui_event_routing:
+        version: 0.0.1
+        source: registry
+        content: sha256:ac5efe1fab6e554845dfefa64a18cd3fb7cf1f52d2e606c6d70bedc3d5624120
+        tier: native
+        signed_by: noctivue-publisher-2026
+    gui_focus_management:
+        version: 0.0.2
+        source: registry
+        content: sha256:5b6021a18b9c6aecc2994c7ca774afadd867d06b10bfc52a16a70cb707ff7e2f
+        tier: native
+        signed_by: noctivue-publisher-2026
+    gui_input_methods:
+        version: 0.0.2
+        source: registry
+        content: sha256:6ddee6c9afe6bfc640c7bde8500f990b28863554845048db56e2f873cf400ab5
+        tier: native
+        signed_by: noctivue-publisher-2026
+    gui_layout_constraints:
+        version: 0.0.1
+        source: registry
+        content: sha256:f52133b6742271a9ead29a157a77b0cb4244c6a8de85431e61a62e2415a7c6d6
+        tier: native
+        signed_by: noctivue-publisher-2026
+    gui_reactive_state:
+        version: 0.0.1
+        source: registry
+        content: sha256:bb153ffad08766e98c32c34765eb2908e8c4ac70ce8b635a1d375698e0d4304c
+        tier: native
+        signed_by: noctivue-publisher-2026
+    gui_text_input:
+        version: 0.0.1
+        source: registry
+        content: sha256:eacc1d2252abfb326fc48b4cf8c47f0acd16a9798acc60c2c03c96824ad43faa
+        tier: native
+        signed_by: noctivue-publisher-2026
+    gui_theme_engine:
+        version: 0.0.1
+        source: registry
+        content: sha256:afcbcc98f997dd304e965971daaa823f40f7e5aff0b27a5f2816a98bc1b9a39f
+        tier: native
+        signed_by: noctivue-publisher-2026
+    gui_typography:
+        version: 0.0.1
+        source: registry
+        content: sha256:55e0bef407211bc4804d6549386cf42b18d41f16aea37051a6ad6c37bc7d9390
+        tier: native
+        signed_by: noctivue-publisher-2026
+    gui_widget_core:
+        version: 0.0.2
+        source: registry
+        content: sha256:fbe4c73f194361024daaa4e78dac0d831a35ca07bffa841ae969e88644a78b01
+        tier: native
+        signed_by: noctivue-publisher-2026

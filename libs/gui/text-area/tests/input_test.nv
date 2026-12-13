@@ -1,0 +1,111 @@
+//! Key reduction: Enter inserts a line break, movement crosses lines,
+//! PageUp/PageDown use the viewport page, Shift extends, Ctrl+A selects all,
+//! editing keys work across boundaries, and disabled areas reject events.
+
+import area_state
+import input
+import gui_event_routing::event
+
+fn area(value: String) -> area_state::TextAreaState:
+    let result = area_state::area_state(value)
+    match result:
+        Ok(created): created
+        Err(e): panic("expected area: {e}")
+
+fn key(name: String) -> event::Event:
+    let result = event::key_down(name, event::no_modifiers())
+    match result:
+        Ok(value): value
+        Err(e): panic("expected event: {e}")
+
+fn shifted(name: String) -> event::Event:
+    let mods = event::modifier_flags(true, false, false, false)
+    let result = event::key_down(name, mods)
+    match result:
+        Ok(value): value
+        Err(e): panic("expected event: {e}")
+
+fn controlled(name: String) -> event::Event:
+    let mods = event::modifier_flags(false, true, false, false)
+    let result = event::key_down(name, mods)
+    match result:
+        Ok(value): value
+        Err(e): panic("expected event: {e}")
+
+fn expect_state(result: Result<area_state::TextAreaState, String>) -> area_state::TextAreaState:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected state: {e}")
+
+fn press(current: area_state::TextAreaState, name: String) -> area_state::TextAreaState:
+    expect_state(input::key_event(current, key(name)))
+
+fn main():
+    let two_lines = area("ab\ncd")
+    // Enter inserts a newline at the caret.
+    let entered = press(two_lines, "Enter")
+    assert(entered.value == "ab\ncd\n", "enter inserts a newline")
+    assert(entered.caret == 6, "enter caret")
+    // Movement crosses lines.
+    assert(press(two_lines, "ArrowUp").caret == 2, "up keeps the column")
+    assert(press(two_lines, "ArrowLeft").caret == 4, "left")
+    assert(press(two_lines, "Home").caret == 3, "home is line-relative")
+    assert(press(two_lines, "End").caret == 5, "end is line-relative")
+    // Page movement uses an explicit viewport page through the extended entry.
+    let many = area("0\n1\n2\n3\n4")
+    let at_last = area_state::area_rebuild(many, many.value, 8, 8, 8)
+    let page_event = key("PageUp")
+    assert(expect_state(input::key_event_with_page(at_last, page_event, 2)).caret == 4, "page up two lines")
+    // Ctrl+A selects everything.
+    let all = expect_state(input::key_event(two_lines, controlled("a")))
+    assert(all.selection_start == 0, "ctrl+a start")
+    assert(all.selection_end == 5, "ctrl+a end")
+    // Ctrl+Home/End go to document bounds.
+    assert(expect_state(input::key_event(two_lines, controlled("Home"))).caret == 0, "ctrl+home")
+    assert(expect_state(input::key_event(two_lines, controlled("End"))).caret == 5, "ctrl+end")
+    // Shift+Left extends instead of moving.
+    let extended = expect_state(input::key_event(two_lines, shifted("ArrowLeft")))
+    assert(extended.selection_start == 4, "shift left start")
+    assert(extended.selection_end == 5, "shift left end")
+    // Backspace/Delete cross the line boundary.
+    let at_line_start = area_state::area_rebuild(two_lines, two_lines.value, 3, 3, 3)
+    assert(press(at_line_start, "Backspace").value == "abcd", "backspace joins lines")
+    let at_line_end = area_state::area_rebuild(two_lines, two_lines.value, 2, 2, 2)
+    assert(press(at_line_end, "Delete").value == "abcd", "delete joins lines")
+    // Printable keys and Space insert.
+    assert(press(two_lines, "x").value == "ab\ncdx", "printable key")
+    assert(press(two_lines, "Space").value == "ab\ncd ", "space key")
+    // Tab belongs to focus traversal and key-up never edits.
+    assert(press(two_lines, "Tab").value == "ab\ncd", "tab ignored")
+    let up_result = event::key_up("x", event::no_modifiers())
+    var up = key("x")
+    match up_result:
+        Ok(value):
+            up = value
+        Err(_): panic("expected key up")
+    assert(expect_state(input::key_event(two_lines, up)).value == "ab\ncd", "key up ignored")
+    // Non-keyboard events are rejected.
+    let text_result = event::text_commit("x")
+    var text_event = key("x")
+    match text_result:
+        Ok(value):
+            text_event = value
+        Err(_): panic("expected text event")
+    match input::key_event(two_lines, text_event):
+        Ok(_): panic("text events are not keys")
+        Err(e): assert(e == "event is not a keyboard event", "text event message")
+    // A disabled area rejects events.
+    let disabled = area_state::set_area_enabled(two_lines, false)
+    match input::key_event(disabled, key("x")):
+        Ok(_): panic("disabled area must reject")
+        Err(e): assert(e == "text area is disabled", "disabled message")
+    // Enter over the line limit fails visibly.
+    let limit_result = area_state::set_area_max_lines(area("a"), 1)
+    var limited = area("a")
+    match limit_result:
+        Ok(value):
+            limited = value
+        Err(_): panic("expected a limit")
+    match input::key_event(limited, key("Enter")):
+        Ok(_): panic("enter over the limit must fail")
+        Err(e): assert(e == "text would exceed the maximum of 1 lines", "enter limit message")

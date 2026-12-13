@@ -1,0 +1,97 @@
+//! Multi-line editing: insertion, deletion, and the line limit.
+//!
+//! Every operation normalizes its input first, replaces the selection when one
+//! is active, and collapses the caret after the edit. Inserted text may contain
+//! `\n`; platform line endings are normalized to `\n` first. The `max_lines`
+//! limit (when positive) rejects an insertion that would grow the value past
+//! it, instead of truncating text silently.
+
+import area_state
+import lines
+import ops
+
+/// Verify that `value` respects the area's line limit, returning it unchanged
+/// on success. `max_lines <= 0` means unlimited. Exported for the IME commit
+/// path, which produces a value outside [`insert_text`].
+export fn require_max_lines(current: area_state::TextAreaState, value: String) -> Result<String, String>:
+    if current.max_lines > 0:
+        let count = lines::line_count(value)
+        if count > current.max_lines:
+            Err("text would exceed the maximum of {current.max_lines} lines")
+        else:
+            Ok(value)
+    else:
+        Ok(value)
+
+/// Remove `[start, end)` and collapse the caret at `start`.
+fn remove_range(base: area_state::TextAreaState, start: Int, end: Int) -> area_state::TextAreaState:
+    let length = area_state::value_length(base)
+    match ops::ops_slice(base.value, 0, start):
+        Err(_): base
+        Ok(before):
+            match ops::ops_slice(base.value, end, length):
+                Err(_): base
+                Ok(after):
+                    let combined = before + after
+                    let next = area_state::area_rebuild(base, combined, start, start, start)
+                    area_state::normalized(next)
+
+/// Insert `text`, replacing the selection. Newlines are allowed and preserved;
+/// `\r\n` and `\r` are normalized to `\n`. Fails when the result would exceed
+/// `max_lines`.
+export fn insert_text(current: area_state::TextAreaState, text: String) -> Result<area_state::TextAreaState, String>:
+    let base = area_state::normalized(current)
+    let clean = ops::ops_normalize_newlines(text)
+    let length = area_state::value_length(base)
+    match ops::ops_slice(base.value, 0, base.selection_start):
+        Err(error): Err(error)
+        Ok(before):
+            match ops::ops_slice(base.value, base.selection_end, length):
+                Err(error): Err(error)
+                Ok(after):
+                    let combined = before + clean + after
+                    match require_max_lines(base, combined):
+                        Err(error): Err(error)
+                        Ok(_):
+                            let inserted = ops::ops_length(clean)
+                            let caret = base.selection_start + inserted
+                            let next = area_state::area_rebuild(base, combined, caret, caret, caret)
+                            Ok(area_state::normalized(next))
+
+/// Insert one line break, respecting `max_lines`.
+export fn newline(current: area_state::TextAreaState) -> Result<area_state::TextAreaState, String>:
+    insert_text(current, "\n")
+
+/// Delete the selection, or the character before the caret when collapsed.
+/// Across a line boundary this joins the two lines. At offset zero it is a
+/// no-op.
+export fn backspace(current: area_state::TextAreaState) -> area_state::TextAreaState:
+    let base = area_state::normalized(current)
+    if base.selection_start != base.selection_end:
+        delete_selection(base)
+    else:
+        if base.caret == 0:
+            base
+        else:
+            remove_range(base, base.caret - 1, base.caret)
+
+/// Delete the selection, or the character after the caret when collapsed.
+/// Across a line boundary this joins the two lines. At the end it is a no-op.
+export fn delete_forward(current: area_state::TextAreaState) -> area_state::TextAreaState:
+    let base = area_state::normalized(current)
+    let length = area_state::value_length(base)
+    if base.selection_start != base.selection_end:
+        delete_selection(base)
+    else:
+        if base.caret >= length:
+            base
+        else:
+            remove_range(base, base.caret, base.caret + 1)
+
+/// Delete the selected text. A collapsed selection is a no-op.
+export fn delete_selection(current: area_state::TextAreaState) -> area_state::TextAreaState:
+    let base = area_state::normalized(current)
+    if base.selection_start == base.selection_end:
+        base
+    else:
+        remove_range(base, base.selection_start, base.selection_end)

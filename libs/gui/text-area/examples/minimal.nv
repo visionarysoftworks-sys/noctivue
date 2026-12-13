@@ -1,0 +1,94 @@
+//! Minimal text-area usage: seed a multi-line value, edit it with normalized
+//! key events, navigate lines, scroll the caret into view, paste and copy
+//! multi-line text, compose an IME preedit, and project accessibility.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import area_state
+import lines
+import navigation
+import editing
+import clipboard
+import scrolling
+import ime
+import input
+import access
+import gui_event_routing::event
+import gui_widget_core::identity
+
+fn key(name: String) -> event::Event:
+    let result = event::key_down(name, event::no_modifiers())
+    match result:
+        Ok(value): value
+        Err(e): panic("expected event: {e}")
+
+fn expect_area(result: Result<area_state::TextAreaState, String>) -> area_state::TextAreaState:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected area: {e}")
+
+fn expect_state(result: Result<area_state::TextAreaState, String>) -> area_state::TextAreaState:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected state: {e}")
+
+fn main():
+    var note = expect_area(area_state::area_state("first line\nsecond line"))
+    let described = area_state::describe(note)
+    println("start: {described}")
+    // Enter splits the current line at the caret.
+    note = expect_state(input::key_event(note, key("Home")))
+    note = expect_state(input::key_event(note, key("Enter")))
+    let after_enter = area_state::describe(note)
+    println("after enter: {after_enter}")
+    // Vertical movement keeps the column.
+    note = expect_state(input::key_event(note, key("ArrowDown")))
+    let current_line = area_state::current_line(note)
+    let current_column = area_state::current_column(note)
+    println("down: line {current_line} column {current_column}")
+    // Paste preserves newlines and normalizes CRLF.
+    note = expect_area(clipboard::paste(note, "alpha\r\nbeta"))
+    let total = lines::line_count(note.value)
+    println("lines after paste: {total}")
+    // Scroll the caret into a small viewport.
+    note = expect_area(scrolling::scroll_to_caret(note, 80, 40, 10, 8))
+    let scroll_line = "{note.scroll_line}"
+    let scroll_column = "{note.scroll_column}"
+    println("scroll: {scroll_line}:{scroll_column}")
+    // Select everything and copy it.
+    let selected = navigation::select_all(note)
+    let copied = clipboard::copy(selected)
+    let copied_lines = lines::line_count(copied)
+    println("copied lines: {copied_lines}")
+    // Compose and commit a preedit at the caret.
+    let composing = area_state::area_rebuild(note, note.value, 0, 0, 0)
+    let session_result = ime::set_composition(composing, "にほ")
+    var session_text = ""
+    match session_result:
+        Ok(session):
+            session_text = ime::preedit_text(session)
+            let preview = ime::preedit_preview(session)
+            match preview:
+                Ok(text): println("preview starts: {text}")
+                Err(e): println("preview error: {e}")
+            let committed = expect_area(ime::commit_composition(composing, session, "日本"))
+            let committed_length = area_state::value_length(committed)
+            println("committed length: {committed_length}")
+        Err(e):
+            println("composition error: {e}")
+    println("preedit: {session_text}")
+    // Accessibility projection.
+    let id = identity::root_id()
+    let accessible = access::to_accessible_node(note, id, "Notes")
+    let role_name = "{accessible.role}"
+    println("a11y: {accessible.name} {role_name}")
+    // Editing helpers are pure: the original value is unchanged by a failed insert.
+    let limited_result = area_state::set_area_max_lines(note, 2)
+    var limited = note
+    match limited_result:
+        Ok(value):
+            limited = value
+        Err(e): println("limit error: {e}")
+    let over = editing::insert_text(limited, "\n\n\n")
+    match over:
+        Ok(_): println("unexpected insert")
+        Err(e): println("limit: {e}")

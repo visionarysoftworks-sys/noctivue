@@ -1,0 +1,21 @@
+//! `gui_text_area` 0.0.1 public surface.
+//!
+//! One import exposes the text-area namespaces: `area_state` (the multi-line
+//! value and its invariants), `lines` (the line model), `navigation` (caret and
+//! selection movement), `editing` (insertion and deletion), `clipboard`
+//! (copy/cut/paste), `scrolling` (the viewport scroll model), `ime` (the IME
+//! composition contract), `input` (normalized key events), and `access`
+//! (accessibility projection). Nothing here assumes a renderer; native
+//! adapters stay in the runtime.
+
+import area_state
+import lines
+import navigation
+import editing
+import clipboard
+import scrolling
+import ime
+import input
+import access
+
+export *

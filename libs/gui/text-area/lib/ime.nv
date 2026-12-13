@@ -1,0 +1,87 @@
+//! IME composition for a multi-line text area.
+//!
+//! A composition is a `gui_input_methods::composition::CompositionSession`
+//! anchored at the area's caret. This module adapts the area to the IME
+//! contract already implemented by `gui_text_input::ime`: the committed text is
+//! the whole area value (newlines included), the preedit is an overlay that is
+//! not part of the value until committed, and a stale session is rejected. A
+//! commit that would break the line limit fails instead of truncating.
+
+import area_state
+import editing
+import ops
+import gui_text_input::text_state as input_state
+import gui_text_input::ime as input_ime
+import gui_input_methods::composition as ime_composition
+
+fn to_input(current: area_state::TextAreaState) -> input_state::TextInputState:
+    input_state::TextInputState {
+        value: current.value,
+        caret: current.caret,
+        selection_start: current.selection_start,
+        selection_end: current.selection_end,
+        focused: current.focused,
+        enabled: current.enabled,
+        placeholder: current.placeholder,
+        validation: "",
+    }
+
+fn from_input(current: area_state::TextAreaState, next: input_state::TextInputState) -> area_state::TextAreaState:
+    let clean = ops::ops_normalize_newlines(next.value)
+    let rebuilt = area_state::area_rebuild(current, clean, next.caret, next.selection_start, next.selection_end)
+    area_state::normalized(rebuilt)
+
+/// Start a composition at the caret with `preedit`. Requires a collapsed
+/// selection: replacing a selection is an editing decision the caller makes
+/// before composing.
+export fn set_composition(
+    current: area_state::TextAreaState,
+    preedit: String,
+) -> Result<ime_composition::CompositionSession, String>:
+    let base = area_state::normalized(current)
+    let field = to_input(base)
+    input_ime::set_composition(field, preedit)
+
+/// Commit `text` through `session` and return the updated area. The session
+/// must still describe the current value; the caret and selection collapse
+/// after the committed text. Fails when the commit would exceed `max_lines`.
+export fn commit_composition(
+    current: area_state::TextAreaState,
+    session: ime_composition::CompositionSession,
+    text: String,
+) -> Result<area_state::TextAreaState, String>:
+    let base = area_state::normalized(current)
+    let field = to_input(base)
+    let clean = ops::ops_normalize_newlines(text)
+    match input_ime::commit_composition(field, session, clean):
+        Err(error): Err(error)
+        Ok(next):
+            match editing::require_max_lines(base, next.value):
+                Err(error): Err(error)
+                Ok(_): Ok(from_input(base, next))
+
+/// Drop the preedit, keeping the committed text and caret.
+export fn cancel_composition(
+    session: ime_composition::CompositionSession,
+) -> ime_composition::CompositionSession:
+    input_ime::cancel_composition(session)
+
+/// The committed text with the preedit overlaid at the caret, for display.
+export fn preedit_preview(session: ime_composition::CompositionSession) -> Result<String, String>:
+    input_ime::composition_preview(session)
+
+/// The current preedit text.
+export fn preedit_text(session: ime_composition::CompositionSession) -> String:
+    input_ime::composition_preedit(session)
+
+/// The caret offset inside the preedit.
+export fn preedit_caret(session: ime_composition::CompositionSession) -> Int:
+    input_ime::composition_caret(session)
+
+/// Whether the preedit has a non-collapsed selection.
+export fn preedit_has_selection(session: ime_composition::CompositionSession) -> Bool:
+    input_ime::composition_has_selection(session)
+
+/// The number of characters in the preedit.
+export fn preedit_length(session: ime_composition::CompositionSession) -> Int:
+    input_ime::composition_length(session)

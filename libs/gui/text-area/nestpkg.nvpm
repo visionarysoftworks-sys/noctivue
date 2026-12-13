@@ -1,0 +1,9 @@
+package:
+    name: gui_text_area
+    version: 0.0.1
+    description: Multi-line text editing for the Noctivue GUI feature libraries - line and selection navigation, a scrolling model, clipboard actions, and IME composition built on gui_text_input and gui_layout_constraints; no renderer assumptions.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue
+dependencies:
+    gui_text_input: =0.0.1
+    gui_layout_constraints: =0.0.1

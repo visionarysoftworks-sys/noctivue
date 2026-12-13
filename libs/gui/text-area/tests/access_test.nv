@@ -1,0 +1,48 @@
+//! Accessibility projection: role, name, value, and states for enabled,
+//! focused, selected, and disabled areas.
+
+import area_state
+import access
+import navigation
+import gui_accessibility_tree::role
+import gui_widget_core::identity
+
+fn area(value: String) -> area_state::TextAreaState:
+    let result = area_state::area_state(value)
+    match result:
+        Ok(created): created
+        Err(e): panic("expected area: {e}")
+
+fn focused(value: area_state::TextAreaState) -> area_state::TextAreaState:
+    let result = area_state::focus_area(value)
+    match result:
+        Ok(next): next
+        Err(e): panic("expected focus: {e}")
+
+fn main():
+    let id = identity::root_id()
+    let value = area("hello\nworld")
+    let plain = access::to_accessible_node(value, id, "Notes")
+    assert(plain.name == "Notes", "accessible name")
+    assert(plain.value == "hello\nworld", "accessible value keeps newlines")
+    assert(plain.states.enabled, "enabled state")
+    assert(plain.states.visible, "visible state")
+    assert(plain.states.focusable, "focusable state")
+    assert(!plain.states.focused, "not focused")
+    assert(!plain.states.selected, "not selected")
+    // Focus and selection are projected.
+    let active = focused(value)
+    let selected = navigation::select_all(active)
+    let projected = access::to_accessible_node(selected, id, "Notes")
+    assert(projected.states.focused, "focused state")
+    assert(projected.states.selected, "selected state")
+    // Disabled areas stay in the tree but are not focusable.
+    let disabled = access::to_accessible_node(area_state::set_area_enabled(value, false), id, "Notes")
+    assert(!disabled.states.enabled, "disabled state")
+    assert(!disabled.states.focusable, "disabled is not focusable")
+    assert(disabled.states.visible, "disabled stays visible")
+    // The id and role round-trip.
+    let role_node = access::to_accessible_node(value, identity::root_id(), "Notes")
+    let described_role = role::role_name(role_node.role)
+    assert(described_role == "text-input", "role name")
+    assert(identity::id_key(plain.id) == "/", "node id")

@@ -1,0 +1,78 @@
+//! A scrolling model for a text area viewport.
+//!
+//! Scroll offsets are in lines and characters, not pixels: a renderer maps them
+//! to its own coordinate space. `scroll_to_caret` keeps the caret inside a
+//! viewport described in pixels plus a line height and a character width. All
+//! comparisons use `gui_layout_constraints::arithmetic` so a hostile viewport
+//! size cannot overflow; a viewport with no room still keeps the caret visible
+//! by pinning the scroll origin to it.
+
+import area_state
+import lines
+import gui_layout_constraints::arithmetic as arithmetic
+
+/// Whole lines that fit in `viewport_height` at `line_height` pixels per line.
+export fn visible_lines(viewport_height: Int, line_height: Int) -> Result<Int, String>:
+    if viewport_height < 0:
+        Err("viewport height must not be negative")
+    else:
+        if line_height <= 0:
+            Err("line height must be positive")
+        else:
+            Ok(viewport_height / line_height)
+
+/// Whole characters that fit in `viewport_width` at `char_width` pixels each.
+export fn visible_columns(viewport_width: Int, char_width: Int) -> Result<Int, String>:
+    if viewport_width < 0:
+        Err("viewport width must not be negative")
+    else:
+        if char_width <= 0:
+            Err("character width must be positive")
+        else:
+            Ok(viewport_width / char_width)
+
+/// The scroll origin that keeps `offset` visible within `capacity` units
+/// starting at `origin`. A non-positive capacity pins the origin to the offset.
+fn ensure_visible(offset: Int, origin: Int, capacity: Int) -> Int:
+    if capacity <= 0:
+        offset
+    else:
+        if offset < origin:
+            offset
+        else:
+            match arithmetic::checked_add(origin, capacity):
+                Err(_): offset
+                Ok(sum):
+                    let limit = sum - 1
+                    match arithmetic::clamp(offset, origin, limit):
+                        Err(_): offset
+                        Ok(clamped):
+                            if clamped == offset:
+                                origin
+                            else:
+                                offset - capacity + 1
+
+/// Scroll just enough that the caret is inside a `viewport_width` by
+/// `viewport_height` viewport, given the renderer's `line_height` and
+/// `char_width`. Existing scroll offsets are kept when the caret is already
+/// visible.
+export fn scroll_to_caret(
+    current: area_state::TextAreaState,
+    viewport_width: Int,
+    viewport_height: Int,
+    line_height: Int,
+    char_width: Int,
+) -> Result<area_state::TextAreaState, String>:
+    let base = area_state::normalized(current)
+    match visible_lines(viewport_height, line_height):
+        Err(error): Err(error)
+        Ok(line_capacity):
+            match visible_columns(viewport_width, char_width):
+                Err(error): Err(error)
+                Ok(column_capacity):
+                    let line = lines::line_index_of(base.value, base.caret)
+                    let column = base.caret - lines::line_start(base.value, line)
+                    let scroll_line = ensure_visible(line, base.scroll_line, line_capacity)
+                    let scroll_column = ensure_visible(column, base.scroll_column, column_capacity)
+                    let next = area_state::area_with_scroll(base, scroll_line, scroll_column)
+                    Ok(area_state::normalized(next))

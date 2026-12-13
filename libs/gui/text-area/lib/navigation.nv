@@ -1,0 +1,135 @@
+//! Caret movement and selection over a multi-line value.
+//!
+//! Horizontal moves walk characters, including the `\n` separators, so Left at
+//! a line start lands at the end of the previous line and Right at a line end
+//! crosses into the next one. Vertical moves keep the caret's column as the
+//! preferred column, clamped to the target line's length. Home/End are
+//! line-relative; document bounds are separate moves. Every operation
+//! normalizes its input first.
+
+import area_state
+import lines
+import ops
+
+/// A caret movement understood by [`move_caret`] and [`extend_caret`].
+export enum CaretMove:
+    MoveLeft()
+    MoveRight()
+    MoveUp()
+    MoveDown()
+    MoveLineStart()
+    MoveLineEnd()
+    MoveDocumentStart()
+    MoveDocumentEnd()
+    MovePageUp(Int)
+    MovePageDown(Int)
+
+export fn caret_move_name(movement: CaretMove) -> String:
+    match movement:
+        MoveLeft: "left"
+        MoveRight: "right"
+        MoveUp: "up"
+        MoveDown: "down"
+        MoveLineStart: "line-start"
+        MoveLineEnd: "line-end"
+        MoveDocumentStart: "document-start"
+        MoveDocumentEnd: "document-end"
+        MovePageUp(_): "page-up"
+        MovePageDown(_): "page-down"
+
+/// The offset a movement names, before selection handling. Vertical moves use
+/// the caret's current column as the preferred column and clamp it to the
+/// target line.
+fn target_offset(base: area_state::TextAreaState, movement: CaretMove) -> Int:
+    let value = base.value
+    let caret = base.caret
+    let length = area_state::value_length(base)
+    let line = lines::line_index_of(value, caret)
+    let column = caret - lines::line_start(value, line)
+    match movement:
+        MoveLeft:
+            if caret > 0:
+                caret - 1
+            else:
+                0
+        MoveRight:
+            if caret < length:
+                caret + 1
+            else:
+                length
+        MoveUp:
+            lines::line_offset(value, line - 1, column)
+        MoveDown:
+            lines::line_offset(value, line + 1, column)
+        MoveLineStart:
+            lines::line_start(value, line)
+        MoveLineEnd:
+            lines::line_end(value, line)
+        MoveDocumentStart:
+            0
+        MoveDocumentEnd:
+            length
+        MovePageUp(page):
+            var step = page
+            if step < 0:
+                step = 0
+            lines::line_offset(value, line - step, column)
+        MovePageDown(page):
+            var step = page
+            if step < 0:
+                step = 0
+            lines::line_offset(value, line + step, column)
+
+/// The opposite selection edge from the caret, or the caret itself when the
+/// selection is collapsed.
+fn anchor_of(base: area_state::TextAreaState) -> Int:
+    if base.selection_start == base.selection_end:
+        base.caret
+    else:
+        if base.caret == base.selection_end:
+            base.selection_start
+        else:
+            base.selection_end
+
+/// Move the caret and collapse the selection. Left/Right collapse an active
+/// selection onto its start/end edge first; other moves start from the caret.
+export fn move_caret(current: area_state::TextAreaState, movement: CaretMove) -> area_state::TextAreaState:
+    let base = area_state::normalized(current)
+    var target = base.caret
+    if base.selection_start != base.selection_end:
+        match movement:
+            MoveLeft:
+                target = base.selection_start
+            MoveRight:
+                target = base.selection_end
+            _:
+                target = target_offset(base, movement)
+    else:
+        target = target_offset(base, movement)
+    area_state::area_rebuild(base, base.value, target, target, target)
+
+/// Extend the selection: the far edge stays anchored and the caret moves.
+/// With no selection the anchor is the caret, so Shift+Up from a line start
+/// selects the newline and the previous line's tail.
+export fn extend_caret(current: area_state::TextAreaState, movement: CaretMove) -> area_state::TextAreaState:
+    let base = area_state::normalized(current)
+    let target = target_offset(base, movement)
+    let anchor = anchor_of(base)
+    var start = anchor
+    var end = target
+    if start > end:
+        let swap = start; start = end; end = swap
+    area_state::area_rebuild(base, base.value, target, start, end)
+
+/// Select the whole value with the caret at the end.
+export fn select_all(current: area_state::TextAreaState) -> area_state::TextAreaState:
+    let base = area_state::normalized(current)
+    let length = area_state::value_length(base)
+    area_state::area_rebuild(base, base.value, length, 0, length)
+
+/// The selected text, or `""` when the selection is collapsed.
+export fn selection_text(current: area_state::TextAreaState) -> String:
+    let base = area_state::normalized(current)
+    match ops::ops_slice(base.value, base.selection_start, base.selection_end):
+        Ok(text): text
+        Err(_): ""

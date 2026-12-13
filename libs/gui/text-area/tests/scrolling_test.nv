@@ -1,0 +1,62 @@
+//! The scrolling model: caret reveal, clamping, and overflow-safe viewport
+//! arithmetic.
+
+import area_state
+import scrolling
+
+fn area(value: String) -> area_state::TextAreaState:
+    let result = area_state::area_state(value)
+    match result:
+        Ok(created): created
+        Err(e): panic("expected area: {e}")
+
+fn at(value: String, offset: Int) -> area_state::TextAreaState:
+    let base = area(value)
+    area_state::area_rebuild(base, base.value, offset, offset, offset)
+
+fn expect_area(result: Result<area_state::TextAreaState, String>) -> area_state::TextAreaState:
+    match result:
+        Ok(created): created
+        Err(e): panic("expected area: {e}")
+
+fn expect_error(result: Result<area_state::TextAreaState, String>) -> String:
+    match result:
+        Ok(_): panic("expected an error")
+        Err(e): e
+
+fn expect_count(result: Result<Int, String>) -> Int:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected a count: {e}")
+
+fn main():
+    let ten = area("0\n1\n2\n3\n4\n5\n6\n7\n8\n9")
+    // Capacity is whole units only.
+    assert(expect_count(scrolling::visible_lines(29, 10)) == 2, "whole lines")
+    assert(expect_count(scrolling::visible_columns(99, 10)) == 9, "whole columns")
+    // The caret is scrolled into view from below.
+    let line_five = at("0\n1\n2\n3\n4\n5\n6\n7\n8\n9", 10)
+    let revealed = expect_area(scrolling::scroll_to_caret(line_five, 100, 30, 10, 10))
+    assert(revealed.scroll_line == 3, "caret revealed at the bottom of the viewport")
+    assert(revealed.scroll_column == 0, "column stays at the origin")
+    // From above, the origin moves up to the caret.
+    let scrolled_down = area_state::area_with_scroll(line_five, 7, 0)
+    let raised = expect_area(scrolling::scroll_to_caret(scrolled_down, 100, 30, 10, 10))
+    assert(raised.scroll_line == 5, "caret revealed from above")
+    // Already visible: the origin is untouched.
+    let line_three = at("0\n1\n2\n3\n4\n5\n6\n7\n8\n9", 6)
+    let framed = area_state::area_with_scroll(line_three, 2, 0)
+    let kept = expect_area(scrolling::scroll_to_caret(framed, 100, 30, 10, 10))
+    assert(kept.scroll_line == 2, "visible caret keeps the origin")
+    // Horizontal reveal uses the caret column.
+    let wide = at("abcdefghijklmn", 12)
+    let wide_revealed = expect_area(scrolling::scroll_to_caret(wide, 50, 100, 10, 10))
+    assert(wide_revealed.scroll_column == 8, "column revealed at the right edge")
+    // A zero-size viewport still keeps the caret pinned at the origin.
+    let pinned = expect_area(scrolling::scroll_to_caret(line_five, 0, 0, 10, 10))
+    assert(pinned.scroll_line == 5, "zero height pins the line")
+    assert(pinned.scroll_column == 0, "zero width pins the column")
+    // Invalid viewports fail with specific messages.
+    assert(expect_error(scrolling::scroll_to_caret(ten, 10, 10, 0, 10)) == "line height must be positive", "line height message")
+    assert(expect_error(scrolling::scroll_to_caret(ten, 10, 10, 10, 0)) == "character width must be positive", "char width message")
+    assert(expect_error(scrolling::scroll_to_caret(ten, -1, 10, 10, 10)) == "viewport width must not be negative", "negative width message")

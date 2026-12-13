@@ -1,0 +1,82 @@
+//! IME composition: start at the caret, preview without committing, commit
+//! into the multi-line value, cancel the preedit, reject stale sessions, and
+//! respect the line limit.
+
+import area_state
+import ime
+import gui_input_methods::composition as ime_composition
+
+fn area(value: String) -> area_state::TextAreaState:
+    let result = area_state::area_state(value)
+    match result:
+        Ok(created): created
+        Err(e): panic("expected area: {e}")
+
+fn at(value: String, offset: Int) -> area_state::TextAreaState:
+    let base = area(value)
+    area_state::area_rebuild(base, base.value, offset, offset, offset)
+
+fn expect_session(result: Result<ime_composition::CompositionSession, String>) -> ime_composition::CompositionSession:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected session: {e}")
+
+fn expect_area(result: Result<area_state::TextAreaState, String>) -> area_state::TextAreaState:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected area: {e}")
+
+fn expect_text(result: Result<String, String>) -> String:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected text: {e}")
+
+fn main():
+    // A composition starts at the caret with the preedit overlaid.
+    let composing = at("ac", 1)
+    let session = expect_session(ime::set_composition(composing, "b"))
+    assert(ime::preedit_text(session) == "b", "preedit")
+    assert(ime::preedit_length(session) == 1, "preedit length")
+    assert(ime::preedit_caret(session) == 1, "preedit caret at end")
+    assert(!ime::preedit_has_selection(session), "preedit has no selection")
+    assert(expect_text(ime::preedit_preview(session)) == "abc", "preview overlays the preedit")
+    assert(session.text == "ac", "preview does not commit")
+    // Commit folds the text into the area.
+    let committed = expect_area(ime::commit_composition(composing, session, "b"))
+    assert(committed.value == "abc", "commit inserts")
+    assert(committed.caret == 2, "commit advances the caret")
+    assert(!area_state::has_selection(committed), "commit collapses the selection")
+    // Cancel drops only the preedit.
+    let cancelled = ime::cancel_composition(session)
+    assert(ime::preedit_text(cancelled) == "", "cancel drops the preedit")
+    assert(cancelled.text == "ac", "cancel keeps the text")
+    // Composition works across lines.
+    let multi = at("a\nc", 2)
+    let multi_session = expect_session(ime::set_composition(multi, "x"))
+    let multi_committed = expect_area(ime::commit_composition(multi, multi_session, "y"))
+    assert(multi_committed.value == "a\nyc", "commit across a line boundary")
+    // A selected range cannot start a composition.
+    let selected = area_state::area_rebuild(composing, composing.value, 2, 0, 2)
+    match ime::set_composition(selected, "x"):
+        Ok(_): panic("selection must not compose")
+        Err(e): assert(e == "composition requires a collapsed selection", "selection message")
+    // A stale session is rejected.
+    let changed = area_state::set_area_value(composing, "zz")
+    match ime::commit_composition(changed, session, "b"):
+        Ok(_): panic("stale session must not commit")
+        Err(e): assert(e == "composition session does not match the text input value", "stale message")
+    // Empty committed text is an error, not a silent no-op.
+    match ime::commit_composition(composing, session, ""):
+        Ok(_): panic("empty commit must fail")
+        Err(e): assert(e == "committed text must not be empty", "empty commit message")
+    // A commit that would exceed the line limit fails and changes nothing.
+    let limit_result = area_state::set_area_max_lines(area("a"), 1)
+    var limited = area("a")
+    match limit_result:
+        Ok(value):
+            limited = value
+        Err(_): panic("expected a limit")
+    let limit_session = expect_session(ime::set_composition(limited, "x"))
+    match ime::commit_composition(limited, limit_session, "\nb"):
+        Ok(_): panic("commit over the limit must fail")
+        Err(e): assert(e == "text would exceed the maximum of 1 lines", "commit limit message")

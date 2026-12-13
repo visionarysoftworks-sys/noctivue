@@ -1,0 +1,76 @@
+//! Multi-line insertion and deletion: selection replacement, newline
+//! normalization, line limits, and edits across line boundaries.
+
+import area_state
+import editing
+
+fn area(value: String) -> area_state::TextAreaState:
+    let result = area_state::area_state(value)
+    match result:
+        Ok(created): created
+        Err(e): panic("expected area: {e}")
+
+fn at(value: String, offset: Int) -> area_state::TextAreaState:
+    let base = area(value)
+    area_state::area_rebuild(base, base.value, offset, offset, offset)
+
+fn expect_area(result: Result<area_state::TextAreaState, String>) -> area_state::TextAreaState:
+    match result:
+        Ok(created): created
+        Err(e): panic("expected area: {e}")
+
+fn expect_error(result: Result<area_state::TextAreaState, String>) -> String:
+    match result:
+        Ok(_): panic("expected an error")
+        Err(e): e
+
+fn main():
+    // Insertion may add lines and collapses the caret after the text.
+    let plain = area("ab")
+    let grown = expect_area(editing::insert_text(plain, "\ncd"))
+    assert(grown.value == "ab\ncd", "multi-line insert")
+    assert(grown.caret == 5, "insert caret after the text")
+    // Platform line endings normalize to \n.
+    let normalized = expect_area(editing::insert_text(area(""), "a\r\nb\rc"))
+    assert(normalized.value == "a\nb\nc", "insert normalizes line endings")
+    // Insertion replaces the selection.
+    let all = area("ab\ncd")
+    let selected = area_state::area_rebuild(all, all.value, 5, 0, 5)
+    let replaced = expect_area(editing::insert_text(selected, "x\ny"))
+    assert(replaced.value == "x\ny", "insert replaces the selection")
+    assert(replaced.caret == 3, "replacement caret")
+    // A positive line limit rejects growth instead of truncating.
+    let limited_result = area_state::set_area_max_lines(area("a"), 2)
+    var limited = area("a")
+    match limited_result:
+        Ok(value):
+            limited = value
+        Err(e): panic("expected a limit: {e}")
+    assert(expect_area(editing::insert_text(limited, "\nb")).value == "a\nb", "insert up to the limit")
+    let over_error = expect_error(editing::insert_text(limited, "\nb\nc"))
+    assert(over_error == "text would exceed the maximum of 2 lines", "line limit message")
+    assert(limited.value == "a", "rejected insert leaves the value unchanged")
+    // Backspace at a line start joins the lines.
+    let joined = editing::backspace(at("ab\ncd", 3))
+    assert(joined.value == "abcd", "backspace joins lines")
+    assert(joined.caret == 2, "backspace caret")
+    // Delete forward at a line end joins the lines.
+    let forward = editing::delete_forward(at("ab\ncd", 2))
+    assert(forward.value == "abcd", "delete joins lines")
+    assert(forward.caret == 2, "delete caret")
+    // Bounds are no-ops.
+    assert(editing::backspace(at("ab", 0)).value == "ab", "backspace at start")
+    assert(editing::delete_forward(at("ab", 2)).value == "ab", "delete at end")
+    // Deleting a selection wins over single-character deletion.
+    let selection = area_state::area_rebuild(all, all.value, 5, 0, 5)
+    assert(editing::backspace(selection).value == "", "backspace deletes the selection")
+    assert(editing::delete_forward(selection).value == "", "delete removes the selection")
+    assert(editing::delete_selection(selection).value == "", "explicit selection delete")
+    assert(editing::delete_selection(plain).value == "ab", "collapsed selection delete is a no-op")
+    // Enter is one newline.
+    let entered = expect_area(editing::newline(at("ab", 1)))
+    assert(entered.value == "a\nb", "newline splits the line")
+    assert(entered.caret == 2, "newline caret")
+    // Multibyte deletion is character-indexed.
+    let japanese = area("日本\n語")
+    assert(editing::backspace(at("日本\n語", 3)).value == "日本語", "backspace one multibyte character")

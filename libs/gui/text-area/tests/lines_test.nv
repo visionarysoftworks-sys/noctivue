@@ -1,0 +1,40 @@
+//! The line model: counts, lookup, starts/ends, lengths, and clamping.
+
+import lines
+
+fn main():
+    // Empty text is one empty line.
+    assert(lines::line_count("") == 1, "empty has one line")
+    assert(lines::line_start("", 0) == 0, "empty start")
+    assert(lines::line_end("", 0) == 0, "empty end")
+    assert(lines::line_length("", 0) == 0, "empty length")
+    // A trailing separator opens a final empty line.
+    assert(lines::line_count("a") == 1, "one line")
+    assert(lines::line_count("a\nb") == 2, "two lines")
+    assert(lines::line_count("a\n") == 2, "trailing newline is a second line")
+    assert(lines::line_count("\n\n") == 3, "two separators are three lines")
+    // Lookup counts separators before the offset.
+    assert(lines::line_index_of("a\nb", 0) == 0, "offset 0")
+    assert(lines::line_index_of("a\nb", 1) == 0, "before the separator")
+    assert(lines::line_index_of("a\nb", 2) == 1, "just after the separator")
+    assert(lines::line_index_of("a\nb", 3) == 1, "end")
+    assert(lines::line_index_of("a\nb", -4) == 0, "negative clamps")
+    assert(lines::line_index_of("a\nb", 99) == 1, "past end clamps")
+    // Starts and ends are separator-exclusive.
+    assert(lines::line_start("ab\ncd\nef", 0) == 0, "start 0")
+    assert(lines::line_start("ab\ncd\nef", 1) == 3, "start 1")
+    assert(lines::line_start("ab\ncd\nef", 2) == 6, "start 2")
+    assert(lines::line_start("ab\ncd\nef", 9) == 8, "start past end clamps")
+    assert(lines::line_end("ab\ncd\nef", 0) == 2, "end 0")
+    assert(lines::line_end("ab\ncd\nef", 1) == 5, "end 1")
+    assert(lines::line_end("ab\ncd\nef", 2) == 8, "end 2")
+    assert(lines::line_end("ab\ncd\nef", 0 - 1) == 0, "negative end clamps")
+    assert(lines::line_length("ab\ncd\nef", 1) == 2, "length 1")
+    assert(lines::line_text("ab\ncd\nef", 1) == "cd", "text 1")
+    assert(lines::line_text("ab\ncd", 7) == "", "text past end")
+    assert(lines::max_line_length("a\nbbb\ncc") == 3, "max line length")
+    // line_offset is the clamped line/column projection.
+    assert(lines::line_offset("ab\ncd", 1, 1) == 4, "line offset")
+    assert(lines::line_offset("ab\ncd", 1, 99) == 5, "column clamps")
+    assert(lines::line_offset("ab\ncd", 99, 1) == 4, "line clamps")
+    assert(lines::line_offset("ab\ncd", -3, -3) == 0, "negative clamps")

@@ -1,0 +1,45 @@
+//! Clipboard actions: multi-line copy/cut, selection removal, and paste that
+//! preserves line breaks while normalizing platform endings.
+
+import area_state
+import clipboard
+import navigation
+
+fn area(value: String) -> area_state::TextAreaState:
+    let result = area_state::area_state(value)
+    match result:
+        Ok(created): created
+        Err(e): panic("expected area: {e}")
+
+fn expect_area(result: Result<area_state::TextAreaState, String>) -> area_state::TextAreaState:
+    match result:
+        Ok(created): created
+        Err(e): panic("expected area: {e}")
+
+fn main():
+    let value = area("ab\ncd")
+    let selected = navigation::select_all(value)
+    // copy and cut keep the newlines.
+    assert(clipboard::copy(selected) == "ab\ncd", "copy keeps newlines")
+    assert(clipboard::cut(selected) == "ab\ncd", "cut payload")
+    assert(clipboard::cut_state(selected).value == "", "cut removes the selection")
+    assert(clipboard::copy(value) == "", "copy without a selection")
+    // paste keeps newlines and normalizes CRLF and lone CR.
+    let pasted = expect_area(clipboard::paste(area("x"), "a\r\nb\rc"))
+    assert(pasted.value == "xa\nb\nc", "paste keeps lines")
+    assert(pasted.caret == 6, "paste caret")
+    // paste replaces a selection.
+    let replaced = expect_area(clipboard::paste(selected, "z\n"))
+    assert(replaced.value == "z\n", "paste replaces the selection")
+    // normalization is exposed on its own.
+    assert(clipboard::normalize_line_endings("a\r\nb\rc\n") == "a\nb\nc\n", "normalize line endings")
+    // The line limit still applies to a paste.
+    let limit_result = area_state::set_area_max_lines(area("a"), 2)
+    var limited = area("a")
+    match limit_result:
+        Ok(value):
+            limited = value
+        Err(e): panic("expected a limit: {e}")
+    match clipboard::paste(limited, "\nb\nc"):
+        Ok(_): panic("paste over the limit must fail")
+        Err(e): assert(e == "text would exceed the maximum of 2 lines", "paste limit message")

@@ -1,0 +1,123 @@
+//! A line model over a plain `String`.
+//!
+//! A line is a maximal run of characters without a `\n`; the separator is not
+//! part of either neighbouring line. `"a\nb"` has two lines, `"a\n"` has two
+//! lines (the second is empty), and `""` has one empty line. Offsets and line
+//! numbers are character-indexed; out-of-range line numbers clamp to the text
+//! bounds instead of failing, because a viewport asks about lines it may not
+//! have yet.
+
+import ops
+
+/// Number of lines: one plus the count of `\n` separators.
+export fn line_count(value: String) -> Int:
+    let length = ops::ops_length(value)
+    var count = 1
+    var i = 0
+    while i < length:
+        if value[i] == '\n':
+            count = count + 1
+        i = i + 1
+    count
+
+/// Zero-based line containing `offset`. The offset is clamped into the text;
+/// an offset just after a `\n` belongs to the next line.
+export fn line_index_of(value: String, offset: Int) -> Int:
+    let length = ops::ops_length(value)
+    var end = offset
+    if end < 0:
+        end = 0
+    if end > length:
+        end = length
+    var line = 0
+    var i = 0
+    while i < end:
+        if value[i] == '\n':
+            line = line + 1
+        i = i + 1
+    line
+
+/// Offset of the first character of `line`. A line at or below zero starts at
+/// the beginning; a line past the end starts at the text length.
+export fn line_start(value: String, line: Int) -> Int:
+    if line <= 0:
+        0
+    else:
+        let length = ops::ops_length(value)
+        var seen = 0
+        var i = 0
+        var start = 0
+        var found = false
+        while i < length && !found:
+            if value[i] == '\n':
+                seen = seen + 1
+                if seen == line:
+                    start = i + 1
+                    found = true
+            i = i + 1
+        if found:
+            start
+        else:
+            length
+
+/// Offset of the separator ending `line` (or the text length for the last
+/// line). Line numbers outside the text clamp to the nearest boundary.
+export fn line_end(value: String, line: Int) -> Int:
+    if line < 0:
+        0
+    else:
+        let length = ops::ops_length(value)
+        var seen = 0
+        var i = 0
+        var stop = length
+        var found = false
+        while i < length && !found:
+            if value[i] == '\n':
+                if seen == line:
+                    stop = i
+                    found = true
+                seen = seen + 1
+            i = i + 1
+        stop
+
+/// Characters on `line`: the separator is excluded.
+export fn line_length(value: String, line: Int) -> Int:
+    line_end(value, line) - line_start(value, line)
+
+/// The text of `line`, or `""` when the line number is outside the text.
+export fn line_text(value: String, line: Int) -> String:
+    let start = line_start(value, line)
+    let end = line_end(value, line)
+    match ops::ops_slice(value, start, end):
+        Ok(text): text
+        Err(_): ""
+
+/// Longest line, in characters; useful for horizontal scrolling bounds.
+export fn max_line_length(value: String) -> Int:
+    let total = line_count(value)
+    var longest = 0
+    var line = 0
+    while line < total:
+        let length = line_length(value, line)
+        if length > longest:
+            longest = length
+        line = line + 1
+    longest
+
+/// Offset for a line/column pair, clamping both into the text. This is the
+/// shared primitive behind vertical caret movement.
+export fn line_offset(value: String, line: Int, column: Int) -> Int:
+    let total = line_count(value)
+    var target = line
+    if target < 0:
+        target = 0
+    if target > total - 1:
+        target = total - 1
+    let start = line_start(value, target)
+    let length = line_length(value, target)
+    var picked = column
+    if picked < 0:
+        picked = 0
+    if picked > length:
+        picked = length
+    start + picked

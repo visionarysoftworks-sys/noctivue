@@ -1,0 +1,117 @@
+//! Keyboard reduction for a multi-line text area.
+//!
+//! `key_event` is a pure reducer over `gui_event_routing::event::Event`:
+//! arrows/Home/End/PageUp/PageDown move the caret (Shift extends the
+//! selection), Enter inserts a line break, Backspace/Delete edit across line
+//! boundaries, printable keys insert, and Ctrl/Cmd+A selects all. Tab and
+//! Shift+Tab are focus traversal, owned by `gui_focus_management`, so the area
+//! leaves them untouched. Key-up events never edit. A disabled area rejects
+//! events instead of pretending to edit.
+
+import area_state
+import editing
+import navigation
+import ops
+import gui_event_routing::event
+
+/// Lines a page move covers when the caller does not report a viewport.
+export fn default_page_lines() -> Int:
+    10
+
+/// The caret movement named by a key, or `None` for a non-movement key.
+fn movement_for(key: String, page_lines: Int) -> Option<navigation::CaretMove>:
+    if key == "ArrowLeft":
+        Some(navigation::MoveLeft)
+    else:
+        if key == "ArrowRight":
+            Some(navigation::MoveRight)
+        else:
+            if key == "ArrowUp":
+                Some(navigation::MoveUp)
+            else:
+                if key == "ArrowDown":
+                    Some(navigation::MoveDown)
+                else:
+                    if key == "Home":
+                        Some(navigation::MoveLineStart)
+                    else:
+                        if key == "End":
+                            Some(navigation::MoveLineEnd)
+                        else:
+                            if key == "PageUp":
+                                Some(navigation::MovePageUp(page_lines))
+                            else:
+                                if key == "PageDown":
+                                    Some(navigation::MovePageDown(page_lines))
+                                else:
+                                    None
+
+/// Apply one non-movement, non-traversal key: editing and text insertion.
+fn edit_key(base: area_state::TextAreaState, key: String) -> Result<area_state::TextAreaState, String>:
+    if key == "Enter":
+        editing::newline(base)
+    else:
+        if key == "Backspace":
+            Ok(editing::backspace(base))
+        else:
+            if key == "Delete":
+                Ok(editing::delete_forward(base))
+            else:
+                if key == "Space":
+                    editing::insert_text(base, " ")
+                else:
+                    if ops::ops_length(key) == 1:
+                        editing::insert_text(base, key)
+                    else:
+                        Ok(base)
+
+fn apply_key(
+    base: area_state::TextAreaState,
+    payload: event::KeyEvent,
+    page_lines: Int,
+) -> Result<area_state::TextAreaState, String>:
+    if payload.modifiers.control || payload.modifiers.meta:
+        if payload.key == "a" || payload.key == "A":
+            Ok(navigation::select_all(base))
+        else:
+            if payload.key == "Home":
+                Ok(navigation::move_caret(base, navigation::MoveDocumentStart))
+            else:
+                if payload.key == "End":
+                    Ok(navigation::move_caret(base, navigation::MoveDocumentEnd))
+                else:
+                    Ok(base)
+    else:
+        match movement_for(payload.key, page_lines):
+            Some(movement):
+                if payload.modifiers.shift:
+                    Ok(navigation::extend_caret(base, movement))
+                else:
+                    Ok(navigation::move_caret(base, movement))
+            None:
+                edit_key(base, payload.key)
+
+/// Reduce one event into the next area state, using the default page size.
+export fn key_event(current: area_state::TextAreaState, event_value: event::Event) -> Result<area_state::TextAreaState, String>:
+    key_event_with_page(current, event_value, default_page_lines())
+
+/// Reduce one event with an explicit viewport page size (in lines).
+export fn key_event_with_page(
+    current: area_state::TextAreaState,
+    event_value: event::Event,
+    page_lines: Int,
+) -> Result<area_state::TextAreaState, String>:
+    if !current.enabled:
+        Err("text area is disabled")
+    else:
+        match event::key_payload(event_value):
+            None: Err("event is not a keyboard event")
+            Some(payload):
+                if payload.action == event::KeyUp:
+                    Ok(current)
+                else:
+                    if payload.key == "Tab":
+                        Ok(current)
+                    else:
+                        let base = area_state::normalized(current)
+                        apply_key(base, payload, page_lines)
