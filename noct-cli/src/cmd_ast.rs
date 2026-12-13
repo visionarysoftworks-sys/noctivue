@@ -245,12 +245,7 @@ fn item_to_json(item: &Item) -> String {
 // ── Diagnostic serialization ──────────────────────────────────────────────────
 
 pub(crate) fn diag_to_json(diag: &compiler::diagnostics::Diagnostic) -> String {
-    let severity = match diag.severity {
-        compiler::diagnostics::Severity::Error => "error",
-        compiler::diagnostics::Severity::Warning => "warning",
-        compiler::diagnostics::Severity::Note => "note",
-        compiler::diagnostics::Severity::Help => "help",
-    };
+    let severity = diag.severity.as_str();
     let code = diag
         .code
         .as_deref()
@@ -261,8 +256,12 @@ pub(crate) fn diag_to_json(diag: &compiler::diagnostics::Diagnostic) -> String {
         .labels
         .iter()
         .map(|l| {
+            let kind = match l.kind {
+                compiler::diagnostics::LabelKind::Primary => "primary",
+                compiler::diagnostics::LabelKind::Secondary => "secondary",
+            };
             format!(
-                "{{\"span\": {{\"start\": {}, \"end\": {}}}, \"message\": {}}}",
+                "{{\"span\": {{\"start\": {}, \"end\": {}}}, \"message\": {}, \"kind\": \"{kind}\"}}",
                 l.span.start,
                 l.span.end,
                 json_string(&l.message)
@@ -271,6 +270,19 @@ pub(crate) fn diag_to_json(diag: &compiler::diagnostics::Diagnostic) -> String {
         .collect();
 
     let notes: Vec<String> = diag.notes.iter().map(|n| json_string(n)).collect();
+
+    // Additive fields: the human docket shows these as DEBIT/CREDIT, so the
+    // machine-readable view must carry them too (AI_TOOLING.md §4).
+    let expected = diag
+        .expected
+        .as_deref()
+        .map(json_string)
+        .unwrap_or_else(|| "null".to_string());
+    let found = diag
+        .found
+        .as_deref()
+        .map(json_string)
+        .unwrap_or_else(|| "null".to_string());
 
     let suggested_fix = match &diag.suggested_fix {
         Some(s) => format!(
@@ -285,7 +297,8 @@ pub(crate) fn diag_to_json(diag: &compiler::diagnostics::Diagnostic) -> String {
 
     format!(
         "    {{\"severity\": {}, \"code\": {code}, \"message\": {}, \
-         \"labels\": [{}], \"notes\": [{}], \"suggested_fix\": {suggested_fix}}}",
+         \"labels\": [{}], \"notes\": [{}], \"expected\": {expected}, \"found\": {found}, \
+         \"suggested_fix\": {suggested_fix}}}",
         json_string(severity),
         json_string(&diag.message),
         labels.join(", "),

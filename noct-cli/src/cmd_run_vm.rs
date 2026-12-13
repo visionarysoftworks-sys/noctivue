@@ -41,7 +41,7 @@ pub fn run(args: &[String]) -> i32 {
     // Phase 2's exit criteria (IMPLEMENTATION_PLAN.md §4) requires
     // to be absent before Phase 3 can start.
     if sink.has_errors() {
-        crate::cmd_run::print_diagnostics_multi(&files, &sink);
+        crate::cmd_run::print_diagnostics_multi(&files, &source, &sink);
         return 1;
     }
 
@@ -67,7 +67,7 @@ pub fn run(args: &[String]) -> i32 {
             // Print any diagnostics emitted during lowering/execution,
             // matching cmd_run.rs's post-run diagnostic handling.
             if sink.has_errors() {
-                crate::cmd_run::print_diagnostics_multi(&files, &sink);
+                crate::cmd_run::print_diagnostics_multi(&files, &source, &sink);
                 return 1;
             }
             0

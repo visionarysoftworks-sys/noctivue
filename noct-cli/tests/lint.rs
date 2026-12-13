@@ -88,9 +88,11 @@ fn lint_l001_fires_on_nonfinal_variant_named_binding() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     for name in ["North", "South"] {
         assert!(
-            stderr.contains(&format!(
-                "warning[L-001]: `{name}` here is a binding that matches everything, not a test for the `{name}` variant"
-            )),
+            stderr.contains("DOCKET L-001"),
+            "must fire as L-001, got:\n{stderr}"
+        );
+        assert!(
+            stderr.contains(&format!("`{name}` here is a binding")),
             "must fire on {name}, got:\n{stderr}"
         );
     }
@@ -142,7 +144,7 @@ fn lint_l001_fires_on_known_fixture_bugs() {
         let out = run_cli(&["lint", &s]);
         assert_eq!(out.status.code(), Some(0));
         let stderr = String::from_utf8_lossy(&out.stderr);
-        let fires = stderr.matches("warning[L-001]").count();
+        let fires = stderr.matches("DOCKET L-001").count();
         assert_eq!(
             fires,
             expected.len(),
@@ -192,13 +194,11 @@ fn lint_l002_fires_on_unused_import() {
     );
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("warning[L-002]: unused import `engine`"),
+        stderr.contains("DOCKET L-002"),
         "got:\n{stderr}"
     );
-    assert!(
-        stderr.contains("warning[L-002]: unused import `Sprite`"),
-        "got:\n{stderr}"
-    );
+    assert!(stderr.contains("unused import `engine`"), "got:\n{stderr}");
+    assert!(stderr.contains("unused import `Sprite`"), "got:\n{stderr}");
     cleanup(&path);
 }
 
@@ -268,12 +268,13 @@ fn lint_l003_style_flags_undocumented_public_items() {
     let out = run_cli(&["lint", "--style", &s]);
     assert_eq!(out.status.code(), Some(0));
     let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("DOCKET L-003"), "got:\n{stderr}");
     assert!(
-        stderr.contains("warning[L-003]: public function `bare` is missing documentation"),
+        stderr.contains("public function `bare` is missing documentation"),
         "must fire on undocumented export, got:\n{stderr}"
     );
     assert!(
-        stderr.contains("consecutive `///` doc comments"),
+        stderr.contains("consecutive `///` doc"),
         "must carry the note, got:\n{stderr}"
     );
     assert!(
@@ -301,11 +302,11 @@ fn lint_l003_style_covers_struct_enum_trait_members() {
     assert_eq!(out.status.code(), Some(0));
     let stderr = String::from_utf8_lossy(&out.stderr);
     for needle in [
-        "public struct field `name` is missing documentation",
+        "public struct field `name` is missing",
         "public enum `Bare` is missing documentation",
-        "public enum variant `North` is missing documentation",
-        "public enum variant `South` is missing documentation",
-        "public trait method `silent_method` is missing documentation",
+        "public enum variant `North` is missing",
+        "public enum variant `South` is missing",
+        "public trait method `silent_method` is missing",
     ] {
         assert!(
             stderr.contains(needle),

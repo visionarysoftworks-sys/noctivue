@@ -13,6 +13,7 @@
 
 use std::path::Path;
 
+use compiler::diagnostics::render::{render_multi, RenderOptions, SourceView};
 use compiler::diagnostics::DiagnosticSink;
 
 /// Read roots and their local import graph into one source-backed diagnostic
@@ -114,23 +115,6 @@ pub(crate) fn path_dependency_roots() -> Result<Vec<std::path::PathBuf>, String>
     Ok(roots)
 }
 
-/// Name the file owning a whole-unit byte offset (see `read_module_graph`).
-/// Files are ordered by base offset, so the owner is the last file whose
-/// base is at or before the offset. Wrong-owner output here would send
-/// the operator to the wrong file — the multi-file error-path test in
-/// the tank demos covers exactly this.
-pub(crate) fn owner_file(files: &[(String, usize)], offset: usize) -> &str {
-    let mut owner = "<unknown>";
-    for (path, base) in files {
-        if *base <= offset {
-            owner = path.as_str();
-        } else {
-            break;
-        }
-    }
-    owner
-}
-
 /// Entry point called from `main.rs`.
 pub fn run(args: &[String]) -> i32 {
     // Dependency flags are parsed (and stripped) before anything else,
@@ -211,7 +195,7 @@ pub fn run(args: &[String]) -> i32 {
 
     // 8. Check for errors before interpreting
     if sink.has_errors() {
-        print_diagnostics_multi(&files, &sink);
+        print_diagnostics_multi(&files, &source, &sink);
         return 1;
     }
 
@@ -244,7 +228,7 @@ pub fn run(args: &[String]) -> i32 {
                 for diag in diags {
                     sink.emit(diag);
                 }
-                print_diagnostics_multi(&files, &sink);
+                print_diagnostics_multi(&files, &source, &sink);
             }
             code
         }
@@ -286,36 +270,18 @@ fn autoload_dotenv_files() {
     }
 }
 
-/// Print all diagnostics in the sink to stderr in a human-readable format.
-pub(crate) fn print_diagnostics(path: &str, sink: &DiagnosticSink) {
-    print_diagnostics_multi(&[(path.to_string(), 0)], sink);
-}
-
 /// Multi-file variant: each label names its owning file (see
-/// `read_module_graph`/`owner_file`). Single-file units delegate with base 0.
-pub(crate) fn print_diagnostics_multi(files: &[(String, usize)], sink: &DiagnosticSink) {
-    for diag in sink.diagnostics() {
-        let severity = match diag.severity {
-            compiler::diagnostics::Severity::Error => "error",
-            compiler::diagnostics::Severity::Warning => "warning",
-            compiler::diagnostics::Severity::Note => "note",
-            compiler::diagnostics::Severity::Help => "help",
-        };
-        let code = diag
-            .code
-            .as_deref()
-            .map(|c| format!("[{c}] "))
-            .unwrap_or_default();
-        eprintln!("{severity}: {code}{}", diag.message);
-        for label in &diag.labels {
-            let owner = owner_file(files, label.span.start);
-            eprintln!("  --> {owner}:{}:{}", label.span.start, label.span.end);
-            if !label.message.is_empty() {
-                eprintln!("  | {}", label.message);
-            }
-        }
-        for note in &diag.notes {
-            eprintln!("  = note: {note}");
-        }
+/// `read_module_graph`/`owner_file`). Source text is required for line/column
+/// derivation and evidence excerpts; the joined source owns all file bases.
+pub(crate) fn print_diagnostics_multi(
+    files: &[(String, usize)],
+    source: &str,
+    sink: &DiagnosticSink,
+) {
+    let view = SourceView::new(files, source);
+    let options = RenderOptions::current();
+    let rendered = render_multi(sink, &view, &options);
+    if !rendered.is_empty() {
+        eprint!("{rendered}\n");
     }
 }

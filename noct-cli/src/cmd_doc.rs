@@ -68,13 +68,12 @@ pub fn run(args: &[String]) -> i32 {
     if !analysis.diagnostics.is_empty() {
         doc.push_str("## Diagnostics\n\n");
         for d in &analysis.diagnostics {
-            let sev = match d.severity {
-                compiler::diagnostics::Severity::Error => "error",
-                compiler::diagnostics::Severity::Warning => "warning",
-                compiler::diagnostics::Severity::Note => "note",
-                compiler::diagnostics::Severity::Help => "help",
-            };
-            doc.push_str(&format!("- **{sev}**: {}\n", d.message));
+            let sev = d.severity.as_str();
+            let code = d.code.as_deref().map(|c| format!(" `{c}`")).unwrap_or_default();
+            doc.push_str(&format!("- **{sev}**{code}: {}\n", d.message));
+            if let Some(fix) = &d.suggested_fix {
+                doc.push_str(&format!("  - fix: {} (`{}`)\n", fix.message, fix.replacement));
+            }
         }
         doc.push_str("\n");
     }

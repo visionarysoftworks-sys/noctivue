@@ -4,6 +4,8 @@
 //! directly, so that `noct diagnostics --json` can surface them machine-readably
 //! (AI_TOOLING.md §2, COMPILER_ARCHITECTURE.md §6).
 
+pub mod render;
+
 /// Severity level of a diagnostic.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Severity {
@@ -13,6 +15,19 @@ pub enum Severity {
     Help,
 }
 
+impl Severity {
+    /// The stable human-facing word for this severity. Shared by every
+    /// renderer so the vocabulary cannot drift between commands.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Severity::Error => "error",
+            Severity::Warning => "warning",
+            Severity::Note => "note",
+            Severity::Help => "help",
+        }
+    }
+}
+
 /// A half-open byte range `[start, end)` within a source file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Span {
@@ -20,11 +35,23 @@ pub struct Span {
     pub end: usize,
 }
 
+/// Whether a label is the primary location or a secondary reference.
+///
+/// `with_span` produces `Primary`; `with_secondary_span` produces `Secondary`.
+/// The distinction used to be erased, which made the borrow checker's
+/// "moved here / used here after move" pair impossible to render differently.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LabelKind {
+    Primary,
+    Secondary,
+}
+
 /// A single label attached to a span in a diagnostic.
 #[derive(Debug, Clone)]
 pub struct Label {
     pub span: Span,
     pub message: String,
+    pub kind: LabelKind,
 }
 
 /// A machine-applicable suggested fix attached to a diagnostic.
@@ -62,7 +89,9 @@ pub struct Diagnostic {
     pub suggested_fix: Option<Suggestion>,
     /// Stable error code, e.g. `"E0001"`.
     pub code: Option<String>,
+    /// Structured "should be" side of a mismatch (e.g. `Int`).
     pub expected: Option<String>,
+    /// Structured "was found" side of a mismatch (e.g. `String`).
     pub found: Option<String>,
 }
 
@@ -93,25 +122,45 @@ impl Diagnostic {
         }
     }
 
+    /// An informational diagnostic (maps to LSP `INFORMATION`).
+    pub fn note(message: impl Into<String>) -> Self {
+        Diagnostic {
+            severity: Severity::Note,
+            ..Diagnostic::error(message)
+        }
+    }
+
+    /// A suggestion diagnostic (maps to LSP `HINT`).
+    pub fn help(message: impl Into<String>) -> Self {
+        Diagnostic {
+            severity: Severity::Help,
+            ..Diagnostic::error(message)
+        }
+    }
+
     pub fn with_span(mut self, span: Span, label: impl Into<String>) -> Self {
         self.labels.push(Label {
             span,
             message: label.into(),
+            kind: LabelKind::Primary,
         });
         self
     }
 
     /// Attach a secondary span label (e.g. "value moved here" alongside
     /// the primary "value used here"). Serialized as an additional entry
-    /// in the diagnostic's `labels` array.
+    /// in the diagnostic's `labels` array, with `kind: "secondary"`.
     pub fn with_secondary_span(mut self, span: Span, label: impl Into<String>) -> Self {
         self.labels.push(Label {
             span,
             message: label.into(),
+            kind: LabelKind::Secondary,
         });
         self
     }
 
+    /// Record both sides of a mismatch without parsing them back out of
+    /// the human-readable message.
     pub fn with_types(mut self, expected: impl Into<String>, found: impl Into<String>) -> Self {
         self.expected = Some(expected.into());
         self.found = Some(found.into());

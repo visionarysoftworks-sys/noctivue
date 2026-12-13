@@ -70,6 +70,8 @@ use compiler::ast::{
     Block, Expr, FunctionBody, FunctionDecl, ImportDecl, Item, MatchStmt, Pattern, Program, Stmt,
     TypeExpr,
 };
+use compiler::diagnostics::render::{render_docket, RenderOptions, SourceView};
+use compiler::diagnostics::{Diagnostic, Span, Suggestion};
 
 pub fn run(args: &[String]) -> i32 {
     let mut fix_mode = false;
@@ -149,13 +151,17 @@ pub fn run(args: &[String]) -> i32 {
     if json_mode {
         print_json(&all);
     } else {
-        for (file, _, ws) in &all {
+        // Human output goes through the same inspection docket as compiler
+        // diagnostics. The JSON schema and --fix behaviour stay unchanged.
+        for (file, source, ws) in &all {
+            let view = SourceView::new(&[(file.clone(), 0)], source);
+            let options = RenderOptions::current();
+            let mut text = String::new();
             for w in ws {
-                eprintln!("{file}:{}: {}", w.line, w.message);
-                for extra in &w.details {
-                    eprintln!("{extra}");
-                }
+                text.push_str(&render_docket(&to_diagnostic(w, source), &view, &options));
+                text.push('\n');
             }
+            eprint!("{text}");
         }
     }
 
@@ -280,6 +286,53 @@ struct Fix {
     start: usize,
     end: usize,
     replacement: String,
+}
+
+/// Adapt a lint warning to the shared `Diagnostic` model for human rendering.
+/// The lint still owns its JSON schema and fix application; this conversion
+/// only supplies the docket's ITEM / FAULT / EVIDENCE / REMEDY / STATUS rows.
+fn to_diagnostic(w: &Warning, source: &str) -> Diagnostic {
+    let prefix = format!("warning[{}]: ", w.rule);
+    let message = w.message.strip_prefix(&prefix).unwrap_or(&w.message);
+    let span = match &w.fix {
+        Some(fix) => Span {
+            start: fix.start,
+            end: fix.end,
+        },
+        None => span_for_line(source, w.line),
+    };
+    let mut diag = Diagnostic::warning(message)
+        .with_code(w.rule)
+        .with_span(span, "here");
+    for detail in &w.details {
+        diag = diag.with_note(detail.clone());
+    }
+    if let Some(fix) = &w.fix {
+        diag = diag.with_suggestion(Suggestion {
+            message: format!("replace with `{}`", fix.replacement),
+            replacement: fix.replacement.clone(),
+            span: Span {
+                start: fix.start,
+                end: fix.end,
+            },
+        });
+    }
+    diag
+}
+
+fn span_for_line(source: &str, line: usize) -> Span {
+    let mut start = 0usize;
+    for _ in 1..line.max(1) {
+        match source[start..].find('\n') {
+            Some(rel) => start += rel + 1,
+            None => break,
+        }
+    }
+    let end = source[start..]
+        .find('\n')
+        .map(|rel| start + rel)
+        .unwrap_or(source.len());
+    Span { start, end }
 }
 
 fn warn_l001(name: &str, line: usize, span_start: usize) -> Warning {

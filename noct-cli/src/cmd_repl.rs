@@ -402,9 +402,9 @@ pub fn run(args: &[String]) -> i32 {
 }
 
 fn print_runtime_errors(sink: &DiagnosticSink) {
-    for diagnostic in sink.diagnostics() {
-        if diagnostic.is_error() {
-            eprintln!("error: {}", diagnostic.message);
-        }
+    use compiler::diagnostics::render::{render_multi, RenderOptions, SourceView};
+    let text = render_multi(sink, &SourceView::empty(), &RenderOptions::current());
+    if !text.is_empty() {
+        eprint!("{text}\n");
     }
 }
