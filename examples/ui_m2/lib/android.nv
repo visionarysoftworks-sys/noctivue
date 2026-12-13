@@ -231,7 +231,7 @@ fn clamp_scroll(offset: Int, limit: Int) -> Int:
             offset
 
 fn scaled_scroll_delta(delta: Int) -> Int:
-    delta * 9 / 4
+    delta * 45 / 8
 
 fn abs_int(value: Int) -> Int:
     if value < 0:
@@ -795,11 +795,11 @@ main():
                                                         let now = ui::windows.monotonic_time_ms()
                                                         let elapsed = now - last_motion_ms
                                                         if elapsed > 0 && elapsed <= 100:
-                                                            var instant_velocity = delta * 2250 / elapsed
-                                                            if instant_velocity > 5625:
-                                                                instant_velocity = 5625
-                                                            if instant_velocity < -5625:
-                                                                instant_velocity = -5625
+                                                            var instant_velocity = delta * 5625 / elapsed
+                                                            if instant_velocity > 14063:
+                                                                instant_velocity = 14063
+                                                            if instant_velocity < -14063:
+                                                                instant_velocity = -14063
                                                             scroll_velocity = (scroll_velocity * 2 + instant_velocity) / 3
                                                         else:
                                                             scroll_velocity = 0
@@ -816,11 +816,11 @@ main():
                                                     let now = ui::windows.monotonic_time_ms()
                                                     let elapsed = now - last_motion_ms
                                                     if elapsed > 0 && elapsed <= 100:
-                                                        var instant_velocity = delta * 2250 / elapsed
-                                                        if instant_velocity > 5625:
-                                                            instant_velocity = 5625
-                                                        if instant_velocity < -5625:
-                                                            instant_velocity = -5625
+                                                        var instant_velocity = delta * 5625 / elapsed
+                                                        if instant_velocity > 14063:
+                                                            instant_velocity = 14063
+                                                        if instant_velocity < -14063:
+                                                            instant_velocity = -14063
                                                         scroll_velocity = (scroll_velocity * 2 + instant_velocity) / 3
                                                     else:
                                                         scroll_velocity = 0
