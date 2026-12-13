@@ -1,0 +1,100 @@
+//! Environment-derived host facts: pure decision logic and the thin read.
+
+import host
+import info
+
+fn expect_ok(hints: host::EnvHints) -> info::PlatformInfo:
+    match host::from_hints(hints):
+        Ok(value): value
+        Err(e): panic("expected a host platform: {e}")
+
+fn expect_err(hints: host::EnvHints, label: String):
+    match host::from_hints(hints):
+        Ok(_): panic("expected an error for {label}")
+        Err(e): assert(e.length > 0, "error message for {label}")
+
+fn main():
+    let empty = host::empty_hints()
+    expect_err(empty, "no hints")
+
+    let win_hints = host::EnvHints {
+        os: Some("Windows_NT"),
+        ostype: None,
+        arch: Some("AMD64"),
+        hosttype: None,
+        machtype: None,
+    }
+    let win = expect_ok(win_hints)
+    assert(info::is_windows(win), "Windows_NT is windows")
+    assert(win.arch == "x86_64", "AMD64 normalizes to x86_64")
+    assert(win.path_separator == "\\", "windows separator")
+    assert(win.executable_suffix == ".exe", "windows suffix")
+
+    let os_precedence = host::EnvHints {
+        os: Some("Windows_NT"),
+        ostype: Some("linux-gnu"),
+        arch: None,
+        hosttype: None,
+        machtype: None,
+    }
+    let preferred = expect_ok(os_precedence)
+    assert(info::is_windows(preferred), "OS wins over OSTYPE")
+    assert(preferred.arch == "unknown", "no arch hint is unknown")
+
+    let linux_hints = host::hints(None, Some("linux-gnu"), None)
+    let linux_platform = expect_ok(linux_hints)
+    assert(info::is_linux(linux_platform), "linux-gnu is linux")
+    assert(linux_platform.arch == "unknown", "no arch is unknown")
+
+    let linux_arch = host::EnvHints {
+        os: None,
+        ostype: Some("linux-gnu"),
+        arch: None,
+        hosttype: Some("x86_64"),
+        machtype: None,
+    }
+    let linux_x64 = expect_ok(linux_arch)
+    assert(linux_x64.arch == "x86_64", "HOSTTYPE supplies the arch")
+    assert(linux_x64.family == "unix", "linux is unix")
+
+    let mac_hints = host::EnvHints {
+        os: None,
+        ostype: Some("darwin23.0.0"),
+        arch: None,
+        hosttype: Some("arm64"),
+        machtype: None,
+    }
+    let mac = expect_ok(mac_hints)
+    assert(info::is_macos(mac), "darwin is macos")
+    assert(mac.arch == "aarch64", "arm64 normalizes to aarch64")
+
+    let machtype_hints = host::EnvHints {
+        os: None,
+        ostype: Some("linux-gnu"),
+        arch: None,
+        hosttype: None,
+        machtype: Some("aarch64-unknown-linux-gnu"),
+    }
+    let machtype = expect_ok(machtype_hints)
+    assert(machtype.arch == "aarch64", "MACHTYPE prefix supplies the arch")
+
+    let odd_arch = host::EnvHints {
+        os: None,
+        ostype: Some("linux-gnu"),
+        arch: None,
+        hosttype: Some("sparc64"),
+        machtype: None,
+    }
+    let odd = expect_ok(odd_arch)
+    assert(odd.arch == "unknown", "unrecognized arch is not echoed")
+
+    let unknown_os = host::hints(Some("Plan9"), None, None)
+    expect_err(unknown_os, "unrecognized OS")
+
+    match host::host_from_env():
+        Ok(current):
+            match info::validate(current):
+                Ok(_): assert(true, "environment host validates")
+                Err(e): panic("environment host is invalid: {e}")
+        Err(e):
+            assert(e.length > 0, "environment error message")

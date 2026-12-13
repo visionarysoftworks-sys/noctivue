@@ -1,0 +1,68 @@
+//! Minimal byte-order usage: decode a little-endian record, re-encode it
+//! big-endian, swap bytes, and show a bounds error.
+//!
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import endian
+import read
+import swap
+import write
+
+fn expect_int(result: Result<Int, String>, label: String) -> Int:
+    match result:
+        Ok(value): value
+        Err(e): panic("{label}: {e}")
+
+fn expect_bytes(result: Result<[Int], String>, label: String) -> [Int]:
+    match result:
+        Ok(value): value
+        Err(e): panic("{label}: {e}")
+
+fn render(bytes: [Int]) -> String:
+    var text = ""
+    for byte in bytes:
+        if text == "":
+            text = "{byte}"
+        else:
+            text = text + " " + "{byte}"
+    text
+
+fn main():
+    // magic = 0xCAFE, version = 3, payload length = 258, little-endian.
+    let record = [0xFE, 0xCA, 3, 0x02, 0x01]
+    let magic = expect_int(read::read_u16(record, 0, endian::Little), "magic")
+    let version = record[2]
+    let length = expect_int(read::read_u16(record, 3, endian::Little), "length")
+    println("magic: {magic}")
+    println("version: {version}")
+    println("length: {length}")
+
+    // Re-encode the same fields big-endian.
+    let magic_big = expect_bytes(write::write_u16(magic, endian::Big), "magic bytes")
+    let length_big = expect_bytes(write::write_u16(length, endian::Big), "length bytes")
+    let magic_text = render(magic_big)
+    let length_text = render(length_big)
+    println("magic big-endian: {magic_text}")
+    println("length big-endian: {length_text}")
+
+    // A round trip is the identity; the opposite order is a byte swap.
+    let round_trip = expect_int(read::read_u16(magic_big, 0, endian::Big), "round trip")
+    let crossed = expect_int(read::read_u16(magic_big, 0, endian::Little), "crossed")
+    let swapped = swap::swap16(magic)
+    println("round trip: {round_trip}")
+    println("crossed: {crossed} (swap16 = {swapped})")
+
+    // Signed two's complement.
+    let negative = expect_bytes(write::write_i32(-2, endian::Big), "i32 bytes")
+    let negative_text = render(negative)
+    let decoded = expect_int(read::read_i32(negative, 0, endian::Big), "i32 read")
+    println("i32 -2 big-endian: {negative_text} -> {decoded}")
+
+    // Errors carry the byte offset and the buffer length.
+    match read::read_u32(record, 3, endian::Little):
+        Ok(value): println("unexpected: {value}")
+        Err(e): println("expected error: {e}")
+
+    let host_order = endian::native_endian()
+    let host_name = endian::endian_name(host_order)
+    println("native endian: {host_name}")

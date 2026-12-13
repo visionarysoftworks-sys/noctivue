@@ -1,0 +1,16 @@
+//! The `main` barrel forwards the `id` and `source` namespaces.
+
+import main
+
+fn main():
+    match main::id::from_int("widget", 3):
+        Ok(parsed):
+            assert(main::id::value(parsed) == 3, "barrel id value")
+            assert(main::id::kind(parsed) == "widget", "barrel id kind")
+        Err(e): panic("barrel from_int: {e}")
+
+    match main::source::source("widget"):
+        Ok(src):
+            let allocation = main::source::allocate(src)
+            assert(main::id::is_valid(allocation.id), "barrel allocation")
+        Err(e): panic("barrel source: {e}")

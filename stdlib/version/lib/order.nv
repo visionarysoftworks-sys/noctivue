@@ -1,0 +1,168 @@
+//! version/order — SemVer precedence: the comparison and equality the
+//! rest of the package builds on.
+//!
+//! [`compare`] is the SemVer precedence order: pre-release aware, build
+//! metadata ignored. `1.0.0-alpha < 1.0.0`, and `1.0.0+a` and `1.0.0+b`
+//! compare equal even though they are different spellings. This is a
+//! total order on precedence *classes*, not on spellings: the spec's
+//! own `1.0.0+build == 1.0.0` means no total order over spellings exists
+//! without inventing a rule the spec does not have.
+//!
+//! [`equals`] is precedence equality (`compare(a, b) == 0`), so it too
+//! ignores build metadata. Two versions with the same precedence but
+//! different build metadata are equal here by design; compare
+//! `a.build == b.build` directly when the spelling matters.
+
+import version_core::Version
+import text
+
+/// INTERNAL — one dot-separated pre-release identifier plus the cursor
+/// just past it, and whether that identifier is wholly numeric (which
+/// decides the comparison rule: numeric identifiers compare numerically
+/// and rank below alphanumeric ones).
+export struct PreField:
+    text: String
+    numeric: Bool
+    nxt: Int
+
+/// INTERNAL — compare `MAJOR.MINOR.PATCH` only. Pre-release and build
+/// metadata are ignored.
+export fn core_compare(a: Version, b: Version) -> Int:
+    if a.major != b.major:
+        if a.major < b.major:
+            0 - 1
+        else:
+            1
+    else:
+        if a.minor != b.minor:
+            if a.minor < b.minor:
+                0 - 1
+            else:
+                1
+        else:
+            if a.patch < b.patch:
+                0 - 1
+            else:
+                if a.patch > b.patch:
+                    1
+                else:
+                    0
+
+/// INTERNAL — the identifier beginning at `from`, plus the cursor just
+/// past it (past the end of `s` when it is the last one, which is how
+/// the caller sees the list end). The cursor is a char index and the
+/// dot scan is byte-bounded, so this cannot run off the end of a
+/// hand-built non-ASCII string.
+export fn next_pre_field(s: String, from: Int) -> PreField:
+    let dot = index_of_char(s, '.', from, s.length); let stop = or_fallback(dot, s.length)
+    PreField { text: copy_range(s, from, stop), numeric: is_numeric_run(s, from, stop), nxt: stop + 1 }
+
+/// INTERNAL — compare two wholly-numeric identifier texts NUMERICALLY,
+/// so `2` precedes `11`. Length-first is exact: the parser guarantees no
+/// leading zero in such an identifier, so more digits always means a
+/// larger number. Equal lengths fall through to a character walk, safe
+/// on the `while i < a.length` form precisely because the precondition
+/// is "ASCII digits", where a byte count is a character count.
+export fn num_text_cmp(a: String, b: String) -> Int:
+    if a.length < b.length:
+        0 - 1
+    else:
+        if a.length > b.length:
+            1
+        else:
+            var i = 0; var c = 0
+            while i < a.length && c == 0:
+                if a[i] < b[i]:
+                    c = 0 - 1
+                else:
+                    if a[i] > b[i]:
+                        c = 1
+                i = i + 1
+            c
+
+/// INTERNAL — compare one identifier from each side: two numeric
+/// identifiers compare numerically, and a numeric one always ranks
+/// BELOW an alphanumeric one (the spec's `1.0.0-1 < 1.0.0-alpha`).
+export fn pre_field_cmp(x: PreField, y: PreField) -> Int:
+    if x.numeric && y.numeric:
+        num_text_cmp(x.text, y.text)
+    else:
+        if x.numeric:
+            0 - 1
+        else:
+            if y.numeric:
+                1
+            else:
+                if x.text < y.text:
+                    0 - 1
+                else:
+                    if x.text > y.text:
+                        1
+                    else:
+                        0
+
+/// INTERNAL — compare two pre-release section texts field by field.
+/// The FIRST difference decides; if one list is a prefix of the other,
+/// the SHORTER one has lower precedence (`alpha` precedes `alpha.1`),
+/// and two identical texts are equal.
+export fn pre_cmp(a: String, b: String) -> Int:
+    var ia = 0; var ib = 0; var result = 0; var cont = true
+    while cont:
+        if ia >= a.length:
+            if ib >= b.length:
+                result = 0
+            else:
+                result = 0 - 1
+            cont = false
+        else:
+            if ib >= b.length:
+                result = 1; cont = false
+            else:
+                let fa = next_pre_field(a, ia); let fb = next_pre_field(b, ib)
+                let c = pre_field_cmp(fa, fb)
+                if c == 0:
+                    ia = fa.nxt; ib = fb.nxt
+                else:
+                    result = c; cont = false
+    result
+
+/// SemVer precedence: -1 when `a` precedes `b`, 0 when they have equal
+/// precedence, 1 when `a` follows `b`. Four rules, in order:
+///
+/// 1. compare `MAJOR`, then `MINOR`, then `PATCH`;
+/// 2. a version WITH a pre-release precedes the same version WITHOUT
+///    one (`1.0.0-alpha < 1.0.0`) — a pre-release is unfinished work;
+/// 3. otherwise compare the pre-release identifiers field by field:
+///    numeric fields compare numerically and rank below alphanumeric
+///    ones, and when all compared fields are equal the version with MORE
+///    fields follows (`alpha` < `alpha.1`);
+/// 4. build metadata is ignored entirely, so `1.0.0+build` and `1.0.0`
+///    have equal precedence.
+export fn compare(a: Version, b: Version) -> Int:
+    let c = core_compare(a, b)
+    if c != 0:
+        c
+    else:
+        if a.pre.length == 0:
+            if b.pre.length == 0:
+                0
+            else:
+                1
+        else:
+            if b.pre.length == 0:
+                0 - 1
+            else:
+                pre_cmp(a.pre, b.pre)
+
+/// Equal PRECEDENCE — not necessarily the same spelling: build metadata
+/// is ignored, exactly as in [`compare`].
+export fn equals(a: Version, b: Version) -> Bool:
+    compare(a, b) == 0
+
+/// True when `a` precedes `b` in precedence.
+export fn before(a: Version, b: Version) -> Bool:
+    compare(a, b) < 0
+
+/// True when `a` follows `b` in precedence.
+export fn after(a: Version, b: Version) -> Bool:
+    compare(a, b) > 0

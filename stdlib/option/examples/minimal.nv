@@ -1,0 +1,35 @@
+//! Minimal `option` example. Run from the package directory:
+//!
+//!     noct run examples/minimal.nv
+
+import combinators
+
+fn double(x: Int) -> Int:
+    x * 2
+
+fn is_even(x: Int) -> Bool:
+    x % 2 == 0
+
+fn describe(o: Option<Int>) -> String:
+    match o:
+        Some(v): "Some({v})"
+        None: "None"
+
+main():
+    let some = Some(21); let mapped_some = combinators::map_int(double, some)
+    let mapped_none = combinators::map_int(double, None); let some_text = describe(mapped_some)
+    let none_text = describe(mapped_none); println("map Some(21): {some_text}")
+    println("map None: {none_text}"); let even = combinators::filter_int(is_even, Some(4))
+    let odd = combinators::filter_int(is_even, Some(3)); let even_text = describe(even)
+    let odd_text = describe(odd); println("filter even(4): {even_text}")
+    println("filter even(3): {odd_text}"); let as_result = combinators::ok_or_int(None, "no value")
+    match as_result:
+        Ok(v): println("ok_or None: Ok({v})")
+        Err(e): println("ok_or None: Err({e})")
+    let zipped = combinators::zip_int(Some(2), Some(5))
+    match zipped:
+        Some(p): println("zip: {p.first} + {p.second}")
+        None: println("zip: None")
+    let flat = combinators::flatten_int(Some(Some(9))); let flat_text = describe(flat)
+    println("flatten: {flat_text}"); let items = combinators::to_list_int(Some(7))
+    println("to_list length: {items.length}")

@@ -1,0 +1,68 @@
+//! Bounds-checked, overflow-safe reads.
+
+import endian
+import read
+
+fn expect_ok(result: Result<Int, String>, label: String) -> Int:
+    match result:
+        Ok(value): value
+        Err(e): panic("{label}: {e}")
+
+fn expect_err(result: Result<Int, String>, label: String) -> String:
+    match result:
+        Ok(value): panic("{label}: expected an error, got {value}")
+        Err(e): e
+
+fn expect_message(result: Result<Int, String>, wanted: String, label: String):
+    let actual = expect_err(result, label)
+    assert(actual == wanted, "{label}: expected `{wanted}`, got `{actual}`")
+
+main():
+    // Unsigned 16-bit.
+    assert(expect_ok(read::read_u16([0x12, 0x34], 0, endian::Big), "u16 big") == 0x1234, "u16 big value")
+    assert(expect_ok(read::read_u16([0x12, 0x34], 0, endian::Little), "u16 little") == 0x3412, "u16 little value")
+    assert(expect_ok(read::read_u16([0x00, 0x12, 0x34], 1, endian::Big), "u16 offset") == 0x1234, "u16 offset value")
+    assert(expect_ok(read::read_u16([0xFF, 0xFF], 0, endian::Big), "u16 max") == 65535, "u16 max value")
+
+    // Unsigned 32-bit.
+    let four = [0x01, 0x02, 0x03, 0x04]
+    assert(expect_ok(read::read_u32(four, 0, endian::Big), "u32 big") == 16909060, "u32 big value")
+    assert(expect_ok(read::read_u32(four, 0, endian::Little), "u32 little") == 67305985, "u32 little value")
+    assert(expect_ok(read::read_u32([0xFF, 0xFF, 0xFF, 0xFF], 0, endian::Big), "u32 max") == 4294967295, "u32 max value")
+
+    // Unsigned 64-bit, including the overflow boundary at 2^63.
+    assert(expect_ok(read::read_u64([1, 0, 0, 0, 0, 0, 0, 0], 0, endian::Little), "u64 one little") == 1, "u64 one little value")
+    assert(expect_ok(read::read_u64([0, 0, 0, 0, 0, 0, 0, 1], 0, endian::Big), "u64 one big") == 1, "u64 one big value")
+    assert(expect_ok(read::read_u64([0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08], 0, endian::Big), "u64 big") == 72623859790382856, "u64 big value")
+    let max_bytes_big = [0x7F, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]
+    let max_bytes_little = [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x7F]
+    assert(expect_ok(read::read_u64(max_bytes_big, 0, endian::Big), "u64 max big") == 9223372036854775807, "u64 max big value")
+    assert(expect_ok(read::read_u64(max_bytes_little, 0, endian::Little), "u64 max little") == 9223372036854775807, "u64 max little value")
+
+    let too_big_big = [0x80, 0, 0, 0, 0, 0, 0, 0]
+    let too_big_little = [0, 0, 0, 0, 0, 0, 0, 0x80]
+    expect_message(read::read_u64(too_big_big, 0, endian::Big), "read_u64: byte at offset 7 overflows Int (unsigned value exceeds 9223372036854775807)", "u64 overflow big")
+    expect_message(read::read_u64(too_big_little, 0, endian::Little), "read_u64: byte at offset 0 overflows Int (unsigned value exceeds 9223372036854775807)", "u64 overflow little")
+
+    // Signed 16-bit (two's complement).
+    assert(expect_ok(read::read_i16([0xFF, 0xFE], 0, endian::Big), "i16 -2 big") == -2, "i16 -2 big value")
+    assert(expect_ok(read::read_i16([0xFE, 0xFF], 0, endian::Little), "i16 -2 little") == -2, "i16 -2 little value")
+    assert(expect_ok(read::read_i16([0x80, 0x00], 0, endian::Big), "i16 min") == -32768, "i16 min value")
+    assert(expect_ok(read::read_i16([0x7F, 0xFF], 0, endian::Big), "i16 max") == 32767, "i16 max value")
+
+    // Signed 32-bit (two's complement).
+    assert(expect_ok(read::read_i32([0xFF, 0xFF, 0xFF, 0xFE], 0, endian::Big), "i32 -2 big") == -2, "i32 -2 big value")
+    assert(expect_ok(read::read_i32([0xFE, 0xFF, 0xFF, 0xFF], 0, endian::Little), "i32 -2 little") == -2, "i32 -2 little value")
+    assert(expect_ok(read::read_i32([0x80, 0, 0, 0], 0, endian::Big), "i32 min") == -2147483648, "i32 min value")
+    assert(expect_ok(read::read_i32([0x7F, 0xFF, 0xFF, 0xFF], 0, endian::Big), "i32 max") == 2147483647, "i32 max value")
+
+    // Bounds errors carry byte offsets and the buffer length.
+    expect_message(read::read_u16([], 0, endian::Big), "read_u16: need 2 bytes at offset 0, buffer length 0", "empty buffer")
+    expect_message(read::read_u16([1, 2], -1, endian::Big), "read_u16: offset -1 is negative", "negative offset")
+    expect_message(read::read_u16([1, 2], 1, endian::Big), "read_u16: need 2 bytes at offset 1, buffer length 2", "short buffer")
+    expect_message(read::read_u32([1, 2, 3], 5, endian::Little), "read_u32: need 4 bytes at offset 5, buffer length 3", "past end")
+    expect_message(read::read_u64([1, 2, 3, 4], 0, endian::Big), "read_u64: need 8 bytes at offset 0, buffer length 4", "truncated u64")
+
+    // A non-byte element is rejected with its offset.
+    expect_message(read::read_u16([256, 0], 0, endian::Big), "read_u16: byte at offset 0 is 256, expected 0..255", "byte 256")
+    expect_message(read::read_u32([0, 0, -1, 0], 0, endian::Little), "read_u32: byte at offset 2 is -1, expected 0..255", "byte -1")

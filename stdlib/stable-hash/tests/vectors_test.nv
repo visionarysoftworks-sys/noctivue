@@ -1,0 +1,38 @@
+//! Known-answer vectors for FNV-1a 64.
+//!
+//! These are hard-coded on purpose: if the algorithm, the offset basis, the
+//! prime, the limb arithmetic or the ASCII char encoding ever changes, this
+//! test fails loudly instead of silently invalidating stored cache keys.
+
+import fnv
+import hex
+
+fn expect_hex(label: String, value: Int, expected: String):
+    let actual = hex::to_hex(value)
+    assert(actual == expected, "{label}: expected {expected}, got {actual}")
+
+fn main():
+    // Canonical FNV-1a 64 vectors (the contract's required set).
+    expect_hex("empty string", fnv::hash_string(""), "cbf29ce484222325")
+    expect_hex("a", fnv::hash_string("a"), "af63dc4c8601ec8c")
+    expect_hex("foobar", fnv::hash_string("foobar"), "85944171f73967e8")
+
+    // Same bytes through hash_bytes, and more fixed strings.
+    expect_hex("bytes a", fnv::hash_bytes([97]), "af63dc4c8601ec8c")
+    expect_hex("hello", fnv::hash_string("hello"), "a430d84680aabd0b")
+    let pangram_hash = fnv::hash_string("the quick brown fox jumps over the lazy dog")
+    expect_hex("pangram", pangram_hash, "7404cea13ff89bb0")
+
+    // empty_hash is the offset basis.
+    expect_hex("empty_hash", fnv::empty_hash(), "cbf29ce484222325")
+    assert(fnv::empty_hash() == fnv::hash_bytes([]), "empty_hash is hash_bytes([])")
+
+    // The documented Int representation: the 64-bit pattern as signed
+    // two's complement, so a top-bit hash is negative...
+    assert(fnv::hash_string("a") < 0, "top-bit hash is stored as a negative Int")
+    let pangram = fnv::hash_string("the quick brown fox jumps over the lazy dog")
+    assert(pangram > 0, "clear-top-bit hash is stored as a positive Int")
+    // ...and to_hex always recovers the unsigned pattern.
+    expect_hex("hex of -1", -1, "ffffffffffffffff")
+    expect_hex("hex of 0", 0, "0000000000000000")
+    expect_hex("hex of 1", 1, "0000000000000001")

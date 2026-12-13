@@ -1,0 +1,108 @@
+//! Result combinators, Int payload: Ok/Err paths and edge cases.
+
+import combinators
+
+fn double(x: Int) -> Int:
+    x * 2
+
+fn positive(x: Int) -> Result<Int, String>:
+    if x > 0:
+        Ok(x)
+    else:
+        Err("not positive")
+
+fn recover(e: String) -> Result<Int, String>:
+    Ok(e.length)
+
+fn wrap(e: String) -> String:
+    "wrapped: " + e
+
+fn fallback_int() -> Int:
+    7
+
+main():
+    // map
+    match combinators::map_int(double, Ok(21)):
+        Ok(v): assert(v == 42, "map ok")
+        Err(_): assert(false, "map ok errored")
+    match combinators::map_int(double, Err("bad")):
+        Ok(_): assert(false, "map err became ok")
+        Err(e): assert(e == "bad", "map err message")
+    // map_err
+    match combinators::map_err_int(wrap, Ok(3)):
+        Ok(v): assert(v == 3, "map_err ok unchanged")
+        Err(_): assert(false, "map_err ok errored")
+    match combinators::map_err_int(wrap, Err("e")):
+        Ok(_): assert(false, "map_err err became ok")
+        Err(e): assert(e == "wrapped: e", "map_err wraps")
+    // and_then
+    match combinators::and_then_int(positive, Ok(4)):
+        Ok(v): assert(v == 4, "and_then ok ok")
+        Err(_): assert(false, "and_then ok ok errored")
+    match combinators::and_then_int(positive, Ok(0)):
+        Ok(_): assert(false, "and_then ok err became ok")
+        Err(e): assert(e == "not positive", "and_then ok err message")
+    match combinators::and_then_int(positive, Err("first")):
+        Ok(_): assert(false, "and_then err became ok")
+        Err(e): assert(e == "first", "and_then err preserved")
+    // or_else
+    match combinators::or_else_int(recover, Ok(5)):
+        Ok(v): assert(v == 5, "or_else keeps ok")
+        Err(_): assert(false, "or_else lost ok")
+    match combinators::or_else_int(recover, Err("four")):
+        Ok(v): assert(v == 4, "or_else recovers")
+        Err(_): assert(false, "or_else recovery failed")
+    // unwrap_or / unwrap_or_else
+    assert(combinators::unwrap_or_int(Ok(3), 9) == 3, "unwrap_or ok")
+    assert(combinators::unwrap_or_int(Err("e"), 9) == 9, "unwrap_or err")
+    assert(combinators::unwrap_or_else_int(Ok(3), fallback_int) == 3, "unwrap_or_else ok")
+    assert(combinators::unwrap_or_else_int(Err("e"), fallback_int) == 7, "unwrap_or_else err")
+    // ok / err converts
+    match combinators::ok_int(Ok(6)):
+        Some(v): assert(v == 6, "ok convert ok")
+        None: assert(false, "ok convert lost ok")
+    match combinators::ok_int(Err("e")):
+        Some(_): assert(false, "ok convert err became some")
+        None: assert(true, "ok convert err")
+    match combinators::err_int(Ok(6)):
+        Some(_): assert(false, "err convert ok became some")
+        None: assert(true, "err convert ok")
+    match combinators::err_int(Err("e")):
+        Some(v): assert(v == "e", "err convert err")
+        None: assert(false, "err convert lost err")
+    // transpose
+    match combinators::transpose_int(Ok(Some(5))):
+        Some(inner):
+            match inner:
+                Ok(v): assert(v == 5, "transpose ok some")
+                Err(_): assert(false, "transpose ok some err")
+        None: assert(false, "transpose ok some none")
+    match combinators::transpose_int(Ok(None)):
+        Some(_): assert(false, "transpose ok none became some")
+        None: assert(true, "transpose ok none")
+    match combinators::transpose_int(Err("e")):
+        Some(inner):
+            match inner:
+                Ok(_): assert(false, "transpose err ok")
+                Err(e): assert(e == "e", "transpose err message")
+        None: assert(false, "transpose err none")
+    // collect: first error wins
+    match combinators::collect_int([Ok(1), Ok(2), Ok(3)]):
+        Ok(xs):
+            assert(xs.length == 3, "collect length"); assert(xs[0] == 1, "collect first")
+            assert(xs[2] == 3, "collect last")
+        Err(_): assert(false, "collect all ok failed")
+    match combinators::collect_int([Ok(1), Err("stop"), Err("later"), Ok(3)]):
+        Ok(_): assert(false, "collect err became ok")
+        Err(e): assert(e == "stop", "collect first error wins")
+    match combinators::collect_int([]):
+        Ok(xs): assert(xs.length == 0, "collect empty")
+        Err(_): assert(false, "collect empty failed")
+    // contains_ok / contains_err
+    assert(combinators::contains_ok_int(Ok(2), 2), "contains_ok hit")
+    assert(!combinators::contains_ok_int(Ok(2), 3), "contains_ok miss")
+    assert(!combinators::contains_ok_int(Err("e"), 2), "contains_ok err")
+    assert(combinators::contains_err_int(Err("e"), "e"), "contains_err hit")
+    assert(!combinators::contains_err_int(Err("e"), "f"), "contains_err miss")
+    assert(!combinators::contains_err_int(Ok(2), "e"), "contains_err ok")
+    println("result combinators (Int): ok")

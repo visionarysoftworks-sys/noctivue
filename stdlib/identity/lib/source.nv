@@ -1,0 +1,59 @@
+//! Explicit identity allocation.
+//!
+//! [`IdSource`] is the only counter in this package, and it is an ordinary
+//! value the caller owns and threads forward. Nothing is global: two sources
+//! never share state, and copying a source copies its position.
+
+import id
+
+export struct IdSource:
+    kind: String
+    next: Int
+
+export struct Allocation:
+    id: id::Id
+    source: IdSource
+
+/// A fresh allocator for `kind`, starting at value 0. An empty kind is an
+/// error because it can never produce a valid id.
+export fn source(kind: String) -> Result<IdSource, String>:
+    if kind == "":
+        Err("identity kind must not be empty")
+    else:
+        Ok(IdSource { kind: kind, next: 0 })
+
+/// Largest value an `Id` can hold (see `id::max_value`).
+export fn max_value() -> Int:
+    id::max_value()
+
+/// True when the source can no longer hand out a distinct id (its next value
+/// is negative or has reached [`max_value`]).
+export fn is_exhausted(src: IdSource) -> Bool:
+    src.next < 0 || src.next >= max_value()
+
+/// Hand out the current id and return the advanced source.
+///
+/// This function is saturating: an exhausted source yields the current value
+/// again and is returned unchanged, so callers that need uniqueness should
+/// use [`allocate_checked`]. A source with a negative next value yields an
+/// invalid id rather than wrapping around.
+export fn allocate(src: IdSource) -> Allocation:
+    if is_exhausted(src):
+        let current = id::Id { value: src.next, kind: src.kind }
+        Allocation { id: current, source: src }
+    else:
+        let current = id::Id { value: src.next, kind: src.kind }
+        let advanced = IdSource { kind: src.kind, next: src.next + 1 }
+        Allocation { id: current, source: advanced }
+
+/// Like [`allocate`], but refuses an exhausted or negative source instead of
+/// saturating. This is the allocator to use when a duplicate id would be a
+/// bug.
+export fn allocate_checked(src: IdSource) -> Result<Allocation, String>:
+    if src.next < 0:
+        Err("identity source has a negative next value")
+    else:
+        if src.next >= max_value():
+            Err("identity source is exhausted")
+        else:
+            Ok(allocate(src))

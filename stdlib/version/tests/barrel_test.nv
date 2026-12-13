@@ -1,0 +1,25 @@
+//! Barrel contract: `lib/main.nv` exposes both the flat items and the
+//! module namespaces, so a consumer can use either spelling.
+
+import main
+
+fn main():
+    match parse("1.4.2-rc.1+build"):
+        Ok(v):
+            let rendered = render(v)
+            assert(rendered == "1.4.2-rc.1+build", "flat parse/render through the barrel")
+        Err(e):
+            assert(false, "barrel parse failed: {e}")
+    match main::version_core::parse("2.0.0"):
+        Ok(v):
+            let z = main::version_core::zero()
+            let got = main::order::compare(v, z)
+            assert(got == 1, "nested namespace compare")
+        Err(e):
+            assert(false, "nested parse failed: {e}")
+    let name = main::api::package_name()
+    assert(name == "version", "package name through the barrel")
+    let caps = main::api::capabilities()
+    let count = main::api::capability_count()
+    assert(caps.length == count, "capability count")
+    println("barrel: ok")

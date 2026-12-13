@@ -1,7 +1,12 @@
-//! `identity` public surface. Import this barrel, not `api` directly.
+//! `identity` public surface. Import this barrel, not the modules directly.
+//!
+//! - `id`: typed ids, validation, canonical keys.
+//! - `source`: explicit allocation with no global counter.
 //!
 //! No renderer, platform adapter, or global state lives here.
 
 import api
+import id
+import source
 
 export *

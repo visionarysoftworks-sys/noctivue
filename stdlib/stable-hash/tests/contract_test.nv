@@ -1,0 +1,66 @@
+//! Contract properties: determinism, byte masking, the documented
+//! encodings of hash_int / combine / hash_list, and canonical hex output.
+
+import fnv
+import hex
+
+fn main():
+    // Algorithm identity.
+    assert(fnv::algorithm_id() == "fnv1a64", "algorithm id")
+    assert(fnv::algorithm_name() == fnv::algorithm_id(), "algorithm name aliases the id")
+
+    // Determinism: pure functions, no hidden state.
+    let first = fnv::hash_string("noctivue")
+    let second = fnv::hash_string("noctivue")
+    assert(first == second, "same input, same hash")
+    assert(fnv::hash_bytes([1, 2, 3]) == fnv::hash_bytes([1, 2, 3]), "bytes are deterministic")
+
+    // Byte masking: every Int is reduced to its low byte.
+    assert(fnv::hash_bytes([-1]) == fnv::hash_bytes([255]), "negative byte masks to low byte")
+    assert(fnv::hash_bytes([256 + 97]) == fnv::hash_bytes([97]), "high bits are masked")
+    assert(fnv::hash_bytes([-159]) == fnv::hash_bytes([97]), "negative masks like two's complement")
+
+    // ASCII strings hash exactly their UTF-8 bytes.
+    assert(fnv::hash_string("abc") == fnv::hash_bytes([97, 98, 99]), "ASCII is UTF-8")
+    assert(fnv::hash_string("\n") == fnv::hash_bytes([10]), "control chars are their byte")
+
+    // Non-ASCII is deterministic and documented (bucket encoding).
+    let e_acute = fnv::hash_string("\u{e9}")
+    let e_acute_again = fnv::hash_string("\u{e9}")
+    assert(e_acute == e_acute_again, "non-ASCII is deterministic")
+    assert(e_acute != fnv::hash_string("e"), "non-ASCII differs from ASCII e")
+
+    // equals is pattern equality.
+    assert(fnv::equals(first, second), "equal hashes")
+    assert(!fnv::equals(fnv::hash_string("a"), fnv::hash_string("b")), "distinct inputs differ")
+
+    // hash_int: 8 low bytes, little-endian two's complement.
+    assert(fnv::hash_int(0) == fnv::hash_bytes([0, 0, 0, 0, 0, 0, 0, 0]), "hash_int(0)")
+    assert(fnv::hash_int(1) == fnv::hash_bytes([1, 0, 0, 0, 0, 0, 0, 0]), "hash_int(1)")
+    assert(fnv::hash_int(256) == fnv::hash_bytes([0, 1, 0, 0, 0, 0, 0, 0]), "hash_int(256)")
+    let minus_one = fnv::hash_bytes([255, 255, 255, 255, 255, 255, 255, 255])
+    assert(fnv::hash_int(-1) == minus_one, "hash_int(-1)")
+    assert(fnv::hash_int(1) != fnv::hash_int(2), "hash_int distinguishes values")
+
+    // combine is order-sensitive.
+    let ab = fnv::combine(1, 2)
+    let ba = fnv::combine(2, 1)
+    assert(ab != ba, "combine is order-sensitive")
+    assert(ab == fnv::combine(1, 2), "combine is deterministic")
+    assert(fnv::combine(0, 0) != fnv::empty_hash(), "combine mixes 16 bytes")
+
+    // hash_list: fold of combine over hash_int, in order.
+    assert(fnv::hash_list([]) == fnv::empty_hash(), "empty list is empty_hash")
+    assert(fnv::hash_list([1, 2]) == fnv::hash_list([1, 2]), "list is deterministic")
+    assert(fnv::hash_list([1, 2]) != fnv::hash_list([2, 1]), "list is order-sensitive")
+    assert(fnv::hash_list([1]) != fnv::hash_list([1, 1]), "list length matters")
+
+    // to_hex is always 16 lowercase hex digits.
+    let samples = [fnv::empty_hash(), fnv::hash_string("x"), fnv::hash_int(-42), fnv::combine(7, 9)]
+    for sample in samples:
+        let rendered = hex::to_hex(sample)
+        assert(rendered.length == 16, "16 hex digits")
+        assert(hex::to_hex(sample) == rendered, "hex is deterministic")
+
+    // Zero padding keeps the rendering fixed-width for small patterns.
+    assert(hex::to_hex(fnv::hash_int(0)).length == 16, "leading zeros are kept")

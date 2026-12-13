@@ -1,8 +1,7 @@
-//! Version - declared foundation surface.
+//! version/api — package metadata for the `version` stdlib package.
 //!
-//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
-//! planned primitive list; implementations land here module by module and the
-//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+//! `capabilities` is the machine-readable copy of the public primitive
+//! list; the contract is frozen in `docs/STDLIB_FOUNDATION.md`.
 
 export fn package_name() -> String:
     "version"
@@ -10,14 +9,14 @@ export fn package_name() -> String:
 export fn package_priority() -> String:
     "P0 - Launch critical"
 
-/// Planned primitives, in contract order.
+/// Public primitives, in contract order.
 export fn capabilities() -> [String]:
     [
         "Version \{ major, minor, patch, pre, build \}",
-        "parse / render",
-        "compare / is_compatible",
-        "satisfies(requirement)",
-        "bump_major/minor/patch"
+        "parse / render / zero",
+        "compare / equals / before / after / is_compatible",
+        "satisfies / parse_requirement / requirement_render",
+        "bump_major / bump_minor / bump_patch"
     ]
 
 export fn capability_count() -> Int:

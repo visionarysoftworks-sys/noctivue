@@ -1,7 +1,24 @@
-//! `version` public surface. Import this barrel, not `api` directly.
+//! `version` public surface. Import this barrel, not a module directly.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! The barrel re-exports these namespaces and their items:
+//!
+//! - `version_core` — `Version`, `parse`, `parse_from`, `render`, `zero`;
+//! - `order` — `compare`, `equals`, `before`, `after`;
+//! - `compatibility` — `is_compatible`;
+//! - `requirement` — `VersionReq`, `parse_requirement`,
+//!   `requirement_render`, `satisfies`;
+//! - `bump` — `bump_major`, `bump_minor`, `bump_patch`;
+//! - `api` — `package_name`, `package_priority`, `capabilities`,
+//!   `capability_count`.
+//!
+//! No renderer, platform adapter, or global state lives here: every
+//! operation is a pure function of its arguments.
 
 import api
+import bump
+import compatibility
+import order
+import requirement
+import version_core
 
 export *

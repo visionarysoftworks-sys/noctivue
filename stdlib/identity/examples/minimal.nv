@@ -1,0 +1,28 @@
+//! Minimal identity usage: explicit allocation and key round-tripping.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import id
+import source
+
+fn main():
+    match source::source("widget"):
+        Ok(src):
+            let first = source::allocate(src)
+            let second = source::allocate(first.source)
+            let first_key = id::key(first.id)
+            let second_key = id::key(second.id)
+            let same = id::equals(first.id, second.id)
+            println("first:  {first_key}")
+            println("second: {second_key}")
+            println("equal:  {same}")
+            match id::parse_key(second_key):
+                Ok(parsed):
+                    let round_trip = id::equals(parsed, second.id)
+                    println("parsed: {second_key} -> same id: {round_trip}")
+                Err(e):
+                    println("parse failed: {e}")
+        Err(e):
+            println("source failed: {e}")
+    let root_id = id::root("widget")
+    let root_key = id::key(root_id)
+    println("root:   {root_key}")

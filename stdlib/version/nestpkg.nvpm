@@ -1,6 +1,6 @@
 package:
     name: version
     version: 0.0.1
-    description: Provide the version primitive or service with consistent semantics, useful formatting, and integration with Noctivue diagnostics.
+    description: SemVer version type for manifests and build info - parsing, rendering, precedence, compatibility, caret/exact requirements, and bumps.
     license: MIT
     x-repository: https://github.com/visionarysoftworks-sys/noctivue

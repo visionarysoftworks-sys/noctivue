@@ -3,5 +3,6 @@
 //! No renderer, platform adapter, or global state lives here.
 
 import api
+import combinators
 
 export *

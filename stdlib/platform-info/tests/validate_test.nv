@@ -1,0 +1,101 @@
+//! Validation: declared facts must agree with each other.
+
+import info
+
+fn expect_ok(value: info::PlatformInfo):
+    match info::validate(value):
+        Ok(_): assert(true, "valid platform")
+        Err(e): panic("expected a valid platform: {e}")
+
+fn expect_err(value: info::PlatformInfo, label: String):
+    match info::validate(value):
+        Ok(_): panic("expected an invalid platform: {label}")
+        Err(e): assert(e.length > 0, "message for {label}")
+
+fn main():
+    expect_ok(info::windows())
+    expect_ok(info::linux())
+    expect_ok(info::macos())
+    expect_ok(info::unknown())
+    expect_ok(info::with_arch(info::windows(), "aarch64"))
+
+    let bad_os = info::PlatformInfo {
+        os: "plan9",
+        arch: "x86_64",
+        family: "unix",
+        path_separator: "/",
+        executable_suffix: "",
+    }
+    expect_err(bad_os, "unknown os name")
+
+    let empty_os = info::PlatformInfo {
+        os: "",
+        arch: "x86_64",
+        family: "unix",
+        path_separator: "/",
+        executable_suffix: "",
+    }
+    expect_err(empty_os, "empty os")
+
+    let wrong_family = info::PlatformInfo {
+        os: "windows",
+        arch: "x86_64",
+        family: "unix",
+        path_separator: "\\",
+        executable_suffix: ".exe",
+    }
+    expect_err(wrong_family, "windows os with unix family")
+
+    let unknown_family = info::PlatformInfo {
+        os: "unknown",
+        arch: "unknown",
+        family: "windows",
+        path_separator: "",
+        executable_suffix: "",
+    }
+    expect_err(unknown_family, "unknown os with a known family")
+
+    let empty_arch = info::PlatformInfo {
+        os: "linux",
+        arch: "",
+        family: "unix",
+        path_separator: "/",
+        executable_suffix: "",
+    }
+    expect_err(empty_arch, "empty arch")
+
+    let wrong_separator = info::PlatformInfo {
+        os: "windows",
+        arch: "x86_64",
+        family: "windows",
+        path_separator: "/",
+        executable_suffix: ".exe",
+    }
+    expect_err(wrong_separator, "windows with a unix separator")
+
+    let wrong_suffix = info::PlatformInfo {
+        os: "windows",
+        arch: "x86_64",
+        family: "windows",
+        path_separator: "\\",
+        executable_suffix: "",
+    }
+    expect_err(wrong_suffix, "windows without .exe")
+
+    let unix_suffix = info::PlatformInfo {
+        os: "linux",
+        arch: "x86_64",
+        family: "unix",
+        path_separator: "/",
+        executable_suffix: ".exe",
+    }
+    expect_err(unix_suffix, "unix with .exe")
+
+    let unknown_with_separator = info::PlatformInfo {
+        os: "unknown",
+        arch: "unknown",
+        family: "unknown",
+        path_separator: "/",
+        executable_suffix: "",
+    }
+    expect_err(unknown_with_separator, "unknown with a guessed separator")

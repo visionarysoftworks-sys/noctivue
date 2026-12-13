@@ -1,0 +1,60 @@
+//! PlatformInfo facts: constructors, predicates, equality and description.
+
+import info
+
+fn main():
+    let win = info::windows()
+    assert(info::is_windows(win), "windows constructor is windows")
+    assert(!info::is_linux(win), "windows is not linux")
+    assert(!info::is_macos(win), "windows is not macos")
+    assert(!info::is_unknown(win), "windows is known")
+    assert(!info::is_unix(win), "windows is not unix")
+    assert(win.family == "windows", "windows family")
+    assert(win.path_separator == "\\", "windows separator")
+    assert(win.executable_suffix == ".exe", "windows executable suffix")
+    assert(win.arch == "unknown", "constructors do not claim an arch")
+
+    let lin = info::linux()
+    assert(info::is_linux(lin), "linux constructor is linux")
+    assert(!info::is_windows(lin), "linux is not windows")
+    assert(info::is_unix(lin), "linux is unix")
+    assert(lin.family == "unix", "linux family")
+    assert(lin.path_separator == "/", "linux separator")
+    assert(lin.executable_suffix == "", "linux has no executable suffix")
+
+    let mac = info::macos()
+    assert(info::is_macos(mac), "macos constructor is macos")
+    assert(!info::is_windows(mac), "macos is not windows")
+    assert(info::is_unix(mac), "macos is unix")
+    assert(mac.family == "unix", "macos family")
+    assert(mac.path_separator == "/", "macos separator")
+    assert(mac.executable_suffix == "", "macos has no executable suffix")
+
+    let none = info::unknown()
+    assert(info::is_unknown(none), "unknown constructor is unknown")
+    assert(!info::is_windows(none), "unknown is not windows")
+    assert(!info::is_linux(none), "unknown is not linux")
+    assert(!info::is_macos(none), "unknown is not macos")
+    assert(!info::is_unix(none), "unknown is not unix")
+    assert(none.family == "unknown", "unknown family")
+    assert(none.path_separator == "", "unknown separator is not guessed")
+    assert(none.executable_suffix == "", "unknown suffix is not guessed")
+
+    assert(info::equal(win, info::windows()), "windows equals windows")
+    assert(!info::equal(win, lin), "windows differs from linux")
+    assert(info::equal(none, info::current()), "current is the documented unknown value")
+
+    let arm = info::with_arch(info::linux(), "aarch64")
+    assert(arm.arch == "aarch64", "arch supplied by the adapter")
+    assert(arm.os == "linux", "arch replacement keeps os")
+    assert(arm.path_separator == "/", "arch replacement keeps layout")
+    assert(!info::equal(arm, lin), "a supplied arch is observable")
+
+    assert(info::describe(none) == "PlatformInfo \{ os: unknown, arch: unknown, family: unknown, path_separator: ``, executable_suffix: `` \}", "unknown description")
+    assert(info::describe(win) == "PlatformInfo \{ os: windows, arch: unknown, family: windows, path_separator: `\\`, executable_suffix: `.exe` \}", "windows description")
+
+    let targets = info::supported_targets()
+    assert(targets.length == 3, "three declared targets")
+    assert(targets[0] == "windows", "declared target 0")
+    assert(targets[1] == "linux", "declared target 1")
+    assert(targets[2] == "macos", "declared target 2")

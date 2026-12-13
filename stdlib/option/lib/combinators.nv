@@ -1,0 +1,349 @@
+//! Friendly combinators over the language's built-in `Option<T>`.
+//!
+//! Noctivue 0.0.1 does not reliably monomorphise generic functions, so every
+//! combinator is provided per scalar payload type with an `_int`, `_string`,
+//! or `_bool` suffix. The `Option<T>` value itself stays the language type:
+//! callers build and match it with `Some` / `None` as usual, and these helpers
+//! only transform it. A tagged wrapper (the `StateValue` pattern used by
+//! gui-reactive-state) was not needed here: `Option` is already a built-in sum
+//! type, so wrapping it would make the helpers useless for ordinary options.
+//!
+//! Argument order follows the existing `option.nv` helpers at the package
+//! root: the callback comes first for `map`, `and_then`, and `filter`, while
+//! `unwrap_or` takes the option first and the fallback second.
+
+// ── zip result types ─────────────────────────────────────────────────────────
+/// The pair produced by `zip_int`.
+export struct IntPair:
+    first: Int
+    second: Int
+
+/// The pair produced by `zip_string`.
+export struct StringPair:
+    first: String
+    second: String
+
+/// The pair produced by `zip_bool`.
+export struct BoolPair:
+    first: Bool
+    second: Bool
+
+// ── map ─────────────────────────────────────────────────────────────────────
+/// Apply `f` to a present Int, preserving None.
+export fn map_int(f: (Int) -> Int, o: Option<Int>) -> Option<Int>:
+    match o:
+        Some(v): Some(f(v))
+        None: None
+
+/// Apply `f` to a present String, preserving None.
+export fn map_string(f: (String) -> String, o: Option<String>) -> Option<String>:
+    match o:
+        Some(v): Some(f(v))
+        None: None
+
+/// Apply `f` to a present Bool, preserving None.
+export fn map_bool(f: (Bool) -> Bool, o: Option<Bool>) -> Option<Bool>:
+    match o:
+        Some(v): Some(f(v))
+        None: None
+
+// ── map_or ──────────────────────────────────────────────────────────────────
+/// Apply `f` to a present Int, or return `fallback` for None.
+export fn map_or_int(f: (Int) -> Int, o: Option<Int>, fallback: Int) -> Int:
+    match o:
+        Some(v): f(v)
+        None: fallback
+
+/// Apply `f` to a present String, or return `fallback` for None.
+export fn map_or_string(f: (String) -> String, o: Option<String>, fallback: String) -> String:
+    match o:
+        Some(v): f(v)
+        None: fallback
+
+/// Apply `f` to a present Bool, or return `fallback` for None.
+export fn map_or_bool(f: (Bool) -> Bool, o: Option<Bool>, fallback: Bool) -> Bool:
+    match o:
+        Some(v): f(v)
+        None: fallback
+
+// ── and_then ────────────────────────────────────────────────────────────────
+/// Apply a fallible Int step to a present value; None stays None.
+export fn and_then_int(f: (Int) -> Option<Int>, o: Option<Int>) -> Option<Int>:
+    match o:
+        Some(v): f(v)
+        None: None
+
+/// Apply a fallible String step to a present value; None stays None.
+export fn and_then_string(f: (String) -> Option<String>, o: Option<String>) -> Option<String>:
+    match o:
+        Some(v): f(v)
+        None: None
+
+/// Apply a fallible Bool step to a present value; None stays None.
+export fn and_then_bool(f: (Bool) -> Option<Bool>, o: Option<Bool>) -> Option<Bool>:
+    match o:
+        Some(v): f(v)
+        None: None
+
+// ── or_else ─────────────────────────────────────────────────────────────────
+/// Return `o` when present, otherwise call `f` for a fresh option.
+export fn or_else_int(f: () -> Option<Int>, o: Option<Int>) -> Option<Int>:
+    match o:
+        Some(v): Some(v)
+        None: f()
+
+/// Return `o` when present, otherwise call `f` for a fresh option.
+export fn or_else_string(f: () -> Option<String>, o: Option<String>) -> Option<String>:
+    match o:
+        Some(v): Some(v)
+        None: f()
+
+/// Return `o` when present, otherwise call `f` for a fresh option.
+export fn or_else_bool(f: () -> Option<Bool>, o: Option<Bool>) -> Option<Bool>:
+    match o:
+        Some(v): Some(v)
+        None: f()
+
+// ── filter ─────────────────────────────────────────────────────────────────
+/// Keep the Int only when it is present and `pred` accepts it.
+export fn filter_int(pred: (Int) -> Bool, o: Option<Int>) -> Option<Int>:
+    match o:
+        Some(v):
+            if pred(v):
+                Some(v)
+            else:
+                None
+        None: None
+
+/// Keep the String only when it is present and `pred` accepts it.
+export fn filter_string(pred: (String) -> Bool, o: Option<String>) -> Option<String>:
+    match o:
+        Some(v):
+            if pred(v):
+                Some(v)
+            else:
+                None
+        None: None
+
+/// Keep the Bool only when it is present and `pred` accepts it.
+export fn filter_bool(pred: (Bool) -> Bool, o: Option<Bool>) -> Option<Bool>:
+    match o:
+        Some(v):
+            if pred(v):
+                Some(v)
+            else:
+                None
+        None: None
+
+// ── ok_or / ok_or_else ──────────────────────────────────────────────────────
+/// Convert a present Int to Ok, or None to Err(`e`).
+export fn ok_or_int(o: Option<Int>, e: String) -> Result<Int, String>:
+    match o:
+        Some(v): Ok(v)
+        None: Err(e)
+
+/// Convert a present String to Ok, or None to Err(`e`).
+export fn ok_or_string(o: Option<String>, e: String) -> Result<String, String>:
+    match o:
+        Some(v): Ok(v)
+        None: Err(e)
+
+/// Convert a present Bool to Ok, or None to Err(`e`).
+export fn ok_or_bool(o: Option<Bool>, e: String) -> Result<Bool, String>:
+    match o:
+        Some(v): Ok(v)
+        None: Err(e)
+
+/// Convert a present Int to Ok, or None to Err from `f`.
+export fn ok_or_else_int(o: Option<Int>, f: () -> String) -> Result<Int, String>:
+    match o:
+        Some(v): Ok(v)
+        None: Err(f())
+
+/// Convert a present String to Ok, or None to Err from `f`.
+export fn ok_or_else_string(o: Option<String>, f: () -> String) -> Result<String, String>:
+    match o:
+        Some(v): Ok(v)
+        None: Err(f())
+
+/// Convert a present Bool to Ok, or None to Err from `f`.
+export fn ok_or_else_bool(o: Option<Bool>, f: () -> String) -> Result<Bool, String>:
+    match o:
+        Some(v): Ok(v)
+        None: Err(f())
+
+// ── unwrap_or / unwrap_or_else ──────────────────────────────────────────────
+/// Return the contained Int, or `fallback` when None.
+export fn unwrap_or_int(o: Option<Int>, fallback: Int) -> Int:
+    match o:
+        Some(v): v
+        None: fallback
+
+/// Return the contained String, or `fallback` when None.
+export fn unwrap_or_string(o: Option<String>, fallback: String) -> String:
+    match o:
+        Some(v): v
+        None: fallback
+
+/// Return the contained Bool, or `fallback` when None.
+export fn unwrap_or_bool(o: Option<Bool>, fallback: Bool) -> Bool:
+    match o:
+        Some(v): v
+        None: fallback
+
+/// Return the contained Int, or call `f` when None.
+export fn unwrap_or_else_int(o: Option<Int>, f: () -> Int) -> Int:
+    match o:
+        Some(v): v
+        None: f()
+
+/// Return the contained String, or call `f` when None.
+export fn unwrap_or_else_string(o: Option<String>, f: () -> String) -> String:
+    match o:
+        Some(v): v
+        None: f()
+
+/// Return the contained Bool, or call `f` when None.
+export fn unwrap_or_else_bool(o: Option<Bool>, f: () -> Bool) -> Bool:
+    match o:
+        Some(v): v
+        None: f()
+
+// ── zip ────────────────────────────────────────────────────────────────────
+/// Combine two present Ints into a pair; None when either side is None.
+export fn zip_int(a: Option<Int>, b: Option<Int>) -> Option<IntPair>:
+    match a:
+        Some(x):
+            match b:
+                Some(y):
+                    let pair = IntPair { first: x, second: y }; Some(pair)
+                None: None
+        None: None
+
+/// Combine two present Strings into a pair; None when either side is None.
+export fn zip_string(a: Option<String>, b: Option<String>) -> Option<StringPair>:
+    match a:
+        Some(x):
+            match b:
+                Some(y):
+                    let pair = StringPair { first: x, second: y }; Some(pair)
+                None: None
+        None: None
+
+/// Combine two present Bools into a pair; None when either side is None.
+export fn zip_bool(a: Option<Bool>, b: Option<Bool>) -> Option<BoolPair>:
+    match a:
+        Some(x):
+            match b:
+                Some(y):
+                    let pair = BoolPair { first: x, second: y }; Some(pair)
+                None: None
+        None: None
+
+// ── flatten ────────────────────────────────────────────────────────────────
+/// Remove one Int nesting level: Some(Some(v)) becomes Some(v).
+export fn flatten_int(o: Option<Option<Int>>) -> Option<Int>:
+    match o:
+        Some(inner):
+            match inner:
+                Some(v): Some(v)
+                None: None
+        None: None
+
+/// Remove one String nesting level: Some(Some(v)) becomes Some(v).
+export fn flatten_string(o: Option<Option<String>>) -> Option<String>:
+    match o:
+        Some(inner):
+            match inner:
+                Some(v): Some(v)
+                None: None
+        None: None
+
+/// Remove one Bool nesting level: Some(Some(v)) becomes Some(v).
+export fn flatten_bool(o: Option<Option<Bool>>) -> Option<Bool>:
+    match o:
+        Some(inner):
+            match inner:
+                Some(v): Some(v)
+                None: None
+        None: None
+
+// ── transpose ──────────────────────────────────────────────────────────────
+/// Turn Option<Result<Int, String>> into Result<Option<Int>, String>.
+export fn transpose_int(o: Option<Result<Int, String>>) -> Result<Option<Int>, String>:
+    match o:
+        Some(inner):
+            match inner:
+                Ok(v): Ok(Some(v))
+                Err(e): Err(e)
+        None: Ok(None)
+
+/// Turn Option<Result<String, String>> into Result<Option<String>, String>.
+export fn transpose_string(o: Option<Result<String, String>>) -> Result<Option<String>, String>:
+    match o:
+        Some(inner):
+            match inner:
+                Ok(v): Ok(Some(v))
+                Err(e): Err(e)
+        None: Ok(None)
+
+/// Turn Option<Result<Bool, String>> into Result<Option<Bool>, String>.
+export fn transpose_bool(o: Option<Result<Bool, String>>) -> Result<Option<Bool>, String>:
+    match o:
+        Some(inner):
+            match inner:
+                Ok(v): Ok(Some(v))
+                Err(e): Err(e)
+        None: Ok(None)
+
+// ── contains ───────────────────────────────────────────────────────────────
+/// True only when `o` is Some(value) and that Int equals `v`.
+export fn contains_int(o: Option<Int>, v: Int) -> Bool:
+    match o:
+        Some(x): x == v
+        None: false
+
+/// True only when `o` is Some(value) and that String equals `v`.
+export fn contains_string(o: Option<String>, v: String) -> Bool:
+    match o:
+        Some(x): x == v
+        None: false
+
+/// True only when `o` is Some(value) and that Bool equals `v`.
+export fn contains_bool(o: Option<Bool>, v: Bool) -> Bool:
+    match o:
+        Some(x): x == v
+        None: false
+
+// ── iter / to_list ─────────────────────────────────────────────────────────
+/// The zero-or-one element Int list for `o`.
+export fn to_list_int(o: Option<Int>) -> [Int]:
+    match o:
+        Some(v): [v]
+        None: []
+
+/// The zero-or-one element String list for `o`.
+export fn to_list_string(o: Option<String>) -> [String]:
+    match o:
+        Some(v): [v]
+        None: []
+
+/// The zero-or-one element Bool list for `o`.
+export fn to_list_bool(o: Option<Bool>) -> [Bool]:
+    match o:
+        Some(v): [v]
+        None: []
+
+/// Alias for `to_list_int`.
+export fn iter_int(o: Option<Int>) -> [Int]:
+    to_list_int(o)
+
+/// Alias for `to_list_string`.
+export fn iter_string(o: Option<String>) -> [String]:
+    to_list_string(o)
+
+/// Alias for `to_list_bool`.
+export fn iter_bool(o: Option<Bool>) -> [Bool]:
+    to_list_bool(o)
+
+export *

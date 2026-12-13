@@ -1,0 +1,36 @@
+//! Minimal build-info usage: label a pipeline build and a checkout default.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import build_info
+import format
+
+fn show(label: String, info: build_info::BuildInfo):
+    println("{label}: {format::describe(info)}")
+    match build_info::short_commit(info, 7):
+        Ok(short):
+            println("  short commit: {short}")
+        Err(e):
+            println("  short commit: unavailable ({e})")
+    let release = build_info::is_release(info)
+    println("  release: {release}")
+
+fn main():
+    match build_info::from_inputs(
+        "noctivue",
+        "0.1.0",
+        "9f2c1ab4d6e8",
+        "x86_64-pc-windows-msvc",
+        false,
+        "release"
+    ):
+        Ok(info):
+            show("pipeline build", info)
+            let provenance = format::provenance(info)
+            println("  provenance: {provenance}")
+        Err(e):
+            println("invalid build inputs: {e}")
+
+    // No pipeline injected values: the checkout default is labeled, not guessed.
+    show("checkout default", build_info::current())
+    let names = format::fields()
+    println("fields: {names.length}")

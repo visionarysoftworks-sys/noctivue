@@ -1,7 +1,11 @@
-//! `build-info` public surface. Import this barrel, not `api` directly.
+//! `build-info` public surface. Import this barrel, not the modules directly.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! `build_info` holds the record and identity operations; `format` renders it;
+//! `api` is package metadata. No renderer, platform adapter, or global state
+//! lives here.
 
+import build_info
+import format
 import api
 
 export *

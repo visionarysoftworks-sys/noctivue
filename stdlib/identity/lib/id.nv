@@ -1,0 +1,160 @@
+//! Typed identity values.
+//!
+//! An [`Id`] is a `(kind, value)` pair: `kind` names the domain ("widget",
+//! "user", ...) and `value` is a non-negative integer within that domain.
+//! There is no hidden global counter in this module; allocation is explicit
+//! and lives in `source.nv`.
+
+export struct Id:
+    value: Int
+    kind: String
+
+/// Largest value an `Id` can hold: `Int` is a signed 128-bit integer.
+export fn max_value() -> Int:
+    170141183460469231731687303715884105727
+
+/// The first id of a domain (`value` 0). The kind is not validated here; use
+/// [`is_valid`] when the caller may have supplied an empty one.
+export fn root(kind: String) -> Id:
+    Id { value: 0, kind: kind }
+
+/// Build a validated id. The kind must be non-empty and the value must be
+/// non-negative; anything else is an error, never a silently clamped id.
+export fn from_int(kind: String, value: Int) -> Result<Id, String>:
+    if kind == "":
+        Err("identity kind must not be empty")
+    else:
+        if value < 0:
+            Err("identity value must be non-negative")
+        else:
+            let id = Id { value: value, kind: kind }
+            Ok(id)
+
+/// The numeric part of an id.
+export fn value(item: Id) -> Int:
+    item.value
+
+/// The domain name of an id.
+export fn kind(item: Id) -> String:
+    item.kind
+
+/// Structural equality: same domain and same numeric value.
+export fn equals(a: Id, b: Id) -> Bool:
+    a.kind == b.kind && a.value == b.value
+
+/// True when the id has a non-empty kind and a non-negative value.
+export fn is_valid(item: Id) -> Bool:
+    item.kind != "" && item.value >= 0
+
+/// Canonical text form `kind:value`, e.g. `widget:7`. Round-trips through
+/// [`parse_key`].
+export fn key(item: Id) -> String:
+    "{item.kind}:{item.value}"
+
+/// Human-readable form that says whether the id is valid.
+export fn describe(item: Id) -> String:
+    let text = key(item)
+    if is_valid(item):
+        "valid id {text}"
+    else:
+        "invalid id {text}"
+
+/// Parse the canonical [`key`] form. The last `:` is the separator, so a kind
+/// may itself contain colons. The value must be canonical decimal (no sign,
+/// no whitespace, no leading zeros) and non-negative; every returned id is
+/// valid.
+export fn parse_key(text: String) -> Result<Id, String>:
+    var split = -1
+    var index = 0
+    for c in text:
+        if c == ':':
+            split = index
+        index = index + 1
+    if split <= 0:
+        Err("identity key must be `kind:value` with a non-empty kind")
+    else:
+        var kind_text = ""
+        var value_text = ""
+        index = 0
+        for c in text:
+            if index < split:
+                kind_text = kind_text + "{c}"
+            else:
+                if index > split:
+                    value_text = value_text + "{c}"
+            index = index + 1
+        match parse_decimal(value_text):
+            Ok(parsed):
+                let id = Id { value: parsed, kind: kind_text }
+                Ok(id)
+            Err(e):
+                Err(e)
+
+/// Decimal value of an ASCII digit, or -1 when `c` is not a digit. The
+/// language has no `char -> Int` conversion, so this is the standard pattern.
+fn digit_value(c: Char) -> Int:
+    if c == '0':
+        0
+    else:
+        if c == '1':
+            1
+        else:
+            if c == '2':
+                2
+            else:
+                if c == '3':
+                    3
+                else:
+                    if c == '4':
+                        4
+                    else:
+                        if c == '5':
+                            5
+                        else:
+                            if c == '6':
+                                6
+                            else:
+                                if c == '7':
+                                    7
+                                else:
+                                    if c == '8':
+                                        8
+                                    else:
+                                        if c == '9':
+                                            9
+                                        else:
+                                            0 - 1
+
+/// Digits only, no sign, no whitespace, no leading zero (except `0` itself),
+/// and no value above [`max_value`]. Every success is a valid id value.
+fn parse_decimal(text: String) -> Result<Int, String>:
+    if text == "":
+        Err("identity key value is empty")
+    else:
+        var result = 0
+        var digits = 0
+        var leading_zero = false
+        var overflow = false
+        var invalid = false
+        for c in text:
+            let digit = digit_value(c)
+            if digit < 0:
+                invalid = true
+            else:
+                if digits == 0 && c == '0':
+                    leading_zero = true
+                if result > (max_value() - digit) / 10:
+                    overflow = true
+                else:
+                    result = result * 10 + digit
+            digits = digits + 1
+        if invalid:
+            Err("identity key value is not an integer")
+        else:
+            if overflow:
+                Err("identity key value is out of range")
+            else:
+                if leading_zero && digits > 1:
+                    Err("identity key value has a leading zero")
+                else:
+                    Ok(result)

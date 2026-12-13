@@ -1,0 +1,31 @@
+//! Endian value, names and the documented native platform rule.
+
+import endian
+
+fn expect_name(value: endian::Endian, wanted: String):
+    let actual = endian::endian_name(value)
+    assert(actual == wanted, "endian name: expected {wanted}, got {actual}")
+
+fn expect_parsed(name: String, wanted: String):
+    match endian::endian_from_name(name):
+        Ok(value): assert(endian::endian_name(value) == wanted, "parse {name}")
+        Err(e): panic("expected `{name}` to parse: {e}")
+
+main():
+    expect_name(endian::Little, "little")
+    expect_name(endian::Big, "big")
+
+    expect_parsed("little", "little")
+    expect_parsed("big", "big")
+
+    match endian::endian_from_name("middle"):
+        Ok(_): panic("unknown endian name must fail")
+        Err(e): assert(e.length > 0, "unknown endian message")
+    match endian::endian_from_name(""):
+        Ok(_): panic("empty endian name must fail")
+        Err(e): assert(e.length > 0, "empty endian message")
+
+    // Platform rule: all supported Noctivue targets are little-endian.
+    let host_order = endian::native_endian()
+    assert(host_order == endian::Little, "native endian is little on supported targets")
+    assert(endian::endian_name(host_order) == "little", "native endian name")

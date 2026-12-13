@@ -1,7 +1,13 @@
-//! `source-span` public surface. Import this barrel, not `api` directly.
+//! `source-span` public surface. Import this barrel, not the modules
+//! directly, when consuming the package.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! One import exposes three namespaces: `span` (the `SourceSpan` range
+//! algebra), `text` (slicing and line/column projection) and `api`
+//! (package metadata). No renderer, platform adapter, or global state
+//! lives here.
 
+import span
+import text
 import api
 
 export *

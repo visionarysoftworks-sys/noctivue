@@ -1,0 +1,20 @@
+//! Minimal `stable-hash` usage: deterministic keys from text, ints and lists.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import fnv
+import hex
+
+fn show(label: String, value: Int):
+    let rendered = hex::to_hex(value)
+    println("{label}: {rendered}")
+
+fn main():
+    show("empty", fnv::empty_hash())
+    show("text", fnv::hash_string("noctivue"))
+    show("int", fnv::hash_int(42))
+
+    let namespace = fnv::hash_string("stable-hash")
+    let cache_key = fnv::combine(namespace, fnv::hash_int(1))
+    show("cache key", cache_key)
+
+    show("list", fnv::hash_list([1, 2, 3]))

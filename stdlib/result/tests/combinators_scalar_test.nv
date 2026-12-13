@@ -1,0 +1,197 @@
+//! Result combinators, String and Bool payloads: Ok/Err paths and edge cases.
+
+import combinators
+
+fn shout(s: String) -> String:
+    s + "!"
+
+fn need_text(s: String) -> Result<String, String>:
+    if s.length > 0:
+        Ok(s)
+    else:
+        Err("empty")
+
+fn recover_text(e: String) -> Result<String, String>:
+    Ok("recovered from " + e)
+
+fn wrap(e: String) -> String:
+    "[" + e + "]"
+
+fn fallback_text() -> String:
+    "fallback"
+
+fn flip(b: Bool) -> Bool:
+    !b
+
+fn need_true(b: Bool) -> Result<Bool, String>:
+    if b:
+        Ok(b)
+    else:
+        Err("false")
+
+fn recover_bool(e: String) -> Result<Bool, String>:
+    Ok(e.length > 0)
+
+fn fallback_bool() -> Bool:
+    true
+
+main():
+    // String payloads
+    match combinators::map_string(shout, Ok("hi")):
+        Ok(v): assert(v == "hi!", "map_string ok")
+        Err(_): assert(false, "map_string ok errored")
+    match combinators::map_string(shout, Err("e")):
+        Ok(_): assert(false, "map_string err became ok")
+        Err(e): assert(e == "e", "map_string err message")
+    match combinators::map_err_string(wrap, Ok("v")):
+        Ok(v): assert(v == "v", "map_err_string ok unchanged")
+        Err(_): assert(false, "map_err_string ok errored")
+    match combinators::map_err_string(wrap, Err("e")):
+        Ok(_): assert(false, "map_err_string err became ok")
+        Err(e): assert(e == "[e]", "map_err_string wraps")
+    match combinators::and_then_string(need_text, Ok("x")):
+        Ok(v): assert(v == "x", "and_then_string ok ok")
+        Err(_): assert(false, "and_then_string ok ok errored")
+    match combinators::and_then_string(need_text, Ok("")):
+        Ok(_): assert(false, "and_then_string empty became ok")
+        Err(e): assert(e == "empty", "and_then_string empty message")
+    match combinators::and_then_string(need_text, Err("first")):
+        Ok(_): assert(false, "and_then_string err became ok")
+        Err(e): assert(e == "first", "and_then_string err preserved")
+    match combinators::or_else_string(recover_text, Ok("keep")):
+        Ok(v): assert(v == "keep", "or_else_string keeps ok")
+        Err(_): assert(false, "or_else_string lost ok")
+    match combinators::or_else_string(recover_text, Err("bad")):
+        Ok(v): assert(v == "recovered from bad", "or_else_string recovers")
+        Err(_): assert(false, "or_else_string recovery failed")
+    assert(combinators::unwrap_or_string(Ok("a"), "b") == "a", "unwrap_or_string ok")
+    assert(combinators::unwrap_or_string(Err("e"), "b") == "b", "unwrap_or_string err")
+    assert(
+    combinators::unwrap_or_else_string(Ok("a"), fallback_text) == "a",
+    "unwrap_or_else_string ok",
+)
+    assert(
+    combinators::unwrap_or_else_string(Err("e"), fallback_text) == "fallback",
+    "unwrap_or_else_string err",
+)
+    match combinators::ok_string(Ok("v")):
+        Some(v): assert(v == "v", "ok_string ok")
+        None: assert(false, "ok_string lost ok")
+    match combinators::ok_string(Err("e")):
+        Some(_): assert(false, "ok_string err became some")
+        None: assert(true, "ok_string err")
+    match combinators::err_string(Err("e")):
+        Some(v): assert(v == "e", "err_string err")
+        None: assert(false, "err_string lost err")
+    match combinators::err_string(Ok("v")):
+        Some(_): assert(false, "err_string ok became some")
+        None: assert(true, "err_string ok")
+    match combinators::transpose_string(Ok(Some("t"))):
+        Some(inner):
+            match inner:
+                Ok(v): assert(v == "t", "transpose_string ok some")
+                Err(_): assert(false, "transpose_string ok some err")
+        None: assert(false, "transpose_string ok some none")
+    match combinators::transpose_string(Ok(None)):
+        Some(_): assert(false, "transpose_string ok none became some")
+        None: assert(true, "transpose_string ok none")
+    match combinators::transpose_string(Err("e")):
+        Some(inner):
+            match inner:
+                Ok(_): assert(false, "transpose_string err ok")
+                Err(e): assert(e == "e", "transpose_string err message")
+        None: assert(false, "transpose_string err none")
+    match combinators::collect_string([Ok("a"), Ok("b")]):
+        Ok(xs):
+            assert(xs.length == 2, "collect_string length")
+            assert(xs[1] == "b", "collect_string last")
+        Err(_): assert(false, "collect_string all ok failed")
+    match combinators::collect_string([Ok("a"), Err("stop"), Ok("c")]):
+        Ok(_): assert(false, "collect_string err became ok")
+        Err(e): assert(e == "stop", "collect_string first error")
+    match combinators::collect_string([]):
+        Ok(xs): assert(xs.length == 0, "collect_string empty")
+        Err(_): assert(false, "collect_string empty failed")
+    assert(combinators::contains_ok_string(Ok("a"), "a"), "contains_ok_string hit")
+    assert(!combinators::contains_ok_string(Ok("a"), "b"), "contains_ok_string miss")
+    assert(!combinators::contains_ok_string(Err("e"), "a"), "contains_ok_string err")
+    assert(combinators::contains_err_string(Err("e"), "e"), "contains_err_string hit")
+    assert(!combinators::contains_err_string(Err("e"), "f"), "contains_err_string miss")
+    assert(!combinators::contains_err_string(Ok("a"), "e"), "contains_err_string ok")
+    // Bool payloads: false is a present success value, not an error.
+    match combinators::map_bool(flip, Ok(false)):
+        Ok(v): assert(v == true, "map_bool ok false")
+        Err(_): assert(false, "map_bool ok false errored")
+    match combinators::map_bool(flip, Err("e")):
+        Ok(_): assert(false, "map_bool err became ok")
+        Err(e): assert(e == "e", "map_bool err message")
+    match combinators::map_err_bool(wrap, Ok(false)):
+        Ok(v): assert(v == false, "map_err_bool ok unchanged")
+        Err(_): assert(false, "map_err_bool ok errored")
+    match combinators::map_err_bool(wrap, Err("e")):
+        Ok(_): assert(false, "map_err_bool err became ok")
+        Err(e): assert(e == "[e]", "map_err_bool wraps")
+    match combinators::and_then_bool(need_true, Ok(true)):
+        Ok(v): assert(v == true, "and_then_bool ok ok")
+        Err(_): assert(false, "and_then_bool ok ok errored")
+    match combinators::and_then_bool(need_true, Ok(false)):
+        Ok(_): assert(false, "and_then_bool false became ok")
+        Err(e): assert(e == "false", "and_then_bool false message")
+    match combinators::and_then_bool(need_true, Err("first")):
+        Ok(_): assert(false, "and_then_bool err became ok")
+        Err(e): assert(e == "first", "and_then_bool err preserved")
+    match combinators::or_else_bool(recover_bool, Ok(false)):
+        Ok(v): assert(v == false, "or_else_bool keeps ok false")
+        Err(_): assert(false, "or_else_bool lost ok false")
+    match combinators::or_else_bool(recover_bool, Err("x")):
+        Ok(v): assert(v == true, "or_else_bool recovers")
+        Err(_): assert(false, "or_else_bool recovery failed")
+    assert(combinators::unwrap_or_bool(Ok(false), true) == false, "unwrap_or_bool ok false")
+    assert(combinators::unwrap_or_bool(Err("e"), true) == true, "unwrap_or_bool err")
+    assert(
+    combinators::unwrap_or_else_bool(Ok(false), fallback_bool) == false,
+    "unwrap_or_else_bool ok",
+)
+    assert(combinators::unwrap_or_else_bool(Err("e"), fallback_bool) == true, "unwrap_or_else_bool err")
+    match combinators::ok_bool(Ok(false)):
+        Some(v): assert(v == false, "ok_bool ok false")
+        None: assert(false, "ok_bool lost ok false")
+    match combinators::ok_bool(Err("e")):
+        Some(_): assert(false, "ok_bool err became some")
+        None: assert(true, "ok_bool err")
+    match combinators::err_bool(Err("e")):
+        Some(v): assert(v == "e", "err_bool err")
+        None: assert(false, "err_bool lost err")
+    match combinators::transpose_bool(Ok(Some(false))):
+        Some(inner):
+            match inner:
+                Ok(v): assert(v == false, "transpose_bool ok some")
+                Err(_): assert(false, "transpose_bool ok some err")
+        None: assert(false, "transpose_bool ok some none")
+    match combinators::transpose_bool(Ok(None)):
+        Some(_): assert(false, "transpose_bool ok none became some")
+        None: assert(true, "transpose_bool ok none")
+    match combinators::transpose_bool(Err("e")):
+        Some(inner):
+            match inner:
+                Ok(_): assert(false, "transpose_bool err ok")
+                Err(e): assert(e == "e", "transpose_bool err message")
+        None: assert(false, "transpose_bool err none")
+    match combinators::collect_bool([Ok(true), Ok(false)]):
+        Ok(xs):
+            assert(xs.length == 2, "collect_bool length")
+            assert(xs[1] == false, "collect_bool false kept")
+        Err(_): assert(false, "collect_bool all ok failed")
+    match combinators::collect_bool([Ok(true), Err("stop"), Ok(false)]):
+        Ok(_): assert(false, "collect_bool err became ok")
+        Err(e): assert(e == "stop", "collect_bool first error")
+    match combinators::collect_bool([]):
+        Ok(xs): assert(xs.length == 0, "collect_bool empty")
+        Err(_): assert(false, "collect_bool empty failed")
+    assert(combinators::contains_ok_bool(Ok(false), false), "contains_ok_bool false")
+    assert(!combinators::contains_ok_bool(Ok(true), false), "contains_ok_bool mismatch")
+    assert(!combinators::contains_ok_bool(Err("e"), false), "contains_ok_bool err")
+    assert(combinators::contains_err_bool(Err("e"), "e"), "contains_err_bool hit")
+    assert(!combinators::contains_err_bool(Err("e"), "f"), "contains_err_bool miss")
+    assert(!combinators::contains_err_bool(Ok(false), "e"), "contains_err_bool ok")
+    println("result combinators (String/Bool): ok")

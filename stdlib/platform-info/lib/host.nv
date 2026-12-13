@@ -1,0 +1,205 @@
+//! Environment-derived host facts.
+//!
+//! This module separates the decision from the read:
+//!
+//! - [`from_hints`] is pure. It takes the raw environment strings a caller
+//!   injected and returns the declared [`PlatformInfo`].
+//! - [`host_from_env`] is the only function that reads the process
+//!   environment (`OS`, `OSTYPE`, `PROCESSOR_ARCHITECTURE`, `HOSTTYPE`,
+//!   `MACHTYPE`) through the language's explicit environment builtin.
+//!
+//! Nothing here probes the machine, runs a command, or caches a global.
+//! Missing or unrecognized variables produce `unknown` fields or an `Err`,
+//! never a guess: an adapter must not claim a platform it has not tested.
+
+import info
+
+/// Raw environment strings, injected by the caller.
+///
+/// Every field is optional because every variable is optional. `arch` is
+/// the platform architecture variable (`PROCESSOR_ARCHITECTURE` on
+/// Windows), `hosttype`/`machtype` are the Unix shell spellings.
+export struct EnvHints:
+    os: Option<String>
+    ostype: Option<String>
+    arch: Option<String>
+    hosttype: Option<String>
+    machtype: Option<String>
+
+/// Hints with nothing observed.
+export fn empty_hints() -> EnvHints:
+    EnvHints {
+        os: None,
+        ostype: None,
+        arch: None,
+        hosttype: None,
+        machtype: None,
+    }
+
+/// Hints from the three variables most hosts expose. The Unix shell
+/// spellings `hosttype`/`machtype` stay unset.
+export fn hints(os_var: Option<String>, ostype_var: Option<String>, arch_var: Option<String>) -> EnvHints:
+    EnvHints {
+        os: os_var,
+        ostype: ostype_var,
+        arch: arch_var,
+        hosttype: None,
+        machtype: None,
+    }
+
+/// Read the host platform from the process environment.
+///
+/// This is the only impure entry point. It reads exactly the variables
+/// documented in [`EnvHints`] and delegates to [`from_hints`], so tests
+/// exercise the same decision code with injected values.
+export fn host_from_env() -> Result<info::PlatformInfo, String>:
+    let os_var = env_get_builtin("OS")
+    let ostype_var = env_get_builtin("OSTYPE")
+    let arch_var = env_get_builtin("PROCESSOR_ARCHITECTURE")
+    let hosttype_var = env_get_builtin("HOSTTYPE")
+    let machtype_var = env_get_builtin("MACHTYPE")
+    let input = EnvHints {
+        os: os_var,
+        ostype: ostype_var,
+        arch: arch_var,
+        hosttype: hosttype_var,
+        machtype: machtype_var,
+    }
+    from_hints(input)
+
+/// Decide the host platform from injected hints.
+///
+/// Precedence: `OS` first, then `OSTYPE` for the OS; `PROCESSOR_ARCHITECTURE`
+/// on Windows, otherwise `HOSTTYPE`, then `MACHTYPE`, then the architecture
+/// variable as a last hint. An unrecognized architecture becomes `unknown`;
+/// an unrecognized OS is an error because the fields would otherwise lie.
+export fn from_hints(input: EnvHints) -> Result<info::PlatformInfo, String>:
+    match detect_os(input.os, input.ostype):
+        Ok(os_name):
+            let arch_name = detect_arch(os_name, input)
+            let base = base_for(os_name)
+            let platform = info::with_arch(base, arch_name)
+            info::validate(platform)
+        Err(message):
+            Err(message)
+
+fn detect_os(os_var: Option<String>, ostype_var: Option<String>) -> Result<String, String>:
+    match os_var:
+        Some(value):
+            match os_from_hint(value):
+                Some(name):
+                    Ok(name)
+                None:
+                    detect_os_from_ostype(ostype_var)
+        None:
+            detect_os_from_ostype(ostype_var)
+
+fn detect_os_from_ostype(ostype_var: Option<String>) -> Result<String, String>:
+    match ostype_var:
+        Some(value):
+            match os_from_hint(value):
+                Some(name):
+                    Ok(name)
+                None:
+                    Err("cannot determine the host platform: OS and OSTYPE are not recognized")
+        None:
+            Err("cannot determine the host platform: neither OS nor OSTYPE is set")
+
+/// Map an environment spelling to a modeled OS name.
+fn os_from_hint(value: String) -> Option<String>:
+    let windows_hint = starts_with(value, "Windows") || starts_with(value, "windows") || starts_with(value, "win32") || starts_with(value, "msys") || starts_with(value, "cygwin")
+    if windows_hint:
+        Some("windows")
+    else:
+        let mac_hint = starts_with(value, "darwin") || starts_with(value, "macos") || starts_with(value, "Mac")
+        if mac_hint:
+            Some("macos")
+        else:
+            let linux_hint = starts_with(value, "linux") || starts_with(value, "Linux")
+            if linux_hint:
+                Some("linux")
+            else:
+                None
+
+fn detect_arch(os_name: String, input: EnvHints) -> String:
+    if os_name == "windows":
+        match input.arch:
+            Some(raw):
+                normalize_arch(raw)
+            None:
+                "unknown"
+    else:
+        match input.hosttype:
+            Some(raw):
+                normalize_arch(raw)
+            None:
+                match input.machtype:
+                    Some(raw):
+                        arch_from_machtype(raw)
+                    None:
+                        match input.arch:
+                            Some(raw):
+                                normalize_arch(raw)
+                            None:
+                                "unknown"
+
+/// Normalize the arch spellings the documented variables use. Anything
+/// else is `unknown`, not an echoed guess.
+fn normalize_arch(raw: String) -> String:
+    match raw:
+        "AMD64": "x86_64"
+        "amd64": "x86_64"
+        "x86_64": "x86_64"
+        "X86_64": "x86_64"
+        "ARM64": "aarch64"
+        "arm64": "aarch64"
+        "aarch64": "aarch64"
+        "AARCH64": "aarch64"
+        "x86": "x86"
+        "X86": "x86"
+        "i386": "x86"
+        "i686": "x86"
+        "arm": "arm"
+        "ARM": "arm"
+        _: "unknown"
+
+/// `MACHTYPE` is a full triple (`x86_64-pc-linux-gnu`); read its CPU prefix.
+fn arch_from_machtype(raw: String) -> String:
+    if starts_with(raw, "x86_64"):
+        "x86_64"
+    else:
+        if starts_with(raw, "aarch64") || starts_with(raw, "arm64"):
+            "aarch64"
+        else:
+            if starts_with(raw, "i386") || starts_with(raw, "i686") || starts_with(raw, "x86"):
+                "x86"
+            else:
+                if starts_with(raw, "arm"):
+                    "arm"
+                else:
+                    "unknown"
+
+fn base_for(os_name: String) -> info::PlatformInfo:
+    if os_name == "windows":
+        info::windows()
+    else:
+        if os_name == "linux":
+            info::linux()
+        else:
+            info::macos()
+
+/// Prefix test without a string-method dependency (the language exposes
+/// indexing and `length` only).
+fn starts_with(text: String, prefix: String) -> Bool:
+    if prefix.length > text.length:
+        false
+    else:
+        var same = true
+        var i = 0
+        while i < prefix.length && same:
+            if text[i] != prefix[i]:
+                same = false
+            i = i + 1
+        same
+
+export *

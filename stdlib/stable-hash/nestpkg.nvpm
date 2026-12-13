@@ -1,6 +1,6 @@
 package:
     name: stable_hash
     version: 0.0.1
-    description: Provide the stable hash primitive or service with consistent semantics, useful formatting, and integration with Noctivue diagnostics.
+    description: Deterministic FNV-1a 64-bit hashing for cache keys, lockfile-ish identity and tests. Not cryptography.
     license: MIT
     x-repository: https://github.com/visionarysoftworks-sys/noctivue

@@ -1,7 +1,14 @@
-//! `byte-order` public surface. Import this barrel, not `api` directly.
+//! `byte-order` public surface: explicit endianness for binary codecs.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! One import exposes every module: `endian` (the [`Endian`] value and its
+//! names), `read` (bounds-checked reads), `write` (range-checked writes) and
+//! `swap` (byte reversal). Nothing here reads or writes memory, and there is
+//! no global state: callers always pass the byte order they mean.
 
 import api
+import endian
+import read
+import write
+import swap
 
 export *

@@ -1,0 +1,63 @@
+//! `short_commit` bounds and the barrel re-export.
+
+import build_info
+import main as pkg
+
+fn expect_ok(value: Result<build_info::BuildInfo, String>) -> build_info::BuildInfo:
+    match value:
+        Ok(info): info
+        Err(e): panic("expected build info: {e}")
+
+fn main():
+    let info = expect_ok(build_info::from_inputs(
+        "pkg",
+        "2.0.0",
+        "0123456789abcdef0123456789abcdef01234567",
+        "t",
+        false,
+        "release"
+    ))
+
+    match build_info::short_commit(info, 7):
+        Ok(short):
+            assert(short == "0123456", "short commit is the prefix")
+        Err(e):
+            panic("expected short commit: {e}")
+
+    match build_info::short_commit(info, 40):
+        Ok(full):
+            assert(full == info.commit, "full length returns the whole commit")
+        Err(e):
+            panic("expected full commit: {e}")
+
+    match build_info::short_commit(info, 41):
+        Ok(_):
+            panic("length beyond the commit must fail")
+        Err(_):
+            assert(true, "length beyond the commit refused")
+
+    match build_info::short_commit(info, 0):
+        Ok(_):
+            panic("zero length must fail")
+        Err(_):
+            assert(true, "zero length refused")
+
+    match build_info::short_commit(info, 0 - 1):
+        Ok(_):
+            panic("negative length must fail")
+        Err(_):
+            assert(true, "negative length refused")
+
+    let no_commit = build_info::unknown()
+    match build_info::short_commit(no_commit, 7):
+        Ok(_):
+            panic("absent commit must fail")
+        Err(_):
+            assert(true, "absent commit refused")
+
+    // The barrel re-exports both modules and the package metadata.
+    assert(pkg::package_name() == "build-info", "metadata through the barrel")
+    let from_barrel = pkg::unknown()
+    assert(pkg::compare(from_barrel, pkg::current()), "barrel re-exports record operations")
+    assert(pkg::describe(from_barrel) == "unknown@unknown (unknown, unknown, clean)", "barrel re-exports formatting")
+    assert(pkg::fields().length == 6, "barrel re-exports fields")

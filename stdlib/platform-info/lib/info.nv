@@ -1,0 +1,225 @@
+//! Declared platform facts for one host.
+//!
+//! `PlatformInfo` is plain data: it records what an adapter has *declared*
+//! about a platform, not what the runtime probed. The language exposes no
+//! compile-time OS or architecture constants, so [`current`] returns the
+//! explicit [`unknown`] value rather than guessing. Environment-derived
+//! facts live in `host.nv` and are injected, never read here.
+//!
+//! Fields:
+//!
+//! - `os`: `windows`, `linux`, `macos`, or `unknown`.
+//! - `arch`: a normalized architecture name (`x86_64`, `aarch64`, `x86`,
+//!   `arm`), an adapter-supplied name, or `unknown`.
+//! - `family`: `windows`, `unix`, or `unknown` (macOS and Linux are `unix`).
+//! - `path_separator`: `\` on Windows, `/` on Unix, empty when unknown.
+//! - `executable_suffix`: `.exe` on Windows, empty on Unix and when unknown.
+//!
+//! Constructors declare OS-level facts only. They never claim an
+//! architecture: `arch` stays `unknown` until an adapter supplies a value
+//! it has actually observed (see [`with_arch`]).
+
+/// A declared description of one platform.
+export struct PlatformInfo:
+    os: String
+    arch: String
+    family: String
+    path_separator: String
+    executable_suffix: String
+
+/// The explicit "nothing is known" value.
+///
+/// This is a real value, not an error sentinel: every predicate is false,
+/// `describe` spells it out, and `validate` accepts it. Adapters must prefer
+/// it over guessing when they cannot establish a fact.
+export fn unknown() -> PlatformInfo:
+    PlatformInfo {
+        os: "unknown",
+        arch: "unknown",
+        family: "unknown",
+        path_separator: "",
+        executable_suffix: "",
+    }
+
+/// Windows facts: `windows` family, `\` separator, `.exe` suffix.
+export fn windows() -> PlatformInfo:
+    PlatformInfo {
+        os: "windows",
+        arch: "unknown",
+        family: "windows",
+        path_separator: "\\",
+        executable_suffix: ".exe",
+    }
+
+/// Linux facts: `unix` family, `/` separator, no executable suffix.
+export fn linux() -> PlatformInfo:
+    PlatformInfo {
+        os: "linux",
+        arch: "unknown",
+        family: "unix",
+        path_separator: "/",
+        executable_suffix: "",
+    }
+
+/// macOS facts: `unix` family, `/` separator, no executable suffix.
+export fn macos() -> PlatformInfo:
+    PlatformInfo {
+        os: "macos",
+        arch: "unknown",
+        family: "unix",
+        path_separator: "/",
+        executable_suffix: "",
+    }
+
+/// Replace the architecture with a value the caller established.
+///
+/// The constructor families leave `arch` as `unknown`; an adapter that has
+/// observed a real architecture supplies it here. The value is not
+/// normalized: callers pass a name they can defend.
+export fn with_arch(info: PlatformInfo, arch: String) -> PlatformInfo:
+    PlatformInfo {
+        os: info.os,
+        arch: arch,
+        family: info.family,
+        path_separator: info.path_separator,
+        executable_suffix: info.executable_suffix,
+    }
+
+/// The declared platform for this process.
+///
+/// The language has no compile-time OS/architecture constants and this
+/// package never probes the host behind the caller's back, so there is
+/// nothing to derive from. The honest answer is [`unknown`]; use
+/// `host::host_from_env` when environment-derived facts are acceptable.
+export fn current() -> PlatformInfo:
+    unknown()
+
+export fn is_windows(info: PlatformInfo) -> Bool:
+    info.os == "windows"
+
+export fn is_linux(info: PlatformInfo) -> Bool:
+    info.os == "linux"
+
+export fn is_macos(info: PlatformInfo) -> Bool:
+    info.os == "macos"
+
+export fn is_unknown(info: PlatformInfo) -> Bool:
+    info.os == "unknown"
+
+/// True for both macOS and Linux (the `unix` family).
+export fn is_unix(info: PlatformInfo) -> Bool:
+    info.family == "unix"
+
+/// Field-by-field structural equality.
+///
+/// The language does not derive equality for structs, so this is the
+/// explicit comparison adapters and tests should use.
+export fn equal(a: PlatformInfo, b: PlatformInfo) -> Bool:
+    var same = a.os == b.os
+    if a.arch != b.arch:
+        same = false
+    if a.family != b.family:
+        same = false
+    if a.path_separator != b.path_separator:
+        same = false
+    if a.executable_suffix != b.executable_suffix:
+        same = false
+    same
+
+/// Stable, field-complete description for logs and exact test assertions.
+export fn describe(info: PlatformInfo) -> String:
+    let os_name = info.os
+    let arch_name = info.arch
+    let family = info.family
+    let separator = info.path_separator
+    let suffix = info.executable_suffix
+    "PlatformInfo \{ os: {os_name}, arch: {arch_name}, family: {family}, path_separator: `{separator}`, executable_suffix: `{suffix}` \}"
+
+/// The platform families this package models.
+///
+/// This is a declaration of what the constructors describe, not a probe
+/// and not a claim that any host has been tested: an adapter must still
+/// only report a platform it actually verified. `unknown` is deliberately
+/// absent because it is the absence of a target, not one.
+export fn supported_targets() -> [String]:
+    ["windows", "linux", "macos"]
+
+/// Re-check a hand-built value.
+///
+/// Rules: `os` is one of the four known names; `family` agrees with `os`
+/// (`windows` for Windows, `unix` for macOS/Linux, `unknown` only for an
+/// unknown OS); `arch` is non-empty; the separator and executable suffix
+/// match the family. On success the same value is returned.
+export fn validate(info: PlatformInfo) -> Result<PlatformInfo, String>:
+    match check_os(info):
+        Some(message):
+            return Err(message)
+        None:
+            match check_family(info):
+                Some(message):
+                    return Err(message)
+                None:
+                    match check_layout(info):
+                        Some(message):
+                            Err(message)
+                        None:
+                            Ok(info)
+
+fn check_os(info: PlatformInfo) -> Option<String>:
+    match info.os:
+        "windows": None
+        "linux": None
+        "macos": None
+        "unknown": None
+        _: Some("platform os must be windows, linux, macos or unknown")
+
+/// The family an OS name implies (`unix` for macOS and Linux).
+fn expected_family(os_name: String) -> String:
+    if os_name == "windows":
+        "windows"
+    else:
+        if os_name == "linux":
+            "unix"
+        else:
+            if os_name == "macos":
+                "unix"
+            else:
+                "unknown"
+
+fn check_family(info: PlatformInfo) -> Option<String>:
+    let expected = expected_family(info.os)
+    if info.family == expected:
+        None
+    else:
+        Some("platform family does not match the declared os")
+
+fn expected_separator(family: String) -> String:
+    if family == "windows":
+        "\\"
+    else:
+        if family == "unix":
+            "/"
+        else:
+            ""
+
+fn expected_suffix(family: String) -> String:
+    if family == "windows":
+        ".exe"
+    else:
+        ""
+
+fn check_layout(info: PlatformInfo) -> Option<String>:
+    if info.arch == "":
+        Some("platform arch must not be empty")
+    else:
+        let separator = expected_separator(info.family)
+        if info.path_separator != separator:
+            Some("platform path_separator does not match the declared family")
+        else:
+            let suffix = expected_suffix(info.family)
+            if info.executable_suffix != suffix:
+                Some("platform executable_suffix does not match the declared family")
+            else:
+                None
+
+export *

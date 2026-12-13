@@ -1,0 +1,29 @@
+//! Minimal source-span usage: slice a label and locate a byte offset.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import span
+import text
+
+fn main():
+    let label = "hello, world"
+    match span::new(7, 12):
+        Ok(word):
+            let shown = span::describe(word)
+            println("span: {shown}")
+            match text::slice(word, label):
+                Ok(got): println("slice: {got}")
+                Err(e): println("slice error: {e}")
+        Err(e):
+            println("invalid span: {e}")
+
+    match text::line_column("first\nsecond\n", 8):
+        Ok(position):
+            println("offset 8 is line {position.line}, column {position.column}")
+        Err(e):
+            println("line_column error: {e}")
+
+    let first = span::SourceSpan { start: 10, end: 20 }
+    let second = span::SourceSpan { start: 4, end: 14 }
+    let joined = span::merge(first, second)
+    let joined_shown = span::describe(joined)
+    println("merged: {joined_shown}")

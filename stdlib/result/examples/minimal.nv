@@ -1,0 +1,46 @@
+//! Minimal `result` example. Run from the package directory:
+//!
+//!     noct run examples/minimal.nv
+
+import combinators
+
+fn double(x: Int) -> Int:
+    x * 2
+
+fn positive(x: Int) -> Result<Int, String>:
+    if x > 0:
+        Ok(x)
+    else:
+        Err("not positive")
+
+fn describe(r: Result<Int, String>) -> String:
+    match r:
+        Ok(v): "Ok({v})"
+        Err(e): "Err({e})"
+
+main():
+    let mapped_ok = combinators::map_int(double, Ok(21))
+    let mapped_err = combinators::map_int(double, Err("bad input"))
+    let ok_text = describe(mapped_ok); let err_text = describe(mapped_err)
+    println("map Ok(21): {ok_text}"); println("map Err: {err_text}")
+    let chained = combinators::and_then_int(positive, Ok(4))
+    let chained_err = combinators::and_then_int(positive, Ok(0))
+    let chained_text = describe(chained); let chained_err_text = describe(chained_err)
+    println("and_then Ok(4): {chained_text}"); println("and_then Ok(0): {chained_err_text}")
+    let recovered = combinators::unwrap_or_int(Err("missing"), 7)
+    println("unwrap_or Err: {recovered}")
+    let collected = combinators::collect_int([Ok(1), Ok(2), Ok(3)])
+    match collected:
+        Ok(xs): println("collect Ok: {xs.length} values")
+        Err(e): println("collect Ok: Err({e})")
+    let stopped = combinators::collect_int([Ok(1), Err("stop"), Err("later")])
+    match stopped:
+        Ok(xs): println("collect Err: {xs.length} values")
+        Err(e): println("collect Err: {e}")
+    let transposed = combinators::transpose_int(Ok(Some(5)))
+    match transposed:
+        Some(inner):
+            match inner:
+                Ok(v): println("transpose: Ok({v}) inside Some")
+                Err(e): println("transpose: Err({e}) inside Some")
+        None: println("transpose: None")

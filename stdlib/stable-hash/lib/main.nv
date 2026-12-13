@@ -1,7 +1,15 @@
-//! `stable-hash` public surface. Import this barrel, not `api` directly.
+//! `stable-hash` public surface. Import this barrel, not a module directly.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! - `fnv`: FNV-1a 64 hashing (`hash_bytes`, `hash_string`, `hash_int`,
+//!   `combine`, `hash_list`, `empty_hash`, `equals`, `algorithm_id`).
+//! - `hex`: canonical 16-digit lowercase rendering (`to_hex`).
+//! - `api`: package metadata and the implemented capability list.
+//!
+//! No global state lives here: every function is pure, and the same input
+//! always produces the same 64-bit pattern.
 
 import api
+import fnv
+import hex
 
 export *

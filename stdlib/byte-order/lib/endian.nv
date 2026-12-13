@@ -1,0 +1,38 @@
+//! Endianness as an explicit value.
+//!
+//! Binary formats name their byte order; nothing here guesses it from the
+//! host except [`native_endian`], whose platform rule is documented on the
+//! function. Noctivue `Int` is a signed 64-bit value and the language has no
+//! bitwise operators, so all byte work in this package is plain arithmetic
+//! (division and multiplication by powers of two).
+
+export enum Endian:
+    Little()
+    Big()
+
+/// Lowercase wire name: `little` or `big`.
+export fn endian_name(value: Endian) -> String:
+    match value:
+        Little: "little"
+        Big: "big"
+
+/// Parse a lowercase wire name. Anything else is an error, never a default.
+export fn endian_from_name(name: String) -> Result<Endian, String>:
+    if name == "little":
+        Ok(Little)
+    else:
+        if name == "big":
+            Ok(Big)
+        else:
+            Err("unknown endian name `{name}`: expected `little` or `big`")
+
+/// Native byte order of the current platform.
+///
+/// Platform rule: every target Noctivue currently supports (x86-64 and
+/// AArch64 on Windows, Linux and macOS) is little-endian, so this returns
+/// `Little`. The language exposes no way to reinterpret an `Int` as bytes,
+/// so this is a documented platform rule rather than a runtime probe. If a
+/// big-endian target is ever supported, this function is the single place
+/// to change, and every caller already takes an explicit [`Endian`].
+export fn native_endian() -> Endian:
+    Little

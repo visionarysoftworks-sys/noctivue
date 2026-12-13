@@ -1,0 +1,120 @@
+//! span - `SourceSpan` and the range algebra over byte offsets.
+//!
+//! A span is a half-open byte range `[start, end)` into ONE source text:
+//! `start` is included and `end` is excluded. An empty span has
+//! `start == end`; it contains no offset but is a valid insertion point.
+//!
+//! Byte offsets, not character indices, are the unit on purpose: the
+//! lexer, diagnostics and source maps address UTF-8 bytes, and
+//! `String.length` counts bytes too. Every operation here is pure and
+//! returns a fresh value; constructors reject negative or inverted
+//! ranges instead of trusting the caller.
+
+/// A half-open byte range `[start, end)` into one source text.
+export struct SourceSpan:
+    start: Int
+    end: Int
+
+/// Build a span, rejecting a negative endpoint or an inverted range.
+/// `start == end` is allowed and yields the empty span.
+export fn new(start: Int, end: Int) -> Result<SourceSpan, String>:
+    if start < 0:
+        Err("span start must be non-negative: {start}")
+    else:
+        if end < 0:
+            Err("span end must be non-negative: {end}")
+        else:
+            if end < start:
+                Err("span is inverted: {start}..{end}")
+            else:
+                let created = SourceSpan { start: start, end: end }
+                Ok(created)
+
+/// First byte offset (inclusive).
+export fn start(source: SourceSpan) -> Int:
+    source.start
+
+/// One past the last byte offset (exclusive).
+export fn end(source: SourceSpan) -> Int:
+    source.end
+
+/// Number of bytes covered.
+export fn length(source: SourceSpan) -> Int:
+    source.end - source.start
+
+/// True when the span covers no bytes.
+export fn is_empty(source: SourceSpan) -> Bool:
+    source.start == source.end
+
+/// True when `offset` lies in `[start, end)`.
+export fn contains(source: SourceSpan, offset: Int) -> Bool:
+    source.start <= offset && offset < source.end
+
+/// True when `inner` is fully inside `outer` (endpoints included).
+///
+/// An empty `inner` is contained when its single point lies in
+/// `outer`, so `10..10` is contained by `10..20` but not by `11..20`.
+export fn contains_span(outer: SourceSpan, inner: SourceSpan) -> Bool:
+    outer.start <= inner.start && inner.end <= outer.end
+
+/// Smallest span covering both inputs; order-independent.
+///
+/// This is a set union over the byte ranges, so a gap between the two
+/// inputs is covered too: merging `0..5` and `10..15` gives `0..15`.
+export fn merge(a: SourceSpan, b: SourceSpan) -> SourceSpan:
+    var first = a.start
+    if b.start < first:
+        first = b.start
+    var last = a.end
+    if b.end > last:
+        last = b.end
+    SourceSpan { start: first, end: last }
+
+/// True when the two spans share at least one byte.
+///
+/// Touching endpoints do not overlap (`0..5` and `5..10` share no
+/// byte), and empty spans never overlap anything, including each other.
+export fn overlap(a: SourceSpan, b: SourceSpan) -> Bool:
+    if is_empty(a) || is_empty(b):
+        false
+    else:
+        a.start < b.end && b.start < a.end
+
+/// Fit the span into `[0, text_length]`.
+///
+/// Negative endpoints clamp to 0 and overlong endpoints clamp to the
+/// text length; an inverted span is repaired by ordering its endpoints
+/// afterwards, so the result always satisfies `start <= end`. A
+/// negative `text_length` is treated as 0.
+export fn clamp(source: SourceSpan, text_length: Int) -> SourceSpan:
+    var limit = text_length
+    if limit < 0:
+        limit = 0
+    var first = source.start
+    if first < 0:
+        first = 0
+    if first > limit:
+        first = limit
+    var last = source.end
+    if last < 0:
+        last = 0
+    if last > limit:
+        last = limit
+    if last < first:
+        let swap = first
+        first = last
+        last = swap
+    SourceSpan { start: first, end: last }
+
+/// Rebase a relative span onto an absolute base offset: every endpoint
+/// becomes `base + endpoint`.
+///
+/// The result is not validated; a non-negative `base` and a span built
+/// with `new` always stay valid.
+export fn offset_from(base: Int, relative: SourceSpan) -> SourceSpan:
+    SourceSpan { start: base + relative.start, end: base + relative.end }
+
+/// Human-readable form: `"10..20 (10 bytes)"`.
+export fn describe(source: SourceSpan) -> String:
+    let size = length(source)
+    "{source.start}..{source.end} ({size} bytes)"

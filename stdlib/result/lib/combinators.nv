@@ -1,0 +1,268 @@
+//! Friendly combinators over the language's built-in `Result<T, E>`.
+//!
+//! Noctivue 0.0.1 does not reliably monomorphise generic functions, so every
+//! combinator is provided per scalar success payload type with an `_int`,
+//! `_string`, or `_bool` suffix. The error payload is always `String` here,
+//! matching the existing `result.nv` helpers at the package root; callers with
+//! other error types still use `Result<T, E>` constructors and pattern
+//! matching directly. A tagged wrapper was not needed: `Result` is already a
+//! built-in sum type, so wrapping it would make these helpers useless for
+//! ordinary results.
+//!
+//! Argument order follows the existing helpers: the callback comes first for
+//! `map`, `map_err`, `and_then`, and `or_else`; `unwrap_or` takes the result
+//! first and the fallback second.
+
+// ── map ─────────────────────────────────────────────────────────────────────
+/// Apply `f` to an Int success value, preserving Err unchanged.
+export fn map_int(f: (Int) -> Int, r: Result<Int, String>) -> Result<Int, String>:
+    match r:
+        Ok(v): Ok(f(v))
+        Err(e): Err(e)
+
+/// Apply `f` to a String success value, preserving Err unchanged.
+export fn map_string(f: (String) -> String, r: Result<String, String>) -> Result<String, String>:
+    match r:
+        Ok(v): Ok(f(v))
+        Err(e): Err(e)
+
+/// Apply `f` to a Bool success value, preserving Err unchanged.
+export fn map_bool(f: (Bool) -> Bool, r: Result<Bool, String>) -> Result<Bool, String>:
+    match r:
+        Ok(v): Ok(f(v))
+        Err(e): Err(e)
+
+// ── map_err ────────────────────────────────────────────────────────────────
+/// Apply `f` to an Int error message, preserving Ok unchanged.
+export fn map_err_int(f: (String) -> String, r: Result<Int, String>) -> Result<Int, String>:
+    match r:
+        Ok(v): Ok(v)
+        Err(e): Err(f(e))
+
+/// Apply `f` to a String error message, preserving Ok unchanged.
+export fn map_err_string(f: (String) -> String, r: Result<String, String>) -> Result<String, String>:
+    match r:
+        Ok(v): Ok(v)
+        Err(e): Err(f(e))
+
+/// Apply `f` to a Bool error message, preserving Ok unchanged.
+export fn map_err_bool(f: (String) -> String, r: Result<Bool, String>) -> Result<Bool, String>:
+    match r:
+        Ok(v): Ok(v)
+        Err(e): Err(f(e))
+
+// ── and_then ────────────────────────────────────────────────────────────────
+/// Apply a fallible Int step to Ok; return an existing Err unchanged.
+export fn and_then_int(f: (Int) -> Result<Int, String>, r: Result<Int, String>) -> Result<Int, String>:
+    match r:
+        Ok(v): f(v)
+        Err(e): Err(e)
+
+/// Apply a fallible String step to Ok; return an existing Err unchanged.
+export fn and_then_string(f: (String) -> Result<String, String>, r: Result<String, String>) -> Result<String, String>:
+    match r:
+        Ok(v): f(v)
+        Err(e): Err(e)
+
+/// Apply a fallible Bool step to Ok; return an existing Err unchanged.
+export fn and_then_bool(f: (Bool) -> Result<Bool, String>, r: Result<Bool, String>) -> Result<Bool, String>:
+    match r:
+        Ok(v): f(v)
+        Err(e): Err(e)
+
+// ── or_else ─────────────────────────────────────────────────────────────────
+/// Recover from an Int error by applying `f` to its message.
+export fn or_else_int(f: (String) -> Result<Int, String>, r: Result<Int, String>) -> Result<Int, String>:
+    match r:
+        Ok(v): Ok(v)
+        Err(e): f(e)
+
+/// Recover from a String error by applying `f` to its message.
+export fn or_else_string(f: (String) -> Result<String, String>, r: Result<String, String>) -> Result<String, String>:
+    match r:
+        Ok(v): Ok(v)
+        Err(e): f(e)
+
+/// Recover from a Bool error by applying `f` to its message.
+export fn or_else_bool(f: (String) -> Result<Bool, String>, r: Result<Bool, String>) -> Result<Bool, String>:
+    match r:
+        Ok(v): Ok(v)
+        Err(e): f(e)
+
+// ── unwrap_or / unwrap_or_else ──────────────────────────────────────────────
+/// Return the Int success value, or `fallback` on Err.
+export fn unwrap_or_int(r: Result<Int, String>, fallback: Int) -> Int:
+    match r:
+        Ok(v): v
+        Err(_): fallback
+
+/// Return the String success value, or `fallback` on Err.
+export fn unwrap_or_string(r: Result<String, String>, fallback: String) -> String:
+    match r:
+        Ok(v): v
+        Err(_): fallback
+
+/// Return the Bool success value, or `fallback` on Err.
+export fn unwrap_or_bool(r: Result<Bool, String>, fallback: Bool) -> Bool:
+    match r:
+        Ok(v): v
+        Err(_): fallback
+
+/// Return the Int success value, or call `f` on Err.
+export fn unwrap_or_else_int(r: Result<Int, String>, f: () -> Int) -> Int:
+    match r:
+        Ok(v): v
+        Err(_): f()
+
+/// Return the String success value, or call `f` on Err.
+export fn unwrap_or_else_string(r: Result<String, String>, f: () -> String) -> String:
+    match r:
+        Ok(v): v
+        Err(_): f()
+
+/// Return the Bool success value, or call `f` on Err.
+export fn unwrap_or_else_bool(r: Result<Bool, String>, f: () -> Bool) -> Bool:
+    match r:
+        Ok(v): v
+        Err(_): f()
+
+// ── ok / err converts ─────────────────────────────────────────────────────
+/// Discard an Int result's error: Ok(v) becomes Some(v), Err becomes None.
+export fn ok_int(r: Result<Int, String>) -> Option<Int>:
+    match r:
+        Ok(v): Some(v)
+        Err(_): None
+
+/// Discard a String result's error: Ok(v) becomes Some(v), Err becomes None.
+export fn ok_string(r: Result<String, String>) -> Option<String>:
+    match r:
+        Ok(v): Some(v)
+        Err(_): None
+
+/// Discard a Bool result's error: Ok(v) becomes Some(v), Err becomes None.
+export fn ok_bool(r: Result<Bool, String>) -> Option<Bool>:
+    match r:
+        Ok(v): Some(v)
+        Err(_): None
+
+/// Keep only an Int result's error: Err(e) becomes Some(e), Ok becomes None.
+export fn err_int(r: Result<Int, String>) -> Option<String>:
+    match r:
+        Ok(_): None
+        Err(e): Some(e)
+
+/// Keep only a String result's error: Err(e) becomes Some(e), Ok becomes None.
+export fn err_string(r: Result<String, String>) -> Option<String>:
+    match r:
+        Ok(_): None
+        Err(e): Some(e)
+
+/// Keep only a Bool result's error: Err(e) becomes Some(e), Ok becomes None.
+export fn err_bool(r: Result<Bool, String>) -> Option<String>:
+    match r:
+        Ok(_): None
+        Err(e): Some(e)
+
+// ── transpose ──────────────────────────────────────────────────────────────
+/// Turn Result<Option<Int>, String> into Option<Result<Int, String>>.
+export fn transpose_int(r: Result<Option<Int>, String>) -> Option<Result<Int, String>>:
+    match r:
+        Ok(inner):
+            match inner:
+                Some(v): Some(Ok(v))
+                None: None
+        Err(e): Some(Err(e))
+
+/// Turn Result<Option<String>, String> into Option<Result<String, String>>.
+export fn transpose_string(r: Result<Option<String>, String>) -> Option<Result<String, String>>:
+    match r:
+        Ok(inner):
+            match inner:
+                Some(v): Some(Ok(v))
+                None: None
+        Err(e): Some(Err(e))
+
+/// Turn Result<Option<Bool>, String> into Option<Result<Bool, String>>.
+export fn transpose_bool(r: Result<Option<Bool>, String>) -> Option<Result<Bool, String>>:
+    match r:
+        Ok(inner):
+            match inner:
+                Some(v): Some(Ok(v))
+                None: None
+        Err(e): Some(Err(e))
+
+// ── collect ────────────────────────────────────────────────────────────────
+/// Collect Int results into one result; the first Err wins.
+///
+/// Uses `list_append_builtin`, so it is runtime-dependent in the same way as
+/// the collection helpers in `stdlib/collections/list.nv`.
+export fn collect_int(rs: [Result<Int, String>]) -> Result<[Int], String>:
+    var out = []
+    for r in rs:
+        match r:
+            Ok(v):
+                out = list_append_builtin(out, v)
+            Err(e):
+                return Err(e)
+    return Ok(out)
+
+/// Collect String results into one result; the first Err wins.
+export fn collect_string(rs: [Result<String, String>]) -> Result<[String], String>:
+    var out = []
+    for r in rs:
+        match r:
+            Ok(v):
+                out = list_append_builtin(out, v)
+            Err(e):
+                return Err(e)
+    return Ok(out)
+
+/// Collect Bool results into one result; the first Err wins.
+export fn collect_bool(rs: [Result<Bool, String>]) -> Result<[Bool], String>:
+    var out = []
+    for r in rs:
+        match r:
+            Ok(v):
+                out = list_append_builtin(out, v)
+            Err(e):
+                return Err(e)
+    return Ok(out)
+
+// ── contains_ok / contains_err ─────────────────────────────────────────────
+/// True only when `r` is Ok(value) and that Int equals `v`.
+export fn contains_ok_int(r: Result<Int, String>, v: Int) -> Bool:
+    match r:
+        Ok(x): x == v
+        Err(_): false
+
+/// True only when `r` is Ok(value) and that String equals `v`.
+export fn contains_ok_string(r: Result<String, String>, v: String) -> Bool:
+    match r:
+        Ok(x): x == v
+        Err(_): false
+
+/// True only when `r` is Ok(value) and that Bool equals `v`.
+export fn contains_ok_bool(r: Result<Bool, String>, v: Bool) -> Bool:
+    match r:
+        Ok(x): x == v
+        Err(_): false
+
+/// True only when `r` is Err(message) and that message equals `e`.
+export fn contains_err_int(r: Result<Int, String>, e: String) -> Bool:
+    match r:
+        Ok(_): false
+        Err(x): x == e
+
+/// True only when `r` is Err(message) and that message equals `e`.
+export fn contains_err_string(r: Result<String, String>, e: String) -> Bool:
+    match r:
+        Ok(_): false
+        Err(x): x == e
+
+/// True only when `r` is Err(message) and that message equals `e`.
+export fn contains_err_bool(r: Result<Bool, String>, e: String) -> Bool:
+    match r:
+        Ok(_): false
+        Err(x): x == e
+
+export *

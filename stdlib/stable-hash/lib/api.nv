@@ -1,8 +1,9 @@
-//! Stable Hash - declared foundation surface.
+//! `stable-hash` package metadata.
 //!
-//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
-//! planned primitive list; implementations land here module by module and the
-//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+//! The hash itself lives in `fnv` (algorithm and primitives) and `hex`
+//! (canonical rendering); `main.nv` is the barrel that exposes all three
+//! namespaces. This module only describes the package, so the contract in
+//! `docs/STDLIB_FOUNDATION.md` has a machine-readable counterpart.
 
 export fn package_name() -> String:
     "stable-hash"
@@ -10,15 +11,19 @@ export fn package_name() -> String:
 export fn package_priority() -> String:
     "P0 - Launch critical"
 
-/// Planned primitives, in contract order.
+/// Implemented primitives, in contract order.
 export fn capabilities() -> [String]:
     [
-        "hash_bytes / hash_string / hash_int",
-        "combine(a, b)",
-        "to_hex",
-        "equals(a, b)",
+        "algorithm_id",
+        "algorithm_name",
+        "hash_bytes",
+        "hash_string",
+        "hash_int",
+        "combine",
         "empty_hash",
-        "documented algorithm id"
+        "to_hex",
+        "equals",
+        "hash_list"
     ]
 
 export fn capability_count() -> Int:

@@ -1,0 +1,72 @@
+//! Round-trip properties: write then read is the identity for both byte
+//! orders, and reading the other order is exactly a byte swap.
+
+import endian
+import read
+import swap
+import write
+
+fn expect_int(result: Result<Int, String>, label: String) -> Int:
+    match result:
+        Ok(value): value
+        Err(e): panic("{label}: {e}")
+
+fn expect_bytes(result: Result<[Int], String>, label: String) -> [Int]:
+    match result:
+        Ok(value): value
+        Err(e): panic("{label}: {e}")
+
+fn check_u16(value: Int):
+    let little = expect_bytes(write::write_u16(value, endian::Little), "u16 write little")
+    let big = expect_bytes(write::write_u16(value, endian::Big), "u16 write big")
+    assert(expect_int(read::read_u16(little, 0, endian::Little), "u16 read little") == value, "u16 little round trip")
+    assert(expect_int(read::read_u16(big, 0, endian::Big), "u16 read big") == value, "u16 big round trip")
+    assert(expect_int(read::read_u16(little, 0, endian::Big), "u16 cross") == swap::swap16(value), "u16 cross read is swap16")
+
+fn check_u32(value: Int):
+    let little = expect_bytes(write::write_u32(value, endian::Little), "u32 write little")
+    let big = expect_bytes(write::write_u32(value, endian::Big), "u32 write big")
+    assert(expect_int(read::read_u32(little, 0, endian::Little), "u32 read little") == value, "u32 little round trip")
+    assert(expect_int(read::read_u32(big, 0, endian::Big), "u32 read big") == value, "u32 big round trip")
+    assert(expect_int(read::read_u32(little, 0, endian::Big), "u32 cross") == swap::swap32(value), "u32 cross read is swap32")
+
+fn check_u64(value: Int):
+    let little = expect_bytes(write::write_u64(value, endian::Little), "u64 write little")
+    let big = expect_bytes(write::write_u64(value, endian::Big), "u64 write big")
+    assert(expect_int(read::read_u64(little, 0, endian::Little), "u64 read little") == value, "u64 little round trip")
+    assert(expect_int(read::read_u64(big, 0, endian::Big), "u64 read big") == value, "u64 big round trip")
+
+fn check_i16(value: Int):
+    let little = expect_bytes(write::write_i16(value, endian::Little), "i16 write little")
+    let big = expect_bytes(write::write_i16(value, endian::Big), "i16 write big")
+    assert(expect_int(read::read_i16(little, 0, endian::Little), "i16 read little") == value, "i16 little round trip")
+    assert(expect_int(read::read_i16(big, 0, endian::Big), "i16 read big") == value, "i16 big round trip")
+
+fn check_i32(value: Int):
+    let little = expect_bytes(write::write_i32(value, endian::Little), "i32 write little")
+    let big = expect_bytes(write::write_i32(value, endian::Big), "i32 write big")
+    assert(expect_int(read::read_i32(little, 0, endian::Little), "i32 read little") == value, "i32 little round trip")
+    assert(expect_int(read::read_i32(big, 0, endian::Big), "i32 read big") == value, "i32 big round trip")
+
+main():
+    // Every 257th u16 covers 0 and 65535 without 65k iterations.
+    var i = 0
+    while i <= 65535:
+        check_u16(i)
+        i = i + 257
+
+    let u32_samples = [0, 1, 255, 256, 65535, 65536, 16909060, 2147483648, 4294967295]
+    for value in u32_samples:
+        check_u32(value)
+
+    let u64_samples = [0, 1, 255, 256, 72623859790382856, 9223372036854775807]
+    for value in u64_samples:
+        check_u64(value)
+
+    let i16_samples = [-32768, -2, -1, 0, 1, 32767]
+    for value in i16_samples:
+        check_i16(value)
+
+    let i32_samples = [-2147483648, -2, -1, 0, 1, 2147483647]
+    for value in i32_samples:
+        check_i32(value)

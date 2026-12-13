@@ -1,0 +1,124 @@
+//! Bounds-checked, overflow-safe integer reads from a byte list.
+//!
+//! A byte is an `Int` in `0..=255`. Every reader validates the range
+//! `[offset, offset + count)` first and reports the missing byte offsets on
+//! failure. `Int` is signed 64-bit, so `read_u64` accepts the unsigned 64-bit
+//! values representable as `Int` (`0..=9223372036854775807`) and returns an
+//! error for the upper half instead of wrapping into a negative number.
+
+import endian
+
+/// Largest representable `Int` (2^63 - 1).
+fn max_int() -> Int:
+    9223372036854775807
+
+/// Validate that `count` bytes are readable at `offset`, and that each is a
+/// real byte (`0..=255`). `Ok` carries the first index past the range.
+fn validate_bytes(bytes: [Int], offset: Int, count: Int, label: String) -> Result<Int, String>:
+    if offset < 0:
+        Err("{label}: offset {offset} is negative")
+    else:
+        if offset > bytes.length || bytes.length - offset < count:
+            Err("{label}: need {count} bytes at offset {offset}, buffer length {bytes.length}")
+        else:
+            var index = offset
+            var failed = false
+            var message = ""
+            while index < offset + count && !failed:
+                let value = bytes[index]
+                if value < 0 || value > 255:
+                    failed = true
+                    message = "{label}: byte at offset {index} is {value}, expected 0..255"
+                index = index + 1
+            if failed:
+                Err(message)
+            else:
+                Ok(offset + count)
+
+/// Append one byte to a big-endian accumulator, failing instead of
+/// overflowing. `index` is the byte's buffer offset, for the error message.
+fn push_byte(value: Int, byte: Int, label: String, index: Int) -> Result<Int, String>:
+    let maximum = max_int()
+    if value > (maximum - byte) / 256:
+        Err("{label}: byte at offset {index} overflows Int (unsigned value exceeds 9223372036854775807)")
+    else:
+        Ok(value * 256 + byte)
+
+/// Read `count` unsigned bytes in the requested order, most significant
+/// first so the accumulator never exceeds `Int` without being checked.
+fn read_unsigned(
+    bytes: [Int],
+    offset: Int,
+    count: Int,
+    order: endian::Endian,
+    label: String,
+) -> Result<Int, String>:
+    match validate_bytes(bytes, offset, count, label):
+        Err(e):
+            Err(e)
+        Ok(_):
+            var value = 0
+            var i = 0
+            var failed = false
+            var message = ""
+            if order == endian::Little:
+                while i < count && !failed:
+                    let index = offset + count - 1 - i
+                    match push_byte(value, bytes[index], label, index):
+                        Err(e):
+                            failed = true
+                            message = e
+                        Ok(next):
+                            value = next
+                    i = i + 1
+            else:
+                while i < count && !failed:
+                    let index = offset + i
+                    match push_byte(value, bytes[index], label, index):
+                        Err(e):
+                            failed = true
+                            message = e
+                        Ok(next):
+                            value = next
+                    i = i + 1
+            if failed:
+                Err(message)
+            else:
+                Ok(value)
+
+/// Unsigned 16-bit read.
+export fn read_u16(bytes: [Int], offset: Int, order: endian::Endian) -> Result<Int, String>:
+    read_unsigned(bytes, offset, 2, order, "read_u16")
+
+/// Unsigned 32-bit read.
+export fn read_u32(bytes: [Int], offset: Int, order: endian::Endian) -> Result<Int, String>:
+    read_unsigned(bytes, offset, 4, order, "read_u32")
+
+/// Unsigned 64-bit read.
+///
+/// `Int` is signed 64-bit, so values with the top bit set cannot be returned:
+/// they are an error, never a wrapped negative number.
+export fn read_u64(bytes: [Int], offset: Int, order: endian::Endian) -> Result<Int, String>:
+    read_unsigned(bytes, offset, 8, order, "read_u64")
+
+/// Signed 16-bit read (two's complement).
+export fn read_i16(bytes: [Int], offset: Int, order: endian::Endian) -> Result<Int, String>:
+    match read_unsigned(bytes, offset, 2, order, "read_i16"):
+        Err(e):
+            Err(e)
+        Ok(value):
+            if value >= 32768:
+                Ok(value - 65536)
+            else:
+                Ok(value)
+
+/// Signed 32-bit read (two's complement).
+export fn read_i32(bytes: [Int], offset: Int, order: endian::Endian) -> Result<Int, String>:
+    match read_unsigned(bytes, offset, 4, order, "read_i32"):
+        Err(e):
+            Err(e)
+        Ok(value):
+            if value >= 2147483648:
+                Ok(value - 4294967296)
+            else:
+                Ok(value)

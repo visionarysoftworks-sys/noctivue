@@ -1,0 +1,46 @@
+//! Id values: construction, accessors, equality, validity and description.
+
+import id
+
+fn expect_ok(kind: String, value: Int) -> id::Id:
+    match id::from_int(kind, value):
+        Ok(parsed): parsed
+        Err(e): panic("expected a valid id: {e}")
+
+fn main():
+    let first = expect_ok("widget", 7)
+    assert(id::value(first) == 7, "value accessor")
+    assert(id::kind(first) == "widget", "kind accessor")
+    assert(id::is_valid(first), "constructed id is valid")
+    assert(id::key(first) == "widget:7", "canonical key")
+
+    let same = expect_ok("widget", 7)
+    assert(id::equals(first, same), "same kind and value are equal")
+
+    let other_value = expect_ok("widget", 8)
+    assert(!id::equals(first, other_value), "different values differ")
+
+    let other_kind = expect_ok("user", 7)
+    assert(!id::equals(first, other_kind), "different kinds differ")
+
+    let root = id::root("widget")
+    assert(id::value(root) == 0, "root value is zero")
+    assert(id::kind(root) == "widget", "root keeps its kind")
+    assert(id::is_valid(root), "root is valid")
+
+    assert(id::describe(first) == "valid id widget:7", "describe valid")
+
+    let negative = id::Id { value: -1, kind: "widget" }
+    assert(!id::is_valid(negative), "negative value is invalid")
+    assert(id::describe(negative) == "invalid id widget:-1", "describe invalid")
+
+    let unnamed = id::Id { value: 0, kind: "" }
+    assert(!id::is_valid(unnamed), "empty kind is invalid")
+
+    match id::from_int("", 1):
+        Ok(_): panic("empty kind must be rejected")
+        Err(e): assert(e.length > 0, "empty kind message")
+
+    match id::from_int("widget", -1):
+        Ok(_): panic("negative value must be rejected")
+        Err(e): assert(e.length > 0, "negative value message")

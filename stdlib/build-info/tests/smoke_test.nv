@@ -1,12 +1,24 @@
-//! Scaffold contract: the declared surface is present, ordered and unique.
+//! Package metadata contract: the declared surface is present, ordered and
+//! unique, and it names the implemented primitives.
 
 import api
+
+fn contains(names: [String], wanted: String) -> Bool:
+    var found = false
+    for name in names:
+        if name == wanted:
+            found = true
+    found
 
 fn main():
     assert(api::package_name() == "build-info", "package name")
     let caps = api::capabilities()
     assert(caps.length == api::capability_count(), "count matches the list")
     assert(caps.length > 0, "the surface is not empty")
+    assert(contains(caps, "BuildInfo"), "record type is declared")
+    assert(contains(caps, "from_inputs"), "pipeline constructor is declared")
+    assert(contains(caps, "current"), "checkout default is declared")
+    assert(contains(caps, "short_commit"), "commit shortening is declared")
     var i = 0
     while i < caps.length:
         var j = i + 1

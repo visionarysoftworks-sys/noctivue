@@ -1,0 +1,63 @@
+//! version/digits — ASCII character classification for the version grammar.
+//!
+//! INTERNAL module: every name carries `export` only because the linker
+//! drops private items of dependency files, and `text`, `version_core` and
+//! `order` (same package) call them. Application code should import the
+//! `version` barrel, never this module.
+//!
+//! Why a hand-written digit scanner: the language has no `char -> Int`
+//! conversion, and `to_int` is `run`-only (not portable to `run-vm` /
+//! `build`). Matching the ten digit literals keeps this module pure and
+//! total: every call returns a value, so no error channel is needed.
+//!
+//! `is_ascii_alphanumeric` is here for the same reason: pre-release and
+//! build-metadata identifiers are alphanumeric, and the language offers
+//! no `char` range test. String comparison is lexicographic, so a
+//! one-character string range test is exactly an ASCII range test.
+
+/// Value of an ASCII digit char, or -1 when `c` is not a digit.
+export fn digit_value(c: Char) -> Int:
+    if c == '0':
+        0
+    else:
+        if c == '1':
+            1
+        else:
+            if c == '2':
+                2
+            else:
+                if c == '3':
+                    3
+                else:
+                    if c == '4':
+                        4
+                    else:
+                        if c == '5':
+                            5
+                        else:
+                            if c == '6':
+                                6
+                            else:
+                                if c == '7':
+                                    7
+                                else:
+                                    if c == '8':
+                                        8
+                                    else:
+                                        if c == '9':
+                                            9
+                                        else:
+                                            0 - 1
+
+/// True when `c` is an ASCII digit.
+export fn is_digit(c: Char) -> Bool:
+    digit_value(c) >= 0
+
+/// True when `c` is an ASCII letter or digit — the character class a
+/// SemVer identifier allows, with `-` as the one extra member.
+///
+/// Range tests go through a one-character string because the language
+/// has no `char` ordering operator; for a single ASCII character
+/// lexicographic string order *is* code-point order.
+export fn is_ascii_alphanumeric(c: Char) -> Bool:
+    let s = "{c}"; s >= "0" && s <= "9" || s >= "A" && s <= "Z" || s >= "a" && s <= "z"

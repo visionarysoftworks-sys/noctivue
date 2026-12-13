@@ -1,8 +1,8 @@
-//! Source Span - declared foundation surface.
+//! Source Span package metadata and the implemented primitive surface.
 //!
-//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
-//! planned primitive list; implementations land here module by module and the
-//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+//! The code lives in `span` (range algebra) and `text` (slicing and
+//! line/column projection); this module only names the package and its
+//! contract.
 
 export fn package_name() -> String:
     "source-span"
@@ -10,15 +10,16 @@ export fn package_name() -> String:
 export fn package_priority() -> String:
     "P0 - Launch critical"
 
-/// Planned primitives, in contract order.
+/// Implemented primitives, in contract order.
 export fn capabilities() -> [String]:
     [
         "SourceSpan \{ start, end \} byte offsets",
-        "new / len / is_empty",
-        "contains(offset) / contains_span",
-        "merge",
-        "slice(text)",
-        "clamp(text_len)"
+        "new(start, end) / start / end / length / is_empty",
+        "contains(offset) / contains_span(other)",
+        "merge(a, b) / overlap(a, b)",
+        "slice(text) / clamp(text_length)",
+        "offset_from(base, relative) / describe(span)",
+        "line_column(text, offset) -> LineColumn"
     ]
 
 export fn capability_count() -> Int:

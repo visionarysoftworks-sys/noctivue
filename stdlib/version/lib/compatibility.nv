@@ -1,0 +1,31 @@
+//! version/compatibility — the "may these two versions be mixed?"
+//! relation.
+//!
+//! Compatibility follows the pre-1.0 convention: a change of MAJOR is
+//! always breaking, and while MAJOR is 0 a change of MINOR is breaking
+//! too. So:
+//!
+//! - `1.2.3` is compatible with `1.9.9` (same major), not with `2.0.0`;
+//! - `0.2.3` is compatible with `0.2.9` (same major 0 and same minor),
+//!   not with `0.3.0`;
+//! - `0.0.1` is compatible with `0.0.2` (same major 0 and minor 0) even
+//!   though a caret requirement `^0.0.1` is exact — compatibility asks
+//!   whether the versions can coexist, not whether a requirement admits
+//!   one of them.
+//!
+//! Pre-release and build metadata are ignored: `1.2.3-rc.1` is
+//! compatible with `1.2.3` exactly as the release is.
+
+import version_core::Version
+
+/// True when `a` and `b` share a compatibility line: the same major
+/// version, or the same minor version while major is 0. Symmetric, and
+/// blind to pre-release and build metadata.
+export fn is_compatible(a: Version, b: Version) -> Bool:
+    if a.major != b.major:
+        false
+    else:
+        if a.major > 0:
+            true
+        else:
+            a.minor == b.minor

@@ -1,0 +1,57 @@
+//! Stable textual rendering of a `BuildInfo` record.
+//!
+//! Every renderer here is total and deterministic: the same record always
+//! produces the same text, and an unrecorded field renders as `unknown`
+//! instead of disappearing. The canonical one-line form is
+//! `name@version (target, commit, dirty)`.
+
+import build_info
+
+fn text_or_unknown(value: String) -> String:
+    if value == "":
+        "unknown"
+    else:
+        value
+
+fn dirty_text(dirty: Bool) -> String:
+    if dirty:
+        "dirty"
+    else:
+        "clean"
+
+/// Canonical one-line identity: `name@version (target, commit, dirty)`.
+///
+/// The dirty slot is `dirty` or `clean`; an absent commit or target renders
+/// as `unknown`. This form is stable and meant for logs and test assertions.
+export fn describe(info: build_info::BuildInfo) -> String:
+    let name = info.package_name
+    let version = info.package_version
+    let target = text_or_unknown(info.target)
+    let commit = text_or_unknown(info.commit)
+    let state = dirty_text(info.dirty)
+    "{name}@{version} ({target}, {commit}, {state})"
+
+/// Machine-readable provenance: every field as a stable `key=value` list.
+///
+/// Field order matches [`fields`]. Values are not escaped: they are build
+/// metadata tokens, and a pipeline that injects separators is responsible for
+/// the resulting ambiguity.
+export fn provenance(info: build_info::BuildInfo) -> String:
+    let name = info.package_name
+    let version = info.package_version
+    let commit = text_or_unknown(info.commit)
+    let target = text_or_unknown(info.target)
+    let state = dirty_text(info.dirty)
+    let profile = info.profile
+    "package_name={name}; package_version={version}; commit={commit}; target={target}; dirty={state}; profile={profile}"
+
+/// The record's field names, in declaration order.
+export fn fields() -> [String]:
+    [
+        "package_name",
+        "package_version",
+        "commit",
+        "target",
+        "dirty",
+        "profile"
+    ]

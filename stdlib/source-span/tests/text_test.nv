@@ -1,0 +1,128 @@
+//! Slice and line/column contract, including multi-byte boundaries.
+
+import span
+import text
+
+fn expect_span(start: Int, end: Int) -> span::SourceSpan:
+    match span::new(start, end):
+        Ok(value): value
+        Err(e): panic("expected a valid span: {e}")
+
+fn check_slice(content: String, start: Int, end: Int, want: String):
+    let source = expect_span(start, end)
+    match text::slice(source, content):
+        Ok(got):
+            assert(got == want, "slice text mismatch")
+        Err(e):
+            panic("expected the slice to succeed: {e}")
+
+fn check_slice_err(content: String, start: Int, end: Int):
+    let source = expect_span(start, end)
+    match text::slice(source, content):
+        Ok(_): panic("expected the slice to fail")
+        Err(e): assert(e.length > 0, "slice error message is not empty")
+
+fn test_ascii():
+    let content = "hello world"
+    check_slice(content, 0, 5, "hello")
+    check_slice(content, 6, 11, "world")
+    check_slice(content, 0, 11, "hello world")
+    check_slice(content, 0, 0, "")
+    check_slice(content, 5, 5, "")
+    check_slice(content, 11, 11, "")
+    check_slice(content, 5, 8, " wo")
+
+fn test_bounds():
+    let content = "hello"
+    check_slice_err(content, 0, 6)
+    check_slice_err(content, 6, 6)
+    check_slice_err("", 0, 1)
+    check_slice("", 0, 0, "")
+    let negative = span::SourceSpan { start: -1, end: 2 }
+    match text::slice(negative, content):
+        Ok(_): panic("negative start must fail")
+        Err(e): assert(e.length > 0, "negative start message")
+    let inverted = span::SourceSpan { start: 4, end: 2 }
+    match text::slice(inverted, content):
+        Ok(_): panic("inverted span must fail")
+        Err(e): assert(e.length > 0, "inverted span message")
+
+fn test_multibyte():
+    // "héllo": h (1 byte), é (2), l, l, o -> 6 bytes.
+    let content = "h\u{e9}llo"
+    assert(content.length == 6, "byte length of the sample")
+    check_slice(content, 0, 1, "h")
+    check_slice(content, 1, 3, "\u{e9}")
+    check_slice(content, 3, 6, "llo")
+    check_slice(content, 0, 6, content)
+    check_slice_err(content, 1, 2)
+    check_slice_err(content, 2, 3)
+    check_slice_err(content, 0, 7)
+    // "a😀b": a (1), the emoji (4), b (1) -> 6 bytes.
+    let emoji = "a\u{1F600}b"
+    assert(emoji.length == 6, "byte length of the emoji sample")
+    check_slice(emoji, 0, 1, "a")
+    check_slice(emoji, 1, 5, "\u{1F600}")
+    check_slice(emoji, 5, 6, "b")
+    check_slice(emoji, 0, 6, emoji)
+    check_slice_err(emoji, 1, 2)
+    check_slice_err(emoji, 4, 5)
+
+fn check_position(content: String, offset: Int, line: Int, column: Int):
+    match text::line_column(content, offset):
+        Ok(position):
+            assert(position.line == line, "line number")
+            assert(position.column == column, "column number")
+        Err(e):
+            panic("expected a position: {e}")
+
+fn check_position_err(content: String, offset: Int):
+    match text::line_column(content, offset):
+        Ok(_): panic("expected line_column to fail")
+        Err(e): assert(e.length > 0, "line_column error message is not empty")
+
+fn test_single_line():
+    check_position("abc", 0, 1, 1)
+    check_position("abc", 1, 1, 2)
+    check_position("abc", 2, 1, 3)
+    check_position("abc", 3, 1, 4)
+    check_position("", 0, 1, 1)
+
+fn test_multiple_lines():
+    let content = "ab\ncd"
+    check_position(content, 0, 1, 1)
+    check_position(content, 2, 1, 3)
+    check_position(content, 3, 2, 1)
+    check_position(content, 4, 2, 2)
+    check_position(content, 5, 2, 3)
+    let trailing = "ab\n"
+    check_position(trailing, 3, 2, 1)
+    let crlf = "a\r\nb"
+    check_position(crlf, 2, 1, 3)
+    check_position(crlf, 3, 2, 1)
+    check_position(crlf, 4, 2, 2)
+
+fn test_multibyte_position():
+    // "aéb": a (1 byte), é (2), b (1) -> 4 bytes.
+    let content = "a\u{e9}b"
+    assert(content.length == 4, "byte length")
+    check_position(content, 0, 1, 1)
+    check_position(content, 1, 1, 2)
+    check_position(content, 3, 1, 3)
+    check_position(content, 4, 1, 4)
+    check_position_err(content, 2)
+
+fn test_position_bounds():
+    check_position_err("abc", -1)
+    check_position_err("abc", 4)
+    check_position_err("", 1)
+
+fn main():
+    test_ascii()
+    test_bounds()
+    test_multibyte()
+    test_single_line()
+    test_multiple_lines()
+    test_multibyte_position()
+    test_position_bounds()
+    println("text tests passed")

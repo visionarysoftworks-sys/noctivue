@@ -1,0 +1,117 @@
+//! Parsing contract: valid spellings, invalid spellings, and the
+//! parse/render round trip.
+//!
+//! Shape rules kept here on purpose: one function per section, and no
+//! call nested inside a call inside `assert` — bind with `let` first so
+//! the live call chain stays short for the tree-walking interpreter.
+
+import version_core
+
+fn check_version(text: String, major: Int, minor: Int, patch: Int):
+    match version_core::parse(text):
+        Ok(v):
+            assert(v.major == major, "major of {text}")
+            assert(v.minor == minor, "minor of {text}")
+            assert(v.patch == patch, "patch of {text}")
+        Err(e):
+            assert(false, "expected {text} to parse: {e}")
+
+fn check_full(text: String, major: Int, minor: Int, patch: Int, pre: String, build: String):
+    match version_core::parse(text):
+        Ok(v):
+            assert(v.major == major, "major of {text}")
+            assert(v.minor == minor, "minor of {text}")
+            assert(v.patch == patch, "patch of {text}")
+            assert(v.pre == pre, "pre of {text}")
+            assert(v.build == build, "build of {text}")
+            let rendered = version_core::render(v)
+            assert(rendered == text, "round trip of {text} gave {rendered}")
+        Err(e):
+            assert(false, "expected {text} to parse: {e}")
+
+fn check_round_trip(text: String):
+    match version_core::parse(text):
+        Ok(v):
+            let rendered = version_core::render(v)
+            assert(rendered == text, "round trip of {text} gave {rendered}")
+        Err(e):
+            assert(false, "expected {text} to parse: {e}")
+
+fn check_err(text: String):
+    match version_core::parse(text):
+        Ok(v):
+            let rendered = version_core::render(v)
+            assert(false, "expected `{text}` to be rejected, got {rendered}")
+        Err(_):
+            assert(true, "rejected as expected")
+
+fn test_core():
+    check_version("0.0.0", 0, 0, 0)
+    check_version("1.2.3", 1, 2, 3)
+    check_version("10.20.30", 10, 20, 30)
+    check_version("2147483647.0.1", 2147483647, 0, 1)
+    check_round_trip("0.0.0")
+    check_round_trip("7.8.9")
+    println("core: ok")
+
+fn test_suffixes():
+    check_full("1.2.3-alpha.1", 1, 2, 3, "alpha.1", "")
+    check_full("1.2.3+build-1", 1, 2, 3, "", "build-1")
+    check_full("1.2.3-rc.1+build.5", 1, 2, 3, "rc.1", "build.5")
+    check_full("1.0.0-0", 1, 0, 0, "0", "")
+    check_full("1.0.0-0A", 1, 0, 0, "0A", "")
+    check_full("1.0.0-alpha0.valid", 1, 0, 0, "alpha0.valid", "")
+    check_full("1.0.0-alpha.0.valid", 1, 0, 0, "alpha.0.valid", "")
+    check_full("1.0.0--", 1, 0, 0, "-", "")
+    // A numeric build identifier MAY carry a leading zero.
+    check_full("1.0.0+001", 1, 0, 0, "", "001")
+    check_full("1.0.0+0.build.1-rc.10000aaa-very-long", 1, 0, 0, "", "0.build.1-rc.10000aaa-very-long")
+    println("suffixes: ok")
+
+fn test_core_errors():
+    check_err("")
+    check_err("1")
+    check_err("1.2")
+    check_err("1.2.3.4")
+    check_err("1.2.x")
+    check_err("v1.2.3")
+    check_err("1..3")
+    check_err(".1.2")
+    check_err("01.0.0")
+    check_err("1.02.3")
+    check_err("1.2.03")
+    check_err("1.2.-3")
+    check_err(" 1.2.3")
+    check_err("1.2.3 ")
+    println("core errors: ok")
+
+fn test_suffix_errors():
+    check_err("1.2.3-")
+    check_err("1.2.3+")
+    check_err("1.2.3-+build")
+    check_err("1.2.3-.alpha")
+    check_err("1.2.3-alpha.")
+    check_err("1.2.3-alpha..1")
+    check_err("1.2.3-01")
+    check_err("1.2.3-alpha.01")
+    check_err("1.0.0-0.01")
+    check_err("1.2.3-alpha!")
+    check_err("1.2.3-al pha")
+    check_err("1.2.3+bu ild")
+    check_err("1.2.3+a+b")
+    check_err("1.2.3+build.")
+    check_err("1.2.3+build..1")
+    check_err("1.2.3-rc.1+build+2")
+    // The grammar is ASCII: a multi-byte char is a named error, never a
+    // walk off the end of the string (byte length != char count).
+    check_err("1.2.3-é")
+    check_err("1.é.3")
+    check_err("é")
+    println("suffix errors: ok")
+
+fn main():
+    test_core()
+    test_suffixes()
+    test_core_errors()
+    test_suffix_errors()
+    println("parse tests passed")

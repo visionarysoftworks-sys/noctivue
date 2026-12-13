@@ -1,7 +1,11 @@
-//! `platform-info` public surface. Import this barrel, not `api` directly.
+//! `platform-info` public surface. Import this barrel, not a module directly.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! `info` holds the declared facts and pure queries; `host` holds the
+//! injectable environment decision and the single impure read; `api` holds
+//! the package metadata. No global state lives here.
 
+import info
+import host
 import api
 
 export *

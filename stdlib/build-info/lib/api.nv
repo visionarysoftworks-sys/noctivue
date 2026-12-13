@@ -1,8 +1,9 @@
-//! Build Info - declared foundation surface.
+//! Build Info package metadata.
 //!
-//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
-//! planned primitive list; implementations land here module by module and the
-//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+//! `capabilities` is the machine-readable public surface of this package:
+//! the record type, the constructors, and the operations exported by
+//! `build_info` and `format`. The contract is frozen in
+//! `docs/STDLIB_FOUNDATION.md`.
 
 export fn package_name() -> String:
     "build-info"
@@ -10,16 +11,19 @@ export fn package_name() -> String:
 export fn package_priority() -> String:
     "P0 - Launch critical"
 
-/// Planned primitives, in contract order.
+/// Public primitives, in contract order then extension order.
 export fn capabilities() -> [String]:
     [
         "BuildInfo",
-        "package_name / package_version",
-        "commit / target",
-        "provenance",
+        "unknown",
         "current",
+        "from_inputs",
         "describe",
-        "fields"
+        "provenance",
+        "fields",
+        "is_release",
+        "short_commit",
+        "compare"
     ]
 
 export fn capability_count() -> Int:

@@ -1,0 +1,23 @@
+//! version/bump — the three SemVer increment operations.
+//!
+//! A bump increments one core field, resets the fields below it, and
+//! CLEARS the pre-release and build metadata: `2.0.0-rc.1+build` bumped
+//! at major becomes `3.0.0`. A pre-release is a candidate for the
+//! version it precedes, so carrying it (or its build metadata) past a
+//! release boundary would describe a version nobody published. Callers
+//! that want to keep a suffix build the `Version` literal themselves.
+
+import version_core::Version
+
+/// `major + 1`, minor and patch reset to 0, pre-release and build
+/// cleared.
+export fn bump_major(v: Version) -> Version:
+    Version { major: v.major + 1, minor: 0, patch: 0, pre: "", build: "" }
+
+/// `minor + 1`, patch reset to 0, pre-release and build cleared.
+export fn bump_minor(v: Version) -> Version:
+    Version { major: v.major, minor: v.minor + 1, patch: 0, pre: "", build: "" }
+
+/// `patch + 1`, pre-release and build cleared.
+export fn bump_patch(v: Version) -> Version:
+    Version { major: v.major, minor: v.minor, patch: v.patch + 1, pre: "", build: "" }

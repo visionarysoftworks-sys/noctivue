@@ -1,6 +1,6 @@
 package:
     name: build_info
     version: 0.0.1
-    description: Provide the build info primitive or service with consistent semantics, useful formatting, and integration with Noctivue diagnostics.
+    description: Reproducible build provenance as explicit data.
     license: MIT
     x-repository: https://github.com/visionarysoftworks-sys/noctivue

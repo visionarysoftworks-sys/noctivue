@@ -1,0 +1,40 @@
+//! Byte reversal: exact bit patterns, including negative two's complement.
+
+import swap
+
+fn min_int() -> Int:
+    -9223372036854775807 - 1
+
+main():
+    // 16-bit.
+    assert(swap::swap16(0x1234) == 0x3412, "swap16 reverses two bytes")
+    assert(swap::swap16(0) == 0, "swap16 zero")
+    assert(swap::swap16(0xFFFF) == 0xFFFF, "swap16 all ones")
+    assert(swap::swap16(-1) == 65535, "swap16 negative uses two's complement")
+    assert(swap::swap16(swap::swap16(0xABCD)) == 0xABCD, "swap16 involution")
+
+    // 32-bit.
+    assert(swap::swap32(0x01020304) == 0x04030201, "swap32 reverses four bytes")
+    assert(swap::swap32(0) == 0, "swap32 zero")
+    assert(swap::swap32(0xFFFFFFFF) == 0xFFFFFFFF, "swap32 all ones")
+    assert(swap::swap32(-2) == 0xFEFFFFFF, "swap32 negative uses two's complement")
+    assert(swap::swap32(swap::swap32(0x89ABCDEF)) == 0x89ABCDEF, "swap32 involution")
+
+    // 64-bit.
+    assert(swap::swap64(0x0102030405060708) == 0x0807060504030201, "swap64 reverses eight bytes")
+    assert(swap::swap64(0) == 0, "swap64 zero")
+    assert(swap::swap64(1) == 0x0100000000000000, "swap64 low bit to high bit")
+    assert(swap::swap64(-1) == -1, "swap64 negative one")
+    assert(swap::swap64(min_int()) == 128, "swap64 min moves the top bit to byte zero")
+    assert(swap::swap64(9223372036854775807) == -129, "swap64 max becomes minus 129")
+
+    // swap64 is a total involution over the signed 64-bit domain.
+    let samples = [0, 1, -1, 0x123456789ABCDEF, -123456789, min_int(), 9223372036854775807]
+    for value in samples:
+        assert(swap::swap64(swap::swap64(value)) == value, "swap64 involution")
+
+    // swap16/swap32 stay involutions on their unsigned ranges.
+    var i = 0
+    while i <= 65535:
+        assert(swap::swap16(swap::swap16(i)) == i, "swap16 round trip")
+        i = i + 255

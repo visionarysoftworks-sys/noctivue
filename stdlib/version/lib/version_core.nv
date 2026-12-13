@@ -1,0 +1,189 @@
+//! version/version_core — the `Version` type, the SemVer parser and
+//! the canonical renderer.
+//!
+//! ## Accepted spelling
+//!
+//! `MAJOR.MINOR.PATCH` with an optional `-pre-release` and an optional
+//! `+build-metadata`:
+//!
+//! - the three core fields are digits only, no leading zeros
+//!   (`01.0.0` is an error — `01` and `1` must not be two spellings of
+//!   one version);
+//! - a pre-release is dot-separated, non-empty identifiers of ASCII
+//!   alphanumerics and `-`; an identifier that is wholly numeric may
+//!   not carry a leading zero (`1.0.0-01` is an error, `1.0.0-0` and
+//!   `1.0.0-0A` are not);
+//! - build metadata is dot-separated, non-empty identifiers of the same
+//!   character class, and there a numeric identifier MAY carry a
+//!   leading zero (`1.0.0+001` is fine). The spec allows it, and build
+//!   metadata never affects precedence.
+//!
+//! `pre` and `build` hold the section text WITHOUT its `-` / `+` sigil,
+//! and are the empty string when the section is absent — the parser
+//! rejects an empty section, so emptiness is a sound "absent".
+//!
+//! The grammar is ASCII. A non-ASCII character anywhere is a named
+//! error rather than a guess: `String.length` counts UTF-8 bytes while
+//! `s[i]` counts characters, and the ASCII guard is what keeps every
+//! index range in this package unambiguous.
+//!
+//! Digit and character-class scanning lives in `digits` and `text`
+//! (same package, internal).
+
+import digits
+import text
+
+/// A parsed version. Exported because callers hold it across module
+/// boundaries; constructed with the named-field literal form.
+///
+/// `pre` and `build` are the section text without their sigil, empty
+/// when absent.
+export struct Version:
+    major: Int
+    minor: Int
+    patch: Int
+    pre: String
+    build: String
+
+// ── internals (defined before use, and `export`ed for linking) ─────────────
+//
+// Every helper below is `export` only because the linker drops private
+// items of dependency files: when this package is consumed, its
+// `lib/*.nv` are dependencies, so a private helper called by an
+// exported function would vanish and fail resolution. Application code
+// should not import them.
+
+/// INTERNAL — value of the core field `s[start..end)`, validating
+/// digits, emptiness, and leading zeros. `end <= start` means an empty
+/// field, which is an error (so `1..3` and `.1.2` are both rejected
+/// rather than read as 0). `end` is a byte bound and the walk spends
+/// it, so a non-ASCII char ends in a `non-digit` error instead of an
+/// out-of-range panic.
+export fn field_value(s: String, start: Int, end: Int) -> Result<Int, String>:
+    if end <= start:
+        Err("empty field in version: {s}")
+    else:
+        if s[start] == '0' && end - start > 1:
+            Err("leading zero (expected strict MAJOR.MINOR.PATCH): {s}")
+        else:
+            var acc = 0; var i = start; var budget = end - start; var bad = false
+            while budget > 0:
+                let c = s[i]; let cs = "{c}"; let d = digit_value(c)
+                if d < 0:
+                    bad = true
+                else:
+                    acc = acc * 10 + d
+                budget = budget - cs.length; i = i + 1
+            if bad:
+                Err("non-digit in version field: {s}")
+            else:
+                Ok(acc)
+
+/// INTERNAL — the three core fields of `s[start..end)`, where `end` is
+/// the position of the `-`, `+`, or the end of the string. Keeping the
+/// core in its own function is what lets the suffixes be parsed without
+/// the dot scan ever seeing a dot inside `rc.1`.
+export fn parse_core(s: String, start: Int, end: Int) -> Result<Version, String>:
+    let first_dot = index_of_char(s, '.', start, end)
+    if first_dot < 0:
+        Err("not MAJOR.MINOR.PATCH: {s}")
+    else:
+        let second_dot = index_of_char(s, '.', first_dot + 1, end)
+        if second_dot < 0:
+            Err("not MAJOR.MINOR.PATCH: {s}")
+        else:
+            if index_of_char(s, '.', second_dot + 1, end) >= 0:
+                Err("too many fields (expected MAJOR.MINOR.PATCH): {s}")
+            else:
+                // Field ranges are absolute [start, end) index pairs,
+                // not lengths: minor spans first_dot+1 .. second_dot.
+                let major = field_value(s, start, first_dot)?
+                let minor = field_value(s, first_dot + 1, second_dot)?
+                let patch = field_value(s, second_dot + 1, end)?
+                let v = Version { major: major, minor: minor, patch: patch, pre: "", build: "" }
+                Ok(v)
+
+/// INTERNAL — the pre-release text for a `-` at `dash` running to
+/// `stop`, or `""` when `dash` is -1. Validation is the spec's: dotted
+/// identifiers of alphanumerics and hyphens, and no leading zero in a
+/// wholly-numeric identifier.
+export fn parse_pre(s: String, dash: Int, stop: Int) -> Result<String, String>:
+    if dash < 0:
+        Ok("")
+    else:
+        if valid_dotted_idents(s, dash + 1, stop, true) == false:
+            Err("bad pre-release (expected dotted alphanumerics and hyphens, no leading zero): {s}")
+        else:
+            Ok(copy_range(s, dash + 1, stop))
+
+/// INTERNAL — the build-metadata text for a `+` at `plus` running to
+/// the end of the string, or `""` when `plus` is -1. Same identifier
+/// class as a pre-release, but a numeric identifier may carry a
+/// leading zero.
+export fn parse_build(s: String, plus: Int) -> Result<String, String>:
+    if plus < 0:
+        Ok("")
+    else:
+        if valid_dotted_idents(s, plus + 1, s.length, false) == false:
+            Err("bad build metadata (expected dot-separated alphanumerics and hyphens): {s}")
+        else:
+            Ok(copy_range(s, plus + 1, s.length))
+
+// ── public API ──────────────────────────────────────────────────────────────
+/// Parse `MAJOR.MINOR.PATCH[-pre-release][+build-metadata]`.
+///
+/// Rejects (as `Err`, never a silent guess): a wrong core field count, a
+/// non-digit char, an empty field, leading zeros in a core field
+/// (`01.0.0`), a pre-release or build section that is empty or has an
+/// empty identifier (`1.0.0-`, `1.0.0-a..b`, `1.0.0+`), an identifier
+/// character outside the spec's class (`1.0.3-!`), a leading zero in a
+/// wholly-numeric pre-release identifier (`1.0.0-01`), a second `+`
+/// (`1.0.0+a+b`), and any non-ASCII character.
+export fn parse(s: String) -> Result<Version, String>:
+    parse_from(s, 0)
+
+/// Parse a version starting at `start`, with the same grammar.
+///
+/// Exists so a requirement can drop a leading `=` or `^` without
+/// slicing: the language has no slice expression and no
+/// `char -> String` conversion.
+export fn parse_from(s: String, start: Int) -> Result<Version, String>:
+    if start >= s.length:
+        Err("empty version")
+    else:
+        // ASCII first, over the WHOLE string: it is what makes every
+        // index below a byte position AND a character position at the
+        // same time, the grammar is ASCII anyway, and a range that
+        // started at a non-zero `start` could not make that claim about
+        // the part before it.
+        if is_ascii_run(s, 0, s.length) == false:
+            Err("non-ASCII character in version (the SemVer grammar is ASCII): {s}")
+        else:
+            // Order of the split: the first `+` ends the version part,
+            // and the first `-` BEFORE it ends the core. A `-` inside
+            // build metadata (`1.0.0+build-1`) is therefore not mistaken
+            // for the pre-release sigil, and a `.` inside either suffix
+            // is not mistaken for a fourth core field.
+            let plus = index_of_char(s, '+', start, s.length)
+            let version_end = or_fallback(plus, s.length)
+            let dash = index_of_char(s, '-', start, version_end)
+            let core = parse_core(s, start, or_fallback(dash, version_end))?
+            let pre = parse_pre(s, dash, version_end)?
+            let build = parse_build(s, plus)?
+            let v = Version { major: core.major, minor: core.minor, patch: core.patch, pre: pre, build: build }
+            Ok(v)
+
+/// Canonical rendering — the exact inverse of [`parse`], so the
+/// suffixes survive a round trip (`1.0.0-0A.is.legal+001` renders
+/// exactly as it was spelled).
+export fn render(v: Version) -> String:
+    var out = "{v.major}.{v.minor}.{v.patch}"
+    if v.pre.length > 0:
+        out = out + "-" + v.pre
+    if v.build.length > 0:
+        out = out + "+" + v.build
+    out
+
+/// The zero version, `0.0.0` with no pre-release and no build metadata.
+export fn zero() -> Version:
+    Version { major: 0, minor: 0, patch: 0, pre: "", build: "" }

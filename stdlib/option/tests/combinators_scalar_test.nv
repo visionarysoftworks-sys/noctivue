@@ -1,0 +1,226 @@
+//! Option combinators, String and Bool payloads: Some/None paths and edge cases.
+
+import combinators
+
+fn shout(s: String) -> String:
+    s + "!"
+
+fn non_empty(s: String) -> Option<String>:
+    if s.length > 0:
+        Some(s)
+    else:
+        None
+
+fn has_text(s: String) -> Bool:
+    s.length > 0
+
+fn fallback_text() -> Option<String>:
+    Some("fallback")
+
+fn fallback_string() -> String:
+    "empty"
+
+fn flip(b: Bool) -> Bool:
+    !b
+
+fn keep_false(b: Bool) -> Option<Bool>:
+    if b == false:
+        Some(b)
+    else:
+        None
+
+fn only_true(b: Bool) -> Bool:
+    b
+
+fn fallback_bool() -> Option<Bool>:
+    Some(true)
+
+fn fallback_flag() -> Bool:
+    true
+
+fn missing() -> String:
+    "no value"
+
+main():
+    // String payloads
+    match combinators::map_string(shout, Some("hi")):
+        Some(v): assert(v == "hi!", "map_string some")
+        None: assert(false, "map_string some lost")
+    match combinators::map_string(shout, None):
+        Some(_): assert(false, "map_string none became some")
+        None: assert(true, "map_string none")
+    assert(combinators::map_or_string(shout, Some("hi"), "?") == "hi!", "map_or_string some")
+    assert(combinators::map_or_string(shout, None, "?") == "?", "map_or_string none")
+    match combinators::and_then_string(non_empty, Some("x")):
+        Some(v): assert(v == "x", "and_then_string some some")
+        None: assert(false, "and_then_string some some lost")
+    match combinators::and_then_string(non_empty, Some("")):
+        Some(_): assert(false, "and_then_string empty became some")
+        None: assert(true, "and_then_string empty")
+    match combinators::and_then_string(non_empty, None):
+        Some(_): assert(false, "and_then_string none became some")
+        None: assert(true, "and_then_string none")
+    match combinators::or_else_string(fallback_text, Some("keep")):
+        Some(v): assert(v == "keep", "or_else_string keeps some")
+        None: assert(false, "or_else_string lost some")
+    match combinators::or_else_string(fallback_text, None):
+        Some(v): assert(v == "fallback", "or_else_string fallback")
+        None: assert(false, "or_else_string fallback lost")
+    match combinators::filter_string(has_text, Some("ok")):
+        Some(v): assert(v == "ok", "filter_string keeps")
+        None: assert(false, "filter_string dropped non-empty")
+    match combinators::filter_string(has_text, Some("")):
+        Some(_): assert(false, "filter_string kept empty")
+        None: assert(true, "filter_string drops empty")
+    match combinators::filter_string(has_text, None):
+        Some(_): assert(false, "filter_string none became some")
+        None: assert(true, "filter_string none")
+    match combinators::ok_or_string(Some("v"), "absent"):
+        Ok(v): assert(v == "v", "ok_or_string some")
+        Err(_): assert(false, "ok_or_string some errored")
+    match combinators::ok_or_string(None, "absent"):
+        Ok(_): assert(false, "ok_or_string none became ok")
+        Err(e): assert(e == "absent", "ok_or_string none message")
+    match combinators::ok_or_else_string(None, missing):
+        Ok(_): assert(false, "ok_or_else_string none became ok")
+        Err(e): assert(e == "no value", "ok_or_else_string none message")
+    match combinators::ok_or_else_string(Some("v"), missing):
+        Ok(v): assert(v == "v", "ok_or_else_string some")
+        Err(_): assert(false, "ok_or_else_string some errored")
+    assert(combinators::unwrap_or_string(Some("a"), "b") == "a", "unwrap_or_string some")
+    assert(combinators::unwrap_or_string(None, "b") == "b", "unwrap_or_string none")
+    assert(
+    combinators::unwrap_or_else_string(Some("a"), fallback_string) == "a",
+    "unwrap_or_else_string some",
+)
+    assert(
+    combinators::unwrap_or_else_string(None, fallback_string) == "empty",
+    "unwrap_or_else_string none",
+)
+    match combinators::zip_string(Some("a"), Some("b")):
+        Some(p):
+            assert(p.first == "a", "zip_string first"); assert(p.second == "b", "zip_string second")
+        None: assert(false, "zip_string both some")
+    match combinators::zip_string(Some("a"), None):
+        Some(_): assert(false, "zip_string right none became some")
+        None: assert(true, "zip_string right none")
+    match combinators::zip_string(None, Some("b")):
+        Some(_): assert(false, "zip_string left none became some")
+        None: assert(true, "zip_string left none")
+    match combinators::flatten_string(Some(Some("n"))):
+        Some(v): assert(v == "n", "flatten_string some some")
+        None: assert(false, "flatten_string some some lost")
+    match combinators::flatten_string(Some(None)):
+        Some(_): assert(false, "flatten_string some none became some")
+        None: assert(true, "flatten_string some none")
+    match combinators::flatten_string(None):
+        Some(_): assert(false, "flatten_string none became some")
+        None: assert(true, "flatten_string none")
+    match combinators::transpose_string(Some(Ok("t"))):
+        Ok(inner):
+            match inner:
+                Some(v): assert(v == "t", "transpose_string some ok")
+                None: assert(false, "transpose_string some ok lost")
+        Err(_): assert(false, "transpose_string some ok errored")
+    match combinators::transpose_string(Some(Err("e"))):
+        Ok(_): assert(false, "transpose_string some err became ok")
+        Err(e): assert(e == "e", "transpose_string some err message")
+    match combinators::transpose_string(None):
+        Ok(inner):
+            match inner:
+                Some(_): assert(false, "transpose_string none became some")
+                None: assert(true, "transpose_string none")
+        Err(_): assert(false, "transpose_string none errored")
+    assert(combinators::contains_string(Some("x"), "x"), "contains_string hit")
+    assert(!combinators::contains_string(Some("x"), "y"), "contains_string miss")
+    assert(!combinators::contains_string(None, "x"), "contains_string none")
+    assert(combinators::to_list_string(Some("")).length == 1, "to_list_string empty payload present")
+    assert(combinators::to_list_string(None).length == 0, "to_list_string none")
+    assert(combinators::iter_string(Some("s"))[0] == "s", "iter_string alias")
+    // Bool payloads: false is a present value, not an absence.
+    match combinators::map_bool(flip, Some(false)):
+        Some(v): assert(v == true, "map_bool some false")
+        None: assert(false, "map_bool some false lost")
+    match combinators::map_bool(flip, None):
+        Some(_): assert(false, "map_bool none became some")
+        None: assert(true, "map_bool none")
+    assert(combinators::map_or_bool(flip, Some(true), false) == false, "map_or_bool some")
+    assert(combinators::map_or_bool(flip, None, true) == true, "map_or_bool none")
+    match combinators::and_then_bool(keep_false, Some(false)):
+        Some(v): assert(v == false, "and_then_bool some some")
+        None: assert(false, "and_then_bool some some lost")
+    match combinators::and_then_bool(keep_false, Some(true)):
+        Some(_): assert(false, "and_then_bool true became some")
+        None: assert(true, "and_then_bool true none")
+    match combinators::and_then_bool(keep_false, None):
+        Some(_): assert(false, "and_then_bool none became some")
+        None: assert(true, "and_then_bool none")
+    match combinators::or_else_bool(fallback_bool, Some(false)):
+        Some(v): assert(v == false, "or_else_bool keeps false")
+        None: assert(false, "or_else_bool lost false")
+    match combinators::or_else_bool(fallback_bool, None):
+        Some(v): assert(v == true, "or_else_bool fallback")
+        None: assert(false, "or_else_bool fallback lost")
+    match combinators::filter_bool(only_true, Some(true)):
+        Some(v): assert(v == true, "filter_bool keeps true")
+        None: assert(false, "filter_bool dropped true")
+    match combinators::filter_bool(only_true, Some(false)):
+        Some(_): assert(false, "filter_bool kept false")
+        None: assert(true, "filter_bool drops false")
+    match combinators::filter_bool(only_true, None):
+        Some(_): assert(false, "filter_bool none became some")
+        None: assert(true, "filter_bool none")
+    match combinators::ok_or_bool(Some(false), "absent"):
+        Ok(v): assert(v == false, "ok_or_bool some false")
+        Err(_): assert(false, "ok_or_bool some false errored")
+    match combinators::ok_or_bool(None, "absent"):
+        Ok(_): assert(false, "ok_or_bool none became ok")
+        Err(e): assert(e == "absent", "ok_or_bool none message")
+    match combinators::ok_or_else_bool(None, missing):
+        Ok(_): assert(false, "ok_or_else_bool none became ok")
+        Err(e): assert(e == "no value", "ok_or_else_bool none message")
+    assert(combinators::unwrap_or_bool(Some(false), true) == false, "unwrap_or_bool some false")
+    assert(combinators::unwrap_or_bool(None, true) == true, "unwrap_or_bool none")
+    assert(
+    combinators::unwrap_or_else_bool(Some(false), fallback_flag) == false,
+    "unwrap_or_else_bool some",
+)
+    assert(combinators::unwrap_or_else_bool(None, fallback_flag) == true, "unwrap_or_else_bool none")
+    match combinators::zip_bool(Some(false), Some(true)):
+        Some(p):
+            assert(p.first == false, "zip_bool first"); assert(p.second == true, "zip_bool second")
+        None: assert(false, "zip_bool both some")
+    match combinators::zip_bool(Some(false), None):
+        Some(_): assert(false, "zip_bool right none became some")
+        None: assert(true, "zip_bool right none")
+    match combinators::flatten_bool(Some(Some(false))):
+        Some(v): assert(v == false, "flatten_bool some some")
+        None: assert(false, "flatten_bool some some lost")
+    match combinators::flatten_bool(Some(None)):
+        Some(_): assert(false, "flatten_bool some none became some")
+        None: assert(true, "flatten_bool some none")
+    match combinators::flatten_bool(None):
+        Some(_): assert(false, "flatten_bool none became some")
+        None: assert(true, "flatten_bool none")
+    match combinators::transpose_bool(Some(Ok(false))):
+        Ok(inner):
+            match inner:
+                Some(v): assert(v == false, "transpose_bool some ok")
+                None: assert(false, "transpose_bool some ok lost")
+        Err(_): assert(false, "transpose_bool some ok errored")
+    match combinators::transpose_bool(Some(Err("e"))):
+        Ok(_): assert(false, "transpose_bool some err became ok")
+        Err(e): assert(e == "e", "transpose_bool some err message")
+    match combinators::transpose_bool(None):
+        Ok(inner):
+            match inner:
+                Some(_): assert(false, "transpose_bool none became some")
+                None: assert(true, "transpose_bool none")
+        Err(_): assert(false, "transpose_bool none errored")
+    assert(combinators::contains_bool(Some(false), false), "contains_bool false")
+    assert(!combinators::contains_bool(Some(true), false), "contains_bool mismatch")
+    assert(!combinators::contains_bool(None, false), "contains_bool none")
+    assert(combinators::to_list_bool(Some(false)).length == 1, "to_list_bool false present")
+    assert(combinators::to_list_bool(None).length == 0, "to_list_bool none")
+    assert(combinators::iter_bool(Some(true))[0] == true, "iter_bool alias")
+    println("option combinators (String/Bool): ok")

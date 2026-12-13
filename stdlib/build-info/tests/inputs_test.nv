@@ -1,0 +1,104 @@
+//! `from_inputs` validation, `current`/`unknown`, and exact identity.
+
+import build_info
+
+fn expect_ok(value: Result<build_info::BuildInfo, String>) -> build_info::BuildInfo:
+    match value:
+        Ok(info): info
+        Err(e): panic("expected build info: {e}")
+
+fn expect_err(value: Result<build_info::BuildInfo, String>, label: String):
+    match value:
+        Ok(_):
+            panic("expected failure: {label}")
+        Err(_):
+            assert(true, label)
+
+fn full_commit() -> String:
+    "0123456789abcdef0123456789abcdef01234567"
+
+fn main():
+    // A complete pipeline input set is recorded verbatim.
+    let info = expect_ok(build_info::from_inputs(
+        "build_info",
+        "0.1.0",
+        full_commit(),
+        "x86_64-pc-windows-msvc",
+        false,
+        "release"
+    ))
+    assert(info.package_name == "build_info", "package name recorded")
+    assert(info.package_version == "0.1.0", "package version recorded")
+    assert(info.commit == full_commit(), "commit recorded")
+    assert(info.target == "x86_64-pc-windows-msvc", "target recorded")
+    assert(info.dirty == false, "dirty recorded")
+    assert(info.profile == "release", "profile recorded")
+    assert(build_info::is_release(info), "clean release input is a release")
+
+    // An absent commit is allowed and stays empty.
+    let absent = expect_ok(build_info::from_inputs("pkg", "1.0.0", "", "target", false, "debug"))
+    assert(absent.commit == "", "absent commit stays empty")
+    assert(!build_info::is_release(absent), "debug profile is not a release")
+
+    // A dirty release build is not a release identity.
+    let dirty = expect_ok(build_info::from_inputs("pkg", "1.0.0", "abcdef0", "t", true, "release"))
+    assert(dirty.dirty, "dirty flag recorded")
+    assert(!build_info::is_release(dirty), "dirty release is not a release identity")
+
+    // Uppercase hexadecimal commits are valid.
+    let upper = expect_ok(build_info::from_inputs("pkg", "1.0.0", "ABCDEF0", "t", false, "release"))
+    assert(upper.commit == "ABCDEF0", "uppercase hex accepted")
+
+    // Invalid inputs fail with an error, never a partial record.
+    expect_err(build_info::from_inputs("", "1.0.0", "", "t", false, "release"), "empty name")
+    expect_err(build_info::from_inputs("   ", "1.0.0", "", "t", false, "release"), "blank name")
+    expect_err(build_info::from_inputs("pkg", "", "", "t", false, "release"), "empty version")
+    expect_err(build_info::from_inputs("pkg", " \t", "", "t", false, "release"), "blank version")
+    expect_err(build_info::from_inputs("pkg", "1.0.0", "abc", "t", false, "release"), "short commit")
+    expect_err(
+        build_info::from_inputs("pkg", "1.0.0", "0123456789abcdef0123456789abcdef012345678", "t", false, "release"),
+        "long commit"
+    )
+    expect_err(build_info::from_inputs("pkg", "1.0.0", "012345z", "t", false, "release"), "non-hex commit")
+
+    // `current` is the documented unknown record, not a fabricated version.
+    let current = build_info::current()
+    let unknown = build_info::unknown()
+    assert(current.package_name == "unknown", "current name is unknown")
+    assert(current.package_version == "unknown", "current version is unknown")
+    assert(current.commit == "", "current commit is absent")
+    assert(current.target == "unknown", "current target is unknown")
+    assert(current.dirty == false, "current dirty is unrecorded (false)")
+    assert(current.profile == "unknown", "current profile is unknown")
+    assert(build_info::compare(current, unknown), "current is the unknown record")
+    assert(!build_info::is_release(current), "unknown record is not a release")
+
+    // Exact identity: every field participates.
+    let same = expect_ok(build_info::from_inputs(
+        "build_info",
+        "0.1.0",
+        full_commit(),
+        "x86_64-pc-windows-msvc",
+        false,
+        "release"
+    ))
+    assert(build_info::compare(info, info), "identity is reflexive")
+    assert(build_info::compare(info, same), "equal inputs give equal identity")
+    let other_target = expect_ok(build_info::from_inputs(
+        "build_info",
+        "0.1.0",
+        full_commit(),
+        "aarch64-unknown-linux-gnu",
+        false,
+        "release"
+    ))
+    assert(!build_info::compare(info, other_target), "target participates in identity")
+    let other_dirty = expect_ok(build_info::from_inputs(
+        "build_info",
+        "0.1.0",
+        full_commit(),
+        "x86_64-pc-windows-msvc",
+        true,
+        "release"
+    ))
+    assert(!build_info::compare(info, other_dirty), "dirty participates in identity")

@@ -1,7 +1,6 @@
-//! Platform Info - declared foundation surface.
+//! Platform Info - implemented foundation surface.
 //!
-//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
-//! planned primitive list; implementations land here module by module and the
+//! `capabilities` is the machine-readable copy of the primitive list; the
 //! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
 
 export fn package_name() -> String:
@@ -10,7 +9,7 @@ export fn package_name() -> String:
 export fn package_priority() -> String:
     "P0 - Launch critical"
 
-/// Planned primitives, in contract order.
+/// Implemented primitives, in contract order.
 export fn capabilities() -> [String]:
     [
         "PlatformInfo",
@@ -19,7 +18,11 @@ export fn capabilities() -> [String]:
         "executable_suffix",
         "current",
         "describe",
-        "is_windows/linux/macos"
+        "is_windows/linux/macos",
+        "windows / linux / macos / unknown constructors",
+        "host_from_env",
+        "validate",
+        "supported_targets"
     ]
 
 export fn capability_count() -> Int:

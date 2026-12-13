@@ -1,0 +1,95 @@
+//! text - slicing and line/column projection for `SourceSpan`.
+//!
+//! Offsets are BYTES, matching `SourceSpan` and `String.length`, while
+//! `String[i]` indexes characters. Every walk here therefore counts the
+//! encoded width of each character instead of assuming one byte per
+//! character, and an offset that lands inside a multi-byte character is
+//! a named error rather than a silent round.
+
+import span
+
+/// 1-based line and 1-based character column.
+export struct LineColumn:
+    line: Int
+    column: Int
+
+/// The text covered by `source`, or a bounds/boundary error.
+///
+/// The span must lie in `[0, text.length]` and both endpoints must fall
+/// on character boundaries; the result is `""` for an empty span.
+export fn slice(source: span::SourceSpan, text: String) -> Result<String, String>:
+    let total = text.length
+    if source.start < 0:
+        Err("span start is negative: {source.start}")
+    else:
+        if source.end < source.start:
+            Err("span is inverted: {source.start}..{source.end}")
+        else:
+            if source.end > total:
+                Err("span end {source.end} exceeds text length {total}")
+            else:
+                var index = 0
+                var position = 0
+                var aligned = true
+                while position < source.start:
+                    let c = text[index]
+                    let cs = "{c}"
+                    position = position + cs.length
+                    index = index + 1
+                if position != source.start:
+                    aligned = false
+                var out = ""
+                while aligned && position < source.end:
+                    let c = text[index]
+                    let cs = "{c}"
+                    if position + cs.length > source.end:
+                        aligned = false
+                    else:
+                        out = out + cs
+                        position = position + cs.length
+                        index = index + 1
+                if aligned:
+                    Ok(out)
+                else:
+                    Err("span offsets {source.start}..{source.end} are not on character boundaries")
+
+/// 1-based line and column of a byte `offset`, or an error.
+///
+/// `offset` may equal `text.length` (the position just past the last
+/// byte), and must otherwise be a character boundary. Lines are
+/// separated by `'\n'`; a column counts characters from the start of
+/// the line, so `'\r'` in a CRLF pair is an ordinary character and a
+/// tab is one column.
+export fn line_column(text: String, offset: Int) -> Result<LineColumn, String>:
+    let total = text.length
+    if offset < 0:
+        Err("offset must be non-negative: {offset}")
+    else:
+        if offset > total:
+            Err("offset {offset} exceeds text length {total}")
+        else:
+            var index = 0
+            var position = 0
+            var line = 1
+            var column = 1
+            var aligned = true
+            while position < offset:
+                let c = text[index]
+                let cs = "{c}"
+                let width = cs.length
+                if position + width > offset:
+                    aligned = false
+                    position = offset
+                else:
+                    if c == '\n':
+                        line = line + 1
+                        column = 1
+                    else:
+                        column = column + 1
+                    position = position + width
+                    index = index + 1
+            if aligned:
+                let found = LineColumn { line: line, column: column }
+                Ok(found)
+            else:
+                Err("offset {offset} is not on a character boundary")

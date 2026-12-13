@@ -1,0 +1,83 @@
+//! Range-checked integer writes to a byte list.
+//!
+//! Unsigned writers reject negative values and values above the width; signed
+//! writers reject values outside the two's complement range. Nothing is
+//! truncated silently. `write_u64` takes an `Int`, so it covers the
+//! non-negative half of the unsigned 64-bit range (`0..=9223372036854775807`);
+//! larger values cannot be expressed as an `Int` argument.
+
+import endian
+
+/// Reverse a byte list (used to turn little-endian output into big-endian).
+fn reverse(values: [Int]) -> [Int]:
+    var out: [Int] = []
+    var i = values.length - 1
+    while i >= 0:
+        out = list_append_builtin(out, values[i])
+        i = i - 1
+    out
+
+/// Unsigned 16-bit write.
+export fn write_u16(value: Int, order: endian::Endian) -> Result<[Int], String>:
+    if value < 0 || value > 65535:
+        Err("write_u16: value {value} is outside 0..65535")
+    else:
+        let high = value / 256
+        let low = value % 256
+        if order == endian::Little:
+            Ok([low, high])
+        else:
+            Ok([high, low])
+
+/// Unsigned 32-bit write.
+export fn write_u32(value: Int, order: endian::Endian) -> Result<[Int], String>:
+    if value < 0 || value > 4294967295:
+        Err("write_u32: value {value} is outside 0..4294967295")
+    else:
+        let b3 = value / 16777216
+        let rest3 = value % 16777216
+        let b2 = rest3 / 65536
+        let rest2 = rest3 % 65536
+        let b1 = rest2 / 256
+        let b0 = rest2 % 256
+        if order == endian::Little:
+            Ok([b0, b1, b2, b3])
+        else:
+            Ok([b3, b2, b1, b0])
+
+/// Unsigned 64-bit write, limited to the values an `Int` can hold.
+export fn write_u64(value: Int, order: endian::Endian) -> Result<[Int], String>:
+    if value < 0:
+        Err("write_u64: value {value} is negative; Int cannot represent unsigned values above 9223372036854775807")
+    else:
+        var little: [Int] = []
+        var rest = value
+        var i = 0
+        while i < 8:
+            little = list_append_builtin(little, rest % 256)
+            rest = rest / 256
+            i = i + 1
+        if order == endian::Little:
+            Ok(little)
+        else:
+            Ok(reverse(little))
+
+/// Signed 16-bit write (two's complement).
+export fn write_i16(value: Int, order: endian::Endian) -> Result<[Int], String>:
+    if value < -32768 || value > 32767:
+        Err("write_i16: value {value} is outside -32768..32767")
+    else:
+        if value < 0:
+            write_u16(value + 65536, order)
+        else:
+            write_u16(value, order)
+
+/// Signed 32-bit write (two's complement).
+export fn write_i32(value: Int, order: endian::Endian) -> Result<[Int], String>:
+    if value < -2147483648 || value > 2147483647:
+        Err("write_i32: value {value} is outside -2147483648..2147483647")
+    else:
+        if value < 0:
+            write_u32(value + 4294967296, order)
+        else:
+            write_u32(value, order)

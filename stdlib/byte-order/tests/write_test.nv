@@ -1,0 +1,52 @@
+//! Range-checked writes; nothing is truncated silently.
+
+import endian
+import write
+
+fn expect_bytes(result: Result<[Int], String>, label: String) -> [Int]:
+    match result:
+        Ok(value): value
+        Err(e): panic("{label}: {e}")
+
+fn expect_message(result: Result<[Int], String>, wanted: String, label: String):
+    match result:
+        Ok(value): panic("{label}: expected an error, got {value}")
+        Err(e): assert(e == wanted, "{label}: expected `{wanted}`, got `{e}`")
+
+main():
+    // Unsigned 16-bit.
+    assert(expect_bytes(write::write_u16(0x1234, endian::Big), "u16 big") == [0x12, 0x34], "u16 big bytes")
+    assert(expect_bytes(write::write_u16(0x1234, endian::Little), "u16 little") == [0x34, 0x12], "u16 little bytes")
+    assert(expect_bytes(write::write_u16(0, endian::Big), "u16 zero") == [0, 0], "u16 zero bytes")
+    assert(expect_bytes(write::write_u16(65535, endian::Big), "u16 max") == [0xFF, 0xFF], "u16 max bytes")
+    expect_message(write::write_u16(-1, endian::Big), "write_u16: value -1 is outside 0..65535", "u16 negative")
+    expect_message(write::write_u16(65536, endian::Big), "write_u16: value 65536 is outside 0..65535", "u16 too big")
+
+    // Unsigned 32-bit.
+    assert(expect_bytes(write::write_u32(16909060, endian::Big), "u32 big") == [0x01, 0x02, 0x03, 0x04], "u32 big bytes")
+    assert(expect_bytes(write::write_u32(16909060, endian::Little), "u32 little") == [0x04, 0x03, 0x02, 0x01], "u32 little bytes")
+    assert(expect_bytes(write::write_u32(4294967295, endian::Little), "u32 max") == [0xFF, 0xFF, 0xFF, 0xFF], "u32 max bytes")
+    expect_message(write::write_u32(-1, endian::Little), "write_u32: value -1 is outside 0..4294967295", "u32 negative")
+    expect_message(write::write_u32(4294967296, endian::Little), "write_u32: value 4294967296 is outside 0..4294967295", "u32 too big")
+
+    // Unsigned 64-bit (Int-limited).
+    assert(expect_bytes(write::write_u64(1, endian::Little), "u64 one little") == [1, 0, 0, 0, 0, 0, 0, 0], "u64 one little bytes")
+    assert(expect_bytes(write::write_u64(1, endian::Big), "u64 one big") == [0, 0, 0, 0, 0, 0, 0, 1], "u64 one big bytes")
+    assert(expect_bytes(write::write_u64(9223372036854775807, endian::Big), "u64 max") == [0x7F, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF], "u64 max bytes")
+    expect_message(write::write_u64(-1, endian::Big), "write_u64: value -1 is negative; Int cannot represent unsigned values above 9223372036854775807", "u64 negative")
+
+    // Signed 16-bit.
+    assert(expect_bytes(write::write_i16(-2, endian::Big), "i16 -2 big") == [0xFF, 0xFE], "i16 -2 big bytes")
+    assert(expect_bytes(write::write_i16(-2, endian::Little), "i16 -2 little") == [0xFE, 0xFF], "i16 -2 little bytes")
+    assert(expect_bytes(write::write_i16(-32768, endian::Big), "i16 min") == [0x80, 0x00], "i16 min bytes")
+    assert(expect_bytes(write::write_i16(32767, endian::Big), "i16 max") == [0x7F, 0xFF], "i16 max bytes")
+    expect_message(write::write_i16(-32769, endian::Big), "write_i16: value -32769 is outside -32768..32767", "i16 underflow")
+    expect_message(write::write_i16(32768, endian::Big), "write_i16: value 32768 is outside -32768..32767", "i16 overflow")
+
+    // Signed 32-bit.
+    assert(expect_bytes(write::write_i32(-2, endian::Big), "i32 -2 big") == [0xFF, 0xFF, 0xFF, 0xFE], "i32 -2 big bytes")
+    assert(expect_bytes(write::write_i32(-2, endian::Little), "i32 -2 little") == [0xFE, 0xFF, 0xFF, 0xFF], "i32 -2 little bytes")
+    assert(expect_bytes(write::write_i32(-2147483648, endian::Big), "i32 min") == [0x80, 0, 0, 0], "i32 min bytes")
+    assert(expect_bytes(write::write_i32(2147483647, endian::Little), "i32 max") == [0xFF, 0xFF, 0xFF, 0x7F], "i32 max bytes")
+    expect_message(write::write_i32(-2147483649, endian::Big), "write_i32: value -2147483649 is outside -2147483648..2147483647", "i32 underflow")
+    expect_message(write::write_i32(2147483648, endian::Big), "write_i32: value 2147483648 is outside -2147483648..2147483647", "i32 overflow")

@@ -1,0 +1,10 @@
+//! The barrel (`lib/main.nv`) exposes `fnv`, `hex` and `api` together.
+
+import main as barrel
+
+fn main():
+    assert(barrel::fnv::algorithm_id() == "fnv1a64", "fnv through the barrel")
+    let empty = barrel::fnv::empty_hash()
+    assert(barrel::hex::to_hex(empty) == "cbf29ce484222325", "hex through the barrel")
+    assert(barrel::api::package_name() == "stable-hash", "api through the barrel")
+    assert(barrel::api::capability_count() == 10, "capabilities are the implemented set")

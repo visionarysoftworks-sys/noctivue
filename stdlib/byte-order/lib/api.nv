@@ -1,8 +1,7 @@
-//! Byte Order - declared foundation surface.
+//! Byte Order - package metadata and implemented surface.
 //!
-//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
-//! planned primitive list; implementations land here module by module and the
-//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+//! The contract is frozen in `docs/STDLIB_FOUNDATION.md`; the implementation
+//! lives in `endian`, `read`, `write` and `swap`, re-exported by `main`.
 
 export fn package_name() -> String:
     "byte-order"
@@ -10,16 +9,18 @@ export fn package_name() -> String:
 export fn package_priority() -> String:
     "P0 - Launch critical"
 
-/// Planned primitives, in contract order.
+/// Implemented primitives, in contract order.
 export fn capabilities() -> [String]:
     [
         "Endian (little, big)",
         "native_endian()",
+        "endian_name / endian_from_name",
         "read_u16/u32/u64(bytes, offset, endian)",
+        "read_i16 / read_i32",
         "write_u16/u32/u64(value, endian)",
-        "read_i32 / write_i32",
+        "write_i16 / write_i32",
         "swap16/32/64",
-        "bounds errors"
+        "bounds errors with byte offsets"
     ]
 
 export fn capability_count() -> Int:

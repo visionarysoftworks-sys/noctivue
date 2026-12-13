@@ -1,0 +1,132 @@
+//! Option combinators, Int payload: Some/None paths and edge cases.
+
+import combinators
+
+fn double(x: Int) -> Int:
+    x * 2
+
+fn keep_positive(x: Int) -> Option<Int>:
+    if x > 0:
+        Some(x)
+    else:
+        None
+
+fn is_even(x: Int) -> Bool:
+    x % 2 == 0
+
+fn fresh_option() -> Option<Int>:
+    Some(41)
+
+fn fresh_int() -> Int:
+    7
+
+fn fresh_message() -> String:
+    "missing"
+
+main():
+    // map
+    match combinators::map_int(double, Some(21)):
+        Some(v): assert(v == 42, "map some")
+        None: assert(false, "map some lost")
+    match combinators::map_int(double, None):
+        Some(_): assert(false, "map none became some")
+        None: assert(true, "map none")
+    // map_or
+    assert(combinators::map_or_int(double, Some(5), 0) == 10, "map_or some")
+    assert(combinators::map_or_int(double, None, 9) == 9, "map_or none")
+    // and_then
+    match combinators::and_then_int(keep_positive, Some(3)):
+        Some(v): assert(v == 3, "and_then some some")
+        None: assert(false, "and_then some some lost")
+    match combinators::and_then_int(keep_positive, Some(0)):
+        Some(_): assert(false, "and_then some none became some")
+        None: assert(true, "and_then some none")
+    match combinators::and_then_int(keep_positive, None):
+        Some(_): assert(false, "and_then none became some")
+        None: assert(true, "and_then none")
+    // or_else
+    match combinators::or_else_int(fresh_option, Some(1)):
+        Some(v): assert(v == 1, "or_else keeps some")
+        None: assert(false, "or_else lost some")
+    match combinators::or_else_int(fresh_option, None):
+        Some(v): assert(v == 41, "or_else fallback")
+        None: assert(false, "or_else fallback lost")
+    // filter
+    match combinators::filter_int(is_even, Some(4)):
+        Some(v): assert(v == 4, "filter keeps")
+        None: assert(false, "filter dropped even")
+    match combinators::filter_int(is_even, Some(3)):
+        Some(_): assert(false, "filter kept odd")
+        None: assert(true, "filter drops odd")
+    match combinators::filter_int(is_even, None):
+        Some(_): assert(false, "filter none became some")
+        None: assert(true, "filter none")
+    // ok_or / ok_or_else
+    match combinators::ok_or_int(Some(8), "absent"):
+        Ok(v): assert(v == 8, "ok_or some")
+        Err(_): assert(false, "ok_or some errored")
+    match combinators::ok_or_int(None, "absent"):
+        Ok(_): assert(false, "ok_or none became ok")
+        Err(e): assert(e == "absent", "ok_or none message")
+    match combinators::ok_or_else_int(Some(8), fresh_message):
+        Ok(v): assert(v == 8, "ok_or_else some")
+        Err(_): assert(false, "ok_or_else some errored")
+    match combinators::ok_or_else_int(None, fresh_message):
+        Ok(_): assert(false, "ok_or_else none became ok")
+        Err(e): assert(e == "missing", "ok_or_else none message")
+    // unwrap_or / unwrap_or_else
+    assert(combinators::unwrap_or_int(Some(6), 4) == 6, "unwrap_or some")
+    assert(combinators::unwrap_or_int(None, 4) == 4, "unwrap_or none")
+    assert(combinators::unwrap_or_else_int(Some(6), fresh_int) == 6, "unwrap_or_else some")
+    assert(combinators::unwrap_or_else_int(None, fresh_int) == 7, "unwrap_or_else none")
+    // zip
+    match combinators::zip_int(Some(2), Some(5)):
+        Some(p):
+            assert(p.first == 2, "zip first"); assert(p.second == 5, "zip second")
+        None: assert(false, "zip both some")
+    match combinators::zip_int(Some(2), None):
+        Some(_): assert(false, "zip right none became some")
+        None: assert(true, "zip right none")
+    match combinators::zip_int(None, Some(5)):
+        Some(_): assert(false, "zip left none became some")
+        None: assert(true, "zip left none")
+    match combinators::zip_int(None, None):
+        Some(_): assert(false, "zip none none became some")
+        None: assert(true, "zip none none")
+    // flatten
+    match combinators::flatten_int(Some(Some(3))):
+        Some(v): assert(v == 3, "flatten some some")
+        None: assert(false, "flatten some some lost")
+    match combinators::flatten_int(Some(None)):
+        Some(_): assert(false, "flatten some none became some")
+        None: assert(true, "flatten some none")
+    match combinators::flatten_int(None):
+        Some(_): assert(false, "flatten none became some")
+        None: assert(true, "flatten none")
+    // transpose
+    match combinators::transpose_int(Some(Ok(4))):
+        Ok(inner):
+            match inner:
+                Some(v): assert(v == 4, "transpose some ok")
+                None: assert(false, "transpose some ok lost")
+        Err(_): assert(false, "transpose some ok errored")
+    match combinators::transpose_int(Some(Err("bad"))):
+        Ok(_): assert(false, "transpose some err became ok")
+        Err(e): assert(e == "bad", "transpose some err message")
+    match combinators::transpose_int(None):
+        Ok(inner):
+            match inner:
+                Some(_): assert(false, "transpose none became some")
+                None: assert(true, "transpose none")
+        Err(_): assert(false, "transpose none errored")
+    // contains
+    assert(combinators::contains_int(Some(5), 5), "contains hit")
+    assert(!combinators::contains_int(Some(5), 6), "contains miss")
+    assert(!combinators::contains_int(None, 5), "contains none")
+    // iter / to_list
+    let one = combinators::to_list_int(Some(9))
+    assert(one.length == 1, "to_list some length"); assert(one[0] == 9, "to_list some value")
+    assert(combinators::to_list_int(None).length == 0, "to_list none")
+    assert(combinators::iter_int(Some(9))[0] == 9, "iter alias some")
+    assert(combinators::iter_int(None).length == 0, "iter alias none")
+    println("option combinators (Int): ok")

@@ -1,0 +1,164 @@
+//! SourceSpan contract: construction, predicates, merge, clamp, rebase.
+
+import span
+
+fn expect_span(start: Int, end: Int) -> span::SourceSpan:
+    match span::new(start, end):
+        Ok(value): value
+        Err(e): panic("expected a valid span: {e}")
+
+fn expect_rejected(start: Int, end: Int):
+    match span::new(start, end):
+        Ok(_): panic("expected the span to be rejected")
+        Err(e): assert(e.length > 0, "rejection message is not empty")
+
+fn check_fields(from: Int, to: Int):
+    let source = expect_span(from, to)
+    assert(span::start(source) == from, "start field")
+    assert(span::end(source) == to, "end field")
+    assert(span::length(source) == to - from, "length")
+    let empty = span::is_empty(source)
+    let want_empty = from == to
+    assert(empty == want_empty, "emptiness")
+
+fn test_new():
+    check_fields(0, 0)
+    check_fields(3, 3)
+    check_fields(0, 10)
+    check_fields(7, 42)
+    expect_rejected(-1, 0)
+    expect_rejected(0, -1)
+    expect_rejected(-2, -1)
+    expect_rejected(5, 4)
+    expect_rejected(1, 0)
+
+fn test_contains():
+    let source = expect_span(10, 20)
+    assert(span::contains(source, 10), "start is contained")
+    assert(span::contains(source, 15), "middle is contained")
+    assert(span::contains(source, 19), "last byte is contained")
+    assert(!span::contains(source, 20), "end is excluded")
+    assert(!span::contains(source, 9), "before is excluded")
+    assert(!span::contains(source, -1), "negative is excluded")
+    let empty = expect_span(10, 10)
+    assert(!span::contains(empty, 10), "empty contains nothing")
+    assert(!span::contains(empty, 9), "empty contains nothing before it")
+
+fn test_contains_span():
+    let outer = expect_span(0, 10)
+    let inner = expect_span(2, 5)
+    assert(span::contains_span(outer, inner), "strictly inside")
+    let same = expect_span(0, 10)
+    assert(span::contains_span(outer, same), "a span contains itself")
+    let crossing = expect_span(5, 15)
+    assert(!span::contains_span(outer, crossing), "crossing the end")
+    let shifted = expect_span(5, 15)
+    let early = expect_span(2, 8)
+    assert(!span::contains_span(shifted, early), "starting before")
+    let empty_at_end = expect_span(10, 10)
+    assert(span::contains_span(outer, empty_at_end), "empty span at the end point")
+    let empty_outside = expect_span(11, 11)
+    assert(!span::contains_span(outer, empty_outside), "empty span past the end")
+
+fn test_merge():
+    let a = expect_span(10, 20)
+    let b = expect_span(5, 15)
+    let forward = span::merge(a, b)
+    let backward = span::merge(b, a)
+    assert(span::start(forward) == 5, "merged start")
+    assert(span::end(forward) == 20, "merged end")
+    let shown_forward = span::describe(forward)
+    let shown_backward = span::describe(backward)
+    assert(shown_forward == shown_backward, "merge is order-independent")
+    let disjoint_a = expect_span(0, 5)
+    let disjoint_b = expect_span(10, 15)
+    let union = span::merge(disjoint_a, disjoint_b)
+    assert(span::start(union) == 0, "union start covers the gap")
+    assert(span::end(union) == 15, "union end covers the gap")
+    let empty = expect_span(5, 5)
+    let around = expect_span(3, 8)
+    let merged = span::merge(empty, around)
+    assert(span::start(merged) == 3, "empty does not shrink the start")
+    assert(span::end(merged) == 8, "empty does not shrink the end")
+
+fn test_overlap():
+    let a = expect_span(0, 10)
+    let b = expect_span(5, 15)
+    assert(span::overlap(a, b), "overlap")
+    assert(span::overlap(b, a), "overlap is symmetric")
+    let touching = expect_span(10, 20)
+    assert(!span::overlap(a, touching), "touching endpoints do not overlap")
+    let disjoint = expect_span(11, 20)
+    assert(!span::overlap(a, disjoint), "disjoint spans do not overlap")
+    let contained = expect_span(2, 4)
+    assert(span::overlap(a, contained), "a contained span overlaps")
+    let empty_a = expect_span(5, 5)
+    let empty_b = expect_span(5, 5)
+    assert(!span::overlap(empty_a, empty_b), "empty spans never overlap")
+    assert(!span::overlap(empty_a, a), "empty versus non-empty")
+
+fn test_clamp():
+    let source = expect_span(5, 25)
+    let fit = span::clamp(source, 20)
+    let shown = span::describe(fit)
+    assert(shown == "5..20 (15 bytes)", "clamped end")
+    let low = span::clamp(source, 10)
+    let low_shown = span::describe(low)
+    assert(low_shown == "5..10 (5 bytes)", "clamped end lower")
+    let inside = expect_span(3, 7)
+    let untouched = span::clamp(inside, 20)
+    let untouched_shown = span::describe(untouched)
+    assert(untouched_shown == "3..7 (4 bytes)", "inside is untouched")
+    let negative = expect_span(0, 5)
+    let repaired = span::clamp(negative, 3)
+    let repaired_shown = span::describe(repaired)
+    assert(repaired_shown == "0..3 (3 bytes)", "overlong start")
+    let beyond = expect_span(20, 30)
+    let empty = span::clamp(beyond, 20)
+    let empty_shown = span::describe(empty)
+    assert(empty_shown == "20..20 (0 bytes)", "fully past the end")
+    let zero = span::clamp(source, -3)
+    let zero_shown = span::describe(zero)
+    assert(zero_shown == "0..0 (0 bytes)", "negative length is treated as zero")
+
+fn test_clamp_repairs_inversion():
+    let inverted = span::SourceSpan { start: 8, end: 2 }
+    let repaired = span::clamp(inverted, 10)
+    let shown = span::describe(repaired)
+    assert(shown == "2..8 (6 bytes)", "inverted span is ordered")
+
+fn test_offset_from():
+    let relative = expect_span(2, 5)
+    let absolute = span::offset_from(100, relative)
+    let shown = span::describe(absolute)
+    assert(shown == "102..105 (3 bytes)", "rebased span")
+    let zero_base = span::offset_from(0, relative)
+    let zero_shown = span::describe(zero_base)
+    assert(zero_shown == "2..5 (3 bytes)", "zero base is identity")
+    let empty = expect_span(0, 0)
+    let point = span::offset_from(5, empty)
+    let point_shown = span::describe(point)
+    assert(point_shown == "5..5 (0 bytes)", "rebased empty span")
+
+fn test_describe():
+    let source = expect_span(10, 20)
+    let shown = span::describe(source)
+    assert(shown == "10..20 (10 bytes)", "describe format")
+    let empty = expect_span(0, 0)
+    let empty_shown = span::describe(empty)
+    assert(empty_shown == "0..0 (0 bytes)", "describe empty")
+    let single = expect_span(0, 1)
+    let single_shown = span::describe(single)
+    assert(single_shown == "0..1 (1 bytes)", "describe single byte")
+
+fn main():
+    test_new()
+    test_contains()
+    test_contains_span()
+    test_merge()
+    test_overlap()
+    test_clamp()
+    test_clamp_repairs_inversion()
+    test_offset_from()
+    test_describe()
+    println("span tests passed")

@@ -1,0 +1,47 @@
+//! Canonical hex rendering of stable hashes.
+//!
+//! `fnv::hash_bytes` returns the 64-bit pattern as a signed `Int` (a pattern
+//! with the top bit set is negative). `to_hex` treats the `Int` as its 64-bit
+//! two's-complement pattern and prints all 16 digits, so the sign of the
+//! stored value never leaks into the textual form: the empty hash always
+//! renders as `cbf29ce484222325`.
+
+fn hex_digit(digit: Int) -> String:
+    match digit:
+        0: "0"
+        1: "1"
+        2: "2"
+        3: "3"
+        4: "4"
+        5: "5"
+        6: "6"
+        7: "7"
+        8: "8"
+        9: "9"
+        10: "a"
+        11: "b"
+        12: "c"
+        13: "d"
+        14: "e"
+        15: "f"
+        _: "?"
+
+/// Eight lowercase hex digits for a 32-bit limb in `[0, 2^32)`.
+fn hex32(value: Int) -> String:
+    var out = ""
+    var remaining = value
+    var i = 0
+    while i < 8:
+        out = hex_digit(remaining % 16) + out
+        remaining = remaining / 16
+        i = i + 1
+    out
+
+/// Render a stable hash as exactly 16 lowercase hex digits: the unsigned
+/// 64-bit pattern, most significant digit first. Accepts any `Int` and uses
+/// its low 64 bits.
+export fn to_hex(hash: Int) -> String:
+    let lo = ((hash % 4294967296) + 4294967296) % 4294967296
+    let rest = (hash - lo) / 4294967296
+    let hi = ((rest % 4294967296) + 4294967296) % 4294967296
+    hex32(hi) + hex32(lo)

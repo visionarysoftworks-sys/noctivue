@@ -1,0 +1,31 @@
+//! Allocator bounds: exhaustion is explicit, never a wrap-around.
+
+import id
+import source
+
+fn main():
+    let limit = source::max_value()
+    let exhausted = source::IdSource { kind: "widget", next: limit }
+    assert(source::is_exhausted(exhausted), "max value is exhausted")
+
+    let saturated = source::allocate(exhausted)
+    assert(id::value(saturated.id) == limit, "saturates at the max value")
+    assert(saturated.source.next == limit, "exhausted source does not advance")
+
+    match source::allocate_checked(exhausted):
+        Ok(_): panic("exhausted source must be rejected")
+        Err(e): assert(e.length > 0, "exhaustion message")
+
+    let negative = source::IdSource { kind: "widget", next: -1 }
+    assert(source::is_exhausted(negative), "negative next is exhausted")
+    let invalid = source::allocate(negative)
+    assert(!id::is_valid(invalid.id), "negative source yields an invalid id")
+
+    match source::allocate_checked(negative):
+        Ok(_): panic("negative source must be rejected")
+        Err(e): assert(e.length > 0, "negative source message")
+
+    let fresh = source::IdSource { kind: "widget", next: 0 }
+    match source::allocate_checked(fresh):
+        Ok(allocation): assert(id::is_valid(allocation.id), "fresh allocation is valid")
+        Err(e): panic("fresh source must allocate: {e}")

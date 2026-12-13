@@ -1,0 +1,58 @@
+//! Canonical keys: round-trips and rejection of malformed text.
+
+import id
+
+fn expect_ok(kind: String, value: Int) -> id::Id:
+    match id::from_int(kind, value):
+        Ok(parsed): parsed
+        Err(e): panic("expected a valid id: {e}")
+
+fn round_trip(item: id::Id):
+    let text = id::key(item)
+    match id::parse_key(text):
+        Ok(parsed): assert(id::equals(parsed, item), "round trip of {text}")
+        Err(e): panic("expected {text} to parse: {e}")
+
+fn main():
+    round_trip(id::root("widget"))
+    round_trip(id::root("user"))
+    round_trip(expect_ok("widget", 42))
+    round_trip(expect_ok("widget-é", 7))
+    round_trip(expect_ok("ns:sub", 9))
+
+    match id::parse_key("widget:42"):
+        Ok(parsed):
+            assert(id::value(parsed) == 42, "parsed value")
+            assert(id::kind(parsed) == "widget", "parsed kind")
+        Err(e): panic("expected widget:42 to parse: {e}")
+
+    // The last colon is the separator, so kinds may contain colons.
+    match id::parse_key("ns:sub:3"):
+        Ok(parsed):
+            assert(id::kind(parsed) == "ns:sub", "nested kind")
+            assert(id::value(parsed) == 3, "nested value")
+        Err(e): panic("expected ns:sub:3 to parse: {e}")
+
+    // The largest representable value parses; one past it does not.
+    round_trip(expect_ok("widget", id::max_value()))
+    match id::parse_key("widget:170141183460469231731687303715884105728"):
+        Ok(_): panic("out-of-range value must be rejected")
+        Err(e): assert(e.length > 0, "out-of-range message")
+
+    let malformed = [
+        "",
+        "widget",
+        ":1",
+        "widget:",
+        "widget:abc",
+        "widget:-1",
+        "widget:+1",
+        "widget:007",
+        "widget: 1",
+        "widget:1 ",
+        "widget:999999999999999999999999999999999999999999"
+    ]
+    for text in malformed:
+        match id::parse_key(text):
+            Ok(_): panic("expected `{text}` to be rejected")
+            Err(e): assert(e.length > 0, "message for `{text}`")

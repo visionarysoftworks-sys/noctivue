@@ -1,0 +1,61 @@
+//! Stable rendering: `describe`, `provenance`, and `fields`.
+
+import build_info
+import format
+
+fn expect_ok(value: Result<build_info::BuildInfo, String>) -> build_info::BuildInfo:
+    match value:
+        Ok(info): info
+        Err(e): panic("expected build info: {e}")
+
+fn main():
+    let info = expect_ok(build_info::from_inputs(
+        "demo",
+        "1.2.3",
+        "abc1234",
+        "x86_64-unknown-linux-gnu",
+        true,
+        "debug"
+    ))
+    assert(
+        format::describe(info) == "demo@1.2.3 (x86_64-unknown-linux-gnu, abc1234, dirty)",
+        "describe renders name@version (target, commit, dirty)"
+    )
+    assert(
+        format::provenance(info) == "package_name=demo; package_version=1.2.3; commit=abc1234; target=x86_64-unknown-linux-gnu; dirty=dirty; profile=debug",
+        "provenance renders every field in order"
+    )
+
+    let clean = expect_ok(build_info::from_inputs(
+        "demo",
+        "1.2.3",
+        "abc1234",
+        "x86_64-unknown-linux-gnu",
+        false,
+        "release"
+    ))
+    assert(
+        format::describe(clean) == "demo@1.2.3 (x86_64-unknown-linux-gnu, abc1234, clean)",
+        "clean tree renders clean"
+    )
+
+    // An unrecorded record renders explicit markers, not empty slots.
+    let unknown = build_info::unknown()
+    assert(
+        format::describe(unknown) == "unknown@unknown (unknown, unknown, clean)",
+        "unknown record is fully labeled"
+    )
+    assert(
+        format::provenance(unknown) == "package_name=unknown; package_version=unknown; commit=unknown; target=unknown; dirty=clean; profile=unknown",
+        "unknown provenance is fully labeled"
+    )
+
+    // Field names are the record's declaration order.
+    let names = format::fields()
+    assert(names.length == 6, "six fields")
+    assert(names[0] == "package_name", "field 0")
+    assert(names[1] == "package_version", "field 1")
+    assert(names[2] == "commit", "field 2")
+    assert(names[3] == "target", "field 3")
+    assert(names[4] == "dirty", "field 4")
+    assert(names[5] == "profile", "field 5")

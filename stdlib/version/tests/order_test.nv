@@ -1,0 +1,127 @@
+//! Precedence contract: the four SemVer rules, antisymmetry, and the
+//! equality relation that ignores build metadata.
+
+import order
+import version_core
+
+fn parse_or_panic(text: String) -> version_core::Version:
+    match version_core::parse(text):
+        Ok(v): v
+        Err(e): panic("expected {text} to parse: {e}")
+
+fn check_cmp(a: String, b: String, want: Int):
+    let va = parse_or_panic(a)
+    let vb = parse_or_panic(b)
+    let forward = order::compare(va, vb)
+    assert(forward == want, "compare({a}, {b}) should be {want}")
+    let flipped = 0 - want
+    let backward = order::compare(vb, va)
+    assert(backward == flipped, "compare must be antisymmetric on ({a}, {b})")
+
+fn check_before(a: String, b: String):
+    check_cmp(a, b, 0 - 1)
+    let va = parse_or_panic(a)
+    let vb = parse_or_panic(b)
+    assert(order::before(va, vb), "before({a}, {b})")
+    assert(order::after(vb, va), "after is the mirror of ({a}, {b})")
+    assert(!order::equals(va, vb), "not equal ({a}, {b})")
+
+fn check_equals(a: String, b: String):
+    let va = parse_or_panic(a)
+    let vb = parse_or_panic(b)
+    assert(order::equals(va, vb), "equals({a}, {b})")
+    let c = order::compare(va, vb)
+    assert(c == 0, "compare({a}, {b}) should be 0, was {c}")
+
+fn test_core_order():
+    check_cmp("1.0.0", "1.0.0", 0)
+    check_cmp("1.0.0", "1.0.1", 0 - 1)
+    check_cmp("1.0.1", "1.0.0", 1)
+    check_cmp("1.0.0", "1.1.0", 0 - 1)
+    check_cmp("2.0.0", "1.99.99", 1)
+    check_cmp("0.9.9", "1.0.0", 0 - 1)
+    println("core order: ok")
+
+fn test_rule_1():
+    // The numeric core decides before anything about suffixes.
+    check_before("1.0.0-alpha", "1.0.0-beta")
+    check_before("1.0.0", "1.0.1-alpha")
+    check_before("1.0.0-alpha", "1.0.1")
+    check_cmp("1.0.1-alpha", "1.0.0", 1)
+    check_cmp("2.0.0", "1.9.9-rc.1", 1)
+    println("rule 1 (core first): ok")
+
+fn test_rule_2():
+    // A pre-release precedes the release it is a candidate for.
+    check_before("1.0.0-alpha", "1.0.0")
+    check_before("1.0.0-rc.1", "1.0.0")
+    check_before("0.0.4", "1.0.0")
+    println("rule 2 (pre-release is lower): ok")
+
+fn test_rule_3_chain():
+    // The canonical chain from the SemVer specification, in order.
+    check_before("1.0.0-alpha", "1.0.0-alpha.1")
+    check_before("1.0.0-alpha.1", "1.0.0-alpha.beta")
+    check_before("1.0.0-alpha.beta", "1.0.0-beta")
+    check_before("1.0.0-beta", "1.0.0-beta.2")
+    check_before("1.0.0-beta.2", "1.0.0-beta.11")
+    check_before("1.0.0-beta.11", "1.0.0-rc.1")
+    check_before("1.0.0-rc.1", "1.0.0")
+    check_cmp("1.0.0-alpha.1", "1.0.0-alpha.1", 0)
+    println("rule 3a (the spec chain): ok")
+
+fn test_rule_3_numeric():
+    // Numeric identifiers compare NUMERICALLY, so 2 precedes 11 where a
+    // text compare would put "11" first. A numeric identifier always
+    // ranks below an alphanumeric one.
+    check_before("1.0.0-2", "1.0.0-11")
+    check_before("1.0.0-1", "1.0.0-2")
+    check_before("1.0.0-9", "1.0.0-10")
+    check_before("1.0.0-1", "1.0.0-alpha")
+    check_before("1.0.0-9", "1.0.0-A")
+    println("rule 3b (numeric fields): ok")
+
+fn test_rule_3_alphanumeric():
+    check_before("1.0.0-A", "1.0.0-a")
+    check_before("1.0.0-alpha", "1.0.0-beta")
+    // A hyphen-only identifier is legal but NOT numeric, so it outranks
+    // every digit despite sorting lowest in ASCII order.
+    check_before("1.0.0-0", "1.0.0--")
+    check_before("1.0.0--", "1.0.0-A")
+    check_cmp("1.0.0-a-b", "1.0.0-a-b", 0)
+    println("rule 3c (alphanumeric fields): ok")
+
+fn test_rule_3_field_count():
+    // More fields is HIGHER precedence when all preceding ones are equal.
+    check_before("1.0.0-alpha", "1.0.0-alpha.1")
+    check_before("1.0.0-rc.1", "1.0.0-rc.1.2")
+    check_before("1.0.0-rc.1.2", "1.0.0-rc.1.2.3")
+    // The first difference decides; later fields never get a say.
+    check_cmp("1.0.0-alpha.99", "1.0.0-beta.1", 0 - 1)
+    check_cmp("1.0.0-1.9", "1.0.0-2.0", 0 - 1)
+    println("rule 3d (field count): ok")
+
+fn test_rule_4():
+    // Build metadata is IGNORED in precedence, entirely.
+    check_cmp("1.0.0+build", "1.0.0", 0)
+    check_cmp("1.0.0+a", "1.0.0+b", 0)
+    check_cmp("1.0.0+build", "1.0.0+build.2", 0)
+    check_cmp("1.0.0-rc.1+build", "1.0.0-rc.1", 0)
+    check_cmp("1.0.0+build", "1.0.1", 0 - 1)
+    check_cmp("1.0.0+build", "1.0.0-rc.1", 1)
+    check_equals("1.0.0+a", "1.0.0+b")
+    // Ignored does not mean identical: the spelling still carries it.
+    let v = parse_or_panic("1.0.0+a")
+    assert(v.build == "a", "build is retained")
+    println("rule 4 (build ignored): ok")
+
+fn main():
+    test_core_order()
+    test_rule_1()
+    test_rule_2()
+    test_rule_3_chain()
+    test_rule_3_numeric()
+    test_rule_3_alphanumeric()
+    test_rule_3_field_count()
+    test_rule_4()
+    println("order tests passed")

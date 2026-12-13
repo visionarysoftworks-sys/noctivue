@@ -1,0 +1,73 @@
+//! Byte swapping without bitwise operators.
+//!
+//! The language has no `&`, `|`, `^` or `<<`, so bytes are extracted with
+//! arithmetic: floor division by 256 walks toward the most significant byte,
+//! and `% 256` (normalized to `0..=255`) reads it. For negative values this
+//! reproduces the two's complement representation exactly.
+//!
+//! `swap16` / `swap32` reverse the low 16 / 32 bits and return the unsigned
+//! result (always representable). `swap64` reverses all 64 bits and returns
+//! the signed `Int` with that bit pattern, so it is a total involution:
+//! `swap64(swap64(x)) == x` for every `Int`.
+
+/// Smallest representable `Int` (-2^63).
+fn min_int() -> Int:
+    -9223372036854775807 - 1
+
+/// 2^55, the split between the positive and negative halves of 64 bits.
+fn two_pow_55() -> Int:
+    36028797018963968
+
+/// Floor division by 256, so negative values keep their two's complement
+/// bytes instead of truncating toward zero.
+fn floor_div_256(value: Int) -> Int:
+    if value >= 0:
+        value / 256
+    else:
+        (value - 255) / 256
+
+/// Unsigned byte `index` (0 = least significant) of the 64-bit two's
+/// complement representation of `value`.
+fn byte_at(value: Int, index: Int) -> Int:
+    var shifted = value
+    var i = 0
+    while i < index:
+        shifted = floor_div_256(shifted)
+        i = i + 1
+    let byte = shifted % 256
+    if byte < 0:
+        byte + 256
+    else:
+        byte
+
+/// Reverse the low 16 bits; the result is in `0..=65535`.
+export fn swap16(value: Int) -> Int:
+    let b0 = byte_at(value, 0)
+    let b1 = byte_at(value, 1)
+    b1 + b0 * 256
+
+/// Reverse the low 32 bits; the result is in `0..=4294967295`.
+export fn swap32(value: Int) -> Int:
+    let b0 = byte_at(value, 0)
+    let b1 = byte_at(value, 1)
+    let b2 = byte_at(value, 2)
+    let b3 = byte_at(value, 3)
+    b3 + b2 * 256 + b1 * 65536 + b0 * 16777216
+
+/// Reverse all 64 bits, returning the signed interpretation of the result.
+///
+/// The top seven reversed bytes are accumulated (`acc`). If `acc >= 2^55`
+/// the unsigned value has the top bit set, so the signed result is
+/// `(acc - 2^55) * 256 + last + min_int`; otherwise it is the plain
+/// `acc * 256 + last`. Both branches are proven in range by construction.
+export fn swap64(value: Int) -> Int:
+    var acc = byte_at(value, 0)
+    var i = 1
+    while i < 7:
+        acc = acc * 256 + byte_at(value, i)
+        i = i + 1
+    let last = byte_at(value, 7)
+    if acc >= two_pow_55():
+        (acc - two_pow_55()) * 256 + last + min_int()
+    else:
+        acc * 256 + last

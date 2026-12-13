@@ -1,0 +1,128 @@
+//! Requirement contract: exact pins, caret ranges (including the
+//! pre-1.0 and 0.0.x rules), pre-release admission, and requirement
+//! spelling.
+
+import requirement
+import version_core
+
+fn parse_or_panic(text: String) -> version_core::Version:
+    match version_core::parse(text):
+        Ok(v): v
+        Err(e): panic("expected {text} to parse: {e}")
+
+fn req_or_panic(text: String) -> requirement::VersionReq:
+    match requirement::parse_requirement(text):
+        Ok(r): r
+        Err(e): panic("expected `{text}` to parse: {e}")
+
+fn check_satisfied(req: String, ver: String, want: Bool):
+    let r = req_or_panic(req)
+    let v = parse_or_panic(ver)
+    let got = requirement::satisfies(v, r)
+    if want:
+        assert(got, "`{ver}` should satisfy `{req}`")
+    else:
+        assert(!got, "`{ver}` should NOT satisfy `{req}`")
+
+fn check_req_err(text: String):
+    match requirement::parse_requirement(text):
+        Ok(r):
+            let rendered = requirement::requirement_render(r)
+            assert(false, "expected `{text}` to be rejected, got {rendered}")
+        Err(_):
+            assert(true, "rejected as expected")
+
+fn test_exact():
+    check_satisfied("=1.2.3", "1.2.3", true)
+    check_satisfied("=1.2.3", "1.2.4", false)
+    check_satisfied("=1.2.3", "1.2.2", false)
+    check_satisfied("=0.0.1", "0.0.1", true)
+    check_satisfied("=0.0.1", "0.0.2", false)
+    // Build metadata is ignored by precedence equality; a pre-release is
+    // not.
+    check_satisfied("=1.2.3", "1.2.3+build", true)
+    check_satisfied("=1.2.3", "1.2.3-rc.1", false)
+    check_satisfied("=1.2.3-rc.1", "1.2.3-rc.1", true)
+    check_satisfied("=1.2.3-rc.1", "1.2.3", false)
+    println("exact: ok")
+
+fn test_caret_major():
+    check_satisfied("^1.2.3", "1.2.3", true)
+    check_satisfied("^1.2.3", "1.9.0", true)
+    check_satisfied("^1.2.3", "1.2.2", false)
+    check_satisfied("^1.2.3", "2.0.0", false)
+    check_satisfied("^1.2.3", "0.9.9", false)
+    // A bare version is caret, matching the manifest spelling.
+    check_satisfied("1.2.3", "1.5.0", true)
+    check_satisfied("1.2.3", "2.0.0", false)
+    // Build metadata does not change admission.
+    check_satisfied("^1.2.3", "1.5.0+build", true)
+    println("caret major: ok")
+
+fn test_caret_minor():
+    check_satisfied("^0.2.3", "0.2.3", true)
+    check_satisfied("^0.2.3", "0.2.9", true)
+    check_satisfied("^0.2.3", "0.3.0", false)
+    check_satisfied("^0.2.3", "0.2.2", false)
+    check_satisfied("^0.2.0", "0.2.9", true)
+    println("caret minor: ok")
+
+fn test_caret_patch():
+    // 0.0.x: the patch is the ceiling, so ^0.0.1 is exactly 0.0.1.
+    check_satisfied("^0.0.1", "0.0.1", true)
+    check_satisfied("^0.0.1", "0.0.2", false)
+    check_satisfied("^0.0.1", "0.0.0", false)
+    check_satisfied("^0.0.1", "0.0.1+build", true)
+    check_satisfied("^0.0.0", "0.0.0", true)
+    check_satisfied("^0.0.0", "0.0.1", false)
+    println("caret patch: ok")
+
+fn test_caret_prerelease():
+    // A pre-release candidate only enters a caret range when the base is
+    // itself a pre-release ON THE SAME CORE.
+    check_satisfied("^1.2.3", "1.5.0-rc.1", false)
+    check_satisfied("^1.2.3", "2.0.0-rc.1", false)
+    check_satisfied("^1.2.3-rc.1", "1.2.3-rc.2", true)
+    check_satisfied("^1.2.3-rc.1", "1.2.3", true)
+    check_satisfied("^1.2.3-rc.1", "1.3.0-rc.1", false)
+    check_satisfied("^1.2.3-rc.1", "1.3.0", true)
+    check_satisfied("^0.0.1", "0.0.1-rc.1", false)
+    check_satisfied("^0.0.1", "0.0.2-rc.1", false)
+    check_satisfied("^0.0.1-rc.1", "0.0.1-rc.2", true)
+    check_satisfied("^0.0.1-rc.1", "0.0.1", true)
+    check_satisfied("^0.0.1-rc.1", "0.0.2-rc.1", false)
+    println("caret pre-release: ok")
+
+fn test_spelling():
+    check_req_err("")
+    check_req_err("=")
+    check_req_err("^")
+    check_req_err(">=1.0.0")
+    check_req_err("~1.0.0")
+    check_req_err("1.2")
+    check_req_err("1.2.3 2.0.0")
+    check_req_err("=x.y.z")
+    let exact = req_or_panic("=1.2.3")
+    let exact_text = requirement::requirement_render(exact)
+    assert(exact_text == "=1.2.3", "exact renders with =")
+    let caret = req_or_panic("1.2.3")
+    let caret_text = requirement::requirement_render(caret)
+    assert(caret_text == "^1.2.3", "bare renders as explicit caret")
+    println("spelling: ok")
+
+fn test_unknown_kind():
+    let v = parse_or_panic("1.2.3")
+    let r = requirement::VersionReq { kind: "~", version: v }
+    let got = requirement::satisfies(v, r)
+    assert(!got, "unknown kind is false, never a silent match")
+    println("unknown kind: ok")
+
+fn main():
+    test_exact()
+    test_caret_major()
+    test_caret_minor()
+    test_caret_patch()
+    test_caret_prerelease()
+    test_spelling()
+    test_unknown_kind()
+    println("requirement tests passed")

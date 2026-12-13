@@ -1,0 +1,51 @@
+//! Minimal `version` usage: parse, render, compare, satisfy, bump.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import bump
+import compatibility
+import order
+import requirement
+import version_core
+
+fn parse_or_panic(text: String) -> version_core::Version:
+    match version_core::parse(text):
+        Ok(v): v
+        Err(e): panic("expected {text} to parse: {e}")
+
+fn show(text: String):
+    match version_core::parse(text):
+        Ok(v):
+            let rendered = version_core::render(v)
+            println("parsed {text} -> {rendered}")
+        Err(e):
+            println("rejected {text}: {e}")
+
+fn show_req(req_text: String, ver_text: String):
+    match requirement::parse_requirement(req_text):
+        Ok(req):
+            let v = parse_or_panic(ver_text)
+            let ok = requirement::satisfies(v, req)
+            println("{ver_text} satisfies {req_text}: {ok}")
+        Err(e):
+            println("bad requirement {req_text}: {e}")
+
+fn main():
+    show("1.2.3")
+    show("2.0.0-rc.1+build.7")
+    show("01.2.3")
+
+    let a = parse_or_panic("1.2.3")
+    let b = parse_or_panic("1.10.0")
+    let c = order::compare(a, b)
+    println("compare 1.2.3 vs 1.10.0: {c}")
+    let same_line = compatibility::is_compatible(a, b)
+    println("compatible 1.2.3 vs 1.10.0: {same_line}")
+
+    let next = bump::bump_minor(a)
+    let next_text = version_core::render(next)
+    println("bump_minor(1.2.3) = {next_text}")
+
+    show_req("^1.2.3", "1.9.0")
+    show_req("^1.2.3", "2.0.0")
+    show_req("^0.0.1", "0.0.2")
+    show_req("=1.2.3", "1.2.3+build")

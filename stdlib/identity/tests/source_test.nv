@@ -1,0 +1,46 @@
+//! Explicit allocation: uniqueness, determinism, and independence.
+
+import id
+import source
+
+fn expect_source(kind: String) -> source::IdSource:
+    match source::source(kind):
+        Ok(src): src
+        Err(e): panic("expected a source: {e}")
+
+fn main():
+    let first_source = expect_source("widget")
+    let first = source::allocate(first_source)
+    let second = source::allocate(first.source)
+    let third = source::allocate(second.source)
+
+    assert(id::value(first.id) == 0, "first allocation starts at zero")
+    assert(id::value(second.id) == 1, "second allocation advances")
+    assert(id::value(third.id) == 2, "third allocation advances")
+    assert(id::kind(first.id) == "widget", "allocated kind")
+
+    assert(!id::equals(first.id, second.id), "allocations are unique")
+    assert(!id::equals(second.id, third.id), "allocations stay unique")
+
+    assert(first.source.next == 1, "source advanced once")
+    assert(second.source.next == 2, "source advanced twice")
+
+    // Determinism: an independent source with the same kind produces the
+    // same sequence. There is no global counter to perturb it.
+    let independent = expect_source("widget")
+    let independent_first = source::allocate(independent)
+    assert(id::equals(first.id, independent_first.id), "same kind, same sequence")
+
+    // Domains do not share a counter: a different kind starts at zero.
+    let users = expect_source("user")
+    let user_first = source::allocate(users)
+    assert(id::value(user_first.id) == 0, "each kind starts at zero")
+    assert(!id::equals(first.id, user_first.id), "domains are distinct")
+
+    // The first source is unaffected by the others.
+    let fourth = source::allocate(third.source)
+    assert(id::value(fourth.id) == 3, "first sequence keeps advancing")
+
+    match source::source(""):
+        Ok(_): panic("empty kind must be rejected")
+        Err(e): assert(e.length > 0, "empty kind message")

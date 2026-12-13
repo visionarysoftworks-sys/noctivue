@@ -1,0 +1,264 @@
+//! Deterministic FNV-1a 64-bit hashing for cache keys, lockfile-ish identity
+//! and tests. This is NOT cryptography: it is fast, stable and reproducible,
+//! and it must never be used for passwords, signatures or authentication.
+//!
+//! ## Algorithm (id `fnv1a64`)
+//!
+//! FNV-1a 64 processes a byte stream:
+//!
+//! - offset basis: `0xcbf29ce484222325`
+//! - prime: `0x100000001b3`
+//! - for each byte `b`: `hash = (hash XOR b) * prime mod 2^64`
+//!
+//! The result is the 64-bit pattern, returned as a signed `Int`: a pattern
+//! with the top bit set is negative (two's complement). `hex::to_hex`
+//! renders the same pattern as 16 lowercase hex digits, so the sign is a
+//! storage detail, not an identity: `equals` compares patterns.
+//!
+//! ## Stability guarantee
+//!
+//! For a fixed algorithm id, the mapping from input to 64-bit pattern is
+//! frozen. Changing the offset basis, the prime, the byte order of
+//! `hash_int`, the char encoding of `hash_string`, or the `combine` /
+//! `hash_list` folds is a breaking change and MUST bump
+//! [`algorithm_id`]. The known-answer vectors in `tests/vectors_test.nv`
+//! are hard-coded so such a change fails loudly.
+//!
+//! ## Overflow safety
+//!
+//! `Int` overflow is not guaranteed to wrap, so the 64-bit state is kept as
+//! two 32-bit limbs (`FnvState.hi` / `FnvState.lo`) and every operation is
+//! bounded: a 32x32 product is split into 16-bit limbs, and the FNV prime
+//! `0x100000001b3` is applied as `lo * 0x1b3 + (hi * 0x1b3 + lo * 0x100) *
+//! 2^32`. Every intermediate is below `2^42`, so the code is exact on both
+//! the 64-bit native backend and the wider interpreter.
+//!
+//! ## Input encodings
+//!
+//! - `hash_bytes`: each element is reduced to its low byte (floor modulo
+//!   256), so `-1` and `255` hash the same.
+//! - `hash_string`: chars are encoded to bytes first. ASCII (U+0000..U+007F)
+//!   is exactly its UTF-8 byte, so ASCII strings match the canonical FNV-1a
+//!   vectors. Non-ASCII chars (U+0080+) become `0xFE` followed by a code
+//!   point range bucket: the language has no `Char -> Int` conversion, so
+//!   the exact code point is not observable; chars in one bucket collide.
+//!   This is documented, deterministic, and independent of any locale.
+//! - `hash_int`: the 8 low bytes of the two's-complement representation,
+//!   least significant byte first.
+//! - `combine(a, b)`: FNV-1a over the 16 bytes of `a` then `b` (same
+//!   little-endian encoding), so it is order-sensitive.
+//! - `hash_list`: `empty_hash()` folded with `combine(h, hash_int(v))` in
+//!   order.
+
+/// Internal 64-bit hash state as two 32-bit limbs, both in `[0, 2^32)`.
+struct FnvState:
+    hi: Int
+    lo: Int
+
+/// Internal 32x32 -> 64-bit product as two 32-bit limbs.
+struct Mul32:
+    hi: Int
+    lo: Int
+
+/// Documented algorithm id. Stable hashes are only comparable when the id
+/// matches; a change here means previously stored hashes are invalid.
+export fn algorithm_id() -> String:
+    "fnv1a64"
+
+/// Human-readable alias of [`algorithm_id`].
+export fn algorithm_name() -> String:
+    "fnv1a64"
+
+/// The offset basis as a finished hash: FNV-1a of the empty byte stream.
+export fn empty_hash() -> Int:
+    fnv_finish(fnv_offset())
+
+/// Pattern equality. Two hashes are equal only if their 64-bit patterns are
+/// equal; this is plain `Int` equality (the sign is part of the pattern).
+export fn equals(a: Int, b: Int) -> Bool:
+    a == b
+
+/// Hash a byte sequence with FNV-1a 64. Each element is masked to its low
+/// byte, so any `Int` is accepted.
+export fn hash_bytes(bytes: [Int]) -> Int:
+    var s = fnv_offset()
+    for byte in bytes:
+        s = fnv_update(s, byte)
+    fnv_finish(s)
+
+/// Hash text with FNV-1a 64 over the documented char encoding: ASCII chars
+/// contribute their UTF-8 byte, non-ASCII chars contribute `0xFE` plus a
+/// code point range bucket.
+export fn hash_string(text: String) -> Int:
+    var s = fnv_offset()
+    for c in text:
+        let code = ascii_code(c)
+        if code >= 0:
+            s = fnv_update(s, code)
+        else:
+            s = fnv_update(s, 254)
+            s = fnv_update(s, unicode_bucket(c))
+    fnv_finish(s)
+
+/// Hash an `Int`: the 8 low bytes of its two's-complement representation,
+/// least significant byte first.
+export fn hash_int(value: Int) -> Int:
+    fnv_finish(int_bytes_into(fnv_offset(), value))
+
+/// Order-sensitive mix of two hashes: FNV-1a over the 16 bytes of `a` then
+/// `b`, each in the [`hash_int`] little-endian encoding. `combine(a, b)` is
+/// not `combine(b, a)`.
+export fn combine(a: Int, b: Int) -> Int:
+    let after_a = int_bytes_into(fnv_offset(), a)
+    fnv_finish(int_bytes_into(after_a, b))
+
+/// Hash a list of `Int` values in order: `empty_hash()` folded with
+/// `combine(h, hash_int(value))`. `hash_list([])` is `empty_hash()`, and
+/// `[1, 2]` differs from `[2, 1]`.
+export fn hash_list(values: [Int]) -> Int:
+    var h = empty_hash()
+    for value in values:
+        h = combine(h, hash_int(value))
+    h
+
+// ── 64-bit state ───────────────────────────────────────────────────────────
+
+fn fnv_offset() -> FnvState:
+    FnvState { hi: 3421674724, lo: 2216829733 }
+
+/// One FNV-1a step: XOR the low byte, then multiply by `0x100000001b3`.
+fn fnv_update(s: FnvState, byte: Int) -> FnvState:
+    var hi = s.hi
+    var lo = s.lo
+    let b = byte_value(byte)
+    let low = lo % 256
+    let target = xor_byte(low, b)
+    lo = lo + target - low
+    if lo < 0:
+        lo = lo + 4294967296
+        hi = (hi + 4294967295) % 4294967296
+    else:
+        if lo >= 4294967296:
+            lo = lo - 4294967296
+            hi = (hi + 1) % 4294967296
+    let product = mul32(lo, 435)
+    let next_hi = (product.hi + hi * 435 + lo * 256) % 4294967296
+    FnvState { hi: next_hi, lo: product.lo }
+
+/// Join two 32-bit limbs into the documented signed `Int` (two's complement).
+fn fnv_finish(s: FnvState) -> Int:
+    if s.hi >= 2147483648:
+        (s.hi - 4294967296) * 4294967296 + s.lo
+    else:
+        s.hi * 4294967296 + s.lo
+
+/// 32x32 -> 64-bit product, exact with 16-bit limbs.
+fn mul32(a: Int, b: Int) -> Mul32:
+    let a0 = a % 65536
+    let a1 = a / 65536
+    let b0 = b % 65536
+    let b1 = b / 65536
+    let p0 = a0 * b0
+    let p1 = a0 * b1 + a1 * b0
+    let p2 = a1 * b1
+    let mid = p0 + (p1 % 65536) * 65536
+    let lo = mid % 4294967296
+    let carry = mid / 4294967296
+    let hi = (p2 + p1 / 65536 + carry) % 4294967296
+    Mul32 { hi: hi, lo: lo }
+
+/// XOR of two byte values (`0..255`), bit by bit: the language has no
+/// bitwise operators.
+fn xor_byte(x: Int, y: Int) -> Int:
+    var result = 0
+    var bit = 1
+    var a = x
+    var b = y
+    var i = 0
+    while i < 8:
+        if a % 2 != b % 2:
+            result = result + bit
+        a = a / 2
+        b = b / 2
+        bit = bit * 2
+        i = i + 1
+    result
+
+/// Low byte of `value`: floor modulo 256, so negatives map into `0..255`.
+fn byte_value(value: Int) -> Int:
+    let remainder = value % 256
+    if remainder < 0:
+        remainder + 256
+    else:
+        remainder
+
+/// Feed the 8 low bytes of `value` (little-endian) into `start`.
+fn int_bytes_into(start: FnvState, value: Int) -> FnvState:
+    var s = start
+    var remaining = value
+    var i = 0
+    while i < 8:
+        let b = byte_value(remaining)
+        s = fnv_update(s, b)
+        remaining = (remaining - b) / 256
+        i = i + 1
+    s
+
+// ── Char encoding (no Char -> Int conversion in the language) ──────────────
+
+/// ASCII code of `c`, or `-1` when `c` is outside U+0000..U+007F. The table
+/// is exactly one char per code point, in code point order.
+fn ascii_code(c: Char) -> Int:
+    let table = "\u{0}\u{1}\u{2}\u{3}\u{4}\u{5}\u{6}\u{7}\u{8}\u{9}\u{a}\u{b}\u{c}\u{d}\u{e}\u{f}\u{10}\u{11}\u{12}\u{13}\u{14}\u{15}\u{16}\u{17}\u{18}\u{19}\u{1a}\u{1b}\u{1c}\u{1d}\u{1e}\u{1f} !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz\{|\}~\u{7f}"
+    var code = 0 - 1
+    var i = 0
+    for t in table:
+        if t == c:
+            code = i
+        i = i + 1
+    code
+
+/// Code point range bucket for a non-ASCII char. Boundaries are powers of
+/// two between U+0080 and U+10FFFF, so the bucket is deterministic and
+/// monotone in the code point.
+fn unicode_bucket(c: Char) -> Int:
+    if c < '\u{100}':
+        0
+    else:
+        if c < '\u{200}':
+            1
+        else:
+            if c < '\u{400}':
+                2
+            else:
+                if c < '\u{800}':
+                    3
+                else:
+                    if c < '\u{1000}':
+                        4
+                    else:
+                        if c < '\u{2000}':
+                            5
+                        else:
+                            if c < '\u{4000}':
+                                6
+                            else:
+                                if c < '\u{8000}':
+                                    7
+                                else:
+                                    if c < '\u{10000}':
+                                        8
+                                    else:
+                                        if c < '\u{20000}':
+                                            9
+                                        else:
+                                            if c < '\u{40000}':
+                                                10
+                                            else:
+                                                if c < '\u{80000}':
+                                                    11
+                                                else:
+                                                    if c < '\u{100000}':
+                                                        12
+                                                    else:
+                                                        13

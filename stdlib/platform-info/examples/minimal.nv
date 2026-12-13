@@ -1,0 +1,27 @@
+//! Minimal platform-info usage: declare facts, describe them, read the host.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import api
+import host
+import info
+
+fn main():
+    let name = api::package_name()
+    let priority = api::package_priority()
+    println("{name} - {priority}")
+
+    let win_text = info::describe(info::windows())
+    println("declared windows: {win_text}")
+    let unknown_text = info::describe(info::unknown())
+    println("explicit unknown: {unknown_text}")
+
+    let targets = info::supported_targets()
+    for target in targets:
+        println("modeled target: {target}")
+
+    match host::host_from_env():
+        Ok(current):
+            let host_text = info::describe(current)
+            println("environment host: {host_text}")
+        Err(e):
+            println("environment host unavailable: {e}")
