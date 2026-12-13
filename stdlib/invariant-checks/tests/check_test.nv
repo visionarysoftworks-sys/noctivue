@@ -1,0 +1,52 @@
+//! Batch checking keeps every violation, in input order.
+
+import checks
+import invariants
+
+fn expect(result: Result<invariants::Invariant, String>) -> invariants::Invariant:
+    match result:
+        Ok(value): value
+        Err(e): panic("unexpected error: {e}")
+
+fn test_check_all_keeps_every_violation():
+    let values = [
+        expect(invariants::invariant("a", true)),
+        expect(invariants::invariant("b", false)),
+        expect(invariants::invariant("c", false)),
+        expect(invariants::invariant("d", true))
+    ]
+    let found = checks::check_all(values)
+    assert(found.length == 2, "both failures kept")
+    assert(found[0].name == "b", "first failure in input order")
+    assert(found[1].name == "c", "second failure in input order")
+
+fn test_clean_batch():
+    let values = [
+        expect(invariants::invariant("a", true)),
+        expect(invariants::invariant("b", true))
+    ]
+    assert(checks::check_all(values).length == 0, "no violations")
+    assert(checks::is_valid(values), "clean batch is valid")
+    assert(checks::violation_count(values) == 0, "clean count is zero")
+
+fn test_dirty_batch():
+    let values = [
+        expect(invariants::invariant("a", false)),
+        expect(invariants::invariant("b", true)),
+        expect(invariants::invariant("c", false))
+    ]
+    assert(checks::is_valid(values) == false, "dirty batch is invalid")
+    assert(checks::violation_count(values) == 2, "two violations counted")
+
+fn test_empty_batch():
+    let empty: [invariants::Invariant] = []
+    assert(checks::check_all(empty).length == 0, "no violations")
+    assert(checks::is_valid(empty), "empty batch is valid")
+    assert(checks::violation_count(empty) == 0, "empty count is zero")
+
+fn main():
+    test_check_all_keeps_every_violation()
+    test_clean_batch()
+    test_dirty_batch()
+    test_empty_batch()
+    println("check tests passed")

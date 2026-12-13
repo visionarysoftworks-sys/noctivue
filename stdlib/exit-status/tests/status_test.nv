@@ -1,0 +1,111 @@
+//! ExitStatus values: construction, range validation, accessors, equality.
+
+import status
+
+fn expect_failure(exit_code: Int) -> status::ExitStatus:
+    match status::failure(exit_code):
+        Ok(value): value
+        Err(e): panic("expected failure({exit_code}): {e}")
+
+fn expect_signaled(signal_number: Int) -> status::ExitStatus:
+    match status::signaled(signal_number):
+        Ok(value): value
+        Err(e): panic("expected signaled({signal_number}): {e}")
+
+fn test_predicates():
+    assert(status::is_success(status::success()), "success is success")
+    assert(!status::is_failure(status::success()), "success is not failure")
+    assert(!status::is_signaled(status::success()), "success is not signaled")
+
+    assert(status::is_failure(expect_failure(3)), "failure is failure")
+    assert(!status::is_success(expect_failure(3)), "failure is not success")
+    assert(!status::is_signaled(expect_failure(3)), "failure is not signaled")
+
+    assert(status::is_signaled(expect_signaled(9)), "signaled is signaled")
+    assert(!status::is_success(expect_signaled(9)), "signaled is not success")
+    assert(!status::is_failure(expect_signaled(9)), "signaled is not failure")
+    println("predicates: ok")
+
+fn test_failure_range():
+    assert(status::is_failure(expect_failure(0)), "zero is representable")
+    assert(status::is_failure(expect_failure(255)), "255 is the upper bound")
+
+    match status::failure(-1):
+        Ok(_): assert(false, "negative exit code must be rejected")
+        Err(e): assert(e.length > 0, "negative exit code message")
+
+    match status::failure(256):
+        Ok(_): assert(false, "exit code 256 must be rejected")
+        Err(e): assert(e.length > 0, "exit code 256 message")
+    println("failure range: ok")
+
+fn test_signal_range():
+    match status::signaled(0):
+        Ok(_): assert(false, "signal 0 must be rejected")
+        Err(e): assert(e.length > 0, "signal 0 message")
+
+    match status::signaled(-1):
+        Ok(_): assert(false, "negative signal must be rejected")
+        Err(e): assert(e.length > 0, "negative signal message")
+    println("signal range: ok")
+
+fn test_from_code():
+    assert(status::is_success(status::from_code(0)), "from_code(0) is success")
+    assert(status::is_failure(status::from_code(1)), "from_code(1) is failure")
+    assert(status::is_failure(status::from_code(255)), "from_code(255) is failure")
+    assert(status::is_failure(status::from_code(300)), "wide codes are kept")
+    assert(status::is_failure(status::from_code(-1)), "negative codes are kept")
+
+    match status::code(status::from_code(42)):
+        Some(exit_code): assert(exit_code == 42, "from_code keeps the code")
+        None: assert(false, "from_code(42) has a code")
+    println("from_code: ok")
+
+fn test_code():
+    match status::code(status::success()):
+        Some(exit_code): assert(exit_code == 0, "success code is zero")
+        None: assert(false, "success has a code")
+
+    match status::code(expect_failure(7)):
+        Some(exit_code): assert(exit_code == 7, "failure code")
+        None: assert(false, "failure has a code")
+
+    match status::code(expect_signaled(9)):
+        Some(_): assert(false, "signaled has no exit code")
+        None: assert(true, "signaled has no exit code")
+    println("code: ok")
+
+fn test_signal():
+    match status::signal(expect_signaled(9)):
+        Some(signal_number): assert(signal_number == 9, "signal number")
+        None: assert(false, "signaled has a signal")
+
+    match status::signal(status::success()):
+        Some(_): assert(false, "success has no signal")
+        None: assert(true, "success has no signal")
+
+    match status::signal(expect_failure(1)):
+        Some(_): assert(false, "failure has no signal")
+        None: assert(true, "failure has no signal")
+    println("signal: ok")
+
+fn test_equals():
+    assert(status::equals(status::success(), status::success()), "success equals success")
+    assert(status::equals(expect_failure(3), expect_failure(3)), "same failure code")
+    assert(status::equals(expect_signaled(9), expect_signaled(9)), "same signal")
+
+    assert(!status::equals(status::success(), status::from_code(1)), "success vs failure")
+    assert(!status::equals(expect_failure(3), expect_failure(4)), "different codes")
+    assert(!status::equals(expect_signaled(9), expect_signaled(10)), "different signals")
+    assert(!status::equals(expect_failure(3), expect_signaled(3)), "failure vs signaled")
+    assert(!status::equals(status::success(), expect_signaled(1)), "success vs signaled")
+    println("equals: ok")
+
+fn main():
+    test_predicates()
+    test_failure_range()
+    test_signal_range()
+    test_from_code()
+    test_code()
+    test_signal()
+    test_equals()

@@ -1,0 +1,54 @@
+//! Naming rules: last-segment projection, namespace projection and
+//! structural validation of a qualified name.
+
+import naming
+
+fn expect_short(full: String, wanted: String):
+    let actual = naming::short_name(full)
+    assert(actual == wanted, "short_name(`{full}`): expected `{wanted}`, got `{actual}`")
+
+fn expect_space(full: String, wanted: String):
+    let actual = naming::namespace_of(full)
+    assert(actual == wanted, "namespace_of(`{full}`): expected `{wanted}`, got `{actual}`")
+
+fn expect_joined(space: String, short: String, wanted: String):
+    match naming::qualified_name(space, short):
+        Ok(joined):
+            assert(joined == wanted, "qualified_name: expected `{wanted}`, got `{joined}`")
+        Err(e):
+            panic("expected `{space}` + `{short}` to join: {e}")
+
+fn expect_rejected(space: String, short: String):
+    match naming::qualified_name(space, short):
+        Ok(joined): panic("expected rejection, got `{joined}`")
+        Err(e): assert(e.length > 0, "rejection message is not empty")
+
+fn main():
+    expect_short("a::b::C", "C")
+    expect_short("C", "C")
+    expect_short("", "")
+    expect_short("a::", "")
+    expect_short("  a::b::C  ", "C")
+    expect_short("a::b::Option<Int>", "Option<Int>")
+
+    expect_space("a::b::C", "a::b")
+    expect_space("C", "")
+    expect_space("a::", "a")
+    expect_space("", "")
+    expect_space("  a::b::C  ", "a::b")
+
+    expect_joined("a::b", "C", "a::b::C")
+    expect_joined("a", "C", "a::C")
+    expect_joined("  a::b  ", "  C  ", "a::b::C")
+    expect_joined("a::b", "Option<Int>", "a::b::Option<Int>")
+
+    expect_rejected("", "C")
+    expect_rejected("a", "")
+    expect_rejected("a", "b::C")
+    expect_rejected("a::", "C")
+    expect_rejected("::a", "C")
+    expect_rejected("a::::b", "C")
+    expect_rejected("a b", "C")
+    expect_rejected("a", "b C")
+    expect_rejected("a", " ")
+    println("naming: ok")

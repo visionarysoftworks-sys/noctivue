@@ -1,0 +1,101 @@
+//! ProcessStatus construction, validation, predicates, accessors, equality.
+//!
+//! Enums are move-only, so every check builds a fresh value: a status is
+//! consumed by the call that inspects it.
+
+import status
+
+fn exited_or_panic(value: Int) -> status::ProcessStatus:
+    match status::exited(value):
+        Ok(built): built
+        Err(e): panic("expected exited({value}) to build: {e}")
+
+fn signaled_or_panic(value: Int) -> status::ProcessStatus:
+    match status::signaled(value):
+        Ok(built): built
+        Err(e): panic("expected signaled({value}) to build: {e}")
+
+fn main():
+    // ── running ────────────────────────────────────────────────────────────
+    let running_value = status::running()
+    let running_flag = status::is_running(running_value)
+    assert(running_flag, "running is running")
+    let running_value2 = status::running()
+    let terminal_flag = status::is_terminal(running_value2)
+    assert(!terminal_flag, "running is not terminal")
+    let running_value3 = status::running()
+    match status::code(running_value3):
+        Some(_): assert(false, "running has no exit code")
+        None: assert(true, "running has no exit code")
+    let running_value4 = status::running()
+    match status::signal(running_value4):
+        Some(_): assert(false, "running has no signal")
+        None: assert(true, "running has no signal")
+
+    // ── exited ─────────────────────────────────────────────────────────────
+    let exited_value = exited_or_panic(0)
+    let exited_running = status::is_running(exited_value)
+    assert(!exited_running, "exited is not running")
+    let exited_value2 = exited_or_panic(0)
+    let exited_terminal = status::is_terminal(exited_value2)
+    assert(exited_terminal, "exited is terminal")
+    let exited_value3 = exited_or_panic(3)
+    match status::code(exited_value3):
+        Some(value): assert(value == 3, "exited keeps its code")
+        None: assert(false, "exited lost its code")
+    let exited_value4 = exited_or_panic(3)
+    match status::signal(exited_value4):
+        Some(_): assert(false, "exited has no signal")
+        None: assert(true, "exited has no signal")
+
+    // ── constructors validate ──────────────────────────────────────────────
+    match status::exited(-1):
+        Ok(_): assert(false, "negative exit code accepted")
+        Err(message): assert(message.length > 0, "negative exit code explains itself")
+    match status::exited(2147483647):
+        Ok(_): assert(true, "wide exit code accepted")
+        Err(_): assert(false, "wide exit code rejected")
+    match status::signaled(0):
+        Ok(_): assert(false, "signal 0 accepted")
+        Err(_): assert(true, "signal 0 rejected")
+    match status::signaled(-1):
+        Ok(_): assert(false, "negative signal accepted")
+        Err(_): assert(true, "negative signal rejected")
+
+    // ── signaled ───────────────────────────────────────────────────────────
+    let signaled_value = signaled_or_panic(9)
+    match status::signal(signaled_value):
+        Some(value): assert(value == 9, "signaled keeps its signal")
+        None: assert(false, "signaled lost its signal")
+    let signaled_value2 = signaled_or_panic(9)
+    match status::code(signaled_value2):
+        Some(_): assert(false, "signaled has no exit code")
+        None: assert(true, "signaled has no exit code")
+    let signaled_value3 = signaled_or_panic(9)
+    let signaled_terminal = status::is_terminal(signaled_value3)
+    assert(signaled_terminal, "signaled is terminal")
+
+    // ── equals ─────────────────────────────────────────────────────────────
+    let running_a = status::running()
+    let running_b = status::running()
+    assert(status::equals(running_a, running_b), "running equals running")
+    let running_c = status::running()
+    let exited_a = exited_or_panic(0)
+    assert(!status::equals(running_c, exited_a), "running differs from exited")
+    let exited_b = exited_or_panic(0)
+    let exited_c = exited_or_panic(0)
+    assert(status::equals(exited_b, exited_c), "exited payload equality")
+    let exited_d = exited_or_panic(3)
+    let exited_e = exited_or_panic(4)
+    assert(!status::equals(exited_d, exited_e), "exited payload difference")
+    let signaled_a = signaled_or_panic(9)
+    let signaled_b = signaled_or_panic(9)
+    assert(status::equals(signaled_a, signaled_b), "signaled payload equality")
+    let signaled_c = signaled_or_panic(15)
+    let signaled_d = signaled_or_panic(9)
+    assert(!status::equals(signaled_c, signaled_d), "signaled payload difference")
+    let cross_exited = exited_or_panic(9)
+    let cross_signaled = signaled_or_panic(9)
+    assert(!status::equals(cross_exited, cross_signaled), "variants differ with equal payload")
+
+    println("status: ok")

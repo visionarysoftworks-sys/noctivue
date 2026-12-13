@@ -1,0 +1,79 @@
+//! The concrete String Validator: rules, accumulation and rejection.
+
+import validation
+import validator
+
+fn expect_validator(result: Result<validator::Validator, String>) -> validator::Validator:
+    match result:
+        Ok(value): value
+        Err(e): panic("unexpected error: {e}")
+
+fn expect_rejected(result: Result<validator::Validator, String>, what: String):
+    match result:
+        Ok(_): panic("expected {what} to be rejected")
+        Err(e): assert(e.length > 0, "rejection message is not empty")
+
+fn base(field: String) -> validator::Validator:
+    expect_validator(validator::validator(field))
+
+fn test_defaults():
+    let item = base("name")
+    assert(validator::field_name(item) == "name", "field name")
+    assert(validation::is_valid(validator::validate_text(item, "")), "nothing is required by default")
+    assert(validation::is_valid(validator::validate_text(item, "anything")), "no length limits by default")
+
+fn test_empty_field_rejected():
+    expect_rejected(validator::validator(""), "an empty field")
+
+fn test_required():
+    let item = validator::with_required(base("name"))
+    let empty_result = validator::validate_text(item, "")
+    assert(validation::error_count(empty_result) == 1, "empty value fails required")
+    assert(validation::has_error(empty_result, "name"), "reported against the field")
+    let filled = validator::validate_text(item, "Ada")
+    assert(validation::is_valid(filled), "non-empty value passes required")
+
+fn test_min_length():
+    let short = expect_validator(validator::with_min_length(base("name"), 3))
+    let too_short = validator::validate_text(short, "ab")
+    assert(validation::error_count(too_short) == 1, "short value fails")
+    let ok = validator::validate_text(short, "abc")
+    assert(validation::is_valid(ok), "boundary length passes")
+    assert(validation::is_valid(validator::validate_text(short, "abcd")), "long value passes")
+
+fn test_max_length():
+    let capped = expect_validator(validator::with_max_length(base("name"), 3))
+    let too_long = validator::validate_text(capped, "abcd")
+    assert(validation::error_count(too_long) == 1, "long value fails")
+    assert(validation::is_valid(validator::validate_text(capped, "abc")), "boundary length passes")
+    assert(validation::is_valid(validator::validate_text(capped, "a")), "short value passes")
+
+fn test_rule_accumulation():
+    let item = validator::with_required(base("name"))
+    let with_min = expect_validator(validator::with_min_length(item, 3))
+    let empty_result = validator::validate_text(with_min, "")
+    assert(validation::error_count(empty_result) == 2, "required and min length both fail")
+    let notes = validation::messages(empty_result)
+    assert(notes[0] == "is required", "required comes first")
+    assert(notes[1] == "must be at least 3 characters", "min length second")
+    let fields = validation::fields(empty_result)
+    assert(fields.length == 1, "one field despite two errors")
+    assert(fields[0] == "name", "field name")
+
+fn test_setter_rejections():
+    expect_rejected(validator::with_min_length(base("name"), 0 - 1), "a negative minimum")
+    expect_rejected(validator::with_max_length(base("name"), 0 - 1), "a negative maximum")
+    let with_min = expect_validator(validator::with_min_length(base("name"), 5))
+    expect_rejected(validator::with_max_length(with_min, 4), "a maximum below the minimum")
+    let with_max = expect_validator(validator::with_max_length(base("name"), 1))
+    assert(validator::field_name(with_max) == "name", "setter preserves the field")
+
+fn main():
+    test_defaults()
+    test_empty_field_rejected()
+    test_required()
+    test_min_length()
+    test_max_length()
+    test_rule_accumulation()
+    test_setter_rejections()
+    println("validator tests passed")

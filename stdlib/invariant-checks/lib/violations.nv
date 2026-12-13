@@ -1,0 +1,13 @@
+//! violations - one failed invariant and its stable text form.
+//!
+//! `Violation` keeps the invariant name and a short reason, so a report can
+//! stay machine-readable (the name is the stable key) and human-readable
+//! (the message explains the failure).
+
+export struct Violation:
+    name: String
+    message: String
+
+/// Stable single line: `name: message`.
+export fn line(v: Violation) -> String:
+    "{v.name}: {v.message}"

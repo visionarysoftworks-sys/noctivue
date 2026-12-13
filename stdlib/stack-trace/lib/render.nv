@@ -1,0 +1,31 @@
+//! render - stable text for a `StackTrace`.
+//!
+//! The display order is OUTERMOST first: the same order as
+//! `StackTrace.entries`, from the oldest call to the top of the stack.
+//! Numbering starts at `#0` for the outermost call and increases by one per
+//! line, so identical traces always render identically.
+
+import entry
+import trace
+
+/// Format one entry as `"#<index> <function> at <location>"`, or
+/// `"#<index> <function>"` when the location is empty.
+export fn render_entry(index: Int, site: Entry) -> String:
+    if site.location.length == 0:
+        "#{index} {site.function}"
+    else:
+        "#{index} {site.function} at {site.location}"
+
+/// Multi-line report, one numbered line per entry, outermost first.
+///
+/// The empty trace renders as `""`.
+export fn render(stack: trace::StackTrace) -> String:
+    var out = ""
+    var i = 0
+    while i < stack.entries.length:
+        if i > 0:
+            out = out + "\n"
+        let line = render_entry(i, stack.entries[i])
+        out = out + line
+        i = i + 1
+    out

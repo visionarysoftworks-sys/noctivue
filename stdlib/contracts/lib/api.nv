@@ -1,8 +1,12 @@
-//! Contracts - declared foundation surface.
+//! Contracts package metadata and the implemented primitive surface.
 //!
-//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
-//! planned primitive list; implementations land here module by module and the
-//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+//! The code lives in `contract` (clauses), `checks` (batch records and
+//! reports) and `snapshot` (old-value helpers); this module only names the
+//! package and its contract.
+//!
+//! `set_enabled` / `is_enabled` from the blueprint are intentionally
+//! absent: Noctivue has no module-level mutable state, so enforcement is
+//! passed explicitly as an `enforce: Bool` argument.
 
 export fn package_name() -> String:
     "contracts"
@@ -10,15 +14,21 @@ export fn package_name() -> String:
 export fn package_priority() -> String:
     "P0 - Launch critical"
 
-/// Planned primitives, in contract order.
+/// Implemented primitives, in contract order.
 export fn capabilities() -> [String]:
     [
-        "require(condition, message)",
-        "ensure(condition, message)",
-        "invariant(condition, message)",
-        "old(value) snapshot",
-        "contract_violation details",
-        "enable / disable"
+        "require(condition, message) -> Result<(), String>",
+        "ensure(condition, message) -> Result<(), String>",
+        "invariant(condition, message) -> Result<(), String>",
+        "require_enforced / ensure_enforced / invariant_enforced (enforce: Bool)",
+        "ContractCheck \{ kind, message, passed \}",
+        "check(kind, passed, message) / check_enforced(kind, condition, message, enforce)",
+        "check_all(checks) -> [ContractCheck] (failed checks, input order)",
+        "all_passed(checks) -> Bool / failure_report(checks) -> String",
+        "describe(check) / violation_of(check) / count_passed / count_failed",
+        "old_int(value) / old_string(value) snapshot helpers",
+        "changed_int / unchanged_int / changed_string / unchanged_string",
+        "ensure_changed_int / ensure_unchanged_int / ensure_changed_string / ensure_unchanged_string"
     ]
 
 export fn capability_count() -> Int:

@@ -1,0 +1,52 @@
+//! CancellationToken lifecycle: construction, cancellation and description.
+
+import token
+
+fn expect_token(id: Int) -> token::CancellationToken:
+    match token::token(id):
+        Ok(created): created
+        Err(e): panic("expected a valid token: {e}")
+
+fn expect_cancelled(item: token::CancellationToken, why: String) -> token::CancellationToken:
+    match token::cancel(item, why):
+        Ok(done): done
+        Err(e): panic("expected cancellation to succeed: {e}")
+
+fn main():
+    let active = expect_token(7)
+    assert(active.id == 7, "id field")
+    assert(!active.cancelled, "fresh token is active")
+    assert(!token::is_cancelled(active), "is_cancelled accessor")
+    assert(token::reason(active) == "", "active reason is empty")
+    assert(token::describe(active) == "token 7: active", "describe active")
+
+    match token::token(-1):
+        Ok(_): panic("negative id must be rejected")
+        Err(e): assert(e.length > 0, "negative id message")
+
+    let cancelled = expect_cancelled(active, "timeout")
+    assert(cancelled.id == 7, "cancel keeps the id")
+    assert(token::is_cancelled(cancelled), "cancelled flag")
+    assert(token::reason(cancelled) == "timeout", "reason stored")
+    assert(token::describe(cancelled) == "token 7: cancelled (timeout)", "describe cancelled")
+
+    let again = expect_cancelled(cancelled, "shutdown")
+    assert(token::reason(again) == "timeout", "first reason wins")
+    let again_shown = token::describe(again)
+    assert(again_shown == "token 7: cancelled (timeout)", "cancel is idempotent")
+
+    let still_active = expect_token(8)
+    match token::cancel(still_active, ""):
+        Ok(_): panic("empty reason must be rejected")
+        Err(e): assert(e.length > 0, "empty reason message")
+    match token::cancel(still_active, "   "):
+        Ok(_): panic("blank reason must be rejected")
+        Err(e): assert(e.length > 0, "blank reason message")
+
+    let after_rejection = token::describe(still_active)
+    assert(after_rejection == "token 8: active", "rejected cancel did not change the token")
+
+    let zero = expect_token(0)
+    assert(token::describe(zero) == "token 0: active", "zero id is valid")
+
+    println("token tests passed")

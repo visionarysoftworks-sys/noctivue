@@ -1,0 +1,143 @@
+//! checks - the `ContractCheck` record and the batch algebra over it.
+//!
+//! A check is one evaluated contract clause: a `kind` label
+//! ("precondition", "postcondition", "invariant", or a caller-defined
+//! one), the human-readable `message`, and whether it `passed`. Checks are
+//! plain data, so a batch can be collected, filtered with [`check_all`],
+//! tested with [`all_passed`] and rendered with [`failure_report`] without
+//! re-running the code under contract.
+//!
+//! There is no global "contracts enabled" flag here. Noctivue has no
+//! module-level mutable state, so enforcement is an explicit
+//! `enforce: Bool` argument ([`check_enforced`], and the `*_enforced`
+//! functions in `contract`). A disabled check is recorded as passed: a
+//! production build skips a clause instead of reporting a failure it chose
+//! not to enforce.
+
+/// Outcome of one contract clause.
+export struct ContractCheck:
+    kind: String
+    message: String
+    passed: Bool
+
+/// Build a check from its parts.
+///
+/// The message may be empty, but a descriptive one makes
+/// [`failure_report`] actionable.
+export fn check(kind: String, passed: Bool, message: String) -> ContractCheck:
+    ContractCheck { kind: kind, message: message, passed: passed }
+
+/// The boolean policy combinator: `condition` when enforcing, otherwise
+/// `true` (a disabled clause is vacuously satisfied).
+export fn enforced(condition: Bool, enforce: Bool) -> Bool:
+    var result = true
+    if enforce:
+        result = condition
+    result
+
+/// Build a check that honours an explicit enforcement flag.
+///
+/// When `enforce` is false the check is recorded as passed regardless of
+/// `condition`. This replaces a global `set_enabled`/`is_enabled` pair:
+/// thread the flag through the code that owns the contract.
+export fn check_enforced(kind: String, condition: Bool, message: String, enforce: Bool) -> ContractCheck:
+    let passed = enforced(condition, enforce)
+    check(kind, passed, message)
+
+/// Precondition convenience: `check("precondition", ...)`.
+export fn require_check(condition: Bool, message: String) -> ContractCheck:
+    check("precondition", condition, message)
+
+/// Postcondition convenience: `check("postcondition", ...)`.
+export fn ensure_check(condition: Bool, message: String) -> ContractCheck:
+    check("postcondition", condition, message)
+
+/// Invariant convenience: `check("invariant", ...)`.
+export fn invariant_check(condition: Bool, message: String) -> ContractCheck:
+    check("invariant", condition, message)
+
+/// True when every check passed. An empty batch passes vacuously.
+export fn all_passed(checks: [ContractCheck]) -> Bool:
+    var i = 0
+    var ok = true
+    while i < checks.length:
+        if !checks[i].passed:
+            ok = false
+        i = i + 1
+    ok
+
+/// Keep only the failed checks, preserving input order.
+///
+/// Nothing is re-evaluated: every entry already carries its outcome. This
+/// is the batch projection used by [`all_passed`] and [`failure_report`],
+/// and the programmatic way to handle violations.
+export fn check_all(checks: [ContractCheck]) -> [ContractCheck]:
+    var failed: [ContractCheck] = []
+    var i = 0
+    while i < checks.length:
+        if !checks[i].passed:
+            failed = list_append_builtin(failed, checks[i])
+        i = i + 1
+    failed
+
+/// Number of checks that passed.
+export fn count_passed(checks: [ContractCheck]) -> Int:
+    var i = 0
+    var total = 0
+    while i < checks.length:
+        if checks[i].passed:
+            total = total + 1
+        i = i + 1
+    total
+
+/// Number of checks that failed.
+export fn count_failed(checks: [ContractCheck]) -> Int:
+    var i = 0
+    var total = 0
+    while i < checks.length:
+        if !checks[i].passed:
+            total = total + 1
+        i = i + 1
+    total
+
+/// Stable one-line form: `PASS [kind] message` or `FAIL [kind] message`.
+export fn describe(entry: ContractCheck) -> String:
+    var out = "PASS"
+    if !entry.passed:
+        out = "FAIL"
+    out + " [" + entry.kind + "] " + entry.message
+
+/// Violation details for one check: `None` when it passed, otherwise
+/// `Some("[kind] message")`.
+export fn violation_of(entry: ContractCheck) -> Option<String>:
+    if entry.passed:
+        None
+    else:
+        Some("[" + entry.kind + "] " + entry.message)
+
+/// Multi-line report of the failed checks, or `""` when all passed.
+///
+/// Format (no trailing newline):
+///
+/// ```text
+/// 2 contract failures
+///   [precondition] x must be positive
+///   [invariant] counter never negative
+/// ```
+///
+/// The header is singular for exactly one failure. Entries keep input
+/// order, so the report is deterministic.
+export fn failure_report(checks: [ContractCheck]) -> String:
+    let failures = check_all(checks)
+    var out = ""
+    if failures.length > 0:
+        let count = failures.length
+        if count == 1:
+            out = "1 contract failure"
+        else:
+            out = "{count} contract failures"
+        var i = 0
+        while i < failures.length:
+            out = out + "\n  [" + failures[i].kind + "] " + failures[i].message
+            i = i + 1
+    out

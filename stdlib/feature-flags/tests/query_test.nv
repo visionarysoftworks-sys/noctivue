@@ -1,0 +1,39 @@
+//! Queries: declaration order for all names and for enabled names only.
+
+import flag_set
+
+fn expect_ok(result: Result<flag_set::FlagSet, String>) -> flag_set::FlagSet:
+    match result:
+        Ok(set): set
+        Err(e): panic("unexpected error: {e}")
+
+fn base() -> flag_set::FlagSet:
+    let a = expect_ok(flag_set::define(flag_set::empty(), "alpha"))
+    let b = expect_ok(flag_set::define(a, "beta"))
+    expect_ok(flag_set::define(b, "gamma"))
+
+fn enabled_base() -> flag_set::FlagSet:
+    let a = expect_ok(flag_set::enable(base(), "beta"))
+    expect_ok(flag_set::enable(a, "gamma"))
+
+fn main():
+    let all = flag_set::names(base())
+    assert(all.length == 3, "three names")
+    assert(all[0] == "alpha", "declaration order 0")
+    assert(all[1] == "beta", "declaration order 1")
+    assert(all[2] == "gamma", "declaration order 2")
+
+    let none = flag_set::enabled_names(base())
+    assert(none.length == 0, "nothing is enabled initially")
+
+    let enabled = flag_set::enabled_names(enabled_base())
+    assert(enabled.length == 2, "two enabled names")
+    assert(enabled[0] == "beta", "enabled names keep declaration order 0")
+    assert(enabled[1] == "gamma", "enabled names keep declaration order 1")
+
+    let after_disable = flag_set::enabled_names(expect_ok(flag_set::disable(enabled_base(), "beta")))
+    assert(after_disable.length == 1, "one enabled name after disable")
+    assert(after_disable[0] == "gamma", "gamma remains enabled")
+
+    let empty_names = flag_set::names(flag_set::empty())
+    assert(empty_names.length == 0, "an empty set has no names")

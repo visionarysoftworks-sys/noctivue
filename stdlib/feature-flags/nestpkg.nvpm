@@ -1,6 +1,6 @@
 package:
     name: feature_flags
     version: 0.0.1
-    description: Provide the feature flags primitive or service with consistent semantics, useful formatting, and integration with Noctivue diagnostics.
+    description: Declared feature flags with explicit enable/disable transitions, deterministic merge and no hidden global state.
     license: MIT
     x-repository: https://github.com/visionarysoftworks-sys/noctivue

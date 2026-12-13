@@ -1,0 +1,33 @@
+//! checks - batch checking.
+//!
+//! Every invariant in a batch is checked and every violation is kept, in
+//! input order. Nothing stops at the first failure; use `reporting::fail_fast`
+//! when a first failure is all you need.
+
+import invariants
+import violations
+
+/// Check every invariant in order and return every violation.
+///
+/// Uses `list_append_builtin`, so the same runtime caveat as the rest of the
+/// stdlib collection helpers applies: interpreter/VM only in this checkout.
+export fn check_all(values: [invariants::Invariant]) -> [violations::Violation]:
+    var out: [violations::Violation] = []
+    var i = 0
+    while i < values.length:
+        let found = invariants::check(values[i])
+        match found:
+            Some(v):
+                out = list_append_builtin(out, v)
+            None:
+                let nothing = 0
+        i = i + 1
+    out
+
+/// True when every invariant holds (an empty batch is valid).
+export fn is_valid(values: [invariants::Invariant]) -> Bool:
+    check_all(values).length == 0
+
+/// Number of failed invariants (an empty batch has zero).
+export fn violation_count(values: [invariants::Invariant]) -> Int:
+    check_all(values).length

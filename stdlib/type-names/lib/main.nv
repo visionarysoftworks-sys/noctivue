@@ -1,7 +1,16 @@
-//! `type-names` public surface. Import this barrel, not `api` directly.
+//! `type-names` public surface. Import this barrel, not a module directly.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! - `kind` - `TypeKind`, `kind_name`, `kind_from_name`, `kind_of_text`,
+//!   `is_known`, `is_builtin_kind`, `all_kinds`, `describe`;
+//! - `naming` - `short_name`, `namespace_of`, `qualified_name`;
+//! - `api` - package metadata.
+//!
+//! `text` is internal and deliberately not re-exported. There is no
+//! renderer, platform adapter, or global state here: the package names
+//! and classifies type spellings, and nothing else.
 
 import api
+import kind
+import naming
 
 export *

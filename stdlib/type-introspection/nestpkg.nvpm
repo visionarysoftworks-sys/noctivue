@@ -1,6 +1,6 @@
 package:
     name: type_introspection
     version: 0.0.1
-    description: Provide the type introspection primitive or service with consistent semantics, useful formatting, and integration with Noctivue diagnostics.
+    description: Declarative type descriptions (TypeInfo/FieldInfo) with duplicate-safe builders, membership and name queries, canonical rendering, and match arity checks.
     license: MIT
     x-repository: https://github.com/visionarysoftworks-sys/noctivue

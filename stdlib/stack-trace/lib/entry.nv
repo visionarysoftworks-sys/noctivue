@@ -1,0 +1,61 @@
+//! entry - one named call site in a stack trace.
+//!
+//! An `Entry` is a function name plus the source location it was executing.
+//! The name is required; the location may be empty when the site is unknown.
+//! Entries are plain value data: every operation returns a fresh value and
+//! nothing here mutates its input.
+
+/// One call site: a function name and an optional source location.
+export struct Entry:
+    function: String
+    location: String
+
+/// Build a call site, rejecting an empty function name.
+///
+/// `location` may be empty, meaning "unknown". The error message names the
+/// offending field.
+export fn entry(function: String, location: String) -> Result<Entry, String>:
+    if function.length == 0:
+        Err("entry function must not be empty")
+    else:
+        let made = Entry { function: function, location: location }
+        Ok(made)
+
+/// True when `query` occurs in the entry's function name.
+///
+/// An empty query matches every entry. This is the matching rule shared by
+/// `trace::filter` and `trace::contains`, so `filter(trace, q)` keeps exactly
+/// the entries for which `matches` is true. Internal helper, exported so the
+/// linker keeps it available to other modules.
+export fn matches(site: Entry, query: String) -> Bool:
+    text_contains(site.function, query)
+
+/// True when `needle` occurs in `text`.
+///
+/// An empty needle matches. Comparison is character by character because the
+/// language exposes string indexing and `length` but no substring method.
+/// Internal helper, exported so the linker keeps it available to other
+/// modules.
+export fn text_contains(text: String, needle: String) -> Bool:
+    let text_len = text.length
+    let needle_len = needle.length
+    if needle_len == 0:
+        true
+    else:
+        if needle_len > text_len:
+            false
+        else:
+            var found = false
+            var start = 0
+            let last_start = text_len - needle_len
+            while start <= last_start && !found:
+                var offset = 0
+                while offset < needle_len:
+                    if text[start + offset] != needle[offset]:
+                        break
+                    offset = offset + 1
+                if offset == needle_len:
+                    found = true
+                else:
+                    start = start + 1
+            found

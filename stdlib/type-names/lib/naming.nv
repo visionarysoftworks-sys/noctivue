@@ -1,0 +1,97 @@
+//! naming - the `::`-separated type-name rules: short and qualified
+//! spellings.
+//!
+//! A Noctivue path is `segment::segment::...::short`: module namespaces
+//! first, the declared name last. `short_name` projects the last
+//! segment; `qualified_name` joins and validates a namespace and a
+//! short name. Segments are separated by exactly `::` (two colons, no
+//! spaces); a dot is field access in this language and is never a
+//! namespace separator.
+
+import text
+
+/// The last `::` segment of `full`, or `full` itself when it has none.
+///
+/// Surrounding whitespace is ignored; interior text is preserved
+/// verbatim, so `"a::b::Option<Int>"` gives `"Option<Int>"`. A trailing
+/// separator is not repaired: `"a::"` gives `""`, which callers can
+/// detect and reject.
+export fn short_name(full: String) -> String:
+    let trimmed = text::trim(full)
+    let index = text::last_index_of(trimmed, "::")
+    if index < 0:
+        trimmed
+    else:
+        text::substring(trimmed, index + 2, text::char_count(trimmed))
+
+/// Everything before the last `::` segment, or `""` when there is none.
+///
+/// `namespace_of("a::b::C")` is `"a::b"`; `namespace_of("C")` is `""`.
+export fn namespace_of(full: String) -> String:
+    let trimmed = text::trim(full)
+    let index = text::last_index_of(trimmed, "::")
+    if index < 0:
+        ""
+    else:
+        text::substring(trimmed, 0, index)
+
+/// Join a namespace and a short name into `namespace::short`.
+///
+/// Both inputs are trimmed. Validation is structural, not semantic:
+///
+/// - the namespace must be non-empty, with no empty `::` segment
+///   (no leading, trailing or doubled separator) and no whitespace;
+/// - the short name must be non-empty, a single segment (no `::`) and
+///   free of whitespace.
+///
+/// Whether the segments name real modules or types is not checked -
+/// there is no declaration table at runtime.
+export fn qualified_name(namespace: String, short: String) -> Result<String, String>:
+    let space = text::trim(namespace)
+    let name = text::trim(short)
+    if space.length == 0:
+        Err("namespace is empty")
+    else:
+        if name.length == 0:
+            Err("short name is empty")
+        else:
+            if text::last_index_of(name, "::") >= 0:
+                Err("short name must be a single segment without `::`: {name}")
+            else:
+                if text::has_space(name):
+                    Err("short name contains whitespace: {name}")
+                else:
+                    if valid_namespace(space):
+                        Ok(space + "::" + name)
+                    else:
+                        Err("namespace is not a valid `::`-separated name: {space}")
+
+/// INTERNAL - true when every `::` segment of `space` is non-empty and
+/// free of whitespace. Exported only because the linker drops private
+/// helpers of dependency files; application code should call
+/// `qualified_name`.
+export fn valid_namespace(space: String) -> Bool:
+    let count = text::char_count(space)
+    var start = 0
+    var index = 0
+    var ok = true
+    while index <= count && ok:
+        var boundary = false
+        if index == count:
+            boundary = true
+        else:
+            if index + 1 < count:
+                if text::substring(space, index, index + 2) == "::":
+                    boundary = true
+        if boundary:
+            let segment = text::substring(space, start, index)
+            if segment.length == 0:
+                ok = false
+            else:
+                if text::has_space(segment):
+                    ok = false
+            start = index + 2
+            index = index + 2
+        else:
+            index = index + 1
+    ok

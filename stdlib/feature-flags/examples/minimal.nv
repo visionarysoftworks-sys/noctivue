@@ -1,0 +1,37 @@
+//! Minimal feature-flag usage: declare, toggle, merge and describe.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import flag_set
+
+fn expect_ok(result: Result<flag_set::FlagSet, String>) -> flag_set::FlagSet:
+    match result:
+        Ok(set): set
+        Err(e): panic("unexpected error: {e}")
+
+fn base() -> flag_set::FlagSet:
+    let a = expect_ok(flag_set::define(flag_set::empty(), "dark-mode"))
+    let b = expect_ok(flag_set::define(a, "beta-api"))
+    expect_ok(flag_set::enable(b, "beta-api"))
+
+fn overrides() -> flag_set::FlagSet:
+    let a = expect_ok(flag_set::define(flag_set::empty(), "dark-mode"))
+    expect_ok(flag_set::enable(a, "dark-mode"))
+
+fn main():
+    let summary = flag_set::describe(base())
+    println("base:      {summary}")
+
+    let dark = flag_set::is_enabled(base(), "dark-mode")
+    println("dark:      {dark}")
+
+    let enabled = flag_set::enabled_names(base())
+    let first = enabled[0]
+    println("enabled:   {first}")
+
+    let merged = expect_ok(flag_set::merge(base(), overrides()))
+    let merged_summary = flag_set::describe(merged)
+    println("merged:    {merged_summary}")
+
+    match flag_set::define(base(), "dark-mode"):
+        Ok(_): println("duplicate: unexpectedly accepted")
+        Err(e): println("duplicate: {e}")

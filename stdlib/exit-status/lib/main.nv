@@ -1,7 +1,19 @@
-//! `exit-status` public surface. Import this barrel, not `api` directly.
+//! `exit-status` public surface. Import this barrel, not a module directly.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! The barrel re-exports these namespaces and their items:
+//!
+//! - `status` - `ExitStatus`, `success`, `failure`, `signaled`,
+//!   `from_code`, `is_success`, `is_failure`, `is_signaled`, `code`,
+//!   `signal`, `equals`;
+//! - `rendering` - `name`, `describe`;
+//! - `api` - `package_name`, `package_priority`, `capabilities`,
+//!   `capability_count`.
+//!
+//! No OS handle, platform adapter, or global state lives here: every
+//! operation is a pure function of its arguments.
 
 import api
+import rendering
+import status
 
 export *

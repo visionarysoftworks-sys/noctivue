@@ -1,8 +1,7 @@
-//! Stack Trace - declared foundation surface.
+//! Stack Trace - package metadata for the implemented foundation surface.
 //!
-//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
-//! planned primitive list; implementations land here module by module and the
-//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+//! The entry value lives in `entry.nv`, the stack and its operations in
+//! `trace.nv`, and stable text output in `render.nv`.
 
 export fn package_name() -> String:
     "stack-trace"
@@ -10,15 +9,18 @@ export fn package_name() -> String:
 export fn package_priority() -> String:
     "P0 - Launch critical"
 
-/// Planned primitives, in contract order.
+/// Implemented primitives, in contract order.
 export fn capabilities() -> [String]:
     [
+        "Entry",
+        "entry",
         "StackTrace",
-        "capture / from_frames",
+        "empty / from_entries",
         "push / pop",
-        "depth",
+        "depth / top",
         "render",
-        "filter(symbol)"
+        "filter / contains",
+        "truncate"
     ]
 
 export fn capability_count() -> Int:

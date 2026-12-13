@@ -1,0 +1,41 @@
+//! Minimal validation-core usage: accumulate errors, report them and
+//! convert the result. Run from the package root:
+//!
+//!     noct run examples/minimal.nv
+
+import validation
+import validator
+
+fn expect(result: Result<validation::Validation, String>) -> validation::Validation:
+    match result:
+        Ok(value): value
+        Err(e): panic("unexpected error: {e}")
+
+fn expect_validator(result: Result<validator::Validator, String>) -> validator::Validator:
+    match result:
+        Ok(value): value
+        Err(e): panic("unexpected error: {e}")
+
+fn main():
+    let name = expect(validation::invalid("name", "must not be empty"))
+    let age = expect(validation::invalid("age", "must be positive"))
+    let combined = validation::add(name, age)
+    let count = validation::error_count(combined)
+    println("errors: {count}")
+    let fields = validation::fields(combined)
+    for field in fields:
+        println("field: {field}")
+    let report = validation::summary(combined)
+    println("summary: {report}")
+    match validation::to_result(combined, "saved"):
+        Ok(text): println("to_result: {text}")
+        Err(e): println("to_result: {e}")
+    match validation::to_result(validation::valid(), "saved"):
+        Ok(text): println("clean: {text}")
+        Err(e): println("clean: {e}")
+    let email = expect_validator(validator::validator("email"))
+    let required = validator::with_required(email)
+    let checked = expect_validator(validator::with_min_length(required, 5))
+    let bad = validator::validate_text(checked, "")
+    let text = validation::summary(bad)
+    println("validator: {text}")

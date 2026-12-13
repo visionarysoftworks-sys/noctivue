@@ -1,0 +1,34 @@
+//! Minimal contracts usage: guard a division, snapshot an old value, and
+//! report a batch of checks.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import checks
+import contract
+import snapshot
+
+fn safe_divide(numerator: Int, denominator: Int) -> Result<Int, String>:
+    contract::require(denominator != 0, "denominator must not be zero")?
+    let result = numerator / denominator
+    contract::ensure(result * denominator == numerator, "division must be exact")?
+    Ok(result)
+
+fn main():
+    match safe_divide(10, 2):
+        Ok(value): println("10 / 2 = {value}")
+        Err(e): println("error: {e}")
+    match safe_divide(7, 0):
+        Ok(value): println("unexpected: {value}")
+        Err(e): println("error: {e}")
+
+    let before = snapshot::old_int(40)
+    var counter = before
+    counter = counter + 2
+    let changed = snapshot::changed_int(before, counter)
+    println("counter changed: {changed}")
+
+    let ok = checks::check("precondition", true, "denominator > 0")
+    let bad = checks::check("postcondition", false, "result must be even")
+    let batch = [ok, bad]
+    let passed = checks::all_passed(batch)
+    println("all passed: {passed}")
+    println(checks::failure_report(batch))

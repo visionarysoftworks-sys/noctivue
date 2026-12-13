@@ -1,7 +1,19 @@
-//! `panic-hooks` public surface. Import this barrel, not `api` directly.
+//! `panic-hooks` public surface. Import this barrel, not a module directly.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! The barrel re-exports these namespaces and their items:
+//!
+//! - `hooks` - `Hook`, `HookChain`, `empty_chain`, `add`, `remove`,
+//!   `hook_count`, `labels`, `is_installed`, `describe`;
+//! - `format` - `format_message`, `panic_once`;
+//! - `api` - `package_name`, `package_priority`, `capabilities`,
+//!   `capability_count`.
+//!
+//! This is a value-level model of panic hooks, not runtime interception:
+//! no global registry, no hidden state, no process-wide installation.
+//! Every operation is a pure function of its arguments.
 
 import api
+import format
+import hooks
 
 export *

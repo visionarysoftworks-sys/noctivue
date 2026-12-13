@@ -1,6 +1,6 @@
 package:
     name: panic_hooks
     version: 0.0.1
-    description: Provide the panic hooks primitive or service with consistent semantics, useful formatting, and integration with Noctivue diagnostics.
+    description: Panic hooks as explicit values - a labelled hook chain and a stable panic-message pipeline. A value-level model, not runtime interception.
     license: MIT
     x-repository: https://github.com/visionarysoftworks-sys/noctivue

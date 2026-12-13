@@ -1,0 +1,52 @@
+//! contract clauses: require, ensure, invariant, enforcement and messages.
+
+import contract
+
+fn error_of(result: Result<(), String>) -> String:
+    match result:
+        Ok(_): ""
+        Err(e): e
+
+fn test_require():
+    assert(error_of(contract::require(true, "x > 0")) == "", "require holds")
+    assert(error_of(contract::require(false, "x > 0")) == "precondition failed: x > 0", "require reports the message")
+    assert(error_of(contract::require(false, "")) == "precondition failed", "empty message still names the clause")
+    assert(error_of(contract::require(1 < 2, "arithmetic")) == "", "condition is an expression")
+
+fn test_ensure():
+    assert(error_of(contract::ensure(true, "result >= 0")) == "", "ensure holds")
+    assert(error_of(contract::ensure(false, "result >= 0")) == "postcondition failed: result >= 0", "ensure reports the message")
+    assert(error_of(contract::ensure(false, "")) == "postcondition failed", "empty message still names the clause")
+
+fn test_invariant():
+    assert(error_of(contract::invariant(true, "balance >= 0")) == "", "invariant holds")
+    assert(error_of(contract::invariant(false, "balance >= 0")) == "invariant failed: balance >= 0", "invariant reports the message")
+    assert(error_of(contract::invariant(false, "")) == "invariant failed", "empty message still names the clause")
+
+fn test_enforced_variants():
+    assert(error_of(contract::require_enforced(false, "boom", false)) == "", "disabled precondition passes")
+    assert(error_of(contract::require_enforced(false, "boom", true)) == "precondition failed: boom", "enabled precondition fails")
+    assert(error_of(contract::require_enforced(true, "boom", true)) == "", "enabled precondition holds")
+    assert(error_of(contract::ensure_enforced(false, "boom", false)) == "", "disabled postcondition passes")
+    assert(error_of(contract::ensure_enforced(false, "boom", true)) == "postcondition failed: boom", "enabled postcondition fails")
+    assert(error_of(contract::invariant_enforced(false, "boom", false)) == "", "disabled invariant passes")
+    assert(error_of(contract::invariant_enforced(false, "boom", true)) == "invariant failed: boom", "enabled invariant fails")
+
+fn test_satisfied():
+    assert(contract::satisfied(true, true), "enforced and true")
+    assert(!contract::satisfied(false, true), "enforced and false")
+    assert(contract::satisfied(false, false), "disabled is vacuously satisfied")
+    assert(contract::satisfied(true, false), "disabled ignores true as well")
+
+fn test_clause_message():
+    assert(contract::clause_message("precondition", "x") == "precondition failed: x", "named message")
+    assert(contract::clause_message("custom", "") == "custom failed", "empty message")
+
+fn main():
+    test_require()
+    test_ensure()
+    test_invariant()
+    test_enforced_variants()
+    test_satisfied()
+    test_clause_message()
+    println("contract tests passed")

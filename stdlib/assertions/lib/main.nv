@@ -1,7 +1,23 @@
-//! `assertions` public surface. Import this barrel, not `api` directly.
+//! `assertions` public surface. Import this barrel, not a module directly.
+//!
+//! - `messages` - input validation (`text_problem`, `range_problem`);
+//! - `booleans` - `assert_true`, `assert_false`, `assert_eq_bool`;
+//! - `integers` - Int equality/inequality, range, `expect_eq_int`;
+//! - `strings` - String equality/inequality, `assert_contains`;
+//! - `options` - `assert_some` / `assert_none` for Int and String;
+//! - `results` - `assert_ok` / `assert_err` for Int and String;
+//! - `failure` - unconditional `fail`;
+//! - `api` - package metadata.
 //!
 //! No renderer, platform adapter, or global state lives here.
 
 import api
+import booleans
+import failure
+import integers
+import messages
+import options
+import results
+import strings
 
 export *

@@ -1,0 +1,32 @@
+//! run - draining a `Deferred` queue at an explicit point.
+//!
+//! `run_all` is the only place the queue is consumed. It walks the
+//! actions newest first (LIFO), collects one result per action and returns
+//! an empty queue alongside the results, so the caller decides when the
+//! deferred work happens and what the results mean.
+//!
+//! An `Action` has no executable body in this value model: `payload` is
+//! the recorded work/result, so running an action yields its payload. A
+//! host that wants real effects interprets the payloads after draining.
+
+import queue
+
+/// The outcome of `run_all`: result strings in execution order plus the
+/// drained (empty) queue.
+export struct DeferredRun:
+    results: [String]
+    deferred: queue::Deferred
+
+/// Run every pending action, newest first, and empty the queue.
+///
+/// `results` holds each action's payload in execution (LIFO) order, so
+/// `results[0]` came from the most recently pushed action. Running an
+/// empty queue gives an empty result list and an empty queue.
+export fn run_all(deferred: queue::Deferred) -> DeferredRun:
+    var results: [String] = []
+    var i = deferred.actions.length - 1
+    while i >= 0:
+        results = list_append_builtin(results, deferred.actions[i].payload)
+        i = i - 1
+    let drained = queue::empty()
+    DeferredRun { results: results, deferred: drained }

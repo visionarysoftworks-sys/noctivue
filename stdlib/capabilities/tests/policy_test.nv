@@ -1,0 +1,76 @@
+//! Policy queries: has, require (with specific errors), missing and
+//! is_subset, including hand-built sets that violate the invariants.
+
+import capability_set
+import policy
+
+fn declared(set: capability_set::CapabilitySet, name: String) -> capability_set::CapabilitySet:
+    match capability_set::declare(set, name):
+        Ok(next): next
+        Err(e): panic("declare {name}: {e}")
+
+fn denied(set: capability_set::CapabilitySet, name: String) -> capability_set::CapabilitySet:
+    match capability_set::deny(set, name):
+        Ok(next): next
+        Err(e): panic("deny {name}: {e}")
+
+fn require_err(set: capability_set::CapabilitySet, name: String) -> String:
+    match policy::require(set, name):
+        Ok(_): panic("expected require to fail for {name}")
+        Err(e): e
+
+fn has_name(names: [String], name: String) -> Bool:
+    var found = false
+    var i = 0
+    while i < names.length:
+        if names[i] == name:
+            found = true
+        i = i + 1
+    found
+
+fn main():
+    let base = capability_set::empty()
+    assert(!policy::has(base, "fs.read"), "nothing is held in the empty set")
+    assert(!policy::has(base, ""), "the empty name is never held")
+
+    let one = declared(base, "fs.read")
+    assert(policy::has(one, "fs.read"), "declared is held")
+    assert(!policy::has(one, "net.connect"), "undeclared is not held")
+    let blocked = denied(one, "fs.read")
+    assert(!policy::has(blocked, "fs.read"), "denied is not held")
+
+    match policy::require(one, "fs.read"):
+        Ok(_): assert(true, "require accepts a held capability")
+        Err(e): assert(false, "require rejected a held capability: {e}")
+    assert(require_err(one, "net.connect") == "capability not granted: net.connect", "missing require message")
+    assert(require_err(blocked, "fs.read") == "capability denied: fs.read", "denied require message")
+    assert(require_err(one, "") == "capability name must not be empty", "empty require message")
+
+    let three = declared(declared(one, "net.connect"), "shell.exec")
+    let gaps = policy::missing(three, ["fs.read", "gpu.render", "net.connect", "audio.play"])
+    assert(gaps.length == 2, "two capabilities are missing")
+    assert(gaps[0] == "gpu.render", "missing preserves required order")
+    assert(gaps[1] == "audio.play", "missing reports every gap")
+    let repeated = policy::missing(three, ["gpu.render", "gpu.render"])
+    assert(repeated.length == 1, "missing is duplicate-free")
+    assert(policy::missing(three, ["fs.read"]).length == 0, "nothing missing when all are held")
+    let empty_gap = policy::missing(three, [""])
+    assert(empty_gap.length == 1, "the empty name is reported missing")
+
+    let small = declared(base, "fs.read")
+    let big = declared(small, "net.connect")
+    assert(policy::is_subset(small, big), "fewer permissions is a subset")
+    assert(!policy::is_subset(big, small), "more permissions is not a subset")
+    assert(policy::is_subset(base, big), "the empty set is a subset of anything")
+    let big_denied = denied(big, "net.connect")
+    assert(policy::is_subset(small, big_denied), "a denial elsewhere does not break the subset")
+    assert(!policy::is_subset(big, big_denied), "a denial of a held name breaks the subset")
+    let denying_x = denied(base, "gpu.render")
+    let granting_x = declared(base, "gpu.render")
+    assert(policy::is_subset(denying_x, granting_x), "holding less is still a subset")
+
+    let hand_built = capability_set::CapabilitySet { granted: ["fs.read"], denied: ["fs.read"] }
+    assert(!policy::has(hand_built, "fs.read"), "hand-built overlap is treated as denied")
+    assert(require_err(hand_built, "fs.read") == "capability denied: fs.read", "overlap reports denied")
+
+    println("policy: ok")

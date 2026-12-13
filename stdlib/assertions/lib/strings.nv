@@ -1,0 +1,75 @@
+//! String assertions: equality, inequality, and substring membership.
+//!
+//! `char_count` and `text_contains` are internal helpers, exported only
+//! because the linker drops private items of dependency files.
+
+import messages
+
+/// Number of Unicode scalar values in `text`.
+///
+/// `String.length` counts UTF-8 bytes while `String[i]` indexes scalar
+/// values, so a byte walk would desynchronise on non-ASCII text. The width of
+/// one character is measured by encoding it back to a string, the same
+/// workaround the stdlib `strings` module documents.
+export fn char_count(text: String) -> Int:
+    var count = 0; var index = 0; var consumed = 0
+    while consumed < text.length:
+        let c = text[index]; consumed = consumed + "{c}".length; index = index + 1
+        count = count + 1
+    count
+
+/// True when `part` occurs in `text`; the empty part matches everywhere.
+export fn text_contains(text: String, part: String) -> Bool:
+    let part_count = char_count(part)
+    if part_count == 0:
+        true
+    else:
+        let text_count = char_count(text); var start = 0; var found = false
+        while start + part_count <= text_count && !found:
+            var offset = 0; var matched = true
+            while offset < part_count && matched:
+                if text[start + offset] != part[offset]:
+                    matched = false
+                offset = offset + 1
+            if matched:
+                found = true
+            start = start + 1
+        found
+
+/// The problem with `actual == expected`, or `None` when they are equal.
+export fn eq_string_problem(context: String, actual: String, expected: String, label: String) -> Option<String>:
+    if actual == expected:
+        None
+    else:
+        Some("{context} failed: {label} (expected `{expected}`, got `{actual}`)")
+
+/// The problem with `actual != unexpected`, or `None` when they differ.
+export fn ne_string_problem(context: String, actual: String, unexpected: String, label: String) -> Option<String>:
+    if actual != unexpected:
+        None
+    else:
+        Some("{context} failed: {label} (expected a value other than `{unexpected}`, got `{actual}`)")
+
+/// The problem with `part` occurring in `text`, or `None` when it does.
+///
+/// An empty `part` is always contained; `assert_contains` rejects it first.
+export fn contains_problem(text: String, part: String) -> Option<String>:
+    if text_contains(text, part):
+        None
+    else:
+        Some("assert_contains failed: expected `{part}` inside `{text}`")
+
+/// Assert two Strings are equal; panic with label, expected and actual otherwise.
+export fn assert_eq_string(actual: String, expected: String, label: String):
+    messages::require_valid(messages::text_problem(label, "assert_eq_string label"))
+    messages::require_valid(eq_string_problem("assert_eq_string", actual, expected, label))
+
+/// Assert two Strings differ; panic with label and both values otherwise.
+export fn assert_ne_string(actual: String, unexpected: String, label: String):
+    messages::require_valid(messages::text_problem(label, "assert_ne_string label"))
+    messages::require_valid(ne_string_problem("assert_ne_string", actual, unexpected, label))
+
+/// Assert `part` occurs in `text`; an empty `part` is an input error.
+export fn assert_contains(text: String, part: String):
+    messages::require_valid(messages::text_problem(part, "assert_contains part"))
+    messages::require_valid(contains_problem(text, part))

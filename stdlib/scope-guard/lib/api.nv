@@ -1,8 +1,8 @@
-//! Scope Guard - declared foundation surface.
+//! Scope Guard package metadata and the implemented primitive surface.
 //!
-//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
-//! planned primitive list; implementations land here module by module and the
-//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+//! The code lives in `guard` (the value and its lifecycle), `batch`
+//! (list aggregates) and `scope` (`with_guard`); this module only names
+//! the package and its contract.
 
 export fn package_name() -> String:
     "scope-guard"
@@ -10,15 +10,18 @@ export fn package_name() -> String:
 export fn package_priority() -> String:
     "P0 - Launch critical"
 
-/// Planned primitives, in contract order.
+/// Implemented primitives, in contract order.
 export fn capabilities() -> [String]:
     [
-        "Guard",
-        "run(action)",
-        "dismiss",
-        "is_active",
-        "with_guard(value, action)",
-        "guard_count"
+        "Guard \{ label, action, active \}",
+        "guard(label, action) -> Result<Guard, String>",
+        "is_active(guard) / dismiss(guard)",
+        "run(guard) -> GuardRun \{ guard, executed, action \}",
+        "run_guard(guard) -> GuardRun (callable alias: `run` collides with the built-in)",
+        "with_guard(label, action, body) -> GuardResult \{ value, guard \}",
+        "guard_count(guards) / active_count(guards)",
+        "run_all(guards) -> [String] (LIFO)",
+        "describe(guard)"
     ]
 
 export fn capability_count() -> Int:

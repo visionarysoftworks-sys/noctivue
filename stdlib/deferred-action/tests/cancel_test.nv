@@ -1,0 +1,55 @@
+//! cancel contract: newest matching label, duplicates, and error messages.
+
+import queue
+
+fn pushed(value: queue::Deferred, label: String, payload: String) -> queue::Deferred:
+    match queue::push(value, label, payload):
+        Ok(next): next
+        Err(e): panic("expected the push to succeed: {e}")
+
+fn expect_cancelled(value: queue::Deferred, label: String) -> queue::Deferred:
+    match queue::cancel(value, label):
+        Ok(next): next
+        Err(e): panic("expected cancel to succeed: {e}")
+
+fn test_cancel_removes():
+    let value = pushed(pushed(queue::empty(), "a", "1"), "b", "2")
+    let after = expect_cancelled(value, "a")
+    assert(queue::pending(after) == 1, "one action remains")
+    let order = queue::labels(after)
+    assert(order[0] == "b", "the other label remains")
+    match queue::peek(after):
+        Some(action): assert(action.label == "b", "peek after cancel")
+        None: panic("remaining action must be peekable")
+
+fn test_cancel_newest_duplicate():
+    let value = pushed(pushed(queue::empty(), "dup", "old"), "dup", "new")
+    let after = expect_cancelled(value, "dup")
+    assert(queue::pending(after) == 1, "one duplicate remains")
+    match queue::peek(after):
+        Some(action): assert(action.payload == "old", "the newest duplicate was removed")
+        None: panic("older duplicate must remain")
+
+fn test_cancel_missing():
+    let value = pushed(queue::empty(), "a", "1")
+    match queue::cancel(value, "missing"):
+        Ok(_): panic("missing label must error")
+        Err(e): assert(e.length > 0, "missing label has a message")
+
+fn test_cancel_empty_label():
+    match queue::cancel(queue::empty(), ""):
+        Ok(_): panic("empty label must error")
+        Err(e): assert(e.length > 0, "empty label has a message")
+
+fn test_cancel_to_empty():
+    let value = pushed(queue::empty(), "only", "1")
+    let after = expect_cancelled(value, "only")
+    assert(queue::is_empty(after), "cancelling the last action empties the queue")
+
+fn main():
+    test_cancel_removes()
+    test_cancel_newest_duplicate()
+    test_cancel_missing()
+    test_cancel_empty_label()
+    test_cancel_to_empty()
+    println("cancel tests passed")

@@ -1,6 +1,6 @@
 package:
     name: cancellation_token
     version: 0.0.1
-    description: Provide the cancellation token primitive or service with consistent semantics, useful formatting, and integration with Noctivue diagnostics.
+    description: Cooperative cancellation tokens shared by value: lifecycle, children, links, epochs and checks.
     license: MIT
     x-repository: https://github.com/visionarysoftworks-sys/noctivue

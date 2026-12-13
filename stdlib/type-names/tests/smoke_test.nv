@@ -4,6 +4,7 @@ import api
 
 fn main():
     assert(api::package_name() == "type-names", "package name")
+    assert(api::package_priority().length > 0, "priority is set")
     let caps = api::capabilities()
     assert(caps.length == api::capability_count(), "count matches the list")
     assert(caps.length > 0, "the surface is not empty")
@@ -14,3 +15,4 @@ fn main():
             assert(caps[i] != caps[j], "duplicate capability")
             j = j + 1
         i = i + 1
+    println("smoke: ok")

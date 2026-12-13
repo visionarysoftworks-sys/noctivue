@@ -1,0 +1,40 @@
+//! with_guard contract: the body runs with the label, the guard is
+//! cleaned up afterwards, and invalid bookkeeping still runs the body.
+
+import scope
+
+fn upperish(label: String) -> String:
+    "ran in " + label
+
+fn test_success():
+    let result = scope::with_guard("db", "close connection", upperish)
+    assert(result.value == "ran in db", "the body receives the label")
+    assert(!result.guard.active, "the guard is dismissed afterwards")
+    assert(result.guard.label == "db", "the label is preserved")
+    assert(result.guard.action == "close connection", "the action is preserved")
+
+fn test_invalid_label():
+    let result = scope::with_guard("", "close", upperish)
+    assert(result.value == "ran in ", "the body still runs")
+    assert(!result.guard.active, "nothing to clean up")
+    assert(result.guard.action == "close", "the action is preserved for the report")
+
+fn test_invalid_action():
+    let result = scope::with_guard("db", "", upperish)
+    assert(result.value == "ran in db", "the body still runs")
+    assert(!result.guard.active, "nothing to clean up")
+    assert(result.guard.label == "db", "the label is preserved")
+
+fn constant_body(label: String) -> String:
+    "body value"
+
+fn test_body_value_is_returned():
+    let result = scope::with_guard("scope", "release", constant_body)
+    assert(result.value == "body value", "the body result is passed through")
+
+fn main():
+    test_success()
+    test_invalid_label()
+    test_invalid_action()
+    test_body_value_is_returned()
+    println("with_guard tests passed")

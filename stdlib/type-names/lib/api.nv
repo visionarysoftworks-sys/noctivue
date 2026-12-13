@@ -1,8 +1,8 @@
-//! Type Names - declared foundation surface.
+//! type-names/api - package metadata for the `type-names` stdlib package.
 //!
-//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
-//! planned primitive list; implementations land here module by module and the
-//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+//! `capabilities` is the machine-readable copy of the implemented
+//! primitive list; the contract is frozen in `docs/STDLIB_FOUNDATION.md`
+//! ("Type Names").
 
 export fn package_name() -> String:
     "type-names"
@@ -10,14 +10,15 @@ export fn package_name() -> String:
 export fn package_priority() -> String:
     "P0 - Launch critical"
 
-/// Planned primitives, in contract order.
+/// Implemented primitives, in contract order.
 export fn capabilities() -> [String]:
     [
-        "type_name_of(value)",
-        "field_names(value)",
-        "variant_names(value)",
-        "short_name / qualified_name",
-        "is_known(name)"
+        "TypeKind (int, float, bool, string, char, list, struct, enum, function, unit, unknown)",
+        "kind_name(kind) / kind_from_name(name)",
+        "kind_of_text(probe) - text-based classifier, no runtime reflection",
+        "short_name(full) / namespace_of(full) / qualified_name(namespace, short)",
+        "is_builtin_kind(kind) / is_known(name)",
+        "all_kinds() / describe(kind)"
     ]
 
 export fn capability_count() -> Int:

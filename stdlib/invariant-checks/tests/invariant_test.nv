@@ -1,0 +1,44 @@
+//! Invariant construction and single-value checking.
+
+import invariants
+import violations
+
+fn expect(result: Result<invariants::Invariant, String>) -> invariants::Invariant:
+    match result:
+        Ok(value): value
+        Err(e): panic("unexpected error: {e}")
+
+fn test_construct():
+    let passed = expect(invariants::invariant("positive", true))
+    assert(passed.name == "positive", "name kept")
+    assert(passed.holds, "holds kept")
+    let failed = expect(invariants::invariant("non-empty", false))
+    assert(failed.name == "non-empty", "name kept when false")
+    assert(failed.holds == false, "holds kept when false")
+
+fn test_empty_name():
+    match invariants::invariant("", true):
+        Ok(_): panic("an empty name was accepted")
+        Err(e): assert(e.length > 0, "rejection message is not empty")
+
+fn test_check_holds():
+    let good = expect(invariants::invariant("good", true))
+    match invariants::check(good):
+        Some(_): panic("a holding invariant was reported")
+        None: assert(true, "a holding invariant is clean")
+
+fn test_check_fails():
+    let bad = expect(invariants::invariant("bad", false))
+    match invariants::check(bad):
+        Some(v):
+            assert(v.name == "bad", "violation keeps the name")
+            assert(v.message.length > 0, "violation has a message")
+            assert(violations::line(v) == "bad: invariant does not hold", "line format")
+        None: panic("a failed invariant was not reported")
+
+fn main():
+    test_construct()
+    test_empty_name()
+    test_check_holds()
+    test_check_fails()
+    println("invariant tests passed")

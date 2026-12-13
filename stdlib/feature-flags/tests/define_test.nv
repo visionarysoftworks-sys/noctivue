@@ -1,0 +1,42 @@
+//! Declaring flags: default state, order, uniqueness and name validation.
+
+import flag_set
+
+fn expect_ok(result: Result<flag_set::FlagSet, String>) -> flag_set::FlagSet:
+    match result:
+        Ok(set): set
+        Err(e): panic("unexpected error: {e}")
+
+fn base() -> flag_set::FlagSet:
+    let a = expect_ok(flag_set::define(flag_set::empty(), "alpha"))
+    let b = expect_ok(flag_set::define(a, "beta"))
+    expect_ok(flag_set::define(b, "gamma"))
+
+fn main():
+    assert(flag_set::flag_count(flag_set::empty()) == 0, "a new set is empty")
+
+    let one = expect_ok(flag_set::define(flag_set::empty(), "alpha"))
+    assert(flag_set::flag_count(one) == 1, "define adds one flag")
+    assert(flag_set::is_defined(one, "alpha"), "the flag is defined")
+    assert(!flag_set::is_enabled(one, "alpha"), "defined flags start disabled")
+
+    assert(flag_set::flag_count(base()) == 3, "three declarations")
+    assert(flag_set::is_defined(base(), "beta"), "beta is defined")
+    assert(!flag_set::is_defined(base(), "delta"), "delta is not defined")
+
+    let ns = flag_set::names(base())
+    assert(ns.length == 3, "three names")
+    assert(ns[0] == "alpha", "declaration order 0")
+    assert(ns[1] == "beta", "declaration order 1")
+    assert(ns[2] == "gamma", "declaration order 2")
+
+    match flag_set::define(base(), "beta"):
+        Ok(_): panic("a duplicate name must be rejected")
+        Err(e): assert(e.length > 0, "duplicate error has a message")
+
+    match flag_set::define(flag_set::empty(), ""):
+        Ok(_): panic("an empty name must be rejected")
+        Err(e): assert(e.length > 0, "empty-name error has a message")
+
+    // A rejected define leaves the input set usable and unchanged.
+    assert(flag_set::flag_count(base()) == 3, "rejected define leaves the set alone")

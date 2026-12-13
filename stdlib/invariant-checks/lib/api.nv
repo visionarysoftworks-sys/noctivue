@@ -1,8 +1,8 @@
-//! Invariant Checks - declared foundation surface.
+//! Invariant Checks package metadata and the implemented primitive surface.
 //!
-//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
-//! planned primitive list; implementations land here module by module and the
-//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+//! The records and single-value check live in `invariants`, the violation
+//! text in `violations`, batch checking in `checks`, and the aggregate views
+//! in `reporting`; this module only names the package and its contract.
 
 export fn package_name() -> String:
     "invariant-checks"
@@ -10,14 +10,18 @@ export fn package_name() -> String:
 export fn package_priority() -> String:
     "P0 - Launch critical"
 
-/// Planned primitives, in contract order.
+/// Implemented primitives, in contract order.
 export fn capabilities() -> [String]:
     [
-        "Invariant \{ name, check \}",
-        "check / check_all",
+        "Invariant \{ name, holds \}",
+        "invariant(name, holds) -> Result<Invariant, String>",
         "Violation \{ name, message \}",
-        "is_valid",
-        "report"
+        "check(value) -> Option<Violation>",
+        "check_all(values) -> [Violation]",
+        "is_valid(values) -> Bool",
+        "report(values) -> String",
+        "violation_count(values) -> Int",
+        "fail_fast(values) -> Result<(), String>"
     ]
 
 export fn capability_count() -> Int:

@@ -1,0 +1,41 @@
+//! Option assertions for Int and String payloads: holding paths and the
+//! exact failure wording for both directions.
+
+import options
+
+fn main():
+    options::assert_some_int(Some(4), "present int"); options::assert_none_int(None, "absent int")
+    options::assert_some_string(Some("x"), "present string")
+    options::assert_none_string(None, "absent string")
+    match options::some_int_problem("assert_some_int", Some(4), "present"):
+        Some(_): assert(false, "Some int has no problem")
+        None: assert(true, "Some int has no problem")
+    match options::some_int_problem("assert_some_int", None, "present"):
+        Some(problem):
+            assert(
+    problem == "assert_some_int failed: present (expected Some, got None)",
+    "some_int_problem wording",
+)
+        None: assert(false, "None int must report a problem")
+    match options::none_int_problem("assert_none_int", Some(9), "absent"):
+        Some(problem):
+            assert(
+    problem == "assert_none_int failed: absent (expected None, got Some(9))",
+    "none_int_problem wording",
+)
+        None: assert(false, "Some int must report a problem")
+    match options::some_string_problem("assert_some_string", None, "present"):
+        Some(problem):
+            assert(
+    problem == "assert_some_string failed: present (expected Some, got None)",
+    "some_string_problem wording",
+)
+        None: assert(false, "None string must report a problem")
+    match options::none_string_problem("assert_none_string", Some("x"), "absent"):
+        Some(problem):
+            assert(
+    problem == "assert_none_string failed: absent (expected None, got Some(`x`))",
+    "none_string_problem wording",
+)
+        None: assert(false, "Some string must report a problem")
+    println("options: ok")

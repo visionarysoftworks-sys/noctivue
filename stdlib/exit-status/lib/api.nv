@@ -1,8 +1,7 @@
-//! Exit Status - declared foundation surface.
+//! api - package metadata for the `exit-status` stdlib package.
 //!
-//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
-//! planned primitive list; implementations land here module by module and the
-//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+//! `capabilities` is the machine-readable copy of the public primitive
+//! list; the contract is frozen in `docs/STDLIB_FOUNDATION.md`.
 
 export fn package_name() -> String:
     "exit-status"
@@ -10,15 +9,14 @@ export fn package_name() -> String:
 export fn package_priority() -> String:
     "P0 - Launch critical"
 
-/// Planned primitives, in contract order.
+/// Public primitives, in contract order.
 export fn capabilities() -> [String]:
     [
-        "ExitStatus",
-        "success / failure(code)",
-        "from_code / code",
-        "is_success",
-        "describe",
-        "signal"
+        "ExitStatus (Success, Failure(code), Signaled(signal))",
+        "success / failure / signaled",
+        "from_code / code / signal",
+        "is_success / is_failure / is_signaled",
+        "describe / name / equals"
     ]
 
 export fn capability_count() -> Int:

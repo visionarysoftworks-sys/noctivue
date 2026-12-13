@@ -1,0 +1,224 @@
+//! kind - `TypeKind`, the small fixed vocabulary of runtime kinds, its
+//! stable names, and the text-based classifier that maps a type
+//! spelling onto a kind.
+//!
+//! ## No reflection
+//!
+//! Noctivue has no runtime type reflection: a value does not carry a
+//! queryable type descriptor, so this package cannot inspect a value and
+//! report what it is. `kind_of_text` classifies TEXT - a type name or
+//! type expression the caller already has - by its spelling. It never
+//! guesses: a name it does not recognize is `Unknown`, not a plausible
+//! default. `Struct` and `Enum` are only produced when the text itself
+//! says so (`struct Foo`, `enum Color`, or a `{ ... }` field shape);
+//! a bare user type name stays `Unknown` because the language offers no
+//! declaration table at runtime.
+//!
+//! The vocabulary is deliberately small and closed: the eleven variants
+//! below are the kinds the naming layer distinguishes. Adding a kind is
+//! a breaking change to `kind_name`, `all_kinds` and the classifier.
+
+import text
+
+/// The runtime kinds this package names.
+///
+/// Unit variants are declared `Name()` and used bare, per the language
+/// convention. `Struct` and `Enum` describe user declarations; `Unknown`
+/// means "not identifiable from the available text".
+export enum TypeKind:
+    Int()
+    Float()
+    Bool()
+    String()
+    Char()
+    List()
+    Struct()
+    Enum()
+    Function()
+    Unit()
+    Unknown()
+
+/// Every kind, in declaration order.
+///
+/// The order is stable and is the canonical order for display and
+/// serialization. Callers must not assume it is a sort order of names.
+export fn all_kinds() -> [TypeKind]:
+    [Int, Float, Bool, String, Char, List, Struct, Enum, Function, Unit, Unknown]
+
+/// Lowercase stable name of the kind: `int`, `float`, `bool`, `string`,
+/// `char`, `list`, `struct`, `enum`, `function`, `unit` or `unknown`.
+///
+/// These names are the wire vocabulary: they are what `kind_from_name`
+/// accepts and what `describe` starts with. They never change spelling.
+export fn kind_name(kind: TypeKind) -> String:
+    match kind:
+        Int: "int"
+        Float: "float"
+        Bool: "bool"
+        String: "string"
+        Char: "char"
+        List: "list"
+        Struct: "struct"
+        Enum: "enum"
+        Function: "function"
+        Unit: "unit"
+        Unknown: "unknown"
+
+/// Parse a lowercase stable kind name.
+///
+/// Exact and case-sensitive: `"Int"` and `"int "` are errors, never
+/// silently lowercased or trimmed. Unknown input lists the vocabulary.
+export fn kind_from_name(name: String) -> Result<TypeKind, String>:
+    if name == "int":
+        Ok(Int)
+    else:
+        if name == "float":
+            Ok(Float)
+        else:
+            if name == "bool":
+                Ok(Bool)
+            else:
+                if name == "string":
+                    Ok(String)
+                else:
+                    if name == "char":
+                        Ok(Char)
+                    else:
+                        if name == "list":
+                            Ok(List)
+                        else:
+                            if name == "struct":
+                                Ok(Struct)
+                            else:
+                                if name == "enum":
+                                    Ok(Enum)
+                                else:
+                                    if name == "function":
+                                        Ok(Function)
+                                    else:
+                                        if name == "unit":
+                                            Ok(Unit)
+                                        else:
+                                            if name == "unknown":
+                                                Ok(Unknown)
+                                            else:
+                                                Err("unknown type kind `{name}`: expected one of int, float, bool, string, char, list, struct, enum, function, unit, unknown")
+
+/// True when the language core provides the kind without a user declaration.
+///
+/// Builtin: `Int`, `Float`, `Bool`, `String`, `Char`, `List`, `Function`
+/// and `Unit`. Not builtin: `Struct` and `Enum` (they name user
+/// declarations) and `Unknown` (it is not a type at all).
+export fn is_builtin_kind(kind: TypeKind) -> Bool:
+    match kind:
+        Int: true
+        Float: true
+        Bool: true
+        String: true
+        Char: true
+        List: true
+        Function: true
+        Unit: true
+        Struct: false
+        Enum: false
+        Unknown: false
+
+/// Human-readable one-line description of the kind.
+export fn describe(kind: TypeKind) -> String:
+    match kind:
+        Int: "Int - signed 64-bit integer"
+        Float: "Float - floating-point number"
+        Bool: "Bool - true or false"
+        String: "String - UTF-8 text"
+        Char: "Char - one Unicode scalar value"
+        List: "List - ordered sequence, spelled [T]"
+        Struct: "Struct - named fields declared with struct"
+        Enum: "Enum - one of a fixed set of variants"
+        Function: "Function - callable value, spelled (A) -> B"
+        Unit: "Unit - no value, spelled Unit or ()"
+        Unknown: "Unknown - not identifiable from the given text"
+
+/// Classify a type name or type expression by its text.
+///
+/// This is a TEXT classifier, not reflection: the language cannot ask a
+/// value for its type. The input is trimmed first, then:
+///
+/// 1. an exact kind name (`int`, `list`, ...) is accepted;
+/// 2. `Unit` or `()` is `Unit`;
+/// 3. text containing `->`, or starting with `fn `, is `Function`;
+/// 4. `[T]` with a non-empty body is `List`;
+/// 5. `Int`, `Float`, `Bool`, `String` and `Char` are themselves;
+/// 6. `enum ...` is `Enum`, `struct ...` or a `{ ... }` field shape is
+///    `Struct`;
+/// 7. anything else - including a bare or qualified user type name - is
+///    `Unknown`.
+///
+/// The classifier is intentionally conservative: `Option<Int>` and
+/// `a::b::Widget` are `Unknown` because their kind cannot be known from
+/// the spelling alone.
+export fn kind_of_text(probe: String) -> TypeKind:
+    let trimmed = text::trim(probe)
+    if trimmed.length == 0:
+        Unknown
+    else:
+        match kind_from_name(trimmed):
+            Ok(kind): kind
+            Err(_): classify_spelling(trimmed)
+
+/// True when `kind_of_text(name)` recognizes the spelling as a kind.
+///
+/// This does NOT mean "is a declared type": a user type named `Widget`
+/// is a real type but its kind is unknown without its declaration, so
+/// `is_known("Widget")` is false. Use it for builtin spellings and for
+/// declaration text such as `struct Widget`.
+export fn is_known(name: String) -> Bool:
+    match kind_of_text(name):
+        Unknown: false
+        _: true
+
+/// INTERNAL - classify a non-empty, trimmed spelling that is not an exact
+/// kind name. Exported only because the linker drops private helpers of
+/// dependency files; application code should call `kind_of_text`.
+export fn classify_spelling(spelling: String) -> TypeKind:
+    if spelling == "()" || spelling == "Unit":
+        Unit
+    else:
+        if text::contains(spelling, "->"):
+            Function
+        else:
+            if text::starts_with(spelling, "fn "):
+                Function
+            else:
+                if text::starts_with(spelling, "[") && text::ends_with(spelling, "]"):
+                    if text::char_count(spelling) > 2:
+                        List
+                    else:
+                        Unknown
+                else:
+                    if spelling == "Int":
+                        Int
+                    else:
+                        if spelling == "Float":
+                            Float
+                        else:
+                            if spelling == "Bool":
+                                Bool
+                            else:
+                                if spelling == "String":
+                                    String
+                                else:
+                                    if spelling == "Char":
+                                        Char
+                                    else:
+                                        if text::starts_with(spelling, "enum "):
+                                            Enum
+                                        else:
+                                            if text::starts_with(spelling, "struct "):
+                                                Struct
+                                            else:
+                                                let has_open = text::contains(spelling, "\{")
+                                                let has_close = text::ends_with(spelling, "\}")
+                                                if has_open && has_close:
+                                                    Struct
+                                                else:
+                                                    Unknown

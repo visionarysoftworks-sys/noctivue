@@ -1,0 +1,57 @@
+//! Text classifier: type spellings map onto kinds, unknown spellings
+//! stay unknown (no reflection, no guessing).
+
+import kind
+
+fn expect(probe: String, wanted: String):
+    let actual = kind::kind_name(kind::kind_of_text(probe))
+    assert(actual == wanted, "classify `{probe}`: expected {wanted}, got {actual}")
+
+fn main():
+    expect("", "unknown")
+    expect("   ", "unknown")
+
+    expect("Int", "int")
+    expect("Float", "float")
+    expect("Bool", "bool")
+    expect("String", "string")
+    expect("Char", "char")
+    expect("Unit", "unit")
+    expect("()", "unit")
+    expect("  Int  ", "int")
+
+    expect("[Int]", "list")
+    expect("[a::b::Widget]", "list")
+    expect("[]", "unknown")
+    expect("[", "unknown")
+    expect("Int]", "unknown")
+
+    expect("(Int) -> String", "function")
+    expect("fn(Int) -> Int", "function")
+    expect("fn usize", "function")
+    expect("fn", "unknown")
+
+    expect("struct Widget", "struct")
+    expect("Widget \{ x: Int \}", "struct")
+    expect("enum Color", "enum")
+
+    expect("int", "int")
+    expect("list", "list")
+    expect("struct", "struct")
+    expect("enum", "enum")
+    expect("unknown", "unknown")
+    expect("function", "function")
+
+    expect("Widget", "unknown")
+    expect("a::b::Widget", "unknown")
+    expect("Option<Int>", "unknown")
+    expect("Int ", "int")
+
+    assert(kind::is_known("Int"), "Int is known")
+    assert(kind::is_known("struct Widget"), "struct declaration text is known")
+    assert(kind::is_known("enum Color"), "enum declaration text is known")
+    assert(!kind::is_known("Widget"), "a bare user type name is not known")
+    assert(!kind::is_known("a::b::Widget"), "a qualified user type is not known")
+    assert(!kind::is_known("unknown"), "unknown is not a known kind")
+    assert(!kind::is_known(""), "empty is not known")
+    println("classify: ok")

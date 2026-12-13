@@ -1,8 +1,7 @@
-//! Process Status - declared foundation surface.
+//! api - package metadata for the `process-status` stdlib package.
 //!
-//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
-//! planned primitive list; implementations land here module by module and the
-//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+//! `capabilities` is the machine-readable copy of the public primitive
+//! list; the contract is frozen in `docs/STDLIB_FOUNDATION.md`.
 
 export fn package_name() -> String:
     "process-status"
@@ -10,14 +9,15 @@ export fn package_name() -> String:
 export fn package_priority() -> String:
     "P0 - Launch critical"
 
-/// Planned primitives, in contract order.
+/// Public primitives, in contract order.
 export fn capabilities() -> [String]:
     [
-        "ProcessStatus",
-        "running / exited(code) / signaled(signal)",
+        "ProcessStatus (Running, Exited(code), Signaled(signal))",
+        "running / exited / signaled",
         "is_running / is_terminal",
-        "code",
-        "describe"
+        "code / signal",
+        "describe / name / equals",
+        "transition"
     ]
 
 export fn capability_count() -> Int:

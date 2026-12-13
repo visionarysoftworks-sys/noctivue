@@ -1,0 +1,48 @@
+//! frame - one symbolized call-stack frame.
+//!
+//! A frame is the smallest unit of a backtrace: a symbol name, the source
+//! file it came from, and a 1-based line. The runtime does not capture
+//! frames automatically, so callers build them explicitly with `frame`.
+//!
+//! Invariants (enforced by `frame`, re-checked by `validate`):
+//!
+//! - `symbol` is non-empty;
+//! - `line` is positive (1-based).
+//!
+//! `file` may be empty when the source location is unknown.
+
+/// One call-stack frame: symbol, source file and 1-based line.
+export struct Frame:
+    symbol: String
+    file: String
+    line: Int
+
+/// Build a frame, rejecting an empty symbol or a non-positive line.
+///
+/// `file` is not validated: an empty file means "unknown source".
+export fn frame(symbol: String, file: String, line: Int) -> Result<Frame, String>:
+    if symbol.length == 0:
+        Err("frame symbol must not be empty")
+    else:
+        if line <= 0:
+            Err("frame line must be positive: {line}")
+        else:
+            let created = Frame { symbol: symbol, file: file, line: line }
+            Ok(created)
+
+/// Re-check the invariants of a (possibly hand-built) frame.
+///
+/// Returns a fresh, validated frame on success so it composes as
+/// `let checked = validate(raw)?`.
+export fn validate(value: Frame) -> Result<Frame, String>:
+    frame(value.symbol, value.file, value.line)
+
+/// True when `value` satisfies the frame invariants.
+export fn is_valid(value: Frame) -> Bool:
+    var valid = value.symbol.length > 0
+    valid = valid && value.line > 0
+    valid
+
+/// Human-readable form: `"symbol at file:line"`.
+export fn describe(value: Frame) -> String:
+    "{value.symbol} at {value.file}:{value.line}"

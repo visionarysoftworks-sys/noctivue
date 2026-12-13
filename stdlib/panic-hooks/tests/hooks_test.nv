@@ -1,0 +1,87 @@
+//! HookChain contract: ids assigned in order, duplicate/empty label
+//! rejection, removal, counts, labels, installation state and description.
+
+import hooks
+
+fn expect_ok(result: Result<hooks::HookChain, String>) -> hooks::HookChain:
+    match result:
+        Ok(chain): chain
+        Err(e): panic("expected an Ok chain: {e}")
+
+fn expect_err(result: Result<hooks::HookChain, String>) -> String:
+    match result:
+        Ok(_): panic("expected an Err chain")
+        Err(e): e
+
+fn add_or_panic(chain: hooks::HookChain, label: String) -> hooks::HookChain:
+    let added = hooks::add(chain, label)
+    expect_ok(added)
+
+fn test_empty():
+    let chain = hooks::empty_chain()
+    assert(hooks::hook_count(chain) == 0, "empty count")
+    assert(!hooks::is_installed(chain), "empty chain is not installed")
+    let names = hooks::labels(chain)
+    assert(names.length == 0, "empty labels")
+    assert(hooks::describe(chain) == "hook chain: empty", "empty description")
+    println("empty: ok")
+
+fn test_add_ids():
+    let first = add_or_panic(hooks::empty_chain(), "capture")
+    assert(hooks::hook_count(first) == 1, "one hook")
+    assert(hooks::is_installed(first), "one hook is installed")
+    assert(first.hooks[0].id == 0, "first id is 0")
+    let second = add_or_panic(first, "log")
+    assert(second.hooks[0].id == 0, "first id is stable")
+    assert(second.hooks[1].id == 1, "second id is 1")
+    let names = hooks::labels(second)
+    assert(names.length == 2, "two labels")
+    assert(names[0] == "capture", "labels keep order (0)")
+    assert(names[1] == "log", "labels keep order (1)")
+    assert(hooks::describe(second) == "hook chain: 2 hooks [0:capture, 1:log]", "description")
+    println("add/ids: ok")
+
+fn test_validation():
+    let chain = add_or_panic(hooks::empty_chain(), "capture")
+    let duplicate = hooks::add(chain, "capture")
+    let duplicate_message = expect_err(duplicate)
+    assert(duplicate_message == "duplicate hook label: capture", "duplicate message")
+    let empty_label = hooks::add(hooks::empty_chain(), "")
+    let empty_message = expect_err(empty_label)
+    assert(empty_message == "hook label must not be empty", "empty label message")
+    println("validation: ok")
+
+fn test_remove():
+    let one = add_or_panic(hooks::empty_chain(), "capture")
+    let two = add_or_panic(one, "log")
+    let three = add_or_panic(two, "notify")
+    let removed = expect_ok(hooks::remove(three, 1))
+    assert(hooks::hook_count(removed) == 2, "remove drops one")
+    let names = hooks::labels(removed)
+    assert(names[0] == "capture", "remove keeps earlier")
+    assert(names[1] == "notify", "remove keeps later")
+    assert(removed.hooks[1].id == 2, "ids are not renumbered")
+    let added = add_or_panic(removed, "after")
+    assert(added.hooks[2].id == 3, "next id is above the highest remaining")
+    let missing = hooks::remove(hooks::empty_chain(), 7)
+    let missing_message = expect_err(missing)
+    assert(missing_message == "no hook with id 7", "missing id message")
+    println("remove: ok")
+
+fn test_id_reuse():
+    // The chain is the whole state: with no hidden allocator, removing the
+    // highest hook frees its id for the next add.
+    let one = add_or_panic(hooks::empty_chain(), "a")
+    let two = add_or_panic(one, "b")
+    let back = expect_ok(hooks::remove(two, 1))
+    let again = add_or_panic(back, "c")
+    assert(again.hooks[1].id == 1, "highest id is reused after removal")
+    println("id reuse: ok")
+
+fn main():
+    test_empty()
+    test_add_ids()
+    test_validation()
+    test_remove()
+    test_id_reuse()
+    println("hooks tests passed")

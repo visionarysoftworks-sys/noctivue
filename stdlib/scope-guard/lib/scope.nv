@@ -1,0 +1,33 @@
+//! scope - `with_guard`, the bracket helper around a body.
+//!
+//! `with_guard` acquires a guard, runs the body while the guard is
+//! active, then performs the cleanup. The body receives the guard's label
+//! so its result can name the scope it ran in.
+//!
+//! An invalid label/action pair (empty label or action) still runs the
+//! body - the work should not be skipped because bookkeeping is wrong -
+//! but returns an inactive guard: there is nothing to clean up, and the
+//! guard's fields are preserved for the report.
+
+import guard
+
+/// The body value plus the guard after cleanup.
+export struct GuardResult:
+    value: String
+    guard: Guard
+
+/// Run `body(label)` inside a guard for `(label, action)`.
+///
+/// On success the returned guard has been run: it is dismissed and its
+/// action has executed exactly once. The body always runs, even when the
+/// label or action is empty.
+export fn with_guard(label: String, action: String, body: (String) -> String) -> GuardResult:
+    match guard::guard(label, action):
+        Ok(acquired):
+            let value = body(label)
+            let outcome = guard::run_guard(acquired)
+            GuardResult { value: value, guard: outcome.guard }
+        Err(_):
+            let value = body(label)
+            let inactive = guard::Guard { label: label, action: action, active: false }
+            GuardResult { value: value, guard: inactive }

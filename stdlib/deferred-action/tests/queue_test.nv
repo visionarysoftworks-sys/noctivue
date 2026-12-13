@@ -1,0 +1,62 @@
+//! Deferred queue contract: push validation, LIFO reads, peek, emptiness.
+
+import queue
+
+fn pushed(value: queue::Deferred, label: String, payload: String) -> queue::Deferred:
+    match queue::push(value, label, payload):
+        Ok(next): next
+        Err(e): panic("expected the push to succeed: {e}")
+
+fn sample() -> queue::Deferred:
+    let first = pushed(queue::empty(), "first", "one")
+    let second = pushed(first, "second", "two")
+    pushed(second, "third", "three")
+
+fn test_empty():
+    let value = queue::empty()
+    assert(queue::pending(value) == 0, "empty queue has nothing pending")
+    assert(queue::is_empty(value), "empty queue is empty")
+    assert(queue::labels(value).length == 0, "empty queue has no labels")
+    match queue::peek(value):
+        Some(_): panic("empty queue has nothing to peek")
+        None: assert(true, "empty queue peeks None")
+
+fn test_push():
+    let value = pushed(queue::empty(), "save", "saved")
+    assert(queue::pending(value) == 1, "one action pending")
+    assert(!queue::is_empty(value), "a pushed queue is not empty")
+    let empty_payload = pushed(value, "noop", "")
+    assert(queue::pending(empty_payload) == 2, "empty payload is allowed")
+
+fn test_push_validation():
+    match queue::push(queue::empty(), "", "payload"):
+        Ok(_): panic("empty label must be rejected")
+        Err(e): assert(e.length > 0, "empty label has a message")
+
+fn test_lifo_labels():
+    let value = sample()
+    let order = queue::labels(value)
+    assert(order.length == 3, "three labels")
+    assert(order[0] == "third", "newest label first")
+    assert(order[1] == "second", "middle label second")
+    assert(order[2] == "first", "oldest label last")
+
+fn test_peek():
+    let value = sample()
+    match queue::peek(value):
+        Some(action):
+            assert(action.label == "third", "peek returns the newest label")
+            assert(action.payload == "three", "peek returns the newest payload")
+        None: panic("peek on a non-empty queue must return an action")
+    let one = pushed(queue::empty(), "only", "p")
+    match queue::peek(one):
+        Some(action): assert(action.label == "only", "single action peek")
+        None: panic("single action must peek")
+
+fn main():
+    test_empty()
+    test_push()
+    test_push_validation()
+    test_lifo_labels()
+    test_peek()
+    println("queue tests passed")

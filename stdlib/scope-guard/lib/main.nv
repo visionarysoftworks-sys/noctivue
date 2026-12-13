@@ -1,7 +1,14 @@
-//! `scope-guard` public surface. Import this barrel, not `api` directly.
+//! `scope-guard` public surface. Import this barrel, not the modules
+//! directly, when consuming the package.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! One import exposes four namespaces: `guard` (the value and its
+//! lifecycle), `batch` (list aggregates), `scope` (`with_guard`) and
+//! `api` (package metadata). No renderer, platform adapter, or global
+//! state lives here.
 
+import guard
+import batch
+import scope
 import api
 
 export *

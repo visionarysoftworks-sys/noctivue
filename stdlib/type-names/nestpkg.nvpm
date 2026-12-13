@@ -1,6 +1,6 @@
 package:
     name: type_names
     version: 0.0.1
-    description: Provide the type names primitive or service with consistent semantics, useful formatting, and integration with Noctivue diagnostics.
+    description: Canonical naming and classification for the small set of runtime kinds - TypeKind vocabulary, text-based classification (no reflection), and short/qualified name rules.
     license: MIT
     x-repository: https://github.com/visionarysoftworks-sys/noctivue

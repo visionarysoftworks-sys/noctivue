@@ -1,6 +1,6 @@
 package:
     name: resource_handle
     version: 0.0.1
-    description: Provide the resource handle primitive or service with consistent semantics, useful formatting, and integration with Noctivue diagnostics.
+    description: Generational resource handles - a slot table where release bumps the generation, so stale handles are detected instead of used.
     license: MIT
     x-repository: https://github.com/visionarysoftworks-sys/noctivue

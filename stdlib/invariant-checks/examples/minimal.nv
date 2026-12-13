@@ -1,0 +1,25 @@
+//! Minimal invariant-checks usage: check a batch, report every failure, then
+//! fail fast on the first one.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import checks
+import invariants
+import reporting
+
+fn expect(result: Result<invariants::Invariant, String>) -> invariants::Invariant:
+    match result:
+        Ok(value): value
+        Err(e): panic("unexpected error: {e}")
+
+fn main():
+    let balance = expect(invariants::invariant("balance non-negative", true))
+    let unique = expect(invariants::invariant("ids unique", false))
+    let bounded = expect(invariants::invariant("depth within limit", false))
+    let values = [balance, unique, bounded]
+    println("report:")
+    println(reporting::report(values))
+    let count = checks::violation_count(values)
+    println("violations: {count}")
+    match reporting::fail_fast(values):
+        Ok(_): println("fail-fast: ok")
+        Err(e): println("fail-fast: {e}")

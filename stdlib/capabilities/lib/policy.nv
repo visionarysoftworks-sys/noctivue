@@ -1,0 +1,79 @@
+//! policy - read-only queries over a `CapabilitySet`: membership,
+//! enforcement, gap reporting and subset checks.
+//!
+//! All queries are defensive about hand-built sets: a name present in
+//! both `granted` and `denied` is treated as denied.
+
+import capability_set
+import names
+
+/// INTERNAL - the single value of the language's `Unit` type.
+///
+/// The language has no `()` value expression (`()` is only a type
+/// spelling), so a statement-bodied function is the portable way to
+/// produce `Unit` for `Result<Unit, String>`.
+export fn unit_value() -> Unit:
+    let done = true
+
+/// True when `name` is granted and not denied. The empty name is never a
+/// capability.
+export fn has(set: capability_set::CapabilitySet, name: String) -> Bool:
+    if name.length == 0:
+        false
+    else:
+        let granted = set.granted
+        let denied = set.denied
+        let yes = names::contains_name(granted, name)
+        let no = names::contains_name(denied, name)
+        yes && !no
+
+/// Enforce `name`: `Ok` when it is held, otherwise a specific error.
+///
+/// - empty name: `capability name must not be empty`;
+/// - denied name: `capability denied: NAME`;
+/// - undeclared/not granted name: `capability not granted: NAME`.
+export fn require(set: capability_set::CapabilitySet, name: String) -> Result<Unit, String>:
+    if name.length == 0:
+        Err("capability name must not be empty")
+    else:
+        let granted = set.granted
+        let denied = set.denied
+        if names::contains_name(denied, name):
+            Err("capability denied: {name}")
+        else:
+            if names::contains_name(granted, name):
+                Ok(unit_value())
+            else:
+                Err("capability not granted: {name}")
+
+/// The names from `required` that `set` does not hold, in `required`
+/// order, without duplicates.
+///
+/// An empty string in `required` is reported missing: it can never be
+/// granted, so silently dropping it would hide a caller bug.
+export fn missing(set: capability_set::CapabilitySet, required: [String]) -> [String]:
+    let held = capability_set::granted_names(set)
+    var out: [String] = []
+    var i = 0
+    while i < required.length:
+        let name = required[i]
+        if names::contains_name(held, name) == false:
+            out = names::append_unique(out, name)
+        i = i + 1
+    out
+
+/// True when every capability held by `a` is also held by `b`.
+///
+/// This compares effective permissions: a denial in `b` of something `a`
+/// grants makes the answer false, while an extra denial in `a` only
+/// removes permissions and therefore does not break the subset relation.
+export fn is_subset(a: capability_set::CapabilitySet, b: capability_set::CapabilitySet) -> Bool:
+    let held_a = capability_set::granted_names(a)
+    let held_b = capability_set::granted_names(b)
+    var subset = true
+    var i = 0
+    while i < held_a.length:
+        if names::contains_name(held_b, held_a[i]) == false:
+            subset = false
+        i = i + 1
+    subset

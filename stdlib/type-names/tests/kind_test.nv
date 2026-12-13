@@ -1,0 +1,81 @@
+//! Kind vocabulary: canonical order, stable names, name parsing,
+//! builtin classification and descriptions.
+
+import kind
+
+fn expected_names() -> [String]:
+    ["int", "float", "bool", "string", "char", "list", "struct", "enum", "function", "unit", "unknown"]
+
+fn expect_parsed(name: String, wanted: String):
+    match kind::kind_from_name(name):
+        Ok(value):
+            let actual = kind::kind_name(value)
+            assert(actual == wanted, "parse `{name}` gave `{actual}`, want `{wanted}`")
+        Err(e):
+            panic("expected `{name}` to parse: {e}")
+
+fn expect_builtin(name: String, wanted: Bool):
+    match kind::kind_from_name(name):
+        Ok(value):
+            let actual = kind::is_builtin_kind(value)
+            assert(actual == wanted, "builtin `{name}`: expected {wanted}, got {actual}")
+        Err(e):
+            panic("expected `{name}` to parse: {e}")
+
+fn main():
+    let names = expected_names()
+    assert(kind::all_kinds().length == names.length, "all_kinds has one entry per kind")
+    var i = 0
+    while i < names.length:
+        let actual = kind::kind_name(kind::all_kinds()[i])
+        assert(actual == names[i], "all_kinds order: position {i} is `{actual}`, want `{names[i]}`")
+        i = i + 1
+
+    var a = 0
+    while a < names.length:
+        var b = a + 1
+        while b < names.length:
+            assert(names[a] != names[b], "duplicate kind name")
+            b = b + 1
+        a = a + 1
+
+    i = 0
+    while i < names.length:
+        expect_parsed(names[i], names[i])
+        i = i + 1
+
+    expect_builtin("int", true)
+    expect_builtin("float", true)
+    expect_builtin("bool", true)
+    expect_builtin("string", true)
+    expect_builtin("char", true)
+    expect_builtin("list", true)
+    expect_builtin("function", true)
+    expect_builtin("unit", true)
+    expect_builtin("struct", false)
+    expect_builtin("enum", false)
+    expect_builtin("unknown", false)
+
+    match kind::kind_from_name("Int"):
+        Ok(_): panic("kind names are lowercase")
+        Err(e): assert(e.length > 0, "case error has a message")
+    match kind::kind_from_name("int "):
+        Ok(_): panic("kind names are exact")
+        Err(e): assert(e.length > 0, "trailing-space error has a message")
+    match kind::kind_from_name("fatal"):
+        Ok(_): panic("unknown kind name must fail")
+        Err(e): assert(e.length > 0, "unknown kind error has a message")
+    match kind::kind_from_name(""):
+        Ok(_): panic("empty kind name must fail")
+        Err(e): assert(e.length > 0, "empty kind error has a message")
+
+    i = 0
+    while i < names.length:
+        match kind::kind_from_name(names[i]):
+            Ok(value):
+                let shown = kind::describe(value)
+                assert(shown.length > 0, "description is not empty")
+            Err(e):
+                panic("expected `{names[i]}` to parse: {e}")
+        i = i + 1
+    println("kind: ok")

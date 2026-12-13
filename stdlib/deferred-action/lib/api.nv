@@ -1,8 +1,8 @@
-//! Deferred Action - declared foundation surface.
+//! Deferred Action package metadata and the implemented primitive surface.
 //!
-//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
-//! planned primitive list; implementations land here module by module and the
-//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+//! The code lives in `queue` (the LIFO `Action`/`Deferred` value type and
+//! its operations) and `run` (`run_all` draining); this module only names
+//! the package and its contract.
 
 export fn package_name() -> String:
     "deferred-action"
@@ -10,15 +10,18 @@ export fn package_name() -> String:
 export fn package_priority() -> String:
     "P0 - Launch critical"
 
-/// Planned primitives, in contract order.
+/// Implemented primitives, in contract order.
 export fn capabilities() -> [String]:
     [
-        "Deferred",
-        "push(action)",
-        "run_all (LIFO)",
-        "pending",
-        "cancel",
-        "is_empty"
+        "Action \{ label, payload \} / Deferred \{ actions \}",
+        "empty()",
+        "push(deferred, label, payload) -> Result<Deferred, String>",
+        "pending(deferred) / is_empty(deferred)",
+        "labels(deferred) LIFO order",
+        "peek(deferred) -> Option<Action>",
+        "run_all(deferred) -> DeferredRun \{ results, deferred \}",
+        "cancel(deferred, label) -> Result<Deferred, String>",
+        "describe(deferred)"
     ]
 
 export fn capability_count() -> Int:

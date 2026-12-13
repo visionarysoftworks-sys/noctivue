@@ -1,0 +1,10 @@
+//! Unconditional failure.
+
+import messages
+
+/// Abort with `message`; an empty message is an input error.
+///
+/// Noctivue 0.0.1 has no `never` type, so the declared result is unit - but
+/// `panic` does not return, which is what callers rely on.
+export fn fail(message: String):
+    messages::require_valid(messages::text_problem(message, "fail message")); panic(message)

@@ -1,0 +1,52 @@
+//! Minimal `capabilities` tour: declare, deny, enforce, report gaps and
+//! merge. Run from the package directory:
+//!
+//!     noct run examples/minimal.nv
+
+import capability_set
+import policy
+import render
+
+fn declared(set: capability_set::CapabilitySet, name: String) -> capability_set::CapabilitySet:
+    match capability_set::declare(set, name):
+        Ok(next): next
+        Err(e): panic("declare {name}: {e}")
+
+fn denied(set: capability_set::CapabilitySet, name: String) -> capability_set::CapabilitySet:
+    match capability_set::deny(set, name):
+        Ok(next): next
+        Err(e): panic("deny {name}: {e}")
+
+fn main():
+    let base = capability_set::empty()
+    println(render::describe(base))
+
+    let app = declared(declared(base, "fs.read"), "net.connect")
+    println(render::describe(app))
+
+    let locked = denied(app, "net.connect")
+    println(render::describe(locked))
+
+    let can_read = policy::has(locked, "fs.read")
+    let can_connect = policy::has(locked, "net.connect")
+    println("has fs.read: {can_read}")
+    println("has net.connect: {can_connect}")
+
+    match policy::require(locked, "fs.read"):
+        Ok(_): println("require fs.read: ok")
+        Err(e): println("require fs.read: {e}")
+    match policy::require(locked, "net.connect"):
+        Ok(_): println("require net.connect: ok")
+        Err(e): println("require net.connect: {e}")
+
+    let gaps = policy::missing(locked, ["fs.read", "net.connect", "gpu.render"])
+    var i = 0
+    while i < gaps.length:
+        println("missing: {gaps[i]}")
+        i = i + 1
+
+    let extra = declared(base, "shell.exec")
+    let combined = capability_set::merge(locked, extra)
+    println(render::describe(combined))
+    let subset = policy::is_subset(app, combined)
+    println("app subset of combined: {subset}")

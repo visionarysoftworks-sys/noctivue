@@ -1,0 +1,52 @@
+//! Minimal exit-status usage: build statuses, inspect them, describe them.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import rendering
+import status
+
+fn expect_failure(exit_code: Int) -> status::ExitStatus:
+    match status::failure(exit_code):
+        Ok(value): value
+        Err(e): panic("expected failure({exit_code}): {e}")
+
+fn expect_signaled(signal_number: Int) -> status::ExitStatus:
+    match status::signaled(signal_number):
+        Ok(value): value
+        Err(e): panic("expected signaled({signal_number}): {e}")
+
+fn show(label: String, value: status::ExitStatus):
+    let text = rendering::describe(value)
+    println("{label}: {text}")
+
+fn main():
+    show("success", status::success())
+    show("failure(3)", expect_failure(3))
+    show("signaled(9)", expect_signaled(9))
+    show("from_code(0)", status::from_code(0))
+    show("from_code(2)", status::from_code(2))
+
+    let success_name = rendering::name(status::success())
+    let failure_name = rendering::name(expect_failure(3))
+    let signaled_name = rendering::name(expect_signaled(9))
+    println("names: {success_name}, {failure_name}, {signaled_name}")
+
+    match status::code(status::success()):
+        Some(exit_code): println("success code: {exit_code}")
+        None: println("success code: none")
+
+    match status::code(expect_signaled(9)):
+        Some(exit_code): println("signaled code: {exit_code}")
+        None: println("signaled code: none")
+
+    let same = status::equals(expect_failure(3), expect_failure(3))
+    let different = status::equals(expect_failure(3), expect_signaled(3))
+    println("equals failure(3), failure(3): {same}")
+    println("equals failure(3), signaled(3): {different}")
+
+    match status::failure(256):
+        Ok(_): println("failure(256): accepted")
+        Err(e): println("failure(256): rejected ({e})")
+
+    match status::signaled(0):
+        Ok(_): println("signaled(0): accepted")
+        Err(e): println("signaled(0): rejected ({e})")

@@ -1,0 +1,178 @@
+//! Validation accumulation: ordering, queries, summary and conversion.
+
+import error
+import validation
+
+fn expect(result: Result<validation::Validation, String>) -> validation::Validation:
+    match result:
+        Ok(value): value
+        Err(e): panic("unexpected error: {e}")
+
+fn expect_err(result: Result<validation::Validation, String>, what: String):
+    match result:
+        Ok(_): panic("expected {what} to be rejected")
+        Err(e): assert(e.length > 0, "rejection message is not empty")
+
+fn test_valid():
+    let clean = validation::valid()
+    assert(validation::is_valid(clean), "valid is valid")
+    assert(clean.is_valid, "the flag agrees")
+    assert(validation::error_count(clean) == 0, "no errors")
+    assert(validation::fields(clean).length == 0, "no fields")
+    assert(validation::messages(clean).length == 0, "no messages")
+    assert(validation::summary(clean) == "valid", "summary of a clean value")
+    assert(validation::has_error(clean, "name") == false, "no field error")
+
+fn test_invalid():
+    let bad = expect(validation::invalid("name", "must not be empty"))
+    assert(validation::is_valid(bad) == false, "invalid is not valid")
+    assert(validation::error_count(bad) == 1, "one error")
+    assert(validation::has_error(bad, "name"), "field is reported")
+    assert(validation::has_error(bad, "age") == false, "unknown field")
+    let names = validation::fields(bad)
+    assert(names.length == 1, "one field")
+    assert(names[0] == "name", "field name")
+    let notes = validation::messages(bad)
+    assert(notes.length == 1, "one message")
+    assert(notes[0] == "must not be empty", "message text")
+
+fn test_invalid_rejects_empty_parts():
+    expect_err(validation::invalid("", "message"), "an empty field")
+    expect_err(validation::invalid("field", ""), "an empty message")
+    expect_err(validation::invalid("", ""), "both empty")
+
+fn test_add_accumulates():
+    let first = expect(validation::invalid("name", "required"))
+    let second = expect(validation::invalid("age", "must be positive"))
+    let combined = validation::add(first, second)
+    assert(validation::error_count(combined) == 2, "both errors kept")
+    assert(validation::is_valid(combined) == false, "combined is invalid")
+    let names = validation::fields(combined)
+    assert(names.length == 2, "two fields")
+    assert(names[0] == "name", "first-seen order: name")
+    assert(names[1] == "age", "first-seen order: age")
+    let notes = validation::messages(combined)
+    assert(notes[0] == "required", "first message kept")
+    assert(notes[1] == "must be positive", "second message kept")
+
+fn test_add_with_valid():
+    let bad = expect(validation::invalid("name", "required"))
+    let clean = validation::valid()
+    let still_bad = validation::add(bad, clean)
+    assert(validation::error_count(still_bad) == 1, "adding valid keeps the error")
+    let other = expect(validation::invalid("age", "bad"))
+    let both = validation::add(validation::valid(), other)
+    assert(validation::error_count(both) == 1, "adding to valid accumulates")
+
+fn test_and_then_alias():
+    let first = expect(validation::invalid("a", "one"))
+    let second = expect(validation::invalid("b", "two"))
+    let chained = validation::and_then(first, second)
+    assert(validation::error_count(chained) == 2, "and_then accumulates")
+
+fn test_fields_first_seen_unique():
+    let name = expect(validation::invalid("name", "first"))
+    let age = expect(validation::invalid("age", "second"))
+    let name_again = expect(validation::invalid("name", "third"))
+    let combined = validation::add(name, age)
+    let all = validation::add(combined, name_again)
+    assert(validation::error_count(all) == 3, "duplicate field errors kept")
+    let names = validation::fields(all)
+    assert(names.length == 2, "fields are unique")
+    assert(names[0] == "name", "first occurrence wins")
+    assert(names[1] == "age", "second field")
+    let notes = validation::messages(all)
+    assert(notes.length == 3, "messages keep every entry")
+    assert(notes[2] == "third", "last message")
+
+fn test_from_errors():
+    let one = error::ValidationError { field: "x", message: "bad x" }
+    let two = error::ValidationError { field: "y", message: "bad y" }
+    let items = [one, two]
+    let value = validation::from_errors(items)
+    assert(validation::error_count(value) == 2, "from_errors keeps both")
+    assert(validation::is_valid(value) == false, "from_errors with entries")
+    let empty: [error::ValidationError] = []
+    let clean = validation::from_errors(empty)
+    assert(validation::is_valid(clean), "from_errors empty is valid")
+
+fn test_merge_all():
+    let first = expect(validation::invalid("a", "one"))
+    let second = expect(validation::invalid("b", "two"))
+    let third = expect(validation::invalid("c", "three"))
+    let values = [first, second, third]
+    let merged = validation::merge_all(values)
+    assert(validation::error_count(merged) == 3, "merge_all keeps all")
+    let names = validation::fields(merged)
+    assert(names[0] == "a", "merge order first")
+    assert(names[2] == "c", "merge order last")
+    let empty: [validation::Validation] = []
+    let none = validation::merge_all(empty)
+    assert(validation::is_valid(none), "merge_all empty is valid")
+
+fn test_combine_alias():
+    let first = expect(validation::invalid("a", "one"))
+    let second = expect(validation::invalid("b", "two"))
+    let values = [first, second]
+    let combined = validation::combine(values)
+    assert(validation::error_count(combined) == 2, "combine accumulates")
+
+fn test_is_valid_derives_from_errors():
+    let one = error::ValidationError { field: "x", message: "bad" }
+    let items = [one]
+    let lying = validation::Validation { errors: items, is_valid: true }
+    assert(validation::is_valid(lying) == false, "flag cannot hide errors")
+    let empty: [error::ValidationError] = []
+    let pessimistic = validation::Validation { errors: empty, is_valid: false }
+    assert(validation::is_valid(pessimistic) == false, "flag false is respected")
+
+fn test_summary():
+    let first = expect(validation::invalid("name", "required"))
+    let second = expect(validation::invalid("age", "must be positive"))
+    let combined = validation::add(first, second)
+    let text = validation::summary(combined)
+    assert(text == "2 validation error(s): name: required; age: must be positive", "summary format")
+
+fn test_to_result():
+    match validation::to_result(validation::valid(), "saved"):
+        Ok(value): assert(value == "saved", "valid yields the success text")
+        Err(_): assert(false, "valid became an error")
+    let bad = expect(validation::invalid("name", "required"))
+    let other = expect(validation::invalid("age", "bad"))
+    let combined = validation::add(bad, other)
+    match validation::to_result(combined, "saved"):
+        Ok(_): assert(false, "invalid became a success")
+        Err(e): assert(e == "2 validation error(s): name: required; age: bad", "error is the summary")
+
+fn wrap(message: String) -> String:
+    "wrapped: " + message
+
+fn test_map_messages():
+    let first = expect(validation::invalid("a", "one"))
+    let second = expect(validation::invalid("b", "two"))
+    let combined = validation::add(first, second)
+    let mapped = validation::map_messages(combined, wrap)
+    let notes = validation::messages(mapped)
+    assert(notes[0] == "wrapped: one", "first mapped")
+    assert(notes[1] == "wrapped: two", "second mapped")
+    let names = validation::fields(mapped)
+    assert(names[0] == "a", "field preserved")
+    let clean = validation::map_messages(validation::valid(), wrap)
+    assert(validation::is_valid(clean), "mapping a clean value stays clean")
+
+fn main():
+    test_valid()
+    test_invalid()
+    test_invalid_rejects_empty_parts()
+    test_add_accumulates()
+    test_add_with_valid()
+    test_and_then_alias()
+    test_fields_first_seen_unique()
+    test_from_errors()
+    test_merge_all()
+    test_combine_alias()
+    test_is_valid_derives_from_errors()
+    test_summary()
+    test_to_result()
+    test_map_messages()
+    println("validation tests passed")

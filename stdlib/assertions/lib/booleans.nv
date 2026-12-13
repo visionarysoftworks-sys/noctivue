@@ -1,0 +1,29 @@
+//! Bool assertions: truth by name, and expected-vs-actual equality.
+
+import messages
+
+/// Assert `value` is true; panic with `message` otherwise.
+export fn assert_true(value: Bool, message: String):
+    messages::require_valid(messages::text_problem(message, "assert_true message"))
+    if value == false:
+        panic("assert_true failed: {message} (expected true, got false)")
+
+/// Assert `value` is false; panic with `message` otherwise.
+export fn assert_false(value: Bool, message: String):
+    messages::require_valid(messages::text_problem(message, "assert_false message"))
+    if value:
+        panic("assert_false failed: {message} (expected false, got true)")
+
+/// The problem with `actual == expected`, or `None` when they are equal.
+///
+/// `context` names the caller in the message; `label` is the caller's label.
+export fn eq_bool_problem(context: String, actual: Bool, expected: Bool, label: String) -> Option<String>:
+    if actual == expected:
+        None
+    else:
+        Some("{context} failed: {label} (expected {expected}, got {actual})")
+
+/// Assert two Bools are equal; panic with label, expected and actual otherwise.
+export fn assert_eq_bool(actual: Bool, expected: Bool, label: String):
+    messages::require_valid(messages::text_problem(label, "assert_eq_bool label"))
+    messages::require_valid(eq_bool_problem("assert_eq_bool", actual, expected, label))

@@ -1,7 +1,14 @@
-//! `resource-handle` public surface. Import this barrel, not `api` directly.
+//! `resource-handle` public surface. Import this barrel, not the modules
+//! directly.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! - `handle`: `Handle` values, validation and canonical keys.
+//! - `table`: `HandleTable`, allocation, lookup, release and staleness.
+//!
+//! No global state, allocator or platform adapter lives here: the table is
+//! a plain value the caller owns.
 
 import api
+import handle
+import table
 
 export *

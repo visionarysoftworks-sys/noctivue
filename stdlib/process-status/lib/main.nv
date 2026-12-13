@@ -1,7 +1,21 @@
-//! `process-status` public surface. Import this barrel, not `api` directly.
+//! `process-status` public surface. Import this barrel, not a module
+//! directly.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! The barrel re-exports these namespaces and their items:
+//!
+//! - `status` - `ProcessStatus`, `running`, `exited`, `signaled`,
+//!   `is_running`, `is_terminal`, `code`, `signal`, `equals`;
+//! - `rendering` - `name`, `describe`;
+//! - `transition` - `transition`;
+//! - `api` - `package_name`, `package_priority`, `capabilities`,
+//!   `capability_count`.
+//!
+//! No OS handle, platform adapter, or global state lives here: every
+//! operation is a pure function of its arguments.
 
 import api
+import rendering
+import status
+import transition
 
 export *

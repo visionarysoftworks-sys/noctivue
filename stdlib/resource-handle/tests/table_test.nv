@@ -1,0 +1,66 @@
+//! HandleTable lifecycle: create, get, contains, release, counts, describe.
+
+import table
+
+fn create_in(source: table::HandleTable, payload: String) -> table::Created:
+    match table::create(source, payload):
+        Ok(value): value
+        Err(e): panic("create failed: {e}")
+
+fn main():
+    var store = table::empty_table()
+    assert(table::size(store) == 0, "empty table has no slots")
+    assert(table::live_count(store) == 0, "empty table has no live handles")
+
+    let first = create_in(store, "alpha")
+    store = first.table
+    let second = create_in(store, "beta")
+    store = second.table
+
+    assert(table::size(store) == 2, "two slots")
+    assert(table::live_count(store) == 2, "two live handles")
+    assert(first.handle.id != second.handle.id, "distinct slot ids")
+
+    assert(table::contains(store, first.handle), "first is contained")
+    assert(table::contains(store, second.handle), "second is contained")
+    assert(!table::is_stale(store, first.handle), "first is not stale")
+    assert(!table::is_stale(store, second.handle), "second is not stale")
+
+    match table::get(store, first.handle):
+        Ok(payload): assert(payload == "alpha", "first payload")
+        Err(e): panic("get first: {e}")
+    match table::get(store, second.handle):
+        Ok(payload): assert(payload == "beta", "second payload")
+        Err(e): panic("get second: {e}")
+
+    match table::generation_of(store, first.handle):
+        Ok(generation): assert(generation == 0, "initial generation")
+        Err(e): panic("generation_of: {e}")
+
+    let live_report = table::describe(store, first.handle)
+    assert(live_report == "handle 0:0: live (payload alpha)", "describe live")
+
+    match table::release(store, first.handle):
+        Ok(released):
+            store = released
+        Err(e):
+            panic("release failed: {e}")
+
+    assert(table::live_count(store) == 1, "one live after release")
+    assert(table::size(store) == 2, "slot is kept after release")
+    assert(!table::contains(store, first.handle), "released handle is not contained")
+    assert(table::is_stale(store, first.handle), "released handle is stale")
+    assert(table::contains(store, second.handle), "other handle is unaffected")
+
+    match table::get(store, first.handle):
+        Ok(_): panic("released handle must not be readable")
+        Err(e): assert(e.length > 0, "released error message")
+
+    match table::release(store, first.handle):
+        Ok(_): panic("double release must fail")
+        Err(e): assert(e.length > 0, "double release message")
+
+    let released_report = table::describe(store, first.handle)
+    assert(released_report == "handle 0:0: stale, slot 0 was released (next generation 1)", "describe released")
+
+    println("table tests passed")

@@ -1,0 +1,34 @@
+//! One declared feature flag.
+//!
+//! A flag is a name plus a state and nothing else. It only means something
+//! inside a `FlagSet` (see `flag_set.nv`); there is no registry or global
+//! table here.
+
+export struct Flag:
+    name: String
+    enabled: Bool
+
+/// A disabled flag with the given name. The name is not validated here;
+/// `flag_set::define` is the checked entry point that rejects empty and
+/// duplicate names.
+export fn new_flag(name: String) -> Flag:
+    Flag { name: name, enabled: false }
+
+/// The declared name.
+export fn flag_name(item: Flag) -> String:
+    item.name
+
+/// Whether the flag is enabled.
+export fn flag_enabled(item: Flag) -> Bool:
+    item.enabled
+
+/// A fresh flag with the same name and a new state.
+export fn with_enabled(item: Flag, enabled: Bool) -> Flag:
+    Flag { name: item.name, enabled: enabled }
+
+/// Structural equality: same name and same state.
+export fn same_flag(a: Flag, b: Flag) -> Bool:
+    if a.name == b.name:
+        a.enabled == b.enabled
+    else:
+        false

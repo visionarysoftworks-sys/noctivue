@@ -1,0 +1,47 @@
+//! Int assertions: equality, inequality, range membership, and the
+//! value-returning `expect_eq_int`.
+
+import messages
+
+/// The problem with `actual == expected`, or `None` when they are equal.
+export fn eq_int_problem(context: String, actual: Int, expected: Int, label: String) -> Option<String>:
+    if actual == expected:
+        None
+    else:
+        Some("{context} failed: {label} (expected {expected}, got {actual})")
+
+/// The problem with `actual != unexpected`, or `None` when they differ.
+export fn ne_int_problem(context: String, actual: Int, unexpected: Int, label: String) -> Option<String>:
+    if actual != unexpected:
+        None
+    else:
+        Some("{context} failed: {label} (expected a value other than {unexpected}, got {actual})")
+
+/// The problem with `minimum <= value <= maximum`, or `None` inside it.
+///
+/// Assumes an ordered range; `assert_in_range` validates that first.
+export fn in_range_problem(value: Int, minimum: Int, maximum: Int) -> Option<String>:
+    if value < minimum || value > maximum:
+        Some("assert_in_range failed: {value} is not in [{minimum}, {maximum}]")
+    else:
+        None
+
+/// Assert two Ints are equal; panic with label, expected and actual otherwise.
+export fn assert_eq_int(actual: Int, expected: Int, label: String):
+    messages::require_valid(messages::text_problem(label, "assert_eq_int label"))
+    messages::require_valid(eq_int_problem("assert_eq_int", actual, expected, label))
+
+/// Assert two Ints differ; panic with label and both values otherwise.
+export fn assert_ne_int(actual: Int, unexpected: Int, label: String):
+    messages::require_valid(messages::text_problem(label, "assert_ne_int label"))
+    messages::require_valid(ne_int_problem("assert_ne_int", actual, unexpected, label))
+
+/// Assert `minimum <= value <= maximum`; an inverted range is an input error.
+export fn assert_in_range(value: Int, minimum: Int, maximum: Int):
+    messages::require_valid(messages::range_problem(minimum, maximum))
+    messages::require_valid(in_range_problem(value, minimum, maximum))
+
+/// Assert `actual == expected` and return `actual`; panic otherwise.
+export fn expect_eq_int(actual: Int, expected: Int, label: String) -> Int:
+    messages::require_valid(messages::text_problem(label, "expect_eq_int label"))
+    messages::require_valid(eq_int_problem("expect_eq_int", actual, expected, label)); actual

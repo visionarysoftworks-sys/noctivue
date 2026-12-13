@@ -1,0 +1,157 @@
+//! Validation - the accumulated result of one or more checks.
+//!
+//! A `Validation` is either clean ([`valid`]) or a non-empty ordered list of
+//! [`error::ValidationError`] values. The invariant is:
+//!
+//! - `is_valid` is true exactly when `errors` is empty.
+//!
+//! Errors are appended, never replaced, so every check that ran contributes
+//! its failure instead of the first one hiding the rest. [`add`] and
+//! [`merge_all`] preserve insertion order; [`fields`] keeps the first-seen
+//! order of field names and drops duplicates.
+//!
+//! Validity is always derived from the error list by [`is_valid`], so a
+//! hand-built value whose flag disagrees with its list is never reported
+//! valid.
+
+import error
+
+export struct Validation:
+    errors: [error::ValidationError]
+    is_valid: Bool
+
+/// No errors: the clean result.
+export fn valid() -> Validation:
+    let none: [error::ValidationError] = []
+    Validation { errors: none, is_valid: true }
+
+/// One error for `field`, or a rejection when either part is empty.
+export fn invalid(field: String, message: String) -> Result<Validation, String>:
+    match error::new_error(field, message):
+        Ok(item):
+            let items: [error::ValidationError] = [item]
+            let value = Validation { errors: items, is_valid: false }
+            Ok(value)
+        Err(e):
+            Err(e)
+
+/// Wrap an already-built error list.
+///
+/// Validity is `errors.length == 0`. The entries are trusted here; use
+/// `error::validate_error` when they may have been built by hand.
+export fn from_errors(items: [error::ValidationError]) -> Validation:
+    let ok = items.length == 0
+    Validation { errors: items, is_valid: ok }
+
+/// All errors carried by `value`, in insertion order.
+export fn errors_of(value: Validation) -> [error::ValidationError]:
+    value.errors
+
+/// True when `value` carries no errors.
+///
+/// Both the flag and the list must agree, so an inconsistent hand-built value
+/// is never reported valid.
+export fn is_valid(value: Validation) -> Bool:
+    var ok = value.is_valid
+    if value.errors.length > 0:
+        ok = false
+    ok
+
+/// Combine two validations by concatenating their errors.
+///
+/// Order is `first` then `second`, and the result is valid only when both
+/// inputs were clean.
+export fn add(first: Validation, second: Validation) -> Validation:
+    var combined = first.errors
+    for item in second.errors:
+        combined = list_append_builtin(combined, item)
+    let ok = combined.length == 0
+    Validation { errors: combined, is_valid: ok }
+
+/// Alias for [`add`], for pipeline-style sequencing of accumulations.
+export fn and_then(first: Validation, second: Validation) -> Validation:
+    add(first, second)
+
+/// Combine every validation in `values`, left to right.
+export fn merge_all(values: [Validation]) -> Validation:
+    var combined: [error::ValidationError] = []
+    for value in values:
+        for item in value.errors:
+            combined = list_append_builtin(combined, item)
+    let ok = combined.length == 0
+    Validation { errors: combined, is_valid: ok }
+
+/// Alias for [`merge_all`]: the contract's `combine(validators)` shape,
+/// concretely over accumulated validations.
+export fn combine(values: [Validation]) -> Validation:
+    merge_all(values)
+
+/// Number of accumulated errors.
+export fn error_count(value: Validation) -> Int:
+    value.errors.length
+
+/// True when at least one error belongs to `field`.
+export fn has_error(value: Validation, field: String) -> Bool:
+    var found = false
+    for item in value.errors:
+        if item.field == field:
+            found = true
+    found
+
+/// Distinct field names in first-seen order.
+///
+/// A field that fails several checks appears once, at the position of its
+/// first error; [`messages`] still returns every message.
+export fn fields(value: Validation) -> [String]:
+    var out: [String] = []
+    for item in value.errors:
+        var seen = false
+        for existing in out:
+            if existing == item.field:
+                seen = true
+        if seen == false:
+            out = list_append_builtin(out, item.field)
+    out
+
+/// Every error message in insertion order, including repeats for one field.
+export fn messages(value: Validation) -> [String]:
+    var out: [String] = []
+    for item in value.errors:
+        out = list_append_builtin(out, item.message)
+    out
+
+/// Human-readable report.
+///
+/// A clean value renders as `valid`. Otherwise the report is
+/// `N validation error(s): field: message; field: message`.
+export fn summary(value: Validation) -> String:
+    if is_valid(value):
+        "valid"
+    else:
+        let count = value.errors.length
+        var text = ""
+        for item in value.errors:
+            if text.length > 0:
+                text = text + "; "
+            text = text + item.field + ": " + item.message
+        "{count} validation error(s): {text}"
+
+/// Convert to a `Result`.
+///
+/// Clean values yield `Ok(success)`; otherwise the error is [`summary`], so
+/// no accumulated message is lost on the way out.
+export fn to_result(value: Validation, success: String) -> Result<String, String>:
+    if is_valid(value):
+        Ok(success)
+    else:
+        let text = summary(value)
+        Err(text)
+
+/// Apply `f` to every error message, preserving fields and order.
+export fn map_messages(value: Validation, f: (String) -> String) -> Validation:
+    var out: [error::ValidationError] = []
+    for item in value.errors:
+        let mapped = error::ValidationError { field: item.field, message: f(item.message) }
+        out = list_append_builtin(out, mapped)
+    let ok = out.length == 0
+    Validation { errors: out, is_valid: ok }

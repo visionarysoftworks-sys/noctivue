@@ -1,0 +1,50 @@
+//! Handle values: a stable slot id plus the generation it was issued at.
+//!
+//! A [`Handle`] is plain data. It names a slot in a `HandleTable` and the
+//! generation that slot had when the handle was issued. Releasing the
+//! resource bumps the slot generation, so an old handle no longer matches
+//! the slot and is reported stale instead of being used.
+
+/// A slot id plus the generation it was issued at.
+export struct Handle:
+    id: Int
+    generation: Int
+
+/// Build a handle, rejecting a negative id or generation.
+export fn new(id: Int, generation: Int) -> Result<Handle, String>:
+    if id < 0:
+        Err("handle id must be non-negative: {id}")
+    else:
+        if generation < 0:
+            Err("handle generation must be non-negative: {generation}")
+        else:
+            Ok(Handle { id: id, generation: generation })
+
+/// The slot id.
+export fn value(handle: Handle) -> Int:
+    handle.id
+
+/// The generation the handle was issued at.
+export fn generation_of_handle(handle: Handle) -> Int:
+    handle.generation
+
+/// Structural validity: both parts are non-negative.
+export fn is_valid(handle: Handle) -> Bool:
+    handle.id >= 0 && handle.generation >= 0
+
+/// Structural equality: same slot and same generation.
+export fn equals(a: Handle, b: Handle) -> Bool:
+    a.id == b.id && a.generation == b.generation
+
+/// Canonical text form `id:generation`, e.g. `2:0`.
+export fn handle_key(handle: Handle) -> String:
+    "{handle.id}:{handle.generation}"
+
+/// Human-readable structural form. This does not consult a table; use
+/// `table::describe` for liveness.
+export fn describe_handle(handle: Handle) -> String:
+    let key = handle_key(handle)
+    if is_valid(handle):
+        "valid handle {key}"
+    else:
+        "invalid handle {key}"

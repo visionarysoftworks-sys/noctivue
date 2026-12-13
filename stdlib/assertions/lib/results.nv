@@ -1,0 +1,51 @@
+//! Result assertions for `Result<Int, String>` and `Result<String, String>`.
+//!
+//! Each `*_problem` predicate is pure: `None` means the assertion holds and
+//! `Some(message)` is the exact text the matching `assert_*` would panic
+//! with, including the unexpected payload.
+
+import messages
+
+/// The problem with an `Ok` Int, or `None` when it is `Ok`.
+export fn ok_int_problem(context: String, value: Result<Int, String>, label: String) -> Option<String>:
+    match value:
+        Ok(_): None
+        Err(error): Some("{context} failed: {label} (expected Ok, got Err({error}))")
+
+/// The problem with an `Err` Int, or `None` when it is `Err`.
+export fn err_int_problem(context: String, value: Result<Int, String>, label: String) -> Option<String>:
+    match value:
+        Ok(inner): Some("{context} failed: {label} (expected Err, got Ok({inner}))")
+        Err(_): None
+
+/// The problem with an `Ok` String, or `None` when it is `Ok`.
+export fn ok_string_problem(context: String, value: Result<String, String>, label: String) -> Option<String>:
+    match value:
+        Ok(_): None
+        Err(error): Some("{context} failed: {label} (expected Ok, got Err(`{error}`))")
+
+/// The problem with an `Err` String, or `None` when it is `Err`.
+export fn err_string_problem(context: String, value: Result<String, String>, label: String) -> Option<String>:
+    match value:
+        Ok(inner): Some("{context} failed: {label} (expected Err, got Ok(`{inner}`))")
+        Err(_): None
+
+/// Assert an Int result is `Ok`; panic with the label and error otherwise.
+export fn assert_ok_int(value: Result<Int, String>, label: String):
+    messages::require_valid(messages::text_problem(label, "assert_ok_int label"))
+    messages::require_valid(ok_int_problem("assert_ok_int", value, label))
+
+/// Assert an Int result is `Err`; panic with the label and value otherwise.
+export fn assert_err_int(value: Result<Int, String>, label: String):
+    messages::require_valid(messages::text_problem(label, "assert_err_int label"))
+    messages::require_valid(err_int_problem("assert_err_int", value, label))
+
+/// Assert a String result is `Ok`; panic with the label and error otherwise.
+export fn assert_ok_string(value: Result<String, String>, label: String):
+    messages::require_valid(messages::text_problem(label, "assert_ok_string label"))
+    messages::require_valid(ok_string_problem("assert_ok_string", value, label))
+
+/// Assert a String result is `Err`; panic with the label and value otherwise.
+export fn assert_err_string(value: Result<String, String>, label: String):
+    messages::require_valid(messages::text_problem(label, "assert_err_string label"))
+    messages::require_valid(err_string_problem("assert_err_string", value, label))

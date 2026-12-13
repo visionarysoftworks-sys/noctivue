@@ -1,0 +1,17 @@
+//! A single flag value: constructors, accessors, equality.
+
+import flag
+
+fn main():
+    let item = flag::new_flag("alpha")
+    assert(flag::flag_name(item) == "alpha", "name accessor")
+    assert(!flag::flag_enabled(item), "new flags are disabled")
+
+    let on = flag::with_enabled(item, true)
+    assert(flag::flag_enabled(on), "with_enabled sets the state")
+    assert(flag::flag_name(on) == "alpha", "with_enabled keeps the name")
+
+    let same = flag::new_flag("alpha")
+    assert(flag::same_flag(item, same), "same name and state are equal")
+    assert(!flag::same_flag(item, on), "different states differ")
+    assert(!flag::same_flag(item, flag::new_flag("beta")), "different names differ")

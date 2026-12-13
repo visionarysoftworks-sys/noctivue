@@ -1,0 +1,35 @@
+//! describe: the exact, stable one-line rendering.
+
+import capability_set
+import render
+
+fn declared(set: capability_set::CapabilitySet, name: String) -> capability_set::CapabilitySet:
+    match capability_set::declare(set, name):
+        Ok(next): next
+        Err(e): panic("declare {name}: {e}")
+
+fn denied(set: capability_set::CapabilitySet, name: String) -> capability_set::CapabilitySet:
+    match capability_set::deny(set, name):
+        Ok(next): next
+        Err(e): panic("deny {name}: {e}")
+
+fn main():
+    let base = capability_set::empty()
+    assert(render::describe(base) == "capabilities: none", "empty rendering")
+
+    let one = declared(base, "fs.read")
+    assert(render::describe(one) == "capabilities: granted [fs.read]; denied []", "granted rendering")
+
+    let blocked = denied(one, "fs.read")
+    assert(render::describe(blocked) == "capabilities: granted []; denied [fs.read]", "denied rendering")
+
+    let both = denied(declared(one, "net.connect"), "net.connect")
+    assert(render::describe(both) == "capabilities: granted [fs.read]; denied [net.connect]", "mixed rendering")
+
+    let ordered = declared(declared(base, "a"), "b")
+    assert(render::describe(ordered) == "capabilities: granted [a, b]; denied []", "insertion order")
+
+    let hand_built = capability_set::CapabilitySet { granted: ["x", "x"], denied: ["x", "y"] }
+    assert(render::describe(hand_built) == "capabilities: granted []; denied [x, y]", "hand-built overlap is normalized")
+
+    println("describe: ok")

@@ -1,0 +1,144 @@
+//! StackTrace contract: order, push/pop, validation, filter, truncate and
+//! containment.
+
+import entry
+import trace
+
+fn site(function: String, location: String) -> entry::Entry:
+    match entry::entry(function, location):
+        Ok(value): value
+        Err(e): panic("expected a valid entry: {e}")
+
+fn expect_trace(entries: [entry::Entry]) -> trace::StackTrace:
+    match trace::from_entries(entries):
+        Ok(value): value
+        Err(e): panic("expected a valid trace: {e}")
+
+fn sample() -> trace::StackTrace:
+    var entries: [entry::Entry] = []
+    entries = list_append_builtin(entries, site("main", "app/main.nv:1"))
+    entries = list_append_builtin(entries, site("load_config", "app/load.nv:7"))
+    entries = list_append_builtin(entries, site("parse_value", "app/parse.nv:12"))
+    expect_trace(entries)
+
+fn test_empty():
+    let value = trace::empty()
+    assert(trace::depth(value) == 0, "fresh trace is empty")
+    match trace::top(value):
+        Some(_): assert(false, "empty trace has no top")
+        None: assert(true, "empty trace has no top")
+    assert(!trace::contains(value, ""), "empty trace contains nothing")
+    match trace::pop(value):
+        Ok(_): assert(false, "pop on empty succeeds")
+        Err(e): assert(e.length > 0, "pop on empty has a message")
+    println("empty: ok")
+
+fn test_order():
+    let value = sample()
+    assert(trace::depth(value) == 3, "three entries")
+    assert(value.entries[0].function == "main", "index 0 is the outermost")
+    assert(value.entries[1].function == "load_config", "middle keeps order")
+    assert(value.entries[2].function == "parse_value", "last is stored at the end")
+    match trace::top(value):
+        Some(site_value): assert(site_value.function == "parse_value", "top is the innermost")
+        None: assert(false, "built trace lost its top")
+    println("order: ok")
+
+fn test_push():
+    let base = trace::empty()
+    let first = trace::push(base, site("main", "app/main.nv:1"))
+    assert(trace::depth(first) == 1, "push adds one")
+    let second = trace::push(first, site("work", "app/work.nv:3"))
+    assert(trace::depth(second) == 2, "second push adds one")
+    assert(second.entries[0].function == "main", "first pushed stays at the bottom")
+    match trace::top(second):
+        Some(site_value): assert(site_value.function == "work", "push becomes the new top")
+        None: assert(false, "pushed trace lost its top")
+    println("push: ok")
+
+fn test_pop():
+    let value = sample()
+    match trace::pop(value):
+        Ok(result):
+            assert(result.entry.function == "parse_value", "pop removes the top")
+            assert(trace::depth(result.trace) == 2, "pop shortens by one")
+            match trace::top(result.trace):
+                Some(site_value): assert(site_value.function == "load_config", "new top after pop")
+                None: assert(false, "popped trace lost its top")
+        Err(e): panic("pop failed: {e}")
+    println("pop: ok")
+
+fn test_from_entries():
+    let empty_value = expect_trace([])
+    assert(trace::depth(empty_value) == 0, "empty list builds the empty trace")
+    var bad: [entry::Entry] = []
+    bad = list_append_builtin(bad, site("good", "app/good.nv:1"))
+    let forged = entry::Entry { function: "", location: "app/bad.nv:2" }
+    bad = list_append_builtin(bad, forged)
+    match trace::from_entries(bad):
+        Ok(_): assert(false, "invalid entry was accepted")
+        Err(e):
+            assert(e.length > 0, "validation message is not empty")
+            assert(entry::text_contains(e, "1"), "message names the offending index")
+    println("from_entries: ok")
+
+fn test_filter():
+    let value = sample()
+    let parsed = trace::filter(value, "parse")
+    assert(trace::depth(parsed) == 1, "filter keeps matches")
+    assert(parsed.entries[0].function == "parse_value", "filter keeps the match")
+    let loader = trace::filter(sample(), "load")
+    assert(trace::depth(loader) == 1, "filter by another name")
+    let all = trace::filter(sample(), "")
+    assert(trace::depth(all) == 3, "empty query keeps everything")
+    let none = trace::filter(sample(), "missing")
+    assert(trace::depth(none) == 0, "absent query keeps nothing")
+    let by_location = trace::filter(sample(), "app/")
+    assert(trace::depth(by_location) == 0, "matching is on the function name only")
+    println("filter: ok")
+
+fn test_truncate():
+    let value = sample()
+    let two = trace::truncate(value, 2)
+    assert(trace::depth(two) == 2, "truncate bounds the depth")
+    assert(two.entries[0].function == "load_config", "truncate keeps the top frames")
+    assert(two.entries[1].function == "parse_value", "truncate keeps the innermost")
+    let exact = trace::truncate(sample(), 3)
+    assert(trace::depth(exact) == 3, "limit equal to depth keeps everything")
+    let wide = trace::truncate(sample(), 9)
+    assert(trace::depth(wide) == 3, "limit above depth keeps everything")
+    let zero = trace::truncate(sample(), 0)
+    assert(trace::depth(zero) == 0, "zero limit is empty")
+    let negative = trace::truncate(sample(), -2)
+    assert(trace::depth(negative) == 0, "negative limit is empty")
+    println("truncate: ok")
+
+fn test_contains():
+    assert(trace::contains(sample(), "parse"), "present name")
+    assert(trace::contains(sample(), "main"), "outermost name")
+    assert(trace::contains(sample(), ""), "empty query on a non-empty trace")
+    assert(!trace::contains(sample(), "missing"), "absent name")
+    assert(!trace::contains(trace::empty(), ""), "empty query on an empty trace")
+    println("contains: ok")
+
+fn test_values_are_fresh():
+    let value = sample()
+    let pushed = trace::push(value, site("extra", "app/extra.nv:9"))
+    assert(trace::depth(pushed) == 4, "pushed copy is deeper")
+    assert(trace::depth(value) == 3, "the input trace is unchanged")
+    let filtered = trace::filter(value, "main")
+    assert(trace::depth(filtered) == 1, "filtered copy")
+    assert(trace::depth(value) == 3, "filter leaves the input unchanged")
+    println("fresh values: ok")
+
+fn main():
+    test_empty()
+    test_order()
+    test_push()
+    test_pop()
+    test_from_entries()
+    test_filter()
+    test_truncate()
+    test_contains()
+    test_values_are_fresh()
+    println("trace tests passed")

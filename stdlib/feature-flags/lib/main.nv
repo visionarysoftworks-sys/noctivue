@@ -1,7 +1,13 @@
 //! `feature-flags` public surface. Import this barrel, not `api` directly.
 //!
+//! - `flag`: `Flag`, constructors and accessors.
+//! - `flag_set`: `FlagSet`, `define`/`enable`/`disable`, queries, `merge`,
+//!   `validate`, `describe`.
+//!
 //! No renderer, platform adapter, or global state lives here.
 
 import api
+import flag
+import flag_set
 
 export *

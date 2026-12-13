@@ -1,0 +1,35 @@
+//! Shared input validation for the assertion helpers.
+//!
+//! Every public assertion validates its arguments BEFORE it tests the
+//! condition, so a caller mistake (an empty label, an inverted range) is
+//! reported as an input error and can never make an assertion pass silently.
+//!
+//! The predicates return `Option<String>`: `None` means the input is valid
+//! and `Some(problem)` carries the exact panic message. They are pure, so a
+//! test can exercise the rejected case without aborting the process.
+//!
+//! Exported because the linker drops private items of dependency files;
+//! `text_problem`, `range_problem` and `require_valid` are the whole surface.
+
+/// The problem with a required non-empty text argument, or `None`.
+export fn text_problem(text: String, field: String) -> Option<String>:
+    if text.length == 0:
+        Some("{field} must not be empty")
+    else:
+        None
+
+/// The problem with an inclusive range, or `None` when it is ordered.
+///
+/// `minimum == maximum` is a valid single-point range; only
+/// `minimum > maximum` is rejected.
+export fn range_problem(minimum: Int, maximum: Int) -> Option<String>:
+    if minimum > maximum:
+        Some("range is inverted: minimum {minimum} is greater than maximum {maximum}")
+    else:
+        None
+
+/// Panic with `problem` when there is one; otherwise return quietly.
+export fn require_valid(problem: Option<String>):
+    match problem:
+        Some(text): panic(text)
+        None:

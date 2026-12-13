@@ -1,0 +1,129 @@
+//! Backtrace contract: capture, push, depth, render, truncate,
+//! dropped_count and contains_symbol.
+
+import frame
+import backtrace
+
+fn make(symbol: String, file: String, line: Int) -> frame::Frame:
+    match frame::frame(symbol, file, line):
+        Ok(value): value
+        Err(e): panic("expected a valid frame: {e}")
+
+fn expect_ok(result: Result<backtrace::Backtrace, String>) -> backtrace::Backtrace:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected an Ok backtrace: {e}")
+
+fn expect_err(result: Result<backtrace::Backtrace, String>) -> String:
+    match result:
+        Ok(_): panic("expected an Err backtrace")
+        Err(e): e
+
+fn test_empty():
+    let value = backtrace::empty()
+    assert(backtrace::depth(value) == 0, "empty depth")
+    assert(backtrace::render(value) == "", "empty renders as nothing")
+    assert(backtrace::dropped_count(value, 5) == 0, "nothing to drop")
+    assert(!backtrace::contains_symbol(value, "main"), "empty contains nothing")
+    let bounded = backtrace::truncate(value, 3)
+    assert(backtrace::depth(bounded) == 0, "truncating the empty backtrace")
+
+fn test_capture_order():
+    let outer = make("outer", "app.nv", 10)
+    let inner = make("inner", "app.nv", 20)
+    let values = [outer, inner]
+    let value = backtrace::capture(values)
+    assert(backtrace::depth(value) == 2, "capture keeps both frames")
+    let list = backtrace::frames(value)
+    assert(list[0].symbol == "outer", "capture preserves index 0")
+    assert(list[1].symbol == "inner", "capture preserves index 1")
+    assert(list[0].line == 10, "capture preserves the line")
+
+fn test_capture_skips_invalid():
+    let good = make("good", "a.nv", 1)
+    let bad_symbol = frame::Frame { symbol: "", file: "b.nv", line: 2 }
+    let bad_line = frame::Frame { symbol: "bad", file: "c.nv", line: 0 }
+    let values = [good, bad_symbol, bad_line]
+    let value = backtrace::capture(values)
+    assert(backtrace::depth(value) == 1, "invalid frames are skipped")
+    assert(backtrace::contains_symbol(value, "good"), "the valid frame survives")
+    assert(!backtrace::contains_symbol(value, "bad"), "the invalid frame is gone")
+
+fn test_push():
+    let empty_value = backtrace::empty()
+    let a = make("a", "a.nv", 1)
+    let one = expect_ok(backtrace::push(empty_value, a))
+    assert(backtrace::depth(one) == 1, "push adds one frame")
+    let b = make("b", "b.nv", 2)
+    let two = expect_ok(backtrace::push(one, b))
+    assert(backtrace::depth(two) == 2, "push twice")
+    let list = backtrace::frames(two)
+    assert(list[1].symbol == "b", "push appends at the outer end")
+    let bad = frame::Frame { symbol: "", file: "x", line: 1 }
+    let problem = expect_err(backtrace::push(backtrace::empty(), bad))
+    assert(problem.length > 0, "push rejects an invalid frame")
+    let bad_line = frame::Frame { symbol: "x", file: "y", line: 0 }
+    let line_problem = expect_err(backtrace::push(backtrace::empty(), bad_line))
+    assert(line_problem.length > 0, "push rejects a non-positive line")
+
+fn test_render():
+    let a = make("main", "src/main.nv", 7)
+    let b = make("run", "src/run.nv", 12)
+    let values = [a, b]
+    let value = backtrace::capture(values)
+    let shown = backtrace::render(value)
+    let wanted = "#0 main at src/main.nv:7\n#1 run at src/run.nv:12"
+    assert(shown == wanted, "render format, order and separator")
+    let one = make("solo", "", 3)
+    let single_values = [one]
+    let single = backtrace::capture(single_values)
+    let single_shown = backtrace::render(single)
+    assert(single_shown == "#0 solo at :3", "render a single frame")
+    assert(single_shown.length > 0, "render is not empty")
+    let last = single_shown[single_shown.length - 1]
+    assert(last != '\n', "render has no trailing newline")
+
+fn test_truncate():
+    let a = make("a", "a.nv", 1)
+    let b = make("b", "b.nv", 2)
+    let c = make("c", "c.nv", 3)
+    let values = [a, b, c]
+    let value = backtrace::capture(values)
+    assert(backtrace::dropped_count(value, 2) == 1, "one frame dropped")
+    assert(backtrace::dropped_count(value, 3) == 0, "exact limit drops none")
+    assert(backtrace::dropped_count(value, 10) == 0, "large limit drops none")
+    assert(backtrace::dropped_count(value, 0) == 3, "zero drops everything")
+    assert(backtrace::dropped_count(value, 0 - 2) == 3, "negative drops everything")
+    let two = backtrace::truncate(value, 2)
+    assert(backtrace::depth(two) == 2, "truncate keeps the limit")
+    let kept = backtrace::frames(two)
+    assert(kept[0].symbol == "a", "innermost frame is kept")
+    assert(kept[1].symbol == "b", "the next innermost frame is kept")
+    assert(!backtrace::contains_symbol(two, "c"), "the outermost frame is dropped")
+    let none = backtrace::truncate(value, 0)
+    assert(backtrace::depth(none) == 0, "zero limit empties the backtrace")
+    let negative = backtrace::truncate(value, 0 - 1)
+    assert(backtrace::depth(negative) == 0, "negative limit empties the backtrace")
+    let all = backtrace::truncate(value, 10)
+    assert(backtrace::depth(all) == 3, "a large limit keeps every frame")
+
+fn test_contains_symbol():
+    let a = make("alpha", "a.nv", 1)
+    let b = make("beta", "b.nv", 2)
+    let values = [a, b]
+    let value = backtrace::capture(values)
+    assert(backtrace::contains_symbol(value, "alpha"), "first symbol")
+    assert(backtrace::contains_symbol(value, "beta"), "last symbol")
+    assert(!backtrace::contains_symbol(value, "gamma"), "unknown symbol")
+    assert(!backtrace::contains_symbol(value, "alph"), "exact match only")
+    assert(!backtrace::contains_symbol(value, ""), "empty query matches nothing")
+
+fn main():
+    test_empty()
+    test_capture_order()
+    test_capture_skips_invalid()
+    test_push()
+    test_render()
+    test_truncate()
+    test_contains_symbol()
+    println("backtrace tests passed")

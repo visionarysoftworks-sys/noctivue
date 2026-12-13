@@ -1,0 +1,60 @@
+//! names - internal list-of-names helpers shared by the `capabilities`
+//! modules.
+//!
+//! Every helper is a pure function of its arguments and returns a fresh
+//! list. They are `export`ed only because the linker drops private items
+//! of dependency files: when this package is consumed, its `lib/*.nv`
+//! are dependencies, so a private helper called by an exported function
+//! would vanish and fail resolution. Application code should not import
+//! them.
+
+/// True when `name` occurs in `names`.
+export fn contains_name(names: [String], name: String) -> Bool:
+    var found = false
+    var i = 0
+    while i < names.length:
+        if names[i] == name:
+            found = true
+        i = i + 1
+    found
+
+/// Append `name` unconditionally (duplicates are the caller's problem).
+export fn append_name(names: [String], name: String) -> [String]:
+    list_append_builtin(names, name)
+
+/// Append `name` only when it is not already present, preserving order.
+export fn append_unique(names: [String], name: String) -> [String]:
+    if contains_name(names, name):
+        names
+    else:
+        list_append_builtin(names, name)
+
+/// Remove every occurrence of `name`, preserving the order of the rest.
+export fn remove_name(names: [String], name: String) -> [String]:
+    var out: [String] = []
+    var i = 0
+    while i < names.length:
+        if names[i] != name:
+            out = list_append_builtin(out, names[i])
+        i = i + 1
+    out
+
+/// Drop duplicates, keeping the first occurrence of each name.
+export fn unique_names(names: [String]) -> [String]:
+    var out: [String] = []
+    var i = 0
+    while i < names.length:
+        out = append_unique(out, names[i])
+        i = i + 1
+    out
+
+/// Join names with `separator` (`, ` for prose, `,` for machine output).
+export fn join_names(names: [String], separator: String) -> String:
+    var out = ""
+    var i = 0
+    while i < names.length:
+        if i > 0:
+            out = out + separator
+        out = out + names[i]
+        i = i + 1
+    out

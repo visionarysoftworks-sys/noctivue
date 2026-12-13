@@ -1,0 +1,52 @@
+//! Scalar assertions: Bool and Int, holding paths plus the exact wording of
+//! every failure message (via the pure problem predicates).
+
+import booleans
+import integers
+
+fn main():
+    // Holding assertions stay quiet.
+    booleans::assert_true(true, "true holds")
+    booleans::assert_false(false, "false holds"); booleans::assert_eq_bool(true, true, "bool equal")
+    integers::assert_eq_int(2, 2, "int equal"); integers::assert_ne_int(2, 3, "int differ")
+    integers::assert_in_range(3, 1, 5); integers::assert_in_range(1, 1, 5)
+    integers::assert_in_range(5, 1, 5)
+    let kept = integers::expect_eq_int(7, 7, "expect returns actual")
+    assert(kept == 7, "expect_eq_int returns the actual value")
+    // Holding predicates report no problem.
+    match integers::eq_int_problem("assert_eq_int", 2, 2, "same"):
+        Some(_): assert(false, "equal ints have no problem")
+        None: assert(true, "equal ints have no problem")
+    match integers::ne_int_problem("assert_ne_int", 2, 3, "different"):
+        Some(_): assert(false, "different ints have no problem")
+        None: assert(true, "different ints have no problem")
+    match integers::in_range_problem(3, 1, 5):
+        Some(_): assert(false, "in-range value has no problem")
+        None: assert(true, "in-range value has no problem")
+    match booleans::eq_bool_problem("assert_eq_bool", false, false, "same"):
+        Some(_): assert(false, "equal bools have no problem")
+        None: assert(true, "equal bools have no problem")
+    // Failing predicates render label, expected and actual.
+    match integers::eq_int_problem("assert_eq_int", 1, 2, "answer"):
+        Some(problem):
+            assert(problem == "assert_eq_int failed: answer (expected 2, got 1)", "eq_int_problem wording")
+        None: assert(false, "unequal ints must report a problem")
+    match integers::ne_int_problem("assert_ne_int", 4, 4, "not four"):
+        Some(problem):
+            assert(
+    problem == "assert_ne_int failed: not four (expected a value other than 4, got 4)",
+    "ne_int_problem wording",
+)
+        None: assert(false, "equal ints must report a problem")
+    match integers::in_range_problem(9, 1, 5):
+        Some(problem):
+            assert(problem == "assert_in_range failed: 9 is not in [1, 5]", "in_range_problem wording")
+        None: assert(false, "out-of-range value must report a problem")
+    match booleans::eq_bool_problem("assert_eq_bool", true, false, "flag"):
+        Some(problem):
+            assert(
+    problem == "assert_eq_bool failed: flag (expected false, got true)",
+    "eq_bool_problem wording",
+)
+        None: assert(false, "unequal bools must report a problem")
+    println("scalars: ok")

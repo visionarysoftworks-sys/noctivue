@@ -1,0 +1,59 @@
+//! snapshot - old-value capture helpers for postconditions.
+//!
+//! In design-by-contract an `old` expression captures a value at routine
+//! entry so the postcondition can talk about change. Noctivue has no
+//! closures or hidden frame state, so the capture is explicit: bind
+//! `let before = snapshot::old_int(x)` before the work and compare it with
+//! the new value afterwards.
+//!
+//! ```noctivue
+//! let before = snapshot::old_int(balance)
+//! let after = withdraw(balance, amount)
+//! snapshot::ensure_unchanged_int(before - amount, after, "balance must drop")
+//! ```
+//!
+//! The `old_*` functions are deliberately identity: they mark the capture
+//! point and keep the intent readable. The comparison and `ensure_*`
+//! helpers do the actual postcondition work.
+
+import contract
+
+/// Capture an `Int` at routine entry.
+export fn old_int(value: Int) -> Int:
+    value
+
+/// Capture a `String` at routine entry.
+export fn old_string(value: String) -> String:
+    value
+
+/// True when the value changed.
+export fn changed_int(before: Int, after: Int) -> Bool:
+    before != after
+
+/// True when the value did not change.
+export fn unchanged_int(before: Int, after: Int) -> Bool:
+    before == after
+
+/// True when the text changed.
+export fn changed_string(before: String, after: String) -> Bool:
+    before != after
+
+/// True when the text did not change.
+export fn unchanged_string(before: String, after: String) -> Bool:
+    before == after
+
+/// Postcondition: `after` equals `before`.
+export fn ensure_unchanged_int(before: Int, after: Int, message: String) -> Result<(), String>:
+    contract::ensure(before == after, message)
+
+/// Postcondition: `after` differs from `before`.
+export fn ensure_changed_int(before: Int, after: Int, message: String) -> Result<(), String>:
+    contract::ensure(before != after, message)
+
+/// Postcondition: `after` equals `before`.
+export fn ensure_unchanged_string(before: String, after: String, message: String) -> Result<(), String>:
+    contract::ensure(before == after, message)
+
+/// Postcondition: `after` differs from `before`.
+export fn ensure_changed_string(before: String, after: String, message: String) -> Result<(), String>:
+    contract::ensure(before != after, message)

@@ -1,6 +1,6 @@
 package:
     name: assertions
     version: 0.0.1
-    description: Provide the assertions primitive or service with consistent semantics, useful formatting, and integration with Noctivue diagnostics.
+    description: Fail-loud assertion helpers for tests and contracts - validated inputs, labelled messages carrying expected and actual values, and pure problem predicates for every failure.
     license: MIT
     x-repository: https://github.com/visionarysoftworks-sys/noctivue

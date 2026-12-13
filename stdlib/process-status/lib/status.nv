@@ -1,0 +1,103 @@
+//! status - the handle-free state of a child process.
+//!
+//! A process is observed, not controlled, here: this package never owns an
+//! OS handle. `ProcessStatus` is the portable snapshot of what the OS
+//! reported at some moment:
+//!
+//! - `Running` - the child is still executing;
+//! - `Exited(code)` - the child finished and the OS reported an exit code;
+//! - `Signaled(signal)` - the child was terminated by a signal.
+//!
+//! Validation lives in the constructors, so every `ProcessStatus` value that
+//! exists is meaningful:
+//!
+//! - an exit code is any non-negative `Int`. It is kept exactly as given
+//!   (the package does not truncate to the POSIX 8-bit range, because
+//!   Windows reports wide codes); a negative code is rejected;
+//! - a signal number is a positive `Int` (zero means "no signal"); a
+//!   non-positive number is rejected.
+//!
+//! Platform signal numbering is not interpreted: `Signaled(9)` means the OS
+//! reported 9, not "SIGKILL" specifically. Unit variants are declared
+//! `Name()` and used bare, per the language convention.
+
+/// The portable state of a child process, without OS handles.
+export enum ProcessStatus:
+    Running()
+    Exited(Int)
+    Signaled(Int)
+
+/// The initial state of a child that is still executing.
+export fn running() -> ProcessStatus:
+    Running
+
+/// A finished process with `exit_code`.
+///
+/// `Err` when `exit_code` is negative: a negative exit code has no portable
+/// meaning (POSIX codes are 8-bit, Windows codes are 32-bit unsigned).
+export fn exited(exit_code: Int) -> Result<ProcessStatus, String>:
+    if exit_code < 0:
+        Err("exit code must be non-negative, got {exit_code}")
+    else:
+        Ok(Exited(exit_code))
+
+/// A process terminated by `signal_number`.
+///
+/// `Err` when `signal_number` is not positive: zero is "no signal", and
+/// negative numbers are not signals on any supported platform.
+export fn signaled(signal_number: Int) -> Result<ProcessStatus, String>:
+    if signal_number <= 0:
+        Err("signal number must be positive, got {signal_number}")
+    else:
+        Ok(Signaled(signal_number))
+
+/// True only for `Running`.
+export fn is_running(value: ProcessStatus) -> Bool:
+    match value:
+        Running: true
+        Exited(_): false
+        Signaled(_): false
+
+/// True for `Exited` and `Signaled`: a terminal state never changes again.
+export fn is_terminal(value: ProcessStatus) -> Bool:
+    match value:
+        Running: false
+        Exited(_): true
+        Signaled(_): true
+
+/// The exit code of an `Exited` process, `None` otherwise.
+export fn code(value: ProcessStatus) -> Option<Int>:
+    match value:
+        Running: None
+        Exited(exit_code): Some(exit_code)
+        Signaled(_): None
+
+/// The signal number of a `Signaled` process, `None` otherwise.
+export fn signal(value: ProcessStatus) -> Option<Int>:
+    match value:
+        Running: None
+        Exited(_): None
+        Signaled(signal_number): Some(signal_number)
+
+/// Structural equality: same variant and same payload.
+///
+/// Enums are move-only in this language, so both values are consumed; build
+/// fresh values (or keep the rendered `name`) when a comparison must be
+/// repeated.
+export fn equals(a: ProcessStatus, b: ProcessStatus) -> Bool:
+    match a:
+        Running:
+            match b:
+                Running: true
+                Exited(_): false
+                Signaled(_): false
+        Exited(a_code):
+            match b:
+                Running: false
+                Exited(b_code): a_code == b_code
+                Signaled(_): false
+        Signaled(a_signal):
+            match b:
+                Running: false
+                Exited(_): false
+                Signaled(b_signal): a_signal == b_signal

@@ -1,8 +1,9 @@
-//! Panic Hooks - declared foundation surface.
+//! panic-hooks/api - package metadata.
 //!
-//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
-//! planned primitive list; implementations land here module by module and the
-//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+//! This package models panic hooks as explicit values (`HookChain`), not as
+//! runtime interception: the language has no hook-installation primitive.
+//! The implementation lives in `hooks.nv` (the value model) and
+//! `format.nv` (the message pipeline); `main.nv` is the barrel.
 
 export fn package_name() -> String:
     "panic-hooks"
@@ -10,15 +11,14 @@ export fn package_name() -> String:
 export fn package_priority() -> String:
     "P0 - Launch critical"
 
-/// Planned primitives, in contract order.
+/// Implemented primitives, in contract order.
 export fn capabilities() -> [String]:
     [
-        "install(hook)",
-        "restore()",
-        "hook_count",
-        "panic_once(message)",
-        "set_panic_message / panic_message",
-        "is_installed"
+        "Hook \{ id, label \} / HookChain \{ hooks \}",
+        "empty_chain / add / remove",
+        "hook_count / labels / is_installed",
+        "format_message / panic_once",
+        "describe"
     ]
 
 export fn capability_count() -> Int:

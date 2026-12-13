@@ -1,7 +1,19 @@
-//! `deferred-action` public surface. Import this barrel, not `api` directly.
+//! `deferred-action` public surface. Import this barrel, not the modules
+//! directly, when consuming the package.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! One import exposes three namespaces:
+//!
+//! - `queue` - `Action`, `Deferred`, `empty`, `push`, `pending`,
+//!   `is_empty`, `peek`, `labels`, `cancel` and `describe`;
+//! - `run` - `DeferredRun` and `run_all`;
+//! - `api` - package metadata and the capability list.
+//!
+//! No renderer, platform adapter, or global state lives here: the queue is
+//! plain value data and every operation is a pure function of its
+//! arguments.
 
 import api
+import queue
+import run
 
 export *

@@ -1,0 +1,60 @@
+//! Minimal `process-status` tour: build states, inspect them, transition.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import rendering
+import status
+import transition
+
+fn exited_or_panic(value: Int) -> status::ProcessStatus:
+    match status::exited(value):
+        Ok(built): built
+        Err(e): panic("expected exited({value}) to build: {e}")
+
+fn show(value: status::ProcessStatus):
+    let text = rendering::describe(value)
+    let name = rendering::name(value)
+    println("{name}: {text}")
+
+fn main():
+    show(status::running())
+    show(exited_or_panic(0))
+    show(exited_or_panic(3))
+
+    match status::signaled(9):
+        Ok(terminated): show(terminated)
+        Err(e): println("unexpected: {e}")
+
+    match status::exited(-1):
+        Ok(_): println("unexpected: negative code accepted")
+        Err(e): println("rejected: {e}")
+
+    let code_value = exited_or_panic(7)
+    match status::code(code_value):
+        Some(code): println("code: {code}")
+        None: println("code: none")
+
+    let signal_value = exited_or_panic(7)
+    match status::signal(signal_value):
+        Some(signal): println("signal: {signal}")
+        None: println("signal: none")
+
+    // running -> terminal is the only legal transition
+    let current = status::running()
+    let next = exited_or_panic(0)
+    match transition::transition(current, next):
+        Ok(final_state):
+            let text = rendering::describe(final_state)
+            println("transition accepted: {text}")
+        Err(e): println("transition rejected: {e}")
+
+    // a terminal state never changes
+    let terminal = exited_or_panic(1)
+    let later = exited_or_panic(2)
+    match transition::transition(terminal, later):
+        Ok(_): println("unexpected: terminal changed")
+        Err(e): println("transition rejected: {e}")
+
+    let same_a = exited_or_panic(5)
+    let same_b = exited_or_panic(5)
+    let same = status::equals(same_a, same_b)
+    println("equals exited(5), exited(5): {same}")

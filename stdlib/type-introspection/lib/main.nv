@@ -1,7 +1,22 @@
-//! `type-introspection` public surface. Import this barrel, not `api` directly.
+//! `type-introspection` public surface. Import this barrel, not a module
+//! directly.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! The barrel re-exports these namespaces and their items:
+//!
+//! - `types` - `FieldInfo`, `TypeInfo`, `kind_struct`, `kind_enum`,
+//!   `type_info`, `with_field`, `with_variant`;
+//! - `query` - `has_field`, `field_type`, `variant_of`, `field_names`,
+//!   `variant_names`, `is_struct`, `is_enum`, `match_arity`;
+//! - `render` - `describe`;
+//! - `api` - `package_name`, `package_priority`, `capabilities`,
+//!   `capability_count`.
+//!
+//! No renderer, platform adapter, or global state lives here: every
+//! operation is a pure function of its arguments.
 
 import api
+import query
+import render
+import types
 
 export *

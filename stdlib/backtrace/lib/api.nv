@@ -1,8 +1,8 @@
-//! Backtrace - declared foundation surface.
+//! Backtrace package metadata and the implemented primitive surface.
 //!
-//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
-//! planned primitive list; implementations land here module by module and the
-//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+//! The code lives in `frame` (one symbolized frame) and `backtrace` (the
+//! ordered list and its operations); this module only names the package
+//! and its contract.
 
 export fn package_name() -> String:
     "backtrace"
@@ -10,15 +10,20 @@ export fn package_name() -> String:
 export fn package_priority() -> String:
     "P0 - Launch critical"
 
-/// Planned primitives, in contract order.
+/// Implemented primitives, in contract order.
 export fn capabilities() -> [String]:
     [
         "Frame \{ symbol, file, line \}",
-        "capture",
-        "frames",
-        "depth",
-        "render",
-        "truncate(max)"
+        "frame(symbol, file, line) -> Result<Frame, String>",
+        "Backtrace \{ frames: [Frame] \}",
+        "empty()",
+        "capture(frames) -> Backtrace",
+        "push(backtrace, frame) -> Result<Backtrace, String>",
+        "depth(backtrace) / frames(backtrace)",
+        "render(backtrace) -> String",
+        "truncate(backtrace, max) -> Backtrace",
+        "dropped_count(backtrace, max) -> Int",
+        "contains_symbol(backtrace, symbol) -> Bool"
     ]
 
 export fn capability_count() -> Int:

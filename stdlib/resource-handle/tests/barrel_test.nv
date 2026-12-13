@@ -1,0 +1,18 @@
+//! The `main` barrel forwards the `handle` and `table` namespaces.
+
+import main
+
+fn main():
+    var store = main::table::empty_table()
+    match main::table::create(store, "widget"):
+        Ok(created):
+            store = created.table
+            assert(main::table::contains(store, created.handle), "barrel contains")
+            assert(main::handle::is_valid(created.handle), "barrel handle")
+            assert(main::table::live_count(store) == 1, "barrel live count")
+        Err(e): panic("barrel create: {e}")
+
+    match main::handle::new(2, 5):
+        Ok(handle):
+            assert(main::handle::handle_key(handle) == "2:5", "barrel handle key")
+        Err(e): panic("barrel handle new: {e}")

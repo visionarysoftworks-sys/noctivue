@@ -1,0 +1,38 @@
+//! transition - the legal lifecycle of an observed process status.
+//!
+//! The graph is deliberately tiny:
+//!
+//! ```text
+//! Running ──> Exited(code)
+//!    └─────> Signaled(signal)
+//! ```
+//!
+//! - from `Running` the only legal targets are terminal states;
+//! - a terminal state never changes, not even to itself: `Exited(0)` to
+//!   `Exited(0)` is rejected, because re-observing a finished process must
+//!   not look like a state change.
+//!
+//! `transition` returns the next state so callers can store the result of
+//! the check directly, and an `Err` message naming the offending pair so a
+//! rejected update is diagnosable.
+
+import status
+
+/// Validate `current -> next` and return `next` when legal.
+///
+/// `Ok` only for `Running -> Exited` and `Running -> Signaled`; every other
+/// pair is an `Err`, including a terminal state transitioning to itself.
+export fn transition(current: status::ProcessStatus, next: status::ProcessStatus) -> Result<status::ProcessStatus, String>:
+    match current:
+        Running:
+            match next:
+                Running:
+                    Err("cannot transition from running to running: a running process can only become terminal")
+                Exited(exit_code):
+                    Ok(Exited(exit_code))
+                Signaled(signal_number):
+                    Ok(Signaled(signal_number))
+        Exited(exit_code):
+            Err("terminal process status cannot change: exited with code {exit_code}")
+        Signaled(signal_number):
+            Err("terminal process status cannot change: terminated by signal {signal_number}")

@@ -1,0 +1,55 @@
+//! ValidationError construction, accessors and re-validation.
+
+import error
+
+fn expect(result: Result<error::ValidationError, String>) -> error::ValidationError:
+    match result:
+        Ok(value): value
+        Err(e): panic("unexpected error: {e}")
+
+fn expect_err(result: Result<error::ValidationError, String>, what: String):
+    match result:
+        Ok(_): panic("expected {what} to be rejected")
+        Err(e): assert(e.length > 0, "rejection message is not empty")
+
+fn test_new():
+    let item = expect(error::new_error("email", "must contain @"))
+    assert(error::field_of(item) == "email", "field accessor")
+    assert(error::message_of(item) == "must contain @", "message accessor")
+    assert(error::is_valid_error(item), "constructed error is valid")
+    assert(error::render_error(item) == "email: must contain @", "render format")
+
+fn test_new_rejects_empty_parts():
+    expect_err(error::new_error("", "message"), "an empty field")
+    expect_err(error::new_error("field", ""), "an empty message")
+    expect_err(error::new_error("", ""), "both empty")
+
+fn test_whitespace_is_not_empty():
+    let item = expect(error::new_error(" ", " "))
+    assert(error::is_valid_error(item), "whitespace is non-empty")
+
+fn test_is_valid_error_hand_built():
+    let good = error::ValidationError { field: "a", message: "b" }
+    assert(error::is_valid_error(good), "hand-built pair is valid")
+    let no_field = error::ValidationError { field: "", message: "b" }
+    assert(error::is_valid_error(no_field) == false, "empty field is invalid")
+    let no_message = error::ValidationError { field: "a", message: "" }
+    assert(error::is_valid_error(no_message) == false, "empty message is invalid")
+
+fn test_validate_error():
+    let good = error::ValidationError { field: "a", message: "b" }
+    match error::validate_error(good):
+        Ok(value): assert(error::render_error(value) == "a: b", "valid pair round-trips")
+        Err(e): panic("valid pair rejected: {e}")
+    let bad = error::ValidationError { field: "", message: "b" }
+    expect_err(error::validate_error(bad), "a hand-built empty field")
+    let worse = error::ValidationError { field: "a", message: "" }
+    expect_err(error::validate_error(worse), "a hand-built empty message")
+
+fn main():
+    test_new()
+    test_new_rejects_empty_parts()
+    test_whitespace_is_not_empty()
+    test_is_valid_error_hand_built()
+    test_validate_error()
+    println("error tests passed")

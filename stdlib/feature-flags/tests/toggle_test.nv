@@ -1,0 +1,48 @@
+//! Enabling and disabling declared flags: transitions, idempotence, errors.
+
+import flag_set
+
+fn expect_ok(result: Result<flag_set::FlagSet, String>) -> flag_set::FlagSet:
+    match result:
+        Ok(set): set
+        Err(e): panic("unexpected error: {e}")
+
+fn base() -> flag_set::FlagSet:
+    let a = expect_ok(flag_set::define(flag_set::empty(), "alpha"))
+    let b = expect_ok(flag_set::define(a, "beta"))
+    expect_ok(flag_set::define(b, "gamma"))
+
+fn enabled_base() -> flag_set::FlagSet:
+    let a = expect_ok(flag_set::enable(base(), "beta"))
+    expect_ok(flag_set::enable(a, "gamma"))
+
+fn main():
+    assert(!flag_set::is_enabled(base(), "beta"), "flags start disabled")
+
+    assert(flag_set::is_enabled(enabled_base(), "beta"), "enable turns beta on")
+    assert(flag_set::is_enabled(enabled_base(), "gamma"), "enable turns gamma on")
+    assert(!flag_set::is_enabled(enabled_base(), "alpha"), "enable leaves alpha off")
+
+    let off = expect_ok(flag_set::disable(enabled_base(), "beta"))
+    assert(!flag_set::is_enabled(off, "beta"), "disable turns beta off")
+
+    // Transitions are idempotent: repeating one keeps the state.
+    let once = expect_ok(flag_set::enable(base(), "beta"))
+    let twice = expect_ok(flag_set::enable(once, "beta"))
+    assert(flag_set::is_enabled(twice, "beta"), "enabling twice stays enabled")
+
+    let off_once = expect_ok(flag_set::disable(enabled_base(), "beta"))
+    let off_twice = expect_ok(flag_set::disable(off_once, "beta"))
+    assert(!flag_set::is_enabled(off_twice, "beta"), "disabling twice stays disabled")
+
+    // Unknown names are errors and are never silently added.
+    match flag_set::enable(base(), "missing"):
+        Ok(_): panic("enabling an unknown flag must fail")
+        Err(e): assert(e.length > 0, "enable error has a message")
+
+    match flag_set::disable(base(), "missing"):
+        Ok(_): panic("disabling an unknown flag must fail")
+        Err(e): assert(e.length > 0, "disable error has a message")
+
+    assert(!flag_set::is_defined(base(), "missing"), "unknown names stay undefined")
+    assert(!flag_set::is_enabled(base(), "missing"), "unknown names are not enabled")

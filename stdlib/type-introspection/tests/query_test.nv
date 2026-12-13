@@ -1,0 +1,100 @@
+//! Query contract: membership, lookup, names, kind predicates and arity.
+
+import query
+import types
+
+fn expect_info(result: Result<types::TypeInfo, String>) -> types::TypeInfo:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected an Ok description: {e}")
+
+fn point() -> types::TypeInfo:
+    let base = expect_info(types::type_info("Point", types::kind_struct()))
+    let one = expect_info(types::with_field(base, "x", "Int"))
+    expect_info(types::with_field(one, "y", "String"))
+
+fn color() -> types::TypeInfo:
+    let base = expect_info(types::type_info("Color", types::kind_enum()))
+    let one = expect_info(types::with_variant(base, "Red"))
+    let two = expect_info(types::with_variant(one, "Green"))
+    expect_info(types::with_variant(two, "Blue"))
+
+fn test_has_field():
+    let value = point()
+    assert(query::has_field(value, "x"), "x is declared")
+    assert(query::has_field(value, "y"), "y is declared")
+    assert(!query::has_field(value, "z"), "z is not declared")
+    assert(!query::has_field(value, "X"), "comparison is exact")
+    assert(!query::has_field(color(), "x"), "an enum has no fields")
+    println("has_field: ok")
+
+fn test_field_type():
+    let value = point()
+    match query::field_type(value, "x"):
+        Some(shown): assert(shown == "Int", "x is Int")
+        None: assert(false, "x is missing")
+    match query::field_type(value, "y"):
+        Some(shown): assert(shown == "String", "y is String")
+        None: assert(false, "y is missing")
+    match query::field_type(value, "z"):
+        Some(_): assert(false, "z should be absent")
+        None: assert(true, "unknown field has no type")
+    println("field_type: ok")
+
+fn test_variant_of():
+    let value = color()
+    assert(query::variant_of(value, "Red"), "Red is declared")
+    assert(query::variant_of(value, "Blue"), "Blue is declared")
+    assert(!query::variant_of(value, "Purple"), "Purple is not declared")
+    assert(!query::variant_of(value, "red"), "comparison is exact")
+    assert(!query::variant_of(point(), "Red"), "a struct has no variants")
+    println("variant_of: ok")
+
+fn test_names():
+    let value = point()
+    let fields = query::field_names(value)
+    assert(fields.length == 2, "two field names")
+    assert(fields[0] == "x", "first field name")
+    assert(fields[1] == "y", "second field name")
+    let variants = query::variant_names(color())
+    assert(variants.length == 3, "three variant names")
+    assert(variants[0] == "Red", "first variant name")
+    assert(variants[1] == "Green", "second variant name")
+    assert(variants[2] == "Blue", "third variant name")
+    assert(query::field_names(color()).length == 0, "an enum has no field names")
+    assert(query::variant_names(point()).length == 0, "a struct has no variant names")
+    println("names: ok")
+
+fn test_kind_predicates():
+    assert(query::is_struct(point()), "Point is a struct")
+    assert(!query::is_enum(point()), "Point is not an enum")
+    assert(query::is_enum(color()), "Color is an enum")
+    assert(!query::is_struct(color()), "Color is not a struct")
+    let custom = expect_info(types::type_info("Value", "union"))
+    assert(!query::is_struct(custom), "a custom kind is not a struct")
+    assert(!query::is_enum(custom), "a custom kind is not an enum")
+    println("kind predicates: ok")
+
+fn test_match_arity():
+    let value = point()
+    assert(query::match_arity(value, 2), "a two-field struct matches arity 2")
+    assert(!query::match_arity(value, 1), "arity 1 does not match two fields")
+    assert(!query::match_arity(value, 3), "arity 3 does not match two fields")
+    assert(!query::match_arity(value, -1), "negative arity never matches")
+    let variants = color()
+    assert(query::match_arity(variants, 3), "a three-variant enum matches arity 3")
+    assert(!query::match_arity(variants, 2), "arity 2 does not match three variants")
+    let custom = expect_info(types::type_info("Value", "union"))
+    let with_field = expect_info(types::with_field(custom, "i", "Int"))
+    let with_variant = expect_info(types::with_variant(with_field, "None"))
+    assert(query::match_arity(with_variant, 2), "other kinds count fields plus variants")
+    println("match_arity: ok")
+
+fn main():
+    test_has_field()
+    test_field_type()
+    test_variant_of()
+    test_names()
+    test_kind_predicates()
+    test_match_arity()
+    println("query tests passed")

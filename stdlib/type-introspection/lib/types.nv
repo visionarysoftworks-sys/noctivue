@@ -1,0 +1,100 @@
+//! types - the declarative `TypeInfo` model and its constructors.
+//!
+//! Noctivue has no runtime reflection: a type description is plain data
+//! that a caller builds explicitly. `TypeInfo` is a value - every
+//! constructor returns a fresh description and leaves its input intact.
+//!
+//! `kind` is a free-form label. This package recognizes `"struct"` and
+//! `"enum"` (see `query::is_struct` / `query::is_enum`); any other
+//! non-empty label is preserved verbatim so a consumer can model its own
+//! categories (`"union"`, `"alias"`, ...).
+
+/// One declared field: its name and the type it holds.
+export struct FieldInfo:
+    name: String
+    type_name: String
+
+/// A declarative description of a type.
+///
+/// `fields` and `variants` keep insertion order and are never reordered.
+/// Both lists are immutable: the `with_*` constructors return a new
+/// `TypeInfo` instead of mutating this one.
+export struct TypeInfo:
+    name: String
+    kind: String
+    fields: [FieldInfo]
+    variants: [String]
+
+/// The conventional `kind` of a record type.
+export fn kind_struct() -> String:
+    "struct"
+
+/// The conventional `kind` of an enum type.
+export fn kind_enum() -> String:
+    "enum"
+
+/// Start an empty description for the type `name`.
+///
+/// Rejects an empty name or an empty kind; every other spelling is
+/// preserved. The result has no fields and no variants.
+export fn type_info(name: String, kind: String) -> Result<TypeInfo, String>:
+    if name.length == 0:
+        Err("type name must not be empty")
+    else:
+        if kind.length == 0:
+            Err("type kind must not be empty")
+        else:
+            let created = TypeInfo { name: name, kind: kind, fields: [], variants: [] }
+            Ok(created)
+
+/// Append a field, preserving declaration order.
+///
+/// Rejects an empty field name, an empty type name, and a duplicate field
+/// name (exact comparison). The input description is not modified.
+export fn with_field(info: TypeInfo, name: String, type_name: String) -> Result<TypeInfo, String>:
+    if name.length == 0:
+        Err("field name must not be empty")
+    else:
+        if type_name.length == 0:
+            Err("field type must not be empty")
+        else:
+            var duplicate = false
+            var i = 0
+            while i < info.fields.length:
+                if info.fields[i].name == name:
+                    duplicate = true
+                i = i + 1
+            if duplicate:
+                Err("duplicate field `{name}` on type `{info.name}`")
+            else:
+                let field = FieldInfo { name: name, type_name: type_name }
+                let declared = info.name
+                let category = info.kind
+                let variants = info.variants
+                let fields = list_append_builtin(info.fields, field)
+                let next = TypeInfo { name: declared, kind: category, fields: fields, variants: variants }
+                Ok(next)
+
+/// Append a variant, preserving declaration order.
+///
+/// Rejects an empty variant name and a duplicate variant name (exact
+/// comparison). The input description is not modified.
+export fn with_variant(info: TypeInfo, name: String) -> Result<TypeInfo, String>:
+    if name.length == 0:
+        Err("variant name must not be empty")
+    else:
+        var duplicate = false
+        var i = 0
+        while i < info.variants.length:
+            if info.variants[i] == name:
+                duplicate = true
+            i = i + 1
+        if duplicate:
+            Err("duplicate variant `{name}` on type `{info.name}`")
+        else:
+            let declared = info.name
+            let category = info.kind
+            let fields = info.fields
+            let variants = list_append_builtin(info.variants, name)
+            let next = TypeInfo { name: declared, kind: category, fields: fields, variants: variants }
+            Ok(next)

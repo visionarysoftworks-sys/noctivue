@@ -4,6 +4,7 @@ import api
 
 fn main():
     assert(api::package_name() == "scope-guard", "package name")
+    assert(api::package_priority() == "P0 - Launch critical", "package priority")
     let caps = api::capabilities()
     assert(caps.length == api::capability_count(), "count matches the list")
     assert(caps.length > 0, "the surface is not empty")

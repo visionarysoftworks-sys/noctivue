@@ -1,0 +1,21 @@
+//! Barrel contract: `lib/main.nv` exposes the module namespaces, so a
+//! consumer can reach `hooks`, `format`, and `api` through one import.
+
+import main
+
+fn main():
+    let empty = main::hooks::empty_chain()
+    assert(main::hooks::hook_count(empty) == 0, "empty through the barrel")
+    match main::hooks::add(empty, "capture"):
+        Ok(chain):
+            assert(chain.hooks.length == 1, "count through the barrel")
+            match main::format::format_message(chain, "boom"):
+                Ok(text):
+                    assert(text == "[panic:0:capture] boom", "format through the barrel")
+                Err(e):
+                    assert(false, "barrel format failed: {e}")
+        Err(e):
+            assert(false, "barrel add failed: {e}")
+    let name = main::api::package_name()
+    assert(name == "panic-hooks", "package name through the barrel")
+    println("barrel: ok")

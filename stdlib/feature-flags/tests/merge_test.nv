@@ -1,0 +1,58 @@
+//! Merge semantics: overrides must exist in the base, last entry wins, and
+//! the base declaration order is preserved.
+
+import flag
+import flag_set
+
+fn expect_ok(result: Result<flag_set::FlagSet, String>) -> flag_set::FlagSet:
+    match result:
+        Ok(set): set
+        Err(e): panic("unexpected error: {e}")
+
+fn base() -> flag_set::FlagSet:
+    let a = expect_ok(flag_set::define(flag_set::empty(), "alpha"))
+    let b = expect_ok(flag_set::define(a, "beta"))
+    expect_ok(flag_set::define(b, "gamma"))
+
+fn enabled_base() -> flag_set::FlagSet:
+    let a = expect_ok(flag_set::enable(base(), "beta"))
+    expect_ok(flag_set::enable(a, "gamma"))
+
+fn overrides() -> flag_set::FlagSet:
+    let a = expect_ok(flag_set::define(flag_set::empty(), "alpha"))
+    let b = expect_ok(flag_set::define(a, "beta"))
+    let c = expect_ok(flag_set::enable(b, "alpha"))
+    expect_ok(flag_set::disable(c, "beta"))
+
+fn main():
+    // Empty overrides are a no-op, including the enabled states.
+    let same = expect_ok(flag_set::merge(enabled_base(), flag_set::empty()))
+    let same_names = flag_set::names(same)
+    assert(same_names.length == 3, "empty overrides keep every flag")
+    assert(flag_set::is_enabled(expect_ok(flag_set::merge(enabled_base(), flag_set::empty())), "beta"), "empty overrides keep beta enabled")
+
+    // Overrides apply in both directions and leave other flags alone.
+    assert(flag_set::is_enabled(expect_ok(flag_set::merge(base(), overrides())), "alpha"), "override enables alpha")
+    assert(!flag_set::is_enabled(expect_ok(flag_set::merge(base(), overrides())), "beta"), "override disables beta")
+    assert(!flag_set::is_enabled(expect_ok(flag_set::merge(base(), overrides())), "gamma"), "gamma is untouched")
+
+    let merged_names = flag_set::names(expect_ok(flag_set::merge(base(), overrides())))
+    assert(merged_names.length == 3 && merged_names[0] == "alpha" && merged_names[1] == "beta" && merged_names[2] == "gamma", "merge keeps base order")
+
+    // A disabled override can turn an enabled base flag off.
+    let off_override = expect_ok(flag_set::define(flag_set::empty(), "beta"))
+    assert(!flag_set::is_enabled(expect_ok(flag_set::merge(enabled_base(), off_override)), "beta"), "override can disable")
+
+    // Duplicate override entries: the last one wins.
+    let first = expect_ok(flag_set::define(flag_set::empty(), "alpha"))
+    let on = expect_ok(flag_set::enable(first, "alpha"))
+    let duplicate = flag::Flag { name: "alpha", enabled: false }
+    let duplicate_flags = list_append_builtin(on.flags, duplicate)
+    let last_wins = flag_set::FlagSet { flags: duplicate_flags }
+    assert(!flag_set::is_enabled(expect_ok(flag_set::merge(base(), last_wins)), "alpha"), "last override wins")
+
+    // An override for an undeclared flag is an error.
+    let stray = expect_ok(flag_set::define(flag_set::empty(), "delta"))
+    match flag_set::merge(base(), stray):
+        Ok(_): panic("an unknown override must fail")
+        Err(e): assert(e.length > 0, "merge error has a message")

@@ -1,0 +1,59 @@
+//! token - the cancellation value and its active/cancelled lifecycle.
+//!
+//! A `CancellationToken` is plain value data, shared by value: every
+//! operation returns a fresh token and nothing is global. Two tokens with the
+//! same `id` name the same logical token; cancellation is a transition carried
+//! in the value itself, so an old copy keeps the state it was given.
+
+/// A cooperative cancellation value: an identity, a flag and the first reason.
+export struct CancellationToken:
+    id: Int
+    cancelled: Bool
+    reason: String
+
+/// Build an active token for `id`. Ids are non-negative and caller-owned;
+/// uniqueness is not enforced because there is no global registry.
+export fn token(id_value: Int) -> Result<CancellationToken, String>:
+    if id_value < 0:
+        Err("cancellation token id must be non-negative: {id_value}")
+    else:
+        let created = CancellationToken { id: id_value, cancelled: false, reason: "" }
+        Ok(created)
+
+/// True when the token has been cancelled.
+export fn is_cancelled(item: CancellationToken) -> Bool:
+    item.cancelled
+
+/// The cancellation reason, or the empty string while the token is active.
+export fn reason(item: CancellationToken) -> String:
+    item.reason
+
+/// Cancel `item`, idempotently. The first reason wins: an already-cancelled
+/// token is returned unchanged and `why` is ignored. A blank reason is
+/// rejected on an active token because cancellation without a cause loses
+/// diagnostics.
+export fn cancel(item: CancellationToken, why: String) -> Result<CancellationToken, String>:
+    if item.cancelled:
+        Ok(item)
+    else:
+        if is_blank(why):
+            Err("cancellation reason must not be blank")
+        else:
+            let cancelled = CancellationToken { id: item.id, cancelled: true, reason: why }
+            Ok(cancelled)
+
+/// Human-readable form: `"token 3: active"` or
+/// `"token 3: cancelled (timeout)"`.
+export fn describe(item: CancellationToken) -> String:
+    if item.cancelled:
+        "token {item.id}: cancelled ({item.reason})"
+    else:
+        "token {item.id}: active"
+
+/// True when `text` is empty or only ASCII whitespace.
+fn is_blank(text: String) -> Bool:
+    var seen = false
+    for c in text:
+        if c != ' ' && c != '\t' && c != '\n' && c != '\r':
+            seen = true
+    !seen

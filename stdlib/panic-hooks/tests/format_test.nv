@@ -1,0 +1,55 @@
+//! Message formatting contract: empty-message rejection, stable tags,
+//! chain order, and the no-hook passthrough.
+
+import hooks
+import format
+
+fn add_or_panic(chain: hooks::HookChain, label: String) -> hooks::HookChain:
+    match hooks::add(chain, label):
+        Ok(next): next
+        Err(e): panic("add failed: {e}")
+
+fn test_empty_message():
+    let chain = hooks::empty_chain()
+    match format::format_message(chain, ""):
+        Ok(_): panic("empty message must be rejected")
+        Err(e): assert(e == "panic message must not be empty", "empty message error")
+    println("empty message: ok")
+
+fn test_no_hooks():
+    let chain = hooks::empty_chain()
+    match format::format_message(chain, "boom"):
+        Ok(text): assert(text == "boom", "no hooks means no prefix")
+        Err(e): panic("plain message should format: {e}")
+    println("no hooks: ok")
+
+fn test_tags_in_order():
+    let first = add_or_panic(hooks::empty_chain(), "capture")
+    let second = add_or_panic(first, "log")
+    match format::format_message(second, "boom"):
+        Ok(text):
+            assert(text == "[panic:0:capture] [panic:1:log] boom", "first hook is outermost")
+        Err(e):
+            panic("expected formatting to succeed: {e}")
+    println("tags: ok")
+
+fn test_removed_hook_disappears():
+    let first = add_or_panic(hooks::empty_chain(), "capture")
+    let second = add_or_panic(first, "log")
+    match hooks::remove(second, 0):
+        Ok(shorter):
+            match format::format_message(shorter, "boom"):
+                Ok(text):
+                    assert(text == "[panic:1:log] boom", "removed hook has no tag")
+                Err(e):
+                    panic("expected formatting to succeed: {e}")
+        Err(e):
+            panic("remove failed: {e}")
+    println("removed hook: ok")
+
+fn main():
+    test_empty_message()
+    test_no_hooks()
+    test_tags_in_order()
+    test_removed_hook_disappears()
+    println("format tests passed")

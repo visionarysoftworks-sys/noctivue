@@ -1,0 +1,126 @@
+//! text - character-indexed string helpers for the classifier and the
+//! naming rules.
+//!
+//! `String[i]` indexes characters while `String.length` counts UTF-8
+//! bytes, so every walk here advances a byte budget by the encoded width
+//! of the character it consumed. Indices in this module are CHARACTER
+//! indices, never byte offsets. The helpers are `export`ed only because
+//! the linker drops private items of dependency files; they are internal
+//! to the package and not part of the public surface.
+
+/// True for the ASCII whitespace characters trimmed by `trim`.
+fn is_space(c: Char) -> Bool:
+    if c == ' ':
+        true
+    else:
+        if c == '\t':
+            true
+        else:
+            if c == '\n':
+                true
+            else:
+                c == '\r'
+
+/// Number of characters (runtime `Char` values) in `value`.
+export fn char_count(value: String) -> Int:
+    var consumed = 0
+    var index = 0
+    var count = 0
+    while consumed < value.length:
+        let c = value[index]
+        consumed = consumed + "{c}".length
+        index = index + 1
+        count = count + 1
+    count
+
+/// Substring by character indices: `start` included, `end` excluded.
+///
+/// Total: endpoints are clamped into `[0, char_count(value)]` and an
+/// inverted range is ordered first, so a bad index yields text instead
+/// of a panic.
+export fn substring(value: String, start: Int, end: Int) -> String:
+    let count = char_count(value)
+    var first = start
+    if first < 0:
+        first = 0
+    if first > count:
+        first = count
+    var last = end
+    if last < 0:
+        last = 0
+    if last > count:
+        last = count
+    if last < first:
+        let swap = first
+        first = last
+        last = swap
+    var out = ""
+    var index = first
+    while index < last:
+        out = out + "{value[index]}"
+        index = index + 1
+    out
+
+/// `value` without leading and trailing ASCII whitespace.
+export fn trim(value: String) -> String:
+    let count = char_count(value)
+    var first = 0
+    while first < count && is_space(value[first]):
+        first = first + 1
+    var last = count
+    while last > first && is_space(value[last - 1]):
+        last = last - 1
+    substring(value, first, last)
+
+/// True when `value` begins with `prefix`; the empty prefix matches.
+export fn starts_with(value: String, prefix: String) -> Bool:
+    let prefix_count = char_count(prefix)
+    let count = char_count(value)
+    if prefix_count > count:
+        false
+    else:
+        substring(value, 0, prefix_count) == prefix
+
+/// True when `value` ends with `suffix`; the empty suffix matches.
+export fn ends_with(value: String, suffix: String) -> Bool:
+    let suffix_count = char_count(suffix)
+    let count = char_count(value)
+    if suffix_count > count:
+        false
+    else:
+        substring(value, count - suffix_count, count) == suffix
+
+/// True when `needle` occurs anywhere in `value`; the empty needle matches.
+export fn contains(value: String, needle: String) -> Bool:
+    last_index_of(value, needle) >= 0
+
+/// True when `value` contains an ASCII whitespace character.
+export fn has_space(value: String) -> Bool:
+    var consumed = 0
+    var index = 0
+    var found = false
+    while consumed < value.length && !found:
+        let c = value[index]
+        if is_space(c):
+            found = true
+        consumed = consumed + "{c}".length
+        index = index + 1
+    found
+
+/// Character index of the LAST occurrence of `needle`, or -1 when absent.
+///
+/// An empty needle "occurs" at `char_count(value)` (the empty suffix),
+/// mirroring `last_index_of("", "") == 0`.
+export fn last_index_of(value: String, needle: String) -> Int:
+    let needle_count = char_count(needle)
+    let count = char_count(value)
+    if needle_count == 0:
+        count
+    else:
+        var found = 0 - 1
+        var index = 0
+        while index + needle_count <= count:
+            if substring(value, index, index + needle_count) == needle:
+                found = index
+            index = index + 1
+        found

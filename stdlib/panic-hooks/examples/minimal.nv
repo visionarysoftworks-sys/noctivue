@@ -1,0 +1,42 @@
+//! Minimal `panic-hooks` tour: build a chain, format a message, observe the
+//! non-returning panic outcome, and remove a hook.
+//!
+//! This is a value-level model, not runtime interception. Run from the
+//! package directory:
+//!
+//!     noct run examples/minimal.nv
+
+import format
+import hooks
+
+fn add_or_panic(chain: hooks::HookChain, label: String) -> hooks::HookChain:
+    match hooks::add(chain, label):
+        Ok(next): next
+        Err(e): panic("add failed: {e}")
+
+fn main():
+    let first = add_or_panic(hooks::empty_chain(), "capture")
+    let second = add_or_panic(first, "filter")
+    let third = add_or_panic(second, "log")
+
+    let count = hooks::hook_count(third)
+    println("hooks: {count}")
+    println(hooks::describe(third))
+
+    match format::format_message(third, "index out of bounds"):
+        Ok(text):
+            println("formatted: {text}")
+        Err(e):
+            println("format error: {e}")
+
+    match format::panic_once(third, "index out of bounds"):
+        Ok(_):
+            println("unexpected: panic_once returned")
+        Err(e):
+            println("panic once: {e}")
+
+    match hooks::remove(third, 1):
+        Ok(shorter):
+            println(hooks::describe(shorter))
+        Err(e):
+            println("remove failed: {e}")

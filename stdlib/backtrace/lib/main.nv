@@ -1,7 +1,13 @@
-//! `backtrace` public surface. Import this barrel, not `api` directly.
+//! `backtrace` public surface. Import this barrel, not the modules
+//! directly, when consuming the package.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! One import exposes three namespaces: `frame` (a single symbolized
+//! frame), `backtrace` (the ordered list and its operations) and `api`
+//! (package metadata). No renderer, platform adapter, or global state
+//! lives here.
 
+import frame
+import backtrace
 import api
 
 export *

@@ -1,0 +1,39 @@
+//! batch - aggregate operations over a list of guards.
+//!
+//! Guards are values, so a list of them is a snapshot. `run_all` reports
+//! the actions it executed but cannot mark the originals as dismissed;
+//! callers that need the updated state should run each guard and keep the
+//! returned `GuardRun.guard`.
+
+import guard
+
+/// Number of guards in the list, active or not.
+export fn guard_count(guards: [guard::Guard]) -> Int:
+    guards.length
+
+/// Number of guards whose cleanup is still owed.
+export fn active_count(guards: [guard::Guard]) -> Int:
+    var count = 0
+    var i = 0
+    while i < guards.length:
+        if guard::is_active(guards[i]):
+            count = count + 1
+        i = i + 1
+    count
+
+/// Execute every active guard in reverse list order (LIFO) and return the
+/// actions that ran, in execution order.
+///
+/// Reverse order is the contract, not an accident: later guards usually
+/// depend on earlier ones (the handle that opened a file is guarded after
+/// the file itself), so they must be released first. Inactive guards are
+/// skipped and contribute nothing. An empty list returns an empty list.
+export fn run_all(guards: [guard::Guard]) -> [String]:
+    var executed: [String] = []
+    var i = guards.length - 1
+    while i >= 0:
+        let outcome = guard::run_guard(guards[i])
+        if outcome.executed:
+            executed = list_append_builtin(executed, outcome.action)
+        i = i - 1
+    executed

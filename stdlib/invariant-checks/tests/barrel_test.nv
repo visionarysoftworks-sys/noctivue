@@ -1,0 +1,35 @@
+//! Barrel contract: `lib/main.nv` exposes the flat items and the module
+//! namespaces, so a consumer can use either spelling.
+
+import main
+
+fn expect(result: Result<main::Invariant, String>) -> main::Invariant:
+    match result:
+        Ok(value): value
+        Err(e): panic("unexpected error: {e}")
+
+fn main():
+    match main::invariant("barrel", false):
+        Ok(value):
+            assert(value.name == "barrel", "name through the barrel")
+            match main::check(value):
+                Some(v):
+                    assert(v.name == "barrel", "violation name through the barrel")
+                    assert(main::violations::line(v) == "barrel: invariant does not hold", "nested line")
+                None:
+                    panic("a failed invariant was not reported")
+        Err(e):
+            panic("constructor failed: {e}")
+    let a = expect(main::invariant("a", true))
+    let b = expect(main::invariant("b", false))
+    let values = [a, b]
+    assert(main::checks::violation_count(values) == 1, "nested count")
+    assert(main::reporting::report(values) == "b: invariant does not hold", "nested report")
+    match main::reporting::fail_fast(values):
+        Ok(_): panic("dirty batch passed")
+        Err(e): assert(e == "b: invariant does not hold", "nested fail_fast")
+    assert(main::api::package_name() == "invariant-checks", "package name through the barrel")
+    let caps = main::api::capabilities()
+    let count = main::api::capability_count()
+    assert(caps.length == count, "capability count")
+    println("barrel: ok")

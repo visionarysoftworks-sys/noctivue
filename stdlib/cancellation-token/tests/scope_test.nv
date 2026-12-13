@@ -1,0 +1,73 @@
+//! Derived tokens: children, links, epochs and cancellation checks.
+
+import token
+import scope
+
+fn expect_token(id: Int) -> token::CancellationToken:
+    match token::token(id):
+        Ok(created): created
+        Err(e): panic("expected a valid token: {e}")
+
+fn expect_cancelled(item: token::CancellationToken, why: String) -> token::CancellationToken:
+    match token::cancel(item, why):
+        Ok(done): done
+        Err(e): panic("expected cancellation to succeed: {e}")
+
+fn expect_child(parent: token::CancellationToken, id: Int) -> token::CancellationToken:
+    match scope::child(parent, id):
+        Ok(created): created
+        Err(e): panic("expected a valid child: {e}")
+
+fn main():
+    let parent = expect_token(1)
+    let active_child = expect_child(parent, 2)
+    assert(active_child.id == 2, "child id")
+    assert(!token::is_cancelled(active_child), "active parent gives active child")
+    assert(token::reason(active_child) == "", "active child has no reason")
+
+    match scope::child(parent, -1):
+        Ok(_): panic("negative child id must be rejected")
+        Err(e): assert(e.length > 0, "negative child id message")
+
+    let cancelled_parent = expect_cancelled(parent, "shutdown")
+    let inherited = expect_child(cancelled_parent, 3)
+    assert(inherited.id == 3, "inherited child id")
+    assert(token::is_cancelled(inherited), "cancelled parent gives cancelled child")
+    assert(token::reason(inherited) == "shutdown", "child inherits the reason")
+
+    let linked = scope::link(cancelled_parent, active_child)
+    assert(linked.id == 2, "link keeps the child id")
+    assert(token::is_cancelled(linked), "link propagates parent cancellation")
+    assert(token::reason(linked) == "shutdown", "link carries the parent reason")
+
+    let first_cancelled = expect_cancelled(active_child, "first")
+    let linked_second = scope::link(cancelled_parent, first_cancelled)
+    assert(token::reason(linked_second) == "first", "link never overwrites a reason")
+
+    let untouched = scope::link(parent, first_cancelled)
+    assert(token::reason(untouched) == "first", "active parent leaves the child alone")
+
+    let active_again = scope::link(parent, active_child)
+    assert(!token::is_cancelled(active_again), "active parent leaves an active child")
+
+    let epoch = scope::reset(linked)
+    assert(epoch.id == linked.id, "reset keeps the id")
+    assert(!token::is_cancelled(epoch), "reset starts a new epoch")
+    assert(token::reason(epoch) == "", "reset clears the reason")
+    let epoch_shown = token::describe(epoch)
+    assert(epoch_shown == "token 2: active", "describe reset")
+
+    let old_shown = token::describe(linked)
+    assert(old_shown == "token 2: cancelled (shutdown)", "old epoch keeps its state")
+
+    match scope::throw_if_cancelled(epoch):
+        Ok(value):
+            let check: () = value
+            assert(true, "active token does not throw")
+        Err(e): panic("active token threw: {e}")
+
+    match scope::throw_if_cancelled(linked):
+        Ok(_): panic("cancelled token must throw")
+        Err(e): assert(e == "shutdown", "throw carries the reason")
+
+    println("scope tests passed")

@@ -1,0 +1,32 @@
+//! Stable text: variant names and human descriptions are tested verbatim.
+
+import rendering
+import status
+
+fn expect_failure(exit_code: Int) -> status::ExitStatus:
+    match status::failure(exit_code):
+        Ok(value): value
+        Err(e): panic("expected failure({exit_code}): {e}")
+
+fn expect_signaled(signal_number: Int) -> status::ExitStatus:
+    match status::signaled(signal_number):
+        Ok(value): value
+        Err(e): panic("expected signaled({signal_number}): {e}")
+
+fn test_name():
+    assert(rendering::name(status::success()) == "success", "success name")
+    assert(rendering::name(expect_failure(3)) == "failure", "failure name")
+    assert(rendering::name(expect_signaled(9)) == "signaled", "signaled name")
+    println("name: ok")
+
+fn test_describe():
+    assert(rendering::describe(status::success()) == "success", "success describe")
+    assert(rendering::describe(expect_failure(0)) == "failure with exit code 0", "failure zero")
+    assert(rendering::describe(expect_failure(3)) == "failure with exit code 3", "failure code")
+    assert(rendering::describe(expect_failure(255)) == "failure with exit code 255", "failure max")
+    assert(rendering::describe(expect_signaled(9)) == "terminated by signal 9", "signal describe")
+    println("describe: ok")
+
+fn main():
+    test_name()
+    test_describe()

@@ -1,0 +1,36 @@
+//! Validation reports hand-built structural problems, never valid sets.
+
+import flag
+import flag_set
+
+fn expect_ok(result: Result<flag_set::FlagSet, String>) -> flag_set::FlagSet:
+    match result:
+        Ok(set): set
+        Err(e): panic("unexpected error: {e}")
+
+fn main():
+    let empty_problems = flag_set::validate(flag_set::empty())
+    assert(empty_problems.length == 0, "an empty set is valid")
+
+    let a = expect_ok(flag_set::define(flag_set::empty(), "alpha"))
+    let b = expect_ok(flag_set::define(a, "beta"))
+    let on = expect_ok(flag_set::enable(b, "beta"))
+    let valid_problems = flag_set::validate(on)
+    assert(valid_problems.length == 0, "a defined set is valid")
+
+    // Hand-built set with a duplicate name.
+    let c = expect_ok(flag_set::define(flag_set::empty(), "alpha"))
+    let d = expect_ok(flag_set::define(c, "beta"))
+    let duplicate = flag::Flag { name: "alpha", enabled: true }
+    let duplicate_flags = list_append_builtin(d.flags, duplicate)
+    let duplicate_set = flag_set::FlagSet { flags: duplicate_flags }
+    let duplicate_problems = flag_set::validate(duplicate_set)
+    assert(duplicate_problems.length == 1, "one duplicate problem")
+    assert(duplicate_problems[0] == "flag `alpha` is defined more than once", "duplicate message")
+
+    // Hand-built set with an empty name.
+    let unnamed = flag::Flag { name: "", enabled: false }
+    let unnamed_set = flag_set::FlagSet { flags: [unnamed] }
+    let unnamed_problems = flag_set::validate(unnamed_set)
+    assert(unnamed_problems.length == 1, "one empty-name problem")
+    assert(unnamed_problems[0] == "flag at index 0 has an empty name", "empty-name message")

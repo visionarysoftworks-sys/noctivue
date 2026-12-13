@@ -1,0 +1,17 @@
+//! The `main` barrel forwards the `token` and `scope` namespaces.
+
+import main
+
+fn main():
+    match main::token::token(1):
+        Ok(item):
+            assert(!main::token::is_cancelled(item), "barrel token")
+            match main::token::cancel(item, "stop"):
+                Ok(done):
+                    assert(main::token::is_cancelled(done), "barrel cancel")
+                    let linked = main::scope::link(done, item)
+                    assert(main::token::is_cancelled(linked), "barrel link")
+                    let epoch = main::scope::reset(linked)
+                    assert(!main::token::is_cancelled(epoch), "barrel reset")
+                Err(e): panic("barrel cancel: {e}")
+        Err(e): panic("barrel token: {e}")

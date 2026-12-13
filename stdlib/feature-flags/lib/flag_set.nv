@@ -1,0 +1,201 @@
+//! Declared feature flags with explicit state transitions.
+//!
+//! A [`FlagSet`] is an ordered list of flags. Declaration order is the order
+//! of `define` calls, and every operation returns a new set instead of
+//! mutating shared state. Nothing here is global: a caller that wants a
+//! "current" set owns it and threads it forward, so two sets never influence
+//! each other and tests need no reset.
+
+import flag
+
+export struct FlagSet:
+    flags: [flag::Flag]
+
+/// A set with no declared flags.
+export fn empty() -> FlagSet:
+    FlagSet { flags: [] }
+
+/// Number of declared flags.
+export fn flag_count(set: FlagSet) -> Int:
+    set.flags.length
+
+/// True when `name` has been declared (in any state).
+export fn is_defined(set: FlagSet, name: String) -> Bool:
+    var found = false
+    var i = 0
+    while i < set.flags.length:
+        if set.flags[i].name == name:
+            found = true
+        i = i + 1
+    found
+
+/// Declare a new flag, disabled, keeping declaration order.
+///
+/// The name must be non-empty and not already declared; both violations are
+/// errors rather than silently ignored.
+export fn define(set: FlagSet, name: String) -> Result<FlagSet, String>:
+    if name == "":
+        Err("flag name must not be empty")
+    else:
+        var duplicate = false
+        var i = 0
+        while i < set.flags.length:
+            if set.flags[i].name == name:
+                duplicate = true
+            i = i + 1
+        if duplicate:
+            Err("flag `{name}` is already defined")
+        else:
+            let item = flag::Flag { name: name, enabled: false }
+            let flags = list_append_builtin(set.flags, item)
+            Ok(FlagSet { flags: flags })
+
+/// Internal transition shared by `enable` and `disable`: rebuild the set with
+/// `name` in the `wanted` state. Exported because the linker drops private
+/// helpers of dependency modules.
+export fn set_flag_state(set: FlagSet, name: String, wanted: Bool) -> Result<FlagSet, String>:
+    var found = false
+    var out: [flag::Flag] = []
+    var i = 0
+    while i < set.flags.length:
+        let item = set.flags[i]
+        if item.name == name:
+            found = true
+            let updated = flag::with_enabled(item, wanted)
+            out = list_append_builtin(out, updated)
+        else:
+            out = list_append_builtin(out, item)
+        i = i + 1
+    if found:
+        Ok(FlagSet { flags: out })
+    else:
+        Err("flag `{name}` is not defined")
+
+/// Enable a declared flag. Enabling an already-enabled flag is a no-op that
+/// still returns a fresh set. An unknown name is an error.
+export fn enable(set: FlagSet, name: String) -> Result<FlagSet, String>:
+    set_flag_state(set, name, true)
+
+/// Disable a declared flag. Disabling an already-disabled flag is a no-op that
+/// still returns a fresh set. An unknown name is an error.
+export fn disable(set: FlagSet, name: String) -> Result<FlagSet, String>:
+    set_flag_state(set, name, false)
+
+/// Whether `name` is declared and enabled. An unknown name is simply `false`;
+/// use `is_defined` when the two cases matter.
+export fn is_enabled(set: FlagSet, name: String) -> Bool:
+    var result = false
+    var i = 0
+    while i < set.flags.length:
+        if set.flags[i].name == name:
+            if set.flags[i].enabled:
+                result = true
+        i = i + 1
+    result
+
+/// Declared names in declaration order.
+export fn names(set: FlagSet) -> [String]:
+    var out: [String] = []
+    var i = 0
+    while i < set.flags.length:
+        out = list_append_builtin(out, set.flags[i].name)
+        i = i + 1
+    out
+
+/// Enabled names in declaration order.
+export fn enabled_names(set: FlagSet) -> [String]:
+    var out: [String] = []
+    var i = 0
+    while i < set.flags.length:
+        if set.flags[i].enabled:
+            out = list_append_builtin(out, set.flags[i].name)
+        i = i + 1
+    out
+
+/// Apply `overrides` on top of `base`.
+///
+/// Every override must name a flag already declared in `base`; anything else
+/// is an error and no partial result is returned. Within `overrides`, later
+/// entries win, so a duplicated name resolves to its last state. The result
+/// keeps `base`'s declaration order and never adds or removes flags.
+export fn merge(base: FlagSet, overrides: FlagSet) -> Result<FlagSet, String>:
+    var missing = ""
+    var has_missing = false
+    var oi = 0
+    while oi < overrides.flags.length:
+        let name = overrides.flags[oi].name
+        var found = false
+        var bi = 0
+        while bi < base.flags.length:
+            if base.flags[bi].name == name:
+                found = true
+            bi = bi + 1
+        if !found:
+            if !has_missing:
+                missing = name
+                has_missing = true
+        oi = oi + 1
+    if has_missing:
+        Err("override flag `{missing}` is not defined in the base set")
+    else:
+        var out: [flag::Flag] = []
+        var index = 0
+        while index < base.flags.length:
+            let current = base.flags[index]
+            var resolved_state = current.enabled
+            var oi2 = 0
+            while oi2 < overrides.flags.length:
+                if overrides.flags[oi2].name == current.name:
+                    resolved_state = overrides.flags[oi2].enabled
+                oi2 = oi2 + 1
+            let resolved = flag::Flag { name: current.name, enabled: resolved_state }
+            out = list_append_builtin(out, resolved)
+            index = index + 1
+        Ok(FlagSet { flags: out })
+
+/// Structural problems with a set, in declaration order. An empty list means
+/// the set is valid: every flag has a non-empty, unique name.
+///
+/// `define` never produces an invalid set; this checks sets assembled by hand
+/// from the public struct fields.
+export fn validate(set: FlagSet) -> [String]:
+    var problems: [String] = []
+    var i = 0
+    while i < set.flags.length:
+        let name = set.flags[i].name
+        if name == "":
+            problems = list_append_builtin(problems, "flag at index {i} has an empty name")
+        else:
+            var duplicate = false
+            var j = 0
+            while j < i:
+                if set.flags[j].name == name:
+                    duplicate = true
+                j = j + 1
+            if duplicate:
+                problems = list_append_builtin(problems, "flag `{name}` is defined more than once")
+        i = i + 1
+    problems
+
+/// Deterministic one-line rendering: `FlagSet(N flags): a=enabled, b=disabled`
+/// (`flag` when N is 1), or `FlagSet(0 flags)` when empty.
+export fn describe(set: FlagSet) -> String:
+    let count = set.flags.length
+    if count == 0:
+        "FlagSet(0 flags)"
+    else:
+        var label = "flags"
+        if count == 1:
+            label = "flag"
+        var text = "FlagSet({count} {label}): "
+        var i = 0
+        while i < set.flags.length:
+            if i > 0:
+                text = text + ", "
+            let item = set.flags[i]
+            if item.enabled:
+                text = text + item.name + "=enabled"
+            else:
+                text = text + item.name + "=disabled"
+            i = i + 1
+        text

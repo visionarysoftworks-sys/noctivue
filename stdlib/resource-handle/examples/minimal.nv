@@ -1,0 +1,45 @@
+//! Minimal resource-handle usage: allocate, read, release and detect the
+//! stale reference. Run from the package root: `noct run examples/minimal.nv`.
+
+import handle
+import table
+
+fn main():
+    var store = table::empty_table()
+    match table::create(store, "window"):
+        Ok(created):
+            store = created.table
+            let key = handle::handle_key(created.handle)
+            let id = created.handle.id
+            let generation = created.handle.generation
+            println("created handle {key} (slot {id}, generation {generation})")
+            match table::get(store, created.handle):
+                Ok(payload):
+                    println("payload: {payload}")
+                Err(e):
+                    println("get failed: {e}")
+            let live = table::live_count(store)
+            println("live handles: {live}")
+            match table::release(store, created.handle):
+                Ok(released):
+                    store = released
+                    let live_after = table::live_count(store)
+                    let stale = table::is_stale(store, created.handle)
+                    println("released {key}: live={live_after} stale={stale}")
+                    match table::get(store, created.handle):
+                        Ok(_):
+                            println("unexpected read of a released handle")
+                        Err(e):
+                            println("read after release: {e}")
+                Err(e):
+                    println("release failed: {e}")
+        Err(e):
+            println("create failed: {e}")
+    match table::create(store, "panel"):
+        Ok(reused):
+            let reused_key = handle::handle_key(reused.handle)
+            println("reused slot: {reused_key}")
+            let report = table::describe(reused.table, reused.handle)
+            println(report)
+        Err(e):
+            println("create failed: {e}")

@@ -1,0 +1,23 @@
+//! Barrel contract: `lib/main.nv` exposes the module namespaces, so a
+//! consumer can reach `frame`, `backtrace` and `api` through one import.
+
+import main
+
+fn main():
+    let value = main::backtrace::empty()
+    assert(main::backtrace::depth(value) == 0, "empty through the barrel")
+    match main::frame::frame("main", "src/main.nv", 1):
+        Ok(entry):
+            let pushed = main::backtrace::push(value, entry)
+            match pushed:
+                Ok(stack):
+                    assert(main::backtrace::depth(stack) == 1, "push through the barrel")
+                    let shown = main::backtrace::render(stack)
+                    assert(shown == "#0 main at src/main.nv:1", "render through the barrel")
+                Err(e):
+                    panic("barrel push failed: {e}")
+        Err(e):
+            panic("barrel frame failed: {e}")
+    let name = main::api::package_name()
+    assert(name == "backtrace", "package name through the barrel")
+    println("barrel: ok")

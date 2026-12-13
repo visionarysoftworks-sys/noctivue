@@ -1,0 +1,39 @@
+//! reporting - aggregate views over a checked batch.
+//!
+//! `report` renders every violation, one stable line each, and `fail_fast`
+//! keeps the first one as an error for callers that only need a reason.
+
+import checks
+import invariants
+import violations
+
+/// Render every violation, one line each, in input order.
+///
+/// Returns exactly `"ok"` when the batch is clean.
+export fn report(values: [invariants::Invariant]) -> String:
+    let failures = checks::check_all(values)
+    var out = "ok"
+    if failures.length > 0:
+        var i = 0
+        while i < failures.length:
+            let shown = violations::line(failures[i])
+            if i == 0:
+                out = shown
+            else:
+                out = "{out}\n{shown}"
+            i = i + 1
+    out
+
+/// The unit value. `()` is a type in this language, not an expression, so a
+/// statement-only function produces it.
+fn unit_value() -> Unit:
+    let nothing = 0
+
+/// `Ok` when every invariant holds, otherwise the first violation in order
+/// as `name: message`.
+export fn fail_fast(values: [invariants::Invariant]) -> Result<(), String>:
+    let failures = checks::check_all(values)
+    if failures.length == 0:
+        Ok(unit_value())
+    else:
+        Err(violations::line(failures[0]))

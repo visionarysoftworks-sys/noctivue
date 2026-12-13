@@ -1,0 +1,38 @@
+//! Minimal cancellation-token usage: cancel a scope, inherit it in a child,
+//! link, and start a new epoch.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import token
+import scope
+
+fn main():
+    match token::token(1):
+        Ok(parent):
+            let parent_shown = token::describe(parent)
+            println("parent:            {parent_shown}")
+            match token::cancel(parent, "shutdown"):
+                Ok(cancelled_parent):
+                    let cancelled_shown = token::describe(cancelled_parent)
+                    println("parent cancelled:  {cancelled_shown}")
+                    match scope::child(cancelled_parent, 2):
+                        Ok(child):
+                            let child_shown = token::describe(child)
+                            println("child inherits:    {child_shown}")
+                            let linked = scope::link(cancelled_parent, child)
+                            let linked_shown = token::describe(linked)
+                            println("linked:            {linked_shown}")
+                            let epoch = scope::reset(linked)
+                            let epoch_shown = token::describe(epoch)
+                            println("reset epoch:       {epoch_shown}")
+                            match scope::throw_if_cancelled(linked):
+                                Ok(_): println("linked:            does not throw")
+                                Err(e): println("linked throws:     {e}")
+                            match scope::throw_if_cancelled(epoch):
+                                Ok(_): println("epoch:             does not throw")
+                                Err(e): println("epoch throws:      {e}")
+                        Err(e):
+                            println("child failed: {e}")
+                Err(e):
+                    println("cancel failed: {e}")
+        Err(e):
+            println("token failed: {e}")

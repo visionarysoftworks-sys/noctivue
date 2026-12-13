@@ -1,0 +1,30 @@
+//! Minimal `assertions` tour. Run from the package directory:
+//!
+//!     noct run examples/minimal.nv
+
+import integers
+import messages
+import options
+import strings
+
+fn main():
+    // Holding assertions are quiet: nothing prints for a passing case.
+    integers::assert_eq_int(2 + 2, 4, "arithmetic")
+    strings::assert_contains("noctivue", "tiv")
+    options::assert_some_int(Some(7), "a present value")
+    let kept = integers::expect_eq_int(21 * 2, 42, "the answer")
+    println("passing assertions stayed quiet (kept {kept})")
+    // Problem predicates render the exact panic message without aborting,
+    // so a failing case can be inspected, logged, or reported safely.
+    match integers::eq_int_problem("assert_eq_int", 1, 2, "answer"):
+        Some(problem): println("would panic: {problem}")
+        None: println("no problem")
+    match strings::contains_problem("abc", "z"):
+        Some(problem): println("would panic: {problem}")
+        None: println("no problem")
+    match options::none_int_problem("assert_none_int", Some(3), "absent"):
+        Some(problem): println("would panic: {problem}")
+        None: println("no problem")
+    match messages::range_problem(5, 1):
+        Some(problem): println("invalid input: {problem}")
+        None: println("range ok")

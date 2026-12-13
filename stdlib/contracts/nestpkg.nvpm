@@ -1,6 +1,6 @@
 package:
     name: contracts
     version: 0.0.1
-    description: Provide the contracts primitive or service with consistent semantics, useful formatting, and integration with Noctivue diagnostics.
+    description: Explicit preconditions, postconditions and invariants with batch reporting and an explicit enforcement flag.
     license: MIT
     x-repository: https://github.com/visionarysoftworks-sys/noctivue

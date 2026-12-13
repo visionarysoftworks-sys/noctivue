@@ -1,0 +1,32 @@
+//! Minimal type-names usage: classify type spellings and split/join a
+//! qualified name. Run from the package root:
+//! `noct run examples/minimal.nv`.
+
+import kind
+import naming
+
+fn show(probe: String):
+    let name = kind::kind_name(kind::kind_of_text(probe))
+    let shown = kind::describe(kind::kind_of_text(probe))
+    println("[{probe}] -> {name} ({shown})")
+
+fn main():
+    show("Int")
+    show("[Int]")
+    show("(Int, String) -> Bool")
+    show("struct Widget")
+    show("enum Color")
+    show("a::b::Widget")
+    show("")
+
+    let full = "a::b::C"
+    let short = naming::short_name(full)
+    let space = naming::namespace_of(full)
+    println("short_name({full}) = {short}")
+    println("namespace_of({full}) = {space}")
+    match naming::qualified_name(space, short):
+        Ok(joined): println("qualified_name = {joined}")
+        Err(e): println("qualified_name error: {e}")
+    match naming::qualified_name("a::", short):
+        Ok(joined): println("unexpected: {joined}")
+        Err(e): println("rejected bad namespace: {e}")

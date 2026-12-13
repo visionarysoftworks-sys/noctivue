@@ -1,0 +1,58 @@
+//! scope - derived tokens: children, links, epochs and cancellation checks.
+//!
+//! Every function here is pure: tokens are values, so a child, a link or a
+//! reset returns a fresh token and never mutates the inputs. "Sharing" a token
+//! means passing the same value around; old copies keep the state they saw.
+
+import token
+
+/// The unit value, for `Result<(), String>` success paths.
+fn unit_value() -> ():
+    let nothing = 0
+
+/// A child of `parent` with identity `id`.
+///
+/// A cancelled parent yields an already-cancelled child carrying the same
+/// reason; an active parent yields a fresh active child. A negative id is
+/// rejected. Ids are caller-owned, so uniqueness is not enforced.
+export fn child(parent: token::CancellationToken, id_value: Int) -> Result<token::CancellationToken, String>:
+    if id_value < 0:
+        Err("cancellation token id must be non-negative: {id_value}")
+    else:
+        if parent.cancelled:
+            let inherited = token::CancellationToken { id: id_value, cancelled: true, reason: parent.reason }
+            Ok(inherited)
+        else:
+            let fresh = token::CancellationToken { id: id_value, cancelled: false, reason: "" }
+            Ok(fresh)
+
+/// Link `child_token` to `parent`.
+///
+/// A cancelled parent cancels an active child with the parent's reason. A
+/// child that is already cancelled keeps its own reason: linking never
+/// overwrites the first reason a token recorded. An active parent leaves the
+/// child exactly as it is.
+export fn link(parent: token::CancellationToken, child_token: token::CancellationToken) -> token::CancellationToken:
+    if parent.cancelled && !child_token.cancelled:
+        let linked = token::CancellationToken { id: child_token.id, cancelled: true, reason: parent.reason }
+        linked
+    else:
+        child_token
+
+/// Start a NEW epoch for the same identity: the id is unchanged and the token
+/// is active again with no reason.
+///
+/// This does not revive the old value - anyone still holding the previous
+/// token keeps its cancelled state. Epochs are separate values that happen to
+/// share an id.
+export fn reset(item: token::CancellationToken) -> token::CancellationToken:
+    let epoch = token::CancellationToken { id: item.id, cancelled: false, reason: "" }
+    epoch
+
+/// `Ok(())` while the token is active; the cancellation reason as `Err` once
+/// it is cancelled.
+export fn throw_if_cancelled(item: token::CancellationToken) -> Result<(), String>:
+    if item.cancelled:
+        Err(item.reason)
+    else:
+        Ok(unit_value())

@@ -1,0 +1,41 @@
+//! `panic_once` contract: it formats the message and always reports the
+//! documented non-returning outcome as an error.
+
+import hooks
+import format
+
+fn add_or_panic(chain: hooks::HookChain, label: String) -> hooks::HookChain:
+    match hooks::add(chain, label):
+        Ok(next): next
+        Err(e): panic("add failed: {e}")
+
+fn test_panic_once_never_ok():
+    let chain = add_or_panic(hooks::empty_chain(), "capture")
+    match format::panic_once(chain, "boom"):
+        Ok(_):
+            panic("panic_once must not report success")
+        Err(e):
+            assert(e == "panic: [panic:0:capture] boom (panic does not return)", "panic text")
+    println("panic once: ok")
+
+fn test_panic_once_no_hooks():
+    match format::panic_once(hooks::empty_chain(), "boom"):
+        Ok(_):
+            panic("panic_once must not report success")
+        Err(e):
+            assert(e == "panic: boom (panic does not return)", "panic text without hooks")
+    println("panic once without hooks: ok")
+
+fn test_panic_once_empty_message():
+    match format::panic_once(hooks::empty_chain(), ""):
+        Ok(_):
+            panic("empty message must not succeed")
+        Err(e):
+            assert(e == "panic message must not be empty", "empty message error is preserved")
+    println("panic once empty: ok")
+
+fn main():
+    test_panic_once_never_ok()
+    test_panic_once_no_hooks()
+    test_panic_once_empty_message()
+    println("panic tests passed")

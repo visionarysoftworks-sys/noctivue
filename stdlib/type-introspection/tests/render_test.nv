@@ -1,0 +1,47 @@
+//! Render contract: the canonical one-line form.
+
+import render
+import types
+
+fn expect_info(result: Result<types::TypeInfo, String>) -> types::TypeInfo:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected an Ok description: {e}")
+
+fn test_struct():
+    let base = expect_info(types::type_info("Point", types::kind_struct()))
+    let empty_shown = render::describe(base)
+    assert(empty_shown == "struct Point \{ \}", "empty struct format")
+    let one = expect_info(types::with_field(base, "x", "Int"))
+    let one_shown = render::describe(one)
+    assert(one_shown == "struct Point \{ x: Int \}", "one field format")
+    let two = expect_info(types::with_field(one, "y", "String"))
+    let two_shown = render::describe(two)
+    assert(two_shown == "struct Point \{ x: Int, y: String \}", "two field format")
+    println("struct: ok")
+
+fn test_enum():
+    let base = expect_info(types::type_info("Color", types::kind_enum()))
+    let empty_shown = render::describe(base)
+    assert(empty_shown == "enum Color \{ \}", "empty enum format")
+    let one = expect_info(types::with_variant(base, "Red"))
+    let one_shown = render::describe(one)
+    assert(one_shown == "enum Color \{ Red \}", "one variant format")
+    let two = expect_info(types::with_variant(one, "Green"))
+    let two_shown = render::describe(two)
+    assert(two_shown == "enum Color \{ Red, Green \}", "two variant format")
+    println("enum: ok")
+
+fn test_mixed_and_custom():
+    let base = expect_info(types::type_info("Message", "union"))
+    let with_field = expect_info(types::with_field(base, "code", "Int"))
+    let with_variant = expect_info(types::with_variant(with_field, "Error"))
+    let shown = render::describe(with_variant)
+    assert(shown == "union Message \{ code: Int, Error \}", "fields come before variants")
+    println("mixed and custom: ok")
+
+fn main():
+    test_struct()
+    test_enum()
+    test_mixed_and_custom()
+    println("render tests passed")

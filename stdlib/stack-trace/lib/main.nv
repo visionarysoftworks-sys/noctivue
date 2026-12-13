@@ -1,7 +1,14 @@
-//! `stack-trace` public surface. Import this barrel, not `api` directly.
+//! `stack-trace` public surface. Import this barrel, not the modules
+//! directly, when consuming the package.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! One import exposes four namespaces: `entry` (a call site), `trace` (the
+//! stack and its operations), `render` (stable text output) and `api`
+//! (package metadata). No renderer, platform adapter, or global state lives
+//! here.
 
+import entry
+import trace
+import render
 import api
 
 export *

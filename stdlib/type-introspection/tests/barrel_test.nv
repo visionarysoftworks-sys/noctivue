@@ -1,0 +1,43 @@
+//! Barrel contract: `lib/main.nv` exposes both the flat items and the
+//! module namespaces, so a consumer can use either spelling.
+
+import main
+
+fn main():
+    match type_info("Point", "struct"):
+        Ok(base):
+            match with_field(base, "x", "Int"):
+                Ok(one):
+                    let shown = describe(one)
+                    assert(shown == "struct Point \{ x: Int \}", "flat construct and render")
+                    assert(has_field(one, "x"), "flat has_field")
+                    match field_type(one, "x"):
+                        Some(kind): assert(kind == "Int", "flat field_type")
+                        None: assert(false, "flat field_type lost the field")
+                    let names = field_names(one)
+                    assert(names.length == 1, "flat field_names")
+                    assert(match_arity(one, 1), "flat match_arity")
+                Err(e):
+                    assert(false, "flat with_field failed: {e}")
+        Err(e):
+            assert(false, "flat type_info failed: {e}")
+    match main::types::type_info("Color", main::types::kind_enum()):
+        Ok(base):
+            match main::types::with_variant(base, "Red"):
+                Ok(value):
+                    let shown = main::render::describe(value)
+                    assert(shown == "enum Color \{ Red \}", "nested construct and render")
+                    assert(main::query::variant_of(value, "Red"), "nested variant_of")
+                    assert(main::query::is_enum(value), "nested is_enum")
+                    let variants = main::query::variant_names(value)
+                    assert(variants.length == 1, "nested variant_names")
+                Err(e):
+                    assert(false, "nested with_variant failed: {e}")
+        Err(e):
+            assert(false, "nested type_info failed: {e}")
+    let name = main::api::package_name()
+    assert(name == "type-introspection", "package name through the barrel")
+    let caps = main::api::capabilities()
+    let count = main::api::capability_count()
+    assert(caps.length == count, "capability count")
+    println("barrel: ok")

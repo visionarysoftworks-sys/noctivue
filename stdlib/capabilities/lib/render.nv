@@ -1,0 +1,24 @@
+//! render - stable, human-readable text for a `CapabilitySet`.
+//!
+//! The format is fixed so logs and tests can compare exact strings:
+//!
+//! - empty set: `capabilities: none`
+//! - otherwise: `capabilities: granted [a, b]; denied [c]`
+//!
+//! Names appear in insertion order (the order they were declared,
+//! granted or denied), comma-separated.
+
+import capability_set
+import names
+
+/// One-line description of `set`, e.g.
+/// `capabilities: granted [fs.read]; denied [net.connect]`.
+export fn describe(set: capability_set::CapabilitySet) -> String:
+    let granted = capability_set::granted_names(set)
+    let denied = capability_set::denied_names(set)
+    if granted.length == 0 && denied.length == 0:
+        "capabilities: none"
+    else:
+        let g = names::join_names(granted, ", ")
+        let d = names::join_names(denied, ", ")
+        "capabilities: granted [{g}]; denied [{d}]"

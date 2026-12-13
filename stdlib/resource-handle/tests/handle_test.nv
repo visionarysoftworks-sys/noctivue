@@ -1,0 +1,41 @@
+//! Handle values: construction, accessors, equality, validity and keys.
+
+import handle
+
+fn expect_ok(id: Int, generation: Int) -> handle::Handle:
+    match handle::new(id, generation):
+        Ok(value): value
+        Err(e): panic("expected a valid handle: {e}")
+
+fn main():
+    let first = expect_ok(3, 7)
+    assert(handle::value(first) == 3, "id accessor")
+    assert(handle::generation_of_handle(first) == 7, "generation accessor")
+    assert(handle::is_valid(first), "constructed handle is valid")
+    assert(handle::handle_key(first) == "3:7", "canonical key")
+
+    let same = expect_ok(3, 7)
+    assert(handle::equals(first, same), "same parts are equal")
+
+    let other_id = expect_ok(4, 7)
+    assert(!handle::equals(first, other_id), "different ids differ")
+
+    let other_generation = expect_ok(3, 8)
+    assert(!handle::equals(first, other_generation), "different generations differ")
+
+    let negative_id = handle::Handle { id: -1, generation: 0 }
+    assert(!handle::is_valid(negative_id), "negative id is invalid")
+    let negative_generation = handle::Handle { id: 0, generation: -2 }
+    assert(!handle::is_valid(negative_generation), "negative generation is invalid")
+
+    assert(handle::describe_handle(first) == "valid handle 3:7", "describe valid")
+    assert(handle::describe_handle(negative_id) == "invalid handle -1:0", "describe invalid")
+
+    match handle::new(-1, 0):
+        Ok(_): panic("negative id must be rejected")
+        Err(e): assert(e.length > 0, "negative id message")
+    match handle::new(0, -1):
+        Ok(_): panic("negative generation must be rejected")
+        Err(e): assert(e.length > 0, "negative generation message")
+
+    println("handle tests passed")

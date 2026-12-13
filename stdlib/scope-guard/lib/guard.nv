@@ -1,0 +1,83 @@
+//! guard - the explicit cleanup guard value and its lifecycle.
+//!
+//! Noctivue has no destructors: cleanup never happens implicitly when a
+//! value goes out of scope. A `Guard` is a plain value that records what
+//! should be done and whether it is still owed; `run` is the explicit act
+//! that performs it. Every operation returns a fresh value and nothing
+//! here mutates shared state or touches the outside world - the action is
+//! data that the caller interprets.
+
+/// A pending cleanup: a named scope, the action that closes it, and
+/// whether the action is still owed.
+export struct Guard:
+    label: String
+    action: String
+    active: Bool
+
+/// Result of `run`: the guard afterwards, whether the action executed,
+/// and the action text that ran (empty when nothing ran).
+export struct GuardRun:
+    guard: Guard
+    executed: Bool
+    action: String
+
+/// Create an active guard.
+///
+/// Both the label and the action must be non-empty so the guard stays
+/// meaningful in logs and reports; the error names the empty field.
+export fn guard(label: String, action: String) -> Result<Guard, String>:
+    if label.length == 0:
+        Err("guard label must not be empty")
+    else:
+        if action.length == 0:
+            Err("guard action must not be empty")
+        else:
+            let created = Guard { label: label, action: action, active: true }
+            Ok(created)
+
+/// True while the cleanup action is still owed.
+export fn is_active(value: Guard) -> Bool:
+    value.active
+
+/// Disarm the guard without running it.
+///
+/// Idempotent: dismissing an already dismissed guard returns an equal
+/// guard, so a dismissed guard can be dismissed again safely.
+export fn dismiss(value: Guard) -> Guard:
+    Guard { label: value.label, action: value.action, active: false }
+
+/// Perform the cleanup once.
+///
+/// An active guard runs its action, is dismissed afterwards, and reports
+/// `executed: true` with the action text. A dismissed guard runs nothing
+/// and reports `executed: false` with an empty `action`; it is returned
+/// unchanged. Running twice is therefore safe: the second run is a no-op.
+///
+/// NOTE: this is the contract-named entry point, but the toolchain has a
+/// built-in `run(component)` (a no-op outside UI mode) that shadows every
+/// user function named `run` at call sites. Call `run_guard` instead;
+/// this function only exists to keep the declared surface complete.
+export fn run(value: Guard) -> GuardRun:
+    run_guard(value)
+
+/// Callable form of `run`.
+///
+/// Identical semantics, but the name does not collide with the built-in
+/// `run`, so ordinary Noctivue code can actually call it.
+export fn run_guard(value: Guard) -> GuardRun:
+    if value.active:
+        let finished = dismiss(value)
+        let done = GuardRun { guard: finished, executed: true, action: value.action }
+        done
+    else:
+        let skipped = GuardRun { guard: value, executed: false, action: "" }
+        skipped
+
+/// Stable one-line form: `guard "db" active: close connection`.
+///
+/// A dismissed guard renders as `guard "db" dismissed: close connection`.
+export fn describe(value: Guard) -> String:
+    if value.active:
+        "guard \"{value.label}\" active: {value.action}"
+    else:
+        "guard \"{value.label}\" dismissed: {value.action}"

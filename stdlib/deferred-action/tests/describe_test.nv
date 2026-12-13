@@ -1,0 +1,26 @@
+//! describe contract: stable summary in LIFO order.
+
+import queue
+
+fn pushed(value: queue::Deferred, label: String, payload: String) -> queue::Deferred:
+    match queue::push(value, label, payload):
+        Ok(next): next
+        Err(e): panic("expected the push to succeed: {e}")
+
+fn test_empty():
+    assert(queue::describe(queue::empty()) == "Deferred(0 pending)", "empty format")
+
+fn test_single():
+    let value = pushed(queue::empty(), "save", "x")
+    assert(queue::describe(value) == "Deferred(1 pending: save)", "single format")
+
+fn test_lifo_order():
+    let value = pushed(pushed(pushed(queue::empty(), "first", "1"), "second", "2"), "third", "3")
+    let shown = queue::describe(value)
+    assert(shown == "Deferred(3 pending: third, second, first)", "LIFO format")
+
+fn main():
+    test_empty()
+    test_single()
+    test_lifo_order()
+    println("describe tests passed")

@@ -1,0 +1,24 @@
+//! Barrel contract: `lib/main.nv` exposes flat items and module namespaces.
+
+import main
+
+fn expect_ok(result: Result<main::flag_set::FlagSet, String>) -> main::flag_set::FlagSet:
+    match result:
+        Ok(set): set
+        Err(e): panic("unexpected error: {e}")
+
+fn main():
+    let set = expect_ok(define(empty(), "alpha"))
+    let on = expect_ok(enable(set, "alpha"))
+    assert(is_enabled(on, "alpha"), "flat names through the barrel")
+
+    let beta = expect_ok(main::flag_set::define(main::flag_set::empty(), "beta"))
+    let beta_names = main::flag_set::names(beta)
+    assert(beta_names.length == 1 && beta_names[0] == "beta", "nested flag_set namespace")
+
+    let item = main::flag::new_flag("solo")
+    assert(main::flag::flag_name(item) == "solo", "nested flag namespace")
+
+    assert(main::api::package_name() == "feature-flags", "package name through the barrel")
+    let caps = main::api::capabilities()
+    assert(caps.length == main::api::capability_count(), "capability count")

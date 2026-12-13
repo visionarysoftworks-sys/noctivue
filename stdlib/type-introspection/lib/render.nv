@@ -1,0 +1,39 @@
+//! render - the canonical one-line text form of a `TypeInfo`.
+//!
+//! The format is stable and documented so tests and diagnostics can rely
+//! on it:
+//!
+//! - `struct Person { name: String, age: Int }`
+//! - `enum Color { Red, Green }`
+//! - an empty description renders as `struct Empty { }` (one space
+//!   between the braces, like every non-empty form)
+//!
+//! Fields come first, then variants, both in declaration order. The kind
+//! label is printed verbatim, so a custom kind renders as
+//! `union Value { i: Int, s: String }`.
+
+import types
+
+/// Render `info` as `kind name { member, member }`.
+export fn describe(info: types::TypeInfo) -> String:
+    var out = info.kind + " " + info.name + " \{"
+    var first = true
+    var i = 0
+    while i < info.fields.length:
+        let field = info.fields[i]
+        if first:
+            out = out + " " + field.name + ": " + field.type_name
+            first = false
+        else:
+            out = out + ", " + field.name + ": " + field.type_name
+        i = i + 1
+    i = 0
+    while i < info.variants.length:
+        let variant = info.variants[i]
+        if first:
+            out = out + " " + variant
+            first = false
+        else:
+            out = out + ", " + variant
+        i = i + 1
+    out + " \}"

@@ -1,8 +1,7 @@
-//! Cancellation Token - declared foundation surface.
+//! Cancellation Token package metadata.
 //!
-//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
-//! planned primitive list; implementations land here module by module and the
-//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+//! The implementation lives in `token.nv` (the value and its lifecycle) and
+//! `scope.nv` (children, links, epochs and checks). `main.nv` is the barrel.
 
 export fn package_name() -> String:
     "cancellation-token"
@@ -10,15 +9,15 @@ export fn package_name() -> String:
 export fn package_priority() -> String:
     "P0 - Launch critical"
 
-/// Planned primitives, in contract order.
+/// Implemented primitives, in contract order.
 export fn capabilities() -> [String]:
     [
-        "CancellationToken",
-        "cancel / is_cancelled",
-        "reason",
-        "child",
+        "CancellationToken (id, cancelled, reason)",
+        "token / cancel / is_cancelled",
+        "reason / describe",
+        "child / link",
         "throw_if_cancelled",
-        "reset"
+        "reset (new epoch, id unchanged)"
     ]
 
 export fn capability_count() -> Int:

@@ -1,0 +1,70 @@
+//! Lifecycle contract: running may only become terminal, and a terminal
+//! state never changes (not even to itself).
+
+import status
+import transition
+
+fn exited_or_panic(value: Int) -> status::ProcessStatus:
+    match status::exited(value):
+        Ok(built): built
+        Err(e): panic("expected exited({value}) to build: {e}")
+
+fn signaled_or_panic(value: Int) -> status::ProcessStatus:
+    match status::signaled(value):
+        Ok(built): built
+        Err(e): panic("expected signaled({value}) to build: {e}")
+
+fn main():
+    // running -> exited is legal and keeps the code
+    let current = status::running()
+    let next = exited_or_panic(0)
+    match transition::transition(current, next):
+        Ok(result):
+            let expected = exited_or_panic(0)
+            let same = status::equals(result, expected)
+            assert(same, "running -> exited keeps the code")
+        Err(e): assert(false, "running -> exited rejected: {e}")
+
+    // running -> signaled is legal and keeps the signal
+    let current2 = status::running()
+    let next2 = signaled_or_panic(9)
+    match transition::transition(current2, next2):
+        Ok(result):
+            let expected = signaled_or_panic(9)
+            let same = status::equals(result, expected)
+            assert(same, "running -> signaled keeps the signal")
+        Err(e): assert(false, "running -> signaled rejected: {e}")
+
+    // running -> running is not a transition
+    let current3 = status::running()
+    let next3 = status::running()
+    match transition::transition(current3, next3):
+        Ok(_): assert(false, "running -> running accepted")
+        Err(_): assert(true, "running -> running rejected")
+
+    // a terminal state never changes
+    let current4 = exited_or_panic(1)
+    let next4 = exited_or_panic(2)
+    match transition::transition(current4, next4):
+        Ok(_): assert(false, "exited -> exited accepted")
+        Err(_): assert(true, "exited -> exited rejected")
+
+    let current5 = exited_or_panic(1)
+    let next5 = signaled_or_panic(9)
+    match transition::transition(current5, next5):
+        Ok(_): assert(false, "exited -> signaled accepted")
+        Err(_): assert(true, "exited -> signaled rejected")
+
+    let current6 = signaled_or_panic(9)
+    let next6 = status::running()
+    match transition::transition(current6, next6):
+        Ok(_): assert(false, "signaled -> running accepted")
+        Err(_): assert(true, "signaled -> running rejected")
+
+    let current7 = signaled_or_panic(9)
+    let next7 = signaled_or_panic(9)
+    match transition::transition(current7, next7):
+        Ok(_): assert(false, "signaled -> itself accepted")
+        Err(_): assert(true, "signaled -> itself rejected")
+
+    println("transition: ok")

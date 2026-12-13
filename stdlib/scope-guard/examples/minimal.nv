@@ -1,0 +1,44 @@
+//! Minimal scope-guard usage: one explicit guard, a bracketed body, then a
+//! LIFO batch release.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import guard
+import batch
+import scope
+
+fn work(label: String) -> String:
+    "opened " + label
+
+fn make(label: String, action: String) -> guard::Guard:
+    match guard::guard(label, action):
+        Ok(value): value
+        Err(e): panic("unexpected invalid guard: {e}")
+
+fn main():
+    match guard::guard("db", "close connection"):
+        Ok(acquired):
+            let shown = guard::describe(acquired)
+            println(shown)
+            let outcome = guard::run_guard(acquired)
+            println("executed: {outcome.executed}")
+            let after = guard::describe(outcome.guard)
+            println(after)
+        Err(e):
+            println("invalid guard: {e}")
+
+    let wrapped = scope::with_guard("file", "close file", work)
+    println("body: {wrapped.value}")
+    let wrapped_guard = guard::describe(wrapped.guard)
+    println("after: {wrapped_guard}")
+
+    let first = make("outer", "release outer")
+    let second = make("inner", "release inner")
+    let guards = [first, second]
+    let total = batch::guard_count(guards)
+    let active = batch::active_count(guards)
+    println("guards: {total}, active: {active}")
+    let executed = batch::run_all(guards)
+    var i = 0
+    while i < executed.length:
+        println("ran: {executed[i]}")
+        i = i + 1

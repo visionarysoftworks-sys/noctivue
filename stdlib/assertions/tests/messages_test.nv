@@ -1,0 +1,27 @@
+//! Input validation: empty text is rejected, ranges must be ordered, and a
+//! valid input returns quietly.
+
+import messages
+
+fn main():
+    match messages::text_problem("ok", "label"):
+        Some(_): assert(false, "non-empty text is valid")
+        None: assert(true, "non-empty text is valid")
+    match messages::text_problem("", "assert_eq_int label"):
+        Some(problem):
+            assert(problem == "assert_eq_int label must not be empty", "empty text names the field")
+        None: assert(false, "empty text must be rejected")
+    match messages::range_problem(1, 3):
+        Some(_): assert(false, "ordered range is valid")
+        None: assert(true, "ordered range is valid")
+    match messages::range_problem(3, 3):
+        Some(_): assert(false, "single-point range is valid")
+        None: assert(true, "single-point range is valid")
+    match messages::range_problem(4, 3):
+        Some(problem):
+            assert(
+    problem == "range is inverted: minimum 4 is greater than maximum 3",
+    "inverted range names both bounds",
+)
+        None: assert(false, "inverted range must be rejected")
+    messages::require_valid(messages::text_problem("ok", "label")); println("messages: ok")

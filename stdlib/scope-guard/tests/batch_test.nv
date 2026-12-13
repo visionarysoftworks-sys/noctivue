@@ -1,0 +1,56 @@
+//! Batch contract: counting and LIFO execution over a list of guards.
+
+import guard
+import batch
+
+fn expect_guard(label: String, action: String) -> guard::Guard:
+    match guard::guard(label, action):
+        Ok(value): value
+        Err(e): panic("expected a valid guard: {e}")
+
+fn sample() -> [guard::Guard]:
+    let first = expect_guard("outer", "close outer")
+    let second = expect_guard("middle", "close middle")
+    let third = expect_guard("inner", "close inner")
+    [first, second, third]
+
+fn test_counts():
+    let empty: [guard::Guard] = []
+    assert(batch::guard_count(empty) == 0, "empty count")
+    assert(batch::active_count(empty) == 0, "empty active count")
+    let guards = sample()
+    assert(batch::guard_count(guards) == 3, "counts every guard")
+    assert(batch::active_count(guards) == 3, "all are active")
+    let dismissed = guard::dismiss(guards[1])
+    let mixed = [guards[0], dismissed, guards[2]]
+    assert(batch::guard_count(mixed) == 3, "dismissed guards still count")
+    assert(batch::active_count(mixed) == 2, "only active guards are active")
+
+fn test_run_all_lifo():
+    let guards = sample()
+    let executed = batch::run_all(guards)
+    assert(executed.length == 3, "every active guard ran")
+    assert(executed[0] == "close inner", "last guard runs first")
+    assert(executed[1] == "close middle", "middle guard runs second")
+    assert(executed[2] == "close outer", "first guard runs last")
+
+fn test_run_all_skips_inactive():
+    let first = expect_guard("outer", "close outer")
+    let second = expect_guard("inner", "close inner")
+    let dismissed = guard::dismiss(second)
+    let guards = [first, dismissed]
+    let executed = batch::run_all(guards)
+    assert(executed.length == 1, "only the active guard ran")
+    assert(executed[0] == "close outer", "the remaining action")
+
+fn test_run_all_empty():
+    let guards: [guard::Guard] = []
+    let executed = batch::run_all(guards)
+    assert(executed.length == 0, "nothing to run")
+
+fn main():
+    test_counts()
+    test_run_all_lifo()
+    test_run_all_skips_inactive()
+    test_run_all_empty()
+    println("batch tests passed")

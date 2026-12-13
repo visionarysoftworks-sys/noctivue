@@ -1,0 +1,22 @@
+//! Barrel contract: `lib/main.nv` re-exports the modules and their items.
+
+import main
+
+fn main():
+    assert(main::api::package_name() == "exit-status", "package name through the barrel")
+    assert(main::api::package_priority() == "P0 - Launch critical", "priority")
+    let caps = main::api::capabilities()
+    let count = main::api::capability_count()
+    assert(caps.length == count, "capability count matches the list")
+
+    assert(main::status::is_success(main::status::success()), "status through the barrel")
+
+    match main::status::failure(5):
+        Ok(value):
+            assert(main::status::is_failure(value), "failure through the barrel")
+        Err(e):
+            panic("barrel failure: {e}")
+
+    assert(main::rendering::name(main::status::success()) == "success", "rendering name")
+    assert(main::rendering::describe(main::status::from_code(1)) == "failure with exit code 1", "rendering describe")
+    println("barrel: ok")

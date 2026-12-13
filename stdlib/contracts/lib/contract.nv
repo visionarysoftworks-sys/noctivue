@@ -1,0 +1,85 @@
+//! contract - preconditions, postconditions and invariants.
+//!
+//! Design by contract with `Result` instead of panics: each clause returns
+//! `Ok` with the unit value when it holds and `Err(message)` when it does
+//! not, so the caller chooses to propagate with `?`, collect the error, or
+//! abort. The error text starts with the clause kind, for example
+//! `"precondition failed: denominator must not be zero"`.
+//!
+//! Enforcement is explicit. Noctivue has no module-level mutable state, so
+//! this package has no global `set_enabled`/`is_enabled` pair; the
+//! `*_enforced` functions take an `enforce: Bool` argument instead. When
+//! it is false the clause returns `Ok` without checking the condition (the
+//! argument was already evaluated by the caller, but its value is ignored).
+//! A typical production call site passes a build flag:
+//!
+//! ```noctivue
+//! contract::require_enforced(denominator != 0, "denominator != 0", enforce)
+//! ```
+
+import checks
+
+/// The unit value. `()` is a type in this language, not an expression, so a
+/// statement-only function produces it.
+fn unit_value() -> Unit:
+    let nothing = 0
+
+/// The stable error text for a failed clause.
+///
+/// `"{kind} failed: {message}"`, or `"{kind} failed"` when the message is
+/// empty. INTERNAL - exported because the linker drops private helpers of
+/// dependency files.
+export fn clause_message(kind: String, message: String) -> String:
+    if message.length == 0:
+        "{kind} failed"
+    else:
+        "{kind} failed: " + message
+
+/// Precondition: the caller must satisfy `condition` before the call.
+export fn require(condition: Bool, message: String) -> Result<(), String>:
+    if condition:
+        Ok(unit_value())
+    else:
+        Err(clause_message("precondition", message))
+
+/// Postcondition: the callee must establish `condition` before returning.
+export fn ensure(condition: Bool, message: String) -> Result<(), String>:
+    if condition:
+        Ok(unit_value())
+    else:
+        Err(clause_message("postcondition", message))
+
+/// Invariant: `condition` must hold before and after the operation.
+export fn invariant(condition: Bool, message: String) -> Result<(), String>:
+    if condition:
+        Ok(unit_value())
+    else:
+        Err(clause_message("invariant", message))
+
+/// [`require`] gated by an explicit enforcement flag.
+///
+/// With `enforce == false` the clause always succeeds, which is how a
+/// production build turns checks off without introducing hidden state.
+export fn require_enforced(condition: Bool, message: String, enforce: Bool) -> Result<(), String>:
+    if enforce:
+        require(condition, message)
+    else:
+        Ok(unit_value())
+
+/// [`ensure`] gated by an explicit enforcement flag.
+export fn ensure_enforced(condition: Bool, message: String, enforce: Bool) -> Result<(), String>:
+    if enforce:
+        ensure(condition, message)
+    else:
+        Ok(unit_value())
+
+/// [`invariant`] gated by an explicit enforcement flag.
+export fn invariant_enforced(condition: Bool, message: String, enforce: Bool) -> Result<(), String>:
+    if enforce:
+        invariant(condition, message)
+    else:
+        Ok(unit_value())
+
+/// True when `enforce` is false or `condition` holds.
+export fn satisfied(condition: Bool, enforce: Bool) -> Bool:
+    checks::enforced(condition, enforce)

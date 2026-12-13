@@ -1,0 +1,80 @@
+//! Validator - a reusable, data-driven check for one text field.
+//!
+//! Noctivue 0.0.1 does not reliably monomorphise generic functions, so this is
+//! the concrete `Validator<T>` for `String`: it carries the field name and a
+//! small set of length rules instead of a type parameter or a captured
+//! closure. Build one with [`validator`] and the `with_*` setters, then run
+//! it with [`validate_text`].
+//!
+//! Every rule that fails contributes an error; the result never stops at the
+//! first failure.
+
+import validation
+
+export struct Validator:
+    field: String
+    required: Bool
+    min_length: Int
+    max_length: Int
+
+/// A validator for `field` with no rules. Rejects an empty field name.
+export fn validator(field: String) -> Result<Validator, String>:
+    if field.length == 0:
+        Err("validator field must not be empty")
+    else:
+        let created = Validator { field: field, required: false, min_length: 0 - 1, max_length: 0 - 1 }
+        Ok(created)
+
+/// The field this validator reports against.
+export fn field_name(item: Validator) -> String:
+    item.field
+
+/// Require a non-empty value.
+export fn with_required(item: Validator) -> Validator:
+    Validator { field: item.field, required: true, min_length: item.min_length, max_length: item.max_length }
+
+/// Require at least `minimum` characters (`minimum >= 0`).
+export fn with_min_length(item: Validator, minimum: Int) -> Result<Validator, String>:
+    if minimum < 0:
+        Err("validator minimum length must be non-negative")
+    else:
+        let updated = Validator { field: item.field, required: item.required, min_length: minimum, max_length: item.max_length }
+        Ok(updated)
+
+/// Require at most `maximum` characters (`maximum >= 0`).
+///
+/// Rejects a maximum below an already configured minimum, so a validator can
+/// never be unsatisfiable by construction.
+export fn with_max_length(item: Validator, maximum: Int) -> Result<Validator, String>:
+    if maximum < 0:
+        Err("validator maximum length must be non-negative")
+    else:
+        if item.min_length >= 0 && maximum < item.min_length:
+            Err("validator maximum length must not be below the minimum")
+        else:
+            let updated = Validator { field: item.field, required: item.required, min_length: item.min_length, max_length: maximum }
+            Ok(updated)
+
+/// Append one error to `base`, ignoring a rejection.
+///
+/// INTERNAL - exported because the linker drops private helpers of dependency
+/// files. The field comes from a constructed validator and the message is a
+/// literal, so the rejection path is unreachable here.
+export fn add_error(base: validation::Validation, field: String, message: String) -> validation::Validation:
+    match validation::invalid(field, message):
+        Ok(value): validation::add(base, value)
+        Err(_): base
+
+/// Run every configured rule against `value`, accumulating all failures.
+export fn validate_text(item: Validator, value: String) -> validation::Validation:
+    var result = validation::valid()
+    if item.required:
+        if value.length == 0:
+            result = add_error(result, item.field, "is required")
+    if item.min_length >= 0:
+        if value.length < item.min_length:
+            result = add_error(result, item.field, "must be at least {item.min_length} characters")
+    if item.max_length >= 0:
+        if value.length > item.max_length:
+            result = add_error(result, item.field, "must be at most {item.max_length} characters")
+    result

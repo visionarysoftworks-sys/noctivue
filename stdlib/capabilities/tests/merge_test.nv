@@ -1,0 +1,60 @@
+//! merge: union of grants and denials, with deny winning.
+
+import capability_set
+
+fn declared(set: capability_set::CapabilitySet, name: String) -> capability_set::CapabilitySet:
+    match capability_set::declare(set, name):
+        Ok(next): next
+        Err(e): panic("declare {name}: {e}")
+
+fn denied(set: capability_set::CapabilitySet, name: String) -> capability_set::CapabilitySet:
+    match capability_set::deny(set, name):
+        Ok(next): next
+        Err(e): panic("deny {name}: {e}")
+
+fn has_name(names: [String], name: String) -> Bool:
+    var found = false
+    var i = 0
+    while i < names.length:
+        if names[i] == name:
+            found = true
+        i = i + 1
+    found
+
+fn main():
+    let base = capability_set::empty()
+    let a = declared(declared(base, "fs.read"), "fs.write")
+    let b = declared(declared(base, "fs.write"), "net.connect")
+
+    let union = capability_set::merge(a, b)
+    let union_names = capability_set::granted_names(union)
+    assert(union_names.length == 3, "merge unions grants without duplicates")
+    assert(has_name(union_names, "fs.read"), "merge keeps a's grants")
+    assert(has_name(union_names, "fs.write"), "merge deduplicates shared grants")
+    assert(has_name(union_names, "net.connect"), "merge keeps b's grants")
+
+    let b_denies_write = denied(b, "fs.write")
+    let denied_wins = capability_set::merge(a, b_denies_write)
+    let after = capability_set::granted_names(denied_wins)
+    assert(!has_name(after, "fs.write"), "deny wins over a grant from the other side")
+    assert(has_name(after, "fs.read"), "unrelated grants survive")
+    let denied_list = capability_set::denied_names(denied_wins)
+    assert(has_name(denied_list, "fs.write"), "the denial is recorded once")
+
+    let a_denies_net = denied(a, "net.connect")
+    let other_order = capability_set::merge(b, a_denies_net)
+    assert(!has_name(capability_set::granted_names(other_order), "net.connect"), "deny wins in either order")
+    assert(has_name(capability_set::denied_names(other_order), "net.connect"), "denial survives the swap")
+
+    let both_deny = capability_set::merge(a_denies_net, b_denies_write)
+    assert(capability_set::denied_names(both_deny).length == 2, "denials union without duplicates")
+
+    let empty_merge = capability_set::merge(base, a)
+    assert(capability_set::granted_names(empty_merge).length == 2, "merging with empty keeps grants")
+    assert(capability_set::denied_names(empty_merge).length == 0, "merging with empty keeps no denials")
+
+    let overlap = capability_set::CapabilitySet { granted: ["fs.read"], denied: ["fs.read"] }
+    let normalized = capability_set::merge(overlap, base)
+    assert(capability_set::granted_names(normalized).length == 0, "merge normalizes a hand-built overlap")
+
+    println("merge: ok")

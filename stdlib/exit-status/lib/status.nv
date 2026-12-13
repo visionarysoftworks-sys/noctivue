@@ -1,0 +1,130 @@
+//! status - a portable process exit status.
+//!
+//! `ExitStatus` is the outcome of a finished process in portable form:
+//!
+//! - `Success` - the process exited with code 0;
+//! - `Failure(code)` - the process exited with a non-zero code;
+//! - `Signaled(signal)` - the process was terminated by a signal.
+//!
+//! Validation lives in the constructors, so every `ExitStatus` value that
+//! exists is meaningful:
+//!
+//! - a failure code is an 8-bit portable exit code in `0..=255`; anything
+//!   else is rejected. `Failure(0)` is representable (the constructor only
+//!   checks the range) but `from_code(0)` is `Success`: use `from_code` when
+//!   the conventional zero-means-success mapping is wanted;
+//! - a signal number is a positive `Int` (zero means "no signal"); a
+//!   non-positive number is rejected.
+//!
+//! `from_code` is the raw, unchecked conversion: it never truncates and
+//! keeps the code exactly as given (including negative or wide codes that a
+//! platform may report), so it is suitable for diagnostics. Use
+//! [`failure`] when the portable `0..=255` range must be enforced.
+//!
+//! Platform signal numbering is not interpreted: `Signaled(9)` means the OS
+//! reported 9, not "SIGKILL" specifically. Unit variants are declared
+//! `Name()` and used bare, per the language convention.
+
+/// The portable exit status of a finished process.
+export enum ExitStatus:
+    Success()
+    Failure(Int)
+    Signaled(Int)
+
+/// The successful exit status (exit code 0).
+export fn success() -> ExitStatus:
+    Success
+
+/// A failure status carrying the portable exit code `exit_code`.
+///
+/// `Err` unless `exit_code` is in `0..=255`. The range is inclusive on both
+/// ends: `failure(0)` is `Failure(0)`, which is distinct from `success()`.
+export fn failure(exit_code: Int) -> Result<ExitStatus, String>:
+    if exit_code < 0:
+        Err("exit code must be between 0 and 255, got {exit_code}")
+    else:
+        if exit_code > 255:
+            Err("exit code must be between 0 and 255, got {exit_code}")
+        else:
+            Ok(Failure(exit_code))
+
+/// A status for a process terminated by `signal_number`.
+///
+/// `Err` when `signal_number` is not positive: zero is "no signal", and
+/// negative numbers are not signals on any supported platform.
+export fn signaled(signal_number: Int) -> Result<ExitStatus, String>:
+    if signal_number <= 0:
+        Err("signal number must be positive, got {signal_number}")
+    else:
+        Ok(Signaled(signal_number))
+
+/// The conventional mapping from a raw exit code: 0 is success, anything
+/// else is a failure carrying the code unchanged.
+///
+/// This does not validate the `0..=255` portable range; see the module
+/// documentation. `from_code(0)` is `Success`, so a process that exited with
+/// code 0 never becomes `Failure(0)` through this function.
+export fn from_code(raw_code: Int) -> ExitStatus:
+    if raw_code == 0:
+        Success
+    else:
+        Failure(raw_code)
+
+/// True only for `Success`.
+export fn is_success(value: ExitStatus) -> Bool:
+    match value:
+        Success: true
+        Failure(_): false
+        Signaled(_): false
+
+/// True only for `Failure`.
+export fn is_failure(value: ExitStatus) -> Bool:
+    match value:
+        Success: false
+        Failure(_): true
+        Signaled(_): false
+
+/// True only for `Signaled`.
+export fn is_signaled(value: ExitStatus) -> Bool:
+    match value:
+        Success: false
+        Failure(_): false
+        Signaled(_): true
+
+/// The portable exit code when there is one: `Some(0)` for `Success`,
+/// `Some(code)` for `Failure`, and `None` for `Signaled` (a signal-terminated
+/// process has no exit code).
+export fn code(value: ExitStatus) -> Option<Int>:
+    match value:
+        Success: Some(0)
+        Failure(exit_code): Some(exit_code)
+        Signaled(_): None
+
+/// The signal number of a `Signaled` status, `None` otherwise.
+export fn signal(value: ExitStatus) -> Option<Int>:
+    match value:
+        Success: None
+        Failure(_): None
+        Signaled(signal_number): Some(signal_number)
+
+/// Structural equality: same variant and same payload.
+///
+/// Enums are move-only in this language, so both values are consumed; build
+/// fresh values when a comparison must be repeated.
+export fn equals(a: ExitStatus, b: ExitStatus) -> Bool:
+    match a:
+        Success:
+            match b:
+                Success: true
+                Failure(_): false
+                Signaled(_): false
+        Failure(a_code):
+            match b:
+                Success: false
+                Failure(b_code): a_code == b_code
+                Signaled(_): false
+        Signaled(a_signal):
+            match b:
+                Success: false
+                Failure(_): false
+                Signaled(b_signal): a_signal == b_signal

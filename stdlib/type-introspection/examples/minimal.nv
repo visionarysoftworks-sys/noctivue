@@ -1,0 +1,49 @@
+//! Minimal `type-introspection` tour: build a struct and an enum
+//! description, then inspect and render them.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import query
+import render
+import types
+
+fn expect_info(result: Result<types::TypeInfo, String>) -> types::TypeInfo:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected a description: {e}")
+
+fn point() -> types::TypeInfo:
+    let base = expect_info(types::type_info("Point", types::kind_struct()))
+    let one = expect_info(types::with_field(base, "x", "Int"))
+    expect_info(types::with_field(one, "y", "Int"))
+
+fn color() -> types::TypeInfo:
+    let base = expect_info(types::type_info("Color", types::kind_enum()))
+    let one = expect_info(types::with_variant(base, "Red"))
+    let two = expect_info(types::with_variant(one, "Green"))
+    expect_info(types::with_variant(two, "Blue"))
+
+fn main():
+    let p = point()
+    let point_text = render::describe(p)
+    println(point_text)
+    let has_x = query::has_field(p, "x")
+    println("has x: {has_x}")
+    match query::field_type(p, "y"):
+        Some(kind): println("type of y: {kind}")
+        None: println("type of y: missing")
+    let struct_arity = query::match_arity(p, 2)
+    println("Point matches 2 fields: {struct_arity}")
+
+    let c = color()
+    let color_text = render::describe(c)
+    println(color_text)
+    let is_enum = query::is_enum(c)
+    println("Color is an enum: {is_enum}")
+    let has_red = query::variant_of(c, "Red")
+    println("has Red: {has_red}")
+    let enum_arity = query::match_arity(c, 3)
+    println("Color matches 3 variants: {enum_arity}")
+
+    match types::with_field(p, "x", "Int"):
+        Ok(_): println("duplicate accepted (unexpected)")
+        Err(e): println("duplicate rejected: {e}")

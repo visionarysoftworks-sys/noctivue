@@ -1,0 +1,87 @@
+//! Constructor contract: `type_info`, `with_field`, `with_variant`,
+//! ordering, purity and duplicate rejection.
+//!
+//! Shape rules kept here on purpose: bind a result before matching it,
+//! and keep one concern per function.
+
+import types
+
+fn expect_info(result: Result<types::TypeInfo, String>) -> types::TypeInfo:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected an Ok description: {e}")
+
+fn expect_err(result: Result<types::TypeInfo, String>) -> String:
+    match result:
+        Ok(_): panic("expected the description to be rejected")
+        Err(e): e
+
+fn test_type_info():
+    let base = expect_info(types::type_info("Point", types::kind_struct()))
+    assert(base.name == "Point", "name is kept")
+    assert(base.kind == "struct", "kind is kept")
+    assert(base.fields.length == 0, "a fresh description has no fields")
+    assert(base.variants.length == 0, "a fresh description has no variants")
+    let custom = expect_info(types::type_info("Shape", "union"))
+    assert(custom.kind == "union", "custom kinds are preserved verbatim")
+    let no_name = types::type_info("", "struct")
+    let name_message = expect_err(no_name)
+    assert(name_message.length > 0, "empty name is rejected with a message")
+    let no_kind = types::type_info("Point", "")
+    let kind_message = expect_err(no_kind)
+    assert(kind_message.length > 0, "empty kind is rejected with a message")
+    println("type_info: ok")
+
+fn test_with_field():
+    let base = expect_info(types::type_info("Point", types::kind_struct()))
+    let one = expect_info(types::with_field(base, "x", "Int"))
+    assert(one.fields.length == 1, "one field")
+    assert(one.fields[0].name == "x", "field name")
+    assert(one.fields[0].type_name == "Int", "field type")
+    let two = expect_info(types::with_field(one, "y", "String"))
+    assert(two.fields.length == 2, "two fields")
+    assert(two.fields[0].name == "x", "declaration order is preserved")
+    assert(two.fields[1].name == "y", "the new field is appended")
+    assert(base.fields.length == 0, "the input description is left intact")
+    let duplicate = types::with_field(two, "x", "Bool")
+    let duplicate_message = expect_err(duplicate)
+    assert(duplicate_message.length > 0, "duplicate field is rejected")
+    let empty_name = types::with_field(two, "", "Int")
+    assert(expect_err(empty_name).length > 0, "empty field name is rejected")
+    let empty_type = types::with_field(two, "z", "")
+    assert(expect_err(empty_type).length > 0, "empty field type is rejected")
+    println("with_field: ok")
+
+fn test_with_variant():
+    let base = expect_info(types::type_info("Color", types::kind_enum()))
+    let red = expect_info(types::with_variant(base, "Red"))
+    assert(red.variants.length == 1, "one variant")
+    assert(red.variants[0] == "Red", "variant name")
+    let both = expect_info(types::with_variant(red, "Green"))
+    assert(both.variants.length == 2, "two variants")
+    assert(both.variants[0] == "Red", "declaration order is preserved")
+    assert(both.variants[1] == "Green", "the new variant is appended")
+    assert(base.variants.length == 0, "the input description is left intact")
+    let duplicate = types::with_variant(both, "Red")
+    let duplicate_message = expect_err(duplicate)
+    assert(duplicate_message.length > 0, "duplicate variant is rejected")
+    let empty_name = types::with_variant(both, "")
+    assert(expect_err(empty_name).length > 0, "empty variant name is rejected")
+    println("with_variant: ok")
+
+fn test_fields_and_variants_coexist():
+    let base = expect_info(types::type_info("Message", "enum"))
+    let with_payload = expect_info(types::with_field(base, "code", "Int"))
+    let with_variant = expect_info(types::with_variant(with_payload, "Error"))
+    assert(with_variant.fields.length == 1, "fields and variants are separate lists")
+    assert(with_variant.variants.length == 1, "variant list is separate")
+    assert(with_variant.fields[0].name == "code", "field survives a variant append")
+    assert(with_variant.variants[0] == "Error", "variant survives a field append")
+    println("fields and variants: ok")
+
+fn main():
+    test_type_info()
+    test_with_field()
+    test_with_variant()
+    test_fields_and_variants_coexist()
+    println("types tests passed")

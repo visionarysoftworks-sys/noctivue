@@ -1,0 +1,33 @@
+//! rendering - stable text for an `ExitStatus`.
+//!
+//! Two spellings with two audiences:
+//!
+//! - `name` is the machine-readable variant name (`success`, `failure`,
+//!   `signaled`), stable enough to key logs and metrics on;
+//! - `describe` is the human sentence (`success`, `failure with exit code 3`,
+//!   `terminated by signal 9`), for diagnostics and UI.
+//!
+//! The formats are part of the observable contract: they are tested
+//! verbatim. `Failure(0)` is described as a failure even though exit code 0
+//! conventionally means success; the wording reports the value, and the
+//! zero-means-success policy lives in `from_code`.
+
+import status
+
+/// The machine-readable variant name: `success`, `failure` or `signaled`.
+export fn name(value: status::ExitStatus) -> String:
+    match value:
+        Success: "success"
+        Failure(_): "failure"
+        Signaled(_): "signaled"
+
+/// A human sentence for `value`.
+///
+/// - `Success` -> `success`
+/// - `Failure(code)` -> `failure with exit code {code}`
+/// - `Signaled(signal)` -> `terminated by signal {signal}`
+export fn describe(value: status::ExitStatus) -> String:
+    match value:
+        Success: "success"
+        Failure(exit_code): "failure with exit code {exit_code}"
+        Signaled(signal_number): "terminated by signal {signal_number}"

@@ -1,0 +1,21 @@
+//! Barrel contract: `lib/main.nv` re-exports every module flat while the
+//! module namespaces stay addressable.
+
+import main
+
+fn main():
+    main::assert_true(true, "flat bool assertion"); main::assert_eq_int(1, 1, "flat int assertion")
+    main::assert_eq_string("a", "a", "flat string assertion")
+    main::assert_some_int(Some(1), "flat option assertion")
+    main::assert_ok_int(Ok(2), "flat result assertion"); main::assert_contains("abc", "b")
+    main::assert_in_range(2, 1, 3); let kept = main::expect_eq_int(5, 5, "flat expect")
+    assert(kept == 5, "flat expect value")
+    match main::eq_int_problem("assert_eq_int", 1, 2, "answer"):
+        Some(problem):
+            assert(problem == "assert_eq_int failed: answer (expected 2, got 1)", "flat problem predicate")
+        None: assert(false, "the barrel must expose the problem predicates")
+    let pkg = main::api::package_name()
+    assert(pkg == "assertions", "package name through the barrel")
+    let caps = main::api::capabilities(); let count = main::api::capability_count()
+    assert(caps.length == count, "capability count"); let priority = main::api::package_priority()
+    assert(priority == "P0 - Launch critical", "package priority"); println("barrel: ok")

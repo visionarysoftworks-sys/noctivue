@@ -1,0 +1,23 @@
+//! Barrel contract: `lib/main.nv` exposes the flat items and the module
+//! namespaces, so a consumer can use either spelling.
+
+import main
+
+fn main():
+    let base = empty()
+    let declared_set = declare(base, "fs.read")
+    match declared_set:
+        Ok(value):
+            assert(has(value, "fs.read"), "flat has through the barrel")
+            let shown = describe(value)
+            assert(shown == "capabilities: granted [fs.read]; denied []", "flat describe through the barrel")
+            assert(main::policy::missing(value, ["fs.read"]).length == 0, "nested policy through the barrel")
+            let merged = main::capability_set::merge(value, main::capability_set::empty())
+            assert(main::render::describe(merged) == "capabilities: granted [fs.read]; denied []", "nested merge/render")
+        Err(e):
+            assert(false, "barrel declare failed: {e}")
+    let name = main::api::package_name()
+    assert(name == "capabilities", "package name through the barrel")
+    let caps = main::api::capabilities()
+    assert(caps.length == main::api::capability_count(), "capability count through the barrel")
+    println("barrel: ok")

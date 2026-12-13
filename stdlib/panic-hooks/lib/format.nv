@@ -1,0 +1,40 @@
+//! format - stable panic text for a `HookChain`.
+//!
+//! Each hook contributes the tag `[panic:<id>:<label>] ` (with a trailing
+//! space). Hooks are applied in chain order, so the first hook's tag is the
+//! outermost (leftmost) prefix and the last hook's tag sits closest to the
+//! message. The tag depends only on the hook value - never on time, the
+//! environment, or global state.
+//!
+//! This module models the *message pipeline* only. It does not intercept
+//! the runtime's panic path; see `hooks.nv`.
+
+import hooks
+
+/// Prefix `message` with one stable tag per hook, in chain order.
+///
+/// Rejects an empty message. With an empty chain the message is returned
+/// unchanged.
+export fn format_message(chain: hooks::HookChain, message: String) -> Result<String, String>:
+    if message == "":
+        Err("panic message must not be empty")
+    else:
+        var prefix = ""
+        for hook in chain.hooks:
+            prefix = prefix + "[panic:{hook.id}:{hook.label}] "
+        Ok(prefix + message)
+
+/// Format a panic message and document that a panic never returns.
+///
+/// The result is ALWAYS `Err`: a real panic does not return, so there is no
+/// successful outcome to report. For a valid message the error text is
+/// `panic: <formatted> (panic does not return)`; an empty message yields
+/// the same error as [`format_message`]. Callers that want the formatted
+/// text alone should use [`format_message`].
+export fn panic_once(chain: hooks::HookChain, message: String) -> Result<String, String>:
+    let formatted = format_message(chain, message)
+    match formatted:
+        Ok(text):
+            Err("panic: {text} (panic does not return)")
+        Err(e):
+            Err(e)

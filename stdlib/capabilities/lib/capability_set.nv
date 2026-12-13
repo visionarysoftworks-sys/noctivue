@@ -1,0 +1,155 @@
+//! capability_set - the `CapabilitySet` value and the operations that
+//! declare, grant, deny and combine capability names.
+//!
+//! ## Model
+//!
+//! A `CapabilitySet` is an explicit permission set - there is no ambient
+//! authority. It holds two ordered lists:
+//!
+//! - `granted` - capability names the holder may use;
+//! - `denied` - capability names explicitly forbidden.
+//!
+//! The two lists are kept disjoint: denying a granted name moves it from
+//! `granted` to `denied`. A name is *declared* when it appears in either
+//! list. `declare` introduces a name as granted; `deny` can also record a
+//! name that was never declared, because denying authority is always safe.
+//! Denial is terminal for `grant`: a denied name can never be granted
+//! again in the same set - build a fresh set instead.
+//!
+//! Every operation returns a fresh value; no function mutates its input.
+//! Lists preserve insertion order, so the same sequence of operations
+//! always produces the same lists.
+
+import names
+
+/// An explicit permission set: granted capability names and denied
+/// capability names, kept disjoint and duplicate-free by every
+/// constructor in this package.
+///
+/// The fields are public so callers can read or hand-build a set, but a
+/// hand-built set may violate the invariants. Queries (`has`, `require`,
+/// `missing`, `is_subset`, `describe`, `granted_names`) are defensive:
+/// a name that appears in both lists is treated as denied.
+export struct CapabilitySet:
+    granted: [String]
+    denied: [String]
+
+/// The empty set: nothing granted, nothing denied.
+export fn empty() -> CapabilitySet:
+    CapabilitySet { granted: [], denied: [] }
+
+/// Declare `name` and grant it.
+///
+/// - `Err` for an empty name;
+/// - `Err` when `name` is already declared (granted or denied) - a
+///   capability is declared once;
+/// - otherwise the returned set grants `name`.
+export fn declare(set: CapabilitySet, name: String) -> Result<CapabilitySet, String>:
+    if name.length == 0:
+        Err("capability name must not be empty")
+    else:
+        let granted = set.granted
+        let denied = set.denied
+        if names::contains_name(granted, name):
+            Err("capability already declared: {name}")
+        else:
+            if names::contains_name(denied, name):
+                Err("capability already declared as denied: {name}")
+            else:
+                let next_granted = names::append_name(granted, name)
+                let next = CapabilitySet { granted: next_granted, denied: denied }
+                Ok(next)
+
+/// Grant an already declared, not denied capability.
+///
+/// Granting a name that is already granted is a no-op (`Ok` with an
+/// equivalent set). `Err` for an empty name, an undeclared name, or a
+/// denied name.
+export fn grant(set: CapabilitySet, name: String) -> Result<CapabilitySet, String>:
+    if name.length == 0:
+        Err("capability name must not be empty")
+    else:
+        let granted = set.granted
+        let denied = set.denied
+        if names::contains_name(denied, name):
+            Err("capability denied: {name}")
+        else:
+            if names::contains_name(granted, name):
+                let same = CapabilitySet { granted: granted, denied: denied }
+                Ok(same)
+            else:
+                Err("capability not declared: {name}")
+
+/// Deny a capability name.
+///
+/// A granted name is moved from `granted` to `denied`; an undeclared
+/// name is recorded in `denied` (a denial never grants authority);
+/// denying an already denied name is a no-op. `Err` only for an empty
+/// name.
+export fn deny(set: CapabilitySet, name: String) -> Result<CapabilitySet, String>:
+    if name.length == 0:
+        Err("capability name must not be empty")
+    else:
+        let granted = set.granted
+        let denied = set.denied
+        if names::contains_name(denied, name):
+            let same = CapabilitySet { granted: granted, denied: denied }
+            Ok(same)
+        else:
+            let next_granted = names::remove_name(granted, name)
+            let next_denied = names::append_name(denied, name)
+            let next = CapabilitySet { granted: next_granted, denied: next_denied }
+            Ok(next)
+
+/// Combine two sets. Granted names are unioned and denied names are
+/// unioned; then **deny wins**, so a name denied by either side is
+/// removed from the result's `granted` list.
+///
+/// The result is semantically commutative even though list order
+/// follows `a` then `b`.
+export fn merge(a: CapabilitySet, b: CapabilitySet) -> CapabilitySet:
+    let a_granted = a.granted
+    let a_denied = a.denied
+    let b_granted = b.granted
+    let b_denied = b.denied
+    var granted: [String] = []
+    var denied: [String] = []
+    var i = 0
+    while i < a_granted.length:
+        granted = names::append_unique(granted, a_granted[i])
+        i = i + 1
+    i = 0
+    while i < b_granted.length:
+        granted = names::append_unique(granted, b_granted[i])
+        i = i + 1
+    i = 0
+    while i < a_denied.length:
+        denied = names::append_unique(denied, a_denied[i])
+        i = i + 1
+    i = 0
+    while i < b_denied.length:
+        denied = names::append_unique(denied, b_denied[i])
+        i = i + 1
+    i = 0
+    while i < denied.length:
+        granted = names::remove_name(granted, denied[i])
+        i = i + 1
+    CapabilitySet { granted: granted, denied: denied }
+
+/// The capability names this set effectively grants, in insertion order:
+/// `granted` minus anything also in `denied`, without duplicates.
+export fn granted_names(set: CapabilitySet) -> [String]:
+    let granted = names::unique_names(set.granted)
+    let denied = set.denied
+    var out: [String] = []
+    var i = 0
+    while i < granted.length:
+        if names::contains_name(denied, granted[i]) == false:
+            out = names::append_name(out, granted[i])
+        i = i + 1
+    out
+
+/// The explicitly denied capability names, in insertion order, without
+/// duplicates.
+export fn denied_names(set: CapabilitySet) -> [String]:
+    names::unique_names(set.denied)

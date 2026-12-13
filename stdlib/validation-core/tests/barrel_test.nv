@@ -1,0 +1,22 @@
+//! The `main` barrel forwards the error, validation and validator namespaces.
+
+import main
+
+fn expect(result: Result<main::validation::Validation, String>) -> main::validation::Validation:
+    match result:
+        Ok(value): value
+        Err(e): panic("unexpected error: {e}")
+
+fn main():
+    let first = expect(main::validation::invalid("name", "required"))
+    let second = expect(main::validation::invalid("age", "bad"))
+    let combined = main::validation::add(first, second)
+    assert(main::validation::error_count(combined) == 2, "barrel validation")
+    let item = main::error::ValidationError { field: "x", message: "y" }
+    assert(main::error::render_error(item) == "x: y", "barrel error")
+    match main::validator::validator("name"):
+        Ok(rule):
+            let checked = main::validator::validate_text(rule, "")
+            assert(main::validation::is_valid(checked), "barrel validator defaults")
+        Err(e):
+            panic("barrel validator: {e}")

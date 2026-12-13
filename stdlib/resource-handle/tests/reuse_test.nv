@@ -1,0 +1,70 @@
+//! Generational reuse: released slots get a new generation, old handles go
+//! stale, unknown ids are reported instead of used.
+
+import handle
+import table
+
+fn create_in(source: table::HandleTable, payload: String) -> table::Created:
+    match table::create(source, payload):
+        Ok(value): value
+        Err(e): panic("create failed: {e}")
+
+fn release_from(source: table::HandleTable, target: handle::Handle) -> table::HandleTable:
+    match table::release(source, target):
+        Ok(value): value
+        Err(e): panic("release failed: {e}")
+
+fn main():
+    let first = create_in(table::empty_table(), "first")
+    assert(first.handle.id == 0, "first slot id")
+    assert(first.handle.generation == 0, "first generation")
+
+    let released = release_from(first.table, first.handle)
+    let second = create_in(released, "second")
+
+    assert(second.handle.id == first.handle.id, "released slot is reused")
+    assert(second.handle.generation == first.handle.generation + 1, "generation is bumped")
+    assert(table::size(second.table) == 1, "reuse does not grow the table")
+    assert(table::live_count(second.table) == 1, "one live handle")
+
+    assert(table::is_stale(second.table, first.handle), "old handle is stale")
+    assert(!table::is_stale(second.table, second.handle), "new handle is live")
+    assert(!table::contains(second.table, first.handle), "old handle is not contained")
+
+    match table::get(second.table, first.handle):
+        Ok(_): panic("stale handle must not be readable")
+        Err(e): assert(e.length > 0, "stale read message")
+
+    match table::generation_of(second.table, first.handle):
+        Ok(generation): assert(generation == second.handle.generation, "generation_of sees the new generation")
+        Err(e): panic("generation_of stale: {e}")
+
+    let stale_report = table::describe(second.table, first.handle)
+    assert(stale_report == "handle 0:0: stale, slot 0 is at generation 1", "describe stale")
+
+    let unknown = handle::Handle { id: 7, generation: 3 }
+    assert(!table::contains(second.table, unknown), "unknown handle is not contained")
+    assert(table::is_stale(second.table, unknown), "unknown handle is stale")
+    match table::get(second.table, unknown):
+        Ok(_): panic("unknown handle must not be readable")
+        Err(e): assert(e.length > 0, "unknown read message")
+    match table::release(second.table, unknown):
+        Ok(_): panic("unknown handle must not be releasable")
+        Err(e): assert(e.length > 0, "unknown release message")
+    match table::generation_of(second.table, unknown):
+        Ok(_): panic("unknown handle has no generation")
+        Err(e): assert(e.length > 0, "unknown generation message")
+    let unknown_report = table::describe(second.table, unknown)
+    assert(unknown_report == "handle 7:3: unknown", "describe unknown")
+
+    let negative = handle::Handle { id: -1, generation: 0 }
+    assert(table::is_stale(second.table, negative), "negative id is stale")
+    match table::get(second.table, negative):
+        Ok(_): panic("negative id must not be readable")
+        Err(e): assert(e.length > 0, "negative id message")
+
+    match table::create(second.table, ""):
+        Ok(_): panic("empty payload must be rejected")
+        Err(e): assert(e.length > 0, "empty payload message")
+
+    println("reuse tests passed")

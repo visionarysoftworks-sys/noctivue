@@ -1,0 +1,27 @@
+//! Barrel contract: `lib/main.nv` exposes the flat items and the module
+//! namespaces, so a consumer can use either spelling.
+
+import main
+
+fn main():
+    let running_value = running()
+    let running_text = describe(running_value)
+    assert(running_text == "running", "flat describe through the barrel")
+
+    let nested_value = main::status::running()
+    let nested_name = main::rendering::name(nested_value)
+    assert(nested_name == "running", "nested rendering through the barrel")
+
+    let current = main::status::running()
+    let next = main::status::running()
+    match main::transition::transition(current, next):
+        Ok(_): assert(false, "running -> running accepted through the barrel")
+        Err(_): assert(true, "running -> running rejected through the barrel")
+
+    let package = main::api::package_name()
+    assert(package == "process-status", "package name through the barrel")
+    let caps = main::api::capabilities()
+    let count = main::api::capability_count()
+    assert(caps.length == count, "capability count through the barrel")
+
+    println("barrel: ok")

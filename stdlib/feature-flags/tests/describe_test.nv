@@ -1,0 +1,23 @@
+//! Deterministic one-line rendering.
+
+import flag
+import flag_set
+
+fn expect_ok(result: Result<flag_set::FlagSet, String>) -> flag_set::FlagSet:
+    match result:
+        Ok(set): set
+        Err(e): panic("unexpected error: {e}")
+
+fn main():
+    assert(flag_set::describe(flag_set::empty()) == "FlagSet(0 flags)", "empty description")
+
+    let a = expect_ok(flag_set::define(flag_set::empty(), "alpha"))
+    let b = expect_ok(flag_set::define(a, "beta"))
+    assert(flag_set::describe(b) == "FlagSet(2 flags): alpha=disabled, beta=disabled", "all disabled")
+
+    let on = expect_ok(flag_set::enable(b, "beta"))
+    assert(flag_set::describe(on) == "FlagSet(2 flags): alpha=disabled, beta=enabled", "enabled rendering")
+
+    let solo = flag::Flag { name: "solo", enabled: true }
+    let one = flag_set::FlagSet { flags: [solo] }
+    assert(flag_set::describe(one) == "FlagSet(1 flag): solo=enabled", "singular count")

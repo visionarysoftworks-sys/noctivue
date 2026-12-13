@@ -1,8 +1,5 @@
-//! Assertions - declared foundation surface.
-//!
-//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
-//! planned primitive list; implementations land here module by module and the
-//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+//! assertions/api - package metadata and the implemented primitive surface.
+//! The contract is frozen in `docs/STDLIB_FOUNDATION.md`.
 
 export fn package_name() -> String:
     "assertions"
@@ -10,17 +7,22 @@ export fn package_name() -> String:
 export fn package_priority() -> String:
     "P0 - Launch critical"
 
-/// Planned primitives, in contract order.
+/// Implemented primitives, in contract order.
 export fn capabilities() -> [String]:
     [
-        "assert_true / assert_false",
-        "assert_eq / assert_ne",
-        "assert_some / assert_none",
-        "assert_ok / assert_err",
-        "fail(message)",
-        "assert_contains",
-        "assert_in_range"
-    ]
+    "assert_true / assert_false",
+    "assert_eq_int / assert_ne_int",
+    "assert_eq_string / assert_ne_string",
+    "assert_eq_bool",
+    "assert_some / assert_none (Option<Int> and Option<String>)",
+    "assert_ok / assert_err (Result payloads)",
+    "fail(message)",
+    "assert_contains(text, part)",
+    "assert_in_range(value, minimum, maximum)",
+    "expect_eq_int(actual, expected, label) -> Int",
+    "text_problem / range_problem input validation",
+    "*_problem pure failure-message predicates",
+]
 
 export fn capability_count() -> Int:
     capabilities().length

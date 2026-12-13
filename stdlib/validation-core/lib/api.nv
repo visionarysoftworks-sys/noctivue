@@ -1,8 +1,8 @@
-//! Validation Core - declared foundation surface.
+//! Validation Core package metadata and the implemented primitive surface.
 //!
-//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
-//! planned primitive list; implementations land here module by module and the
-//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+//! The code lives in `error` (the error record), `validation` (accumulation)
+//! and `validator` (a concrete `String` field validator); this module only
+//! names the package and its contract.
 
 export fn package_name() -> String:
     "validation-core"
@@ -10,16 +10,17 @@ export fn package_name() -> String:
 export fn package_priority() -> String:
     "P0 - Launch critical"
 
-/// Planned primitives, in contract order.
+/// Implemented primitives, in contract order.
 export fn capabilities() -> [String]:
     [
-        "Validator<T>",
         "ValidationError \{ field, message \}",
-        "validate(value)",
-        "collect (all errors, not first)",
-        "combine(validators)",
-        "map / and_then",
-        "is_valid"
+        "Validation \{ errors, is_valid \}",
+        "valid() / invalid(field, message)",
+        "from_errors(list) / add(first, second) / combine(list)",
+        "error_count(value) / has_error(value, field)",
+        "fields(value) / messages(value)",
+        "summary(value) / to_result(value, success)",
+        "Validator (String): required / min_length / max_length / validate_text"
     ]
 
 export fn capability_count() -> Int:

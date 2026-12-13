@@ -1,0 +1,41 @@
+//! Result assertions for Int and String payloads: holding paths and the
+//! exact failure wording for both directions.
+
+import results
+
+fn main():
+    results::assert_ok_int(Ok(2), "ok int"); results::assert_err_int(Err("bad"), "err int")
+    results::assert_ok_string(Ok("fine"), "ok string")
+    results::assert_err_string(Err("no"), "err string")
+    match results::ok_int_problem("assert_ok_int", Ok(2), "parse"):
+        Some(_): assert(false, "Ok int has no problem")
+        None: assert(true, "Ok int has no problem")
+    match results::ok_int_problem("assert_ok_int", Err("boom"), "parse"):
+        Some(problem):
+            assert(
+    problem == "assert_ok_int failed: parse (expected Ok, got Err(boom))",
+    "ok_int_problem wording",
+)
+        None: assert(false, "Err int must report a problem")
+    match results::err_int_problem("assert_err_int", Ok(7), "reject"):
+        Some(problem):
+            assert(
+    problem == "assert_err_int failed: reject (expected Err, got Ok(7))",
+    "err_int_problem wording",
+)
+        None: assert(false, "Ok int must report a problem")
+    match results::ok_string_problem("assert_ok_string", Err("boom"), "parse"):
+        Some(problem):
+            assert(
+    problem == "assert_ok_string failed: parse (expected Ok, got Err(`boom`))",
+    "ok_string_problem wording",
+)
+        None: assert(false, "Err string must report a problem")
+    match results::err_string_problem("assert_err_string", Ok("fine"), "reject"):
+        Some(problem):
+            assert(
+    problem == "assert_err_string failed: reject (expected Err, got Ok(`fine`))",
+    "err_string_problem wording",
+)
+        None: assert(false, "Ok string must report a problem")
+    println("results: ok")

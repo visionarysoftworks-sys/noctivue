@@ -1,0 +1,122 @@
+//! queue - the `Action`/`Deferred` LIFO queue and its value operations.
+//!
+//! ## Order
+//!
+//! `Deferred.actions` is stored OLDEST FIRST: `push` appends, so the last
+//! element is the newest action and the next one to run. Every read that
+//! exposes order - `labels`, `peek`, `run_all` - walks the list from the
+//! end, so it reports the LIFO (newest-first) order.
+//!
+//! ## Values
+//!
+//! Every operation returns a fresh `Deferred`; nothing mutates its input.
+//! An `Action` carries no executable body: `label` identifies it and
+//! `payload` is the recorded work/result. `push` rejects an empty label
+//! (an unnameable action cannot be cancelled) but accepts any payload,
+//! including the empty string.
+//!
+//! ## Duplicate labels
+//!
+//! Labels are not required to be unique. `cancel` removes the NEWEST
+//! action with the given label - the one that would run first - so
+//! cancelling a duplicated label repeatedly removes the duplicates one at
+//! a time.
+
+/// One deferred action: a non-empty label and an opaque payload.
+export struct Action:
+    label: String
+    payload: String
+
+/// A LIFO queue of actions, stored oldest first.
+export struct Deferred:
+    actions: [Action]
+
+/// The empty queue.
+export fn empty() -> Deferred:
+    Deferred { actions: [] }
+
+/// Append a new action on top of the queue.
+///
+/// Rejects an empty `label`; `payload` is free-form and may be empty. The
+/// returned queue is a fresh value and the input queue is left intact.
+export fn push(deferred: Deferred, label: String, payload: String) -> Result<Deferred, String>:
+    if label.length == 0:
+        Err("action label must not be empty")
+    else:
+        let action = Action { label: label, payload: payload }
+        let actions = list_append_builtin(deferred.actions, action)
+        let next = Deferred { actions: actions }
+        Ok(next)
+
+/// Number of pending actions.
+export fn pending(deferred: Deferred) -> Int:
+    deferred.actions.length
+
+/// True when no action is pending.
+export fn is_empty(deferred: Deferred) -> Bool:
+    deferred.actions.length == 0
+
+/// The action that would run next (the newest one), or None when empty.
+export fn peek(deferred: Deferred) -> Option<Action>:
+    let total = deferred.actions.length
+    if total == 0:
+        None
+    else:
+        Some(deferred.actions[total - 1])
+
+/// Pending labels in LIFO order: next to run first.
+export fn labels(deferred: Deferred) -> [String]:
+    var out: [String] = []
+    var i = deferred.actions.length - 1
+    while i >= 0:
+        out = list_append_builtin(out, deferred.actions[i].label)
+        i = i - 1
+    out
+
+/// Remove the newest pending action with `label`.
+///
+/// Errors when `label` is empty or no pending action carries it. Older
+/// actions with the same label stay queued; cancel again to remove them.
+export fn cancel(deferred: Deferred, label: String) -> Result<Deferred, String>:
+    if label.length == 0:
+        Err("action label must not be empty")
+    else:
+        let total = deferred.actions.length
+        var found = 0 - 1
+        var i = total - 1
+        while i >= 0:
+            if found == 0 - 1:
+                if deferred.actions[i].label == label:
+                    found = i
+            i = i - 1
+        if found == 0 - 1:
+            Err("no pending action labeled {label}")
+        else:
+            var kept: [Action] = []
+            var j = 0
+            while j < total:
+                if j != found:
+                    kept = list_append_builtin(kept, deferred.actions[j])
+                j = j + 1
+            let next = Deferred { actions: kept }
+            Ok(next)
+
+/// Human-readable summary in LIFO order.
+///
+/// Empty queues render `"Deferred(0 pending)"`; otherwise
+/// `"Deferred(<n> pending: <newest>, <...>, <oldest>)"`.
+export fn describe(deferred: Deferred) -> String:
+    let total = deferred.actions.length
+    if total == 0:
+        "Deferred(0 pending)"
+    else:
+        var text = "Deferred({total} pending: "
+        var first = true
+        var i = total - 1
+        while i >= 0:
+            if !first:
+                text = text + ", "
+            text = text + deferred.actions[i].label
+            first = false
+            i = i - 1
+        text + ")"

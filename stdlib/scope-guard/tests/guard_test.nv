@@ -1,0 +1,71 @@
+//! Guard contract: construction and rejection, dismiss idempotence,
+//! run-once semantics, and stable description.
+
+import guard
+
+fn expect_guard(label: String, action: String) -> guard::Guard:
+    match guard::guard(label, action):
+        Ok(value): value
+        Err(e): panic("expected a valid guard: {e}")
+
+fn expect_rejected(label: String, action: String):
+    match guard::guard(label, action):
+        Ok(_): panic("expected the guard to be rejected")
+        Err(e): assert(e.length > 0, "rejection message is not empty")
+
+fn test_create():
+    let value = expect_guard("db", "close connection")
+    assert(value.label == "db", "label field")
+    assert(value.action == "close connection", "action field")
+    assert(guard::is_active(value), "a new guard is active")
+    expect_rejected("", "close")
+    expect_rejected("db", "")
+    expect_rejected("", "")
+
+fn test_dismiss():
+    let value = expect_guard("db", "close")
+    let dismissed = guard::dismiss(value)
+    assert(!guard::is_active(dismissed), "dismiss deactivates")
+    assert(dismissed.label == "db", "dismiss keeps the label")
+    assert(dismissed.action == "close", "dismiss keeps the action")
+    let again = guard::dismiss(dismissed)
+    let first_text = guard::describe(dismissed)
+    let again_text = guard::describe(again)
+    assert(first_text == again_text, "dismiss is idempotent")
+
+fn test_run_active():
+    let value = expect_guard("db", "close")
+    let outcome = guard::run_guard(value)
+    assert(outcome.executed, "an active guard executes")
+    assert(outcome.action == "close", "the action is reported")
+    assert(!outcome.guard.active, "the guard is dismissed after run")
+    assert(outcome.guard.label == "db", "the label is preserved")
+    let again = guard::run_guard(outcome.guard)
+    assert(!again.executed, "a guard runs at most once")
+    assert(again.action == "", "nothing ran the second time")
+    assert(!again.guard.active, "the guard stays dismissed")
+
+fn test_run_inactive():
+    let value = expect_guard("db", "close")
+    let dismissed = guard::dismiss(value)
+    let outcome = guard::run_guard(dismissed)
+    assert(!outcome.executed, "a dismissed guard does not execute")
+    assert(outcome.action == "", "no action text")
+    assert(!outcome.guard.active, "it stays dismissed")
+    assert(outcome.guard.label == "db", "the label is preserved")
+
+fn test_describe():
+    let active = expect_guard("db", "close")
+    assert(guard::describe(active) == "guard \"db\" active: close", "active form")
+    let dismissed = guard::dismiss(active)
+    assert(guard::describe(dismissed) == "guard \"db\" dismissed: close", "dismissed form")
+    let empty_action = expect_guard("file", "x")
+    assert(guard::describe(empty_action) == "guard \"file\" active: x", "stable format")
+
+fn main():
+    test_create()
+    test_dismiss()
+    test_run_active()
+    test_run_inactive()
+    test_describe()
+    println("guard tests passed")

@@ -1,0 +1,48 @@
+//! String assertions and the substring helper, including non-ASCII text
+//! where byte lengths and character indices disagree.
+
+import strings
+
+fn main():
+    strings::assert_eq_string("a", "a", "strings equal")
+    strings::assert_ne_string("a", "b", "strings differ")
+    strings::assert_contains("noctivue", "tiv"); strings::assert_contains("noctivue", "noctivue")
+    assert(strings::text_contains("hello", "ell"), "substring")
+    assert(strings::text_contains("hello", ""), "empty needle")
+    assert(strings::text_contains("", ""), "both empty")
+    assert(!strings::text_contains("hello", "xyz"), "absent needle")
+    assert(!strings::text_contains("", "x"), "empty text")
+    assert(!strings::text_contains("hello", "hello!"), "longer needle")
+    assert(strings::text_contains("héllo", "él"), "multibyte substring")
+    assert(strings::text_contains("héllo", "llo"), "substring after a multibyte char")
+    assert(!strings::text_contains("héllo", "zz"), "absent needle in multibyte text")
+    assert(strings::char_count("héllo") == 5, "char_count counts scalars, not bytes")
+    assert(strings::char_count("") == 0, "char_count of empty text")
+    match strings::eq_string_problem("assert_eq_string", "a", "a", "same"):
+        Some(_): assert(false, "equal strings have no problem")
+        None: assert(true, "equal strings have no problem")
+    match strings::ne_string_problem("assert_ne_string", "a", "b", "different"):
+        Some(_): assert(false, "different strings have no problem")
+        None: assert(true, "different strings have no problem")
+    match strings::contains_problem("abc", "b"):
+        Some(_): assert(false, "contained part has no problem")
+        None: assert(true, "contained part has no problem")
+    match strings::eq_string_problem("assert_eq_string", "a", "b", "greeting"):
+        Some(problem):
+            assert(
+    problem == "assert_eq_string failed: greeting (expected `b`, got `a`)",
+    "eq_string_problem wording",
+)
+        None: assert(false, "unequal strings must report a problem")
+    match strings::ne_string_problem("assert_ne_string", "same", "same", "distinct"):
+        Some(problem):
+            assert(
+    problem == "assert_ne_string failed: distinct (expected a value other than `same`, got `same`)",
+    "ne_string_problem wording",
+)
+        None: assert(false, "equal strings must report a problem")
+    match strings::contains_problem("abc", "z"):
+        Some(problem):
+            assert(problem == "assert_contains failed: expected `z` inside `abc`", "contains_problem wording")
+        None: assert(false, "absent part must report a problem")
+    println("strings: ok")

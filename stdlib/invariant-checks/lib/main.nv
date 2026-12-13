@@ -1,7 +1,21 @@
-//! `invariant-checks` public surface. Import this barrel, not `api` directly.
+//! `invariant-checks` public surface. Import this barrel, not the modules
+//! directly, when consuming the package.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! One import exposes five namespaces:
+//!
+//! - `invariants` - `Invariant`, `invariant` and `check`;
+//! - `violations` - `Violation` and `line`;
+//! - `checks` - `check_all`, `is_valid` and `violation_count`;
+//! - `reporting` - `report` and `fail_fast`;
+//! - `api` - package metadata and the capability list.
+//!
+//! No renderer, platform adapter, or global state lives here: every
+//! operation is a pure function of its arguments.
 
 import api
+import checks
+import invariants
+import reporting
+import violations
 
 export *

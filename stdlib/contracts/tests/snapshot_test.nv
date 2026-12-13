@@ -1,0 +1,51 @@
+//! Snapshot helpers: old-value capture and change-aware postconditions.
+
+import snapshot
+
+fn error_of(result: Result<(), String>) -> String:
+    match result:
+        Ok(_): ""
+        Err(e): e
+
+fn test_old_values():
+    assert(snapshot::old_int(7) == 7, "old_int is a capture, not a transformation")
+    assert(snapshot::old_int(-3) == -3, "old_int keeps the sign")
+    assert(snapshot::old_string("abc") == "abc", "old_string is a capture")
+    assert(snapshot::old_string("") == "", "old_string keeps the empty string")
+
+fn test_predicates():
+    assert(snapshot::changed_int(1, 2), "changed_int")
+    assert(!snapshot::changed_int(2, 2), "changed_int equal")
+    assert(snapshot::unchanged_int(2, 2), "unchanged_int")
+    assert(!snapshot::unchanged_int(2, 3), "unchanged_int different")
+    assert(snapshot::changed_string("a", "b"), "changed_string")
+    assert(!snapshot::changed_string("a", "a"), "changed_string equal")
+    assert(snapshot::unchanged_string("a", "a"), "unchanged_string")
+    assert(!snapshot::unchanged_string("a", "b"), "unchanged_string different")
+
+fn test_ensure_int():
+    assert(error_of(snapshot::ensure_unchanged_int(5, 5, "same")) == "", "unchanged int holds")
+    assert(error_of(snapshot::ensure_unchanged_int(5, 6, "same")) == "postcondition failed: same", "unchanged int fails")
+    assert(error_of(snapshot::ensure_changed_int(5, 6, "moved")) == "", "changed int holds")
+    assert(error_of(snapshot::ensure_changed_int(5, 5, "moved")) == "postcondition failed: moved", "changed int fails")
+
+fn test_ensure_string():
+    assert(error_of(snapshot::ensure_unchanged_string("a", "a", "same")) == "", "unchanged string holds")
+    assert(error_of(snapshot::ensure_unchanged_string("a", "b", "same")) == "postcondition failed: same", "unchanged string fails")
+    assert(error_of(snapshot::ensure_changed_string("a", "b", "moved")) == "", "changed string holds")
+    assert(error_of(snapshot::ensure_changed_string("a", "a", "moved")) == "postcondition failed: moved", "changed string fails")
+
+fn test_capture_pattern():
+    var value = 41
+    let before = snapshot::old_int(value)
+    value = value + 1
+    assert(snapshot::changed_int(before, value), "the captured value is independent of the live one")
+    assert(value == 42, "the live value advanced")
+
+fn main():
+    test_old_values()
+    test_predicates()
+    test_ensure_int()
+    test_ensure_string()
+    test_capture_pattern()
+    println("snapshot tests passed")

@@ -1,0 +1,33 @@
+//! Minimal deferred-action usage: queue work, peek, cancel, drain LIFO.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import queue
+import run
+
+fn pushed(value: queue::Deferred, label: String, payload: String) -> queue::Deferred:
+    match queue::push(value, label, payload):
+        Ok(next): next
+        Err(e): panic("push failed: {e}")
+
+fn main():
+    var deferred = queue::empty()
+    deferred = pushed(deferred, "close-file", "closed report.txt")
+    deferred = pushed(deferred, "flush-log", "log flushed")
+    deferred = pushed(deferred, "release-lock", "lock released")
+    println(queue::describe(deferred))
+    match queue::peek(deferred):
+        Some(action): println("next: {action.label}")
+        None: println("next: none")
+    match queue::cancel(deferred, "flush-log"):
+        Ok(next):
+            deferred = next
+        Err(e):
+            println("cancel failed: {e}")
+    println(queue::describe(deferred))
+    let outcome = run::run_all(deferred)
+    var i = 0
+    while i < outcome.results.length:
+        println("ran: {outcome.results[i]}")
+        i = i + 1
+    let drained = outcome.deferred
+    println(queue::describe(drained))

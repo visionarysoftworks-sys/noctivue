@@ -1,0 +1,33 @@
+//! rendering - stable text for a `ProcessStatus`.
+//!
+//! Two spellings with two audiences:
+//!
+//! - `name` is the machine-readable variant name (`running`, `exited`,
+//!   `signaled`), stable enough to key logs and metrics on;
+//! - `describe` is the human sentence (`running`, `exited with code 3`,
+//!   `terminated by signal 9`), for diagnostics and UI.
+//!
+//! The formats are part of the observable contract: they are tested
+//! verbatim, and this package intentionally gives no special wording to
+//! exit code 0. Success is a policy decision for the caller (see the
+//! `exit-status` package); here the status is only reported.
+
+import status
+
+/// The machine-readable variant name: `running`, `exited` or `signaled`.
+export fn name(value: status::ProcessStatus) -> String:
+    match value:
+        Running: "running"
+        Exited(_): "exited"
+        Signaled(_): "signaled"
+
+/// A human sentence for `value`.
+///
+/// - `Running` -> `running`
+/// - `Exited(code)` -> `exited with code {code}`
+/// - `Signaled(signal)` -> `terminated by signal {signal}`
+export fn describe(value: status::ProcessStatus) -> String:
+    match value:
+        Running: "running"
+        Exited(exit_code): "exited with code {exit_code}"
+        Signaled(signal_number): "terminated by signal {signal_number}"

@@ -1,0 +1,96 @@
+//! ContractCheck records, batch filtering and the stable failure report.
+
+import checks
+
+fn sample() -> [checks::ContractCheck]:
+    let first = checks::check("precondition", true, "x > 0")
+    let second = checks::check("postcondition", false, "result must be even")
+    let third = checks::check("invariant", false, "counter never negative")
+    [first, second, third]
+
+fn test_record():
+    let entry = checks::check("precondition", false, "x > 0")
+    assert(entry.kind == "precondition", "kind field")
+    assert(entry.message == "x > 0", "message field")
+    assert(!entry.passed, "passed field")
+    let ok = checks::check("precondition", true, "x > 0")
+    assert(ok.passed, "passing record")
+    assert(checks::describe(ok) == "PASS [precondition] x > 0", "describe pass")
+    assert(checks::describe(entry) == "FAIL [precondition] x > 0", "describe fail")
+
+fn test_convenience_kinds():
+    let pre = checks::require_check(false, "p")
+    let post = checks::ensure_check(false, "q")
+    let inv = checks::invariant_check(false, "r")
+    assert(pre.kind == "precondition", "require_check kind")
+    assert(post.kind == "postcondition", "ensure_check kind")
+    assert(inv.kind == "invariant", "invariant_check kind")
+    assert(!pre.passed, "require_check keeps the outcome")
+
+fn test_all_passed():
+    let empty: [checks::ContractCheck] = []
+    assert(checks::all_passed(empty), "an empty batch passes vacuously")
+    let ok = checks::check("invariant", true, "fine")
+    let one: [checks::ContractCheck] = [ok]
+    assert(checks::all_passed(one), "one passing check")
+    assert(!checks::all_passed(sample()), "a failing check fails the batch")
+
+fn test_check_all():
+    let failures = checks::check_all(sample())
+    assert(failures.length == 2, "only failures are kept")
+    assert(failures[0].kind == "postcondition", "input order preserved (first)")
+    assert(failures[1].kind == "invariant", "input order preserved (second)")
+    let empty: [checks::ContractCheck] = []
+    assert(checks::check_all(empty).length == 0, "empty batch has no failures")
+
+fn test_counts():
+    let batch = sample()
+    assert(checks::count_passed(batch) == 1, "passed count")
+    assert(checks::count_failed(batch) == 2, "failed count")
+    let empty: [checks::ContractCheck] = []
+    assert(checks::count_passed(empty) == 0, "empty passed count")
+    assert(checks::count_failed(empty) == 0, "empty failed count")
+
+fn test_violation_of():
+    let failed = checks::check("invariant", false, "n >= 0")
+    match checks::violation_of(failed):
+        Some(details): assert(details == "[invariant] n >= 0", "violation details")
+        None: panic("a failed check must have a violation")
+    let passed = checks::check("invariant", true, "n >= 0")
+    match checks::violation_of(passed):
+        Some(_): panic("a passing check must have no violation")
+        None: assert(true, "no violation")
+
+fn test_failure_report():
+    let empty: [checks::ContractCheck] = []
+    assert(checks::failure_report(empty) == "", "no failures renders nothing")
+    let passing = checks::check("precondition", true, "fine")
+    let passing_batch: [checks::ContractCheck] = [passing]
+    assert(checks::failure_report(passing_batch) == "", "all passing renders nothing")
+    let one = checks::check("precondition", false, "x must be positive")
+    let one_batch: [checks::ContractCheck] = [one]
+    assert(checks::failure_report(one_batch) == "1 contract failure\n  [precondition] x must be positive", "singular header")
+    let expected = "2 contract failures\n  [postcondition] result must be even\n  [invariant] counter never negative"
+    assert(checks::failure_report(sample()) == expected, "plural header and order")
+
+fn test_check_enforced():
+    let skipped = checks::check_enforced("precondition", false, "never enforced", false)
+    assert(skipped.passed, "disabled check is recorded as passed")
+    let active = checks::check_enforced("precondition", false, "enforced", true)
+    assert(!active.passed, "enabled check records the condition")
+    let holding = checks::check_enforced("precondition", true, "enforced", true)
+    assert(holding.passed, "enabled check passes when the condition holds")
+    assert(checks::enforced(false, false), "policy: disabled")
+    assert(!checks::enforced(false, true), "policy: enabled false")
+    assert(checks::enforced(true, true), "policy: enabled true")
+
+fn main():
+    test_record()
+    test_convenience_kinds()
+    test_all_passed()
+    test_check_all()
+    test_counts()
+    test_violation_of()
+    test_failure_report()
+    test_check_enforced()
+    println("checks tests passed")

@@ -1,7 +1,15 @@
-//! `contracts` public surface. Import this barrel, not `api` directly.
+//! `contracts` public surface. Import this barrel, not the modules
+//! directly, when consuming the package.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! One import exposes four namespaces: `contract` (preconditions,
+//! postconditions and invariants), `checks` (the `ContractCheck` record and
+//! batch reporting), `snapshot` (old-value capture helpers) and `api`
+//! (package metadata). No renderer, platform adapter, or global state lives
+//! here: enforcement is an explicit `enforce: Bool` argument.
 
+import checks
+import contract
+import snapshot
 import api
 
 export *

@@ -1,0 +1,57 @@
+//! ValidationError - one field-scoped failure message.
+//!
+//! A `ValidationError` is only meaningful when both parts are present: the
+//! `field` names what failed and the `message` says why. Construct one with
+//! [`new_error`], or re-check a hand-built value with [`validate_error`].
+//! The struct fields are public so the value crosses package boundaries, but
+//! a struct literal can bypass the checks, which is why the helpers exist.
+//!
+//! This package accumulates errors instead of stopping at the first one, so
+//! an error is plain data: it never aborts a validation run.
+
+export struct ValidationError:
+    field: String
+    message: String
+
+/// Build a checked error.
+///
+/// Rejects an empty field or an empty message. Whitespace is non-empty and
+/// is therefore accepted; trimming is the caller's policy, not this type's.
+export fn new_error(field: String, message: String) -> Result<ValidationError, String>:
+    if field.length == 0:
+        Err("validation error field must not be empty")
+    else:
+        if message.length == 0:
+            Err("validation error message must not be empty")
+        else:
+            let created = ValidationError { field: field, message: message }
+            Ok(created)
+
+/// The field this error belongs to.
+export fn field_of(item: ValidationError) -> String:
+    item.field
+
+/// The human-readable reason.
+export fn message_of(item: ValidationError) -> String:
+    item.message
+
+/// True when both the field and the message are non-empty.
+export fn is_valid_error(item: ValidationError) -> Bool:
+    item.field.length > 0 && item.message.length > 0
+
+/// Re-check a (possibly hand-built) error.
+///
+/// Returns the error itself on success, so it composes as
+/// `let checked = validate_error(raw)?`.
+export fn validate_error(item: ValidationError) -> Result<ValidationError, String>:
+    if item.field.length == 0:
+        Err("validation error field must not be empty")
+    else:
+        if item.message.length == 0:
+            Err("validation error message must not be empty")
+        else:
+            Ok(item)
+
+/// Render as `field: message`.
+export fn render_error(item: ValidationError) -> String:
+    "{item.field}: {item.message}"

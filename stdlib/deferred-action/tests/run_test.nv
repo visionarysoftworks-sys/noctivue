@@ -1,0 +1,42 @@
+//! run_all contract: newest first, payload results, and a drained queue.
+
+import queue
+import run
+
+fn pushed(value: queue::Deferred, label: String, payload: String) -> queue::Deferred:
+    match queue::push(value, label, payload):
+        Ok(next): next
+        Err(e): panic("expected the push to succeed: {e}")
+
+fn sample() -> queue::Deferred:
+    let first = pushed(queue::empty(), "first", "one")
+    let second = pushed(first, "second", "two")
+    pushed(second, "third", "three")
+
+fn test_runs_newest_first():
+    let value = sample()
+    let outcome = run::run_all(value)
+    assert(outcome.results.length == 3, "one result per action")
+    assert(outcome.results[0] == "three", "newest payload ran first")
+    assert(outcome.results[1] == "two", "middle payload ran second")
+    assert(outcome.results[2] == "one", "oldest payload ran last")
+    assert(queue::is_empty(outcome.deferred), "run_all drains the queue")
+    assert(queue::pending(outcome.deferred) == 0, "drained queue is empty")
+
+fn test_empty_run():
+    let outcome = run::run_all(queue::empty())
+    assert(outcome.results.length == 0, "nothing runs")
+    assert(queue::is_empty(outcome.deferred), "empty stays empty")
+
+fn test_repeat_run():
+    let value = sample()
+    let first = run::run_all(value)
+    let drained = first.deferred
+    let second = run::run_all(drained)
+    assert(second.results.length == 0, "a drained queue runs nothing")
+
+fn main():
+    test_runs_newest_first()
+    test_empty_run()
+    test_repeat_run()
+    println("run tests passed")

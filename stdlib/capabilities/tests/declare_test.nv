@@ -1,0 +1,59 @@
+//! CapabilitySet lifecycle: declare, grant, deny, and the errors that
+//! keep the granted/denied lists disjoint and duplicate-free.
+
+import capability_set
+
+fn expect_ok(result: Result<capability_set::CapabilitySet, String>) -> capability_set::CapabilitySet:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected Ok: {e}")
+
+fn expect_err(result: Result<capability_set::CapabilitySet, String>) -> String:
+    match result:
+        Ok(_): panic("expected Err")
+        Err(e): e
+
+fn main():
+    let base = capability_set::empty()
+    assert(base.granted.length == 0, "empty set grants nothing")
+    assert(base.denied.length == 0, "empty set denies nothing")
+
+    let granted = expect_ok(capability_set::declare(base, "fs.read"))
+    let granted_list = capability_set::granted_names(granted)
+    assert(granted_list.length == 1, "declare grants one name")
+    assert(granted_list[0] == "fs.read", "declare grants the given name")
+    assert(capability_set::denied_names(granted).length == 0, "declare denies nothing")
+
+    let duplicate = expect_err(capability_set::declare(granted, "fs.read"))
+    assert(duplicate == "capability already declared: fs.read", "duplicate declare message")
+    let empty_name = expect_err(capability_set::declare(base, ""))
+    assert(empty_name == "capability name must not be empty", "empty name is rejected")
+
+    let again = expect_ok(capability_set::grant(granted, "fs.read"))
+    assert(capability_set::granted_names(again).length == 1, "grant is idempotent")
+    let undeclared = expect_err(capability_set::grant(granted, "net.connect"))
+    assert(undeclared == "capability not declared: net.connect", "grant needs a declaration")
+    let grant_empty = expect_err(capability_set::grant(granted, ""))
+    assert(grant_empty == "capability name must not be empty", "grant rejects the empty name")
+
+    let denied = expect_ok(capability_set::deny(granted, "fs.read"))
+    assert(capability_set::granted_names(denied).length == 0, "deny removes the grant")
+    let denied_list = capability_set::denied_names(denied)
+    assert(denied_list.length == 1, "deny records one name")
+    assert(denied_list[0] == "fs.read", "deny records the given name")
+
+    let blocked = expect_err(capability_set::grant(denied, "fs.read"))
+    assert(blocked == "capability denied: fs.read", "denied cannot be granted")
+    let redeclare = expect_err(capability_set::declare(denied, "fs.read"))
+    assert(redeclare == "capability already declared as denied: fs.read", "denied is already declared")
+
+    let twice = expect_ok(capability_set::deny(denied, "fs.read"))
+    assert(capability_set::denied_names(twice).length == 1, "deny is idempotent")
+
+    let unknown = expect_ok(capability_set::deny(base, "shell.exec"))
+    assert(capability_set::denied_names(unknown).length == 1, "undeclared denial is recorded")
+    assert(capability_set::granted_names(unknown).length == 0, "a denial grants nothing")
+    let deny_empty = expect_err(capability_set::deny(base, ""))
+    assert(deny_empty == "capability name must not be empty", "deny rejects the empty name")
+
+    println("declare: ok")

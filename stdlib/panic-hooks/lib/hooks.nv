@@ -1,0 +1,110 @@
+//! hooks - the `Hook` and `HookChain` value model.
+//!
+//! ## This is a value-level model, not runtime interception
+//!
+//! The language has no hook-installation primitive into the runtime, so a
+//! "panic hook" here is an ordinary value: a labelled entry in an explicit
+//! `HookChain`. Nothing in this package changes how a real panic is
+//! reported, and there is no global registry, no hidden mutable state, and
+//! no process-wide installation. Every operation takes a chain and returns
+//! a fresh chain (or a scalar).
+//!
+//! ## Ids
+//!
+//! [`add`] assigns `id` = one more than the highest id currently in the
+//! chain (0 for an empty chain). Ids are never renumbered by [`remove`].
+//! Because the chain is the whole state, removing the highest hook frees
+//! its id for the next [`add`] - there is no allocator remembering it.
+//! Duplicate labels are rejected, so a label identifies a hook as long as
+//! no two hooks share it.
+
+/// One hook: a stable numeric id and a human label.
+export struct Hook:
+    id: Int
+    label: String
+
+/// An ordered chain of hooks, first added first.
+export struct HookChain:
+    hooks: [Hook]
+
+/// The empty chain: no hooks, nothing installed.
+export fn empty_chain() -> HookChain:
+    HookChain { hooks: [] }
+
+/// Number of hooks in the chain.
+export fn hook_count(chain: HookChain) -> Int:
+    chain.hooks.length
+
+/// True when at least one hook is present.
+///
+/// "Installed" means "present in this chain value", never "installed in
+/// the runtime".
+export fn is_installed(chain: HookChain) -> Bool:
+    chain.hooks.length > 0
+
+/// Append a hook with the next id.
+///
+/// Rejects an empty label and a label already present in the chain (exact
+/// string comparison). The input chain is left intact; the result is a
+/// fresh chain.
+export fn add(chain: HookChain, label: String) -> Result<HookChain, String>:
+    if label == "":
+        Err("hook label must not be empty")
+    else:
+        var duplicate = false
+        for hook in chain.hooks:
+            if hook.label == label:
+                duplicate = true
+        if duplicate:
+            Err("duplicate hook label: {label}")
+        else:
+            var highest = 0 - 1
+            for hook in chain.hooks:
+                if hook.id > highest:
+                    highest = hook.id
+            let next = Hook { id: highest + 1, label: label }
+            let hooks = list_append_builtin(chain.hooks, next)
+            Ok(HookChain { hooks: hooks })
+
+/// Remove the hook whose id equals `id`.
+///
+/// Errors when no hook has that id. Remaining ids are unchanged.
+export fn remove(chain: HookChain, id: Int) -> Result<HookChain, String>:
+    var found = false
+    var kept: [Hook] = []
+    for hook in chain.hooks:
+        if hook.id == id:
+            found = true
+        else:
+            kept = list_append_builtin(kept, hook)
+    if found:
+        Ok(HookChain { hooks: kept })
+    else:
+        Err("no hook with id {id}")
+
+/// Labels in chain order.
+export fn labels(chain: HookChain) -> [String]:
+    var out: [String] = []
+    for hook in chain.hooks:
+        out = list_append_builtin(out, hook.label)
+    out
+
+/// Deterministic one-line description, e.g.
+/// `hook chain: 2 hooks [0:capture, 1:log]` or `hook chain: empty`.
+export fn describe(chain: HookChain) -> String:
+    let total = chain.hooks.length
+    if total == 0:
+        "hook chain: empty"
+    else:
+        var text = "hook chain: {total} hook"
+        if total != 1:
+            text = text + "s"
+        text = text + " ["
+        var first = true
+        for hook in chain.hooks:
+            if first:
+                first = false
+            else:
+                text = text + ", "
+            text = text + "{hook.id}:{hook.label}"
+        text + "]"

@@ -1,0 +1,63 @@
+//! Frame contract: construction, invariants, validation and description.
+
+import frame
+
+fn expect_frame(symbol: String, file: String, line: Int) -> frame::Frame:
+    match frame::frame(symbol, file, line):
+        Ok(value): value
+        Err(e): panic("expected a valid frame: {e}")
+
+fn expect_rejected(symbol: String, file: String, line: Int):
+    match frame::frame(symbol, file, line):
+        Ok(_): panic("expected the frame to be rejected")
+        Err(e): assert(e.length > 0, "rejection message is not empty")
+
+fn test_frame_fields():
+    let value = expect_frame("main", "src/main.nv", 7)
+    assert(value.symbol == "main", "symbol field")
+    assert(value.file == "src/main.nv", "file field")
+    assert(value.line == 7, "line field")
+    let unknown = expect_frame("run", "", 1)
+    assert(unknown.file == "", "file may be empty")
+
+fn test_frame_rejections():
+    expect_rejected("", "src/main.nv", 1)
+    expect_rejected("", "", 1)
+    expect_rejected("main", "src/main.nv", 0)
+    expect_rejected("main", "src/main.nv", 0 - 1)
+    expect_rejected("main", "src/main.nv", 0 - 100)
+
+fn test_validate():
+    let good = expect_frame("main", "src/main.nv", 7)
+    match frame::validate(good):
+        Ok(value):
+            assert(value.symbol == "main", "validate keeps the symbol")
+            assert(value.line == 7, "validate keeps the line")
+        Err(e):
+            panic("expected a valid frame: {e}")
+    let raw = frame::Frame { symbol: "", file: "x", line: 1 }
+    assert(!frame::is_valid(raw), "empty symbol is invalid")
+    match frame::validate(raw):
+        Ok(_): panic("expected the raw frame to be rejected")
+        Err(e): assert(e.length > 0, "validate rejection message")
+    let bad_line = frame::Frame { symbol: "x", file: "y", line: 0 }
+    assert(!frame::is_valid(bad_line), "non-positive line is invalid")
+    let negative = frame::Frame { symbol: "x", file: "y", line: 0 - 2 }
+    assert(!frame::is_valid(negative), "negative line is invalid")
+    let bare_file = frame::Frame { symbol: "x", file: "", line: 1 }
+    assert(frame::is_valid(bare_file), "an empty file is allowed")
+
+fn test_describe():
+    let value = expect_frame("main", "src/main.nv", 7)
+    let shown = frame::describe(value)
+    assert(shown == "main at src/main.nv:7", "describe format")
+    let unknown = expect_frame("run", "", 3)
+    let unknown_shown = frame::describe(unknown)
+    assert(unknown_shown == "run at :3", "describe with an unknown file")
+
+fn main():
+    test_frame_fields()
+    test_frame_rejections()
+    test_validate()
+    test_describe()
+    println("frame tests passed")

@@ -1,0 +1,54 @@
+//! Entry contract: construction, rejection and the shared matching rule.
+
+import entry
+
+fn expect_ok(function: String, location: String) -> entry::Entry:
+    match entry::entry(function, location):
+        Ok(value): value
+        Err(e): panic("expected a valid entry: {e}")
+
+fn expect_err(function: String, location: String) -> String:
+    match entry::entry(function, location):
+        Ok(_): panic("expected the entry to be rejected")
+        Err(e): e
+
+fn test_construction():
+    let site = expect_ok("main", "app/main.nv:10")
+    assert(site.function == "main", "function field")
+    assert(site.location == "app/main.nv:10", "location field")
+    let unknown = expect_ok("tick", "")
+    assert(unknown.function == "tick", "function field without location")
+    assert(unknown.location == "", "empty location is allowed")
+    println("construction: ok")
+
+fn test_rejection():
+    let message = expect_err("", "app/main.nv:10")
+    assert(message.length > 0, "rejection message is not empty")
+    println("rejection: ok")
+
+fn test_matching():
+    let site = expect_ok("parser::parse_expr", "src/parser.nv:42")
+    assert(entry::matches(site, "parser"), "prefix matches")
+    assert(entry::matches(site, "parse_expr"), "suffix matches")
+    assert(entry::matches(site, "::"), "middle matches")
+    assert(entry::matches(site, ""), "empty query matches")
+    assert(!entry::matches(site, "lexer"), "absent query does not match")
+    assert(!entry::matches(site, "parser::parse_stmt"), "longer query does not match")
+    println("matching: ok")
+
+fn test_text_contains():
+    assert(entry::text_contains("hello", "ell"), "substring")
+    assert(entry::text_contains("hello", ""), "empty needle")
+    assert(entry::text_contains("hello", "hello"), "whole string")
+    assert(!entry::text_contains("hello", "hello!"), "longer needle")
+    assert(!entry::text_contains("", "x"), "empty text")
+    assert(entry::text_contains("", ""), "both empty")
+    assert(entry::text_contains("aaab", "aab"), "overlapping prefix")
+    println("text_contains: ok")
+
+fn main():
+    test_construction()
+    test_rejection()
+    test_matching()
+    test_text_contains()
+    println("entry tests passed")

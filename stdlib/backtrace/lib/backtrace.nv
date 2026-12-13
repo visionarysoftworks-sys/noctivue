@@ -1,0 +1,125 @@
+//! backtrace - an ordered list of frames, innermost first.
+//!
+//! The runtime does not capture stack frames automatically. Callers that
+//! have a call stack (an interpreter hook, a panic handler, a crash
+//! reporter) build `Frame` values and hand them to `capture`.
+//!
+//! ## Order
+//!
+//! Index 0 is the INNERMOST frame - where the failure happened - and the
+//! last element is the OUTERMOST caller. `render` and `truncate` keep that
+//! order: a truncated backtrace keeps the innermost frames, because those
+//! are the ones closest to the bug.
+//!
+//! ## Values
+//!
+//! Every operation returns a fresh value; no function mutates its input.
+
+import frame
+
+/// An ordered list of frames, innermost first.
+export struct Backtrace:
+    frames: [frame::Frame]
+
+/// The empty backtrace: no frames.
+export fn empty() -> Backtrace:
+    Backtrace { frames: [] }
+
+/// Build a backtrace from `entries`, validating each frame.
+///
+/// Frames that violate the invariants (empty symbol or non-positive
+/// line) are skipped, so a `Backtrace` only ever holds valid frames.
+/// Use `frame` when you want the rejection message. The input order is
+/// preserved.
+export fn capture(entries: [frame::Frame]) -> Backtrace:
+    var kept: [frame::Frame] = []
+    var i = 0
+    while i < entries.length:
+        let entry = entries[i]
+        if entry.symbol.length > 0 && entry.line > 0:
+            kept = list_append_builtin(kept, entry)
+        i = i + 1
+    let made = Backtrace { frames: kept }
+    made
+
+/// Append an outermost frame, rejecting an invalid one.
+export fn push(value: Backtrace, entry: frame::Frame) -> Result<Backtrace, String>:
+    match frame::validate(entry):
+        Ok(checked):
+            let entries = list_append_builtin(value.frames, checked)
+            let next = Backtrace { frames: entries }
+            Ok(next)
+        Err(problem):
+            Err(problem)
+
+/// Number of frames.
+export fn depth(value: Backtrace) -> Int:
+    value.frames.length
+
+/// The frames, innermost first.
+export fn frames(value: Backtrace) -> [frame::Frame]:
+    value.frames
+
+/// Stable multi-line rendering, innermost first.
+///
+/// Every frame becomes one line, `"#0 symbol at file:line"`, with the
+/// index counting from the innermost frame. Lines are joined with `"\n"`
+/// and there is no trailing newline; the empty backtrace renders as `""`.
+export fn render(value: Backtrace) -> String:
+    var out = ""
+    var i = 0
+    while i < value.frames.length:
+        let entry = value.frames[i]
+        let line = "#{i} {entry.symbol} at {entry.file}:{entry.line}"
+        if i == 0:
+            out = line
+        else:
+            out = out + "\n" + line
+        i = i + 1
+    out
+
+/// Number of frames `truncate(value, limit)` would drop.
+///
+/// A non-positive limit drops every frame; a limit at least the current
+/// depth drops none.
+export fn dropped_count(value: Backtrace, limit: Int) -> Int:
+    let total = value.frames.length
+    if limit <= 0:
+        total
+    else:
+        if total <= limit:
+            0
+        else:
+            total - limit
+
+/// Keep at most `limit` innermost frames.
+///
+/// The outermost frames are dropped; `dropped_count(value, limit)`
+/// reports how many. `limit <= 0` gives the empty backtrace and a limit
+/// at least the current depth keeps every frame.
+export fn truncate(value: Backtrace, limit: Int) -> Backtrace:
+    let total = value.frames.length
+    if limit <= 0:
+        empty()
+    else:
+        if total <= limit:
+            value
+        else:
+            var kept: [frame::Frame] = []
+            var i = 0
+            while i < limit:
+                kept = list_append_builtin(kept, value.frames[i])
+                i = i + 1
+            let bounded = Backtrace { frames: kept }
+            bounded
+
+/// True when any frame has exactly `symbol`.
+export fn contains_symbol(value: Backtrace, symbol: String) -> Bool:
+    var found = false
+    var i = 0
+    while i < value.frames.length:
+        let entry = value.frames[i]
+        if entry.symbol == symbol:
+            found = true
+        i = i + 1
+    found

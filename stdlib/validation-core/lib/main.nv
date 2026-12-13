@@ -1,7 +1,18 @@
 //! `validation-core` public surface. Import this barrel, not `api` directly.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! One import exposes four namespaces:
+//!
+//! - `error` - `ValidationError` and its checked constructor/validator;
+//! - `validation` - `Validation` and the accumulation combinators;
+//! - `validator` - a reusable `String` field validator;
+//! - `api` - package metadata and the implemented capability list.
+//!
+//! No renderer, platform adapter, or global state lives here: every
+//! operation is a pure function of its arguments.
 
 import api
+import error
+import validation
+import validator
 
 export *

@@ -1,0 +1,52 @@
+//! Report rendering and fail-fast ordering.
+
+import invariants
+import reporting
+
+fn expect(result: Result<invariants::Invariant, String>) -> invariants::Invariant:
+    match result:
+        Ok(value): value
+        Err(e): panic("unexpected error: {e}")
+
+fn test_report_ok():
+    let empty: [invariants::Invariant] = []
+    assert(reporting::report(empty) == "ok", "empty batch reports ok")
+    let clean = [
+        expect(invariants::invariant("a", true)),
+        expect(invariants::invariant("b", true))
+    ]
+    assert(reporting::report(clean) == "ok", "clean batch reports ok")
+
+fn test_report_lines():
+    let values = [
+        expect(invariants::invariant("a", true)),
+        expect(invariants::invariant("b", false)),
+        expect(invariants::invariant("c", false))
+    ]
+    let shown = reporting::report(values)
+    let expected = "b: invariant does not hold\nc: invariant does not hold"
+    assert(shown == expected, "one stable line per violation, in order")
+    assert(reporting::report(values) == shown, "report is stable")
+
+fn test_fail_fast_ok():
+    let clean = [expect(invariants::invariant("a", true))]
+    match reporting::fail_fast(clean):
+        Ok(_): assert(true, "clean batch passes")
+        Err(e): panic("clean batch failed: {e}")
+
+fn test_fail_fast_first():
+    let values = [
+        expect(invariants::invariant("a", true)),
+        expect(invariants::invariant("b", false)),
+        expect(invariants::invariant("c", false))
+    ]
+    match reporting::fail_fast(values):
+        Ok(_): panic("dirty batch passed")
+        Err(e): assert(e == "b: invariant does not hold", "first violation in order")
+
+fn main():
+    test_report_ok()
+    test_report_lines()
+    test_fail_fast_ok()
+    test_fail_fast_first()
+    println("reporting tests passed")

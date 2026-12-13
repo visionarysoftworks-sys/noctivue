@@ -1,8 +1,8 @@
-//! Type Introspection - declared foundation surface.
+//! type_introspection/api - package metadata for the `type-introspection`
+//! stdlib package.
 //!
-//! Status: 0.0.1 scaffold. `capabilities` is the machine-readable copy of the
-//! planned primitive list; implementations land here module by module and the
-//! contract is frozen in `docs/STDLIB_FOUNDATION.md`.
+//! `capabilities` is the machine-readable copy of the public primitive
+//! list; the contract is frozen in `docs/STDLIB_FOUNDATION.md`.
 
 export fn package_name() -> String:
     "type-introspection"
@@ -10,14 +10,18 @@ export fn package_name() -> String:
 export fn package_priority() -> String:
     "P0 - Launch critical"
 
-/// Planned primitives, in contract order.
+/// Public primitives, in contract order.
 export fn capabilities() -> [String]:
     [
-        "TypeInfo \{ name, kind, fields, variants \}",
+        "TypeInfo \{ name, kind, fields, variants \} / FieldInfo \{ name, type_name \}",
+        "type_info(name, kind)",
+        "with_field / with_variant",
         "describe",
         "has_field / field_type",
         "variant_of",
-        "field_names"
+        "field_names / variant_names",
+        "is_struct / is_enum",
+        "match_arity"
     ]
 
 export fn capability_count() -> Int:

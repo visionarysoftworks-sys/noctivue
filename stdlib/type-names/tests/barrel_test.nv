@@ -1,0 +1,27 @@
+//! Barrel contract: `lib/main.nv` exposes the flat items and the module
+//! namespaces, so a consumer can use either spelling.
+
+import main
+
+fn main():
+    let int_kind = main::kind::kind_of_text("Int")
+    let int_name = main::kind::kind_name(int_kind)
+    assert(int_name == "int", "nested kind_of_text through the barrel")
+    let probe_kind = kind_of_text("struct Widget")
+    let probe_name = kind_name(probe_kind)
+    assert(probe_name == "struct", "flat kind_of_text through the barrel")
+    let short = short_name("a::b::C")
+    assert(short == "C", "flat short_name through the barrel")
+    let nested = main::naming::short_name("x::y::Z")
+    assert(nested == "Z", "nested namespace short_name")
+    match main::naming::qualified_name("a::b", "C"):
+        Ok(joined):
+            assert(joined == "a::b::C", "nested qualified_name")
+        Err(e):
+            panic("expected join to succeed: {e}")
+    let name = main::api::package_name()
+    assert(name == "type-names", "package name through the barrel")
+    let caps = main::api::capabilities()
+    let count = main::api::capability_count()
+    assert(caps.length == count, "capability count")
+    println("barrel: ok")

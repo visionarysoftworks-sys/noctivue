@@ -1,0 +1,41 @@
+//! Stable text: machine names and human descriptions, tested verbatim.
+
+import rendering
+import status
+
+fn exited_or_panic(value: Int) -> status::ProcessStatus:
+    match status::exited(value):
+        Ok(built): built
+        Err(e): panic("expected exited({value}) to build: {e}")
+
+fn signaled_or_panic(value: Int) -> status::ProcessStatus:
+    match status::signaled(value):
+        Ok(built): built
+        Err(e): panic("expected signaled({value}) to build: {e}")
+
+fn main():
+    let running_value = status::running()
+    let running_name = rendering::name(running_value)
+    assert(running_name == "running", "running name")
+    let running_value2 = status::running()
+    let running_text = rendering::describe(running_value2)
+    assert(running_text == "running", "running description")
+
+    let exited_value = exited_or_panic(0)
+    let exited_name = rendering::name(exited_value)
+    assert(exited_name == "exited", "exited name")
+    let exited_value2 = exited_or_panic(0)
+    let exited_text = rendering::describe(exited_value2)
+    assert(exited_text == "exited with code 0", "exited description")
+    let exited_value3 = exited_or_panic(137)
+    let exited_text3 = rendering::describe(exited_value3)
+    assert(exited_text3 == "exited with code 137", "exited description keeps the code")
+
+    let signaled_value = signaled_or_panic(9)
+    let signaled_name = rendering::name(signaled_value)
+    assert(signaled_name == "signaled", "signaled name")
+    let signaled_value2 = signaled_or_panic(9)
+    let signaled_text = rendering::describe(signaled_value2)
+    assert(signaled_text == "terminated by signal 9", "signaled description")
+
+    println("rendering: ok")

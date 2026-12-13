@@ -1,7 +1,12 @@
 //! `cancellation-token` public surface. Import this barrel, not `api` directly.
 //!
+//! - `token`: the `CancellationToken` value and its lifecycle.
+//! - `scope`: children, links, epochs and cancellation checks.
+//!
 //! No renderer, platform adapter, or global state lives here.
 
 import api
+import token
+import scope
 
 export *

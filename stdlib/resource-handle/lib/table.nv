@@ -1,0 +1,199 @@
+//! Generational handle table: allocation, lookup, release and staleness.
+//!
+//! A [`HandleTable`] is a list of slots. A [`Handle`] names a slot by index
+//! and carries the generation that slot had when the handle was issued.
+//! Releasing a slot marks it free and bumps its generation, so every old
+//! handle for that slot is stale: the next allocation in the same slot gets
+//! a new generation and an old handle can never alias it.
+//!
+//! The table is a plain value. Every operation returns a fresh table and
+//! never mutates the input, so a caller may keep both the old and the new
+//! table.
+//!
+//! Slot ids are never reused for a different slot: the list only grows, so
+//! id `n` always refers to slot `n`. Only the generation changes.
+
+import handle::Handle
+import handle::handle_key
+
+/// One slot: occupancy, the current generation and the payload.
+export struct Slot:
+    occupied: Bool
+    generation: Int
+    payload: String
+
+/// A generational handle table.
+export struct HandleTable:
+    slots: [Slot]
+
+/// A successful allocation: the new handle and the table that owns it.
+export struct Created:
+    handle: Handle
+    table: HandleTable
+
+/// The empty table: no slots, no handles.
+export fn empty_table() -> HandleTable:
+    HandleTable { slots: [] }
+
+/// Number of slots (live plus free). Slot ids are `0 .. size - 1`.
+export fn size(table: HandleTable) -> Int:
+    table.slots.length
+
+/// Number of live (occupied) slots.
+export fn live_count(table: HandleTable) -> Int:
+    var count = 0
+    for slot in table.slots:
+        if slot.occupied:
+            count = count + 1
+    count
+
+/// INTERNAL - slot status code for a handle:
+/// 0 = live and current, 1 = unknown id, 2 = released, 3 = generation mismatch.
+export fn handle_status(table: HandleTable, handle: Handle) -> Int:
+    if handle.id < 0:
+        1
+    else:
+        if handle.id >= table.slots.length:
+            1
+        else:
+            let slot = table.slots[handle.id]
+            if !slot.occupied:
+                2
+            else:
+                if slot.generation != handle.generation:
+                    3
+                else:
+                    0
+
+/// INTERNAL - message for a handle whose id is not a slot of this table.
+export fn unknown_message(table: HandleTable, handle: Handle) -> String:
+    let key = handle_key(handle)
+    let count = table.slots.length
+    "unknown handle {key}: table has {count} slots"
+
+/// INTERNAL - message for a handle whose slot was released.
+export fn released_message(table: HandleTable, handle: Handle) -> String:
+    let key = handle_key(handle)
+    let id = handle.id
+    let next = table.slots[id].generation
+    "stale handle {key}: slot {id} was released (next generation {next})"
+
+/// INTERNAL - message for a handle whose slot was reused at a newer generation.
+export fn reused_message(table: HandleTable, handle: Handle) -> String:
+    let key = handle_key(handle)
+    let id = handle.id
+    let current = table.slots[id].generation
+    "stale handle {key}: slot {id} is at generation {current}"
+
+/// INTERNAL - the error message for a non-live handle, or `""` when live.
+export fn error_for(table: HandleTable, handle: Handle) -> String:
+    let status = handle_status(table, handle)
+    if status == 1:
+        unknown_message(table, handle)
+    else:
+        if status == 2:
+            released_message(table, handle)
+        else:
+            if status == 3:
+                reused_message(table, handle)
+            else:
+                ""
+
+/// Allocate `payload` in the first free slot, or append a new slot.
+///
+/// The returned handle carries the slot generation at allocation time. An
+/// empty payload is rejected: a handle always names something.
+export fn create(table: HandleTable, payload: String) -> Result<Created, String>:
+    if payload == "":
+        Err("resource payload must not be empty")
+    else:
+        var slots = table.slots
+        var target = 0 - 1
+        var index = 0
+        while index < slots.length:
+            if target < 0 && !slots[index].occupied:
+                target = index
+            index = index + 1
+        if target < 0:
+            let fresh = Slot { occupied: true, generation: 0, payload: payload }
+            slots = list_append_builtin(slots, fresh)
+            let id = slots.length - 1
+            let handle = Handle { id: id, generation: 0 }
+            let next_table = HandleTable { slots: slots }
+            Ok(Created { handle: handle, table: next_table })
+        else:
+            let generation = slots[target].generation
+            slots[target] = Slot { occupied: true, generation: generation, payload: payload }
+            let handle = Handle { id: target, generation: generation }
+            let next_table = HandleTable { slots: slots }
+            Ok(Created { handle: handle, table: next_table })
+
+/// Read the payload of a live handle.
+///
+/// Errors are specific: an unknown id, a released slot, or a slot reused at
+/// a newer generation each produce a distinct message.
+export fn get(table: HandleTable, handle: Handle) -> Result<String, String>:
+    let message = error_for(table, handle)
+    if message == "":
+        Ok(table.slots[handle.id].payload)
+    else:
+        Err(message)
+
+/// True when the handle is live and current in this table.
+export fn contains(table: HandleTable, handle: Handle) -> Bool:
+    handle_status(table, handle) == 0
+
+/// Release a live handle: mark its slot free and bump the generation.
+///
+/// The slot is kept (ids never shift), so every old handle for it becomes
+/// stale. Releasing an already released or reused handle is an error.
+export fn release(table: HandleTable, handle: Handle) -> Result<HandleTable, String>:
+    let message = error_for(table, handle)
+    if message != "":
+        Err(message)
+    else:
+        var slots = table.slots
+        let id = handle.id
+        let next = slots[id].generation + 1
+        slots[id] = Slot { occupied: false, generation: next, payload: "" }
+        Ok(HandleTable { slots: slots })
+
+/// The generation currently recorded in the handle's slot.
+///
+/// For a live handle this equals the handle's own generation. For a stale
+/// handle it is the newer generation (released slots keep the next value),
+/// so a caller can compare it with `handle.generation`. An id outside the
+/// table is an error.
+export fn generation_of(table: HandleTable, handle: Handle) -> Result<Int, String>:
+    if handle.id < 0:
+        Err(unknown_message(table, handle))
+    else:
+        if handle.id >= table.slots.length:
+            Err(unknown_message(table, handle))
+        else:
+            Ok(table.slots[handle.id].generation)
+
+/// True when the handle cannot be used: unknown id, released slot, or a
+/// generation that is no longer current.
+export fn is_stale(table: HandleTable, handle: Handle) -> Bool:
+    handle_status(table, handle) != 0
+
+/// Human-readable liveness report, including the payload when live.
+export fn describe(table: HandleTable, handle: Handle) -> String:
+    let status = handle_status(table, handle)
+    let key = handle_key(handle)
+    if status == 0:
+        let payload = table.slots[handle.id].payload
+        "handle {key}: live (payload {payload})"
+    else:
+        if status == 1:
+            "handle {key}: unknown"
+        else:
+            if status == 2:
+                let id = handle.id
+                let next = table.slots[id].generation
+                "handle {key}: stale, slot {id} was released (next generation {next})"
+            else:
+                let id = handle.id
+                let current = table.slots[id].generation
+                "handle {key}: stale, slot {id} is at generation {current}"

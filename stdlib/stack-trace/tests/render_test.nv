@@ -1,0 +1,71 @@
+//! Render contract: outermost-first order, stable numbering, empty output.
+
+import entry
+import trace
+import render
+
+fn site(function: String, location: String) -> entry::Entry:
+    match entry::entry(function, location):
+        Ok(value): value
+        Err(e): panic("expected a valid entry: {e}")
+
+fn sample() -> trace::StackTrace:
+    var entries: [entry::Entry] = []
+    entries = list_append_builtin(entries, site("main", "app/main.nv:1"))
+    entries = list_append_builtin(entries, site("load_config", "app/load.nv:7"))
+    entries = list_append_builtin(entries, site("parse_value", "app/parse.nv:12"))
+    match trace::from_entries(entries):
+        Ok(value): value
+        Err(e): panic("expected a valid trace: {e}")
+
+fn test_empty():
+    let shown = render::render(trace::empty())
+    assert(shown == "", "empty trace renders empty")
+    println("empty: ok")
+
+fn test_order_and_format():
+    let shown = render::render(sample())
+    let expected = "#0 main at app/main.nv:1\n#1 load_config at app/load.nv:7\n#2 parse_value at app/parse.nv:12"
+    assert(shown == expected, "outermost first with zero-based numbering")
+    println("order and format: ok")
+
+fn test_without_location():
+    let value = trace::push(trace::empty(), site("tick", ""))
+    let shown = render::render(value)
+    assert(shown == "#0 tick", "empty location is omitted")
+    let single = value.entries[0]
+    assert(render::render_entry(0, single) == "#0 tick", "render_entry without location")
+    println("without location: ok")
+
+fn test_stable():
+    let first = render::render(sample())
+    let second = render::render(sample())
+    assert(first == second, "identical traces render identically")
+    println("stable: ok")
+
+fn test_renumbering():
+    let filtered = trace::filter(sample(), "parse")
+    let shown = render::render(filtered)
+    assert(shown == "#0 parse_value at app/parse.nv:12", "filtered trace renumbers from zero")
+    let bounded = trace::truncate(sample(), 2)
+    let bounded_shown = render::render(bounded)
+    let expected = "#0 load_config at app/load.nv:7\n#1 parse_value at app/parse.nv:12"
+    assert(bounded_shown == expected, "truncated trace renumbers from zero")
+    println("renumbering: ok")
+
+fn test_render_entry():
+    let value = sample()
+    let first = value.entries[0]
+    assert(render::render_entry(0, first) == "#0 main at app/main.nv:1", "render_entry index")
+    let last = value.entries[2]
+    assert(render::render_entry(7, last) == "#7 parse_value at app/parse.nv:12", "render_entry keeps the index")
+    println("render_entry: ok")
+
+fn main():
+    test_empty()
+    test_order_and_format()
+    test_without_location()
+    test_stable()
+    test_renumbering()
+    test_render_entry()
+    println("render tests passed")

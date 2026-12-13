@@ -1,0 +1,90 @@
+//! query - read-only questions over a `TypeInfo`.
+//!
+//! Every function takes the description by value and returns a fresh
+//! answer (`Bool`, `Option<String>` or a new list); nothing here mutates
+//! the description or its lists.
+//!
+//! ## Arity
+//!
+//! `match_arity` answers "would a match/destructure with this many arms
+//! cover the type?": a struct needs one arm per field, an enum one per
+//! variant. For any other kind the members are fields plus variants in
+//! declaration order.
+
+import types
+
+/// True when a field named `name` is declared (exact comparison).
+export fn has_field(info: types::TypeInfo, name: String) -> Bool:
+    var found = false
+    var i = 0
+    while i < info.fields.length:
+        if info.fields[i].name == name:
+            found = true
+        i = i + 1
+    found
+
+/// The declared type of the first field named `name`, or `None`.
+export fn field_type(info: types::TypeInfo, name: String) -> Option<String>:
+    var found = 0 - 1
+    var i = 0
+    while i < info.fields.length:
+        if found < 0:
+            if info.fields[i].name == name:
+                found = i
+        i = i + 1
+    if found < 0:
+        None
+    else:
+        Some(info.fields[found].type_name)
+
+/// True when a variant named `name` is declared (exact comparison).
+export fn variant_of(info: types::TypeInfo, name: String) -> Bool:
+    var found = false
+    var i = 0
+    while i < info.variants.length:
+        if info.variants[i] == name:
+            found = true
+        i = i + 1
+    found
+
+/// Field names in declaration order.
+export fn field_names(info: types::TypeInfo) -> [String]:
+    var out: [String] = []
+    var i = 0
+    while i < info.fields.length:
+        out = list_append_builtin(out, info.fields[i].name)
+        i = i + 1
+    out
+
+/// Variant names in declaration order.
+export fn variant_names(info: types::TypeInfo) -> [String]:
+    var out: [String] = []
+    var i = 0
+    while i < info.variants.length:
+        out = list_append_builtin(out, info.variants[i])
+        i = i + 1
+    out
+
+/// True when `kind` is exactly `"struct"`.
+export fn is_struct(info: types::TypeInfo) -> Bool:
+    info.kind == "struct"
+
+/// True when `kind` is exactly `"enum"`.
+export fn is_enum(info: types::TypeInfo) -> Bool:
+    info.kind == "enum"
+
+/// True when `arity` is the number of matchable members.
+///
+/// A negative arity never matches. A struct has one member per field, an
+/// enum one per variant, and any other kind counts fields plus variants.
+export fn match_arity(info: types::TypeInfo, arity: Int) -> Bool:
+    if arity < 0:
+        false
+    else:
+        if is_struct(info):
+            info.fields.length == arity
+        else:
+            if is_enum(info):
+                info.variants.length == arity
+            else:
+                info.fields.length + info.variants.length == arity

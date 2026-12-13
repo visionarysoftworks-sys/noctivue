@@ -1,0 +1,25 @@
+//! Minimal backtrace usage: build frames explicitly, render the stack,
+//! then keep only the innermost frames.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import frame
+import backtrace
+
+fn main():
+    match frame::frame("load_config", "src/config.nv", 42):
+        Ok(inner):
+            match frame::frame("main", "src/main.nv", 7):
+                Ok(outer):
+                    let values = [inner, outer]
+                    let stack = backtrace::capture(values)
+                    let has_main = backtrace::contains_symbol(stack, "main")
+                    println("full stack mentions main: {has_main}")
+                    let dropped = backtrace::dropped_count(stack, 1)
+                    println("truncate(1) drops: {dropped}")
+                    let trimmed = backtrace::truncate(stack, 1)
+                    let shown = backtrace::render(trimmed)
+                    println(shown)
+                Err(e):
+                    println("invalid outer frame: {e}")
+        Err(e):
+            println("invalid inner frame: {e}")

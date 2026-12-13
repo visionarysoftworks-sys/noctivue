@@ -1,0 +1,28 @@
+//! invariants - a named boolean assertion and the single-value check.
+//!
+//! An `Invariant` is deliberately just data: a name and whether it holds.
+//! Building one validates the name, and [`check`] turns a failed invariant
+//! into a [`violations::Violation`]. Batch checking lives in `checks`.
+
+import violations
+
+export struct Invariant:
+    name: String
+    holds: Bool
+
+/// Build a named invariant. Rejects the empty name; whitespace is a name.
+export fn invariant(name: String, holds: Bool) -> Result<Invariant, String>:
+    if name.length == 0:
+        Err("invariant name must not be empty")
+    else:
+        let value = Invariant { name: name, holds: holds }
+        Ok(value)
+
+/// `None` while the invariant holds, otherwise one violation carrying its
+/// name and a stable reason.
+export fn check(value: Invariant) -> Option<violations::Violation>:
+    if value.holds:
+        None
+    else:
+        let failed = violations::Violation { name: value.name, message: "invariant does not hold" }
+        Some(failed)

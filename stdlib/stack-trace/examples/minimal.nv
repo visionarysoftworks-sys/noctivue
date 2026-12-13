@@ -1,0 +1,46 @@
+//! Minimal `stack-trace` tour: build a call stack, inspect it, render it.
+//! Run from the package directory:
+//!
+//!     noct run examples/minimal.nv
+
+import entry
+import trace
+import render
+
+fn site(function: String, location: String) -> entry::Entry:
+    match entry::entry(function, location):
+        Ok(value): value
+        Err(e): panic("invalid entry: {e}")
+
+fn main():
+    var stack = trace::empty()
+    stack = trace::push(stack, site("main", "examples/minimal.nv:15"))
+    stack = trace::push(stack, site("load_document", "src/document.nv:40"))
+    stack = trace::push(stack, site("parse_value", "src/parser.nv:118"))
+
+    let count = trace::depth(stack)
+    println("depth: {count}")
+    match trace::top(stack):
+        Some(site_value): println("top: {site_value.function} at {site_value.location}")
+        None: println("top: none")
+
+    println("trace:")
+    println(render::render(stack))
+
+    let parser_frames = trace::filter(stack, "parse")
+    println("filtered:")
+    println(render::render(parser_frames))
+
+    let bounded = trace::truncate(stack, 2)
+    println("truncated:")
+    println(render::render(bounded))
+
+    match trace::pop(stack):
+        Ok(result):
+            println("popped: {result.entry.function}")
+            println(render::render(result.trace))
+        Err(e):
+            println("pop error: {e}")
+
+    if trace::contains(stack, "parse_value"):
+        println("contains parse_value: yes")

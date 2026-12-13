@@ -1,7 +1,22 @@
-//! `capabilities` public surface. Import this barrel, not `api` directly.
+//! `capabilities` public surface. Import this barrel, not a module
+//! directly.
 //!
-//! No renderer, platform adapter, or global state lives here.
+//! The barrel re-exports these namespaces and their items:
+//!
+//! - `capability_set` - `CapabilitySet`, `empty`, `declare`, `grant`,
+//!   `deny`, `merge`, `granted_names`, `denied_names`;
+//! - `policy` - `has`, `require`, `missing`, `is_subset`;
+//! - `render` - `describe`;
+//! - `api` - `package_name`, `package_priority`, `capabilities`,
+//!   `capability_count`.
+//!
+//! No renderer, platform adapter, or global state lives here: every
+//! operation is a pure function of its arguments and returns a fresh
+//! value.
 
 import api
+import capability_set
+import policy
+import render
 
 export *

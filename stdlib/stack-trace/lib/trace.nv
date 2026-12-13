@@ -1,0 +1,131 @@
+//! trace - the `StackTrace`: an ordered stack of `Entry` call sites.
+//!
+//! ## Order
+//!
+//! `StackTrace.entries` is bottom-first: index 0 is the OUTERMOST (oldest)
+//! call and the last element is the TOP (most recent, innermost) call.
+//! `push` adds a new top, `pop` removes the top, `top` peeks at it, and
+//! `render` prints index 0 first - outermost first - with stable numbering.
+//!
+//! ## Values
+//!
+//! Every operation returns a fresh trace; no function mutates its input.
+//! Entries are validated by `entry` and `from_entries`; `push` trusts its
+//! argument because it cannot fail.
+
+import entry
+
+/// An ordered stack of call sites, outermost first in storage.
+export struct StackTrace:
+    entries: [Entry]
+
+/// The result of `pop`: the removed top entry and the remaining trace.
+export struct PopResult:
+    entry: Entry
+    trace: StackTrace
+
+/// The empty trace.
+export fn empty() -> StackTrace:
+    StackTrace { entries: [] }
+
+/// Build a trace from bottom to top, validating every entry.
+///
+/// The list keeps the given order: index 0 is the outermost call and the
+/// last element is the top. Rejects when any entry has an empty function
+/// name; the message names the offending index.
+export fn from_entries(entries: [Entry]) -> Result<StackTrace, String>:
+    var problem = ""
+    var i = 0
+    while i < entries.length && problem.length == 0:
+        if entries[i].function.length == 0:
+            problem = "entry {i} has an empty function name"
+        i = i + 1
+    if problem.length > 0:
+        Err(problem)
+    else:
+        let built = StackTrace { entries: entries }
+        Ok(built)
+
+/// Push a new top (innermost) call site.
+///
+/// Cannot fail, so the entry is not re-validated; build entries with
+/// `entry` or `from_entries` when validation matters.
+export fn push(trace: StackTrace, site: Entry) -> StackTrace:
+    let entries = list_append_builtin(trace.entries, site)
+    StackTrace { entries: entries }
+
+/// Remove and return the top entry; errors when the trace is empty.
+export fn pop(trace: StackTrace) -> Result<PopResult, String>:
+    let total = trace.entries.length
+    if total == 0:
+        Err("cannot pop an empty stack trace")
+    else:
+        let last = total - 1
+        let removed = trace.entries[last]
+        var kept: [Entry] = []
+        var i = 0
+        while i < last:
+            kept = list_append_builtin(kept, trace.entries[i])
+            i = i + 1
+        let remaining = StackTrace { entries: kept }
+        let result = PopResult { entry: removed, trace: remaining }
+        Ok(result)
+
+/// Number of call sites.
+export fn depth(trace: StackTrace) -> Int:
+    trace.entries.length
+
+/// The top (most recent, innermost) entry, or None when empty.
+export fn top(trace: StackTrace) -> Option<Entry>:
+    if trace.entries.length == 0:
+        None
+    else:
+        let last = trace.entries.length - 1
+        Some(trace.entries[last])
+
+/// Keep only the entries whose function name contains `function`.
+///
+/// Matching is the `entry::matches` rule: a substring test, so the empty
+/// query keeps every entry. The original order is preserved.
+export fn filter(trace: StackTrace, function: String) -> StackTrace:
+    var kept: [Entry] = []
+    var i = 0
+    while i < trace.entries.length:
+        let hit = matches(trace.entries[i], function)
+        if hit:
+            kept = list_append_builtin(kept, trace.entries[i])
+        i = i + 1
+    StackTrace { entries: kept }
+
+/// Bound the trace to at most `max` entries, keeping the TOP ones.
+///
+/// The most recent frames are the ones nearest a failure, so they are kept
+/// and the outermost frames are dropped. `max <= 0` gives the empty trace;
+/// a limit at least the current depth returns the trace unchanged.
+export fn truncate(trace: StackTrace, max: Int) -> StackTrace:
+    let total = trace.entries.length
+    if max <= 0:
+        empty()
+    else:
+        if total <= max:
+            trace
+        else:
+            var kept: [Entry] = []
+            var i = total - max
+            while i < total:
+                kept = list_append_builtin(kept, trace.entries[i])
+                i = i + 1
+            StackTrace { entries: kept }
+
+/// True when any entry's function name contains `function`.
+///
+/// Same substring rule as `filter`; the empty query is true exactly when the
+/// trace is not empty.
+export fn contains(trace: StackTrace, function: String) -> Bool:
+    var found = false
+    var i = 0
+    while i < trace.entries.length && !found:
+        if matches(trace.entries[i], function):
+            found = true
+        i = i + 1
+    found
