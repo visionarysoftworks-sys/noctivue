@@ -37,6 +37,7 @@ pub fn run(args: &[String]) -> i32 {
         Some("keys") => cmd_keys(),
         Some("verify") => cmd_verify(&args[1..]),
         Some("publish") => cmd_publish(&args[1..]),
+        Some("yank") => cmd_yank(&args[1..]),
         Some("--help") | Some("-h") | None => {
             print_help();
             0
@@ -57,11 +58,13 @@ USAGE:
     noct registry keys
     noct registry verify [--index <dir>] [--root-key <id>]
     noct registry publish <project> --index <dir> [--repo <owner/repo>] [--dry-run] [--yes]
+    noct registry yank <name>@<version> --index <dir> [--reason <text>] [--dry-run] [--yes]
 
 COMMANDS:
     keys     Show pinned trust roots and the private-key directory (never secrets)
     verify   Verify a local signed catalog against the pinned production root
     publish  Publish one package as a signed Release plus a new signed snapshot
+    yank     Mark one version unavailable (signed status change; bytes are kept)
 
 OPTIONS:
     --index <dir>        Local clone of the registry repository (or NOCT_REGISTRY_INDEX)
@@ -337,7 +340,6 @@ fn publish(
 
     // 2. Refuse to overwrite an existing name/version (immutable releases).
     let catalog_path = index.join("index/v1/catalog.json");
-    let signature_path = index.join("index/v1/catalog.sig");
     let canonical = fs::read(&catalog_path)
         .map_err(|e| format!("cannot read {}: {e}", catalog_path.display()))?;
     let mut catalog: Value =
@@ -485,7 +487,34 @@ fn publish(
     catalog_object.insert("expires".to_string(), json!(expires));
 
     let new_catalog: Value = Value::Object(catalog_object);
-    let new_canonical = canonical_json(&new_catalog)?;
+    let message = format!("Publish {name}@{version} (catalog snapshot {next_snapshot})");
+    install_catalog(
+        index,
+        root_key,
+        new_catalog,
+        snapshot,
+        next_snapshot,
+        &message,
+    )?;
+    let _ = fs::remove_dir_all(&stage);
+
+    println!("published {name}@{version} as release {tag}");
+    println!("catalog snapshot {next_snapshot} signed by {root_key} and pushed");
+    Ok(())
+}
+
+/// Re-sign `catalog` as the next immutable snapshot, archive the previous one,
+/// verify the result, then commit and push it. Shared by publish and yank so
+/// both follow exactly the same trust path.
+fn install_catalog(
+    index: &Path,
+    root_key: &str,
+    catalog: Value,
+    previous_snapshot: u64,
+    next_snapshot: u64,
+    message: &str,
+) -> Result<(), String> {
+    let canonical = canonical_json(&catalog)?;
     let root_seed = private_seed(root_key, "NOCT_REGISTRY_ROOT_SEED")?;
     let root_public = public_key(&root_seed);
     if fingerprint(&root_public) != PINNED_ROOT_FINGERPRINT {
@@ -493,39 +522,209 @@ fn publish(
     }
     let root_signature = hex(
         &SigningKey::from_bytes(&root_seed)
-            .sign(catalog_payload(&new_canonical, next_snapshot).as_bytes())
+            .sign(catalog_payload(&canonical, next_snapshot).as_bytes())
             .to_bytes(),
     );
     verify_catalog_signature(
-        &new_canonical,
+        &canonical,
         next_snapshot,
         &root_signature,
         &hex(&root_public),
     )?;
 
-    // Archive the previous snapshot before overwriting it.
+    // Archive the previous snapshot before overwriting it: old locks stay
+    // fetchable and every snapshot remains auditable.
+    let catalog_path = index.join("index/v1/catalog.json");
+    let signature_path = index.join("index/v1/catalog.sig");
     let history = index
         .join("index/v1/history")
-        .join(format!("snapshot-{snapshot}"));
+        .join(format!("snapshot-{previous_snapshot}"));
     fs::create_dir_all(&history).map_err(|e| format!("cannot create history dir: {e}"))?;
     fs::copy(&catalog_path, history.join("catalog.json"))
         .map_err(|e| format!("cannot archive catalog: {e}"))?;
     fs::copy(&signature_path, history.join("catalog.sig"))
         .map_err(|e| format!("cannot archive signature: {e}"))?;
-    fs::write(&catalog_path, &new_canonical).map_err(|e| format!("cannot write catalog: {e}"))?;
+    fs::write(&catalog_path, &canonical).map_err(|e| format!("cannot write catalog: {e}"))?;
     fs::write(&signature_path, format!("{root_signature}\n"))
         .map_err(|e| format!("cannot write catalog signature: {e}"))?;
     verify_index(index, root_key)?;
 
-    // 9. Commit and push the signed snapshot.
     git(index, &["add", "-A"])?;
-    let message = format!("Publish {name}@{version} (catalog snapshot {next_snapshot})");
-    git(index, &["commit", "-m", &message])?;
+    git(index, &["commit", "-m", message])?;
     git(index, &["push", "origin", "main"])?;
-    let _ = fs::remove_dir_all(&stage);
+    Ok(())
+}
 
-    println!("published {name}@{version} as release {tag}");
-    println!("catalog snapshot {next_snapshot} signed by {root_key} and pushed");
+fn parse_package_target(target: &str) -> Result<(String, String), String> {
+    match target.split_once('@') {
+        Some((name, version)) if !name.is_empty() && !version.is_empty() => {
+            Ok((name.to_string(), version.to_string()))
+        }
+        _ => Err(format!("expected <name>@<version>, got `{target}`")),
+    }
+}
+
+/// Pure catalog transform for a yank: flip one record's status and metadata,
+/// bump the snapshot, refresh the freshness window. Bytes are never removed.
+fn apply_yank(
+    catalog: &Value,
+    name: &str,
+    version: &str,
+    reason: &str,
+    now: &str,
+    next_snapshot: u64,
+    expires: &str,
+) -> Result<Value, String> {
+    let object = catalog
+        .as_object()
+        .ok_or_else(|| "catalog root is not an object".to_string())?;
+    let records = object
+        .get("packages")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "catalog packages is not an array".to_string())?;
+    let mut out: Vec<Value> = Vec::new();
+    let mut found = false;
+    for record in records {
+        let matches = record["name"].as_str() == Some(name)
+            && record["version"].as_str() == Some(version);
+        if matches {
+            let mut updated = record
+                .as_object()
+                .cloned()
+                .ok_or_else(|| "package record is not an object".to_string())?;
+            if updated.get("status").and_then(Value::as_str) == Some("yanked") {
+                return Err(format!("{name}@{version} is already yanked"));
+            }
+            updated.insert("status".to_string(), json!("yanked"));
+            updated.insert("status_reason".to_string(), json!(reason));
+            updated.insert("status_time".to_string(), json!(now));
+            out.push(Value::Object(updated));
+            found = true;
+        } else {
+            out.push(record.clone());
+        }
+    }
+    if !found {
+        return Err(format!("{name}@{version} is not in the catalog"));
+    }
+    let mut object = object.clone();
+    object.insert("packages".to_string(), json!(out));
+    object.insert("snapshot_version".to_string(), json!(next_snapshot));
+    object.insert("created".to_string(), json!(now));
+    object.insert("expires".to_string(), json!(expires));
+    Ok(Value::Object(object))
+}
+
+fn cmd_yank(args: &[String]) -> i32 {
+    let mut index: Option<PathBuf> = None;
+    let mut root_key = DEFAULT_ROOT_KEY.to_string();
+    let mut reason = "yanked by the registry owner".to_string();
+    let mut target = String::new();
+    let mut dry_run = false;
+    let mut yes = false;
+    let mut i = 0;
+    while i < args.len() {
+        let arg = &args[i];
+        if arg == "--index" && i + 1 < args.len() {
+            index = Some(PathBuf::from(&args[i + 1]));
+            i += 2;
+        } else if let Some(value) = arg.strip_prefix("--index=") {
+            index = Some(PathBuf::from(value));
+            i += 1;
+        } else if arg == "--root-key" && i + 1 < args.len() {
+            root_key = args[i + 1].clone();
+            i += 2;
+        } else if let Some(value) = arg.strip_prefix("--root-key=") {
+            root_key = value.to_string();
+            i += 1;
+        } else if arg == "--reason" && i + 1 < args.len() {
+            reason = args[i + 1].clone();
+            i += 2;
+        } else if let Some(value) = arg.strip_prefix("--reason=") {
+            reason = value.to_string();
+            i += 1;
+        } else if arg == "--dry-run" {
+            dry_run = true;
+            i += 1;
+        } else if arg == "--yes" {
+            yes = true;
+            i += 1;
+        } else if arg.starts_with('-') {
+            eprintln!("error: unknown registry yank flag `{arg}`");
+            return 1;
+        } else {
+            target = arg.clone();
+            i += 1;
+        }
+    }
+    if target.is_empty() {
+        eprintln!("error: registry yank requires <name>@<version>");
+        return 1;
+    }
+    let index = match index.or_else(|| std::env::var_os("NOCT_REGISTRY_INDEX").map(PathBuf::from)) {
+        Some(path) => path,
+        None => {
+            eprintln!("error: --index <dir> (or NOCT_REGISTRY_INDEX) is required");
+            return 1;
+        }
+    };
+    match yank(&index, &root_key, &target, &reason, dry_run, yes) {
+        Ok(()) => 0,
+        Err(error) => {
+            eprintln!("error: yank failed: {error}");
+            1
+        }
+    }
+}
+
+fn yank(
+    index: &Path,
+    root_key: &str,
+    target: &str,
+    reason: &str,
+    dry_run: bool,
+    yes: bool,
+) -> Result<(), String> {
+    let (name, version) = parse_package_target(target)?;
+    let catalog_path = index.join("index/v1/catalog.json");
+    let canonical = fs::read(&catalog_path)
+        .map_err(|e| format!("cannot read {}: {e}", catalog_path.display()))?;
+    let catalog: Value =
+        serde_json::from_slice(&canonical).map_err(|e| format!("bad catalog JSON: {e}"))?;
+    let parsed = parse_catalog(&canonical)?;
+    let snapshot = parsed.snapshot;
+    let record = parsed
+        .records
+        .iter()
+        .find(|record| record.name == name && record.version == version)
+        .ok_or_else(|| format!("{name}@{version} is not in the catalog"))?;
+    if record.status == "yanked" {
+        return Err(format!("{name}@{version} is already yanked"));
+    }
+
+    let now = utc_now();
+    let next_snapshot = snapshot + 1;
+    let expires = expires_from(&now, 180);
+    let new_catalog = apply_yank(&catalog, &name, &version, reason, &now, next_snapshot, &expires)?;
+    println!("yank: {name}@{version} ({reason})");
+    println!("catalog snapshot {snapshot} -> {next_snapshot}; release bytes are kept");
+    if dry_run {
+        println!("dry run: catalog unchanged");
+        return Ok(());
+    }
+    if !yes {
+        return Err("real yank requires --yes (it pushes a new signed snapshot)".to_string());
+    }
+    let message = format!("Yank {name}@{version} (catalog snapshot {next_snapshot})");
+    install_catalog(
+        index,
+        root_key,
+        new_catalog,
+        snapshot,
+        next_snapshot,
+        &message,
+    )?;
+    println!("yanked {name}@{version}; snapshot {next_snapshot} signed by {root_key} and pushed");
     Ok(())
 }
 
@@ -551,5 +750,62 @@ mod tests {
         let expires = expires_from(&now, 180);
         assert_eq!(expires.len(), 20);
         assert!(expires > now);
+    }
+
+    fn sample_catalog() -> Value {
+        json!({
+            "schema": SCHEMA,
+            "registry_id": REGISTRY_ID,
+            "snapshot_version": 9,
+            "created": "2026-12-13T00:00:00Z",
+            "expires": "2027-06-11T00:00:00Z",
+            "packages": [
+                { "name": "gui_widget_core", "version": "0.0.1", "status": "active" },
+                { "name": "semver", "version": "0.2.0", "status": "active" }
+            ]
+        })
+    }
+
+    #[test]
+    fn package_targets_must_name_a_version() {
+        assert_eq!(
+            parse_package_target("gui_widget_core@0.0.1").unwrap(),
+            ("gui_widget_core".to_string(), "0.0.1".to_string())
+        );
+        assert!(parse_package_target("gui_widget_core").is_err());
+        assert!(parse_package_target("@0.0.1").is_err());
+        assert!(parse_package_target("gui_widget_core@").is_err());
+    }
+
+    #[test]
+    fn yank_flips_only_the_named_record_and_bumps_the_snapshot() {
+        let now = "2026-12-14T00:00:00Z";
+        let expires = "2027-06-12T00:00:00Z";
+        let catalog = apply_yank(
+            &sample_catalog(),
+            "gui_widget_core",
+            "0.0.1",
+            "superseded",
+            now,
+            10,
+            expires,
+        )
+        .unwrap();
+        assert_eq!(catalog["snapshot_version"], 10);
+        assert_eq!(catalog["created"], now);
+        assert_eq!(catalog["expires"], expires);
+        let records = catalog["packages"].as_array().unwrap();
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0]["status"], "yanked");
+        assert_eq!(records[0]["status_reason"], "superseded");
+        assert_eq!(records[0]["status_time"], now);
+        // Bytes/URLs are never removed and other records are untouched.
+        assert_eq!(records[0]["name"], "gui_widget_core");
+        assert_eq!(records[1]["status"], "active");
+
+        // A second yank of the same version fails closed.
+        assert!(apply_yank(&catalog, "gui_widget_core", "0.0.1", "again", now, 11, expires).is_err());
+        // An unknown version fails closed.
+        assert!(apply_yank(&catalog, "gui_widget_core", "9.9.9", "x", now, 11, expires).is_err());
     }
 }
