@@ -40,6 +40,11 @@ struct PackageRoot {
 }
 
 pub(crate) fn prepare(project: &Path) -> Result<NativeShimPlan, String> {
+    let target = host_target()?;
+    prepare_for_target(project, &target)
+}
+
+pub(crate) fn prepare_for_target(project: &Path, target: &str) -> Result<NativeShimPlan, String> {
     let (manifest, lock_path) = match crate::workspace::package_context(project, None)? {
         Some(context) => context,
         None => {
@@ -76,7 +81,7 @@ pub(crate) fn prepare(project: &Path) -> Result<NativeShimPlan, String> {
         return Ok(NativeShimPlan::default());
     }
 
-    let host = host_target()?;
+    let target = target.to_owned();
     let store = Store::open();
     let mut packages = Vec::new();
     for dependency in shim_dependencies {
@@ -161,7 +166,7 @@ pub(crate) fn prepare(project: &Path) -> Result<NativeShimPlan, String> {
     }
 
     let mut plan = NativeShimPlan::default();
-    plan.target = Some(host.clone());
+    plan.target = Some(target.clone());
     let mut runtime_names = BTreeMap::<String, PathBuf>::new();
     for package in packages {
         if package.tier == Tier::ForeignRuntime {
@@ -256,7 +261,7 @@ pub(crate) fn prepare(project: &Path) -> Result<NativeShimPlan, String> {
                 package.name
             ));
         }
-        let artifact = select_optional_artifact(&package, &host)?;
+        let artifact = select_optional_artifact(&package, &target)?;
         if package.tier == Tier::WasmComponent {
             let artifact = artifact.ok_or_else(|| {
                 format!(
@@ -460,8 +465,8 @@ pub(crate) fn prepare(project: &Path) -> Result<NativeShimPlan, String> {
             ));
         }
     }
-    if !plan.cxx_sources.is_empty() && !host.contains("msvc") {
-        let runtime = if host.contains("apple") {
+    if !plan.cxx_sources.is_empty() && !target.contains("msvc") {
+        let runtime = if target.contains("apple") {
             "c++"
         } else {
             "stdc++"

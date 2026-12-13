@@ -726,6 +726,7 @@ fn reported_outputs(stdout: &[u8], directory: &Path) -> Vec<PathBuf> {
         } else if let Some(path) = line.strip_prefix("copied runtime artifact ") {
             Some(path)
         } else if let Some(line) = line.strip_prefix("Built ") {
+            let line = line.strip_prefix("Android APK ").unwrap_or(line);
             line.rfind(" (")
                 .filter(|_| line.ends_with(" bytes)"))
                 .map(|start| &line[..start])
@@ -779,6 +780,15 @@ mod tests {
             reported_outputs(stdout.as_bytes(), &root),
             vec![root.join("app.exe"), output]
         );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn build_output_collection_accepts_android_apk_label() {
+        let root = scratch();
+        let apk = root.join("app.apk");
+        let stdout = format!("Built Android APK {} (12 bytes)\n", apk.display());
+        assert_eq!(reported_outputs(stdout.as_bytes(), &root), vec![apk]);
         fs::remove_dir_all(root).unwrap();
     }
 

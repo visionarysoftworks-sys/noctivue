@@ -36,10 +36,12 @@ claim that every catalogued widget is currently rendered or interactive.
 markers, slider and progress visuals, and state-aware colors. Sensitive editable
 values are masked in generated draw commands. `retained.nv` caches layout and
 draw lists, supports subtree invalidation and removal, and tracks old/new bounds
-for paint-only damage. The managed Windows loop uses bounded invalidation for
-paint-only updates; the OS clips presentation to that region while the renderer
-replays the retained command stream. Layout changes, resize, and subtree removal
-request a full repaint. Windows `render_widgets` remains a simpler direct path.
+for paint-only damage. Partial frames rebuild dirty nodes, then submit cached
+commands only for nodes intersecting the damage rectangle, preserving draw
+order so overlapping siblings are repainted correctly. The Windows loop bounds
+invalidation and presentation to that region. Layout changes, resize, and
+subtree removal request a full repaint. Windows `render_widgets` remains a
+simpler direct path.
 `application.run_with_setup(...)` calls a named preparation function after the
 window opens and before the first render, allowing bundled fonts/images to be
 acquired and bound to widgets with `widget.with_font(...)` or
@@ -61,9 +63,34 @@ chooses the last enabled widget in draw order. `application.run_retained_with_ha
 commands, and skips presentation when events leave the tree unchanged. It
 redraws the cached full command stream after invalidation. The handler API
 supports named, non-capturing functions; general closure captures and arbitrary
-application-state types are not supported yet. The first adapter supports one native window per process;
-operations return zero on success and a nonzero Win32 status on failure. Other
-platform adapters are not implemented yet.
+application-state types are not supported yet. Native adapters support one
+window per process; calls return zero on success and a negative backend error
+code on failure.
+
+## Platform support
+
+Windows is the implemented native backend. Linux and macOS have an
+**experimental** software-rendered backend in `runtime-native::gui_native`
+using Winit, softbuffer, fontdb, fontdue, and image. It is cross-target
+compile-tested, but has not passed live-display acceptance; do not treat it as
+release-supported. Winit's external event-loop pumping has platform-specific
+tradeoffs, especially on macOS, where redraw work must remain synchronous.
+Verify window creation, expose/resize redraws, DPI transitions, text input and
+IME composition on actual Linux and macOS devices before relying on it.
+
+Android NativeActivity support uses the same Winit and softbuffer renderer.
+The adapter handles activity lifecycle, touch-to-pointer input, and bundled
+asset access; the CLI now builds and signs a debug APK. No live-device
+acceptance has been performed, and Android text input/IME composition remain
+unverified. Browser support is not implemented.
+
+To graduate the experimental backend, exercise it on both operating systems:
+open and expose windows, resize and move them between mixed-DPI displays,
+confirm logical dimensions stay stable while scale events arrive, and verify
+IME preedit/commit text plus candidate-window placement while editing at
+different caret positions. Also compare regular, bold, and italic bundled
+fonts against the requested styles. Keep the backend experimental until those
+checks pass on real displays.
 
 The Windows drawing API supports nested `push_clip` / `pop_clip` scopes.
 Unbalanced scopes are explicit frame errors and are never silently discarded.
@@ -81,9 +108,12 @@ native-build coverage. `noct build` copies a project-root `assets/` directory
 beside the executable; bundled font and image paths are relative to that
 directory, and the runtime rejects traversal outside it. Private fonts and
 BMP/PNG/JPEG/GIF/TIFF images have explicit Windows ownership APIs and are
-released on window teardown. The Windows image adapter uses GDI+ to preserve
-image alpha while drawing. Cross-platform resource backends and live interactive
-Win64 acceptance—especially DPI changes and active IME composition—remain open.
+released on window teardown. The Windows image adapter uses GDI+ to preserve image alpha while drawing.
+The experimental Linux/macOS renderer uses software pixel buffers, queries
+system font faces by family/weight/style, and synthesizes a weight or italic
+fallback when an exact face is unavailable. Font shaping and variable-axis
+fidelity are not guaranteed. Live interactive Win64 acceptance—especially DPI
+changes and active IME composition—and live Linux/macOS acceptance remain open.
 
 `examples/ui_m2/lib/main.nv` is a runnable Windows app that renders a themed
 screen and updates it after a native button event. `orbit_desk.nv` is a

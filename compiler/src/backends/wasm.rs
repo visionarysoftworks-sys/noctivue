@@ -2126,11 +2126,19 @@ fn collect_value_types(function: &NirFunction) -> Result<HashMap<ValueId, Ty>, B
             }
         }
     }
+    for (index, ty) in function.sig.params.iter().enumerate() {
+        if let Some((value, _)) = function.blocks[0].params.get(index) {
+            types.insert(*value, ty.inner.clone());
+        }
+    }
     loop {
-        let before = types.len();
+        let mut changed = false;
         for (dst, src) in &pending_moves {
             if let Some(ty) = types.get(src).cloned() {
-                types.insert(*dst, ty);
+                if types.get(dst) != Some(&ty) {
+                    types.insert(*dst, ty);
+                    changed = true;
+                }
             }
         }
         for (dst, incoming) in &pending_phis {
@@ -2139,12 +2147,19 @@ fn collect_value_types(function: &NirFunction) -> Result<HashMap<ValueId, Ty>, B
                 .filter_map(|value| types.get(value))
                 .collect();
             if let Some(first) = incoming_types.first() {
-                if incoming_types.iter().all(|ty| *ty == *first) {
-                    types.insert(*dst, (**first).clone());
+                let merged = incoming_types.iter().skip(1).try_fold(
+                    (**first).clone(),
+                    |merged, ty| merge_phi_types(&merged, ty),
+                );
+                if let Some(merged) = merged {
+                    if types.get(dst) != Some(&merged) {
+                        types.insert(*dst, merged);
+                        changed = true;
+                    }
                 }
             }
         }
-        if types.len() == before {
+        if !changed {
             break;
         }
     }
@@ -2164,12 +2179,139 @@ fn collect_value_types(function: &NirFunction) -> Result<HashMap<ValueId, Ty>, B
             )));
         }
     }
-    for (index, ty) in function.sig.params.iter().enumerate() {
-        if let Some((value, _)) = function.blocks[0].params.get(index) {
-            types.insert(*value, ty.inner.clone());
-        }
-    }
     Ok(types)
+}
+
+fn merge_phi_types(left: &Ty, right: &Ty) -> Option<Ty> {
+    match (left, right) {
+        (Ty::Unknown, ty) | (ty, Ty::Unknown) => Some(ty.clone()),
+        (Ty::Option(left), Ty::Option(right)) => {
+            Some(Ty::Option(Box::new(merge_phi_types(left, right)?)))
+        }
+        (Ty::Result(left_ok, left_err), Ty::Result(right_ok, right_err)) => Some(Ty::Result(
+            Box::new(merge_phi_types(left_ok, right_ok)?),
+            Box::new(merge_phi_types(left_err, right_err)?),
+        )),
+        (Ty::List(left), Ty::List(right)) => {
+            Some(Ty::List(Box::new(merge_phi_types(left, right)?)))
+        }
+        (Ty::Tuple(left), Ty::Tuple(right)) if left.len() == right.len() => Some(Ty::Tuple(
+            left.iter()
+                .zip(right)
+                .map(|(left, right)| merge_phi_types(left, right))
+                .collect::<Option<Vec<_>>>()?,
+        )),
+        (Ty::Named(left_name, left_args), Ty::Named(right_name, right_args))
+            if left_name == right_name && left_args.len() == right_args.len() =>
+        {
+            Some(Ty::Named(
+                left_name.clone(),
+                left_args
+                    .iter()
+                    .zip(right_args)
+                    .map(|(left, right)| merge_phi_types(left, right))
+                    .collect::<Option<Vec<_>>>()?,
+            ))
+        }
+        (Ty::Fn(left_args, left_ret), Ty::Fn(right_args, right_ret))
+            if left_args.len() == right_args.len() =>
+        {
+            Some(Ty::Fn(
+                left_args
+                    .iter()
+                    .zip(right_args)
+                    .map(|(left, right)| merge_phi_types(left, right))
+                    .collect::<Option<Vec<_>>>()?,
+                Box::new(merge_phi_types(left_ret, right_ret)?),
+            ))
+        }
+        _ if left == right => Some(left.clone()),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::nir::types::FuncSig;
+
+    #[test]
+    fn infers_phi_type_from_function_parameter() {
+        let mut function = NirFunction::new(
+            FuncId(0),
+            "phi_from_parameter".to_string(),
+            FuncSig::new(
+                vec![NirTy::native(Ty::Int)],
+                NirTy::native(Ty::Unit),
+                Mode::Native,
+            ),
+            "phi_from_parameter".to_string(),
+            false,
+        );
+
+        let mut entry = Block::new(BlockId(0));
+        entry.params.push((ValueId(0), NirTy::native(Ty::Unknown)));
+        function.add_block(entry);
+
+        let mut merge = Block::new(BlockId(1));
+        merge.add_instr(Instr::Phi {
+            dst: ValueId(1),
+            incoming: vec![(ValueId(0), BlockId(0))],
+            ty: NirTy::native(Ty::Unknown),
+        });
+        function.add_block(merge);
+
+        let value_types = collect_value_types(&function).unwrap();
+        assert_eq!(value_types.get(&ValueId(1)), Some(&Ty::Int));
+    }
+
+    #[test]
+    fn merges_partial_result_types_across_phi_inputs() {
+        let mut function = NirFunction::new(
+            FuncId(0),
+            "partial_result_phi".to_string(),
+            FuncSig::new(vec![], NirTy::native(Ty::Unit), Mode::Native),
+            "partial_result_phi".to_string(),
+            false,
+        );
+        function.add_block(Block::new(BlockId(0)));
+
+        let mut success = Block::new(BlockId(1));
+        success.add_instr(Instr::ResultOk {
+            dst: ValueId(0),
+            val: ValueId(2),
+            ty: NirTy::native(Ty::Result(
+                Box::new(Ty::Int),
+                Box::new(Ty::Unknown),
+            )),
+        });
+        function.add_block(success);
+
+        let mut failure = Block::new(BlockId(2));
+        failure.add_instr(Instr::ResultErr {
+            dst: ValueId(1),
+            val: ValueId(3),
+            ty: NirTy::native(Ty::Result(
+                Box::new(Ty::Unknown),
+                Box::new(Ty::String),
+            )),
+        });
+        function.add_block(failure);
+
+        let mut merge = Block::new(BlockId(3));
+        merge.add_instr(Instr::Phi {
+            dst: ValueId(4),
+            incoming: vec![(ValueId(0), BlockId(1)), (ValueId(1), BlockId(2))],
+            ty: NirTy::native(Ty::Unknown),
+        });
+        function.add_block(merge);
+
+        let value_types = collect_value_types(&function).unwrap();
+        assert_eq!(
+            value_types.get(&ValueId(4)),
+            Some(&Ty::Result(Box::new(Ty::Int), Box::new(Ty::String)))
+        );
+    }
 }
 
 fn successor_blocks(instruction: &Instr) -> Vec<BlockId> {

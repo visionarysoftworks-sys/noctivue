@@ -167,7 +167,6 @@ export fn resolve_retained_layout(tree: RetainedTree, root_area: canvas::Rect) -
 
 export fn build_retained_draw_list(tree: RetainedTree) -> Result<RetainedFrame, String>:
     var nodes: [RetainedNode] = []
-    var commands: [canvas::DrawCommand] = []
     var rebuilds = tree.draw_rebuilds
     var hits = tree.draw_cache_hits
     var damage = canvas::rect(0, 0, 0, 0)
@@ -208,18 +207,17 @@ export fn build_retained_draw_list(tree: RetainedTree) -> Result<RetainedFrame, 
                         )
                             rebuilds = rebuilds + 1
                             nodes = list_append_builtin(nodes, updated)
-                            for command in draw_commands:
-                                commands = list_append_builtin(commands, command)
                 else:
                     hits = hits + 1
                     nodes = list_append_builtin(nodes, node)
-                    for command in node.cached_commands:
-                        commands = list_append_builtin(commands, command)
     if failed:
         Err(failure_message)
     else:
         let next_tree = copy_tree(tree, nodes, tree.root_area, tree.has_root_area, tree.layout_passes, tree.layout_cache_hits, rebuilds, hits, false)
-        Ok(RetainedFrame { tree: next_tree, commands: commands, damage: damage, has_damage: has_damage, full_repaint: full_repaint })
+        match cached_frame_commands(nodes, damage, has_damage, full_repaint):
+            Err(error): Err(error)
+            Ok(commands):
+                Ok(RetainedFrame { tree: next_tree, commands: commands, damage: damage, has_damage: has_damage, full_repaint: full_repaint })
 
 export fn node_count(tree: RetainedTree) -> Int:
     tree.nodes.length
@@ -347,3 +345,33 @@ fn union_damage(current: canvas::Rect, added: canvas::Rect, has_current: Bool) -
         if added.origin.y + added.height > bottom:
             bottom = added.origin.y + added.height
         canvas::rect(left, top, right - left, bottom - top)
+
+fn cached_frame_commands(nodes: [RetainedNode], damage: canvas::Rect, has_damage: Bool, full_repaint: Bool) -> Result<[canvas::DrawCommand], String>:
+    var commands: [canvas::DrawCommand] = []
+    var failure_message = ""
+    var failed = false
+    for node in nodes:
+        var include_node = full_repaint || !has_damage
+        if !include_node && !failed:
+            match rect_intersects(node.widget.bounds, damage):
+                Err(error):
+                    failure_message = error
+                    failed = true
+                Ok(intersects):
+                    include_node = intersects
+        if include_node && !failed:
+            for command in node.cached_commands:
+                commands = list_append_builtin(commands, command)
+    if failed:
+        Err(failure_message)
+    else:
+        Ok(commands)
+
+fn rect_intersects(first: canvas::Rect, second: canvas::Rect) -> Result<Bool, String>:
+    match geometry::rect_edges(first):
+        Err(error): Err("invalid retained widget bounds: {error}")
+        Ok(first_edges):
+            match geometry::rect_edges(second):
+                Err(error): Err("invalid retained damage bounds: {error}")
+                Ok(second_edges):
+                    Ok(first_edges.left < second_edges.right && first_edges.right > second_edges.left && first_edges.top < second_edges.bottom && first_edges.bottom > second_edges.top)

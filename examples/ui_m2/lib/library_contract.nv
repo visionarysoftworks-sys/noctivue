@@ -667,18 +667,30 @@ main():
             tree = next
         Err(message):
             assert(false, "retained child should be added after its parent: {message}")
+    match retained.add_node(
+    tree,
+    3,
+    1,
+    gui_widget.button(bounds, "Other"),
+    layout_api.horizontal_layout(0, 0),
+    node_constraints,
+):
+        Ok(next):
+            tree = next
+        Err(message):
+            assert(false, "retained sibling should be added after its parent: {message}")
     match retained.resolve_retained_layout(tree, gui_canvas.rect(0, 0, 200, 80)):
         Ok(next):
             tree = next
         Err(message):
             assert(false, "retained layout should resolve: {message}")
-    assert(tree.layout_passes == 2, "initial retained layout should compute root and child")
+    assert(tree.layout_passes == 3, "initial retained layout should compute root and both children")
     match retained.resolve_retained_layout(tree, gui_canvas.rect(0, 0, 200, 80)):
         Ok(next):
             tree = next
         Err(message):
             assert(false, "clean retained layout should resolve from cache: {message}")
-    assert(tree.layout_passes == 2 && tree.layout_cache_hits == 2, "unchanged retained nodes should reuse cached layout")
+    assert(tree.layout_passes == 3 && tree.layout_cache_hits == 3, "unchanged retained nodes should reuse cached layout")
     var retained_command_count = 0
     var retained_full_repaint = false
     var retained_has_damage = false
@@ -690,7 +702,7 @@ main():
             tree = frame.tree
         Err(message):
             assert(false, "retained draw list should build: {message}")
-    assert(tree.draw_rebuilds == 2 && retained_command_count > 0, "initial retained draw list should cache each node")
+    assert(tree.draw_rebuilds == 3 && retained_command_count > 0, "initial retained draw list should cache each node")
     assert(retained_full_repaint && retained_has_damage, "initial retained frame should request full repaint and report damage")
     var cached_frame_has_damage = true
     match retained.build_retained_draw_list(tree):
@@ -699,8 +711,23 @@ main():
             tree = frame.tree
         Err(message):
             assert(false, "cached retained draw list should rebuild: {message}")
-    assert(tree.draw_rebuilds == 2 && tree.draw_cache_hits == 2, "unchanged retained draw commands should be reused")
+    assert(tree.draw_rebuilds == 3 && tree.draw_cache_hits == 3, "unchanged retained draw commands should be reused")
     assert(!cached_frame_has_damage, "clean retained frame should not report damage")
+    match retained.invalidate_subtree(tree, 2, pipeline.paint_dirty()):
+        Ok(next):
+            tree = next
+        Err(message):
+            assert(false, "retained subtree invalidation should find its child: {message}")
+    var partial_command_count = retained_command_count
+    match retained.build_retained_draw_list(tree):
+        Ok(frame):
+            partial_command_count = frame.commands.length
+            assert(!frame.full_repaint && frame.has_damage, "paint-only changes should report bounded damage")
+            tree = frame.tree
+        Err(message):
+            assert(false, "dirty retained subtree should build a partial draw list: {message}")
+    assert(partial_command_count < retained_command_count, "partial redraw should submit only cached nodes intersecting damage")
+    assert(tree.draw_rebuilds == 4, "invalidating one child should rebuild only that child's commands")
     match retained.invalidate_subtree(tree, 1, pipeline.paint_dirty()):
         Ok(next):
             tree = next
@@ -710,18 +737,18 @@ main():
     match retained.build_retained_draw_list(tree):
         Ok(frame):
             dirty_damage_width = frame.damage.width
-            assert(!frame.full_repaint && frame.has_damage, "paint-only changes should report bounded damage")
+            assert(!frame.full_repaint && frame.has_damage, "parent paint changes should report damage")
             tree = frame.tree
         Err(message):
             assert(false, "dirty retained draw commands should rebuild: {message}")
-    assert(tree.draw_rebuilds == 4, "invalidating a parent should invalidate and rebuild its descendants")
+    assert(tree.draw_rebuilds == 7, "invalidating a parent should invalidate and rebuild its descendants")
     assert(dirty_damage_width > 0, "paint-only changes should cover old and new widget bounds")
     match retained.remove_subtree(tree, 2):
         Ok(next):
             tree = next
         Err(message):
             assert(false, "retained subtree removal should find its target: {message}")
-    assert(retained.node_count(tree) == 1 && tree.requires_full_repaint, "removing a retained subtree should remove descendants and request full repaint")
+    assert(retained.node_count(tree) == 2 && tree.requires_full_repaint, "removing a retained subtree should remove only its descendants and request full repaint")
     match retained.build_retained_draw_list(tree):
         Ok(frame):
             assert(frame.full_repaint, "subtree removal must clear the old pixels with a full repaint")

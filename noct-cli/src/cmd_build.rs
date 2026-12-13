@@ -59,6 +59,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
+const ANDROID_TARGET: &str = "aarch64-linux-android";
 
 /// Cargo target cache shared across ALL `noct build` invocations on this
 /// machine: `<temp>/noctivue-target-cache`, unless `NOCT_BUILD_CACHE`
@@ -104,7 +105,9 @@ fn usage() {
     eprintln!("  --emit-nir[=<path>]: write the NIR text dump (.nvir) and stop (no codegen/link)");
     eprintln!("  --emit-object[=<path>]: write a native object and stop (no runtime link)");
     eprintln!("  --freestanding: bare-metal object only (requires x86_64-unknown-none)");
-    eprintln!("  --target <triple>: select the native object or WASM target");
+    eprintln!(
+        "  --target <triple>: select an object/WASM target; aarch64-linux-android builds an APK"
+    );
     eprintln!("  --emit-wasm[=<path>]: emit a WebAssembly module (selects the WASM backend)");
 }
 
@@ -515,6 +518,10 @@ pub fn run(args: &[String]) -> i32 {
         eprintln!("noct build: --emit-nir cannot be combined with -o; use --emit-nir=<path>");
         return 1;
     }
+    if emit_nir.is_some() && target.is_some() {
+        eprintln!("noct build: --emit-nir cannot be combined with --target");
+        return 1;
+    }
     if emit_object.is_some() && emit_wasm.is_some() {
         eprintln!("noct build: --emit-object and --emit-wasm cannot be combined");
         return 1;
@@ -523,10 +530,37 @@ pub fn run(args: &[String]) -> i32 {
         eprintln!("noct build: use the artifact emission flag's path instead of -o");
         return 1;
     }
-    if target.is_some() && emit_object.is_none() && emit_wasm.is_none() {
+    let android_target = target.as_deref() == Some(ANDROID_TARGET);
+    let android_build = android_target && emit_object.is_none() && emit_wasm.is_none();
+    if android_target && emit_wasm.is_some() {
+        eprintln!("noct build: Android APK builds cannot be combined with --emit-wasm");
+        return 1;
+    }
+    if target.is_some() && emit_object.is_none() && emit_wasm.is_none() && !android_build {
         eprintln!("noct build: --target requires --emit-object or --emit-wasm");
         return 1;
     }
+    let android_tools = if android_build {
+        if release
+            && (std::env::var_os("NOCT_ANDROID_KEYSTORE").is_none()
+                || std::env::var_os("NOCT_ANDROID_KEY_ALIAS").is_none()
+                || std::env::var_os("NOCT_ANDROID_KEYSTORE_PASSWORD").is_none())
+        {
+            eprintln!(
+                "noct build: release APK signing requires NOCT_ANDROID_KEYSTORE, NOCT_ANDROID_KEY_ALIAS, and NOCT_ANDROID_KEYSTORE_PASSWORD"
+            );
+            return 1;
+        }
+        match android_sdk_tools() {
+            Ok(tools) => Some(tools),
+            Err(error) => {
+                eprintln!("noct build: {error}");
+                return 1;
+            }
+        }
+    } else {
+        None
+    };
     if frozen && index.is_some() {
         eprintln!(
             "noct build: --frozen cannot be combined with --index because fetching is disabled"
@@ -579,7 +613,11 @@ pub fn run(args: &[String]) -> i32 {
             return 1;
         }
     };
-    let mut shim_plan = match crate::package_shims::prepare(&package_root) {
+    let shim_plan_result = match target.as_deref() {
+        Some(target) => crate::package_shims::prepare_for_target(&package_root, target),
+        None => crate::package_shims::prepare(&package_root),
+    };
+    let mut shim_plan = match shim_plan_result {
         Ok(plan) => plan,
         Err(error) => {
             eprintln!("noct build: {error}");
@@ -876,6 +914,12 @@ pub fn run(args: &[String]) -> i32 {
     }
 
     // ── 3. Shim crate generation ───────────────────────────────────────
+    if android_build && !shim_plan.cxx_sources.is_empty() {
+        eprintln!(
+            "noct build: Android builds currently require C++ shim sources to be prebuilt for `{ANDROID_TARGET}`"
+        );
+        return 1;
+    }
     let mut extra_objects = match compile_cxx_sources(
         &staging,
         &shim_plan.cxx_sources,
@@ -894,24 +938,36 @@ pub fn run(args: &[String]) -> i32 {
         &extra_objects,
         &shim_plan,
         &binary_name,
+        android_build,
     ) {
         eprintln!("noct build: cannot write shim crate: {e}");
         return 1;
     }
-
     // ── 4. Cargo link ──────────────────────────────────────────────────
     // Stdio inherited: a first-time `runtime-native` compile takes a
     // while, and live cargo progress beats a hung-looking silence.
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
     let profile: &[&str] = if release { &["--release"] } else { &[] };
-    let status = std::process::Command::new(&cargo)
+    let mut cargo_command = std::process::Command::new(&cargo);
+    cargo_command
         .arg("build")
         .arg("--quiet")
         .args(profile)
         .current_dir(&staging)
         .env("CARGO_TARGET_DIR", shared_target_dir())
-        .env("CARGO_TERM_COLOR", "never")
-        .status();
+        .env("CARGO_TERM_COLOR", "never");
+    if let Some(tools) = &android_tools {
+        cargo_command
+            .arg("--target")
+            .arg(ANDROID_TARGET)
+            .env("ANDROID_HOME", &tools.sdk_root)
+            .env("ANDROID_SDK_ROOT", &tools.sdk_root)
+            .env("ANDROID_NDK_HOME", &tools.ndk_root)
+            .env("ANDROID_NDK_ROOT", &tools.ndk_root)
+            .env("CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER", &tools.linker)
+            .env("CC_aarch64_linux_android", &tools.linker);
+    }
+    let status = cargo_command.status();
     match status {
         Ok(s) if s.success() => {}
         Ok(s) => {
@@ -922,6 +978,60 @@ pub fn run(args: &[String]) -> i32 {
             eprintln!("noct build: cannot run `{cargo} build`: {e} (is cargo on PATH?)");
             return 1;
         }
+    }
+
+    if android_build {
+        let tools = android_tools
+            .as_ref()
+            .expect("Android SDK tools were validated before compilation");
+        let apk = match package_android_apk(
+            &staging,
+            &binary_name,
+            &package_root,
+            tools,
+            release,
+            &shim_plan.runtime_files,
+        ) {
+            Ok(path) => path,
+            Err(error) => {
+                eprintln!("noct build: {error}");
+                return 1;
+            }
+        };
+        let out_path = match out {
+            Some(output) => ensure_apk_suffix(&PathBuf::from(output)),
+            None => match default_artifact_path(
+                &files,
+                release,
+                ANDROID_TARGET,
+                plan.backend.as_str(),
+                "android-apk",
+                "apk",
+            ) {
+                Ok(path) => path,
+                Err(error) => {
+                    eprintln!("noct build: cannot resolve Android APK path: {error}");
+                    return 1;
+                }
+            },
+        };
+        if let Err(error) = create_artifact_parent(&out_path) {
+            eprintln!("noct build: {error}");
+            return 1;
+        }
+        match std::fs::copy(&apk, &out_path) {
+            Ok(bytes) => println!("Built Android APK {} ({bytes} bytes)", out_path.display()),
+            Err(error) => {
+                eprintln!(
+                    "noct build: cannot copy Android APK {} to {}: {error}",
+                    apk.display(),
+                    out_path.display()
+                );
+                return 1;
+            }
+        }
+        staging_guard.keep = false;
+        return 0;
     }
 
     // ── 5. Deliver the binary ──────────────────────────────────────────
@@ -1028,6 +1138,414 @@ fn ensure_exe_suffix(p: &Path) -> PathBuf {
         Some(_) => p.to_path_buf(),
         None => p.with_extension(std::env::consts::EXE_SUFFIX.trim_start_matches('.')),
     }
+}
+
+fn ensure_apk_suffix(path: &Path) -> PathBuf {
+    if path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("apk"))
+    {
+        path.to_path_buf()
+    } else {
+        path.with_extension("apk")
+    }
+}
+
+struct AndroidSdkTools {
+    sdk_root: PathBuf,
+    ndk_root: PathBuf,
+    linker: PathBuf,
+    aapt2: PathBuf,
+    zipalign: PathBuf,
+    apksigner: PathBuf,
+    android_jar: PathBuf,
+    target_sdk: u32,
+}
+
+fn android_sdk_tools() -> Result<AndroidSdkTools, String> {
+    let sdk_root = std::env::var_os("ANDROID_SDK_ROOT")
+        .or_else(|| std::env::var_os("ANDROID_HOME"))
+        .map(PathBuf::from)
+        .ok_or_else(|| {
+            "Android builds require ANDROID_SDK_ROOT (or ANDROID_HOME) to point to the Android SDK"
+                .to_string()
+        })?;
+    let ndk_root = if let Some(path) =
+        std::env::var_os("ANDROID_NDK_HOME").or_else(|| std::env::var_os("ANDROID_NDK_ROOT"))
+    {
+        PathBuf::from(path)
+    } else {
+        latest_android_directory(&sdk_root.join("ndk"), None)?.1
+    };
+    let host_tag = if cfg!(target_os = "windows") {
+        "windows-x86_64"
+    } else if cfg!(target_os = "macos") {
+        "darwin-x86_64"
+    } else {
+        "linux-x86_64"
+    };
+    let linker_name = if cfg!(windows) {
+        "aarch64-linux-android26-clang.cmd"
+    } else {
+        "aarch64-linux-android26-clang"
+    };
+    let linker = ndk_root
+        .join("toolchains")
+        .join("llvm")
+        .join("prebuilt")
+        .join(host_tag)
+        .join("bin")
+        .join(linker_name);
+    if !linker.is_file() {
+        return Err(format!(
+            "Android NDK linker not found at {}; install a supported NDK or set ANDROID_NDK_HOME",
+            linker.display()
+        ));
+    }
+
+    let (target_sdk, platform_dir) =
+        latest_android_directory(&sdk_root.join("platforms"), Some("android-"))?;
+    let android_jar = platform_dir.join("android.jar");
+    if !android_jar.is_file() {
+        return Err(format!(
+            "Android platform API {target_sdk} is missing {}",
+            android_jar.display()
+        ));
+    }
+    let (_, build_tools) = latest_android_directory(&sdk_root.join("build-tools"), None)?;
+    let aapt2 = android_tool(&build_tools, "aapt2");
+    let zipalign = android_tool(&build_tools, "zipalign");
+    let apksigner = android_tool(&build_tools, "apksigner");
+    for (name, path) in [
+        ("aapt2", &aapt2),
+        ("zipalign", &zipalign),
+        ("apksigner", &apksigner),
+    ] {
+        if !path.is_file() {
+            return Err(format!(
+                "Android build tool `{name}` not found at {}",
+                path.display()
+            ));
+        }
+    }
+    Ok(AndroidSdkTools {
+        sdk_root,
+        ndk_root,
+        linker,
+        aapt2,
+        zipalign,
+        apksigner,
+        android_jar,
+        target_sdk,
+    })
+}
+
+fn latest_android_directory(parent: &Path, prefix: Option<&str>) -> Result<(u32, PathBuf), String> {
+    let entries = std::fs::read_dir(parent).map_err(|error| {
+        format!(
+            "cannot read Android SDK directory {}: {error}",
+            parent.display()
+        )
+    })?;
+    let mut candidates = entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            if !entry.file_type().ok()?.is_dir() {
+                return None;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let version = prefix
+                .and_then(|prefix| name.strip_prefix(prefix))
+                .unwrap_or(&name)
+                .split('.')
+                .next()?
+                .parse::<u32>()
+                .ok()?;
+            Some((version, name, entry.path()))
+        })
+        .collect::<Vec<_>>();
+    candidates.sort_by(|first, second| {
+        numeric_version_key(&first.1).cmp(&numeric_version_key(&second.1))
+    });
+    candidates
+        .pop()
+        .map(|(version, _, path)| (version, path))
+        .ok_or_else(|| format!("no Android SDK component found in {}", parent.display()))
+}
+
+fn numeric_version_key(value: &str) -> Vec<u32> {
+    value
+        .split(|character: char| !character.is_ascii_digit())
+        .filter(|part| !part.is_empty())
+        .filter_map(|part| part.parse().ok())
+        .collect()
+}
+
+fn android_tool(directory: &Path, name: &str) -> PathBuf {
+    let suffix = if cfg!(windows) { ".exe" } else { "" };
+    let candidate = directory.join(format!("{name}{suffix}"));
+    if candidate.is_file() {
+        candidate
+    } else if cfg!(windows) && name == "apksigner" {
+        directory.join("apksigner.bat")
+    } else {
+        candidate
+    }
+}
+
+fn external_command(path: &Path) -> std::process::Command {
+    if cfg!(windows)
+        && path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| {
+                extension.eq_ignore_ascii_case("bat") || extension.eq_ignore_ascii_case("cmd")
+            })
+    {
+        let mut command = std::process::Command::new("cmd");
+        command.arg("/C").arg(path);
+        command
+    } else {
+        std::process::Command::new(path)
+    }
+}
+
+fn run_external(mut command: std::process::Command, description: &str) -> Result<(), String> {
+    let status = command
+        .status()
+        .map_err(|error| format!("cannot run {description}: {error}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("{description} failed (exit {status})"))
+    }
+}
+
+fn android_application_id() -> String {
+    let name = manifest_package()
+        .map(|(name, _)| name)
+        .unwrap_or_else(|| "app".to_string());
+    let mut suffix = name
+        .chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() || character == '_' {
+                character.to_ascii_lowercase()
+            } else {
+                '_'
+            }
+        })
+        .collect::<String>();
+    if suffix
+        .chars()
+        .next()
+        .map_or(true, |character| !character.is_ascii_alphabetic())
+    {
+        suffix.insert_str(0, "app_");
+    }
+    format!("org.noctivue.{suffix}")
+}
+
+fn android_debug_keystore() -> Result<PathBuf, String> {
+    let home = std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+        .ok_or_else(|| {
+            "cannot locate the user home directory for the Android debug key".to_string()
+        })?;
+    let keystore = home.join(".android").join("debug.keystore");
+    if !keystore.is_file() {
+        let parent = keystore
+            .parent()
+            .ok_or_else(|| "cannot resolve Android debug keystore directory".to_string())?;
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("cannot create {}: {error}", parent.display()))?;
+        let mut command = std::process::Command::new("keytool");
+        command
+            .arg("-genkeypair")
+            .arg("-v")
+            .arg("-keystore")
+            .arg(&keystore)
+            .arg("-storepass")
+            .arg("android")
+            .arg("-alias")
+            .arg("androiddebugkey")
+            .arg("-keypass")
+            .arg("android")
+            .arg("-keyalg")
+            .arg("RSA")
+            .arg("-keysize")
+            .arg("2048")
+            .arg("-validity")
+            .arg("10000")
+            .arg("-dname")
+            .arg("CN=Android Debug,O=Android,C=US")
+            .arg("-noprompt");
+        run_external(command, "Android debug keystore generation")?;
+    }
+    Ok(keystore)
+}
+
+fn package_android_apk(
+    staging: &Path,
+    binary_name: &str,
+    project_root: &Path,
+    tools: &AndroidSdkTools,
+    release: bool,
+    runtime_files: &[crate::package_shims::RuntimeFile],
+) -> Result<PathBuf, String> {
+    let build_profile = if release { "release" } else { "debug" };
+    let library_name = format!("lib{binary_name}.so");
+    let built_library = shared_target_dir()
+        .join(ANDROID_TARGET)
+        .join(build_profile)
+        .join(&library_name);
+    if !built_library.is_file() {
+        return Err(format!(
+            "Android shared library was not produced at {}",
+            built_library.display()
+        ));
+    }
+    let manifest = staging.join("AndroidManifest.xml");
+    let package_id = android_application_id();
+    let manifest_contents = format!(
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n\
+         <manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" package=\"{package_id}\">\n\
+           <uses-sdk android:minSdkVersion=\"26\" android:targetSdkVersion=\"{}\" />\n\
+           <application android:label=\"Noctivue\" android:hasCode=\"false\" android:extractNativeLibs=\"true\" android:theme=\"@android:style/Theme.Material.NoActionBar\">\n\
+             <activity android:name=\"android.app.NativeActivity\" android:configChanges=\"orientation|keyboardHidden|screenSize|smallestScreenSize|screenLayout|uiMode|density\" android:exported=\"true\" android:windowSoftInputMode=\"adjustResize\">\n\
+               <meta-data android:name=\"android.app.lib_name\" android:value=\"{}\" />\n\
+               <intent-filter>\n\
+                 <action android:name=\"android.intent.action.MAIN\" />\n\
+                 <category android:name=\"android.intent.category.LAUNCHER\" />\n\
+               </intent-filter>\n\
+             </activity>\n\
+           </application>\n\
+         </manifest>\n",
+        tools.target_sdk,
+        binary_name
+    );
+    std::fs::write(&manifest, manifest_contents)
+        .map_err(|error| format!("cannot write Android manifest: {error}"))?;
+
+    let base_apk = staging.join("base.apk");
+    let mut link = external_command(&tools.aapt2);
+    link.arg("link")
+        .arg("--manifest")
+        .arg(&manifest)
+        .arg("-I")
+        .arg(&tools.android_jar)
+        .arg("--min-sdk-version")
+        .arg("26")
+        .arg("--target-sdk-version")
+        .arg(tools.target_sdk.to_string())
+        .arg("--version-code")
+        .arg("1")
+        .arg("--version-name")
+        .arg("0.0.1")
+        .arg("-o")
+        .arg(&base_apk);
+    let assets = project_root.join("assets");
+    if assets.is_dir() {
+        link.arg("-A").arg(&assets);
+    }
+    run_external(link, "aapt2 NativeActivity manifest packaging")?;
+
+    let library_relative = PathBuf::from("lib").join("arm64-v8a").join(&library_name);
+    let mut library_paths = vec![(built_library, library_relative)];
+    for runtime in runtime_files {
+        let name = Path::new(&runtime.name)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .filter(|name| *name == runtime.name)
+            .ok_or_else(|| {
+                format!(
+                    "Android runtime library name `{}` must be a plain filename",
+                    runtime.name
+                )
+            })?;
+        library_paths.push((
+            runtime.source.clone(),
+            PathBuf::from("lib").join("arm64-v8a").join(name),
+        ));
+    }
+    let mut apk_library_paths = Vec::new();
+    for (source, relative) in library_paths {
+        let destination = staging.join(&relative);
+        let parent = destination
+            .parent()
+            .ok_or_else(|| "cannot resolve Android library staging directory".to_string())?;
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("cannot create Android library staging directory: {error}"))?;
+        std::fs::copy(&source, &destination).map_err(|error| {
+            format!(
+                "cannot stage Android shared library {}: {error}",
+                source.display()
+            )
+        })?;
+        apk_library_paths.push(relative);
+    }
+    let jar = std::env::var_os("JAR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(if cfg!(windows) { "jar.exe" } else { "jar" }));
+    let mut add_library = external_command(&jar);
+    add_library.arg("uf").arg(&base_apk).arg("-C").arg(staging);
+    for path in apk_library_paths {
+        add_library.arg(path.as_os_str());
+    }
+    run_external(add_library, "adding NativeActivity shared library to APK")?;
+
+    let aligned_apk = staging.join("aligned.apk");
+    let mut align = external_command(&tools.zipalign);
+    align
+        .args(["-f", "-p", "4"])
+        .arg(&base_apk)
+        .arg(&aligned_apk);
+    run_external(align, "Android APK alignment")?;
+
+    let signed_apk = staging.join("signed.apk");
+    let mut sign = external_command(&tools.apksigner);
+    sign.arg("sign");
+    if release {
+        let keystore = std::env::var_os("NOCT_ANDROID_KEYSTORE")
+            .map(PathBuf::from)
+            .ok_or_else(|| "release APK signing requires NOCT_ANDROID_KEYSTORE".to_string())?;
+        let alias = std::env::var("NOCT_ANDROID_KEY_ALIAS")
+            .map_err(|_| "release APK signing requires NOCT_ANDROID_KEY_ALIAS".to_string())?;
+        if std::env::var_os("NOCT_ANDROID_KEYSTORE_PASSWORD").is_none() {
+            return Err(
+                "release APK signing requires NOCT_ANDROID_KEYSTORE_PASSWORD in the environment"
+                    .to_string(),
+            );
+        }
+        sign.arg("--ks")
+            .arg(keystore)
+            .arg("--ks-key-alias")
+            .arg(alias)
+            .arg("--ks-pass")
+            .arg("env:NOCT_ANDROID_KEYSTORE_PASSWORD")
+            .arg("--key-pass")
+            .arg(if std::env::var_os("NOCT_ANDROID_KEY_PASSWORD").is_some() {
+                "env:NOCT_ANDROID_KEY_PASSWORD"
+            } else {
+                "env:NOCT_ANDROID_KEYSTORE_PASSWORD"
+            });
+    } else {
+        sign.arg("--ks")
+            .arg(android_debug_keystore()?)
+            .arg("--ks-key-alias")
+            .arg("androiddebugkey")
+            .arg("--ks-pass")
+            .arg("pass:android")
+            .arg("--key-pass")
+            .arg("pass:android");
+    }
+    sign.arg("--out").arg(&signed_apk).arg(&aligned_apk);
+    run_external(sign, "Android APK signing")?;
+    let mut verify = external_command(&tools.apksigner);
+    verify.arg("verify").arg("--verbose").arg(&signed_apk);
+    run_external(verify, "Android APK signature verification")?;
+    Ok(signed_apk)
 }
 
 struct BuildStaging {
@@ -1254,6 +1772,7 @@ fn write_shim(
     extra_objects: &[PathBuf],
     plan: &crate::package_shims::NativeShimPlan,
     binary_name: &str,
+    android: bool,
 ) -> std::io::Result<()> {
     let runtime_dir = runtime_native_dir();
     // TOML needs `\\` on Windows — `to_string_lossy` gives single
@@ -1270,15 +1789,21 @@ fn write_shim(
             "runtime-native path is not representable as UTF-8 for Cargo.toml",
         )
     })?;
+    let lib_section = if android {
+        "[lib]\ncrate-type = [\"cdylib\"]\n\n"
+    } else {
+        ""
+    };
     let manifest = format!(
-        "[package]\nname = {}\nversion = \"0.0.0\"\nedition = \"2021\"\n\n[dependencies]\nruntime-native = {{ path = {}{wasm_features} }}\n",
+        "[package]\nname = {}\nversion = \"0.0.0\"\nedition = \"2021\"\n\n{lib_section}[dependencies]\nruntime-native = {{ path = {}{wasm_features} }}\n",
         toml_basic_string(binary_name),
         toml_basic_string(runtime_dir_text),
     );
     let mut f = std::fs::File::create(staging.join("Cargo.toml"))?;
     f.write_all(manifest.as_bytes())?;
 
-    let mut f = std::fs::File::create(staging.join("src").join("main.rs"))?;
+    let source_file = if android { "lib.rs" } else { "main.rs" };
+    let mut f = std::fs::File::create(staging.join("src").join(source_file))?;
     f.write_all(
         b"// GENERATED by `noct build` - do not edit.\n\
           extern \"C\" { fn noctivue_main(); }\n",
@@ -1294,13 +1819,31 @@ fn write_shim(
     for (symbol, _, _) in compiler::backends::cranelift::abi::RUNTIME_IMPORTS.iter() {
         writeln!(f, "    RuntimeRoot(runtime_native::{symbol} as *const ()),")?;
     }
-    f.write_all(
-        b"];\n\
-          fn main() {\n\
-              std::hint::black_box(&ROOT_RUNTIME);\n\
-              unsafe { noctivue_main() };\n\
-          }\n",
-    )?;
+    if android {
+        f.write_all(
+            b"];\n\
+              #[no_mangle]\n\
+              pub fn android_main(app: runtime_native::gui_native::AndroidApp) {\n\
+                  std::hint::black_box(&ROOT_RUNTIME);\n\
+                  if let Err(error) = runtime_native::gui_native::set_android_app(app) {\n\
+                      eprintln!(\"Noctivue Android startup failed ({error})\");\n\
+                      return;\n\
+                  }\n\
+                  unsafe { noctivue_main() };\n\
+                  if let Err(error) = runtime_native::gui_native::clear_android_app() {\n\
+                      eprintln!(\"Noctivue Android cleanup failed ({error})\");\n\
+                  }\n\
+              }\n",
+        )?;
+    } else {
+        f.write_all(
+            b"];\n\
+              fn main() {\n\
+                  std::hint::black_box(&ROOT_RUNTIME);\n\
+                  unsafe { noctivue_main() };\n\
+              }\n",
+        )?;
+    }
     for binding in plan.wasm_rust.iter().chain(&plan.foreign_rust) {
         f.write_all(binding.as_bytes())?;
     }
@@ -1529,6 +2072,7 @@ mod tests {
             std::slice::from_ref(&cxx),
             &crate::package_shims::NativeShimPlan::default(),
             "noctivue_shim_test",
+            false,
         )
         .unwrap();
         let script = std::fs::read_to_string(staging.join("build.rs")).unwrap();
@@ -1545,5 +2089,46 @@ mod tests {
             );
         }
         std::fs::remove_dir_all(staging).unwrap();
+    }
+
+    #[test]
+    fn generated_android_shim_exports_native_activity_entrypoint() {
+        let id = COUNTER.fetch_add(1, Ordering::SeqCst);
+        let staging = std::env::temp_dir().join(format!(
+            "noctivue-android-shim-test-{}-{id}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(staging.join("src")).unwrap();
+        write_shim(
+            &staging,
+            &staging.join("module.o"),
+            &[],
+            &crate::package_shims::NativeShimPlan::default(),
+            "noctivue_android_test",
+            true,
+        )
+        .unwrap();
+        let manifest = std::fs::read_to_string(staging.join("Cargo.toml")).unwrap();
+        assert!(manifest.contains("crate-type = [\"cdylib\"]"));
+        let library = std::fs::read_to_string(staging.join("src").join("lib.rs")).unwrap();
+        assert!(library.contains("pub fn android_main("));
+        assert!(library.contains("runtime_native::gui_native::set_android_app(app)"));
+        std::fs::remove_dir_all(staging).unwrap();
+    }
+
+    #[test]
+    fn android_apk_output_gets_an_apk_suffix() {
+        assert_eq!(
+            ensure_apk_suffix(Path::new("dist/mobile")),
+            PathBuf::from("dist/mobile.apk")
+        );
+        assert_eq!(
+            ensure_apk_suffix(Path::new("dist/mobile.APK")),
+            PathBuf::from("dist/mobile.APK")
+        );
+        assert_eq!(
+            ensure_apk_suffix(Path::new("dist/mobile.bin")),
+            PathBuf::from("dist/mobile.apk")
+        );
     }
 }

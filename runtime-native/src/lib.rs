@@ -36,6 +36,8 @@ use std::slice;
 use std::str;
 
 pub mod foreign_runtime;
+#[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
+pub mod gui_native;
 #[cfg(windows)]
 pub mod gui_windows;
 #[cfg(feature = "wasm")]
