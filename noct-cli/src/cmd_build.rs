@@ -2059,12 +2059,28 @@ fn write_shim(
     for (symbol, _, _) in compiler::backends::cranelift::abi::RUNTIME_IMPORTS.iter() {
         writeln!(f, "    RuntimeRoot(runtime_native::{symbol} as *const ()),")?;
     }
+    f.write_all(
+        b"];\n\
+          #[cfg(windows)]\n\
+          #[used]\n\
+          static ROOT_GUI_RUNTIME: [RuntimeRoot; 2] = [\n\
+              RuntimeRoot(runtime_native::gui_windows::noctivue_gui_wait_message_timeout as *const ()),\n\
+              RuntimeRoot(runtime_native::gui_windows::noctivue_gui_monotonic_time_ms as *const ()),\n\
+          ];\n\
+          #[cfg(any(target_os = \"android\", target_os = \"linux\", target_os = \"macos\"))]\n\
+          #[used]\n\
+          static ROOT_GUI_RUNTIME: [RuntimeRoot; 2] = [\n\
+              RuntimeRoot(runtime_native::gui_native::noctivue_gui_wait_message_timeout as *const ()),\n\
+              RuntimeRoot(runtime_native::gui_native::noctivue_gui_monotonic_time_ms as *const ()),\n\
+          ];\n",
+    )?;
     if android {
         f.write_all(
-            b"];\n\
-              #[no_mangle]\n\
+            b"#[no_mangle]\n\
               pub fn android_main(app: runtime_native::gui_native::AndroidApp) {\n\
                   std::hint::black_box(&ROOT_RUNTIME);\n\
+                #[cfg(any(windows, target_os = \"android\", target_os = \"linux\", target_os = \"macos\"))]\n\
+                std::hint::black_box(&ROOT_GUI_RUNTIME);\n\
                   if let Err(error) = runtime_native::gui_native::set_android_app(app) {\n\
                       eprintln!(\"Noctivue Android startup failed ({error})\");\n\
                       return;\n\
@@ -2077,9 +2093,10 @@ fn write_shim(
         )?;
     } else {
         f.write_all(
-            b"];\n\
-              fn main() {\n\
+            b"fn main() {\n\
                   std::hint::black_box(&ROOT_RUNTIME);\n\
+                  #[cfg(any(windows, target_os = \"android\", target_os = \"linux\", target_os = \"macos\"))]\n\
+                  std::hint::black_box(&ROOT_GUI_RUNTIME);\n\
                   unsafe { noctivue_main() };\n\
               }\n",
         )?;
@@ -2356,6 +2373,13 @@ mod tests {
                 "missing runtime link root for {symbol}"
             );
         }
+        assert!(main.contains(
+            "RuntimeRoot(runtime_native::gui_windows::noctivue_gui_wait_message_timeout as *const ()),"
+        ));
+        assert!(main.contains(
+            "RuntimeRoot(runtime_native::gui_native::noctivue_gui_monotonic_time_ms as *const ()),"
+        ));
+        assert!(main.contains("std::hint::black_box(&ROOT_GUI_RUNTIME);"));
         std::fs::remove_dir_all(staging).unwrap();
     }
 

@@ -748,6 +748,13 @@ fn print_function_decl(
     with_fn: bool,
     suffix: &str,
 ) -> Vec<String> {
+    let abi_prefix = if let Some(abi) = &f.extern_abi {
+        format!("extern \"{abi}\" ")
+    } else if f.is_c_abi_export {
+        "extern \"C\" export ".to_string()
+    } else {
+        String::new()
+    };
     let expr_body = matches!(f.body, FunctionBody::Expr(_));
     let kw = if with_fn || expr_body { "fn " } else { "" };
     let parens = if !with_fn && !expr_body && f.params.is_empty() {
@@ -756,12 +763,17 @@ fn print_function_decl(
         format!("({})", print_params(&f.params))
     };
     let mut head = format!(
-        "{kw}{}{}{parens}",
+        "{abi_prefix}{kw}{}{}{parens}",
         f.name,
         print_generics(&f.generic_params)
     );
     if let Some(t) = &f.return_ty {
         head.push_str(&format!(" -> {}", print_type(t)));
+    }
+    if f.extern_abi.is_some() {
+        let mut lines = vec![indent_lines(&head, level)];
+        append_suffix(&mut lines, suffix);
+        return lines;
     }
     match &f.body {
         // Single-expression bodies stay inline (`f(x): x`) — block vs
@@ -1832,6 +1844,13 @@ mod tests {
     #[test]
     fn v2_export_single_keyword_and_indent() {
         let src = "export fn f() -> String:\n    \"hi\"\n";
+        let out = format_v2(src).expect("format");
+        assert_eq!(out, src);
+    }
+
+    #[test]
+    fn v2_preserves_extern_c_imports() {
+        let src = "extern \"C\" fn native_probe(value: Int32) -> Int32\n\nmain():\n    let value = native_probe(1)\n";
         let out = format_v2(src).expect("format");
         assert_eq!(out, src);
     }

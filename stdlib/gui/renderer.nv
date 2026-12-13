@@ -71,7 +71,7 @@ fn build_widget_commands(widget: widget_api::Widget, position: canvas::Point) ->
     commands,
     FillRect(canvas::rect(marker_x, marker_y, marker_width, marker_height), marker_color),
 )
-    if widget.state.selected_index >= 0:
+    if is_tab_role(widget.role) && widget.state.selected_index >= 0:
         let selection_width = widget.bounds.width
         let selection_y = widget.bounds.origin.y + widget.bounds.height - 1
         commands = list_append_builtin(
@@ -79,7 +79,7 @@ fn build_widget_commands(widget: widget_api::Widget, position: canvas::Point) ->
     FillRect(canvas::rect(widget.bounds.origin.x, selection_y, selection_width, 1), foreground),
 )
     else:
-        if widget.state.checked:
+        if widget.state.selected_index >= 0 || widget.state.checked:
             let selection_width = min_int(6, widget.bounds.width)
             let selection_y = widget.bounds.origin.y + widget.bounds.height - 1
             commands = list_append_builtin(
@@ -191,6 +191,11 @@ fn is_toggle_role(role: widget_api::AccessibilityRole) -> Bool:
 fn is_switch_role(role: widget_api::AccessibilityRole) -> Bool:
     match role:
         SwitchRole: true
+        _: false
+
+fn is_tab_role(role: widget_api::AccessibilityRole) -> Bool:
+    match role:
+        TabRole: true
         _: false
 
 fn display_text(widget: widget_api::Widget) -> String:

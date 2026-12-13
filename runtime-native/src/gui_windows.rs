@@ -5,7 +5,7 @@ use std::ffi::{c_void, CStr};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{GetLastError, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
@@ -29,14 +29,15 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect,
     GetWindowTextLengthW, GetWindowTextW, IsDialogMessageW, IsWindow, LoadCursorW, LoadIconW,
-    LoadImageW, PeekMessageW, PostQuitMessage, RegisterClassW, SetWindowPos, ShowWindow,
-    TranslateMessage, WaitMessage, BS_PUSHBUTTON, CS_HREDRAW, CS_VREDRAW, EN_CHANGE,
-    ES_AUTOHSCROLL, HICON, IDC_ARROW, IDI_APPLICATION, IMAGE_ICON, LR_DEFAULTSIZE, LR_LOADFROMFILE,
-    MSG, PM_REMOVE, SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE, SW_SHOW, WM_CAPTURECHANGED, WM_CHAR,
-    WM_COMMAND, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_IME_COMPOSITION, WM_KEYDOWN, WM_KEYUP,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_PAINT, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SIZE, WNDCLASSW, WS_BORDER, WS_CHILD,
-    WS_EX_CONTROLPARENT, WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VISIBLE,
+    LoadImageW, MsgWaitForMultipleObjectsEx, PeekMessageW, PostQuitMessage, RegisterClassW,
+    SetWindowPos, ShowWindow, TranslateMessage, WaitMessage, BS_PUSHBUTTON, CS_HREDRAW, CS_VREDRAW,
+    EN_CHANGE, ES_AUTOHSCROLL, HICON, IDC_ARROW, IDI_APPLICATION, IMAGE_ICON, LR_DEFAULTSIZE,
+    LR_LOADFROMFILE, MSG, MWMO_INPUTAVAILABLE, PM_REMOVE, QS_ALLINPUT, SWP_NOACTIVATE,
+    SWP_NOZORDER, SW_HIDE, SW_SHOW, WM_CAPTURECHANGED, WM_CHAR, WM_COMMAND, WM_DESTROY,
+    WM_DPICHANGED, WM_ERASEBKGND, WM_IME_COMPOSITION, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_QUIT,
+    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SIZE, WNDCLASSW, WS_BORDER, WS_CHILD, WS_EX_CONTROLPARENT,
+    WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VISIBLE,
 };
 
 const ERROR_INVALID_PARAMETER: i32 = 87;
@@ -46,6 +47,7 @@ const ERROR_EVENT_QUEUE_OVERFLOW: i32 = 1816;
 const MAX_PENDING_EVENTS: usize = 4096;
 const ERROR_NOT_SUPPORTED: i32 = 50;
 static WINDOW_ICON: OnceLock<usize> = OnceLock::new();
+static GUI_EPOCH: OnceLock<Instant> = OnceLock::new();
 
 #[repr(C)]
 struct GdiplusStartupInput {
@@ -2356,6 +2358,43 @@ pub unsafe extern "C" fn noctivue_gui_wait_message() -> i32 {
     } else {
         0
     }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn noctivue_gui_wait_message_timeout(timeout_ms: i64) -> i32 {
+    if !(0..=1000).contains(&timeout_ms) {
+        return -ERROR_INVALID_PARAMETER;
+    }
+    let is_open = match window_state().lock() {
+        Ok(guard) => guard.as_ref().is_some_and(|state| state.open),
+        Err(_) => return -ERROR_INVALID_STATE,
+    };
+    if !is_open {
+        return -ERROR_INVALID_STATE;
+    }
+    match MsgWaitForMultipleObjectsEx(
+        0,
+        std::ptr::null(),
+        timeout_ms as u32,
+        QS_ALLINPUT,
+        MWMO_INPUTAVAILABLE,
+    ) {
+        0 | 258 => 0,
+        u32::MAX => {
+            let error = GetLastError() as i32;
+            -if error == 0 {
+                ERROR_INVALID_STATE
+            } else {
+                error
+            }
+        }
+        _ => -ERROR_INVALID_STATE,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn noctivue_gui_monotonic_time_ms() -> i64 {
+    GUI_EPOCH.get_or_init(Instant::now).elapsed().as_millis() as i64
 }
 
 #[no_mangle]

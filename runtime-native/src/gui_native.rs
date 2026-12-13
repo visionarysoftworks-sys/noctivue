@@ -2,6 +2,8 @@
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
+#[cfg(target_os = "android")]
+use std::ffi::c_void;
 use std::ffi::CStr;
 #[cfg(target_os = "android")]
 use std::ffi::CString;
@@ -9,6 +11,8 @@ use std::ffi::CString;
 use std::io::Read;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
+#[cfg(target_os = "android")]
+use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -54,6 +58,36 @@ const EVENT_POINTER_DOWN: i32 = 21;
 const EVENT_POINTER_UP: i32 = 22;
 const EVENT_POINTER_CANCELLED: i32 = 23;
 const EVENT_POINTER_WHEEL: i32 = 24;
+
+static GUI_EPOCH: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+
+#[cfg(target_os = "android")]
+#[repr(C)]
+struct AChoreographer {
+    _private: [u8; 0],
+}
+
+#[cfg(target_os = "android")]
+#[link(name = "android")]
+extern "C" {
+    fn AChoreographer_getInstance() -> *mut AChoreographer;
+    fn AChoreographer_postFrameCallback(
+        choreographer: *mut AChoreographer,
+        callback: unsafe extern "C" fn(i64, *mut c_void),
+        data: *mut c_void,
+    );
+}
+
+#[cfg(target_os = "android")]
+static CHOREOGRAPHER_CALLBACK_PENDING: AtomicBool = AtomicBool::new(false);
+#[cfg(target_os = "android")]
+static CHOREOGRAPHER_FRAME_READY: AtomicBool = AtomicBool::new(false);
+
+#[cfg(target_os = "android")]
+unsafe extern "C" fn choreographer_frame_callback(_frame_time_ns: i64, _data: *mut c_void) {
+    CHOREOGRAPHER_FRAME_READY.store(true, Ordering::Release);
+    CHOREOGRAPHER_CALLBACK_PENDING.store(false, Ordering::Release);
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Color(u8, u8, u8);
@@ -137,12 +171,12 @@ impl NativeEvent {
     }
 }
 
-#[derive(Clone)]
 struct FontResource {
     font: Font,
     size: f32,
     weight_delta: i16,
     synthetic_italic: bool,
+    glyph_cache: RefCell<HashMap<(u32, char), (fontdue::Metrics, Vec<u8>)>>,
 }
 
 #[derive(Clone)]
@@ -174,6 +208,8 @@ struct App {
     window: Arc<Window>,
     _context: Context<Arc<Window>>,
     surface: Option<Surface<Arc<Window>, Arc<Window>>>,
+    surface_dimensions: Option<(u32, u32)>,
+    backing_pixels: Vec<u32>,
     background: Color,
     commands: Vec<DrawCommand>,
     clip_depth: usize,
@@ -562,7 +598,7 @@ fn text_caret_x(control: &Control, font: &FontResource, scale: f64) -> i64 {
 
 fn set_caret_from_x(app: &mut App, id: i32, x: i32) {
     let scale = app.window.scale_factor();
-    let Some(font) = app.fonts.get(&app.default_font).cloned() else {
+    let Some(font) = app.fonts.get(&app.default_font) else {
         return;
     };
     if let Some((_, control)) = app.controls.iter_mut().find(|(control_id, control)| {
@@ -889,6 +925,48 @@ fn pump(state: &mut WindowState, timeout: Option<Duration>) {
     }
 }
 
+#[cfg(target_os = "android")]
+fn post_android_frame_callback() -> bool {
+    let choreographer = unsafe { AChoreographer_getInstance() };
+    if choreographer.is_null() {
+        return false;
+    }
+    if CHOREOGRAPHER_CALLBACK_PENDING
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_ok()
+    {
+        CHOREOGRAPHER_FRAME_READY.store(false, Ordering::Release);
+        unsafe {
+            AChoreographer_postFrameCallback(
+                choreographer,
+                choreographer_frame_callback,
+                std::ptr::null_mut(),
+            );
+        }
+    }
+    true
+}
+
+fn pump_until_frame_or_timeout(state: &mut WindowState, timeout: Duration) {
+    #[cfg(target_os = "android")]
+    if post_android_frame_callback() {
+        let deadline = Instant::now() + timeout;
+        while state.app.events.is_empty()
+            && state.app.open
+            && !CHOREOGRAPHER_FRAME_READY.load(Ordering::Acquire)
+        {
+            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                break;
+            };
+            pump(state, Some(remaining.min(Duration::from_millis(8))));
+        }
+        CHOREOGRAPHER_FRAME_READY.store(false, Ordering::Release);
+        return;
+    }
+
+    pump(state, Some(timeout));
+}
+
 fn close_app(app: &mut App) {
     if app.open {
         app.open = false;
@@ -952,6 +1030,7 @@ fn load_font_from_database(
         size: size as f32,
         weight_delta,
         synthetic_italic,
+        glyph_cache: RefCell::new(HashMap::new()),
     })
 }
 
@@ -1047,10 +1126,15 @@ fn materialize_android_asset(path: &str) -> Result<PathBuf, i32> {
         };
     }
     let asset_name = CString::new(path).map_err(|_| ERROR_INVALID_PARAMETER)?;
-    let mut asset = app
-        .asset_manager()
-        .open(&asset_name)
-        .ok_or(ERROR_NOT_FOUND)?;
+    let asset_manager = app.asset_manager();
+    let mut asset = match asset_manager.open(&asset_name) {
+        Some(asset) => asset,
+        None => {
+            let native_path = path.replace('/', "\\");
+            let native_name = CString::new(native_path).map_err(|_| ERROR_INVALID_PARAMETER)?;
+            asset_manager.open(&native_name).ok_or(ERROR_NOT_FOUND)?
+        }
+    };
     let mut contents = Vec::new();
     asset
         .by_ref()
@@ -1136,6 +1220,8 @@ fn open_app(title: &str, width: i64, height: i64) -> Result<WindowState, i32> {
         window,
         _context: context,
         surface: Some(surface),
+        surface_dimensions: None,
+        backing_pixels: Vec::new(),
         background: Color(0, 0, 0),
         commands: Vec::new(),
         clip_depth: 0,
@@ -1310,25 +1396,38 @@ fn rasterize(app: &mut App) -> Result<(), i32> {
     let Some(height) = NonZeroU32::new(size.height) else {
         return Err(ERROR_INVALID_PARAMETER);
     };
+    let dimensions_changed = app.surface_dimensions != Some((size.width, size.height));
     let surface = app.surface.as_mut().ok_or(ERROR_INVALID_STATE)?;
-    surface.resize(width, height).map_err(|_| ERROR_IO)?;
+    if dimensions_changed {
+        surface.resize(width, height).map_err(|_| ERROR_IO)?;
+        app.surface_dimensions = Some((size.width, size.height));
+    }
     let scale = app.window.scale_factor();
     let pixel_width = size.width as usize;
     let pixel_height = size.height as usize;
-    let commands = app.commands.clone();
-    let images = app.images.clone();
-    let controls = app.controls.clone();
+    let commands = &app.commands;
+    let images = &app.images;
+    let controls = &app.controls;
     let background = app.background;
-    let redraw_region =
+    let redraw_region = if dimensions_changed {
+        None
+    } else {
         app.redraw_region
-            .unwrap_or((0, 0, app.logical_width as i64, app.logical_height as i64));
+    };
+    let redraw_bounds =
+        redraw_region.unwrap_or((0, 0, app.logical_width as i64, app.logical_height as i64));
     let default_font = app.default_font;
-    let fonts = app.fonts.clone();
-    let mut buffer = surface.buffer_mut().map_err(|_| ERROR_IO)?;
-    let pixels = &mut *buffer;
+    let focused_control = app.focused_control;
+    let logical_width = app.logical_width as i64;
+    let logical_height = app.logical_height as i64;
+    let fonts = &app.fonts;
     let packed =
         (u32::from(background.0) << 16) | (u32::from(background.1) << 8) | u32::from(background.2);
-    if app.redraw_region.is_none() {
+    if dimensions_changed {
+        app.backing_pixels.resize(pixel_width * pixel_height, 0);
+    }
+    let pixels = &mut app.backing_pixels;
+    if redraw_region.is_none() {
         pixels.fill(packed);
     } else {
         fill_rect(
@@ -1336,23 +1435,20 @@ fn rasterize(app: &mut App) -> Result<(), i32> {
             pixel_width,
             pixel_height,
             scale,
-            redraw_region,
-            (0, 0, app.logical_width as i64, app.logical_height as i64),
+            redraw_bounds,
+            (0, 0, logical_width, logical_height),
             background,
         );
     }
-    let viewport = (0, 0, app.logical_width as i64, app.logical_height as i64);
-    let mut clip_stack = vec![intersect_rect(viewport, redraw_region).unwrap_or((0, 0, 0, 0))];
+    let viewport = (0, 0, logical_width, logical_height);
+    let mut clip_stack = vec![intersect_rect(viewport, redraw_bounds).unwrap_or((0, 0, 0, 0))];
     for command in commands {
-        let clip = *clip_stack.last().unwrap_or(&(
-            0,
-            0,
-            app.logical_width as i64,
-            app.logical_height as i64,
-        ));
+        let clip = *clip_stack
+            .last()
+            .unwrap_or(&(0, 0, logical_width, logical_height));
         match command {
             DrawCommand::PushClip(x, y, width, height) => {
-                let next = intersect_rect((x, y, width, height), clip).unwrap_or((0, 0, 0, 0));
+                let next = intersect_rect((*x, *y, *width, *height), clip).unwrap_or((0, 0, 0, 0));
                 clip_stack.push(next);
             }
             DrawCommand::PopClip => {
@@ -1365,35 +1461,35 @@ fn rasterize(app: &mut App) -> Result<(), i32> {
                 pixel_width,
                 pixel_height,
                 scale,
-                (x, y, width, height),
+                (*x, *y, *width, *height),
                 clip,
-                color,
+                *color,
             ),
             DrawCommand::Image(x, y, width, height, id) => {
-                if let Some(image) = images.get(&id) {
+                if let Some(image) = images.get(id) {
                     draw_image(
                         pixels,
                         pixel_width,
                         pixel_height,
                         scale,
-                        (x, y, width, height),
+                        (*x, *y, *width, *height),
                         clip,
                         image,
                     );
                 }
             }
             DrawCommand::Text(x, y, text, color, font_id) => {
-                let id = font_id.unwrap_or(default_font);
+                let id = (*font_id).unwrap_or(default_font);
                 if let Some(font) = fonts.get(&id) {
                     draw_text_pixels(
                         pixels,
                         pixel_width,
                         pixel_height,
                         scale,
-                        x,
-                        y,
-                        &text,
-                        color,
+                        *x,
+                        *y,
+                        text,
+                        *color,
                         font,
                         clip,
                     );
@@ -1407,7 +1503,7 @@ fn rasterize(app: &mut App) -> Result<(), i32> {
         }
         let control_clip = intersect_rect(
             (control.x, control.y, control.width, control.height),
-            redraw_region,
+            redraw_bounds,
         )
         .unwrap_or((0, 0, 0, 0));
         let fill = if control.enabled {
@@ -1455,7 +1551,7 @@ fn rasterize(app: &mut App) -> Result<(), i32> {
                 control_clip,
             );
             if control.text_input
-                && app.focused_control == Some(control_id)
+                && focused_control == Some(*control_id)
                 && (control.composition.is_empty() || control.composition_cursor.is_some())
             {
                 if !control.composition.is_empty() {
@@ -1495,6 +1591,8 @@ fn rasterize(app: &mut App) -> Result<(), i32> {
             }
         }
     }
+    let mut buffer = surface.buffer_mut().map_err(|_| ERROR_IO)?;
+    buffer.copy_from_slice(pixels.as_slice());
     buffer.present().map_err(|_| ERROR_IO)
 }
 
@@ -1519,43 +1617,54 @@ fn draw_text_pixels(
     } else {
         0
     };
+    let clip_top = (clip.1 as f64 * scale).ceil() as i64;
+    let clip_bottom = ((clip.1 + clip.3) as f64 * scale).ceil() as i64;
+    let mut glyph_cache = font.glyph_cache.borrow_mut();
     for character in text.chars() {
-        let (metrics, bitmap) = font.font.rasterize(character, px_size);
+        let key = (px_size.to_bits(), character);
+        if glyph_cache.len() >= 512 && !glyph_cache.contains_key(&key) {
+            glyph_cache.clear();
+        }
+        let (metrics, bitmap) = glyph_cache
+            .entry(key)
+            .or_insert_with(|| font.font.rasterize(character, px_size));
         let left = pen_x + i64::from(metrics.xmin);
         let top = baseline - i64::from(metrics.height as i32) - i64::from(metrics.ymin);
-        for gy in 0..metrics.height {
-            for gx in 0..metrics.width {
-                let shear = if font.synthetic_italic {
-                    ((metrics.height - gy) as f32 * 0.2).round() as i64
-                } else {
-                    0
-                };
-                let px = left + gx as i64 + shear;
-                let py = top + gy as i64;
-                if py < 0
-                    || py >= pixel_height as i64
-                    || (py as f64 / scale) < clip.1 as f64
-                    || (py as f64 / scale) >= (clip.1 + clip.3) as f64
-                {
-                    continue;
-                }
-                let coverage = (u16::from(bitmap[gy * metrics.width + gx])
-                    * u16::from(255 - lightening)
-                    / 255) as u8;
-                for extra in 0..=embolden {
-                    let styled_px = px + extra;
-                    if styled_px < 0
-                        || styled_px >= pixel_width as i64
-                        || (styled_px as f64 / scale) < clip.0 as f64
-                        || (styled_px as f64 / scale) >= (clip.0 + clip.2) as f64
-                    {
-                        continue;
+        let visible_top = top.max(clip_top).max(0);
+        let visible_bottom = top
+            .saturating_add(metrics.height as i64)
+            .min(clip_bottom)
+            .min(pixel_height as i64);
+        if visible_top < visible_bottom {
+            let first_row = (visible_top - top) as usize;
+            let end_row = (visible_bottom - top) as usize;
+            for gy in first_row..end_row {
+                for gx in 0..metrics.width {
+                    let shear = if font.synthetic_italic {
+                        ((metrics.height - gy) as f32 * 0.2).round() as i64
+                    } else {
+                        0
+                    };
+                    let px = left + gx as i64 + shear;
+                    let py = top + gy as i64;
+                    let coverage = (u16::from(bitmap[gy * metrics.width + gx])
+                        * u16::from(255 - lightening)
+                        / 255) as u8;
+                    for extra in 0..=embolden {
+                        let styled_px = px + extra;
+                        if styled_px < 0
+                            || styled_px >= pixel_width as i64
+                            || (styled_px as f64 / scale) < clip.0 as f64
+                            || (styled_px as f64 / scale) >= (clip.0 + clip.2) as f64
+                        {
+                            continue;
+                        }
+                        blend_pixel(
+                            &mut pixels[py as usize * pixel_width + styled_px as usize],
+                            color,
+                            coverage,
+                        );
                     }
-                    blend_pixel(
-                        &mut pixels[py as usize * pixel_width + styled_px as usize],
-                        color,
-                        coverage,
-                    );
                 }
             }
         }
@@ -1570,6 +1679,7 @@ impl winit::application::ApplicationHandler for App {
             match Surface::new(&self._context, self.window.clone()) {
                 Ok(surface) => {
                     self.surface = Some(surface);
+                    self.surface_dimensions = None;
                     request_redraw(self);
                 }
                 Err(_) => self.event_error = Some(ERROR_IO),
@@ -1581,6 +1691,7 @@ impl winit::application::ApplicationHandler for App {
         #[cfg(target_os = "android")]
         {
             self.surface = None;
+            self.surface_dimensions = None;
             self.redraw_pending = false;
         }
     }
@@ -2168,6 +2279,31 @@ pub unsafe extern "C" fn noctivue_gui_wait_message() -> i32 {
         }
         state.app.event_error.take().map_or(0, |error| -error)
     })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn noctivue_gui_wait_message_timeout(timeout_ms: i64) -> i32 {
+    if !(0..=1000).contains(&timeout_ms) {
+        return -ERROR_INVALID_PARAMETER;
+    }
+    WINDOW.with(|window| {
+        let mut window = match window.try_borrow_mut() {
+            Ok(window) => window,
+            Err(_) => return -ERROR_INVALID_STATE,
+        };
+        let Some(state) = window.as_mut() else {
+            return -ERROR_INVALID_STATE;
+        };
+        if state.app.events.is_empty() && state.app.open {
+            pump_until_frame_or_timeout(state, Duration::from_millis(timeout_ms as u64));
+        }
+        state.app.event_error.take().map_or(0, |error| -error)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn noctivue_gui_monotonic_time_ms() -> i64 {
+    GUI_EPOCH.get_or_init(Instant::now).elapsed().as_millis() as i64
 }
 
 #[no_mangle]

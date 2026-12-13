@@ -1,94 +1,1043 @@
 import @ui
 
-fn draw_metric(x: Int, y: Int, width: Int, label: String, value: String, detail: String) -> Int32:
-    let panel = ui::windows.fill_rect(x, y, width, 146, 34, 39, 48)
-    if panel != 0:
-        return panel
-    let accent = ui::windows.fill_rect(x, y, 4, 146, 90, 160, 255)
-    if accent != 0:
-        return accent
-    let heading = ui::windows.draw_text(x + 16, y + 32, label, 170, 180, 194)
-    if heading != 0:
-        return heading
-    let metric = ui::windows.draw_text(x + 16, y + 74, value, 238, 241, 245)
-    if metric != 0:
-        return metric
-    ui::windows.draw_text(x + 16, y + 112, detail, 110, 205, 155)
+fn styled(widget: ui::widget::Widget, background: ui::canvas::Color, foreground: ui::canvas::Color, border: ui::canvas::Color) -> ui::widget::Widget:
+    let base = widget.style
+    let style = ui::design::WidgetStyle {
+    background: background,
+    foreground: foreground,
+    border: border,
+    padding: base.padding,
+    text_size: 14,
+    corner_radius: 12,
+    elevation: 0,
+    emphasis: base.emphasis,
+    density: base.density,
+    font_family: "sans-serif",
+}
+    ui::widget.with_style(widget, style)
 
-fn render(message: String, refresh_count: Int) -> Int32:
-    let clear = ui::windows.begin_native_frame(ui::theme.dark_theme().background)
-    if clear != 0:
-        return clear
-    let header = ui::windows.fill_rect(0, 0, 400, 104, 29, 34, 43)
-    if header != 0:
-        return header
-    let title = ui::windows.draw_text(24, 42, "Noctivue Operations", 238, 241, 245)
-    if title != 0:
-        return title
-    let subtitle = ui::windows.draw_text(24, 76, "Product metrics  /  Last 30 days", 170, 180, 194)
-    if subtitle != 0:
-        return subtitle
-    let first = draw_metric(20, 124, 174, "Revenue", "$128.4k", "+12.8%")
-    if first != 0:
-        return first
-    let second = draw_metric(206, 124, 174, "Active users", "8,294", "+6.2%")
-    if second != 0:
-        return second
-    let third = draw_metric(20, 286, 174, "Conversion", "4.82%", "+0.4%")
-    if third != 0:
-        return third
-    let fourth = draw_metric(206, 286, 174, "Orders", "1,392", "-2.1%")
-    if fourth != 0:
-        return fourth
-    let action_heading = ui::windows.draw_text(24, 480, "QUICK ACTION", 170, 180, 194)
-    if action_heading != 0:
-        return action_heading
-    let updated = ui::windows.draw_text(24, 620, message, 170, 180, 194)
-    if updated != 0:
-        return updated
-    let counter = ui::windows.draw_text(24, 662, "Refreshes: {refresh_count}", 110, 205, 155)
-    if counter != 0:
-        return counter
-    ui::windows.present()
+fn add_text(commands: [ui::canvas::DrawCommand], x: Int, y: Int, value: String, color: ui::canvas::Color) -> [ui::canvas::DrawCommand]:
+    list_append_builtin(commands, ui::make_text_command(ui::canvas.point(x, y), value, color))
+
+fn add_rect(commands: [ui::canvas::DrawCommand], x: Int, y: Int, width: Int, height: Int, color: ui::canvas::Color) -> [ui::canvas::DrawCommand]:
+    list_append_builtin(
+    commands,
+    ui::make_fill_rect_command(ui::canvas.rect(x, y, width, height), color),
+)
+
+fn add_outline(commands: [ui::canvas::DrawCommand], x: Int, y: Int, width: Int, height: Int, color: ui::canvas::Color) -> [ui::canvas::DrawCommand]:
+    var output = add_rect(commands, x, y, width, 1, color)
+    output = add_rect(output, x, y + height - 1, width, 1, color)
+    output = add_rect(output, x, y, 1, height, color)
+    add_rect(output, x + width - 1, y, 1, height, color)
+
+fn append_widgets(commands: [ui::canvas::DrawCommand], widgets: [ui::widget::Widget]) -> Result<[ui::canvas::DrawCommand], String>:
+    var output = commands; var failure = ""; var has_failure = false
+    for widget in widgets:
+        if !has_failure:
+            match ui::renderer.commands_for_widget(widget):
+                Err(error):
+                    failure = error; has_failure = true
+                Ok(widget_commands):
+                    for command in widget_commands:
+                        output = list_append_builtin(output, command)
+    if has_failure:
+        Err(failure)
+    else:
+        Ok(output)
+
+fn item_name(index: Int) -> String:
+    if index == 0:
+        "ColumnFlex"
+    else:
+        if index == 1:
+            "TextField"
+        else:
+            if index == 2:
+                "GridMatrix"
+            else:
+                if index == 3:
+                    "ToggleSwitch"
+                else:
+                    "ScrollViewport"
+
+fn item_id(index: Int) -> String:
+    if index == 0:
+        "NV-01"
+    else:
+        if index == 1:
+            "NV-02"
+        else:
+            if index == 2:
+                "NV-03"
+            else:
+                if index == 3:
+                    "NV-04"
+                else:
+                    "NV-05"
+
+fn item_category(index: Int) -> String:
+    if index == 1 || index == 3:
+        "input"
+    else:
+        "layout"
+
+fn item_status(index: Int) -> String:
+    if index == 2:
+        "BETA"
+    else:
+        "READY"
+
+fn item_swatch(index: Int, ink: ui::canvas::Color, blue: ui::canvas::Color, green: ui::canvas::Color) -> ui::canvas::Color:
+    if index == 0:
+        ink
+    else:
+        if index == 1:
+            blue
+        else:
+            if index == 2:
+                ui::canvas.rgb(226, 226, 223)
+            else:
+                if index == 3:
+                    green
+                else:
+                    ui::canvas.rgb(51, 51, 51)
+
+fn item_initials(index: Int) -> String:
+    if index == 0:
+        "CF"
+    else:
+        if index == 1:
+            "TF"
+        else:
+            if index == 2:
+                "GM"
+            else:
+                if index == 3:
+                    "TS"
+                else:
+                    "SV"
+
+fn item_initials_color(index: Int, ink: ui::canvas::Color, surface: ui::canvas::Color) -> ui::canvas::Color:
+    if index == 2:
+        ink
+    else:
+        surface
+
+fn item_status_color(index: Int, green: ui::canvas::Color, amber: ui::canvas::Color) -> ui::canvas::Color:
+    if index == 2:
+        amber
+    else:
+        green
+
+fn switch_border(enabled: Bool, ink: ui::canvas::Color, border: ui::canvas::Color) -> ui::canvas::Color:
+    if enabled:
+        ink
+    else:
+        border
+
+fn tab_selection(active_tab: Int, tab: Int) -> Int:
+    if active_tab == tab:
+        0
+    else:
+        -1
+
+fn tab_border(active_tab: Int, tab: Int, border: ui::canvas::Color, background: ui::canvas::Color) -> ui::canvas::Color:
+    if active_tab == tab:
+        border
+    else:
+        background
+
+fn tab_background(active_tab: Int, tab: Int, surface: ui::canvas::Color, muted_surface: ui::canvas::Color) -> ui::canvas::Color:
+    if active_tab == tab:
+        surface
+    else:
+        muted_surface
+
+fn active_summary(hardware_on: Bool, bounds_on: Bool) -> String:
+    if hardware_on && bounds_on:
+        "2 ACTIVE"
+    else:
+        if hardware_on || bounds_on:
+            "1 ACTIVE"
+        else:
+            "0 ACTIVE"
+
+fn hardware_notice(enabled: Bool) -> String:
+    if enabled:
+        "HARDWARE PREVIEW: ON"
+    else:
+        "HARDWARE PREVIEW: OFF"
+
+fn bounds_notice(enabled: Bool) -> String:
+    if enabled:
+        "LAYOUT BOUNDS OVERLAY: ON"
+    else:
+        "LAYOUT BOUNDS OVERLAY: OFF"
+
+fn notification_label(enabled: Bool) -> String:
+    if enabled:
+        "!"
+    else:
+        "OK"
+
+fn search_display(query: String) -> String:
+    if query == "":
+        "Filter widgets, nodes, or signals..."
+    else:
+        query
+
+fn scale_label(scale: Int) -> String:
+    let whole = scale / 100; let fraction = scale % 100
+    if fraction < 10:
+        "{whole}.0{fraction}x"
+    else:
+        "{whole}.{fraction}x"
+
+fn item_matches(index: Int, active_tab: Int, query: String) -> Bool:
+    let category_matches = active_tab == 0 || active_tab == 1 && item_category(index) == "layout" || active_tab == 2 && item_category(index) == "input"
+    let query_matches = query == "" || ui::strings.string_contains_ascii_case_insensitive(item_name(index), query) || ui::strings.string_contains_ascii_case_insensitive(item_id(index), query)
+    category_matches && query_matches
+
+struct RenderCache:
+    commands: [ui::canvas::DrawCommand]
+    body_start: Int
+    body_end: Int
+    background: ui::canvas::Color
+
+fn visible_items(active_tab: Int, query: String) -> Int:
+    var count = 0; var index = 0
+    while index < 5:
+        if item_matches(index, active_tab, query):
+            count = count + 1
+        index = index + 1
+    count
+
+fn max_scroll(height: Int, active_tab: Int, query: String) -> Int:
+    let content_bottom = 538 + 2 + visible_items(active_tab, query) * 48
+    let needed = content_bottom + 12 - (height - 164)
+    if needed > 0:
+        needed
+    else:
+        0
+
+fn clamp_scroll(offset: Int, limit: Int) -> Int:
+    if offset < 0:
+        0
+    else:
+        if offset > limit:
+            limit
+        else:
+            offset
+
+fn scaled_scroll_delta(delta: Int) -> Int:
+    delta * 9 / 4
+
+fn abs_int(value: Int) -> Int:
+    if value < 0:
+        0 - value
+    else:
+        value
+
+fn can_scroll_from(y: Int, height: Int, show_code: Bool) -> Bool:
+    !show_code && y >= 92 && y < height - 164
+
+fn wait_for_event(fling_active: Bool) -> Result<Option<ui::events::GuiEvent>, String>:
+    if fling_active:
+        ui::windows.wait_event_timeout(16)
+    else:
+        ui::windows.wait_event()
+
+fn inside(x: Int, y: Int, left: Int, top: Int, width: Int, height: Int) -> Bool:
+    ui::hit_test.contains(ui::canvas.rect(left, top, width, height), x, y)
+
+fn hit_zone(x: Int, y: Int, width: Int, height: Int, scroll_offset: Int, active_tab: Int, query: String, show_code: Bool) -> Int:
+    if show_code:
+        if y < height * 3 / 10 + 48:
+            15
+        else:
+            0
+    else:
+        if inside(x, y, 12, 38, 60, 44):
+            1
+        else:
+            if inside(x, y, width - 112, 38, 56, 44):
+                2
+            else:
+                if inside(x, y, width - 56, 38, 46, 44):
+                    3
+                else:
+                    if inside(x, y, 16, 100 - scroll_offset, width - 32, 40):
+                        4
+                    else:
+                        if inside(x, y, width - 70, 310 - scroll_offset, 46, 32):
+                            5
+                        else:
+                            if inside(x, y, width - 70, 353 - scroll_offset, 46, 32):
+                                6
+                            else:
+                                if inside(x, y, 16, 408 - scroll_offset, width - 32, 34):
+                                    7
+                                else:
+                                    if inside(x, y, 16, 498 - scroll_offset, (width - 32) / 3, 34):
+                                        8
+                                    else:
+                                        if inside(x, y, 16 + (width - 32) / 3, 498 - scroll_offset, (width - 32) / 3, 34):
+                                            9
+                                        else:
+                                            if inside(x, y, 16 + (width - 32) * 2 / 3, 498 - scroll_offset, width - 32 - (width - 32) * 2 / 3, 34):
+                                                10
+                                            else:
+                                                if inside(x, y, width - 152, height - 112, 136, 44):
+                                                    11
+                                                else:
+                                                    if inside(x, y, 16, height - 58, (width - 40) / 2, 58):
+                                                        12
+                                                    else:
+                                                        if inside(x, y, 24 + (width - 40) / 2, height - 58, (width - 40) / 2, 58):
+                                                            13
+                                                        else:
+                                                            var index = 0; var row = 0
+                                                            var selected_zone = 0
+                                                            while index < 5:
+                                                                if item_matches(index, active_tab, query):
+                                                                    let row_y = 540 - scroll_offset + row * 48
+                                                                    if inside(x, y, 17, row_y, width - 34, 48):
+                                                                        selected_zone = 100 + index
+                                                                    row = row + 1
+                                                                index = index + 1
+                                                            selected_zone
+
+fn build_render_cache(width: Int, height: Int, hardware_on: Bool, bounds_on: Bool, scale: Int, active_tab: Int, node_count: Int, query: String, notice: String, show_code: Bool, notifications: Bool) -> Result<RenderCache, String>:
+    if width < 220 || height < 420:
+        return Err("viewport is too small for the Android testbed")
+    let background = ui::canvas.rgb(244, 244, 242); let surface = ui::canvas.rgb(255, 255, 255)
+    let ink = ui::canvas.rgb(17, 17, 17); let muted = ui::canvas.rgb(102, 102, 102)
+    let border = ui::canvas.rgb(226, 226, 223); let red = ui::canvas.rgb(255, 59, 48)
+    let blue = ui::canvas.rgb(0, 85, 255); let green = ui::canvas.rgb(0, 168, 89)
+    let amber = ui::canvas.rgb(155, 95, 10); let content_width = width - 32
+    let footer_y = height - 58; let body_bottom = height - 164; let body_height = body_bottom - 92
+    let search_y = 100; let metrics_y = 153; let cards_y = metrics_y + 18; let controls_y = 266
+    let section_y = 478; let tabs_y = 498; let list_y = 538
+    let half_width = (content_width - 12) / 2; let row_height = 48
+    var commands: [ui::canvas::DrawCommand] = [ui::make_clear_command(background)]
+    commands = add_rect(commands, 0, 30, width, 60, surface)
+    commands = add_rect(commands, 0, 89, width, 1, border)
+    commands = add_rect(commands, 0, footer_y, width, height - footer_y, surface)
+    commands = add_rect(commands, 0, footer_y, width, 1, border)
+    commands = list_append_builtin(
+    commands,
+    ui::make_push_clip_command(ui::canvas.rect(0, 92, width, body_height)),
+)
+    let body_start = commands.length
+    commands = add_rect(commands, 16, tabs_y - 1, content_width, 36, ui::canvas.rgb(236, 236, 233))
+    var body_widgets: [ui::widget::Widget] = []
+    let search_model = ui::widget.with_accessible_name(
+    ui::widget.with_placeholder(
+    ui::widget.with_text(
+    ui::widget.search_field(ui::canvas.rect(16, search_y, content_width, 40), ""),
+    "",
+),
+    "",
+),
+    "Filter widgets, nodes, or signals",
+)
+    body_widgets = list_append_builtin(body_widgets, styled(search_model, surface, ink, border))
+    let first_card = ui::widget.with_accessible_name(
+    ui::widget.panel(ui::canvas.rect(16, cards_y, half_width, 76)),
+    "Render FPS, 60 hertz",
+)
+    let second_card = ui::widget.with_accessible_name(
+    ui::widget.panel(ui::canvas.rect(28 + half_width, cards_y, half_width, 76)),
+    "Node tree, {node_count} widgets",
+)
+    body_widgets = list_append_builtin(body_widgets, styled(first_card, surface, ink, border))
+    body_widgets = list_append_builtin(body_widgets, styled(second_card, surface, ink, border))
+    let controls_panel = ui::widget.with_accessible_name(
+    ui::widget.panel(ui::canvas.rect(16, controls_y, content_width, 194)),
+    "State and controls",
+)
+    body_widgets = list_append_builtin(body_widgets, styled(controls_panel, surface, ink, border))
+    let hardware_switch = ui::widget.with_accessible_name(
+    ui::widget.with_checked(
+    ui::widget.with_text(
+    ui::widget.switch(ui::canvas.rect(width - 62, controls_y + 48, 30, 24), ""),
+    "",
+),
+    hardware_on,
+),
+    "Hardware Acceleration",
+)
+    let bounds_switch = ui::widget.with_accessible_name(
+    ui::widget.with_checked(
+    ui::widget.with_text(
+    ui::widget.switch(ui::canvas.rect(width - 62, controls_y + 91, 30, 24), ""),
+    "",
+),
+    bounds_on,
+),
+    "Layout Bounds Overlay",
+)
+    body_widgets = list_append_builtin(
+    body_widgets,
+    styled(hardware_switch, surface, surface, switch_border(hardware_on, ink, border)),
+)
+    body_widgets = list_append_builtin(
+    body_widgets,
+    styled(bounds_switch, surface, surface, switch_border(bounds_on, blue, border)),
+)
+    match ui::widget.slider(ui::canvas.rect(16, controls_y + 155, content_width, 18), "", 75, 150, scale):
+        Err(error):
+            println("ui-m2-android: slider model failed: {error}")
+            return Err(error)
+        Ok(slider):
+            let scale_slider = ui::widget.with_accessible_name(
+    ui::widget.with_value(ui::widget.with_text(slider, ""), ""),
+    "Viewport Scale Factor",
+)
+            body_widgets = list_append_builtin(body_widgets, styled(scale_slider, surface, ink, border))
+    let tab_width = content_width / 3
+    let tab_all = ui::widget.with_selected_index(
+    ui::widget.tab(ui::canvas.rect(16, tabs_y, tab_width, 34), "All"),
+    tab_selection(active_tab, 0),
+)
+    let tab_layout = ui::widget.with_selected_index(
+    ui::widget.tab(ui::canvas.rect(16 + tab_width, tabs_y, tab_width, 34), "Layout"),
+    tab_selection(active_tab, 1),
+)
+    let tab_input = ui::widget.with_selected_index(
+    ui::widget.tab(
+    ui::canvas.rect(16 + tab_width * 2, tabs_y, content_width - tab_width * 2, 34),
+    "Input",
+),
+    tab_selection(active_tab, 2),
+)
+    let tab_surface = ui::canvas.rgb(236, 236, 233)
+    body_widgets = list_append_builtin(
+    body_widgets,
+    styled(
+    tab_all,
+    tab_background(active_tab, 0, surface, tab_surface),
+    ink,
+    tab_border(active_tab, 0, border, tab_surface),
+),
+)
+    body_widgets = list_append_builtin(
+    body_widgets,
+    styled(
+    tab_layout,
+    tab_background(active_tab, 1, surface, tab_surface),
+    ink,
+    tab_border(active_tab, 1, border, tab_surface),
+),
+)
+    body_widgets = list_append_builtin(
+    body_widgets,
+    styled(
+    tab_input,
+    tab_background(active_tab, 2, surface, tab_surface),
+    ink,
+    tab_border(active_tab, 2, border, tab_surface),
+),
+)
+    let list_panel = ui::widget.with_accessible_name(
+    ui::widget.panel(ui::canvas.rect(16, list_y, content_width, 242)),
+    "Widget Registry",
+)
+    body_widgets = list_append_builtin(body_widgets, styled(list_panel, surface, ink, border))
+    var visible_count = 0; var item_index = 0
+    while item_index < 5:
+        if item_matches(item_index, active_tab, query):
+            let row_y = list_y + 2 + visible_count * row_height
+            let item_description = item_name(item_index) + ", " + item_category(item_index) + " primitive, " + item_status(item_index)
+            let item_label = ui::widget.with_accessible_name(
+    ui::widget.list_item(ui::canvas.rect(17, row_y, content_width - 2, row_height), ""),
+    item_description,
+)
+            body_widgets = list_append_builtin(body_widgets, styled(item_label, surface, ink, border))
+            visible_count = visible_count + 1
+        item_index = item_index + 1
+    if visible_count == 0:
+        let empty_state = ui::widget.with_accessible_name(
+    ui::widget.label(ui::canvas.rect(28, list_y + 44, content_width - 56, 32), "No matching primitives"),
+    "No matching primitives",
+)
+        body_widgets = list_append_builtin(body_widgets, styled(empty_state, surface, ink, border))
+    match append_widgets(commands, body_widgets):
+        Err(error):
+            println("ui-m2-android: widget command generation failed: {error}")
+            return Err(error)
+        Ok(updated):
+            commands = updated
+    commands = add_text(commands, 16, metrics_y, "01 / RUNTIME TELEMETRY", muted)
+    commands = add_text(commands, width - 108, metrics_y, "APK SYNCED", green)
+    commands = add_text(commands, 52, search_y + 25, search_display(query), muted)
+    commands = add_text(commands, 28, cards_y + 24, "Render FPS", muted)
+    commands = add_text(commands, 28, cards_y + 56, "60.0   +0.0%", ink)
+    commands = add_text(commands, 40 + half_width, cards_y + 24, "Node Tree", muted)
+    commands = add_text(commands, 40 + half_width, cards_y + 56, "{node_count}   widgets", ink)
+    commands = add_text(commands, 28, controls_y + 22, "02 / STATE & CONTROLS", muted)
+    commands = add_text(commands, width - 112, controls_y + 22, active_summary(hardware_on, bounds_on), ink)
+    commands = add_text(commands, 28, controls_y + 62, "Hardware Acceleration", ink)
+    commands = add_text(commands, 28, controls_y + 79, "Preview state; native backend unchanged", muted)
+    commands = add_text(commands, 28, controls_y + 105, "Layout Bounds Overlay", ink)
+    commands = add_text(commands, 28, controls_y + 122, "Draw debug outlines on testbed widgets", muted)
+    commands = add_text(commands, 28, controls_y + 147, "Viewport Scale Factor", ink)
+    commands = add_text(commands, width - 70, controls_y + 147, scale_label(scale), ink)
+    commands = add_text(
+    commands,
+    16,
+    controls_y + 188,
+    "0.75x COMPACT                              1.50x LARGE",
+    muted,
+)
+    commands = add_text(commands, 16, section_y, "03 / WIDGET PRIMITIVES", muted)
+    commands = add_text(commands, width - 96, section_y, "{visible_count} ITEMS", muted)
+    item_index = 0; var row_index = 0
+    while item_index < 5:
+        if item_matches(item_index, active_tab, query):
+            let row_y = list_y + 2 + row_index * row_height
+            let swatch = item_swatch(item_index, ink, blue, green)
+            commands = add_rect(commands, 28, row_y + 13, 22, 22, swatch)
+            commands = add_text(
+    commands,
+    30,
+    row_y + 29,
+    item_initials(item_index),
+    item_initials_color(item_index, ink, surface),
+)
+            commands = add_text(commands, 58, row_y + 20, item_name(item_index), ink)
+            commands = add_text(
+    commands,
+    58,
+    row_y + 38,
+    item_id(item_index) + "  " + item_category(item_index) + " primitive",
+    muted,
+)
+            commands = add_text(
+    commands,
+    width - 78,
+    row_y + 28,
+    item_status(item_index),
+    item_status_color(item_index, green, amber),
+)
+            row_index = row_index + 1
+        item_index = item_index + 1
+    if bounds_on:
+        commands = add_outline(commands, 16, cards_y, half_width, 76, blue)
+        commands = add_outline(commands, 28 + half_width, cards_y, half_width, 76, blue)
+        commands = add_outline(commands, 16, controls_y, content_width, 194, blue)
+        commands = add_outline(commands, 16, list_y, content_width, 242, blue)
+    let body_end = commands.length
+    commands = list_append_builtin(commands, ui::make_pop_clip_command())
+    var overlay_widgets: [ui::widget::Widget] = []
+    let menu_button = ui::widget.with_accessible_name(
+    ui::widget.with_text(
+    ui::widget.icon_button(ui::canvas.rect(12, 38, 56, 40), "Open testbed menu"),
+    "",
+),
+    "Open testbed menu",
+)
+    let code_button = ui::widget.with_accessible_name(
+    ui::widget.with_text(
+    ui::widget.icon_button(ui::canvas.rect(width - 112, 38, 56, 40), "Show Noctivue source"),
+    "",
+),
+    "Show Noctivue source",
+)
+    let notification_button = ui::widget.with_accessible_name(
+    ui::widget.with_text(
+    ui::widget.icon_button(ui::canvas.rect(width - 56, 38, 44, 40), notification_label(notifications)),
+    "",
+),
+    "Notifications",
+)
+    let fab = ui::widget.with_accessible_name(
+    ui::widget.with_text(ui::widget.button(ui::canvas.rect(width - 152, height - 112, 136, 44), ""), ""),
+    "Add Widget Node",
+)
+    let reset_button = ui::widget.with_accessible_name(
+    ui::widget.with_text(
+    ui::widget.button(ui::canvas.rect(16, footer_y + 9, (width - 40) / 2, 40), ""),
+    "",
+),
+    "Reset testbed state",
+)
+    let compile_button = ui::widget.with_accessible_name(
+    ui::widget.with_text(
+    ui::widget.button(ui::canvas.rect(24 + (width - 40) / 2, footer_y + 9, (width - 40) / 2, 40), ""),
+    "",
+),
+    "Compile Noctivue example",
+)
+    overlay_widgets = list_append_builtin(overlay_widgets, styled(menu_button, surface, ink, border))
+    overlay_widgets = list_append_builtin(overlay_widgets, styled(code_button, surface, ink, border))
+    overlay_widgets = list_append_builtin(overlay_widgets, styled(notification_button, surface, ink, border))
+    overlay_widgets = list_append_builtin(overlay_widgets, styled(fab, red, surface, ink))
+    overlay_widgets = list_append_builtin(overlay_widgets, styled(reset_button, surface, ink, ink))
+    overlay_widgets = list_append_builtin(overlay_widgets, styled(compile_button, ink, surface, ink))
+    match append_widgets(commands, overlay_widgets):
+        Err(error):
+            return Err(error)
+        Ok(updated):
+            commands = updated; commands = add_text(commands, 22, 65, "MENU", ink)
+            commands = add_text(commands, width - 102, 65, "CODE", ink)
+            if notifications:
+                commands = add_text(commands, width - 36, 65, "!", ink)
+            else:
+                commands = add_text(commands, width - 41, 65, "OK", ink)
+    commands = add_text(commands, 72, 55, "Noctivue", ink)
+    commands = add_rect(commands, 146, 41, 28, 19, ink)
+    commands = add_text(commands, 150, 55, ".nv", surface)
+    commands = add_text(commands, 72, 75, "UI Primitive Harness", muted)
+    commands = add_text(commands, width - 118, height - 83, "Spawn Node", surface)
+    commands = add_text(commands, 16 + ((width - 40) / 2 - 74) / 2, footer_y + 37, "Reset State", ink)
+    commands = add_text(
+    commands,
+    24 + (width - 40) / 2 + ((width - 40) / 2 - 80) / 2,
+    footer_y + 37,
+    "Compile .nv",
+    surface,
+)
+    if notifications:
+        commands = add_rect(commands, width - 22, 39, 6, 6, red)
+    if notice != "":
+        commands = add_rect(commands, 16, height - 154, content_width, 30, ink)
+        commands = add_text(commands, 28, height - 134, notice, surface)
+    if show_code:
+        let modal_top = height * 3 / 10
+        commands = add_rect(commands, 0, 90, width, height - 90, ui::canvas.rgb(38, 38, 38))
+        commands = add_rect(commands, 0, modal_top, width, height - modal_top, surface)
+        commands = add_rect(commands, 0, modal_top, width, 1, ink)
+        commands = add_text(commands, 16, modal_top + 26, "main.nv  /  NOCTIVUE EQUIVALENT", ink)
+        commands = add_text(commands, 16, modal_top + 58, "import @ui", blue)
+        commands = add_text(commands, 16, modal_top + 82, "app NoctivueTestbed", ink)
+        commands = add_text(commands, 28, modal_top + 106, "state scale: Int = 100", ink)
+        commands = add_text(commands, 28, modal_top + 130, "state hardware: Bool = true", ink)
+        commands = add_text(commands, 28, modal_top + 154, "state activeTab: Int = 0", ink)
+        commands = add_text(commands, 16, modal_top + 186, "Scaffold(topBar, controls, widgetList, bottomBar)", ink)
+        commands = add_text(commands, 16, modal_top + 218, "SearchInput(Filter widgets...)", ink)
+        commands = add_text(commands, 16, modal_top + 250, "Button(Spawn Node, onClick: spawnNode)", ink)
+        commands = add_text(commands, 16, modal_top + 282, "END", ink)
+        commands = add_rect(commands, width - 70, modal_top + 8, 54, 28, red)
+        commands = add_text(commands, width - 60, modal_top + 27, "CLOSE", surface)
+    Ok(
+    RenderCache {
+    commands: commands,
+    body_start: body_start,
+    body_end: body_end,
+    background: background,
+},
+)
+
+fn present_cached(frame: RenderCache, width: Int, height: Int, scroll_offset: Int, editing_search: Bool, scroll_only: Bool) -> Result<Bool, String>:
+    if editing_search:
+        let search_status = ui::windows.set_control_bounds(90, 16, 100 - scroll_offset, width - 32, 40)
+        if search_status != 0:
+            return Err("search field bounds update failed ({search_status})")
+    let commands = ui::canvas.translate_commands_y(frame.commands, frame.body_start, frame.body_end, 0 - scroll_offset)
+    if scroll_only:
+        let damage = ui::canvas.rect(0, 92, width, height - 256)
+        match ui::windows.render_draw_commands_in_region(commands, width, height, frame.background, damage):
+            Err(error):
+                println("ui-m2-android: native draw failed: {error}"); Err(error)
+            Ok(result):
+                Ok(result)
+    else:
+        match ui::windows.render_draw_commands(commands, width, height, frame.background):
+            Err(error):
+                println("ui-m2-android: native draw failed: {error}"); Err(error)
+            Ok(result):
+                Ok(result)
 
 main():
-    let opened = ui::windows.open("Noctivue Operations", 400, 875)
+    let opened = ui::windows.open("Noctivue UI Primitive Harness", 412, 860)
     if opened != 0:
         println("ui-m2-android: window open failed ({opened})")
         return
-    let refresh = ui::windows.add_button(1, 24, 510, 352, 64, "Refresh snapshot")
-    if refresh != 0:
-        println("ui-m2-android: refresh button creation failed ({refresh})")
+    let input_status = ui::windows.add_text_input(90, 16, 100, 380, 40, "")
+    if input_status != 0:
+        println("ui-m2-android: search field creation failed ({input_status})"); ui::windows.close()
+        return
+    let hide_status = ui::windows.set_control_visible(90, false)
+    if hide_status != 0:
+        println("ui-m2-android: search field initialization failed ({hide_status})")
         ui::windows.close()
         return
-    var refresh_count = 0
-    let first_frame = render("Dashboard ready. Tap to refresh.", refresh_count)
-    if first_frame != 0:
-        println("ui-m2-android: initial frame failed ({first_frame})")
-        ui::windows.close()
-        return
-    var running = true
+    var width = 412; var height = 860; var hardware_on = true; var bounds_on = false
+    var scale = 100; var active_tab = 0; var node_count = 24; var query = ""; var scroll_offset = 0
+    var notice = ""; var show_code = false; var notifications = true; var editing_search = false
+    var pointer_pressed = false; var pointer_start_x = 0; var pointer_start_y = 0
+    var pointer_last_y = 0; var pointer_moved = false; var pointer_dragging = false
+    var last_motion_ms = 0; var fling_active = false; var scroll_velocity = 0
+    var velocity_remainder = 0; var last_fling_ms = 0; var running = true
+    var frame = RenderCache { commands: [], body_start: 0, body_end: 0, background: ui::canvas.rgb(244, 244, 242) }
+    var cache_valid = false
+    match build_render_cache(
+    width,
+    height,
+    hardware_on,
+    bounds_on,
+    scale,
+    active_tab,
+    node_count,
+    query,
+    notice,
+    show_code,
+    notifications,
+):
+        Err(error):
+            println("ui-m2-android: initial render failed: {error}"); ui::windows.close()
+            return
+        Ok(initial_frame):
+            frame = initial_frame; cache_valid = true
+            match present_cached(frame, width, height, scroll_offset, editing_search, false):
+                Err(error):
+                    println("ui-m2-android: initial draw failed: {error}"); ui::windows.close()
+                    return
+                Ok(_):
+                    running = true
     while running:
-        match ui::windows.wait_event():
+        let incoming = wait_for_event(fling_active)
+        match incoming:
             Err(error):
-                println("ui-m2-android: event loop failed: {error}")
-                running = false
+                println("ui-m2-android: event loop failed: {error}"); running = false
             Ok(result):
                 match result:
                     None:
-                        running = true
+                        if fling_active:
+                            let now = ui::windows.monotonic_time_ms()
+                            var elapsed = now - last_fling_ms
+                            if elapsed < 1:
+                                elapsed = 1
+                            if elapsed > 32:
+                                elapsed = 32
+                            let movement = scroll_velocity * elapsed + velocity_remainder
+                            let delta = movement / 1000; velocity_remainder = movement % 1000
+                            let old_offset = scroll_offset
+                            scroll_offset = clamp_scroll(scroll_offset + delta, max_scroll(height, active_tab, query))
+                            let decay = 1000 - elapsed * 4
+                            scroll_velocity = scroll_velocity * decay / 1000; last_fling_ms = now
+                            let at_top = scroll_offset == 0 && scroll_velocity < 0
+                            let at_bottom = scroll_offset == max_scroll(height, active_tab, query) && scroll_velocity > 0
+                            if abs_int(scroll_velocity) < 30 || at_top || at_bottom:
+                                fling_active = false; scroll_velocity = 0; velocity_remainder = 0
+                            if scroll_offset != old_offset:
+                                var dirty = true; var rebuild = false
+                                if dirty && running:
+                                    if rebuild || !cache_valid:
+                                        match build_render_cache(
+    width,
+    height,
+    hardware_on,
+    bounds_on,
+    scale,
+    active_tab,
+    node_count,
+    query,
+    notice,
+    show_code,
+    notifications,
+):
+                                            Err(error):
+                                                println("ui-m2-android: redraw failed: {error}")
+                                                running = false
+                                            Ok(updated_frame):
+                                                frame = updated_frame; cache_valid = true
+                                    if running:
+                                        match present_cached(frame, width, height, scroll_offset, editing_search, true):
+                                            Err(error):
+                                                println("ui-m2-android: redraw failed: {error}")
+                                                running = false
+                                            Ok(_):
+                                                running = true
                     Some(event):
                         if ui::application.should_close(event):
                             running = false
                         else:
-                            match ui::events.activated_control_id(event):
-                                Some(id):
-                                    if id == 1:
-                                        refresh_count = refresh_count + 1
-                                        let frame = render("Snapshot updated.", refresh_count)
-                                        if frame != 0:
-                                            println("ui-m2-android: redraw failed ({frame})")
+                            var dirty = false; var rebuild = false; var scroll_only = false
+                            if notice != "":
+                                notice = ""; dirty = true; rebuild = true
+                            match event:
+                                Window(window_event):
+                                    match window_event:
+                                        Resized(size):
+                                            width = size.width; height = size.height
+                                            scroll_offset = clamp_scroll(scroll_offset, max_scroll(height, active_tab, query))
+                                            fling_active = false; dirty = true; rebuild = true
+                                        _:
+                                            running = running
+                                Input(input):
+                                    match input:
+                                        PointerDown(x, y, button):
+                                            if ui::events.pointer_button_code(button) == 1:
+                                                pointer_pressed = true; pointer_start_x = x
+                                                pointer_start_y = y; pointer_last_y = y
+                                                pointer_moved = false; pointer_dragging = false
+                                                scroll_velocity = 0; velocity_remainder = 0
+                                                fling_active = false
+                                                last_motion_ms = ui::windows.monotonic_time_ms()
+                                        PointerMoved(x, y):
+                                            if pointer_pressed:
+                                                if !pointer_moved && (abs_int(x - pointer_start_x) > 8 || abs_int(y - pointer_start_y) > 8):
+                                                    pointer_moved = true
+                                                    if can_scroll_from(pointer_start_y, height, show_code):
+                                                        pointer_dragging = true
+                                                        if editing_search:
+                                                            let blur_status = ui::windows.set_control_visible(90, false)
+                                                            if blur_status != 0:
+                                                                println("ui-m2-android: search blur failed ({blur_status})")
+                                                                running = false
+                                                            editing_search = false
+                                                if pointer_dragging:
+                                                    let delta = pointer_last_y - y
+                                                    if delta != 0:
+                                                        let now = ui::windows.monotonic_time_ms()
+                                                        let elapsed = now - last_motion_ms
+                                                        if elapsed > 0 && elapsed <= 100:
+                                                            var instant_velocity = delta * 2250 / elapsed
+                                                            if instant_velocity > 5625:
+                                                                instant_velocity = 5625
+                                                            if instant_velocity < -5625:
+                                                                instant_velocity = -5625
+                                                            scroll_velocity = (scroll_velocity * 2 + instant_velocity) / 3
+                                                        else:
+                                                            scroll_velocity = 0
+                                                        let old_offset = scroll_offset
+                                                        scroll_offset = clamp_scroll(scroll_offset + scaled_scroll_delta(delta), max_scroll(height, active_tab, query))
+                                                        pointer_last_y = y; last_motion_ms = now
+                                                        if scroll_offset != old_offset:
+                                                            dirty = true; scroll_only = true
+                                        PointerUp(x, y, button):
+                                            if ui::events.pointer_button_code(button) == 1 && pointer_pressed:
+                                                pointer_pressed = false
+                                                if pointer_dragging && y != pointer_last_y:
+                                                    let delta = pointer_last_y - y
+                                                    let now = ui::windows.monotonic_time_ms()
+                                                    let elapsed = now - last_motion_ms
+                                                    if elapsed > 0 && elapsed <= 100:
+                                                        var instant_velocity = delta * 2250 / elapsed
+                                                        if instant_velocity > 5625:
+                                                            instant_velocity = 5625
+                                                        if instant_velocity < -5625:
+                                                            instant_velocity = -5625
+                                                        scroll_velocity = (scroll_velocity * 2 + instant_velocity) / 3
+                                                    else:
+                                                        scroll_velocity = 0
+                                                    let old_offset = scroll_offset
+                                                    scroll_offset = clamp_scroll(scroll_offset + scaled_scroll_delta(delta), max_scroll(height, active_tab, query))
+                                                    pointer_last_y = y; last_motion_ms = now
+                                                    if scroll_offset != old_offset:
+                                                        dirty = true; scroll_only = true
+                                                if pointer_moved:
+                                                    if pointer_dragging:
+                                                        scroll_offset = clamp_scroll(scroll_offset, max_scroll(height, active_tab, query))
+                                                        fling_active = abs_int(scroll_velocity) > 80
+                                                        last_fling_ms = ui::windows.monotonic_time_ms()
+                                                        velocity_remainder = 0
+                                                        if scroll_offset == 0 && scroll_velocity < 0 || scroll_offset == max_scroll(height, active_tab, query) && scroll_velocity > 0:
+                                                            fling_active = false
+                                                else:
+                                                    let zone = hit_zone(x, y, width, height, scroll_offset, active_tab, query, show_code)
+                                                    if editing_search && zone != 4:
+                                                        let previous_query = query
+                                                        match ui::windows.text_input_value(90):
+                                                            Err(error):
+                                                                println("ui-m2-android: search value read failed: {error}")
+                                                                running = false
+                                                            Ok(value):
+                                                                query = value
+                                                        if query != previous_query:
+                                                            scroll_offset = 0
+                                                        let blur_status = ui::windows.set_control_visible(90, false)
+                                                        if blur_status != 0:
+                                                            println("ui-m2-android: search blur failed ({blur_status})")
+                                                            running = false
+                                                        editing_search = false
+                                                    if zone == 15:
+                                                        show_code = false
+                                                        notice = "SOURCE PREVIEW CLOSED"
+                                                        dirty = true; rebuild = true
+                                                    else:
+                                                        if zone == 1:
+                                                            notice = "MENU: UI PRIMITIVE HARNESS"
+                                                            dirty = true; rebuild = true
+                                                        else:
+                                                            if zone == 2:
+                                                                show_code = true; notice = ""
+                                                                dirty = true; rebuild = true
+                                                            else:
+                                                                if zone == 3:
+                                                                    notifications = false
+                                                                    notice = "NO NEW NOTIFICATIONS"
+                                                                    dirty = true; rebuild = true
+                                                                else:
+                                                                    if zone == 4:
+                                                                        editing_search = true
+                                                                        let show_status = ui::windows.set_control_visible(90, true)
+                                                                        if show_status != 0:
+                                                                            println("ui-m2-android: search field activation failed ({show_status})")
+                                                                            running = false
+                                                                        let focus_status = ui::windows.focus_control(90)
+                                                                        if focus_status != 0:
+                                                                            println("ui-m2-android: search focus failed ({focus_status})")
+                                                                            running = false
+                                                                        notice = ""; dirty = true
+                                                                        rebuild = true
+                                                                    else:
+                                                                        if zone == 5:
+                                                                            hardware_on = !hardware_on
+                                                                            notice = hardware_notice(hardware_on)
+                                                                            dirty = true
+                                                                            rebuild = true
+                                                                        else:
+                                                                            if zone == 6:
+                                                                                bounds_on = !bounds_on
+                                                                                notice = bounds_notice(bounds_on)
+                                                                                dirty = true
+                                                                                rebuild = true
+                                                                            else:
+                                                                                if zone == 7:
+                                                                                    scale = 75 + (x - 16) * 75 / (width - 32)
+                                                                                    if scale < 75:
+                                                                                        scale = 75
+                                                                                    if scale > 150:
+                                                                                        scale = 150
+                                                                                    scale = (scale + 2) / 5 * 5
+                                                                                    notice = "VIEWPORT SCALE: {scale}%"
+                                                                                    dirty = true
+                                                                                    rebuild = true
+                                                                                else:
+                                                                                    if zone == 8:
+                                                                                        active_tab = 0
+                                                                                        scroll_offset = 0
+                                                                                        dirty = true
+                                                                                        rebuild = true
+                                                                                    else:
+                                                                                        if zone == 9:
+                                                                                            active_tab = 1
+                                                                                            scroll_offset = 0
+                                                                                            dirty = true
+                                                                                            rebuild = true
+                                                                                        else:
+                                                                                            if zone == 10:
+                                                                                                active_tab = 2
+                                                                                                scroll_offset = 0
+                                                                                                dirty = true
+                                                                                                rebuild = true
+                                                                                            else:
+                                                                                                if zone == 11:
+                                                                                                    node_count = node_count + 1
+                                                                                                    notice = "SPAWNED WIDGET NODE {node_count}"
+                                                                                                    dirty = true
+                                                                                                    rebuild = true
+                                                                                                else:
+                                                                                                    if zone == 12:
+                                                                                                        hardware_on = true
+                                                                                                        bounds_on = false
+                                                                                                        scale = 100
+                                                                                                        active_tab = 0
+                                                                                                        node_count = 24
+                                                                                                        scroll_offset = 0
+                                                                                                        notifications = true
+                                                                                                        notice = "TESTBED STATE RESET"
+                                                                                                        dirty = true
+                                                                                                        rebuild = true
+                                                                                                    else:
+                                                                                                        if zone == 13:
+                                                                                                            notice = "COMPILED FROM examples/ui_m2/lib/android.nv"
+                                                                                                            dirty = true
+                                                                                                            rebuild = true
+                                                                                                        else:
+                                                                                                            if zone >= 100:
+                                                                                                                let index = zone - 100
+                                                                                                                notice = "SELECTED " + item_name(index) + " (" + item_id(index) + ")"
+                                                                                                                dirty = true
+                                                                                                                rebuild = true
+                                        PointerWheel(wheel_x, wheel_y, delta):
+                                            let old_offset = scroll_offset
+                                            scroll_offset = clamp_scroll(scroll_offset - scaled_scroll_delta(delta), max_scroll(height, active_tab, query))
+                                            if scroll_offset != old_offset:
+                                                dirty = true; rebuild = false; scroll_only = true
+                                        TextInput(_):
+                                            match ui::windows.text_input_value(90):
+                                                Err(error):
+                                                    println("ui-m2-android: search value read failed: {error}")
+                                                    running = false
+                                                Ok(value):
+                                                    if value != query:
+                                                        query = value; scroll_offset = 0
+                                                        dirty = true; rebuild = true
+                                        ImeComposition(_):
+                                            match ui::windows.text_input_value(90):
+                                                Err(error):
+                                                    println("ui-m2-android: search value read failed: {error}")
+                                                    running = false
+                                                Ok(value):
+                                                    if value != query:
+                                                        query = value; scroll_offset = 0
+                                                        dirty = true; rebuild = true
+                                        KeyDown(key):
+                                            if key == "Enter" || key == "Escape":
+                                                let previous_query = query
+                                                match ui::windows.text_input_value(90):
+                                                    Err(error):
+                                                        println("ui-m2-android: search value read failed: {error}")
+                                                        running = false
+                                                    Ok(value):
+                                                        query = value
+                                                if query != previous_query:
+                                                    scroll_offset = 0
+                                                let blur_status = ui::windows.set_control_visible(90, false)
+                                                if blur_status != 0:
+                                                    println("ui-m2-android: search blur failed ({blur_status})")
+                                                    running = false
+                                                editing_search = false; dirty = true; rebuild = true
+                                        PointerCancelled:
+                                            pointer_pressed = false; pointer_moved = false
+                                            pointer_dragging = false; fling_active = false
+                                            scroll_velocity = 0
+                                        _:
+                                            running = running
+                                ControlChanged(id):
+                                    if id == 90:
+                                        match ui::windows.text_input_value(90):
+                                            Err(error):
+                                                println("ui-m2-android: search value read failed: {error}")
+                                                running = false
+                                            Ok(value):
+                                                if value != query:
+                                                    query = value; scroll_offset = 0; dirty = true
+                                                    rebuild = true
+                                _:
+                                    running = running
+                            if dirty && running:
+                                if rebuild || !cache_valid:
+                                    match build_render_cache(
+    width,
+    height,
+    hardware_on,
+    bounds_on,
+    scale,
+    active_tab,
+    node_count,
+    query,
+    notice,
+    show_code,
+    notifications,
+):
+                                        Err(error):
+                                            println("ui-m2-android: redraw failed: {error}")
                                             running = false
-                                None:
-                                    running = true
-    ui::windows.close()
+                                        Ok(updated_frame):
+                                            frame = updated_frame; cache_valid = true
+                                if running:
+                                    match present_cached(frame, width, height, scroll_offset, editing_search, scroll_only && !rebuild):
+                                        Err(error):
+                                            println("ui-m2-android: redraw failed: {error}")
+                                            running = false
+                                        Ok(_):
+                                            running = true
+    let close_status = ui::windows.close()
+    if close_status != 0:
+        println("ui-m2-android: window close failed ({close_status})")
