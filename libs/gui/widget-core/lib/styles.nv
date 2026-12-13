@@ -1,0 +1,70 @@
+//! Theme adapter: `StyleToken` properties resolve through the theme engine.
+//!
+//! The property bag stores a token *name*; this module is the only place that
+//! knows how a name becomes a concrete color/length/text. Unknown tokens are
+//! errors from the theme engine, never silent defaults.
+
+import gui_theme_engine::color
+import gui_theme_engine::resolve
+import gui_theme_engine::theme
+import gui_theme_engine::tokens
+import properties
+
+/// The `StyleToken` property, if present and textual.
+export fn style_token(props: [properties::Property]) -> Option<String>:
+    properties::property_text(props, properties::StyleToken)
+
+/// Resolve the `StyleToken` property into a typed token.
+export fn resolve_style(
+    props: [properties::Property],
+    value: theme::Theme,
+) -> Result<tokens::Token, String>:
+    match style_token(props):
+        Some(name):
+            resolve::resolve(value, name)
+        None:
+            Err("no style-token property is set")
+
+/// Resolve the `StyleToken` property into a color.
+export fn resolve_style_color(
+    props: [properties::Property],
+    value: theme::Theme,
+) -> Result<color::Color, String>:
+    match style_token(props):
+        Some(name):
+            resolve::resolve_color(value, name)
+        None:
+            Err("no style-token property is set")
+
+/// Resolve the `StyleToken` property into a length.
+export fn resolve_style_length(
+    props: [properties::Property],
+    value: theme::Theme,
+) -> Result<Int, String>:
+    match style_token(props):
+        Some(name):
+            resolve::resolve_length(value, name)
+        None:
+            Err("no style-token property is set")
+
+/// Resolve any text property that holds a token name.
+export fn resolve_property_color(
+    props: [properties::Property],
+    key: properties::PropertyKey,
+    value: theme::Theme,
+) -> Result<color::Color, String>:
+    match properties::property_text(props, key):
+        Some(name):
+            resolve::resolve_color(value, name)
+        None:
+            Err("property `{properties::key_name(key)}` has no token name")
+
+/// A light theme with explicit overrides applied (deterministic last-wins).
+export fn themed(overrides: [tokens::Token]) -> theme::Theme:
+    let base = theme::light_theme()
+    theme::with_overrides(base, overrides)
+
+/// A dark theme with explicit overrides applied.
+export fn themed_dark(overrides: [tokens::Token]) -> theme::Theme:
+    let base = theme::dark_theme()
+    theme::with_overrides(base, overrides)

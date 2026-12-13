@@ -1,6 +1,11 @@
 package:
     name: gui_widget_core
-    version: 0.0.1
+    version: 0.0.2
     description: Widget identity, typed properties, semantic roles, state flags, and composition contracts for the Noctivue GUI feature libraries; no renderer assumptions.
     license: MIT
     x-repository: https://github.com/visionarysoftworks-sys/noctivue
+dependencies:
+    gui_reactive_state: =0.0.1
+    gui_event_routing: =0.0.1
+    gui_layout_constraints: =0.0.1
+    gui_theme_engine: =0.0.1

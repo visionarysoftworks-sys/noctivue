@@ -43,7 +43,7 @@ main():
     match properties::find_custom(props, "tooltip"):
         Some(custom):
             match custom.value:
-                Text(text): assert(text == "bye", "custom replaced")
+                TextValue(text): assert(text == "bye", "custom replaced")
                 _: panic("custom must be text")
         None: panic("custom must exist")
 

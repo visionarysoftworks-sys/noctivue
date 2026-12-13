@@ -1,0 +1,59 @@
+//! Event adapter contract: normalized events drive the same total state rules.
+
+import gui_event_routing::event
+import events
+import state
+
+fn expect_flags(value: Result<state::WidgetFlags, String>) -> state::WidgetFlags:
+    match value:
+        Ok(flags): flags
+        Err(e): panic("expected flags: {e}")
+
+fn expect_event(value: Result<event::Event, String>) -> event::Event:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected event: {e}")
+
+fn main():
+    let base = state::interactive_flags()
+
+    // Pointer press -> hover/move -> release.
+    let pressed = expect_flags(events::apply(base, event::pointer_pressed(10, 20, event::Primary)))
+    assert(pressed.pressed, "press sets pressed")
+    let moved = expect_flags(events::apply(pressed, event::pointer_moved(11, 21)))
+    assert(moved.hovered, "move sets hovered")
+    let released = expect_flags(events::apply(moved, event::pointer_released(11, 21, event::Primary)))
+    assert(!released.pressed, "release clears pressed")
+    assert(released.hovered, "release keeps hovered")
+
+    // Cancellation clears transient state.
+    let cancelled = expect_flags(events::apply(released, event::pointer_cancelled()))
+    assert(!cancelled.pressed && !cancelled.hovered, "cancel clears transient state")
+
+    // Disabled widgets refuse a press instead of silently ignoring it.
+    let disabled = state::set_enabled(base, false)
+    match events::apply(disabled, event::pointer_pressed(1, 1, event::Primary)):
+        Ok(_): panic("disabled press must fail")
+        Err(_): assert(true, "disabled press fails")
+
+    // Keyboard activation needs focus.
+    let focused = expect_flags(state::focus(base))
+    let enter = expect_event(event::key_down("Enter", event::no_modifiers()))
+    let activated = expect_flags(events::apply(focused, enter))
+    assert(!activated.pressed, "activation ends released")
+    let tab = expect_event(event::key_down("Tab", event::no_modifiers()))
+    let blurred = expect_flags(events::apply(focused, tab))
+    assert(!blurred.focused, "tab blurs")
+
+    // Window blur drops transient state.
+    let blurred_event = event::lifecycle_event(event::WindowBlurred)
+    let after_blur = expect_flags(events::apply(focused, blurred_event))
+    assert(!after_blur.focused, "window blur clears focus")
+
+    // Text and resize events leave flags unchanged.
+    let text = expect_event(event::text_commit("hello"))
+    let unchanged = expect_flags(events::apply(focused, text))
+    assert(state::flags_equal(unchanged, focused), "text leaves flags unchanged")
+    let resized = expect_event(event::resize_event(800, 600, event::default_dpi()))
+    let after_resize = expect_flags(events::apply(focused, resized))
+    assert(state::flags_equal(after_resize, focused), "resize leaves flags unchanged")

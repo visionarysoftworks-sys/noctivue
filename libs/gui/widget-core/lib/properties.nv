@@ -22,10 +22,10 @@ export enum PropertyKey:
     Custom
 
 export enum PropertyValue:
-    Text(String)
-    Flag(Bool)
-    Number(Int)
-    Identity(identity::WidgetId)
+    TextValue(String)
+    FlagValue(Bool)
+    NumberValue(Int)
+    IdentityValue(identity::WidgetId)
 
 export struct Property:
     key: PropertyKey
@@ -58,20 +58,20 @@ export fn property_name(property: Property) -> String:
         key_name(property.key)
 
 export fn text_property(key: PropertyKey, value: String) -> Property:
-    Property { key: key, name: "", value: Text(value) }
+    Property { key: key, name: "", value: TextValue(value) }
 
 export fn flag_property(key: PropertyKey, value: Bool) -> Property:
-    Property { key: key, name: "", value: Flag(value) }
+    Property { key: key, name: "", value: FlagValue(value) }
 
 export fn number_property(key: PropertyKey, value: Int) -> Property:
-    Property { key: key, name: "", value: Number(value) }
+    Property { key: key, name: "", value: NumberValue(value) }
 
 export fn identity_property(key: PropertyKey, value: identity::WidgetId) -> Property:
-    Property { key: key, name: "", value: Identity(value) }
+    Property { key: key, name: "", value: IdentityValue(value) }
 
 /// A `Custom` property; `name` is its stable identity.
 export fn custom_text_property(name: String, value: String) -> Property:
-    Property { key: Custom, name: name, value: Text(value) }
+    Property { key: Custom, name: name, value: TextValue(value) }
 
 export fn empty_properties() -> [Property]:
     []
@@ -91,21 +91,21 @@ fn same_key(a: Property, b: Property) -> Bool:
 
 export fn property_value_eq(a: PropertyValue, b: PropertyValue) -> Bool:
     match a:
-        Text(x):
+        TextValue(x):
             match b:
-                Text(y): x == y
+                TextValue(y): x == y
                 _: false
-        Flag(x):
+        FlagValue(x):
             match b:
-                Flag(y): x == y
+                FlagValue(y): x == y
                 _: false
-        Number(x):
+        NumberValue(x):
             match b:
-                Number(y): x == y
+                NumberValue(y): x == y
                 _: false
-        Identity(x):
+        IdentityValue(x):
             match b:
-                Identity(y): identity::id_eq(x, y)
+                IdentityValue(y): identity::id_eq(x, y)
                 _: false
 
 export fn property_eq(a: Property, b: Property) -> Bool:
@@ -159,7 +159,7 @@ export fn property_text(properties: [Property], key: PropertyKey) -> Option<Stri
     match find_property(properties, key):
         Some(property):
             match property.value:
-                Text(text): Some(text)
+                TextValue(text): Some(text)
                 _: None
         None: None
 
@@ -167,7 +167,7 @@ export fn property_flag(properties: [Property], key: PropertyKey) -> Option<Bool
     match find_property(properties, key):
         Some(property):
             match property.value:
-                Flag(flag): Some(flag)
+                FlagValue(flag): Some(flag)
                 _: None
         None: None
 
@@ -175,7 +175,7 @@ export fn property_number(properties: [Property], key: PropertyKey) -> Option<In
     match find_property(properties, key):
         Some(property):
             match property.value:
-                Number(number): Some(number)
+                NumberValue(number): Some(number)
                 _: None
         None: None
 
@@ -183,7 +183,7 @@ export fn property_identity(properties: [Property], key: PropertyKey) -> Option<
     match find_property(properties, key):
         Some(property):
             match property.value:
-                Identity(id): Some(id)
+                IdentityValue(id): Some(id)
                 _: None
         None: None
 
@@ -210,7 +210,7 @@ export fn property_names(properties: [Property]) -> [String]:
 
 export fn value_kind(value: PropertyValue) -> String:
     match value:
-        Text(_): "text"
-        Flag(_): "flag"
-        Number(_): "number"
-        Identity(_): "identity"
+        TextValue(_): "text"
+        FlagValue(_): "flag"
+        NumberValue(_): "number"
+        IdentityValue(_): "identity"

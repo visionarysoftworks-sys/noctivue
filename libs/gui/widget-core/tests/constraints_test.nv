@@ -1,0 +1,71 @@
+//! Geometry adapter contract: property-driven bounds, clamping, overflow safety.
+
+import gui_layout_constraints::arithmetic
+import gui_layout_constraints::bounds
+import gui_layout_constraints::geometry
+import gui_layout_constraints::insets
+import constraints
+import properties
+
+fn expect_limits(props: [properties::Property]) -> bounds::BoxConstraints:
+    match constraints::constraints_from_properties(props):
+        Ok(found): found
+        Err(e): panic("expected constraints: {e}")
+
+fn expect_size(value: Result<geometry::Size, String>) -> geometry::Size:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected size: {e}")
+
+fn expect_shares(value: Result<[Int], String>) -> [Int]:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected distribution: {e}")
+
+fn main():
+    var props = properties::empty_properties()
+    props = properties::set_property(props, properties::number_property(properties::Minimum, 10))
+    props = properties::set_property(props, properties::number_property(properties::Maximum, 100))
+    let limits = expect_limits(props)
+    assert(limits.minimum_width == 10 && limits.maximum_width == 100, "width range")
+    assert(limits.minimum_height == 10 && limits.maximum_height == 100, "height range")
+
+    let clamped = expect_size(constraints::limit_size(props, geometry::size(200, 5)))
+    assert(clamped.width == 100, "width clamped down")
+    assert(clamped.height == 10, "height clamped up")
+
+    // No properties: the platform maximum is the bound, not a guess.
+    let open = expect_limits(properties::empty_properties())
+    assert(open.minimum_width == 0, "default minimum")
+    let untouched = expect_size(constraints::limit_size(properties::empty_properties(), geometry::size(200, 300)))
+    assert(untouched.width == 200 && untouched.height == 300, "defaults do not clamp")
+
+    // An inverted range fails closed.
+    var inverted = properties::empty_properties()
+    inverted = properties::set_property(inverted, properties::number_property(properties::Minimum, 50))
+    inverted = properties::set_property(inverted, properties::number_property(properties::Maximum, 5))
+    match constraints::constraints_from_properties(inverted):
+        Ok(_): panic("inverted range must fail")
+        Err(_): assert(true, "inverted range refused")
+
+    // Padding shrinks a rect.
+    let area = geometry::rect(0, 0, 100, 50)
+    match constraints::content_rect(area, insets::insets(5)):
+        Ok(inner):
+            assert(inner.width == 90, "inner width")
+            assert(inner.height == 40, "inner height")
+        Err(e): panic("expected content rect: {e}")
+
+    // Distribution is total and conserves the available extent.
+    let shares = expect_shares(constraints::distribute(100, [1, 1, 1]))
+    var total = 0
+    for share in shares:
+        total = total + share
+    assert(shares.length == 3, "one share per weight")
+    assert(total == 100, "extent conserved")
+
+    // Overflow is an error, not a wraparound.
+    let max = arithmetic::max_int()
+    match constraints::add(max, 1):
+        Ok(_): panic("overflow must fail")
+        Err(_): assert(true, "overflow refused")

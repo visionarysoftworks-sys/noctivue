@@ -1,13 +1,22 @@
-//! `gui-widget-core` 0.0.1 public surface.
+//! `gui-widget-core` 0.0.2 public surface.
 //!
-//! One import exposes the foundation namespaces:
-//! `identity`, `properties`, `semantics`, `state`, and `composition`.
+//! One import exposes the foundation namespaces plus the adapters:
+//! `identity`, `properties`, `semantics`, `state`, `composition`,
+//! `observers`, `events`, `constraints`, and `styles`.
 //! Nothing here assumes a renderer; native adapters stay in the runtime.
+//!
+//! The accessibility projection is deliberately absent: it lives in
+//! `gui_accessibility_tree`, which depends on this package. Importing it here
+//! would create a package cycle.
 
 import identity
 import properties
 import semantics
 import state
 import composition
+import observers
+import events
+import constraints
+import styles
 
 export *

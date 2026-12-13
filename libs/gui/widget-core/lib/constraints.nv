@@ -1,0 +1,49 @@
+//! Geometry adapter: property-driven box constraints and overflow-safe sizes.
+//!
+//! `Minimum` and `Maximum` properties are a closed range applied to both axes
+//! (defaults: 0 and the platform integer maximum). Every operation delegates to
+//! the overflow-checked arithmetic in `gui_layout_constraints` and fails closed.
+
+import gui_layout_constraints::arithmetic
+import gui_layout_constraints::bounds
+import gui_layout_constraints::geometry
+import gui_layout_constraints::insets
+import gui_layout_constraints::solve
+import properties
+
+fn number_or(props: [properties::Property], key: properties::PropertyKey, fallback: Int) -> Int:
+    match properties::property_number(props, key):
+        Some(number): number
+        None: fallback
+
+/// Closed min/max range from the property bag, validated.
+export fn constraints_from_properties(
+    props: [properties::Property],
+) -> Result<bounds::BoxConstraints, String>:
+    let minimum = number_or(props, properties::Minimum, 0)
+    let maximum = number_or(props, properties::Maximum, arithmetic::max_int())
+    let limits = bounds::constraints(minimum, maximum, minimum, maximum)
+    bounds::require_constraints(limits)
+
+/// Clamp a desired size into the property-driven range.
+export fn limit_size(
+    props: [properties::Property],
+    desired: geometry::Size,
+) -> Result<geometry::Size, String>:
+    let limits = constraints_from_properties(props)?
+    bounds::constrain_size(limits, desired)
+
+/// Shrink a rectangle by padding, rejecting an inverted result.
+export fn content_rect(
+    area: geometry::Rect,
+    padding: insets::Insets,
+) -> Result<geometry::Rect, String>:
+    insets::deflate_rect(area, padding)
+
+/// Split an available extent across weights, overflow-checked.
+export fn distribute(available: Int, weights: [Int]) -> Result<[Int], String>:
+    solve::distribute(available, weights)
+
+/// Safe addition for widget geometry.
+export fn add(first: Int, second: Int) -> Result<Int, String>:
+    arithmetic::checked_add(first, second)

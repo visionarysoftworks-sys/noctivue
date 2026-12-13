@@ -1,0 +1,70 @@
+//! Theme adapter contract: token names resolve explicitly, never by default.
+
+import gui_theme_engine::color
+import gui_theme_engine::theme
+import gui_theme_engine::tokens
+import properties
+import styles
+
+fn expect_color(value: Result<color::Color, String>) -> color::Color:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected color: {e}")
+
+fn first_token_of_kind(value: theme::Theme, kind: String) -> String:
+    var found = ""
+    for name in tokens::token_names(value.tokens):
+        match tokens::lookup(value.tokens, name):
+            Ok(token):
+                if tokens::token_kind(token) == kind && found == "":
+                    found = name
+            Err(_):
+                assert(false, "token name must resolve")
+    found
+
+fn main():
+    let light = theme::light_theme()
+    var props = properties::empty_properties()
+
+    // No token set: a named error, not a default.
+    match styles::resolve_style(props, light):
+        Ok(_): panic("missing token must fail")
+        Err(e): assert(e.length > 0, "missing token message")
+
+    // A real color token resolves to the same value as the engine.
+    let color_name = first_token_of_kind(light, "color")
+    assert(color_name != "", "theme has a color token")
+    props = properties::set_property(props, properties::text_property(properties::StyleToken, color_name))
+    match styles::resolve_style_color(props, light):
+        Ok(resolved):
+            match tokens::lookup(light.tokens, color_name):
+                Ok(token):
+                    match tokens::token_color(token):
+                        Some(expected): assert(color::color_eq(resolved, expected), "same color")
+                        None: panic("color token has no color")
+                Err(e): panic("lookup failed: {e}")
+        Err(e): panic("expected color: {e}")
+
+    // An unknown token name is an error.
+    var unknown = properties::empty_properties()
+    unknown = properties::set_property(unknown, properties::text_property(properties::StyleToken, "no.such.token"))
+    match styles::resolve_style(unknown, light):
+        Ok(_): panic("unknown token must fail")
+        Err(_): assert(true, "unknown token refused")
+
+    // Overrides are deterministic and last-wins.
+    let override_color = expect_color(color::rgb(255, 0, 0))
+    let override_token = tokens::color_token("custom.accent", override_color)
+    let themed = styles::themed([override_token])
+    var custom = properties::empty_properties()
+    custom = properties::set_property(custom, properties::text_property(properties::StyleToken, "custom.accent"))
+    match styles::resolve_style_color(custom, themed):
+        Ok(resolved): assert(color::to_hex(resolved) == "#ff0000", "override wins")
+        Err(e): panic("expected override color: {e}")
+
+    // A property that is not a token name is refused by name.
+    var not_a_token = properties::empty_properties()
+    not_a_token = properties::set_property(not_a_token, properties::flag_property(properties::Label, true))
+    match styles::resolve_property_color(not_a_token, properties::Label, light):
+        Ok(_): panic("non-text property must fail")
+        Err(e): assert(e.length > 0, "non-text message")

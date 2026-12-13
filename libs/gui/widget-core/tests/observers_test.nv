@@ -1,0 +1,98 @@
+//! Reactive bridge contract: property -> observable -> notification -> bag.
+
+import gui_reactive_state::observable
+import gui_reactive_state::value as reactive_value
+import identity
+import observers
+import properties
+
+fn expect_observable(o: Result<observable::Observable, String>) -> observable::Observable:
+    match o:
+        Ok(found): found
+        Err(e): panic("expected observable: {e}")
+
+fn expect_update(u: Result<observable::Update, String>) -> observable::Update:
+    match u:
+        Ok(found): found
+        Err(e): panic("expected update: {e}")
+
+fn expect_subscribed(o: Result<observable::Observable, String>) -> observable::Observable:
+    match o:
+        Ok(found): found
+        Err(e): panic("expected subscription: {e}")
+
+fn expect_unsubscribed(o: Result<observable::Observable, String>) -> observable::Observable:
+    match o:
+        Ok(found): found
+        Err(e): panic("expected unsubscribe: {e}")
+
+fn expect_state(props: [properties::Property], key: properties::PropertyKey) -> reactive_value::StateValue:
+    match observers::property_state(props, key):
+        Ok(found): found
+        Err(e): panic("expected state: {e}")
+
+fn main():
+    var props = properties::empty_properties()
+    props = properties::set_property(props, properties::text_property(properties::Label, "idle"))
+
+    let o = expect_observable(observers::observable_for(props, properties::Label, 1))
+    match observable::value_text(o):
+        Some(text): assert(text == "idle", "initial value")
+        None: panic("expected text")
+
+    // No change: syncing the same value notifies nobody.
+    let same = expect_update(observers::sync_observable(o, props, properties::Label))
+    assert(observable::version(same.observable) == 0, "unchanged keeps version")
+    assert(same.notifications.length == 0, "unchanged notifies nobody")
+
+    // Changed value bumps the version.
+    props = properties::set_property(props, properties::text_property(properties::Label, "busy"))
+    let changed = expect_update(observers::sync_observable(o, props, properties::Label))
+    assert(observable::version(changed.observable) == 1, "change bumps version")
+    assert(changed.notifications.length == 0, "no subscribers yet")
+
+    // A subscriber is notified exactly once per change, in id order.
+    var subscribed = expect_subscribed(observers::subscribe_log(changed.observable, 5))
+    subscribed = expect_subscribed(observers::subscribe_log(subscribed, 10))
+    props = properties::set_property(props, properties::text_property(properties::Label, "done"))
+    let notified = expect_update(observers::sync_observable(subscribed, props, properties::Label))
+    assert(notified.notifications.length == 2, "two subscribers")
+    assert(notified.notifications[0].subscriber_id == 5, "ordered by id first")
+    assert(notified.notifications[1].subscriber_id == 10, "ordered by id second")
+
+    // Disposal/unsubscribe stops notifications.
+    let after_unsubscribe = expect_unsubscribed(observers::unsubscribe(notified.observable, 5))
+    props = properties::set_property(props, properties::text_property(properties::Label, "saved"))
+    let quiet = expect_update(observers::sync_observable(after_unsubscribe, props, properties::Label))
+    assert(quiet.notifications.length == 1, "only the remaining subscriber")
+
+    // Values write back into the bag.
+    let next = observers::text_state("rewritten")
+    match observers::write_back(props, properties::Label, next):
+        Ok(rewritten):
+            match properties::property_text(rewritten, properties::Label):
+                Some(text): assert(text == "rewritten", "written back")
+                None: panic("label missing after write-back")
+        Err(e): panic("expected write-back: {e}")
+    match observers::write_back(props, properties::Custom, next):
+        Ok(_): panic("custom key must need write_back_custom")
+        Err(_): assert(true, "custom key refused")
+
+    // Identity properties are not reactive scalars.
+    var identity_props = properties::empty_properties()
+    identity_props = properties::set_property(
+        identity_props,
+        properties::identity_property(properties::Name, identity::root_id()),
+    )
+    match observers::property_state(identity_props, properties::Name):
+        Ok(_): panic("identity must not be a reactive scalar")
+        Err(_): assert(true, "identity refused")
+
+    // Flag and number properties map by kind.
+    var scalar_props = properties::empty_properties()
+    scalar_props = properties::set_property(scalar_props, properties::flag_property(properties::Enabled, true))
+    scalar_props = properties::set_property(scalar_props, properties::number_property(properties::SelectedIndex, 3))
+    let flag_observable = expect_observable(observable::create(7, expect_state(scalar_props, properties::Enabled)))
+    let number_observable = expect_observable(observable::create(8, expect_state(scalar_props, properties::SelectedIndex)))
+    assert(observable::value_kind(flag_observable) == "flag", "flag kind")
+    assert(observable::value_kind(number_observable) == "number", "number kind")

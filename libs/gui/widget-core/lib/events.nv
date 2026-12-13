@@ -1,0 +1,93 @@
+//! Event-to-state adapter: normalized routed events drive `WidgetFlags`
+//! transitions through the same total state rules the core already enforces.
+//!
+//! Nothing here decides *which* widget receives an event; event routing does
+//! that. This maps one delivered event onto one widget's flags and returns
+//! errors for impossible transitions instead of hiding them.
+
+import gui_event_routing::event
+import state
+
+/// Pointer press/release/move/cancel. Wheel and unknown actions leave flags
+/// unchanged.
+export fn pointer_flags(
+    flags: state::WidgetFlags,
+    event_value: event::Event,
+) -> Result<state::WidgetFlags, String>:
+    match event::pointer_payload(event_value):
+        Some(payload):
+            if payload.action == event::Pressed:
+                let next = state::press(flags)
+                next
+            else:
+                if payload.action == event::Released:
+                    let released = state::release(flags)
+                    Ok(released)
+                else:
+                    if payload.action == event::Moved:
+                        let hovered = state::hover(flags, true)
+                        Ok(hovered)
+                    else:
+                        if payload.action == event::Cancelled:
+                            let left = state::hover(flags, false)
+                            let released = state::release(left)
+                            Ok(state::blur(released))
+                        else:
+                            Ok(flags)
+        None:
+            Err("event has no pointer payload")
+
+/// Enter or space activates the focused widget; Tab blurs it; other keys leave
+/// flags unchanged.
+export fn keyboard_flags(
+    flags: state::WidgetFlags,
+    event_value: event::Event,
+) -> Result<state::WidgetFlags, String>:
+    match event::key_payload(event_value):
+        Some(payload):
+            if payload.action == event::KeyDown || payload.action == event::KeyRepeat:
+                if payload.key == "Enter" || payload.key == " ":
+                    let next = state::activate(flags)
+                    next
+                else:
+                    if payload.key == "Tab":
+                        Ok(state::blur(flags))
+                    else:
+                        Ok(flags)
+            else:
+                Ok(flags)
+        None:
+            Err("event has no keyboard payload")
+
+/// A window blur drops transient focus/hover/press for this widget.
+export fn lifecycle_flags(
+    flags: state::WidgetFlags,
+    event_value: event::Event,
+) -> Result<state::WidgetFlags, String>:
+    match event::lifecycle_payload(event_value):
+        Some(payload):
+            if payload.kind == event::WindowBlurred:
+                let left = state::hover(flags, false)
+                let released = state::release(left)
+                Ok(state::blur(released))
+            else:
+                Ok(flags)
+        None:
+            Err("event has no lifecycle payload")
+
+/// Apply whichever family the event belongs to. Text and resize events leave
+/// widget flags unchanged (editing state owns its own value model).
+export fn apply(
+    flags: state::WidgetFlags,
+    event_value: event::Event,
+) -> Result<state::WidgetFlags, String>:
+    if event::event_is_pointer(event_value):
+        pointer_flags(flags, event_value)
+    else:
+        if event::event_is_keyboard(event_value):
+            keyboard_flags(flags, event_value)
+        else:
+            if event::event_is_lifecycle(event_value):
+                lifecycle_flags(flags, event_value)
+            else:
+                Ok(flags)

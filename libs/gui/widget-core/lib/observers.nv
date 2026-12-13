@@ -1,0 +1,118 @@
+//! Explicit reactive bridge: scalar properties <-> observables.
+//!
+//! No global observable registry exists. A caller creates an observable from a
+//! property, keeps it, and writes notifications back into the property bag.
+//! Identity properties are not reactive scalars and are refused loudly.
+
+import gui_reactive_state::observable
+import gui_reactive_state::subscription
+import gui_reactive_state::value as reactive_value
+import properties
+
+/// Read a scalar property as a reactive value. Fails when the property is
+/// missing or is an identity (not a text/flag/number scalar).
+export fn property_state(
+    props: [properties::Property],
+    key: properties::PropertyKey,
+) -> Result<reactive_value::StateValue, String>:
+    match properties::property_text(props, key):
+        Some(text):
+            let state = reactive_value::text_value(text)
+            Ok(state)
+        None:
+            match properties::property_flag(props, key):
+                Some(flag):
+                    let state = reactive_value::flag_value(flag)
+                    Ok(state)
+                None:
+                    match properties::property_number(props, key):
+                        Some(number):
+                            let state = reactive_value::number_value(number)
+                            Ok(state)
+                        None:
+                            if properties::has_property(props, key):
+                                Err("property `{properties::key_name(key)}` is not a reactive scalar")
+                            else:
+                                Err("property `{properties::key_name(key)}` is not set")
+
+/// Create an observable holding the property's current value.
+export fn observable_for(
+    props: [properties::Property],
+    key: properties::PropertyKey,
+    id: Int,
+) -> Result<observable::Observable, String>:
+    let initial = property_state(props, key)?
+    observable::create(id, initial)
+
+/// Push the property's current value into an existing observable.
+export fn sync_observable(
+    o: observable::Observable,
+    props: [properties::Property],
+    key: properties::PropertyKey,
+) -> Result<observable::Update, String>:
+    let next = property_state(props, key)?
+    observable::set(o, next)
+
+/// Write a reactive value back into the bag. `Custom` keys need
+/// [`write_back_custom`], because a custom property is identified by name.
+export fn write_back(
+    props: [properties::Property],
+    key: properties::PropertyKey,
+    next: reactive_value::StateValue,
+) -> Result<[properties::Property], String>:
+    if key == properties::Custom:
+        Err("custom properties need write_back_custom")
+    else:
+        match reactive_value::as_text(next):
+            Some(text):
+                let property = properties::text_property(key, text)
+                Ok(properties::set_property(props, property))
+            None:
+                match reactive_value::as_flag(next):
+                    Some(flag):
+                        let property = properties::flag_property(key, flag)
+                        Ok(properties::set_property(props, property))
+                    None:
+                        match reactive_value::as_number(next):
+                            Some(number):
+                                let property = properties::number_property(key, number)
+                                Ok(properties::set_property(props, property))
+                            None:
+                                Err("reactive value has no scalar form")
+
+/// Write a text-only custom property back by name.
+export fn write_back_custom(
+    props: [properties::Property],
+    name: String,
+    next: reactive_value::StateValue,
+) -> Result<[properties::Property], String>:
+    match reactive_value::as_text(next):
+        Some(text):
+            let property = properties::custom_text_property(name, text)
+            Ok(properties::set_property(props, property))
+        None:
+            Err("custom properties are text-only")
+
+/// Build a text value without importing the reactive value module (keeps
+/// callers free of the flat-namespace variant collision).
+export fn text_state(text: String) -> reactive_value::StateValue:
+    reactive_value::text_value(text)
+
+/// Stable handler label for a delivered change (handlers return diagnostics,
+/// they cannot mutate the observable).
+export fn handler_message(change: subscription::Change) -> String:
+    "{change.observable_id}@{change.version}: {change.old_summary} -> {change.new_summary}"
+
+/// Subscribe a diagnostic handler to an observable.
+export fn subscribe_log(
+    o: observable::Observable,
+    subscriber_id: Int,
+) -> Result<observable::Observable, String>:
+    observable::subscribe(o, subscriber_id, handler_message)
+
+/// Remove a subscriber by id.
+export fn unsubscribe(
+    o: observable::Observable,
+    subscriber_id: Int,
+) -> Result<observable::Observable, String>:
+    observable::unsubscribe_id(o, subscriber_id)

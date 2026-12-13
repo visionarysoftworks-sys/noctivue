@@ -1,14 +1,17 @@
 # gui_widget_core
 
-Widget identity, typed properties, semantic roles, state flags, and composition
-contracts for the Noctivue GUI feature libraries. It is deliberately
-**renderer-free**: no drawing, window handles, or native widgets live here.
+Widget identity, typed properties, semantic roles, state flags, composition
+contracts, and the adapters to the GUI foundations for the Noctivue GUI feature
+libraries. It is deliberately **renderer-free**: no drawing, window handles, or
+native widgets live here.
 
-Version `0.0.1` is the foundation. The public surface is pre-stability.
+Version `0.0.2` adds adapters to `gui_reactive_state`, `gui_event_routing`,
+`gui_layout_constraints`, and `gui_theme_engine`. The public surface is
+pre-stability.
 
 ## Public surface
 
-One `lib/main.nv` re-exports five namespaces:
+One `lib/main.nv` re-exports nine namespaces:
 
 | Namespace | What it provides |
 | --- | --- |
@@ -17,6 +20,10 @@ One `lib/main.nv` re-exports five namespaces:
 | `semantics` | `SemanticRole` and its traits: `role_name`, `role_is_interactive`, `role_is_value_bearing`, `role_is_container`, `role_from_name` |
 | `state` | `WidgetFlags` plus total transitions: `focus`, `blur`, `hover`, `press`, `release`, `activate`, `set_checked`, `toggle_checked`, `set_expanded`, `set_selected`, `describe` |
 | `composition` | Flat `WidgetArena` of `WidgetRecord`s: `insert`, `insert_root`, `children`, `descendants`, `preorder`, `remove_subtree`, `set_property`, `set_flags`, `validate` |
+| `observers` | Property <-> observable bridge: `property_state`, `observable_for`, `sync_observable`, `write_back`, `write_back_custom`, `subscribe_log`, `unsubscribe` |
+| `events` | Routed event -> flag transitions: `apply`, `pointer_flags`, `keyboard_flags`, `lifecycle_flags` |
+| `constraints` | Property-driven geometry: `constraints_from_properties`, `limit_size`, `content_rect`, `distribute`, `add` |
+| `styles` | `StyleToken` resolution: `style_token`, `resolve_style`, `resolve_style_color`, `resolve_style_length`, `resolve_property_color`, `themed`, `themed_dark` |
 
 ## Minimal example
 
@@ -42,10 +49,15 @@ main():
 
     noct test
 
-## Direct dependencies
+## Direct dependencies (0.0.2)
 
-None. The package uses only core language features, so it can be published and
-consumed without any other registry package.
+Registry packages, pinned exactly: `gui_reactive_state =0.0.1`,
+`gui_event_routing =0.0.1`, `gui_layout_constraints =0.0.1`,
+`gui_theme_engine =0.0.1`.
+
+`gui_accessibility_tree` is deliberately **not** a dependency: it depends on
+this package, so importing it would create a package cycle. The accessibility
+projection lives there.
 
 ## Ownership and error behavior
 
@@ -53,27 +65,29 @@ consumed without any other registry package.
   global or implicitly shared.
 - Fallible operations return `Result<T, String>` with a specific message:
   negative or over-depth ids, duplicate slots, unknown parents, updates to
-  unknown widgets, and impossible focus/press requests are errors, never silent
-  no-ops.
+  unknown widgets, impossible focus/press requests, missing or non-scalar
+  properties, and unknown theme tokens are errors, never silent no-ops.
 - `composition::validate` reports *all* structural and state problems instead of
   stopping at the first.
 - Identity is deterministic: the same tree built twice yields the same ids.
   There is no counter and no hidden registry.
 
-## Limitations (0.0.1)
+## Compatibility notes for 0.0.2
 
-- No renderer, event loop, layout, or theme integration.
-- No accessibility bridge: mapping `SemanticRole` to the native GUI library's
-  `AccessibilityRole` lives in `gui-accessibility-tree`. Putting it here would
-  force every consumer of `widget-core` to link the native GUI library, and the
-  flat import namespace lets same-named enum variants collide.
-- No reactivity: property changes are values, not notifications.
+- `PropertyValue` variants were renamed to unique names: `TextValue`,
+  `FlagValue`, `NumberValue`, `IdentityValue`. The old names collided with
+  `StateValue` variants from `gui_reactive_state` in the flat import namespace.
+- The package now requires the four foundation dependencies above.
+
+## Limitations (0.0.2)
+
+- No renderer, event loop, or native adapter. The adapters are pure value
+  transformations.
+- No accessibility bridge (see the cycle note above).
 - The arena is flat and validated by scan; it is not optimized for very large
   trees.
 
-## Roadmap to 0.0.2
+## Roadmap
 
-See `docs/0.0.2-dependencies.md`. In short: `accessibility-tree`,
-`reactive-state`, `event-routing`, `layout-constraints`, and `theme-engine` must
-exist as published packages before `widget-core` can grow adapters to them.
-`libs/ui` is updated last.
+See `docs/0.0.2-dependencies.md` and `docs/overview.md`. `libs/ui` is updated
+last, after all feature packages have published versions.
