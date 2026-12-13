@@ -53,8 +53,8 @@ pub fn run(args: &[String]) -> i32 {
         eprintln!("noct outdated: --index <dir> is required (no default registry exists)");
         return 1;
     };
-    if !Path::new(&index_dir).is_dir() {
-        eprintln!("noct outdated: cannot read index `{index_dir}` (not a directory)");
+    if !index_dir.starts_with("https://") && !Path::new(&index_dir).is_dir() {
+        eprintln!("noct outdated: cannot read index `{index_dir}` (not a directory or HTTPS URL)");
         return 1;
     };
 
@@ -119,7 +119,13 @@ pub fn run(args: &[String]) -> i32 {
         }
     }
 
-    let index = crate::registry::FileIndex::new(PathBuf::from(&index_dir));
+    let index = match crate::registry::open_index(Path::new(&index_dir)) {
+        Ok(index) => index,
+        Err(error) => {
+            eprintln!("noct outdated: cannot open registry index: {error}");
+            return 1;
+        }
+    };
 
     println!(
         "{:<20} {:<12} {:<18} {}",
@@ -131,7 +137,7 @@ pub fn run(args: &[String]) -> i32 {
             crate::manifest::Source::Path(_) => ("local".to_string(), "local".to_string()),
             crate::manifest::Source::Git { .. } => ("git".to_string(), "git".to_string()),
             crate::manifest::Source::Registry => {
-                match crate::registry::Registry::versions(&index, &pkg.name) {
+                match crate::registry::Registry::versions(index.as_ref(), &pkg.name) {
                     Err(_) => ("unknown".to_string(), "unknown".to_string()),
                     Ok(versions) => {
                         // `versions()` returns ascending order; the last

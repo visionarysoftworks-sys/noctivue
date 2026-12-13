@@ -1,0 +1,4 @@
+# The signed registry-index fixtures are byte-exact test inputs: no EOL
+# normalization, or their canonical bytes and signatures stop matching.
+noct-cli/tests/fixtures/registry-index/** -text
+noct-cli/tests/fixtures/registry-production/** -text

@@ -15,6 +15,7 @@
 //! | `noct add`            | 4     | path + registry (--index) |
 //! | `noct audit`          | 4     | trust rows from lock |
 //! | `noct publish`        | 4     | --dry-run only (no registry) |
+//! | `noct registry`        | 4     | signed keys/verify/publish |
 //! | `noct doc`            | 4     | stdout per file |
 //! | `noct vendor`         | 4     | offline copy of the lock closure |
 //! | `noct get`            | 4+6a  | fetch the locked closure into the store |
@@ -42,6 +43,7 @@ mod cmd_get;
 mod cmd_lint;
 mod cmd_outdated;
 mod cmd_publish;
+mod cmd_registry;
 mod cmd_repl;
 mod cmd_run;
 mod cmd_run_vm;
@@ -53,14 +55,48 @@ mod foreign_runtime;
 mod manifest;
 mod package_shims;
 mod registry;
+mod registry_catalog;
+mod registry_config;
+mod registry_http;
 mod store;
 mod wasm_component;
 mod workspace;
 
 use std::process;
 
+use compiler::diagnostics::render::{set_cli_box_style, BoxStyle};
+
 fn main() {
-    let args: Vec<String> = std::env::args().collect();
+    let mut args: Vec<String> = std::env::args().collect();
+
+    // The diagnostic frame style is global: accept the flag before the
+    // subcommand and strip it so no command has to learn it. The default is
+    // Unicode; `ascii` is for CI logs and terminals without UTF-8.
+    let mut i = 1;
+    while i < args.len() {
+        let value = if let Some(v) = args[i].strip_prefix("--diagnostics-format=") {
+            Some(v.to_string())
+        } else if args[i] == "--diagnostics-format" && i + 1 < args.len() {
+            let v = args[i + 1].clone();
+            args.remove(i + 1);
+            Some(v)
+        } else {
+            None
+        };
+        if let Some(value) = value {
+            match value.as_str() {
+                "ascii" => set_cli_box_style(BoxStyle::Ascii),
+                "unicode" => set_cli_box_style(BoxStyle::Unicode),
+                other => {
+                    eprintln!("error: unknown diagnostics format `{other}` (expected `unicode` or `ascii`)");
+                    process::exit(1);
+                }
+            }
+            args.remove(i);
+            continue;
+        }
+        i += 1;
+    }
 
     let exit_code = match args.get(1).map(String::as_str) {
         Some("run") => {
@@ -89,6 +125,7 @@ fn main() {
         }
         Some("audit") => cmd_audit::run(&args[2..]),
         Some("publish") => cmd_publish::run(&args[2..]),
+        Some("registry") => cmd_registry::run(&args[2..]),
         Some("doc") => cmd_doc::run(&args[2..]),
         Some("vendor") => cmd_vendor::run(&args[2..]),
         Some("get") => cmd_get::run(&args[2..]),
@@ -120,7 +157,10 @@ fn print_help() {
         "noct {version} — the Noctivue toolchain
 
 USAGE:
-    noct <command> [options]
+    noct [--diagnostics-format=<unicode|ascii>] <command> [options]
+
+GLOBAL OPTIONS:
+    --diagnostics-format  diagnostic box style (default: unicode; ascii for CI)
 
 COMMANDS:
     run          [Phase 1] Run a .nv file (defaults to project lib/main.nv)
@@ -136,7 +176,8 @@ COMMANDS:
     lint         [Phase 4] Run the official linter
     add          [Phase 4] Add a dependency
     audit        [Phase 4] Show dependency trust rows
-    publish      [Phase 4] Publish to the package registry
+    publish      [Phase 4] Publish to the package registry (dry run)
+    registry     [Phase 4] Signed registry operations (keys, verify, publish)
     doc          [Phase 4] Generate documentation
     vendor       [Phase 4] Copy the dependency closure into vendor/
     get          [Phase 4] Fetch the locked closure into the content store

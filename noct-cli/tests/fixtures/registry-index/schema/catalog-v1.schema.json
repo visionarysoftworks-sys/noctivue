@@ -1,0 +1,124 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/noctivue-language/registry/schema/catalog-v1.schema.json",
+  "title": "Noctivue external-library registry catalog v1",
+  "description": "Signed discovery metadata. Artifacts are immutable GitHub Release assets; this catalog must never point at a branch, mutable tag, working tree, or source-repo commit.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "registry_id",
+    "snapshot_version",
+    "created",
+    "expires",
+    "packages"
+  ],
+  "properties": {
+    "schema": {
+      "const": "noctivue-registry-index/v1"
+    },
+    "registry_id": {
+      "const": "noctivue-external-libs"
+    },
+    "snapshot_version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "created": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    },
+    "expires": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    },
+    "packages": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/packageRecord"
+      }
+    }
+  },
+  "$defs": {
+    "sha256Hash": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "httpsUrl": {
+      "type": "string",
+      "pattern": "^https://"
+    },
+    "packageRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version",
+        "manifest_url",
+        "manifest_hash",
+        "archive_url",
+        "archive_hash",
+        "archive_size",
+        "publisher_key_id",
+        "publisher_key_fingerprint",
+        "signature_url",
+        "status"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Canonical package name; must match the parsed release manifest. gui-<slug> names are reserved for the GUI catalogue."
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "manifest_url": {
+          "$ref": "#/$defs/httpsUrl"
+        },
+        "manifest_hash": {
+          "$ref": "#/$defs/sha256Hash"
+        },
+        "archive_url": {
+          "$ref": "#/$defs/httpsUrl"
+        },
+        "archive_hash": {
+          "$ref": "#/$defs/sha256Hash"
+        },
+        "archive_size": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "publisher_key_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "publisher_key_fingerprint": {
+          "$ref": "#/$defs/sha256Hash"
+        },
+        "signature_url": {
+          "$ref": "#/$defs/httpsUrl"
+        },
+        "status": {
+          "enum": ["active", "yanked"]
+        },
+        "status_reason": {
+          "type": "string",
+          "description": "Required when status is yanked; signed reason for the yank."
+        },
+        "status_time": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "description": "Required when status is yanked."
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "status": { "const": "yanked" } } },
+          "then": { "required": ["status_reason", "status_time"] }
+        }
+      ]
+    }
+  }
+}

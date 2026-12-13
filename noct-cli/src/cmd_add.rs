@@ -412,14 +412,20 @@ fn add_registry(
     rotate_key: bool,
 ) -> i32 {
     use crate::manifest::{Dependency, Source, Tier, VersionReq};
-    use crate::registry::{fetch_locked, FileIndex, Registry};
+    use crate::registry::{fetch_locked, open_index, Registry};
 
     if let Err(message) = crate::manifest::validate_project_name(package_name) {
         eprintln!("noct add: invalid package name: {message}");
         return 1;
     }
 
-    let index = FileIndex::new(PathBuf::from(index_dir));
+    let index = match open_index(Path::new(index_dir)) {
+        Ok(index) => index,
+        Err(error) => {
+            eprintln!("noct add: cannot open registry index: {error}");
+            return 1;
+        }
+    };
     // Bare `add name` tracks the latest indexed version (caret).
     let req = match explicit_req {
         Some(v) => match VersionReq::parse(v, 0) {
@@ -470,7 +476,7 @@ fn add_registry(
                 return 1;
             }
         };
-    let resolved = match crate::registry::resolve(&resolution_manifest, &index) {
+    let resolved = match crate::registry::resolve(&resolution_manifest, index.as_ref()) {
         Ok(entries) => entries,
         Err(e) => {
             eprintln!("noct add: {e}");
@@ -492,7 +498,7 @@ fn add_registry(
     let store = crate::store::Store::open();
     let keys = crate::registry::key_dir();
     for locked in &resolved {
-        if let Err(e) = fetch_locked(locked, &index, &store, &keys, rotate_key) {
+        if let Err(e) = fetch_locked(locked, index.as_ref(), &store, &keys, rotate_key) {
             eprintln!("noct add: {e}");
             return 1;
         }

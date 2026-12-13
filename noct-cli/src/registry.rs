@@ -358,6 +358,19 @@ impl Registry for FileIndex {
     }
 }
 
+/// Open an index from a local directory or an `https://` base URL. URLs use the
+/// signed-catalog adapter; local paths keep the file-backed fixture index.
+/// Both implement the same `Registry` seam, so resolution and fetch verification
+/// are identical.
+pub fn open_index(spec: &Path) -> Result<Box<dyn Registry>, String> {
+    let text = spec.to_string_lossy();
+    if text.starts_with("https://") {
+        Ok(Box::new(crate::registry_http::HttpIndex::open(text.trim_end_matches('/'))?))
+    } else {
+        Ok(Box::new(FileIndex::new(spec.to_path_buf())))
+    }
+}
+
 // ── Resolution ──────────────────────────────────────────────────────────────
 
 /// One accumulated requirement. Tier and integration facts are carried
@@ -914,12 +927,21 @@ pub fn require_package_current_in(
         // The one fetch path — the same one `noct get` and `noct add`
         // use. `rotate_key` is deliberately not exposed: re-recording a
         // publisher key is an explicit, out-of-band-verified act.
-        let index = FileIndex::new(index_dir);
+        let index = match open_index(&index_dir) {
+            Ok(index) => index,
+            Err(error) => {
+                problems.push(format!(
+                    "`{}@{}` could not be fetched: {error}",
+                    pkg.name, pkg.version
+                ));
+                continue;
+            }
+        };
         eprintln!(
             "auto-fetching `{}@{}` into the store (it was not usable: {why})",
             pkg.name, pkg.version
         );
-        if let Err(e) = fetch_locked(pkg, &index, store, &keys, false) {
+        if let Err(e) = fetch_locked(pkg, index.as_ref(), store, &keys, false) {
             problems.push(format!(
                 "`{}@{}` could not be fetched: {e}",
                 pkg.name, pkg.version

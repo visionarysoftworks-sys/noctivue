@@ -55,7 +55,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::manifest::{parse_lockfile, LockedPackage, Lockfile, Source};
-use crate::registry::{fetch_locked, FileIndex};
+use crate::registry::{fetch_locked, open_index};
 use crate::store::{self, Store, StoreState};
 
 /// What ended up happening to one locked package. Only the counts
@@ -102,8 +102,8 @@ pub fn run(args: &[String]) -> i32 {
     }
 
     if let Some(dir) = &index_dir {
-        if !Path::new(dir).is_dir() {
-            eprintln!("noct get: cannot read index `{dir}` (not a directory)");
+        if !dir.starts_with("https://") && !Path::new(dir).is_dir() {
+            eprintln!("noct get: cannot read index `{dir}` (not a directory or HTTPS URL)");
             return 1;
         }
     }
@@ -176,7 +176,16 @@ pub fn run(args: &[String]) -> i32 {
     let store = Store::open();
     // Built once, used lazily: a closure that is already fully
     // verified never needs an index, so it works fully offline.
-    let index = index_dir.as_ref().map(|d| FileIndex::new(PathBuf::from(d)));
+    let index = match index_dir.as_ref() {
+        Some(directory) => match open_index(Path::new(directory)) {
+            Ok(index) => Some(index),
+            Err(error) => {
+                eprintln!("noct get: cannot open registry index: {error}");
+                return 1;
+            }
+        },
+        None => None,
+    };
     let mut tally = Tally::default();
 
     for (pkg, source_path) in &paths {
@@ -233,7 +242,7 @@ pub fn run(args: &[String]) -> i32 {
                 // a publisher key is an explicit, out-of-band-verified
                 // act (`noct add --rotate-key`), never a side effect of
                 // a bulk fetch.
-                match fetch_locked(pkg, idx, &store, &keys, false) {
+                match fetch_locked(pkg, idx.as_ref(), &store, &keys, false) {
                     Ok(()) => {
                         tally.fetched += 1;
                         println!("{} {} fetched", pkg.name, pkg.version);
@@ -308,7 +317,7 @@ fn print_usage() {
     println!("nestpkg.lock and nestpkg.nvpm are never modified.");
     println!();
     println!("options:");
-    println!("    --index <dir>   file-backed index to fetch missing packages from");
+    println!("    --index <path|https-url>   index to fetch missing packages from");
     println!("                    (no default registry exists; only needed when");
     println!("                    something is actually missing)");
     println!("    -h, --help      print this message");

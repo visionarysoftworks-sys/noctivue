@@ -377,7 +377,7 @@ fn signing_key_from_env() -> Result<Option<(String, [u8; 32])>, String> {
 /// `nestpkg.nvpm` bytes already read. Skips `.noct/`, `vendor/`,
 /// `target/`, `.git/`, `nestpkg.lock`, every `path:`-dependency subtree,
 /// and the SBOM output itself when it lives in-project.
-fn collect_publish_entries(
+pub(crate) fn collect_publish_entries(
     project: &Path,
     manifest: &crate::manifest::Manifest,
     manifest_text: &str,
