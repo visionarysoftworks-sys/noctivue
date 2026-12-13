@@ -1,0 +1,38 @@
+//! Selector matching against a widget's element name, classes, and state.
+//!
+//! Matching is a pure predicate:
+//!
+//! - the element name must be equal;
+//! - every selector class must be present on the element (the element may have
+//!   extra classes);
+//! - a selector state of `""` matches any state, otherwise the state must be
+//!   equal.
+//!
+//! Nothing is looked up globally: the caller supplies the widget facts.
+
+import selector
+
+fn contains_class(classes: [String], name: String) -> Bool:
+    var found = false
+    for existing in classes:
+        if existing == name:
+            found = true
+    found
+
+export fn matches(
+    value: selector::Selector,
+    element: String,
+    classes: [String],
+    state_name: String,
+) -> Bool:
+    if value.element != element:
+        false
+    else:
+        if value.state != "" && value.state != state_name:
+            false
+        else:
+            var all = true
+            for class_name in value.classes:
+                if !contains_class(classes, class_name):
+                    all = false
+            all

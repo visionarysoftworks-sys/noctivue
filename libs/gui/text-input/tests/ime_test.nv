@@ -1,0 +1,69 @@
+//! IME composition contract: start at the caret, preview without committing,
+//! commit into the value, cancel the preedit, and reject stale sessions.
+
+import text_state
+import selection
+import ime
+import gui_input_methods::composition as ime_composition
+
+fn expect_session(result: Result<ime_composition::CompositionSession, String>) -> ime_composition::CompositionSession:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected session: {e}")
+
+fn expect_state(result: Result<text_state::TextInputState, String>) -> text_state::TextInputState:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected state: {e}")
+
+fn expect_text(result: Result<String, String>) -> String:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected text: {e}")
+
+fn main():
+    // A composition starts at the caret (offset 1) with the preedit overlaid.
+    let at_one = at_offset("ac", 1)
+    let session = expect_session(ime::set_composition(at_one, "b"))
+    assert(ime::composition_preedit(session) == "b", "preedit")
+    assert(ime::composition_length(session) == 1, "preedit length")
+    assert(ime::composition_caret(session) == 1, "preedit caret at end")
+    assert(!ime::composition_has_selection(session), "preedit has no selection")
+    assert(expect_text(ime::composition_preview(session)) == "abc", "preview overlays the preedit")
+    assert(session.text == "ac", "preview does not commit")
+    // Commit folds the text into the input.
+    let committed = expect_state(ime::commit_composition(at_one, session, "b"))
+    assert(committed.value == "abc", "commit inserts")
+    assert(committed.caret == 2, "commit advances the caret")
+    assert(!text_state::has_selection(committed), "commit collapses the selection")
+    // Cancel drops only the preedit.
+    let cancelled = ime::cancel_composition(session)
+    assert(ime::composition_preedit(cancelled) == "", "cancel drops the preedit")
+    assert(cancelled.text == "ac", "cancel keeps the text")
+    // A selected range cannot start a composition.
+    let selected = selection::select_all(text_state::input_state("abc"))
+    match ime::set_composition(selected, "x"):
+        Ok(_): panic("selection must not compose")
+        Err(e): assert(e == "composition requires a collapsed selection", "selection message")
+    // A stale session is rejected: the value changed after the session began.
+    let changed = text_state::set_value(at_one, "zz")
+    match ime::commit_composition(changed, session, "b"):
+        Ok(_): panic("stale session must not commit")
+        Err(e): assert(e == "composition session does not match the text input value", "stale message")
+    // Empty committed text is an error, not a silent no-op.
+    match ime::commit_composition(at_one, session, ""):
+        Ok(_): panic("empty commit must fail")
+        Err(e): assert(e == "committed text must not be empty", "empty commit message")
+
+fn at_offset(value: String, offset: Int) -> text_state::TextInputState:
+    let base = text_state::input_state(value)
+    text_state::TextInputState {
+        value: base.value,
+        caret: offset,
+        selection_start: offset,
+        selection_end: offset,
+        focused: base.focused,
+        enabled: base.enabled,
+        placeholder: base.placeholder,
+        validation: base.validation,
+    }

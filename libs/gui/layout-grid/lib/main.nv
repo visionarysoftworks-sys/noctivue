@@ -1,0 +1,15 @@
+//! `gui-layout-grid` 0.0.1 public surface.
+//!
+//! One import exposes four namespaces: `tracks` (track kinds, constructors,
+//! and validation), `spec` (grid specification, placement, child minimums,
+//! measurement results, and cells), `sizing` (constraint-aware measurement),
+//! and `positioning` (placement-to-cell resolution). Nothing here assumes a
+//! renderer or a native window: values are plain data and every fallible
+//! operation returns an explicit `Result`.
+
+import tracks
+import spec
+import sizing
+import positioning
+
+export *

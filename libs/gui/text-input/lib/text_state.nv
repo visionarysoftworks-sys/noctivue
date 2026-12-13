@@ -1,0 +1,251 @@
+//! The single-line text input value and its editing invariants.
+//!
+//! `TextInputState` is plain immutable data: every transition returns a new
+//! value, nothing is global, and no renderer is assumed. Offsets count runtime
+//! `Char` values, the same unit as `string[index]`, not bytes or grapheme
+//! clusters.
+//!
+//! The invariants of a well-formed state are:
+//!
+//! - `0 <= selection_start <= selection_end <= value length`;
+//! - `0 <= caret <= value length`;
+//! - a collapsed selection means `caret == selection_start`;
+//! - a non-collapsed selection means `caret` is one of its two edges.
+//!
+//! Constructors produce valid states. Hand-built states are re-checked by
+//! [`validate_state`] and clamped by [`normalized`] before editing; nothing
+//! panics on an out-of-range offset.
+
+import gui_input_methods::text as ime_text
+
+/// The observable state of one single-line text input.
+export struct TextInputState:
+    value: String
+    caret: Int
+    selection_start: Int
+    selection_end: Int
+    focused: Bool
+    enabled: Bool
+    placeholder: String
+    validation: String
+
+/// An empty, enabled, unfocused input with no placeholder or validation.
+export fn empty_input() -> TextInputState:
+    TextInputState {
+        value: "",
+        caret: 0,
+        selection_start: 0,
+        selection_end: 0,
+        focused: false,
+        enabled: true,
+        placeholder: "",
+        validation: "",
+    }
+
+/// A valid input for `value`: caret and collapsed selection at the end.
+export fn input_state(value: String) -> TextInputState:
+    let length = ime_text::text_length(value)
+    TextInputState {
+        value: value,
+        caret: length,
+        selection_start: length,
+        selection_end: length,
+        focused: false,
+        enabled: true,
+        placeholder: "",
+        validation: "",
+    }
+
+/// INTERNAL - rebuild a state from the editing fields while preserving
+/// focus, enabled, placeholder, and validation. Exported because the linker
+/// drops private helpers of dependency files; not part of the stable surface.
+export fn rebuild(
+    current: TextInputState,
+    value: String,
+    caret: Int,
+    selection_start: Int,
+    selection_end: Int,
+) -> TextInputState:
+    TextInputState {
+        value: value,
+        caret: caret,
+        selection_start: selection_start,
+        selection_end: selection_end,
+        focused: current.focused,
+        enabled: current.enabled,
+        placeholder: current.placeholder,
+        validation: current.validation,
+    }
+
+/// Clamp a possibly hand-built state into the documented invariants:
+/// offsets are bounded by the text length, an inverted selection is ordered,
+/// and the caret is snapped onto a selection edge. Values are never clamped
+/// silently in [`validate_state`]; this is the explicit repair used before an
+/// edit so an adversarial state cannot panic.
+export fn normalized(current: TextInputState) -> TextInputState:
+    let length = ime_text::text_length(current.value)
+    var caret = current.caret
+    if caret < 0:
+        caret = 0
+    if caret > length:
+        caret = length
+    var start = current.selection_start
+    var end = current.selection_end
+    if start < 0:
+        start = 0
+    if end < 0:
+        end = 0
+    if start > length:
+        start = length
+    if end > length:
+        end = length
+    if start > end:
+        let swap = start; start = end; end = swap
+    if start == end:
+        start = caret
+        end = caret
+    else:
+        if caret <= start:
+            caret = start
+        else:
+            if caret >= end:
+                caret = end
+            else:
+                caret = end
+    rebuild(current, current.value, caret, start, end)
+
+/// Re-check a hand-built state without repairing it.
+export fn validate_state(current: TextInputState) -> Result<TextInputState, String>:
+    let length = ime_text::text_length(current.value)
+    if current.caret < 0 || current.caret > length:
+        Err("caret must be within the text")
+    else:
+        if current.selection_start < 0:
+            Err("selection start must not be negative")
+        else:
+            if current.selection_end < current.selection_start:
+                Err("selection end must not precede its start")
+            else:
+                if current.selection_end > length:
+                    Err("selection end must not exceed the text length")
+                else:
+                    if current.selection_start == current.selection_end:
+                        if current.caret != current.selection_start:
+                            Err("a collapsed selection requires the caret at its offset")
+                        else:
+                            Ok(current)
+                    else:
+                        if current.caret != current.selection_start && current.caret != current.selection_end:
+                            Err("caret must be one of the selection edges")
+                        else:
+                            Ok(current)
+
+/// Replace the value. The caret and selection are clamped into the new text;
+/// a selection that no longer fits collapses at the end.
+export fn set_value(current: TextInputState, value: String) -> TextInputState:
+    let draft = rebuild(current, value, current.caret, current.selection_start, current.selection_end)
+    normalized(draft)
+
+/// Replace the placeholder text.
+export fn set_placeholder(current: TextInputState, placeholder: String) -> TextInputState:
+    TextInputState {
+        value: current.value,
+        caret: current.caret,
+        selection_start: current.selection_start,
+        selection_end: current.selection_end,
+        focused: current.focused,
+        enabled: current.enabled,
+        placeholder: placeholder,
+        validation: current.validation,
+    }
+
+/// Focus the input. A disabled input cannot take focus.
+export fn focus(current: TextInputState) -> Result<TextInputState, String>:
+    if !current.enabled:
+        Err("cannot focus a disabled text input")
+    else:
+        let next = TextInputState {
+            value: current.value,
+            caret: current.caret,
+            selection_start: current.selection_start,
+            selection_end: current.selection_end,
+            focused: true,
+            enabled: current.enabled,
+            placeholder: current.placeholder,
+            validation: current.validation,
+        }
+        Ok(next)
+
+/// Remove focus. Always legal.
+export fn blur(current: TextInputState) -> TextInputState:
+    TextInputState {
+        value: current.value,
+        caret: current.caret,
+        selection_start: current.selection_start,
+        selection_end: current.selection_end,
+        focused: false,
+        enabled: current.enabled,
+        placeholder: current.placeholder,
+        validation: current.validation,
+    }
+
+/// Enable or disable the input. Disabling clears focus; the value, selection,
+/// placeholder, and validation are preserved.
+export fn set_enabled(current: TextInputState, enabled: Bool) -> TextInputState:
+    if enabled:
+        TextInputState {
+            value: current.value,
+            caret: current.caret,
+            selection_start: current.selection_start,
+            selection_end: current.selection_end,
+            focused: current.focused,
+            enabled: true,
+            placeholder: current.placeholder,
+            validation: current.validation,
+        }
+    else:
+        TextInputState {
+            value: current.value,
+            caret: current.caret,
+            selection_start: current.selection_start,
+            selection_end: current.selection_end,
+            focused: false,
+            enabled: false,
+            placeholder: current.placeholder,
+            validation: current.validation,
+        }
+
+export fn is_focused(current: TextInputState) -> Bool:
+    current.focused
+
+export fn is_enabled(current: TextInputState) -> Bool:
+    current.enabled
+
+export fn value_length(current: TextInputState) -> Int:
+    ime_text::text_length(current.value)
+
+export fn has_selection(current: TextInputState) -> Bool:
+    current.selection_start != current.selection_end
+
+/// Whether the placeholder is currently displayed: the value is empty and a
+/// placeholder is set.
+export fn placeholder_shown(current: TextInputState) -> Bool:
+    ime_text::text_is_empty(current.value) && current.placeholder != ""
+
+/// Stable, ordered description for logs and exact test assertions:
+/// `value("ab") caret=2 selection=0..2 focused placeholder("ab")`.
+export fn describe(current: TextInputState) -> String:
+    let caret_text = "{current.caret}"
+    let start_text = "{current.selection_start}"
+    let end_text = "{current.selection_end}"
+    var out = "value(\"" + current.value + "\") caret=" + caret_text
+    out = out + " selection=" + start_text + ".." + end_text
+    if current.focused:
+        out = out + " focused"
+    if !current.enabled:
+        out = out + " disabled"
+    if current.placeholder != "":
+        out = out + " placeholder(\"" + current.placeholder + "\")"
+    if current.validation != "":
+        out = out + " validation(\"" + current.validation + "\")"
+    out

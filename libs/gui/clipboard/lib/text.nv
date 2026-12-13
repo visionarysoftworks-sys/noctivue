@@ -1,0 +1,30 @@
+//! Character-indexed string helpers shared by the provider and edit modules.
+//!
+//! `String.length` counts UTF-8 bytes while `value[i]` indexes characters, so
+//! every walk here tracks both. Indices in this module are CHARACTER indices,
+//! never byte offsets.
+//!
+//! These helpers are `export`ed only because the linker drops private items of
+//! dependency files; they are internal to the package and not part of the
+//! documented public surface.
+
+/// Number of runtime `Char` values in `value`.
+export fn char_count(value: String) -> Int:
+    var remaining = value.length
+    var count = 0
+    while remaining > 0:
+        let c = value[count]
+        let encoded = "{c}"
+        remaining = remaining - encoded.length
+        count = count + 1
+    count
+
+/// Text of the character range `[start, end)`; callers validate the bounds.
+export fn char_slice(value: String, start: Int, end: Int) -> String:
+    var out = ""
+    var index = start
+    while index < end:
+        let c = value[index]
+        out = out + "{c}"
+        index = index + 1
+    out

@@ -1,0 +1,67 @@
+//! Smoke test: every public module links and the basic contract holds.
+
+import align
+import container
+import direction
+import item
+import justify
+import resolve
+import sizing
+
+fn expect_item(result: Result<item::FlexItem, String>) -> item::FlexItem:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected item: {e}")
+
+fn expect_container(result: Result<container::Container, String>) -> container::Container:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected container: {e}")
+
+fn expect_placement(result: Result<resolve::Placement, String>) -> resolve::Placement:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected placement: {e}")
+
+fn expect_ints(result: Result<[Int], String>) -> [Int]:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected ints: {e}")
+
+fn expect_cross(result: Result<align::CrossPlacement, String>) -> align::CrossPlacement:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected cross placement: {e}")
+
+fn expect_int(result: Result<Int, String>) -> Int:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected int: {e}")
+
+main():
+    assert(direction::direction_name(direction::Row) == "row", "row name")
+    assert(direction::direction_name(direction::Column) == "column", "column name")
+
+    let entry = expect_item(item::flex_item(10, 1, 1, 0, 100))
+    assert(entry.basis == 10, "basis")
+    assert(item::valid_item(entry), "valid")
+
+    let entries = [expect_item(item::fixed(10)), expect_item(item::fixed(20))]
+    let layout = expect_container(container::container(direction::Row, 4, entries, container::JustifyStart, container::CrossStart))
+    assert(container::valid_container(layout), "container valid")
+    assert(expect_int(sizing::main_axis_size(layout)) == 34, "main size")
+    assert(sizing::cross_axis_size(layout) == 20, "cross size")
+
+    let placement = expect_placement(resolve::resolve(100, layout))
+    assert(placement.sizes[0] == 10, "first size")
+    assert(placement.sizes[1] == 20, "second size")
+    assert(placement.offsets[0] == 0, "first offset")
+    assert(placement.offsets[1] == 14, "second offset")
+    assert(placement.leftover == 66, "leftover")
+
+    let offsets = expect_ints(justify::justify(100, [10, 20], 4, container::JustifySpaceBetween))
+    assert(offsets[1] == 80, "justified offset")
+
+    let placed = expect_cross(align::align_cross(50, 20, container::CrossStretch))
+    assert(placed.size == 50, "stretched size")
+    assert(placed.offset == 0, "stretched offset")

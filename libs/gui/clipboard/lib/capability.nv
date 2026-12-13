@@ -1,0 +1,61 @@
+//! Clipboard capability reporting and explicit refusal.
+//!
+//! A clipboard is an operating-system service. A platform adapter reports
+//! whether the process may read and write it, and this module models that
+//! report as plain data. Nothing here grants permission: `unavailable` is how
+//! a missing platform service or a denied permission is represented, and every
+//! fallible operation propagates it instead of silently degrading.
+//!
+//! The window adapter is the platform boundary that owns OS services, so the
+//! diagnostic helpers accept its `AdapterProfile`. Window feature flags are
+//! not clipboard permission: the profile only names the adapter, it never
+//! changes the capability.
+
+import gui_window_management::capability as window_capability
+
+export struct ClipboardCapability:
+    can_read: Bool
+    can_write: Bool
+    reason: String
+
+/// Full text read/write access.
+export fn available() -> ClipboardCapability:
+    ClipboardCapability { can_read: true, can_write: true, reason: "" }
+
+/// No text access; `reason` names the platform or permission failure.
+export fn unavailable(reason: String) -> ClipboardCapability:
+    ClipboardCapability { can_read: false, can_write: false, reason: reason }
+
+export fn can_read(status: ClipboardCapability) -> Bool:
+    status.can_read
+
+export fn can_write(status: ClipboardCapability) -> Bool:
+    status.can_write
+
+fn with_reason(text_value: String, reason: String) -> String:
+    if reason == "":
+        text_value
+    else:
+        text_value + ": " + reason
+
+/// Stable one-line description of what is allowed:
+/// `clipboard available (read,write)`, `clipboard read-only`,
+/// `clipboard write-only`, or `clipboard unavailable`, each with the reason
+/// appended when one is recorded.
+export fn describe(status: ClipboardCapability) -> String:
+    if status.can_read && status.can_write:
+        "clipboard available (read,write)"
+    else:
+        if status.can_read:
+            with_reason("clipboard read-only", status.reason)
+        else:
+            if status.can_write:
+                with_reason("clipboard write-only", status.reason)
+            else:
+                with_reason("clipboard unavailable", status.reason)
+
+/// Diagnostic description that names the window adapter owning the platform
+/// clipboard. This never changes availability; it only attributes the report.
+export fn describe_for_adapter(status: ClipboardCapability, profile: window_capability::AdapterProfile) -> String:
+    let base = describe(status)
+    base + " [adapter " + profile.name + "]"

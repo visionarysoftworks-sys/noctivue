@@ -1,0 +1,49 @@
+//! Clipboard actions over a text input.
+//!
+//! `copy` and `cut` produce the payload an adapter hands to the platform
+//! clipboard; `cut` does not mutate the input (values are immutable), so pair
+//! it with [`cut_state`] or [`selection::delete_selection`]. `paste` inserts
+//! clipboard text, normalizing it to a single line first because the input
+//! cannot represent line breaks.
+
+import gui_input_methods::text as ime_text
+import strings::format as format_api
+import text_state
+import selection
+
+/// The selected text, or `""` when nothing is selected.
+export fn copy(current: text_state::TextInputState) -> String:
+    selection::selection_text(current)
+
+/// The text a cut would place on the clipboard: exactly [`copy`]. Apply
+/// [`cut_state`] to remove it from the input.
+export fn cut(current: text_state::TextInputState) -> String:
+    selection::selection_text(current)
+
+/// The input after removing the selection (a cut).
+export fn cut_state(current: text_state::TextInputState) -> text_state::TextInputState:
+    selection::delete_selection(current)
+
+/// Collapse line breaks to single spaces: `\r\n`, `\r`, and `\n` each become
+/// one space and consecutive breaks are not doubled.
+fn single_line(text: String) -> String:
+    let length = ime_text::text_length(text)
+    var out = ""
+    var i = 0
+    var previous_break = false
+    while i < length:
+        let c = text[i]
+        if c == '\r' || c == '\n':
+            if !previous_break:
+                out = out + " "
+            previous_break = true
+        else:
+            out = out + format_api::format_char(c)
+            previous_break = false
+        i = i + 1
+    out
+
+/// Insert clipboard text at the caret, replacing the selection. Line breaks
+/// are collapsed to spaces.
+export fn paste(current: text_state::TextInputState, text: String) -> text_state::TextInputState:
+    selection::insert_text(current, single_line(text))

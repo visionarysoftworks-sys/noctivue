@@ -1,0 +1,9 @@
+package:
+    name: gui_layout_flex
+    version: 0.0.1
+    description: Row/column flex layout with gap, grow/shrink, alignment, deterministic rounding, and overflow reporting for the Noctivue GUI feature libraries; no renderer assumptions.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue
+dependencies:
+    gui_widget_core: =0.0.2
+    gui_layout_constraints: =0.0.1

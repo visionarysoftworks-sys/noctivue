@@ -1,0 +1,47 @@
+//! Minimal style-sheet usage: build a sheet, cascade a hovered button, resolve
+//! theme tokens, and apply the winners to a widget property bag.
+//!
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import gui_theme_engine::theme
+import gui_widget_core::properties
+import apply
+import cascade
+import declaration
+import rule
+import selector
+import sheet
+import token_resolve
+
+fn expect_sheet(rules: [rule::Rule]) -> sheet::Sheet:
+    match sheet::stylesheet(rules):
+        Ok(value): value
+        Err(e): panic("expected sheet: {e}")
+
+fn main():
+    let button = selector::simple("button")
+    let primary = selector::with_class(button, "primary")
+    let hovered = selector::with_state(primary, "hover")
+
+    let accent = declaration::make_declaration("background", "color.accent")
+    let label = declaration::make_declaration("label", "Save")
+    let token = declaration::make_declaration("style-token", "color.accent")
+    let base_rule = rule::make_rule(primary, [accent, label, token])
+    let hover_accent = declaration::make_declaration("background", "color.accent.hovered")
+    let hover_rule = rule::make_rule(hovered, [hover_accent])
+
+    let value = expect_sheet([base_rule, hover_rule])
+    println(sheet::describe(value))
+
+    let computed = cascade::cascade(value, "button", ["primary"], "hover")
+    let light = theme::light_theme()
+    match token_resolve::resolve_tokens(light, computed):
+        Ok(resolved):
+            for d in resolved:
+                println("  {d.key} = {d.value}")
+            let props = apply::apply([], resolved)
+            match properties::property_text(props, properties::Label):
+                Some(text): println("label: {text}")
+                None: println("label: (none)")
+        Err(e):
+            println("resolution failed: {e}")

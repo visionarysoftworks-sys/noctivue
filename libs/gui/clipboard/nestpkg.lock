@@ -1,0 +1,38 @@
+lock_version: 1
+packages:
+    gui_event_routing:
+        version: 0.0.1
+        source: registry
+        content: sha256:ac5efe1fab6e554845dfefa64a18cd3fb7cf1f52d2e606c6d70bedc3d5624120
+        tier: native
+        signed_by: noctivue-publisher-2026
+    gui_layout_constraints:
+        version: 0.0.1
+        source: registry
+        content: sha256:f52133b6742271a9ead29a157a77b0cb4244c6a8de85431e61a62e2415a7c6d6
+        tier: native
+        signed_by: noctivue-publisher-2026
+    gui_reactive_state:
+        version: 0.0.1
+        source: registry
+        content: sha256:bb153ffad08766e98c32c34765eb2908e8c4ac70ce8b635a1d375698e0d4304c
+        tier: native
+        signed_by: noctivue-publisher-2026
+    gui_theme_engine:
+        version: 0.0.1
+        source: registry
+        content: sha256:afcbcc98f997dd304e965971daaa823f40f7e5aff0b27a5f2816a98bc1b9a39f
+        tier: native
+        signed_by: noctivue-publisher-2026
+    gui_widget_core:
+        version: 0.0.2
+        source: registry
+        content: sha256:fbe4c73f194361024daaa4e78dac0d831a35ca07bffa841ae969e88644a78b01
+        tier: native
+        signed_by: noctivue-publisher-2026
+    gui_window_management:
+        version: 0.0.1
+        source: registry
+        content: sha256:90cb0f6e899f44eb2cc3ed66729ba191466fe38318f2df6792e7b30ade380df3
+        tier: native
+        signed_by: noctivue-publisher-2026

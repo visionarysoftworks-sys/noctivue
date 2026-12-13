@@ -1,0 +1,83 @@
+//! Normalized key events for a single-line text input.
+//!
+//! `key_event` is a pure reducer over `gui_event_routing::event::Event`:
+//! arrows/Home/End move the caret (Shift extends the selection), Backspace and
+//! Delete edit, printable keys insert, and Enter is ignored because the input
+//! is single-line. Tab and Shift+Tab are focus traversal, owned by
+//! `gui_focus_management`, so the input leaves them untouched. Key-up events
+//! never edit. A disabled input rejects events instead of pretending to edit.
+
+import gui_event_routing::event
+import gui_focus_management::traversal
+import gui_input_methods::text as ime_text
+import text_state
+import selection
+
+/// The caret movement named by a key, or `None` for a non-movement key.
+fn movement_for(key: String) -> Option<selection::CaretMove>:
+    if key == "ArrowLeft":
+        Some(selection::MoveLeft)
+    else:
+        if key == "ArrowRight":
+            Some(selection::MoveRight)
+        else:
+            if key == "Home":
+                Some(selection::MoveHome)
+            else:
+                if key == "End":
+                    Some(selection::MoveEnd)
+                else:
+                    None
+
+/// Apply one non-movement, non-traversal key: editing and text insertion.
+fn edit_key(base: text_state::TextInputState, key: String) -> text_state::TextInputState:
+    if key == "Backspace":
+        selection::backspace(base)
+    else:
+        if key == "Delete":
+            selection::delete_forward(base)
+        else:
+            if key == "Space":
+                selection::insert_text(base, " ")
+            else:
+                if ime_text::text_length(key) == 1:
+                    selection::insert_text(base, key)
+                else:
+                    base
+
+fn apply_key(base: text_state::TextInputState, payload: event::KeyEvent) -> text_state::TextInputState:
+    if payload.modifiers.control || payload.modifiers.meta:
+        if payload.key == "a" || payload.key == "A":
+            selection::select_all(base)
+        else:
+            base
+    else:
+        match movement_for(payload.key):
+            Some(movement):
+                if payload.modifiers.shift:
+                    selection::extend_caret(base, movement)
+                else:
+                    selection::move_caret(base, movement)
+            None:
+                edit_key(base, payload.key)
+
+/// Reduce one event into the next input state. Only keyboard events are
+/// accepted; key-up and Tab/Shift+Tab leave the state unchanged.
+export fn key_event(
+    current: text_state::TextInputState,
+    event_value: event::Event,
+) -> Result<text_state::TextInputState, String>:
+    if !current.enabled:
+        Err("text input is disabled")
+    else:
+        match event::key_payload(event_value):
+            None: Err("event is not a keyboard event")
+            Some(payload):
+                if payload.action == event::KeyUp:
+                    Ok(current)
+                else:
+                    if traversal::is_traversal_event(event_value):
+                        Ok(current)
+                    else:
+                        let base = text_state::normalized(current)
+                        Ok(apply_key(base, payload))

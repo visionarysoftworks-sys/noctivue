@@ -1,0 +1,54 @@
+//! Resolve a placement against a measurement into a cell rectangle.
+//!
+//! The grid origin is the top-left corner `(0, 0)` and `y` grows downward, the
+//! usual GUI convention; a renderer may map it elsewhere. A span's extent is
+//! the sum of its track sizes plus one gap between each pair of spanned
+//! tracks. Placements outside the measured tracks are rejected, and every
+//! position and size sum is overflow-checked.
+
+import gui_layout_constraints::arithmetic
+import spec
+
+fn span_offset(sizes: [Int], gap: Int, start: Int) -> Result<Int, String>:
+    var total = 0
+    var index = 0
+    while index < start:
+        total = arithmetic::checked_add(total, sizes[index])?
+        index = index + 1
+    let gap_total = arithmetic::checked_multiply(gap, start)?
+    arithmetic::checked_add(total, gap_total)
+
+fn span_extent(sizes: [Int], gap: Int, start: Int, span: Int) -> Result<Int, String>:
+    var total = 0
+    let end = start + span
+    var index = start
+    while index < end:
+        total = arithmetic::checked_add(total, sizes[index])?
+        index = index + 1
+    let inner_gaps = span - 1
+    let gap_total = arithmetic::checked_multiply(gap, inner_gaps)?
+    arithmetic::checked_add(total, gap_total)
+
+/// Resolve `address` inside `measurement`.
+///
+/// Rejected: an invalid placement, a span past the measured columns or rows,
+/// or any position/size sum that overflows an `Int`.
+export fn place(measurement: spec::Measure, address: spec::Placement) -> Result<spec::Cell, String>:
+    let checked = spec::require_placement(address)?
+    let column_gap = measurement.column_gap
+    let row_gap = measurement.row_gap
+    let columns = measurement.column_sizes
+    let rows = measurement.row_sizes
+    let column_end = arithmetic::checked_add(checked.column, checked.column_span)?
+    if column_end > columns.length:
+        Err("placement column span exceeds the measured columns")
+    else:
+        let row_end = arithmetic::checked_add(checked.row, checked.row_span)?
+        if row_end > rows.length:
+            Err("placement row span exceeds the measured rows")
+        else:
+            let x = span_offset(columns, column_gap, checked.column)?
+            let y = span_offset(rows, row_gap, checked.row)?
+            let width = span_extent(columns, column_gap, checked.column, checked.column_span)?
+            let height = span_extent(rows, row_gap, checked.row, checked.row_span)?
+            spec::cell(x, y, width, height)

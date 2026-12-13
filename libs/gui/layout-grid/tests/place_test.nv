@@ -1,0 +1,110 @@
+//! Placement contract: spans include inner gaps, ranges are enforced, and
+//! offsets/extents are overflow-checked.
+
+import tracks
+import spec
+import sizing
+import positioning
+
+fn fixed(value: Int) -> tracks::Track:
+    match tracks::fixed_track(value):
+        Ok(track): track
+        Err(error): panic("fixed: {error}")
+
+fn expect_spec(result: Result<spec::GridSpec, String>, label: String) -> spec::GridSpec:
+    match result:
+        Ok(value): value
+        Err(error): panic("{label}: {error}")
+
+fn expect_measure(result: Result<spec::Measure, String>, label: String) -> spec::Measure:
+    match result:
+        Ok(value): value
+        Err(error): panic("{label}: {error}")
+
+fn expect_placement(result: Result<spec::Placement, String>, label: String) -> spec::Placement:
+    match result:
+        Ok(value): value
+        Err(error): panic("{label}: {error}")
+
+fn expect_cell(result: Result<spec::Cell, String>, label: String) -> spec::Cell:
+    match result:
+        Ok(value): value
+        Err(error): panic("{label}: {error}")
+
+main():
+    let grid = expect_spec(spec::grid_spec([fixed(10), fixed(20), fixed(30)], [fixed(5), fixed(6)], 4, 2), "grid")
+    let measurement = expect_measure(sizing::measure(grid, 100, 100, []), "measure")
+
+    // A two-column span adds one inner gap; the offset adds one gap per skipped track.
+    let span = expect_placement(spec::placement(1, 0, 2, 1), "span")
+    let spanned = expect_cell(positioning::place(measurement, span), "place span")
+    assert(spanned.x == 14, "span x offset")
+    assert(spanned.y == 0, "span y offset")
+    assert(spanned.width == 54, "span width sums tracks and one gap")
+    assert(spanned.height == 5, "span height")
+
+    let single = expect_placement(spec::placement(2, 1, 1, 1), "single")
+    let cell = expect_cell(positioning::place(measurement, single), "place single")
+    assert(cell.x == 38, "single x offset")
+    assert(cell.y == 7, "single y offset")
+    assert(cell.width == 30 && cell.height == 6, "single extent")
+
+    let whole = expect_placement(spec::placement(0, 0, 3, 2), "whole")
+    let full = expect_cell(positioning::place(measurement, whole), "place whole")
+    assert(full.x == 0 && full.y == 0, "whole origin")
+    assert(full.width == 68, "whole width sums three tracks and two gaps")
+    assert(full.height == 13, "whole height sums two tracks and one gap")
+
+    // Out-of-range placements are rejected.
+    let past = expect_placement(spec::placement(3, 0, 1, 1), "past")
+    match positioning::place(measurement, past):
+        Ok(_): panic("column past the measured tracks must be rejected")
+        Err(error): assert(error.length > 0, "column range message")
+    let over_span = expect_placement(spec::placement(2, 0, 2, 1), "over span")
+    match positioning::place(measurement, over_span):
+        Ok(_): panic("column span past the measured tracks must be rejected")
+        Err(error): assert(error.length > 0, "column span range message")
+    let row_over = expect_placement(spec::placement(0, 1, 1, 2), "row over")
+    match positioning::place(measurement, row_over):
+        Ok(_): panic("row span past the measured rows must be rejected")
+        Err(error): assert(error.length > 0, "row span range message")
+
+    // A hand-built invalid placement is rejected before indexing.
+    let bad_address = spec::Placement { column: 0, row: 0, column_span: 0, row_span: 1 }
+    match positioning::place(measurement, bad_address):
+        Ok(_): panic("zero-span placement must be rejected")
+        Err(error): assert(error.length > 0, "zero-span placement message")
+
+    // Zero-size tracks still place a valid empty cell.
+    let zero_grid = expect_spec(spec::grid_spec([fixed(0)], [fixed(0)], 0, 0), "zero")
+    let zero_measure = expect_measure(sizing::measure(zero_grid, 0, 0, []), "zero measure")
+    let zero_address = expect_placement(spec::placement(0, 0, 1, 1), "zero address")
+    let empty = expect_cell(positioning::place(zero_measure, zero_address), "zero cell")
+    assert(empty.width == 0 && empty.height == 0, "zero-size cell")
+
+    // Overflow-checked offsets and extents.
+    let huge_measure = spec::Measure {
+        column_sizes: [9223372036854775807, 1],
+        row_sizes: [1],
+        column_gap: 1,
+        row_gap: 0,
+        leftover_width: 0,
+        leftover_height: 0,
+    }
+    let second = expect_placement(spec::placement(1, 0, 1, 1), "second")
+    match positioning::place(huge_measure, second):
+        Ok(_): panic("overflowing offset must be rejected")
+        Err(error): assert(error.length > 0, "offset overflow message")
+
+    let wide_measure = spec::Measure {
+        column_sizes: [1, 9223372036854775807],
+        row_sizes: [1],
+        column_gap: 0,
+        row_gap: 0,
+        leftover_width: 0,
+        leftover_height: 0,
+    }
+    let wide = expect_placement(spec::placement(0, 0, 2, 1), "wide")
+    match positioning::place(wide_measure, wide):
+        Ok(_): panic("overflowing span extent must be rejected")
+        Err(error): assert(error.length > 0, "span extent overflow message")

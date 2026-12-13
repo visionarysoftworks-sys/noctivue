@@ -1,0 +1,85 @@
+//! Key event reduction: movement, Shift extension, editing, printable insertion,
+//! Enter ignored for single-line input, Tab left to focus traversal, and a
+//! disabled input rejecting events.
+
+import text_state
+import input
+import gui_event_routing::event
+
+fn key(name: String) -> event::Event:
+    match event::key_down(name, event::no_modifiers()):
+        Ok(value): value
+        Err(e): panic("expected event: {e}")
+
+fn shifted(name: String) -> event::Event:
+    let mods = event::modifier_flags(true, false, false, false)
+    match event::key_down(name, mods):
+        Ok(value): value
+        Err(e): panic("expected event: {e}")
+
+fn expect_state(result: Result<text_state::TextInputState, String>) -> text_state::TextInputState:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected state: {e}")
+
+fn expect_event(result: Result<event::Event, String>) -> event::Event:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected event: {e}")
+
+fn apply_press(current: text_state::TextInputState, name: String) -> text_state::TextInputState:
+    expect_state(input::key_event(current, key(name)))
+
+fn main():
+    let typed_ab = text_state::input_state("ab")
+    // Printable keys insert at the caret.
+    assert(apply_press(typed_ab, "c").value == "abc", "insert printable")
+    assert(apply_press(typed_ab, "Space").value == "ab ", "space key inserts a space")
+    assert(apply_press(typed_ab, "1").value == "ab1", "digit inserts")
+    // Enter is ignored: the input is single-line.
+    assert(apply_press(typed_ab, "Enter").value == "ab", "enter ignored")
+    assert(apply_press(typed_ab, "Enter").caret == 2, "enter keeps the caret")
+    // Tab and Shift+Tab belong to focus traversal.
+    assert(apply_press(typed_ab, "Tab").value == "ab", "tab ignored")
+    let tab_event = shifted("Tab")
+    assert(expect_state(input::key_event(typed_ab, tab_event)).value == "ab", "shift tab ignored")
+    // Arrows and Home/End move the caret.
+    assert(apply_press(typed_ab, "ArrowLeft").caret == 1, "left")
+    assert(apply_press(apply_press(typed_ab, "ArrowLeft"), "ArrowLeft").caret == 0, "left twice")
+    assert(apply_press(typed_ab, "ArrowRight").caret == 2, "right clamps")
+    assert(apply_press(typed_ab, "Home").caret == 0, "home")
+    assert(apply_press(typed_ab, "End").caret == 2, "end")
+    // Shift+Left extends the selection.
+    let extended = apply_press(typed_ab, "ArrowLeft")
+    let shifted_extended = expect_state(input::key_event(extended, shifted("ArrowLeft")))
+    assert(shifted_extended.selection_start == 0, "shift left start")
+    assert(shifted_extended.selection_end == 1, "shift left end")
+    // Backspace and Delete edit.
+    assert(apply_press(typed_ab, "Backspace").value == "a", "backspace")
+    let home = apply_press(typed_ab, "Home")
+    assert(apply_press(home, "Delete").value == "b", "delete forward")
+    // Control+A selects all.
+    let control_mods = event::modifier_flags(false, true, false, false)
+    let control_a = expect_event(event::key_down("a", control_mods))
+    let selected = expect_state(input::key_event(typed_ab, control_a))
+    assert(selected.selection_start == 0, "control a start")
+    assert(selected.selection_end == 2, "control a end")
+    // Typing over a selection replaces it.
+    assert(apply_press(selected, "z").value == "z", "typing replaces selection")
+    // Key-up never edits.
+    let up = expect_event(event::key_up("x", event::no_modifiers()))
+    assert(expect_state(input::key_event(typed_ab, up)).value == "ab", "key up ignored")
+    // Non-keyboard events are rejected.
+    match event::text_commit("x"):
+        Ok(text_event):
+            match input::key_event(typed_ab, text_event):
+                Ok(_): panic("text events are not keys")
+                Err(e): assert(e == "event is not a keyboard event", "text event message")
+        Err(e):
+            panic("expected text event: {e}")
+    // A disabled input rejects events.
+    let disabled = text_state::set_enabled(typed_ab, false)
+    match input::key_event(disabled, key("c")):
+        Ok(_): panic("disabled input must reject")
+        Err(e): assert(e == "text input is disabled", "disabled message")
+

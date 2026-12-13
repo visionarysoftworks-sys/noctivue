@@ -1,0 +1,82 @@
+//! Minimal text-input usage: seed a value, edit it with normalized key events,
+//! select and copy, validate, compose an IME preedit, and project
+//! accessibility and typography requests.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import text_state
+import selection
+import clipboard
+import validation
+import ime
+import input
+import access
+import style
+import gui_event_routing::event
+import gui_input_methods::composition as ime_composition
+import gui_accessibility_tree::node
+import gui_accessibility_tree::role
+import gui_typography::font
+import gui_widget_core::identity
+
+fn key(name: String) -> event::Event:
+    match event::key_down(name, event::no_modifiers()):
+        Ok(value): value
+        Err(e): panic("expected event: {e}")
+
+fn expect_state(result: Result<text_state::TextInputState, String>) -> text_state::TextInputState:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected state: {e}")
+
+fn expect_session(result: Result<ime_composition::CompositionSession, String>) -> ime_composition::CompositionSession:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected session: {e}")
+
+fn expect_text(result: Result<String, String>) -> String:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected text: {e}")
+
+fn expect_request(result: Result<font::FontRequest, String>) -> font::FontRequest:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected request: {e}")
+
+fn main():
+    var field = text_state::input_state("Hello")
+    field = text_state::set_placeholder(field, "Search")
+    let described = text_state::describe(field)
+    println("start: {described}")
+    field = expect_state(input::key_event(field, key("ArrowLeft")))
+    field = expect_state(input::key_event(field, key("ArrowLeft")))
+    let caret_text = "{field.caret}"
+    println("caret after two lefts: {caret_text}")
+    field = selection::select_all(field)
+    let copied = clipboard::copy(field)
+    println("copied: {copied}")
+    field = expect_state(input::key_event(field, key("x")))
+    println("typed over selection: {field.value}")
+    field = clipboard::paste(field, "abc\r\ndef")
+    println("pasted single line: {field.value}")
+    let limited = validation::max_length(field, 5)
+    let message = validation::validation_message(limited)
+    println("validation: {message}")
+    var composing = text_state::input_state("ac")
+    composing = selection::move_caret(composing, selection::MoveLeft)
+    let session = expect_session(ime::set_composition(composing, "にほ"))
+    let preedit = ime::composition_preedit(session)
+    println("preedit: {preedit}")
+    let preview = expect_text(ime::composition_preview(session))
+    println("preview: {preview}")
+    let committed = expect_state(ime::commit_composition(composing, session, "日本"))
+    println("committed: {committed.value}")
+    let id = identity::root_id()
+    let accessible = access::to_accessible_node(committed, id, "Search")
+    let role_text = role::role_name(accessible.role)
+    println("a11y role: {role_text}")
+    let name = node::accessible_name(accessible)
+    println("a11y name: {name}")
+    let request = expect_request(style::to_font_request(text_state::empty_input(), font::default_request()))
+    let font_text = font::describe_request(request)
+    println("font: {font_text}")

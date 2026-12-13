@@ -1,0 +1,26 @@
+//! Style declarations: a `key: value` pair where both halves are plain strings.
+//!
+//! Keys are either widget-core property names (`label`, `enabled`, ...) or
+//! custom style names (`background`, `padding`, ...). Values may be literals or
+//! theme token names; resolution is explicit (`token_resolve`), never implicit.
+
+export struct Declaration:
+    key: String
+    value: String
+
+export fn make_declaration(key: String, value: String) -> Declaration:
+    Declaration { key: key, value: value }
+
+export fn declaration_eq(a: Declaration, b: Declaration) -> Bool:
+    a.key == b.key && a.value == b.value
+
+/// Stable textual form: `background: color.accent`.
+export fn describe_declaration(value: Declaration) -> String:
+    "{value.key}: {value.value}"
+
+/// A declaration needs a non-empty key; the value may be empty.
+export fn validate_declaration(value: Declaration) -> Result<Declaration, String>:
+    if value.key == "":
+        Err("declaration key must not be empty")
+    else:
+        Ok(value)

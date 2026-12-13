@@ -1,0 +1,54 @@
+//! Normalized event adapters for the button state machine.
+//!
+//! `key_event` delegates `gui_event_routing` keyboard payloads to the machine:
+//! an activation key (Enter or Space) presses on key-down and activates on
+//! key-up; repeats and non-activation keys leave the state unchanged; every
+//! non-keyboard event is ignored. `focus_event` projects a focus ring onto the
+//! button: the button focuses when the ring points at an eligible widget and
+//! blurs when nothing is focused. Neither adapter reads a native event queue.
+
+import button
+import gui_event_routing::event
+import gui_focus_management::ring
+import gui_focus_management::transfer
+import gui_widget_core::composition
+
+/// Handle one normalized event. Keyboard activation keys drive press and
+/// release; other events return the state unchanged.
+export fn key_event(
+    current: button::ButtonState,
+    event_value: event::Event,
+) -> Result<button::ButtonState, String>:
+    match event::key_payload(event_value):
+        None: Ok(current)
+        Some(payload):
+            if !button::is_activation_key(payload.key):
+                Ok(current)
+            else:
+                if payload.action == event::KeyDown:
+                    button::keyboard_press(current)
+                else:
+                    if payload.action == event::KeyUp:
+                        if current.pressed:
+                            button::keyboard_release(current)
+                        else:
+                            Ok(current)
+                    else:
+                        Ok(current)
+
+/// Project focus-ring state onto the button. Nothing in the ring blurs the
+/// button; an eligible current entry focuses it (or fails when the button is
+/// disabled); an ineligible entry is an error naming the reason. The button
+/// carries no widget id, so the caller invokes this only for the button that
+/// owns the ring's current position.
+export fn focus_event(
+    current: button::ButtonState,
+    ring_value: ring::FocusRing,
+    arena: composition::WidgetArena,
+) -> Result<button::ButtonState, String>:
+    match ring::ring_current(ring_value):
+        None: button::with_focused(current, false)
+        Some(id):
+            match transfer::focus_eligibility(arena, id):
+                Err(reason): Err(transfer::rejection_message(reason, id))
+                Ok(_): button::with_focused(current, true)

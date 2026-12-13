@@ -1,0 +1,18 @@
+//! `gui_text_input` 0.0.1 public surface.
+//!
+//! One import exposes the text-input namespaces: `text_state` (the value and
+//! its invariants), `selection` (caret, selection, and editing), `clipboard`,
+//! `validation`, `ime` (the IME composition contract), `input` (normalized key
+//! events), `access` (accessibility projection), and `style` (typography).
+//! Nothing here assumes a renderer; native adapters stay in the runtime.
+
+import text_state
+import selection
+import clipboard
+import validation
+import ime
+import input
+import access
+import style
+
+export *

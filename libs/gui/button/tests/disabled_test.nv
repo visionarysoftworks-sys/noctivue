@@ -1,0 +1,48 @@
+//! Disabled contract: every interaction is rejected and transient state clears.
+
+import button
+
+fn expect_state(value: Result<button::ButtonState, String>) -> button::ButtonState:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected state: {e}")
+
+main():
+    let disabled = button::with_enabled(button::button_state(), false)
+    assert(!disabled.enabled, "disabled")
+    assert(button::describe(disabled) == "disabled,activated=0", "describe disabled")
+
+    match button::press(disabled):
+        Ok(_): panic("disabled press must fail")
+        Err(e): assert(e == "cannot press a disabled button", "press message")
+
+    match button::with_focused(disabled, true):
+        Ok(_): panic("disabled focus must fail")
+        Err(e): assert(e == "cannot focus a disabled button", "focus message")
+
+    match button::activate_by_key(disabled, "Enter"):
+        Ok(_): panic("disabled activation must fail")
+        Err(e): assert(e == "cannot activate a disabled button", "activation message")
+
+    match button::keyboard_press(disabled):
+        Ok(_): panic("disabled keyboard press must fail")
+        Err(e): assert(e == "cannot activate a disabled button", "keyboard message")
+
+    let hovered = button::hover(disabled, true)
+    assert(!hovered.hovered, "disabled never hovers")
+
+    // Disabling clears focus, hover and press.
+    let focused = expect_state(button::with_focused(button::button_state(), true))
+    let active = button::hover(focused, true)
+    let pressed = expect_state(button::press(active))
+    let disabled_active = button::with_enabled(pressed, false)
+    assert(!disabled_active.focused, "disabling clears focus")
+    assert(!disabled_active.hovered, "disabling clears hover")
+    assert(!disabled_active.pressed, "disabling clears press")
+    assert(!button::is_active(disabled_active), "not active when disabled")
+
+    // Re-enabling keeps the activation count and stays idle.
+    let reactivated = button::with_enabled(disabled_active, true)
+    assert(reactivated.enabled, "re-enabled")
+    assert(reactivated.activated_count == 0, "count preserved")
+    assert(button::describe(reactivated) == "enabled,activated=0", "describe re-enabled")

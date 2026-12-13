@@ -1,0 +1,30 @@
+//! Accessibility projection for a button.
+//!
+//! The node is renderer-neutral: role `RoleButton`, the caller's accessible
+//! name, and the state subset assistive technology cares about. A disabled
+//! button stays in the tree but is reported as not focusable; a pressed button
+//! raises the `pressed` state.
+
+import button
+import gui_accessibility_tree::node
+import gui_accessibility_tree::role
+import gui_widget_core::identity
+
+/// Project a button state into an accessible node.
+export fn to_accessible_node(
+    current: button::ButtonState,
+    id: identity::WidgetId,
+    name: String,
+) -> node::AccessibleNode:
+    let states = node::AccessibleStates {
+        enabled: current.enabled,
+        visible: true,
+        focusable: current.enabled,
+        focused: current.focused,
+        pressed: current.pressed,
+        checked: false,
+        expanded: false,
+        selected: false,
+        sensitive: false,
+    }
+    node::node(id, role::RoleButton, name, "", states)

@@ -1,0 +1,67 @@
+//! Cascade contract: specificity ordering, source-order tie-breaks, last wins
+//! per key, and non-matching rules.
+
+import cascade
+import declaration
+import rule
+import selector
+import sheet
+
+fn expect_sheet(rules: [rule::Rule]) -> sheet::Sheet:
+    match sheet::stylesheet(rules):
+        Ok(value): value
+        Err(e): panic("expected sheet: {e}")
+
+fn main():
+    // Declared deliberately out of specificity order.
+    let element_selector = selector::simple("button")
+    let element_rule = rule::make_rule(element_selector, [declaration::make_declaration("background", "color.background")])
+
+    let class_selector = selector::with_class(selector::simple("button"), "primary")
+    let class_rule = rule::make_rule(class_selector, [declaration::make_declaration("background", "color.accent")])
+
+    let state_selector = selector::with_state(class_selector, "hover")
+    let state_rule = rule::make_rule(state_selector, [declaration::make_declaration("background", "color.accent.hovered")])
+
+    let value = expect_sheet([class_rule, element_rule, state_rule])
+
+    let normal = cascade::cascade(value, "button", ["primary"], "")
+    assert(normal.length == 1, "one normal background")
+    assert(normal[0].key == "background", "normal key")
+    assert(normal[0].value == "color.accent", "class beats element")
+
+    let hovered = cascade::cascade(value, "button", ["primary"], "hover")
+    assert(hovered.length == 1, "one hover background")
+    assert(hovered[0].value == "color.accent.hovered", "state beats class")
+
+    let plain = cascade::cascade(value, "button", [], "")
+    assert(plain.length == 1, "element only")
+    assert(plain[0].value == "color.background", "element rule applies")
+
+    // Equal specificity: later source order wins.
+    let left_selector = selector::with_class(selector::simple("label"), "left")
+    let right_selector = selector::with_class(selector::simple("label"), "right")
+    let left = rule::make_rule(left_selector, [declaration::make_declaration("padding", "spacing.sm")])
+    let right = rule::make_rule(right_selector, [declaration::make_declaration("padding", "spacing.md")])
+    let ordered = expect_sheet([left, right])
+    let tied = cascade::cascade(ordered, "label", ["left", "right"], "")
+    assert(tied.length == 1, "one padding winner")
+    assert(tied[0].value == "spacing.md", "later source order wins")
+
+    // Distinct keys all survive, in cascade order.
+    let multi = rule::make_rule(selector::simple("panel"), [
+        declaration::make_declaration("width", "10"),
+        declaration::make_declaration("height", "20"),
+    ])
+    let panel = expect_sheet([multi])
+    let both = cascade::cascade(panel, "panel", [], "")
+    assert(both.length == 2, "two declarations")
+    assert(both[0].key == "width", "width first")
+    assert(both[1].key == "height", "height second")
+
+    // Unknown element, class, or state matches nothing.
+    assert(cascade::cascade(value, "slider", [], "").length == 0, "unknown element")
+    assert(cascade::cascade(value, "button", [], "focus").length == 1, "element rule ignores state")
+    let focused = cascade::cascade(value, "button", ["primary"], "focus")
+    assert(focused.length == 1, "class still applies in focus")
+    assert(focused[0].value == "color.accent", "hover rule does not apply in focus")

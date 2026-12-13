@@ -1,0 +1,38 @@
+//! Capability contract: availability, refusal, mixed hand-built states, and
+//! adapter attribution.
+
+import capability
+import gui_window_management::capability as window_capability
+
+main():
+    let ready = capability::available()
+    assert(ready.can_read, "available can read")
+    assert(ready.can_write, "available can write")
+    assert(ready.reason == "", "available has no reason")
+    assert(capability::can_read(ready), "can_read query")
+    assert(capability::can_write(ready), "can_write query")
+    assert(capability::describe(ready) == "clipboard available (read,write)", "available describe")
+
+    let denied = capability::unavailable("permission denied")
+    assert(!denied.can_read, "denied cannot read")
+    assert(!denied.can_write, "denied cannot write")
+    assert(capability::describe(denied) == "clipboard unavailable: permission denied", "denied describe")
+
+    let silent = capability::unavailable("")
+    assert(capability::describe(silent) == "clipboard unavailable", "reasonless describe")
+
+    // Mixed states are possible when an adapter reports one direction only.
+    let read_only = capability::ClipboardCapability {
+        can_read: true,
+        can_write: false,
+        reason: "read-only platform",
+    }
+    assert(capability::describe(read_only) == "clipboard read-only: read-only platform", "read-only describe")
+    let write_only = capability::ClipboardCapability { can_read: false, can_write: true, reason: "" }
+    assert(capability::describe(write_only) == "clipboard write-only", "write-only describe")
+
+    // A window adapter is named for diagnostics; it never grants access.
+    let profile = window_capability::adapter_profile("test-adapter", window_capability::basic_capabilities())
+    let attributed = capability::describe_for_adapter(denied, profile)
+    assert(attributed == "clipboard unavailable: permission denied [adapter test-adapter]", "adapter attribution")
+    assert(capability::describe_for_adapter(ready, profile) == "clipboard available (read,write) [adapter test-adapter]", "adapter attribution available")

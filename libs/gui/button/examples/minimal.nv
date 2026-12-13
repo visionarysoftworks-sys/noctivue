@@ -1,0 +1,62 @@
+//! Minimal gui_button usage: drive one button through pointer and keyboard,
+//! then project it into a theme state and an accessible node.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import a11y
+import button
+import gui_accessibility_tree::node
+import gui_event_routing::event
+import gui_widget_core::identity
+import input
+import style
+
+fn expect_state(value: Result<button::ButtonState, String>) -> button::ButtonState:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected state: {e}")
+
+fn expect_event(value: Result<button::ButtonEvent, String>) -> button::ButtonEvent:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected event: {e}")
+
+fn expect_key(value: Result<event::Event, String>) -> event::Event:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected key: {e}")
+
+fn line(label: String, current: button::ButtonState):
+    let text = button::describe(current)
+    let theme = style::style_state(current)
+    println("{label}: {text} | theme={theme}")
+
+fn main():
+    var current = button::button_state()
+    line("idle", current)
+
+    // Pointer: hover, press, release inside.
+    current = button::hover(current, true)
+    current = expect_state(button::press(current))
+    line("pointer down", current)
+    let released = expect_event(button::release(current))
+    current = button::button_event_state(released)
+    line("pointer up", current)
+
+    // Keyboard: focus, key down, key up.
+    current = expect_state(button::with_focused(current, true))
+    let down = expect_key(event::key_down("Enter", event::no_modifiers()))
+    current = expect_state(input::key_event(current, down))
+    line("key down", current)
+    let up = expect_key(event::key_up("Enter", event::no_modifiers()))
+    current = expect_state(input::key_event(current, up))
+    line("key up", current)
+
+    // Disabled: transient state clears.
+    let disabled = button::with_enabled(current, false)
+    line("disabled", disabled)
+
+    // Accessible projection.
+    let entry = a11y::to_accessible_node(disabled, identity::root_id(), "Refresh")
+    let name = node::accessible_name(entry)
+    let states = node::states_describe(entry.states)
+    println("a11y: name={name} states=[{states}]")

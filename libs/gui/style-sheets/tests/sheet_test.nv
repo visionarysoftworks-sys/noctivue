@@ -1,0 +1,60 @@
+//! Sheet contract: rule validation, duplicate selector rejection, and the
+//! stable text form.
+
+import declaration
+import rule
+import selector
+import sheet
+
+fn expect_sheet(rules: [rule::Rule]) -> sheet::Sheet:
+    match sheet::stylesheet(rules):
+        Ok(value): value
+        Err(e): panic("expected sheet: {e}")
+
+fn main():
+    let background = declaration::make_declaration("background", "color.accent")
+    let padding = declaration::make_declaration("padding", "spacing.sm")
+    let button = rule::make_rule(selector::simple("button"), [background, padding])
+    let value = expect_sheet([button])
+    assert(sheet::rule_count(value) == 1, "one rule")
+    let text = sheet::describe(value)
+    let expected = "button \{\n  background: color.accent;\n  padding: spacing.sm;\n\}"
+    assert(text == expected, "multi-line description")
+
+    // An empty sheet and a rule with no declarations.
+    let empty = sheet::empty_sheet()
+    assert(sheet::rule_count(empty) == 0, "empty sheet")
+    assert(sheet::describe(empty) == "", "empty description")
+    let spacer = rule::make_rule(selector::simple("spacer"), [])
+    let spaced = expect_sheet([spacer])
+    assert(sheet::describe(spaced) == "spacer \{\}", "empty rule description")
+
+    // Duplicate selectors are rejected, including state-specific duplicates.
+    let first = rule::make_rule(selector::simple("button"), [declaration::make_declaration("a", "1")])
+    let second = rule::make_rule(selector::simple("button"), [declaration::make_declaration("b", "2")])
+    match sheet::stylesheet([first, second]):
+        Ok(_): panic("duplicate selector must fail")
+        Err(e): assert(e == "duplicate selector `button`", "duplicate message")
+
+    let hover_selector = selector::with_state(selector::simple("button"), "hover")
+    let hover_first = rule::make_rule(hover_selector, [declaration::make_declaration("a", "1")])
+    let hover_second = rule::make_rule(hover_selector, [declaration::make_declaration("b", "2")])
+    match sheet::stylesheet([hover_first, hover_second]):
+        Ok(_): panic("duplicate state selector must fail")
+        Err(e): assert(e == "duplicate selector `button:hover`", "duplicate state message")
+
+    // Different selectors may share declarations.
+    let other = rule::make_rule(selector::simple("label"), [declaration::make_declaration("a", "1")])
+    let shared = expect_sheet([first, other])
+    assert(sheet::rule_count(shared) == 2, "different selectors coexist")
+
+    // Invalid rules are rejected before duplicates are considered.
+    let bad_state = rule::make_rule(selector::with_state(selector::simple("button"), "activated"), [])
+    match sheet::stylesheet([bad_state]):
+        Ok(_): panic("invalid selector must fail")
+        Err(e): assert(e == "unknown selector state `activated`", "state message")
+
+    let bad_key = rule::make_rule(selector::simple("button"), [declaration::make_declaration("", "x")])
+    match sheet::stylesheet([bad_key]):
+        Ok(_): panic("empty declaration key must fail")
+        Err(e): assert(e == "declaration key must not be empty", "key message")

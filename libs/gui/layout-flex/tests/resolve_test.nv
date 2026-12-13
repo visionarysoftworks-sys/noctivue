@@ -1,0 +1,160 @@
+//! Container resolution: empty, single, grow/shrink, gaps, overflow,
+//! deterministic rounding, both directions, and alignment through resolve.
+
+import container
+import direction
+import gui_layout_constraints::arithmetic as arithmetic
+import item
+import resolve
+import sizing
+
+fn expect_item(result: Result<item::FlexItem, String>) -> item::FlexItem:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected item: {e}")
+
+fn expect_container(result: Result<container::Container, String>) -> container::Container:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected container: {e}")
+
+fn expect_placement(result: Result<resolve::Placement, String>) -> resolve::Placement:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected placement: {e}")
+
+fn expect_err(result: Result<resolve::Placement, String>, label: String):
+    match result:
+        Ok(_): panic("{label}: expected an error")
+        Err(e): assert(e.length > 0, "{label}: error message")
+
+fn expect_int(result: Result<Int, String>) -> Int:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected int: {e}")
+
+fn expect_int_err(result: Result<Int, String>, label: String):
+    match result:
+        Ok(_): panic("{label}: expected an error")
+        Err(e): assert(e.length > 0, "{label}: error message")
+
+fn same_ints(actual: [Int], expected: [Int], label: String):
+    assert(actual.length == expected.length, "{label}: length")
+    var i = 0
+    while i < actual.length:
+        assert(actual[i] == expected[i], "{label}: element {i}")
+        i = i + 1
+
+fn layout(dir: direction::Direction, gap: Int, entries: [item::FlexItem], mode: container::Justify) -> container::Container:
+    expect_container(container::container(dir, gap, entries, mode, container::CrossStart))
+
+main():
+    // Empty container: valid, zero preferred sizes, everything left over.
+    let none: [item::FlexItem] = []
+    let empty = layout(direction::Row, 4, none, container::JustifyCenter)
+    assert(expect_int(sizing::main_axis_size(empty)) == 0, "empty main size")
+    assert(sizing::cross_axis_size(empty) == 0, "empty cross size")
+    let empty_placement = expect_placement(resolve::resolve(100, empty))
+    assert(empty_placement.sizes.length == 0, "empty sizes")
+    assert(empty_placement.offsets.length == 0, "empty offsets")
+    assert(empty_placement.leftover == 100, "empty leftover")
+    let empty_zero = expect_placement(resolve::resolve(0, empty))
+    assert(empty_zero.leftover == 0, "empty zero leftover")
+
+    // Single item, centered.
+    let one = [expect_item(item::fixed(10))]
+    let single = layout(direction::Row, 4, one, container::JustifyCenter)
+    let single_placement = expect_placement(resolve::resolve(30, single))
+    same_ints(single_placement.sizes, [10], "single sizes")
+    same_ints(single_placement.offsets, [10], "single offsets")
+    assert(single_placement.leftover == 20, "single leftover")
+
+    // Grow: surplus goes to the growable item by weight.
+    let mixed = [expect_item(item::flexible(10, 1, 1)), expect_item(item::fixed(10))]
+    let grown = expect_placement(resolve::resolve(30, layout(direction::Row, 0, mixed, container::JustifyStart)))
+    same_ints(grown.sizes, [20, 10], "grow sizes")
+    same_ints(grown.offsets, [0, 20], "grow offsets")
+    assert(grown.leftover == 0, "grow leftover")
+
+    // Shrink: the only shrinkable item absorbs the deficit.
+    let squeezed = expect_placement(resolve::resolve(10, layout(direction::Row, 0, mixed, container::JustifyStart)))
+    same_ints(squeezed.sizes, [0, 10], "shrink sizes")
+    assert(squeezed.leftover == 0, "shrink leftover")
+
+    // Deterministic rounding: largest remainder, ties by index.
+    let twins = [expect_item(item::flexible(0, 1, 1)), expect_item(item::flexible(0, 1, 1))]
+    let rounded = expect_placement(resolve::resolve(11, layout(direction::Row, 0, twins, container::JustifyStart)))
+    same_ints(rounded.sizes, [6, 5], "rounded grow")
+
+    // Gap larger than the available space is overflow.
+    let zeros = [expect_item(item::flex_item(0, 0, 0, 0, 0)), expect_item(item::flex_item(0, 0, 0, 0, 0))]
+    expect_err(resolve::resolve(5, layout(direction::Row, 10, zeros, container::JustifyStart)), "gap exceeds space")
+
+    // Gap exactly equal to the space: zero-size items fit.
+    let shrinkable = [expect_item(item::flexible(0, 0, 1)), expect_item(item::flexible(0, 0, 1))]
+    let exact_gap = expect_placement(resolve::resolve(5, layout(direction::Row, 5, shrinkable, container::JustifyStart)))
+    same_ints(exact_gap.sizes, [0, 0], "exact gap sizes")
+    same_ints(exact_gap.offsets, [0, 5], "exact gap offsets")
+    assert(exact_gap.leftover == 0, "exact gap leftover")
+
+    // Minimum sizes exceeding the item space is overflow.
+    let rigid_pair = [expect_item(item::fixed(10)), expect_item(item::fixed(10))]
+    expect_err(resolve::resolve(20, layout(direction::Row, 4, rigid_pair, container::JustifyStart)), "minimums exceed space")
+
+    // Minimums exactly equal to the space resolve to zero leftover.
+    let floored = [expect_item(item::flex_item(10, 0, 1, 5, 10)), expect_item(item::flex_item(10, 0, 1, 5, 10))]
+    let at_floor = expect_placement(resolve::resolve(10, layout(direction::Row, 0, floored, container::JustifyStart)))
+    same_ints(at_floor.sizes, [5, 5], "floor sizes")
+    assert(at_floor.leftover == 0, "floor leftover")
+
+    // A rigid item that cannot shrink is reported, not silently overflowed.
+    let rigid = [expect_item(item::flex_item(10, 0, 0, 0, 10))]
+    expect_err(resolve::resolve(5, layout(direction::Row, 0, rigid, container::JustifyStart)), "cannot shrink")
+
+    // Both directions share the one-axis math; direction only labels the axis.
+    let row_items = [expect_item(item::flexible(10, 1, 1)), expect_item(item::flexible(10, 1, 1))]
+    let row = layout(direction::Row, 2, row_items, container::JustifySpaceBetween)
+    let row_placement = expect_placement(resolve::resolve(30, row))
+    let column_items = [expect_item(item::flexible(10, 1, 1)), expect_item(item::flexible(10, 1, 1))]
+    let column = layout(direction::Column, 2, column_items, container::JustifySpaceBetween)
+    let column_placement = expect_placement(resolve::resolve(30, column))
+    same_ints(row_placement.sizes, column_placement.sizes, "directions share sizes")
+    same_ints(row_placement.offsets, column_placement.offsets, "directions share offsets")
+    assert(row_placement.leftover == column_placement.leftover, "directions share leftover")
+    assert(direction::direction_name(direction::Row) == "row", "row name")
+    assert(direction::direction_name(direction::Column) == "column", "column name")
+
+    // Justify modes through resolve: two 10-wide items in 50.
+    let pair = [expect_item(item::fixed(10)), expect_item(item::fixed(10))]
+    let centered = expect_placement(resolve::resolve(50, layout(direction::Row, 0, pair, container::JustifyCenter)))
+    same_ints(centered.offsets, [15, 25], "resolve center")
+    let ended = expect_placement(resolve::resolve(50, layout(direction::Row, 0, pair, container::JustifyEnd)))
+    same_ints(ended.offsets, [30, 40], "resolve end")
+    let spaced = expect_placement(resolve::resolve(50, layout(direction::Row, 0, pair, container::JustifySpaceBetween)))
+    same_ints(spaced.offsets, [0, 40], "resolve space-between")
+    let around = expect_placement(resolve::resolve(50, layout(direction::Row, 0, pair, container::JustifySpaceAround)))
+    same_ints(around.offsets, [7, 32], "resolve space-around")
+
+    // Preferred sizes.
+    let sized = layout(direction::Row, 4, pair, container::JustifyStart)
+    assert(expect_int(sizing::main_axis_size(sized)) == 24, "main size with gap")
+    assert(sizing::cross_axis_size(sized) == 10, "cross size")
+    let over = [expect_item(item::flex_item(50, 0, 0, 0, 10))]
+    let clamped = layout(direction::Row, 0, over, container::JustifyStart)
+    assert(expect_int(sizing::main_axis_size(clamped)) == 10, "clamped main size")
+    assert(sizing::cross_axis_size(clamped) == 10, "clamped cross size")
+
+    // Preferred-size overflow is explicit.
+    let huge = arithmetic::max_int()
+    let huge_items = [expect_item(item::flex_item(huge, 0, 0, 0, huge)), expect_item(item::flex_item(huge, 0, 0, 0, huge))]
+    expect_int_err(sizing::main_axis_size(layout(direction::Row, 0, huge_items, container::JustifyStart)), "main size sum overflow")
+    let biggest = [expect_item(item::flex_item(huge, 0, 0, 0, huge)), expect_item(item::flex_item(huge, 0, 0, 0, huge))]
+    let biggest_layout = layout(direction::Row, 0, biggest, container::JustifyStart)
+    expect_err(resolve::resolve(huge, biggest_layout), "item size sum overflow")
+
+    // Invalid containers built by hand are rejected, not trusted.
+    let bad_alignment = container::Alignment { justify: container::JustifyStart, cross: container::CrossStart }
+    let bad_gap = container::Container { direction: direction::Row, gap: -1, items: [], alignment: bad_alignment }
+    assert(!container::valid_container(bad_gap), "negative gap invalid")
+    expect_err(resolve::resolve(10, bad_gap), "negative gap resolve")
+    expect_err(resolve::resolve(-1, layout(direction::Row, 0, none, container::JustifyStart)), "negative available")

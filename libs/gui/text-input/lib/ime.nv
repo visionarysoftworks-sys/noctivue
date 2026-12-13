@@ -1,0 +1,74 @@
+//! The IME composition contract for a text input.
+//!
+//! A composition is a `gui_input_methods::composition::CompositionSession`
+//! anchored at the input's caret: the committed text is the input value and
+//! the preedit is an overlay that is not part of the value until committed.
+//! `set_composition` starts a session, `commit_composition` folds the committed
+//! text back into a `TextInputState`, and `cancel_composition` drops only the
+//! preedit. A session is rejected when it no longer matches the input value, so
+//! a stale composition can never commit into the wrong text.
+
+import gui_input_methods::composition as ime_composition
+import text_state
+
+/// Start a composition at the caret with `preedit`. Requires a collapsed
+/// selection: replacing a selection is an editing decision the caller makes
+/// before composing.
+export fn set_composition(
+    current: text_state::TextInputState,
+    preedit: String,
+) -> Result<ime_composition::CompositionSession, String>:
+    let base = text_state::normalized(current)
+    if base.selection_start != base.selection_end:
+        Err("composition requires a collapsed selection")
+    else:
+        match ime_composition::start(base.value, base.caret):
+            Err(e): Err(e)
+            Ok(session): Ok(ime_composition::set_session_preedit(session, preedit))
+
+/// Commit `text` through `session` and return the updated input. The session
+/// must still describe the current value; the caret and selection collapse
+/// after the committed text.
+export fn commit_composition(
+    current: text_state::TextInputState,
+    session: ime_composition::CompositionSession,
+    text: String,
+) -> Result<text_state::TextInputState, String>:
+    let base = text_state::normalized(current)
+    if session.text != base.value:
+        Err("composition session does not match the text input value")
+    else:
+        match ime_composition::commit(session, text):
+            Err(e): Err(e)
+            Ok(committed):
+                let caret = committed.caret
+                let next = text_state::rebuild(base, committed.text, caret, caret, caret)
+                Ok(next)
+
+/// Drop the preedit, keeping the committed text and caret.
+export fn cancel_composition(
+    session: ime_composition::CompositionSession,
+) -> ime_composition::CompositionSession:
+    ime_composition::cancel(session)
+
+/// The committed text with the preedit overlaid at the caret, for display.
+export fn composition_preview(
+    session: ime_composition::CompositionSession,
+) -> Result<String, String>:
+    ime_composition::preview(session)
+
+/// The current preedit text.
+export fn composition_preedit(session: ime_composition::CompositionSession) -> String:
+    session.state.preedit
+
+/// The caret offset inside the preedit.
+export fn composition_caret(session: ime_composition::CompositionSession) -> Int:
+    ime_composition::caret_offset(session.state)
+
+/// Whether the preedit has a non-collapsed selection.
+export fn composition_has_selection(session: ime_composition::CompositionSession) -> Bool:
+    ime_composition::has_selection(session.state)
+
+/// The number of characters in the preedit.
+export fn composition_length(session: ime_composition::CompositionSession) -> Int:
+    ime_composition::preedit_length(session.state)

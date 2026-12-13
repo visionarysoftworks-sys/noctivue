@@ -1,0 +1,91 @@
+//! Resolve a flex container against an available main extent.
+//!
+//! Sizes are distributed here with the largest-remainder method, ties by
+//! index, so rounding is deterministic. Only `gui_layout_constraints::arithmetic`
+//! is reused: the dependency's `solve::FlexItem` collides with this package's
+//! `FlexItem` in Noctivue's flat import namespace.
+//!
+//! Overflow is an explicit error, never a negative size or offset:
+//!
+//! - gaps alone exceed the available extent;
+//! - the sum of item minimums (plus gaps) exceeds it;
+//! - the resolved sizes still exceed it because items cannot shrink further.
+//!
+//! An empty container is valid and resolves to an empty placement with all
+//! available space left over. Zero available space is valid too.
+
+import gui_layout_constraints::arithmetic as arithmetic
+import container
+import distribution
+import item
+import justify
+
+export struct Placement:
+    sizes: [Int]
+    offsets: [Int]
+    leftover: Int
+
+fn minimum_total(entries: [item::FlexItem]) -> Result<Int, String>:
+    var total = 0
+    for entry in entries:
+        match arithmetic::checked_add(total, entry.minimum):
+            Err(error):
+                return Err(error)
+            Ok(next):
+                total = next
+    Ok(total)
+
+/// Resolve `value` into item sizes, start offsets, and unassigned space.
+export fn resolve(available: Int, value: container::Container) -> Result<Placement, String>:
+    if available < 0:
+        Err("available space must be non-negative")
+    else:
+        if value.gap < 0:
+            Err("container gap must be non-negative")
+        else:
+            var invalid = false
+            for entry in value.items:
+                if !item::valid_item(entry):
+                    invalid = true
+            if invalid:
+                Err("container item is invalid")
+            else:
+                let count = value.items.length
+                let gap = value.gap
+                if count == 0:
+                    let empty = Placement { sizes: [], offsets: [], leftover: available }
+                    Ok(empty)
+                else:
+                    let gap_count = count - 1
+                    match arithmetic::checked_multiply(gap, gap_count):
+                        Err(error): Err(error)
+                        Ok(gaps):
+                            if gaps > available:
+                                Err("flex overflow: gaps exceed available space")
+                            else:
+                                let item_space = available - gaps
+                                match minimum_total(value.items):
+                                    Err(error): Err(error)
+                                    Ok(minimums):
+                                        if minimums > item_space:
+                                            Err("flex overflow: minimum sizes exceed available space")
+                                        else:
+                                            match distribution::resolve_sizes(item_space, value.items):
+                                                Err(error): Err(error)
+                                                Ok(sizes):
+                                                    match arithmetic::checked_sum(sizes):
+                                                        Err(error): Err(error)
+                                                        Ok(used):
+                                                            if used > item_space:
+                                                                Err("flex overflow: items cannot shrink to fit available space")
+                                                            else:
+                                                                let leftover = item_space - used
+                                                                match justify::justify(available, sizes, gap, value.alignment.justify):
+                                                                    Err(error): Err(error)
+                                                                    Ok(offsets):
+                                                                        let placement = Placement {
+                                                                            sizes: sizes,
+                                                                            offsets: offsets,
+                                                                            leftover: leftover,
+                                                                        }
+                                                                        Ok(placement)

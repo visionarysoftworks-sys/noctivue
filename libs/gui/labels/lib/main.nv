@@ -1,0 +1,16 @@
+//! `gui_labels` 0.0.1 public surface.
+//!
+//! One import exposes the label model (`label`), typography role validation
+//! (`style_role`), font requests (`font_request`), accessibility projection
+//! (`accessible`), and validation (`validation`).
+//!
+//! Nothing here assumes a renderer: a label is plain data and every fallible
+//! operation returns an explicit `Result`.
+
+import label
+import style_role
+import font_request
+import accessible
+import validation
+
+export *

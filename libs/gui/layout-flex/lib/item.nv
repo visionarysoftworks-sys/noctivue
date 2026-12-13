@@ -1,0 +1,58 @@
+//! Flex items: a preferred main-axis extent with growth, shrink, and bounds.
+//!
+//! An item is pure data. `basis` is the preferred extent, `grow` and `shrink`
+//! are non-negative weights for distributing surplus or deficit, and
+//! `minimum`/`maximum` clamp the final extent. `basis` may lie outside
+//! `[minimum, maximum]`: it is clamped when a container is resolved, matching
+//! `gui_layout_constraints::solve`.
+//!
+//! There is no cross-axis extent on an item in 0.0.1. A layout that needs one
+//! supplies it separately to `align_cross`.
+
+import gui_layout_constraints::arithmetic as arithmetic
+
+export struct FlexItem:
+    basis: Int
+    grow: Int
+    shrink: Int
+    minimum: Int
+    maximum: Int
+
+/// Validate and build an item. Every extent and weight must be non-negative
+/// and `maximum` must not be below `minimum`.
+export fn flex_item(basis: Int, grow: Int, shrink: Int, minimum: Int, maximum: Int) -> Result<FlexItem, String>:
+    if basis < 0:
+        Err("flex item basis must be non-negative")
+    else:
+        if grow < 0:
+            Err("flex item grow must be non-negative")
+        else:
+            if shrink < 0:
+                Err("flex item shrink must be non-negative")
+            else:
+                if minimum < 0:
+                    Err("flex item minimum must be non-negative")
+                else:
+                    if maximum < minimum:
+                        Err("flex item maximum must not be less than minimum")
+                    else:
+                        let built = FlexItem {
+                            basis: basis,
+                            grow: grow,
+                            shrink: shrink,
+                            minimum: minimum,
+                            maximum: maximum,
+                        }
+                        Ok(built)
+
+/// A rigid item: fixed extent, no growth or shrink.
+export fn fixed(extent: Int) -> Result<FlexItem, String>:
+    flex_item(extent, 0, 0, extent, extent)
+
+/// A flexible item with a preferred extent, unbounded above and floor zero.
+export fn flexible(extent: Int, grow: Int, shrink: Int) -> Result<FlexItem, String>:
+    let maximum = arithmetic::max_int()
+    flex_item(extent, grow, shrink, 0, maximum)
+
+export fn valid_item(value: FlexItem) -> Bool:
+    value.basis >= 0 && value.grow >= 0 && value.shrink >= 0 && value.minimum >= 0 && value.maximum >= value.minimum

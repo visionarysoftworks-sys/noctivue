@@ -1,0 +1,33 @@
+//! Typography projection: the theme request is validated, the placeholder
+//! state slants it, and an invalid theme request is rejected unchanged.
+
+import text_state
+import style
+import gui_typography::font
+
+fn expect_request(result: Result<font::FontRequest, String>) -> font::FontRequest:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected request: {e}")
+
+fn main():
+    let empty = text_state::empty_input()
+    // No placeholder: the theme request passes through unchanged.
+    let plain = expect_request(style::to_font_request(empty, font::default_request()))
+    assert(font::style_name(plain.style) == "upright", "no placeholder keeps the style")
+    assert(plain.family == "system-ui", "no placeholder keeps the family")
+    assert(plain.size == 14, "no placeholder keeps the size")
+    // Placeholder shown: the request becomes italic.
+    let with_placeholder = text_state::set_placeholder(empty, "Search")
+    let slanted = expect_request(style::to_font_request(with_placeholder, font::default_request()))
+    assert(font::style_name(slanted.style) == "italic", "placeholder is italic")
+    assert(slanted.size == 14, "placeholder keeps the size")
+    // A value hides the placeholder even when one is set.
+    let filled = text_state::set_value(with_placeholder, "x")
+    let upright = expect_request(style::to_font_request(filled, font::default_request()))
+    assert(font::style_name(upright.style) == "upright", "value is upright")
+    // An invalid theme request is rejected with the typography message.
+    let broken = font::FontRequest { family: "", style: font::Upright, weight: 400, size: 14 }
+    match style::to_font_request(empty, broken):
+        Ok(_): panic("invalid request must fail")
+        Err(e): assert(e == "font family must not be empty", "invalid request message")

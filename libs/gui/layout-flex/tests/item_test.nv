@@ -1,0 +1,50 @@
+//! Flex item construction, bounds, and validation.
+
+import gui_layout_constraints::arithmetic as arithmetic
+import item
+
+fn expect_item(result: Result<item::FlexItem, String>) -> item::FlexItem:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected item: {e}")
+
+fn expect_err(result: Result<item::FlexItem, String>, label: String):
+    match result:
+        Ok(_): panic("{label}: expected an error")
+        Err(e): assert(e.length > 0, "{label}: error message")
+
+main():
+    let entry = expect_item(item::flex_item(10, 1, 2, 4, 20))
+    assert(entry.basis == 10, "basis")
+    assert(entry.grow == 1, "grow")
+    assert(entry.shrink == 2, "shrink")
+    assert(entry.minimum == 4, "minimum")
+    assert(entry.maximum == 20, "maximum")
+    assert(item::valid_item(entry), "constructed item is valid")
+
+    expect_err(item::flex_item(-1, 0, 0, 0, 10), "negative basis")
+    expect_err(item::flex_item(1, -1, 0, 0, 10), "negative grow")
+    expect_err(item::flex_item(1, 0, -1, 0, 10), "negative shrink")
+    expect_err(item::flex_item(1, 0, 0, -1, 10), "negative minimum")
+    expect_err(item::flex_item(1, 0, 0, 10, 5), "inverted bounds")
+
+    let rigid = expect_item(item::fixed(12))
+    assert(rigid.basis == 12, "rigid basis")
+    assert(rigid.minimum == 12, "rigid minimum")
+    assert(rigid.maximum == 12, "rigid maximum")
+    assert(rigid.grow == 0, "rigid grow")
+    assert(rigid.shrink == 0, "rigid shrink")
+    expect_err(item::fixed(-2), "negative fixed extent")
+
+    let loose = expect_item(item::flexible(8, 2, 3))
+    assert(loose.basis == 8, "flexible basis")
+    assert(loose.minimum == 0, "flexible minimum")
+    assert(loose.maximum == arithmetic::max_int(), "flexible maximum")
+    assert(loose.grow == 2, "flexible grow")
+    assert(loose.shrink == 3, "flexible shrink")
+    expect_err(item::flexible(8, -1, 3), "negative flexible grow")
+
+    // A basis outside the bounds is legal: resolution clamps it.
+    assert(item::valid_item(expect_item(item::flex_item(50, 0, 0, 0, 10))), "basis outside bounds is valid")
+    let inverted = item::FlexItem { basis: 1, grow: 0, shrink: 0, minimum: 5, maximum: 4 }
+    assert(!item::valid_item(inverted), "inverted item is invalid")

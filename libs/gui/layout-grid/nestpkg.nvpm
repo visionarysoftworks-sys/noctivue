@@ -1,0 +1,9 @@
+package:
+    name: gui_layout_grid
+    version: 0.0.1
+    description: Track definitions, placement, gaps, spanning, and constraint-aware measurement for the Noctivue GUI feature libraries; no renderer assumptions.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue
+dependencies:
+    gui_widget_core: =0.0.2
+    gui_layout_constraints: =0.0.1

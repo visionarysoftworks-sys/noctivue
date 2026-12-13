@@ -1,0 +1,20 @@
+//! Project a label into the renderer-neutral accessibility tree.
+//!
+//! A label is static text: it is not focusable and has no value beyond its
+//! text. The accessible name is the explicit name when present, else the text.
+
+import gui_accessibility_tree::node
+import gui_accessibility_tree::role
+import gui_widget_core::identity
+import label
+
+/// An accessible static-text node for `value`. Fails when the label has no name
+/// to announce.
+export fn to_accessible_node(value: label::Label, id: identity::WidgetId) -> Result<node::AccessibleNode, String>:
+    let name = label::effective_name(value)
+    if name == "":
+        Err("label has no accessible name")
+    else:
+        let states = node::default_states()
+        let entry = node::node(id, role::RoleStaticText, name, value.text, states)
+        Ok(entry)

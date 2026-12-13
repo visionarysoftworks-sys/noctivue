@@ -1,0 +1,39 @@
+//! Accessibility projection: static-text role, names, states, and empty errors.
+
+import accessible
+import gui_accessibility_tree::node
+import gui_accessibility_tree::role
+import gui_widget_core::identity
+import label
+
+fn expect_node(value: Result<node::AccessibleNode, String>) -> node::AccessibleNode:
+    match value:
+        Ok(entry): entry
+        Err(e): panic("expected node: {e}")
+
+main():
+    let id = identity::root_id()
+    let greeting = label::static_label("Hello")
+    let entry = expect_node(accessible::to_accessible_node(greeting, id))
+    assert(role::role_name(entry.role) == "static-text", "static text role")
+    assert(node::accessible_name(entry) == "Hello", "text is the accessible name")
+    assert(identity::id_eq(entry.id, id), "id kept")
+    assert(entry.states.enabled, "enabled")
+    assert(entry.states.visible, "visible")
+    assert(!entry.states.focusable, "static text is not focusable")
+
+    // An explicit name wins over the text.
+    let named = label::with_accessible_name(greeting, "Greeting")
+    let named_entry = expect_node(accessible::to_accessible_node(named, id))
+    assert(node::accessible_name(named_entry) == "Greeting", "explicit name")
+
+    // Empty labels fail visibly instead of producing an unnamed node.
+    let blank = label::static_label("")
+    match accessible::to_accessible_node(blank, id):
+        Ok(_): panic("empty label must fail")
+        Err(e): assert(e == "label has no accessible name", "empty message")
+
+    // A bound label is projected after binding.
+    let ready = label::bind(label::bound_label("status.text"), "Ready")
+    let bound_entry = expect_node(accessible::to_accessible_node(ready, id))
+    assert(node::accessible_name(bound_entry) == "Ready", "bound text")

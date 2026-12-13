@@ -1,0 +1,37 @@
+//! Clipboard actions: copy and cut read the selection, cut_state removes it,
+//! and paste normalizes multi-line text into a single line.
+
+import text_state
+import selection
+import clipboard
+
+fn main():
+    let value = text_state::input_state("hello world")
+    // Nothing selected: copy and cut are empty, cut_state is unchanged.
+    assert(clipboard::copy(value) == "", "copy with no selection")
+    assert(clipboard::cut(value) == "", "cut with no selection")
+    assert(clipboard::cut_state(value).value == "hello world", "cut_state with no selection")
+    // Select `world` (6..11) by extending left five times from the end.
+    var picked = value
+    var step = 0
+    while step < 5:
+        picked = selection::extend_caret(picked, selection::MoveLeft)
+        step = step + 1
+    assert(picked.selection_start == 6, "selection start")
+    assert(picked.selection_end == 11, "selection end")
+    assert(clipboard::copy(picked) == "world", "copy reads the selection")
+    assert(clipboard::cut(picked) == "world", "cut reads the selection")
+    assert(clipboard::cut_state(picked).value == "hello ", "cut_state removes the selection")
+    assert(clipboard::cut_state(picked).caret == 6, "cut_state caret")
+    // Paste inserts at the caret and replaces a selection.
+    let pasted = clipboard::paste(selection::move_caret(value, selection::MoveHome), "abc")
+    assert(pasted.value == "abchello world", "paste at start")
+    assert(pasted.caret == 3, "paste caret")
+    let replacing = clipboard::paste(selection::select_all(value), "bye")
+    assert(replacing.value == "bye", "paste replaces selection")
+    // Paste collapses line breaks to single spaces.
+    let start = selection::move_caret(value, selection::MoveHome)
+    assert(clipboard::paste(start, "a\nb").value == "a bhello world", "paste newline")
+    assert(clipboard::paste(start, "a\r\nb").value == "a bhello world", "paste crlf")
+    assert(clipboard::paste(start, "a\r\n\r\nb").value == "a bhello world", "paste consecutive breaks")
+    assert(clipboard::paste(start, "a\n").value == "a hello world", "paste trailing break")

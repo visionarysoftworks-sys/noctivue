@@ -1,0 +1,53 @@
+//! Token resolution contract: token-looking values resolve through the theme,
+//! other values stay verbatim, and unknown tokens are errors.
+
+import declaration
+import gui_theme_engine::color
+import gui_theme_engine::theme
+import gui_theme_engine::tokens
+import token_resolve
+
+fn main():
+    let light = theme::light_theme()
+    let declarations = [
+        declaration::make_declaration("background", "color.accent"),
+        declaration::make_declaration("padding", "spacing.md"),
+        declaration::make_declaration("width", "12"),
+        declaration::make_declaration("border", "#ff0000"),
+        declaration::make_declaration("visible", "true"),
+    ]
+    match token_resolve::resolve_tokens(light, declarations):
+        Ok(resolved):
+            assert(resolved.length == 5, "all declarations kept")
+            match theme::find_token(light, "color.accent"):
+                Some(token):
+                    match tokens::token_color(token):
+                        Some(accent):
+                            let hex = color::to_hex(accent)
+                            assert(resolved[0].value == hex, "accent resolved to its hex")
+                        None: panic("accent is not a color")
+                None: panic("accent missing from theme")
+            assert(resolved[1].value != "spacing.md", "spacing resolved")
+            assert(resolved[2].value == "12", "plain number kept")
+            assert(resolved[3].value == "#ff0000", "plain color kept")
+            assert(resolved[4].value == "true", "plain flag kept")
+        Err(e): panic("expected resolution: {e}")
+
+    // An unknown token-looking value is an error that names the key.
+    let unknown = [declaration::make_declaration("background", "color.missing")]
+    match token_resolve::resolve_tokens(light, unknown):
+        Ok(_): panic("unknown token must fail")
+        Err(e):
+            let expected = "cannot resolve `background`: theme `light` has no token `color.missing`"
+            assert(e == expected, "unknown token message")
+
+    // Token-looking heuristic.
+    assert(token_resolve::looks_like_token("color.accent"), "dotted name")
+    assert(token_resolve::looks_like_token("typography.body.line-height"), "multi-segment name")
+    assert(!token_resolve::looks_like_token("#ff0000"), "hex is not a token")
+    assert(!token_resolve::looks_like_token("12"), "number is not a token")
+    assert(!token_resolve::looks_like_token("12.5"), "decimal is not a token")
+    assert(!token_resolve::looks_like_token("system-ui"), "plain text is not a token")
+    assert(!token_resolve::looks_like_token("color..accent"), "empty segment is not a token")
+    assert(!token_resolve::looks_like_token("color.accent "), "whitespace is not a token")
+    assert(!token_resolve::looks_like_token(""), "empty is not a token")

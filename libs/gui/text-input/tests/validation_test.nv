@@ -1,0 +1,28 @@
+//! Validation state: messages for empty and over-long values, clearing on
+//! success, and the explicit message setter.
+
+import text_state
+import validation
+
+fn main():
+    let empty = text_state::empty_input()
+    let required = validation::validate_non_empty(empty)
+    assert(!validation::is_valid(required), "empty is invalid")
+    assert(validation::validation_message(required) == "value must not be empty", "empty message")
+    let filled = validation::validate_non_empty(text_state::input_state("ok"))
+    assert(validation::is_valid(filled), "non-empty is valid")
+    assert(validation::validation_message(filled) == "", "valid message is empty")
+    // Max length counts characters.
+    let long = text_state::input_state("abcde")
+    let limited = validation::max_length(long, 3)
+    assert(!validation::is_valid(limited), "over the limit")
+    assert(validation::validation_message(limited) == "value exceeds maximum length of 3", "limit message")
+    assert(validation::is_valid(validation::max_length(long, 5)), "at the limit")
+    assert(validation::is_valid(validation::max_length(long, 9)), "under the limit")
+    let negative = validation::max_length(long, 0 - 1)
+    assert(validation::validation_message(negative) == "maximum length must not be negative", "negative limit")
+    // A message can be set and cleared explicitly, preserving the value.
+    let custom = validation::set_validation(long, "not a valid code")
+    assert(validation::validation_message(custom) == "not a valid code", "custom message")
+    assert(custom.value == "abcde", "validation keeps the value")
+    assert(validation::is_valid(validation::set_validation(custom, "")), "cleared message")

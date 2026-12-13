@@ -1,0 +1,39 @@
+//! Rules: a selector plus the declarations it contributes.
+//!
+//! A rule is valid when its selector is valid and every declaration has a
+//! non-empty key. Rules carry no state of their own; the sheet owns ordering.
+
+import declaration
+import selector
+
+export struct Rule:
+    selector: selector::Selector
+    declarations: [declaration::Declaration]
+
+export fn make_rule(value: selector::Selector, declarations: [declaration::Declaration]) -> Rule:
+    Rule { selector: value, declarations: declarations }
+
+export fn declaration_count(value: Rule) -> Int:
+    value.declarations.length
+
+fn first_declaration_problem(declarations: [declaration::Declaration]) -> String:
+    var problem = ""
+    for d in declarations:
+        if problem == "":
+            match declaration::validate_declaration(d):
+                Err(e):
+                    problem = e
+                Ok(_):
+                    problem = ""
+    problem
+
+export fn validate_rule(value: Rule) -> Result<Rule, String>:
+    match selector::validate_selector(value.selector):
+        Err(e):
+            return Err(e)
+        Ok(_):
+            let problem = first_declaration_problem(value.declarations)
+            if problem != "":
+                Err(problem)
+            else:
+                Ok(value)

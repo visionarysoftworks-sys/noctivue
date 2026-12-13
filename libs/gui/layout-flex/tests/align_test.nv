@@ -1,0 +1,57 @@
+//! Cross-axis alignment: every mode, stretch, fit boundaries, errors.
+
+import align
+import container
+
+fn expect_cross(result: Result<align::CrossPlacement, String>) -> align::CrossPlacement:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected cross placement: {e}")
+
+fn expect_err(result: Result<align::CrossPlacement, String>, label: String):
+    match result:
+        Ok(_): panic("{label}: expected an error")
+        Err(e): assert(e.length > 0, "{label}: error message")
+
+main():
+    let start = expect_cross(align::align_cross(50, 20, container::CrossStart))
+    assert(start.offset == 0, "start offset")
+    assert(start.size == 20, "start keeps size")
+
+    let center = expect_cross(align::align_cross(50, 20, container::CrossCenter))
+    assert(center.offset == 15, "center offset")
+    assert(center.size == 20, "center keeps size")
+
+    // An odd remainder stays on the start side (floor division).
+    let odd = expect_cross(align::align_cross(51, 20, container::CrossCenter))
+    assert(odd.offset == 15, "odd center floors")
+
+    let end = expect_cross(align::align_cross(50, 20, container::CrossEnd))
+    assert(end.offset == 30, "end offset")
+    assert(end.size == 20, "end keeps size")
+
+    let stretch = expect_cross(align::align_cross(50, 20, container::CrossStretch))
+    assert(stretch.offset == 0, "stretch offset")
+    assert(stretch.size == 50, "stretch fills")
+
+    // Stretch also fills when the requested size is larger than the space.
+    let big_stretch = expect_cross(align::align_cross(30, 100, container::CrossStretch))
+    assert(big_stretch.offset == 0, "big stretch offset")
+    assert(big_stretch.size == 30, "big stretch fills")
+
+    // Exact fit.
+    let exact = expect_cross(align::align_cross(20, 20, container::CrossCenter))
+    assert(exact.offset == 0, "exact center")
+    let exact_end = expect_cross(align::align_cross(20, 20, container::CrossEnd))
+    assert(exact_end.offset == 0, "exact end")
+
+    // Zero available with a zero-size item is valid.
+    let zero = expect_cross(align::align_cross(0, 0, container::CrossCenter))
+    assert(zero.offset == 0, "zero center")
+    assert(zero.size == 0, "zero size")
+
+    expect_err(align::align_cross(-1, 0, container::CrossStart), "negative available")
+    expect_err(align::align_cross(10, -1, container::CrossStart), "negative size")
+    expect_err(align::align_cross(10, 11, container::CrossStart), "start does not fit")
+    expect_err(align::align_cross(10, 11, container::CrossCenter), "center does not fit")
+    expect_err(align::align_cross(10, 11, container::CrossEnd), "end does not fit")

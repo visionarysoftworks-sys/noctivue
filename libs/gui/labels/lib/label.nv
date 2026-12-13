@@ -1,0 +1,112 @@
+//! Text labels: static text or state-bound text with a typography role and an
+//! optional explicit accessible name.
+//!
+//! A label is plain data. Binding updates the displayed text from an external
+//! value but never changes the binding key, and a renderer decides how to draw
+//! it. Nothing here assumes a renderer.
+
+import style_role as roles
+
+export struct Label:
+    text: String
+    bound_key: String
+    bound: Bool
+    style_role: String
+    accessible_name: String
+    has_explicit_name: Bool
+
+/// A label with fixed text and no binding.
+export fn static_label(text: String) -> Label:
+    Label {
+        text: text,
+        bound_key: "",
+        bound: false,
+        style_role: roles::default_style_role(),
+        accessible_name: "",
+        has_explicit_name: false,
+    }
+
+/// A label whose text comes from `key`. It starts empty; call [`bind`] with a
+/// value before displaying it.
+export fn bound_label(key: String) -> Label:
+    Label {
+        text: "",
+        bound_key: key,
+        bound: true,
+        style_role: roles::default_style_role(),
+        accessible_name: "",
+        has_explicit_name: false,
+    }
+
+/// A copy with new displayed text. Binding, role, and name are kept.
+export fn with_text(value: Label, text: String) -> Label:
+    Label {
+        text: text,
+        bound_key: value.bound_key,
+        bound: value.bound,
+        style_role: value.style_role,
+        accessible_name: value.accessible_name,
+        has_explicit_name: value.has_explicit_name,
+    }
+
+/// Update the displayed text from an external value. The binding key and every
+/// other field are kept; a static label stays static.
+export fn bind(value: Label, text: String) -> Label:
+    with_text(value, text)
+
+/// A copy with a typography role, validated against the theme's text roles.
+export fn with_style_role(value: Label, role: String) -> Result<Label, String>:
+    match roles::check(role):
+        Ok(_):
+            let next = Label {
+                text: value.text,
+                bound_key: value.bound_key,
+                bound: value.bound,
+                style_role: role,
+                accessible_name: value.accessible_name,
+                has_explicit_name: value.has_explicit_name,
+            }
+            Ok(next)
+        Err(e):
+            Err(e)
+
+/// A copy with an explicit accessible name. An empty name clears it, so the
+/// text becomes the effective name again.
+export fn with_accessible_name(value: Label, name: String) -> Label:
+    var explicit = true
+    if name == "":
+        explicit = false
+    Label {
+        text: value.text,
+        bound_key: value.bound_key,
+        bound: value.bound,
+        style_role: value.style_role,
+        accessible_name: name,
+        has_explicit_name: explicit,
+    }
+
+/// The name assistive technology should announce: the explicit name when set,
+/// otherwise the text. It may be empty for an unbound or empty label.
+export fn effective_name(value: Label) -> String:
+    if value.has_explicit_name:
+        value.accessible_name
+    else:
+        value.text
+
+/// True when there is nothing to display or announce.
+export fn is_empty(value: Label) -> Bool:
+    effective_name(value) == ""
+
+/// Stable one-line form for logs, for example
+/// `label(bound, role=body, key=status, text=Ready, name=Status)`.
+export fn describe(value: Label) -> String:
+    var kind = "static"
+    if value.bound:
+        kind = "bound"
+    var out = "label({kind}, role={value.style_role}"
+    if value.bound:
+        out = out + ", key=" + value.bound_key
+    out = out + ", text=" + value.text
+    if value.has_explicit_name:
+        out = out + ", name=" + value.accessible_name
+    out + ")"

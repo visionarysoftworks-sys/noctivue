@@ -1,0 +1,31 @@
+//! Unknown selectors: a selector that matches no widget contributes nothing,
+//! and a selector with an unknown state is rejected when the sheet is built.
+
+import cascade
+import declaration
+import matching
+import rule
+import selector
+import sheet
+
+fn expect_sheet(rules: [rule::Rule]) -> sheet::Sheet:
+    match sheet::stylesheet(rules):
+        Ok(value): value
+        Err(e): panic("expected sheet: {e}")
+
+fn main():
+    let primary = selector::with_class(selector::simple("button"), "primary")
+    let background = declaration::make_declaration("background", "color.accent")
+    let value = expect_sheet([rule::make_rule(primary, [background])])
+
+    assert(cascade::cascade(value, "slider", [], "").length == 0, "unknown element")
+    assert(cascade::cascade(value, "button", [], "").length == 0, "missing class")
+    let focused = cascade::cascade(value, "button", ["primary"], "focus")
+    assert(focused.length == 1, "class rule ignores state")
+    assert(!matching::matches(primary, "label", ["primary"], ""), "matching also fails closed")
+
+    // An unknown state is a validation error, not a silent non-match.
+    let bad = rule::make_rule(selector::with_state(selector::simple("button"), "activated"), [])
+    match sheet::stylesheet([bad]):
+        Ok(_): panic("unknown state must be rejected")
+        Err(e): assert(e == "unknown selector state `activated`", "unknown state message")

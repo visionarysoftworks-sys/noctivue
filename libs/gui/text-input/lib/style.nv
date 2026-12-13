@@ -1,0 +1,23 @@
+//! Typography projection for a text input.
+//!
+//! The theme is the resolved base `gui_typography::font::FontRequest` for the
+//! input's context (a theme engine or an application resolves its tokens to
+//! this value). The input validates it and applies its one state-dependent
+//! adjustment: while the placeholder is displayed the request is italic.
+//! Nothing here loads or shapes a font.
+
+import gui_typography::font
+import text_state
+
+/// The font request for the input given the theme's base request.
+export fn to_font_request(
+    current: text_state::TextInputState,
+    theme: font::FontRequest,
+) -> Result<font::FontRequest, String>:
+    match font::validate_request(theme):
+        Err(e): Err(e)
+        Ok(valid):
+            if text_state::placeholder_shown(current):
+                Ok(font::request_with_style(valid, font::Italic))
+            else:
+                Ok(valid)

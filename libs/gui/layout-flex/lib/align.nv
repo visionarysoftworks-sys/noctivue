@@ -1,0 +1,40 @@
+//! Cross-axis alignment of one item extent inside the available cross space.
+//!
+//! `CrossPlacement` reports both an offset and a size because `CrossStretch`
+//! changes the size: it fills the available extent and starts at zero. The
+//! other modes keep the requested size and only move its offset. An item that
+//! does not fit is an explicit error, never a negative offset.
+//!
+//! `CrossAlign` belongs to the `container` module, so this module compares
+//! variants with an equality chain instead of a `match`: Noctivue cannot match
+//! foreign enum variants in patterns.
+
+import container
+
+export struct CrossPlacement:
+    offset: Int
+    size: Int
+
+/// Place `size` inside `available` on the cross axis.
+export fn align_cross(available: Int, size: Int, mode: container::CrossAlign) -> Result<CrossPlacement, String>:
+    if available < 0:
+        Err("available cross space must be non-negative")
+    else:
+        if size < 0:
+            Err("cross size must be non-negative")
+        else:
+            if mode == container::CrossStretch:
+                let stretched = CrossPlacement { offset: 0, size: available }
+                Ok(stretched)
+            else:
+                if size > available:
+                    Err("cross size does not fit in available space")
+                else:
+                    var offset = 0
+                    if mode == container::CrossCenter:
+                        offset = (available - size) / 2
+                    else:
+                        if mode == container::CrossEnd:
+                            offset = available - size
+                    let placed = CrossPlacement { offset: offset, size: size }
+                    Ok(placed)

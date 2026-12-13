@@ -1,0 +1,18 @@
+//! `gui_clipboard` 0.0.1 public surface.
+//!
+//! One import exposes the clipboard namespaces:
+//! `capability` (read/write permission reporting and refusal),
+//! `provider` (the text value model, limits, history, and test fake),
+//! `edit` (paste/copy over character indices), and `text` (internal
+//! character-indexed string helpers).
+//!
+//! Nothing here assumes a renderer or a native window handle. A platform
+//! adapter supplies the real OS clipboard; the value model is the contract and
+//! `provider::test_provider()` is deterministic.
+
+import capability
+import text
+import provider
+import edit
+
+export *

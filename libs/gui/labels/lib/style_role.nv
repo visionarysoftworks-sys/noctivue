@@ -1,0 +1,32 @@
+//! Typography role vocabulary shared by labels.
+//!
+//! Roles are the theme's text roles (`caption`, `body`, `subtitle`, `title`,
+//! `display`). Validation asks `gui_theme_engine`'s default typography scale,
+//! so this package cannot drift from the theme that owns the role names.
+
+import gui_theme_engine::typography as type_scale
+
+/// Role used when nothing selects one.
+export fn default_style_role() -> String:
+    "body"
+
+/// The default theme's text roles, smallest to largest.
+export fn all_style_roles() -> [String]:
+    ["caption", "body", "subtitle", "title", "display"]
+
+/// The role unchanged when the default typography scale knows it.
+export fn check(role: String) -> Result<String, String>:
+    let scale = type_scale::default_typography()
+    let resolved = type_scale::typography_style(scale, role)
+    match resolved:
+        Ok(_): Ok(role)
+        Err(_): Err(style_role_error(role))
+
+export fn style_role_valid(role: String) -> Bool:
+    match check(role):
+        Ok(_): true
+        Err(_): false
+
+/// The error used for an unknown role.
+export fn style_role_error(role: String) -> String:
+    "unknown typography role `{role}`; expected caption, body, subtitle, title, or display"

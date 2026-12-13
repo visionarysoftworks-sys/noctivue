@@ -1,0 +1,9 @@
+package:
+    name: gui_style_sheets
+    version: 0.0.1
+    description: Selectors, state matching, cascade precedence, computed styles, and theme-token resolution for the Noctivue GUI feature libraries; no renderer and no hidden global state.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue
+dependencies:
+    gui_widget_core: =0.0.2
+    gui_theme_engine: =0.0.1

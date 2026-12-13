@@ -1,0 +1,75 @@
+//! Minimal layout-grid usage: mixed tracks, an auto row, and a spanning cell.
+//!
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import tracks
+import spec
+import sizing
+import positioning
+
+fn expect_track(result: Result<tracks::Track, String>) -> tracks::Track:
+    match result:
+        Ok(value): value
+        Err(error): panic("track: {error}")
+
+fn expect_spec(result: Result<spec::GridSpec, String>) -> spec::GridSpec:
+    match result:
+        Ok(value): value
+        Err(error): panic("spec: {error}")
+
+fn expect_child(result: Result<spec::ChildMinimum, String>) -> spec::ChildMinimum:
+    match result:
+        Ok(value): value
+        Err(error): panic("child: {error}")
+
+fn expect_measure(result: Result<spec::Measure, String>) -> spec::Measure:
+    match result:
+        Ok(value): value
+        Err(error): panic("measure: {error}")
+
+fn expect_placement(result: Result<spec::Placement, String>) -> spec::Placement:
+    match result:
+        Ok(value): value
+        Err(error): panic("placement: {error}")
+
+fn expect_cell(result: Result<spec::Cell, String>) -> spec::Cell:
+    match result:
+        Ok(value): value
+        Err(error): panic("cell: {error}")
+
+fn join(values: [Int]) -> String:
+    var text = ""
+    for value in values:
+        if text == "":
+            text = "{value}"
+        else:
+            text = text + "," + "{value}"
+    text
+
+fn main():
+    let first = expect_track(tracks::fixed_track(80))
+    let second = expect_track(tracks::flex_track(1))
+    let third = expect_track(tracks::flex_track(2))
+    let columns = [first, second, third]
+    let header = expect_track(tracks::fixed_track(24))
+    let rows = [header, tracks::auto_track()]
+    let grid = expect_spec(spec::grid_spec(columns, rows, 8, 4))
+
+    let child = expect_child(spec::child_minimum(1, 1, 1, 1, 40, 30))
+    let children = [child]
+    let measurement = expect_measure(sizing::measure(grid, 320, 100, children))
+    let column_text = join(measurement.column_sizes)
+    let row_text = join(measurement.row_sizes)
+    println("columns: {column_text}")
+    println("rows: {row_text}")
+    let leftover_width = measurement.leftover_width
+    let leftover_height = measurement.leftover_height
+    println("leftover: {leftover_width}x{leftover_height}")
+
+    let address = expect_placement(spec::placement(1, 0, 2, 1))
+    let cell = expect_cell(positioning::place(measurement, address))
+    let cell_x = cell.x
+    let cell_y = cell.y
+    let cell_width = cell.width
+    let cell_height = cell.height
+    println("cell: {cell_x},{cell_y} {cell_width}x{cell_height}")

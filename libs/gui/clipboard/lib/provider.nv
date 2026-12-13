@@ -1,0 +1,151 @@
+//! Text clipboard value model.
+//!
+//! `ClipboardProvider` is the contract a native adapter implements. The value
+//! here is a deterministic in-memory model: this package never touches the OS
+//! clipboard, and it assumes no renderer or window handle. A real adapter owns
+//! the OS clipboard, maps permission/platform failures onto
+//! `capability::ClipboardCapability`, and reports them through the same
+//! `Result` values.
+//!
+//! Writes are bounded and deduplicated: the history keeps at most
+//! `max_entries` most-recent-first entries, and writing the current contents
+//! again does not add a duplicate entry.
+
+import capability
+
+export struct ClipboardProvider:
+    capability: capability::ClipboardCapability
+    contents: String
+    history: [String]
+    max_entries: Int
+
+/// Maximum text size in UTF-8 bytes (`String.length`).
+export fn max_text_length() -> Int:
+    65536
+
+/// Default history bound for `new_provider`.
+export fn default_max_entries() -> Int:
+    8
+
+/// Accept text within `max_text_length`, or name the limit that was exceeded.
+export fn validate_text(value: String) -> Result<String, String>:
+    let limit = max_text_length()
+    if value.length > limit:
+        Err("clipboard text is {value.length} bytes; the limit is {limit}")
+    else:
+        Ok(value)
+
+/// An empty provider with the default history bound.
+export fn new_provider(status: capability::ClipboardCapability) -> ClipboardProvider:
+    let entries: [String] = []
+    ClipboardProvider {
+        capability: status,
+        contents: "",
+        history: entries,
+        max_entries: default_max_entries(),
+    }
+
+/// The deterministic fake a test uses: a working, in-memory provider.
+export fn test_provider() -> ClipboardProvider:
+    new_provider(capability::available())
+
+/// A provider that refuses every operation with `reason`.
+export fn unavailable_provider(reason: String) -> ClipboardProvider:
+    new_provider(capability::unavailable(reason))
+
+fn permission_error(status: capability::ClipboardCapability, action: String) -> String:
+    if status.reason == "":
+        "clipboard " + action + " is not permitted on this platform"
+    else:
+        "clipboard " + action + " is not permitted: " + status.reason
+
+/// Current text, or a capability/empty error.
+export fn read(clip: ClipboardProvider) -> Result<String, String>:
+    if !clip.capability.can_read:
+        Err(permission_error(clip.capability, "read"))
+    else:
+        if clip.contents == "":
+            Err("clipboard is empty")
+        else:
+            Ok(clip.contents)
+
+fn push_history(items: [String], value: String, limit: Int) -> [String]:
+    if limit <= 0:
+        let empty: [String] = []
+        empty
+    else:
+        var out: [String] = [value]
+        var index = 0
+        while index < items.length && out.length < limit:
+            out = list_append_builtin(out, items[index])
+            index = index + 1
+        out
+
+fn truncate_history(items: [String], limit: Int) -> [String]:
+    var out: [String] = []
+    var index = 0
+    while index < items.length && index < limit:
+        out = list_append_builtin(out, items[index])
+        index = index + 1
+    out
+
+/// Replace the current text and prepend it to the bounded history.
+///
+/// Consecutive identical writes are deduplicated: the provider is returned
+/// unchanged. A write beyond `max_text_length` fails without changing anything.
+export fn write(clip: ClipboardProvider, value: String) -> Result<ClipboardProvider, String>:
+    if !clip.capability.can_write:
+        Err(permission_error(clip.capability, "write"))
+    else:
+        match validate_text(value):
+            Err(error): Err(error)
+            Ok(valid):
+                if valid == clip.contents:
+                    Ok(clip)
+                else:
+                    let entries = push_history(clip.history, valid, clip.max_entries)
+                    let next = ClipboardProvider {
+                        capability: clip.capability,
+                        contents: valid,
+                        history: entries,
+                        max_entries: clip.max_entries,
+                    }
+                    Ok(next)
+
+/// Clear the current text. History is kept.
+///
+/// This is a local value operation: it does not consult `can_write`, because
+/// it never claims the platform clipboard changed. A native adapter clears the
+/// OS clipboard at its own boundary and reports failures there.
+export fn clear(clip: ClipboardProvider) -> ClipboardProvider:
+    ClipboardProvider {
+        capability: clip.capability,
+        contents: "",
+        history: clip.history,
+        max_entries: clip.max_entries,
+    }
+
+/// Most-recent-first text history, bounded by `max_entries`.
+export fn history(clip: ClipboardProvider) -> [String]:
+    clip.history
+
+/// Change the history bound, dropping the oldest entries beyond it.
+export fn with_max_entries(clip: ClipboardProvider, max_entries: Int) -> Result<ClipboardProvider, String>:
+    if max_entries < 0:
+        Err("history limit must be non-negative: {max_entries}")
+    else:
+        let bounded = truncate_history(clip.history, max_entries)
+        let next = ClipboardProvider {
+            capability: clip.capability,
+            contents: clip.contents,
+            history: bounded,
+            max_entries: max_entries,
+        }
+        Ok(next)
+
+/// One-line diagnostic: capability, content size, history size, and bound.
+export fn describe_provider(clip: ClipboardProvider) -> String:
+    let status = capability::describe(clip.capability)
+    let content_length = clip.contents.length
+    let history_length = clip.history.length
+    status + " contents:" + "{content_length}" + " history:" + "{history_length}" + " max:" + "{clip.max_entries}"

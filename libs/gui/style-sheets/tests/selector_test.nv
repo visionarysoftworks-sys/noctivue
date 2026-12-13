@@ -1,0 +1,65 @@
+//! Selector contract: construction, specificity, equality, description, and
+//! validation.
+
+import selector
+
+fn expect_valid(value: selector::Selector) -> selector::Selector:
+    match selector::validate_selector(value):
+        Ok(valid): valid
+        Err(e): panic("expected selector: {e}")
+
+fn main():
+    let plain = selector::simple("button")
+    assert(plain.element == "button", "element")
+    assert(plain.classes.length == 0, "no classes")
+    assert(plain.state == "", "no state")
+
+    let primary = selector::with_class(plain, "primary")
+    assert(primary.classes.length == 1, "one class")
+    assert(selector::has_class(primary, "primary"), "has primary")
+    assert(!selector::has_class(primary, "danger"), "no danger")
+    assert(selector::class_count(primary) == 1, "class count")
+
+    let hovered = selector::with_state(primary, "hover")
+    assert(hovered.state == "hover", "hover state")
+    assert(hovered.classes.length == 1, "state keeps classes")
+    assert(selector::valid_state(""), "empty state is valid")
+    assert(selector::valid_state("focus"), "focus is valid")
+    assert(!selector::valid_state("activated"), "activated is not a state")
+
+    // Specificity: element 1, each class 10, state 10.
+    assert(selector::specificity(plain) == 1, "element specificity")
+    assert(selector::specificity(primary) == 11, "class specificity")
+    assert(selector::specificity(hovered) == 21, "state specificity")
+    let two_classes = selector::with_class(primary, "large")
+    assert(selector::specificity(two_classes) == 21, "two classes")
+    let empty = selector::simple("")
+    assert(selector::specificity(empty) == 0, "empty selector specificity")
+
+    // Equality is structural: element, class order, and state.
+    let primary_again = selector::with_class(selector::simple("button"), "primary")
+    assert(selector::selector_eq(primary, primary_again), "equal selectors")
+    assert(!selector::selector_eq(primary, hovered), "state differs")
+    assert(!selector::selector_eq(primary, plain), "classes differ")
+    let reordered = selector::with_class(selector::with_class(selector::simple("button"), "large"), "primary")
+    assert(!selector::selector_eq(primary, reordered), "class order is part of identity")
+
+    // Stable description.
+    assert(selector::describe_selector(plain) == "button", "plain description")
+    assert(selector::describe_selector(hovered) == "button.primary:hover", "hovered description")
+    assert(selector::describe_selector(two_classes) == "button.primary.large", "two class description")
+
+    // Validation.
+    match selector::validate_selector(selector::simple("")):
+        Ok(_): panic("empty element must fail")
+        Err(e): assert(e == "selector element must not be empty", "empty element message")
+    let bad_state = selector::with_state(plain, "activated")
+    match selector::validate_selector(bad_state):
+        Ok(_): panic("unknown state must fail")
+        Err(e): assert(e == "unknown selector state `activated`", "unknown state message")
+    let empty_class = selector::with_class(plain, "")
+    match selector::validate_selector(empty_class):
+        Ok(_): panic("empty class must fail")
+        Err(e): assert(e == "selector class must not be empty", "empty class message")
+    let valid = expect_valid(hovered)
+    assert(valid.state == "hover", "validated selector keeps state")

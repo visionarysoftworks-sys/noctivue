@@ -1,0 +1,17 @@
+//! `gui_style_sheets` 0.0.1 public surface.
+//!
+//! One import exposes the style-sheet namespaces: `selector`, `declaration`,
+//! `rule`, `sheet`, `matching`, `cascade`, `apply`, and `token_resolve`.
+//! Everything is plain data and pure functions: there is no global sheet, no
+//! global theme, and no renderer assumption.
+
+import selector
+import declaration
+import rule
+import sheet
+import matching
+import cascade
+import apply
+import token_resolve
+
+export *

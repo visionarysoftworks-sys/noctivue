@@ -1,0 +1,31 @@
+//! Accessibility projection for a text input.
+//!
+//! The node is renderer-neutral: role `RoleTextInput`, the caller's accessible
+//! label, the current value, and the state subset assistive technology cares
+//! about. A disabled input stays in the tree but is reported as not focusable;
+//! an active text selection raises `selected`.
+
+import gui_accessibility_tree::node
+import gui_accessibility_tree::role
+import gui_widget_core::identity
+import text_state
+
+/// Project an input state into an accessible node.
+export fn to_accessible_node(
+    current: text_state::TextInputState,
+    id: identity::WidgetId,
+    label: String,
+) -> node::AccessibleNode:
+    let selected = current.selection_start != current.selection_end
+    let states = node::AccessibleStates {
+        enabled: current.enabled,
+        visible: true,
+        focusable: current.enabled,
+        focused: current.focused,
+        pressed: false,
+        checked: false,
+        expanded: false,
+        selected: selected,
+        sensitive: false,
+    }
+    node::node(id, role::RoleTextInput, label, current.value, states)

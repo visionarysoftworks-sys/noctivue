@@ -1,0 +1,23 @@
+//! Matching contract: element equality, class subset, and state rules.
+
+import matching
+import selector
+
+fn main():
+    let button = selector::simple("button")
+    let primary = selector::with_class(button, "primary")
+    let hover = selector::with_state(primary, "hover")
+    let classes = ["primary", "large"]
+
+    assert(matching::matches(button, "button", classes, ""), "element matches")
+    assert(matching::matches(button, "button", [], "hover"), "no state matches any state")
+    assert(!matching::matches(button, "label", classes, ""), "element mismatch")
+
+    assert(matching::matches(primary, "button", classes, ""), "class subset matches")
+    assert(matching::matches(primary, "button", ["primary"], ""), "one class is enough")
+    assert(!matching::matches(primary, "button", ["large"], ""), "missing class")
+    assert(!matching::matches(primary, "button", [], ""), "no classes")
+
+    assert(matching::matches(hover, "button", classes, "hover"), "state matches")
+    assert(!matching::matches(hover, "button", classes, "focus"), "state mismatch")
+    assert(!matching::matches(hover, "button", classes, ""), "state selector needs the state")

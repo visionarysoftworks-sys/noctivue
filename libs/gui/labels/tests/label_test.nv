@@ -1,0 +1,60 @@
+//! Label model: constructors, text edits, binding, names, and descriptions.
+
+import label
+
+fn expect_label(value: Result<label::Label, String>) -> label::Label:
+    match value:
+        Ok(entry): entry
+        Err(e): panic("expected label: {e}")
+
+main():
+    // Static labels default to the body role and no explicit name.
+    let greeting = label::static_label("Hello")
+    assert(greeting.text == "Hello", "text kept")
+    assert(!greeting.bound, "static is not bound")
+    assert(greeting.bound_key == "", "static has no key")
+    assert(greeting.style_role == "body", "body role by default")
+    assert(!greeting.has_explicit_name, "no explicit name")
+    assert(label::effective_name(greeting) == "Hello", "text is the name")
+    assert(!label::is_empty(greeting), "greeting is not empty")
+
+    // Bound labels start empty and keep their key across binds.
+    let status = label::bound_label("status.text")
+    assert(status.bound, "bound label is bound")
+    assert(status.bound_key == "status.text", "key kept")
+    assert(label::is_empty(status), "unbound label is empty")
+    let ready = label::bind(status, "Ready")
+    assert(ready.text == "Ready", "bind updates text")
+    assert(ready.bound_key == "status.text", "bind keeps key")
+    assert(ready.bound, "bind keeps binding")
+    assert(!label::is_empty(ready), "bound label has text")
+
+    // with_text keeps every other field.
+    let titled = expect_label(label::with_style_role(greeting, "title"))
+    let renamed = label::with_accessible_name(titled, "Greeting")
+    let edited = label::with_text(renamed, "Hi")
+    assert(edited.text == "Hi", "text edit")
+    assert(edited.style_role == "title", "role kept")
+    assert(edited.accessible_name == "Greeting", "name kept")
+    assert(edited.has_explicit_name, "explicit name kept")
+
+    // Binding a static label only changes its text.
+    let bound_static = label::bind(greeting, "Changed")
+    assert(!bound_static.bound, "static stays static")
+    assert(bound_static.bound_key == "", "static keeps empty key")
+    assert(bound_static.text == "Changed", "static text changes")
+
+    // Explicit name wins; an empty name clears it.
+    assert(label::effective_name(renamed) == "Greeting", "explicit name wins")
+    let cleared = label::with_accessible_name(renamed, "")
+    assert(!cleared.has_explicit_name, "empty name clears explicitness")
+    assert(label::effective_name(cleared) == "Hello", "text is effective again")
+
+    // Empty labels are empty.
+    let blank = label::static_label("")
+    assert(label::is_empty(blank), "blank label is empty")
+
+    // Descriptions are stable and mention bound keys and names.
+    assert(label::describe(greeting) == "label(static, role=body, text=Hello)", "static description")
+    assert(label::describe(ready) == "label(bound, role=body, key=status.text, text=Ready)", "bound description")
+    assert(label::describe(renamed) == "label(static, role=title, text=Hello, name=Greeting)", "named description")

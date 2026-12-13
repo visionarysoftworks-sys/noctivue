@@ -1,0 +1,51 @@
+//! Preferred main- and cross-axis extents of a container.
+//!
+//! Both queries are direction-independent integer sums: `main_axis_size` is
+//! the extent the container wants along its main axis, `cross_axis_size` the
+//! largest item extent across it. A renderer maps "main" to width for a
+//! `Row` and to height for a `Column`; nothing here assumes which.
+
+import gui_layout_constraints::arithmetic as arithmetic
+import container
+import item
+
+fn preferred(entry: item::FlexItem) -> Int:
+    var extent = entry.basis
+    if extent < entry.minimum:
+        extent = entry.minimum
+    if extent > entry.maximum:
+        extent = entry.maximum
+    extent
+
+/// Preferred main extent: every item's basis clamped to its bounds, plus the
+/// fixed gaps between neighbours. Fails on integer overflow.
+export fn main_axis_size(value: container::Container) -> Result<Int, String>:
+    var total = 0
+    for entry in value.items:
+        match arithmetic::checked_add(total, preferred(entry)):
+            Err(error):
+                return Err(error)
+            Ok(next):
+                total = next
+    if value.items.length > 1:
+        match arithmetic::checked_multiply(value.gap, value.items.length - 1):
+            Err(error):
+                return Err(error)
+            Ok(gaps):
+                match arithmetic::checked_add(total, gaps):
+                    Err(error):
+                        return Err(error)
+                    Ok(full):
+                        total = full
+    Ok(total)
+
+/// Largest item extent across the main axis. Flex items carry one extent in
+/// 0.0.1, so the cross extent equals the clamped main extent; an empty
+/// container is zero.
+export fn cross_axis_size(value: container::Container) -> Int:
+    var largest = 0
+    for entry in value.items:
+        let extent = preferred(entry)
+        if extent > largest:
+            largest = extent
+    largest

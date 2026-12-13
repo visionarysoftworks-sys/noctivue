@@ -1,0 +1,47 @@
+//! Minimal labels usage: a static title, a bound status line, their accessible
+//! projection, and a theme-resolved font request.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import accessible
+import font_request
+import gui_accessibility_tree::node
+import gui_accessibility_tree::role
+import gui_theme_engine::theme
+import gui_typography::font
+import gui_widget_core::identity
+import label
+
+fn expect_label(value: Result<label::Label, String>) -> label::Label:
+    match value:
+        Ok(entry): entry
+        Err(e): panic("expected label: {e}")
+
+fn expect_node(value: Result<node::AccessibleNode, String>) -> node::AccessibleNode:
+    match value:
+        Ok(entry): entry
+        Err(e): panic("expected node: {e}")
+
+fn expect_request(value: Result<font::FontRequest, String>) -> font::FontRequest:
+    match value:
+        Ok(request): request
+        Err(e): panic("expected request: {e}")
+
+main():
+    let title = expect_label(label::with_style_role(label::static_label("Noctivue"), "title"))
+    let status = label::bind(label::bound_label("status.text"), "Ready")
+    println(label::describe(title))
+    println(label::describe(status))
+
+    let status_name = label::effective_name(status)
+    println("effective status name: {status_name}")
+
+    let id = identity::root_id()
+    let entry = expect_node(accessible::to_accessible_node(status, id))
+    let announced = node::accessible_name(entry)
+    let entry_role = role::role_name(entry.role)
+    println("accessible node: {announced} ({entry_role})")
+
+    let light = theme::light_theme()
+    let request = expect_request(font_request::to_font_request(title, light))
+    let described = font::describe_request(request)
+    println("title font: {described}")

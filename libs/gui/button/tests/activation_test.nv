@@ -1,0 +1,65 @@
+//! Activation contract: press/release, double press, release outside, cancel.
+
+import button
+
+fn state_of(result: Result<button::ButtonState, String>) -> button::ButtonState:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected state: {e}")
+
+fn event_of(result: Result<button::ButtonEvent, String>) -> button::ButtonEvent:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected event: {e}")
+
+main():
+    let idle = button::button_state()
+    assert(idle.enabled, "enabled by default")
+    assert(!idle.focused, "not focused by default")
+    assert(!idle.hovered, "not hovered by default")
+    assert(!idle.pressed, "not pressed by default")
+    assert(idle.activated_count == 0, "no activations by default")
+    assert(button::describe(idle) == "enabled,activated=0", "describe idle")
+
+    // Pointer activation: hover, press, release inside.
+    let hovered = button::hover(idle, true)
+    assert(hovered.hovered, "hovered")
+    let pressed = state_of(button::press(hovered))
+    assert(button::is_active(pressed), "pressed is active")
+    assert(button::describe(pressed) == "enabled,hovered,pressed,activated=0", "describe pressed")
+    let released = event_of(button::release(pressed))
+    let activated = button::button_event_state(released)
+    assert(activated.activated_count == 1, "activation counted")
+    assert(!activated.pressed, "release clears press")
+
+    // The event reports its own name.
+    let named = event_of(button::release(state_of(button::press(button::hover(activated, true)))))
+    assert(button::button_event_name(named) == "activated", "activation name")
+    assert(button::button_event_is_activated(named), "activated event")
+
+    // Double press is rejected.
+    let held = state_of(button::press(activated))
+    match button::press(held):
+        Ok(_): panic("double press must fail")
+        Err(e): assert(e == "button is already pressed", "double press message")
+
+    // Release outside does not activate.
+    let outside = button::hover(activated, false)
+    let held_outside = state_of(button::press(outside))
+    let released_outside = event_of(button::release(held_outside))
+    let unchanged = button::button_event_state(released_outside)
+    assert(unchanged.activated_count == 1, "outside release does not count")
+    assert(!unchanged.pressed, "outside release clears press")
+
+    // Release without a press is rejected.
+    match button::release(unchanged):
+        Ok(_): panic("release without press must fail")
+        Err(e): assert(e == "button is not pressed", "release error")
+
+    // Cancel aborts a press and keeps the count.
+    let held_again = state_of(button::press(button::hover(unchanged, true)))
+    let cancelled = button::cancel(held_again)
+    assert(!cancelled.pressed, "cancel clears press")
+    assert(!cancelled.hovered, "cancel clears hover")
+    assert(cancelled.activated_count == 1, "cancel keeps count")
+    assert(button::describe(cancelled) == "enabled,activated=1", "describe cancelled")

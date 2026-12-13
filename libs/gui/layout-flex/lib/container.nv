@@ -1,0 +1,88 @@
+//! Flex container configuration: direction, gap, items, and alignment.
+//!
+//! `Justify` distributes free space along the main axis;
+//! `CrossAlign` places or stretches an item on the cross axis. Variant names
+//! are prefixed (`JustifyStart`, `CrossStart`, ...) because Noctivue's flat
+//! import namespace merges exported enum variants by name.
+
+import direction
+import item
+
+export enum Justify:
+    JustifyStart()
+    JustifyCenter()
+    JustifyEnd()
+    JustifySpaceBetween()
+    JustifySpaceAround()
+
+export fn justify_name(value: Justify) -> String:
+    match value:
+        JustifyStart: "start"
+        JustifyCenter: "center"
+        JustifyEnd: "end"
+        JustifySpaceBetween: "space-between"
+        JustifySpaceAround: "space-around"
+
+export enum CrossAlign:
+    CrossStart()
+    CrossCenter()
+    CrossEnd()
+    CrossStretch()
+
+export fn cross_name(value: CrossAlign) -> String:
+    match value:
+        CrossStart: "start"
+        CrossCenter: "center"
+        CrossEnd: "end"
+        CrossStretch: "stretch"
+
+export struct Alignment:
+    justify: Justify
+    cross: CrossAlign
+
+export fn alignment(justify: Justify, cross: CrossAlign) -> Alignment:
+    Alignment { justify: justify, cross: cross }
+
+export struct Container:
+    direction: direction::Direction
+    gap: Int
+    items: [item::FlexItem]
+    alignment: Alignment
+
+/// Validate and build a container. An empty item list is valid; the gap must
+/// be non-negative and every item must pass `item::valid_item`.
+export fn container(
+    dir: direction::Direction,
+    gap: Int,
+    items: [item::FlexItem],
+    justify: Justify,
+    cross: CrossAlign,
+) -> Result<Container, String>:
+    if gap < 0:
+        Err("container gap must be non-negative")
+    else:
+        var index = 0
+        var problem = ""
+        while index < items.length && problem == "":
+            if !item::valid_item(items[index]):
+                problem = "container item {index} is invalid"
+            index = index + 1
+        if problem != "":
+            Err(problem)
+        else:
+            let layout = alignment(justify, cross)
+            let built = Container {
+                direction: dir,
+                gap: gap,
+                items: items,
+                alignment: layout,
+            }
+            Ok(built)
+
+/// Structural validity without the `Result` wrapper.
+export fn valid_container(value: Container) -> Bool:
+    var valid = value.gap >= 0
+    for entry in value.items:
+        if !item::valid_item(entry):
+            valid = false
+    valid

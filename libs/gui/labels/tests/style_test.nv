@@ -1,0 +1,38 @@
+//! Typography role contract: accepted roles, rejection, and accessible names.
+
+import label
+
+fn expect_label(value: Result<label::Label, String>) -> label::Label:
+    match value:
+        Ok(entry): entry
+        Err(e): panic("expected label: {e}")
+
+main():
+    let base = label::static_label("Title")
+    assert(label::default_style_role() == "body", "body is the default role")
+    assert(label::all_style_roles().length == 5, "five default roles")
+
+    // Every default role is accepted and kept.
+    for role in ["caption", "body", "subtitle", "title", "display"]:
+        assert(label::style_role_valid(role), "known role is valid")
+        let value = expect_label(label::with_style_role(base, role))
+        assert(value.style_role == role, "role kept")
+        assert(value.text == "Title", "text kept")
+
+    // Unknown roles are rejected with the role name in the message.
+    assert(!label::style_role_valid("huge"), "unknown role is invalid")
+    match label::with_style_role(base, "huge"):
+        Ok(_): panic("unknown role must fail")
+        Err(e): assert(e == "unknown typography role `huge`; expected caption, body, subtitle, title, or display", "role message")
+
+    // An explicit name replaces the text as the effective name.
+    let named = label::with_accessible_name(base, "Section title")
+    assert(named.has_explicit_name, "name is explicit")
+    assert(named.accessible_name == "Section title", "name kept")
+    assert(label::effective_name(named) == "Section title", "explicit name wins")
+    assert(!label::is_empty(named), "named label is not empty")
+
+    // An empty name clears the explicit flag.
+    let cleared = label::with_accessible_name(named, "")
+    assert(!cleared.has_explicit_name, "empty name clears")
+    assert(label::effective_name(cleared) == "Title", "text is effective")

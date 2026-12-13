@@ -1,0 +1,74 @@
+//! Validation contract: invariants are checked in a fixed order.
+
+import label
+import validation
+
+fn expect_label(value: Result<label::Label, String>) -> label::Label:
+    match value:
+        Ok(entry): entry
+        Err(e): panic("expected label: {e}")
+
+main():
+    // Valid labels pass through unchanged.
+    let greeting = label::static_label("Hello")
+    let checked = expect_label(validation::validate(greeting))
+    assert(checked.text == "Hello", "valid static label returned")
+
+    let bound = label::bind(label::bound_label("status"), "Ready")
+    let checked_bound = expect_label(validation::validate(bound))
+    assert(checked_bound.bound_key == "status", "valid bound label returned")
+
+    let named = label::with_accessible_name(greeting, "Greeting")
+    let checked_named = expect_label(validation::validate(named))
+    assert(checked_named.accessible_name == "Greeting", "named label returned")
+
+    // A bound label without a key fails.
+    let keyless = label::Label {
+        text: "x",
+        bound_key: "",
+        bound: true,
+        style_role: "body",
+        accessible_name: "",
+        has_explicit_name: false,
+    }
+    match validation::validate(keyless):
+        Ok(_): panic("keyless bound label must fail")
+        Err(e): assert(e == "bound label needs a non-empty binding key", "key message")
+
+    // An explicit but empty name fails.
+    let empty_name = label::Label {
+        text: "x",
+        bound_key: "",
+        bound: false,
+        style_role: "body",
+        accessible_name: "",
+        has_explicit_name: true,
+    }
+    match validation::validate(empty_name):
+        Ok(_): panic("empty explicit name must fail")
+        Err(e): assert(e == "explicit accessible name must not be empty", "name message")
+
+    // An unknown role fails.
+    let bad_role = label::Label {
+        text: "x",
+        bound_key: "",
+        bound: false,
+        style_role: "huge",
+        accessible_name: "",
+        has_explicit_name: false,
+    }
+    match validation::validate(bad_role):
+        Ok(_): panic("unknown role must fail")
+        Err(e): assert(e == "unknown typography role `huge`; expected caption, body, subtitle, title, or display", "role message")
+
+    // Nothing to display or announce fails.
+    let blank = label::static_label("")
+    match validation::validate(blank):
+        Ok(_): panic("blank label must fail")
+        Err(e): assert(e == "label has no accessible name", "blank message")
+
+    // An explicit name makes otherwise empty text valid.
+    let named_blank = label::with_accessible_name(blank, "Status region")
+    let checked_named_blank = expect_label(validation::validate(named_blank))
+    assert(checked_named_blank.text == "", "text stays empty")
+    assert(checked_named_blank.accessible_name == "Status region", "name carries the label")

@@ -1,0 +1,13 @@
+//! `gui_button` 0.0.1 public surface.
+//!
+//! One import exposes the button namespaces: `button` (the state machine),
+//! `style` (theme lookup keys), `a11y` (accessibility projection) and `input`
+//! (normalized event adapters). Nothing here assumes a renderer; native
+//! adapters stay in the runtime.
+
+import button
+import style
+import a11y
+import input
+
+export *

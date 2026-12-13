@@ -1,0 +1,123 @@
+//! Constraint-aware grid measurement.
+//!
+//! Each axis resolves independently with overflow-checked integer arithmetic:
+//!
+//! 1. `Fixed` tracks keep their extent.
+//! 2. `Auto` tracks take the largest child minimum that spans them. A child
+//!    spanning several auto tracks contributes its full minimum to each one,
+//!    which is conservative but deterministic.
+//! 3. Gaps are counted between tracks: `gap * (count - 1)`.
+//! 4. Remaining space is split across `Flex` tracks by weight with
+//!    largest-remainder rounding; ties go to the lower track index.
+//!
+//! `leftover_width` / `leftover_height` are signed: non-negative slack when
+//! there is no flex track to absorb it, zero when flex tracks absorb
+//! everything, and negative when fixed/auto minimums overflow the available
+//! space. Measurement never shrinks a fixed or auto track.
+
+import gui_layout_constraints::arithmetic
+import gui_widget_core::constraints
+import spec
+import tracks
+
+struct AxisMeasure:
+    sizes: [Int]
+    leftover: Int
+
+fn auto_minima(track_list: [tracks::Track], autos: [Bool], children: [spec::ChildMinimum], axis: Int) -> [Int]:
+    var minima: [Int] = []
+    for track in track_list:
+        minima = list_append_builtin(minima, 0)
+    for child in children:
+        var start = child.column
+        var span = child.column_span
+        var minimum = child.minimum_width
+        if axis == 1:
+            start = child.row
+            span = child.row_span
+            minimum = child.minimum_height
+        let end = start + span
+        var index = start
+        while index < end:
+            if autos[index] && minimum > minima[index]:
+                minima[index] = minimum
+            index = index + 1
+    minima
+
+fn add_shares(base: [Int], shares: [Int]) -> Result<[Int], String>:
+    var sizes: [Int] = []
+    var index = 0
+    for value in base:
+        let total = arithmetic::checked_add(value, shares[index])?
+        sizes = list_append_builtin(sizes, total)
+        index = index + 1
+    Ok(sizes)
+
+fn axis_measure(track_list: [tracks::Track], available: Int, gap: Int, children: [spec::ChildMinimum], axis: Int) -> Result<AxisMeasure, String>:
+    let fixed = tracks::fixed_extents(track_list)
+    let flex = tracks::flex_weights(track_list)
+    let autos = tracks::auto_flags(track_list)
+    let minimums = auto_minima(track_list, autos, children, axis)
+    var base: [Int] = []
+    var index = 0
+    for extent in fixed:
+        var size = extent
+        if autos[index]:
+            size = minimums[index]
+        base = list_append_builtin(base, size)
+        index = index + 1
+    let gap_count = track_list.length - 1
+    let gap_total = arithmetic::checked_multiply(gap, gap_count)?
+    let base_total = arithmetic::checked_sum(base)?
+    let used = arithmetic::checked_add(base_total, gap_total)?
+    if available >= used:
+        let surplus = available - used
+        let flex_total = arithmetic::checked_sum(flex)?
+        if flex_total > 0:
+            let shares = constraints::distribute(surplus, flex)?
+            let sizes = add_shares(base, shares)?
+            Ok(AxisMeasure { sizes: sizes, leftover: 0 })
+        else:
+            Ok(AxisMeasure { sizes: base, leftover: surplus })
+    else:
+        Ok(AxisMeasure { sizes: base, leftover: available - used })
+
+fn require_children(grid: spec::GridSpec, children: [spec::ChildMinimum]) -> Result<[spec::ChildMinimum], String>:
+    for child in children:
+        if !spec::valid_child_minimum(child):
+            return Err("child minimum needs non-negative column, row, spans >= 1, and non-negative minimum size")
+        let column_end = arithmetic::checked_add(child.column, child.column_span)?
+        if column_end > grid.columns.length:
+            return Err("child column span exceeds the grid columns")
+        let row_end = arithmetic::checked_add(child.row, child.row_span)?
+        if row_end > grid.rows.length:
+            return Err("child row span exceeds the grid rows")
+    Ok(children)
+
+/// Resolve a grid specification against an available extent.
+///
+/// `children_minimums` supplies content minimums for auto tracks; it may be
+/// empty. Every arithmetic step is overflow-checked and returns `Err` instead
+/// of wrapping.
+export fn measure(grid: spec::GridSpec, available_width: Int, available_height: Int, children_minimums: [spec::ChildMinimum]) -> Result<spec::Measure, String>:
+    if available_width < 0:
+        Err("available width must be non-negative")
+    else:
+        if available_height < 0:
+            Err("available height must be non-negative")
+        else:
+            let checked = spec::require_spec(grid)?
+            let children = require_children(checked, children_minimums)?
+            let column_gap = checked.column_gap
+            let row_gap = checked.row_gap
+            let columns = axis_measure(checked.columns, available_width, column_gap, children, 0)?
+            let rows = axis_measure(checked.rows, available_height, row_gap, children, 1)?
+            let result = spec::Measure {
+                column_sizes: columns.sizes,
+                row_sizes: rows.sizes,
+                column_gap: column_gap,
+                row_gap: row_gap,
+                leftover_width: columns.leftover,
+                leftover_height: rows.leftover,
+            }
+            Ok(result)

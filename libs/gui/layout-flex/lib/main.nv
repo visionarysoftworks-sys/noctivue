@@ -1,0 +1,19 @@
+//! `gui_layout_flex` 0.0.1 public surface.
+//!
+//! One import exposes the flex layout namespaces: `direction`, `item`,
+//! `container`, `sizing`, `justify`, `align`, and `resolve`. Nothing here
+//! assumes a renderer or a native window: values are plain data and every
+//! fallible operation returns an explicit `Result`.
+//!
+//! `distribution` is internal growth/shrink math and is deliberately not
+//! re-exported.
+
+import direction
+import item
+import container
+import sizing
+import justify
+import align
+import resolve
+
+export *

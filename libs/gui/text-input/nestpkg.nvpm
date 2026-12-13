@@ -1,0 +1,13 @@
+package:
+    name: gui_text_input
+    version: 0.0.1
+    description: Single-line editable text value with caret and selection, validation state, clipboard actions, and an IME composition contract for the Noctivue GUI feature libraries; no renderer assumptions.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue
+dependencies:
+    gui_widget_core: =0.0.2
+    gui_event_routing: =0.0.1
+    gui_focus_management: =0.0.2
+    gui_input_methods: =0.0.2
+    gui_accessibility_tree: =0.0.2
+    gui_typography: =0.0.1

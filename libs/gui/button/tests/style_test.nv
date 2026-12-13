@@ -1,0 +1,32 @@
+//! Style contract: theme state keys and precedence.
+
+import button
+import gui_theme_engine::state
+import style
+
+fn expect_state(value: Result<button::ButtonState, String>) -> button::ButtonState:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected state: {e}")
+
+main():
+    let idle = button::button_state()
+    assert(style::style_state(idle) == "normal", "normal")
+    assert(style::style_state(button::hover(idle, true)) == "hovered", "hovered")
+
+    let focused = expect_state(button::with_focused(idle, true))
+    assert(style::style_state(focused) == "focused", "focused")
+    assert(style::style_state(button::hover(focused, true)) == "focused", "focus wins over hover")
+
+    let pressed = expect_state(button::press(button::hover(focused, true)))
+    assert(style::style_state(pressed) == "pressed", "press wins over focus")
+
+    let disabled = button::with_enabled(pressed, false)
+    assert(style::style_state(disabled) == "disabled", "disabled wins over everything")
+
+    // The strings agree with the theme engine's state names.
+    assert(style::style_state(idle) == state::state_name(state::Normal), "normal agrees")
+    assert(style::style_state(button::hover(idle, true)) == state::state_name(state::Hovered), "hovered agrees")
+    assert(style::style_state(focused) == state::state_name(state::Focused), "focused agrees")
+    assert(style::style_state(pressed) == state::state_name(state::Pressed), "pressed agrees")
+    assert(style::style_state(disabled) == state::state_name(state::Disabled), "disabled agrees")

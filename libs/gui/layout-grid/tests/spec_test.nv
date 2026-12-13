@@ -1,0 +1,121 @@
+//! Specification contract: grid specs, placements, child minimums, and cells.
+
+import tracks
+import spec
+
+fn fixed(value: Int) -> tracks::Track:
+    match tracks::fixed_track(value):
+        Ok(track): track
+        Err(error): panic("fixed: {error}")
+
+fn expect_spec(result: Result<spec::GridSpec, String>, label: String) -> spec::GridSpec:
+    match result:
+        Ok(value): value
+        Err(error): panic("{label}: {error}")
+
+fn expect_placement(result: Result<spec::Placement, String>, label: String) -> spec::Placement:
+    match result:
+        Ok(value): value
+        Err(error): panic("{label}: {error}")
+
+fn expect_child(result: Result<spec::ChildMinimum, String>, label: String) -> spec::ChildMinimum:
+    match result:
+        Ok(value): value
+        Err(error): panic("{label}: {error}")
+
+fn expect_cell(result: Result<spec::Cell, String>, label: String) -> spec::Cell:
+    match result:
+        Ok(value): value
+        Err(error): panic("{label}: {error}")
+
+fn expect_int(result: Result<Int, String>, label: String) -> Int:
+    match result:
+        Ok(value): value
+        Err(error): panic("{label}: {error}")
+
+main():
+    let columns = [fixed(10), tracks::auto_track()]
+    let rows = [fixed(4)]
+    let grid = expect_spec(spec::grid_spec(columns, rows, 6, 2), "grid")
+    assert(spec::valid_spec(grid), "grid spec is valid")
+    let checked = expect_spec(spec::require_spec(grid), "require")
+    assert(checked.columns.length == 2, "grid column count")
+    assert(checked.rows.length == 1, "grid row count")
+    assert(checked.column_gap == 6 && checked.row_gap == 2, "grid gaps")
+
+    match spec::grid_spec([], rows, 0, 0):
+        Ok(_): panic("empty column list must be rejected")
+        Err(error): assert(error.length > 0, "empty column message")
+    match spec::grid_spec(columns, [], 0, 0):
+        Ok(_): panic("empty row list must be rejected")
+        Err(error): assert(error.length > 0, "empty row message")
+    match spec::grid_spec(columns, rows, -1, 0):
+        Ok(_): panic("negative column gap must be rejected")
+        Err(error): assert(error.length > 0, "negative column gap message")
+    match spec::grid_spec(columns, rows, 0, -1):
+        Ok(_): panic("negative row gap must be rejected")
+        Err(error): assert(error.length > 0, "negative row gap message")
+
+    let bad_kind = tracks::Flex(0)
+    let bad_track = tracks::Track { kind: bad_kind }
+    let bad_columns = [bad_track]
+    match spec::grid_spec(bad_columns, rows, 0, 0):
+        Ok(_): panic("invalid column track must be rejected")
+        Err(error): assert(error.length > 0, "invalid column track message")
+
+    let address = expect_placement(spec::placement(1, 0, 2, 1), "placement")
+    assert(spec::valid_placement(address), "placement is valid")
+    assert(address.column == 1 && address.row == 0, "placement address")
+    assert(address.column_span == 2 && address.row_span == 1, "placement spans")
+
+    match spec::placement(-1, 0, 1, 1):
+        Ok(_): panic("negative column must be rejected")
+        Err(error): assert(error.length > 0, "negative column message")
+    match spec::placement(0, -1, 1, 1):
+        Ok(_): panic("negative row must be rejected")
+        Err(error): assert(error.length > 0, "negative row message")
+    match spec::placement(0, 0, 0, 1):
+        Ok(_): panic("zero column span must be rejected")
+        Err(error): assert(error.length > 0, "zero column span message")
+    match spec::placement(0, 0, 1, 0):
+        Ok(_): panic("zero row span must be rejected")
+        Err(error): assert(error.length > 0, "zero row span message")
+    let bad_address = spec::Placement { column: 0, row: 0, column_span: 0, row_span: 1 }
+    assert(!spec::valid_placement(bad_address), "hand-built invalid placement is rejected")
+
+    let child = expect_child(spec::child_minimum(0, 1, 1, 2, 25, 10), "child")
+    assert(spec::valid_child_minimum(child), "child minimum is valid")
+    assert(child.column == 0 && child.row == 1, "child address")
+    assert(child.minimum_width == 25 && child.minimum_height == 10, "child minimum size")
+    match spec::child_minimum(0, 0, 0, 1, 10, 10):
+        Ok(_): panic("child with zero span must be rejected")
+        Err(error): assert(error.length > 0, "child zero span message")
+    match spec::child_minimum(0, 0, 1, 1, -1, 10):
+        Ok(_): panic("negative child width must be rejected")
+        Err(error): assert(error.length > 0, "negative child width message")
+    match spec::child_minimum(0, 0, 1, 1, 10, -1):
+        Ok(_): panic("negative child height must be rejected")
+        Err(error): assert(error.length > 0, "negative child height message")
+    let bad_child = spec::ChildMinimum { column: 0, row: 0, column_span: 0, row_span: 1, minimum_width: 5, minimum_height: 5 }
+    assert(!spec::valid_child_minimum(bad_child), "hand-built invalid child minimum is rejected")
+
+    let box = expect_cell(spec::cell(3, 4, 10, 6), "cell")
+    assert(expect_int(spec::cell_right(box), "right") == 13, "cell right edge")
+    assert(expect_int(spec::cell_bottom(box), "bottom") == 10, "cell bottom edge")
+    let area = spec::cell_rect(box)
+    assert(area.origin.x == 3 && area.origin.y == 4, "cell rect origin")
+    assert(area.width == 10 && area.height == 6, "cell rect extent")
+    assert(spec::cell_contains(box, 3, 4), "cell contains top-left")
+    assert(spec::cell_contains(box, 12, 9), "cell contains bottom-right interior")
+    assert(!spec::cell_contains(box, 13, 9), "cell excludes right edge")
+    assert(!spec::cell_contains(box, 3, 10), "cell excludes bottom edge")
+    assert(!spec::cell_contains(box, 2, 4), "cell excludes left exterior")
+
+    match spec::cell(0, 0, -1, 0):
+        Ok(_): panic("negative cell width must be rejected")
+        Err(error): assert(error.length > 0, "negative cell width message")
+
+    let huge = expect_cell(spec::cell(9223372036854775807, 0, 1, 1), "huge cell")
+    match spec::cell_right(huge):
+        Ok(_): panic("overflowing cell right edge must be rejected")
+        Err(error): assert(error.length > 0, "cell right overflow message")

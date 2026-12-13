@@ -1,0 +1,16 @@
+//! Main-axis direction for a flex container.
+//!
+//! `Direction` is metadata in 0.0.1: the resolver works on one axis of integer
+//! extents, and the direction says which physical axis a renderer should map
+//! that main axis to. No coordinate system, origin, or growth direction is
+//! assumed here - a `Row` simply lays items out along the caller's horizontal
+//! axis and a `Column` along its vertical axis.
+
+export enum Direction:
+    Row()
+    Column()
+
+export fn direction_name(value: Direction) -> String:
+    match value:
+        Row: "row"
+        Column: "column"

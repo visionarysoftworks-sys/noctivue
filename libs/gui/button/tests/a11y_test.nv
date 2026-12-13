@@ -1,0 +1,45 @@
+//! Accessibility contract: role, name and exposed states.
+
+import a11y
+import button
+import gui_accessibility_tree::node
+import gui_accessibility_tree::role
+import gui_widget_core::identity
+
+fn expect_state(value: Result<button::ButtonState, String>) -> button::ButtonState:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected state: {e}")
+
+main():
+    let id = identity::root_id()
+    let idle = button::button_state()
+
+    let entry = a11y::to_accessible_node(idle, id, "Save")
+    assert(role::role_name(entry.role) == "button", "button role")
+    assert(node::accessible_name(entry) == "Save", "accessible name")
+    assert(entry.states.enabled, "enabled")
+    assert(entry.states.visible, "visible")
+    assert(entry.states.focusable, "focusable")
+    assert(!entry.states.focused, "not focused")
+    assert(!entry.states.pressed, "not pressed")
+    assert(node::states_describe(entry.states) == "enabled,visible,focusable", "idle states")
+
+    // Focus and press are exposed.
+    let focused = expect_state(button::with_focused(idle, true))
+    let pressed = expect_state(button::press(button::hover(focused, true)))
+    let active = a11y::to_accessible_node(pressed, id, "Save")
+    assert(active.states.focused, "focused")
+    assert(active.states.pressed, "pressed")
+    assert(node::states_describe(active.states) == "enabled,visible,focusable,focused,pressed", "active states")
+
+    // A disabled button stays visible but is not enabled or focusable.
+    let disabled = a11y::to_accessible_node(button::with_enabled(idle, false), id, "Save")
+    assert(!disabled.states.enabled, "disabled")
+    assert(disabled.states.visible, "disabled stays visible")
+    assert(!disabled.states.focusable, "disabled is not focusable")
+    assert(node::states_describe(disabled.states) == "disabled,visible", "disabled states")
+
+    // An empty name falls back to the role name.
+    let unnamed = a11y::to_accessible_node(idle, id, "")
+    assert(node::accessible_name(unnamed) == "button", "unnamed falls back to role")

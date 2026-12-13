@@ -1,0 +1,67 @@
+//! Sheets: an ordered list of rules plus validation and a stable text form.
+//!
+//! `stylesheet` rejects duplicate selectors: two rules with the same element,
+//! class list (in order), and state would make the cascade depend on a tie the
+//! author did not intend. Rules with different selectors may share declarations.
+//!
+//! There is no global sheet: a `Sheet` is a value, so several sheets can coexist
+//! in one process without interfering.
+
+import rule
+import selector
+
+export struct Sheet:
+    rules: [rule::Rule]
+
+export fn empty_sheet() -> Sheet:
+    Sheet { rules: [] }
+
+export fn rule_count(value: Sheet) -> Int:
+    value.rules.length
+
+fn duplicate_selector(rules: [rule::Rule], candidate: selector::Selector, upto: Int) -> Bool:
+    var found = false
+    var i = 0
+    while i < upto:
+        if selector::selector_eq(rules[i].selector, candidate):
+            found = true
+        i = i + 1
+    found
+
+/// Validate every rule and reject duplicate selectors, keeping source order.
+export fn stylesheet(rules: [rule::Rule]) -> Result<Sheet, String>:
+    var i = 0
+    while i < rules.length:
+        let check = rule::validate_rule(rules[i])
+        match check:
+            Err(e):
+                return Err(e)
+            Ok(_):
+                if duplicate_selector(rules, rules[i].selector, i):
+                    let label = selector::describe_selector(rules[i].selector)
+                    return Err("duplicate selector `{label}`")
+        i = i + 1
+    let value = Sheet { rules: rules }
+    Ok(value)
+
+fn describe_rule(value: rule::Rule) -> String:
+    let head = selector::describe_selector(value.selector)
+    if value.declarations.length == 0:
+        "{head} \{\}"
+    else:
+        var body = ""
+        for d in value.declarations:
+            body = body + "\n  " + d.key + ": " + d.value + ";"
+        "{head} \{" + body + "\n\}"
+
+/// Multi-line, deterministic rendering: one block per rule in source order,
+/// declarations one per line, no trailing newline.
+export fn describe(value: Sheet) -> String:
+    var out = ""
+    var first = true
+    for r in value.rules:
+        if !first:
+            out = out + "\n"
+        out = out + describe_rule(r)
+        first = false
+    out

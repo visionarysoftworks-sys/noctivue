@@ -1,0 +1,92 @@
+//! Text input state: construction, invariants, validation, clamping,
+//! focus/enabled transitions, and the stable description.
+
+import text_state
+
+fn expect_state(result: Result<text_state::TextInputState, String>) -> text_state::TextInputState:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected state: {e}")
+
+fn expect_error(result: Result<text_state::TextInputState, String>) -> String:
+    match result:
+        Ok(_): panic("expected an error")
+        Err(e): e
+
+fn main():
+    // Empty input is enabled, unfocused, and empty everywhere.
+    let empty = text_state::empty_input()
+    assert(empty.value == "", "empty value")
+    assert(empty.caret == 0, "empty caret")
+    assert(empty.enabled, "empty enabled")
+    assert(!empty.focused, "empty unfocused")
+    assert(empty.validation == "", "empty validation")
+    // input_state puts the caret and collapsed selection at the end.
+    let value = text_state::input_state("hello")
+    assert(value.caret == 5, "input caret at end")
+    assert(value.selection_start == 5, "input selection start")
+    assert(value.selection_end == 5, "input selection end")
+    assert(text_state::value_length(value) == 5, "value length")
+    assert(!text_state::has_selection(value), "no selection")
+    // Multibyte text counts characters, not bytes.
+    assert(text_state::value_length(text_state::input_state("日本語")) == 3, "char-indexed length")
+    // set_value clamps the caret and selection into the shorter text.
+    let shortened = text_state::set_value(value, "ab")
+    assert(shortened.value == "ab", "shortened value")
+    assert(shortened.caret == 2, "shortened caret clamps")
+    assert(shortened.selection_start == 2, "shortened selection clamps")
+    // A hand-built state validates only when its invariants hold.
+    let valid = text_state::TextInputState {
+        value: "abcd",
+        caret: 1,
+        selection_start: 1,
+        selection_end: 3,
+        focused: false,
+        enabled: true,
+        placeholder: "",
+        validation: "",
+    }
+    let checked = expect_state(text_state::validate_state(valid))
+    assert(checked.value == "abcd", "valid state round-trips")
+    let past_end = text_state::TextInputState {
+        value: "abc",
+        caret: 9,
+        selection_start: 0,
+        selection_end: 0,
+        focused: false,
+        enabled: true,
+        placeholder: "",
+        validation: "",
+    }
+    assert(expect_error(text_state::validate_state(past_end)) == "caret must be within the text", "caret past end")
+    assert(text_state::normalized(past_end).caret == 3, "normalize clamps a caret")
+    let inverted = text_state::TextInputState {
+        value: "abc",
+        caret: 0,
+        selection_start: 2,
+        selection_end: 1,
+        focused: false,
+        enabled: true,
+        placeholder: "",
+        validation: "",
+    }
+    assert(expect_error(text_state::validate_state(inverted)) == "selection end must not precede its start", "inverted selection")
+    let repaired = text_state::normalized(inverted)
+    assert(repaired.selection_start == 1, "normalize orders the selection")
+    assert(repaired.selection_end == 2, "normalize orders the selection end")
+    // Focus requires an enabled input; disabling clears focus.
+    let focused = expect_state(text_state::focus(value))
+    assert(focused.focused, "focused")
+    let disabled = text_state::set_enabled(focused, false)
+    assert(!disabled.enabled, "disabled")
+    assert(!disabled.focused, "disabling clears focus")
+    assert(expect_error(text_state::focus(disabled)) == "cannot focus a disabled text input", "cannot focus disabled")
+    let blurred = text_state::blur(focused)
+    assert(!blurred.focused, "blurred")
+    // Placeholder is shown only when the value is empty.
+    let with_placeholder = text_state::set_placeholder(empty, "Search")
+    assert(text_state::placeholder_shown(with_placeholder), "placeholder shown when empty")
+    assert(!text_state::placeholder_shown(text_state::set_placeholder(value, "Search")), "placeholder hidden with a value")
+    // The description is stable and field-complete.
+    let described = text_state::describe(focused)
+    assert(described == "value(\"hello\") caret=5 selection=5..5 focused", "description")

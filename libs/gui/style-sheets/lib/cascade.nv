@@ -1,0 +1,65 @@
+//! Cascade: which declarations win for one widget.
+//!
+//! Matching declarations are ordered by specificity ascending, then by source
+//! order ascending (the position of the declaration in the sheet). For a
+//! repeated key the last entry in that order wins, exactly like a later rule
+//! overriding an earlier one. The output keeps the winners in cascade order, so
+//! it is deterministic and independent of hash order.
+//!
+//! There is no global cascade state: the sheet, element, classes, and state are
+//! all explicit arguments.
+
+import declaration
+import matching
+import sheet
+import selector
+
+struct Candidate:
+    specificity: Int
+    order: Int
+    declaration: declaration::Declaration
+
+fn insert_candidate(candidates: [Candidate], value: Candidate) -> [Candidate]:
+    var out: [Candidate] = []
+    var inserted = false
+    for existing in candidates:
+        if !inserted && value.specificity < existing.specificity:
+            out = list_append_builtin(out, value)
+            inserted = true
+        out = list_append_builtin(out, existing)
+    if !inserted:
+        out = list_append_builtin(out, value)
+    out
+
+fn is_last_with_key(candidates: [Candidate], index: Int) -> Bool:
+    var wins = true
+    var i = index + 1
+    while i < candidates.length:
+        if candidates[i].declaration.key == candidates[index].declaration.key:
+            wins = false
+        i = i + 1
+    wins
+
+export fn cascade(
+    value: sheet::Sheet,
+    element: String,
+    classes: [String],
+    state_name: String,
+) -> [declaration::Declaration]:
+    var candidates: [Candidate] = []
+    var order = 0
+    for r in value.rules:
+        let matched = matching::matches(r.selector, element, classes, state_name)
+        let score = selector::specificity(r.selector)
+        for d in r.declarations:
+            if matched:
+                let candidate = Candidate { specificity: score, order: order, declaration: d }
+                candidates = insert_candidate(candidates, candidate)
+            order = order + 1
+    var out: [declaration::Declaration] = []
+    var i = 0
+    while i < candidates.length:
+        if is_last_with_key(candidates, i):
+            out = list_append_builtin(out, candidates[i].declaration)
+        i = i + 1
+    out

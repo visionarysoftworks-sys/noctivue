@@ -1,0 +1,118 @@
+//! Grid track definitions: fixed, auto, and flex tracks.
+//!
+//! A `Track` wraps a validated `TrackKind`. `Fixed` extents must be
+//! non-negative and `Flex` weights must be positive; `Auto` tracks take their
+//! extent from child minimums during measurement. Tracks are plain immutable
+//! data and assume nothing about a renderer.
+
+export enum TrackKind:
+    Fixed(Int)
+    Auto()
+    Flex(Int)
+
+export struct Track:
+    kind: TrackKind
+
+/// Stable kind name: `fixed`, `auto`, or `flex`.
+export fn track_kind_name(track: Track) -> String:
+    match track.kind:
+        Fixed(_): "fixed"
+        Auto: "auto"
+        Flex(_): "flex"
+
+/// Human-readable form: `fixed(12)`, `auto`, or `flex(2)`.
+export fn describe_track(track: Track) -> String:
+    match track.kind:
+        Fixed(value): "fixed({value})"
+        Auto: "auto"
+        Flex(weight): "flex({weight})"
+
+/// Wrap a kind, validating its payload.
+export fn track(kind: TrackKind) -> Result<Track, String>:
+    match kind:
+        Fixed(value): fixed_track(value)
+        Auto: Ok(auto_track())
+        Flex(weight): flex_track(weight)
+
+/// A fixed track of `value` logical units.
+export fn fixed_track(value: Int) -> Result<Track, String>:
+    if value < 0:
+        Err("fixed track size must be non-negative")
+    else:
+        Ok(Track { kind: Fixed(value) })
+
+/// An auto track: its extent follows child minimums.
+export fn auto_track() -> Track:
+    Track { kind: Auto }
+
+/// A flex track with a positive weight.
+export fn flex_track(weight: Int) -> Result<Track, String>:
+    if weight <= 0:
+        Err("flex track weight must be positive")
+    else:
+        Ok(Track { kind: Flex(weight) })
+
+export fn valid_track(track: Track) -> Bool:
+    match track.kind:
+        Fixed(value): value >= 0
+        Auto: true
+        Flex(weight): weight > 0
+
+fn fixed_extent(track: Track) -> Int:
+    match track.kind:
+        Fixed(value): value
+        Auto: 0
+        Flex(_): 0
+
+fn flex_weight(track: Track) -> Int:
+    match track.kind:
+        Fixed(_): 0
+        Auto: 0
+        Flex(weight): weight
+
+fn is_auto(track: Track) -> Bool:
+    match track.kind:
+        Fixed(_): false
+        Auto: true
+        Flex(_): false
+
+/// Fixed extent of each track (0 for auto and flex tracks).
+export fn fixed_extents(track_list: [Track]) -> [Int]:
+    var out: [Int] = []
+    for track in track_list:
+        out = list_append_builtin(out, fixed_extent(track))
+    out
+
+/// Flex weight of each track (0 for fixed and auto tracks).
+export fn flex_weights(track_list: [Track]) -> [Int]:
+    var out: [Int] = []
+    for track in track_list:
+        out = list_append_builtin(out, flex_weight(track))
+    out
+
+/// Whether each track is auto.
+export fn auto_flags(track_list: [Track]) -> [Bool]:
+    var out: [Bool] = []
+    for track in track_list:
+        out = list_append_builtin(out, is_auto(track))
+    out
+
+/// Every track is valid. An empty list is valid; specifications check
+/// non-emptiness separately.
+export fn valid_tracks(track_list: [Track]) -> Bool:
+    var valid = true
+    for track in track_list:
+        if !valid_track(track):
+            valid = false
+    valid
+
+/// Comma-separated track descriptions, e.g. `fixed(10),auto,flex(2)`.
+export fn describe_tracks(track_list: [Track]) -> String:
+    var text = ""
+    for track in track_list:
+        let label = describe_track(track)
+        if text == "":
+            text = label
+        else:
+            text = text + "," + label
+    text

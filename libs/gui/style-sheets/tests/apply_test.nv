@@ -1,0 +1,67 @@
+//! Apply contract: widget-core key mapping, typed parsing, custom fallback,
+//! and in-place replacement.
+
+import apply
+import declaration
+import gui_widget_core::properties
+
+fn main():
+    let empty: [properties::Property] = []
+    let declarations = [
+        declaration::make_declaration("label", "Save"),
+        declaration::make_declaration("enabled", "false"),
+        declaration::make_declaration("selected-index", "2"),
+        declaration::make_declaration("style-token", "color.accent"),
+        declaration::make_declaration("background", "color.accent"),
+    ]
+    let result = apply::apply(empty, declarations)
+
+    match properties::property_text(result, properties::Label):
+        Some(text): assert(text == "Save", "label mapped")
+        None: panic("label missing")
+    match properties::property_flag(result, properties::Enabled):
+        Some(flag): assert(!flag, "enabled parsed")
+        None: panic("enabled missing")
+    match properties::property_number(result, properties::SelectedIndex):
+        Some(number): assert(number == 2, "index parsed")
+        None: panic("index missing")
+    match properties::property_text(result, properties::StyleToken):
+        Some(token): assert(token == "color.accent", "style token mapped")
+        None: panic("style token missing")
+
+    match properties::find_custom(result, "background"):
+        Some(property):
+            let expected = properties::custom_text_property("background", "color.accent")
+            assert(properties::property_eq(property, expected), "unknown key becomes custom")
+        None: panic("custom background missing")
+
+    // A malformed typed value is kept as a custom text property, never dropped.
+    let malformed = apply::apply([], [declaration::make_declaration("enabled", "maybe")])
+    match properties::find_custom(malformed, "enabled"):
+        Some(property):
+            let expected = properties::custom_text_property("enabled", "maybe")
+            assert(properties::property_eq(property, expected), "malformed flag kept")
+        None: panic("malformed flag vanished")
+    match properties::property_flag(malformed, properties::Enabled):
+        Some(_): panic("malformed flag must not become a flag")
+        None: assert(true, "no flag property")
+
+    // Replacing keeps the position of the existing property.
+    let base = properties::text_property(properties::Label, "old")
+    let extra = properties::text_property(properties::Placeholder, "hint")
+    let updated = apply::apply([base, extra], [declaration::make_declaration("label", "new")])
+    assert(updated.length == 2, "replacement does not duplicate")
+    assert(properties::property_name(updated[0]) == "label", "label keeps first position")
+    match properties::property_text(updated, properties::Label):
+        Some(text): assert(text == "new", "label replaced")
+        None: panic("label missing after replacement")
+
+    // Parsing primitives.
+    assert(apply::parse_bool("true") == Some(true), "parse true")
+    assert(apply::parse_bool("false") == Some(false), "parse false")
+    assert(apply::parse_bool("yes") == None, "reject yes")
+    assert(apply::parse_integer("42") == Some(42), "parse 42")
+    assert(apply::parse_integer("-7") == Some(-7), "parse negative")
+    assert(apply::parse_integer("") == None, "reject empty")
+    assert(apply::parse_integer("-") == None, "reject sign only")
+    assert(apply::parse_integer("12x") == None, "reject trailing text")

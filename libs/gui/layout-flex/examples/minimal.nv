@@ -1,0 +1,86 @@
+//! Minimal layout-flex usage: resolve a row, shrink it, justify it, align on
+//! the cross axis, and report an overflow.
+//!
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import align
+import container
+import direction
+import item
+import justify
+import resolve
+
+fn expect_item(result: Result<item::FlexItem, String>) -> item::FlexItem:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected item: {e}")
+
+fn expect_container(result: Result<container::Container, String>) -> container::Container:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected container: {e}")
+
+fn expect_placement(result: Result<resolve::Placement, String>) -> resolve::Placement:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected placement: {e}")
+
+fn expect_ints(result: Result<[Int], String>) -> [Int]:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected ints: {e}")
+
+fn expect_cross(result: Result<align::CrossPlacement, String>) -> align::CrossPlacement:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected cross placement: {e}")
+
+fn join(values: [Int]) -> String:
+    var text = ""
+    for value in values:
+        if text == "":
+            text = "{value}"
+        else:
+            text = text + "," + "{value}"
+    text
+
+fn items() -> [item::FlexItem]:
+    [
+        expect_item(item::fixed(10)),
+        expect_item(item::flexible(10, 1, 1)),
+        expect_item(item::flex_item(20, 0, 2, 4, 30)),
+    ]
+
+fn main():
+    let row = expect_container(container::container(direction::Row, 4, items(), container::JustifyStart, container::CrossCenter))
+    let grown = expect_placement(resolve::resolve(100, row))
+    let grown_sizes = join(grown.sizes)
+    let grown_offsets = join(grown.offsets)
+    println("row grown sizes: {grown_sizes} offsets: {grown_offsets} leftover: {grown.leftover}")
+
+    let squeezed_row = expect_container(container::container(direction::Row, 4, items(), container::JustifyStart, container::CrossCenter))
+    let squeezed = expect_placement(resolve::resolve(30, squeezed_row))
+    let squeezed_sizes = join(squeezed.sizes)
+    let squeezed_offsets = join(squeezed.offsets)
+    println("row squeezed sizes: {squeezed_sizes} offsets: {squeezed_offsets} leftover: {squeezed.leftover}")
+
+    let around = expect_ints(justify::justify(100, [10, 20], 4, container::JustifySpaceAround))
+    let around_text = join(around)
+    println("space-around offsets: {around_text}")
+
+    let centered = expect_cross(align::align_cross(40, 16, container::CrossCenter))
+    println("cross center offset: {centered.offset} size: {centered.size}")
+    let stretched = expect_cross(align::align_cross(40, 16, container::CrossStretch))
+    println("cross stretch offset: {stretched.offset} size: {stretched.size}")
+
+    let row_name = direction::direction_name(direction::Row)
+    let column_name = direction::direction_name(direction::Column)
+    println("directions: {row_name}, {column_name}")
+
+    let tight_items = [expect_item(item::fixed(10)), expect_item(item::fixed(10))]
+    let tight = expect_container(container::container(direction::Column, 4, tight_items, container::JustifyCenter, container::CrossStart))
+    match resolve::resolve(20, tight):
+        Ok(placement):
+            println("unexpected fit: {placement.leftover}")
+        Err(message):
+            println("overflow: {message}")

@@ -1,0 +1,129 @@
+//! Main-axis justification: where each item starts along the main axis.
+//!
+//! Justification never moves an item out of the available extent: the free
+//! space is `available - gaps - sum(sizes)`, and every mode spends exactly
+//! that space before, between, and after items. Remainder units go to the
+//! earliest slot, so integer rounding is deterministic (largest remainder,
+//! ties by index).
+//!
+//! `Justify` belongs to the `container` module, so this module compares
+//! variants with an equality chain instead of a `match`: Noctivue cannot match
+//! foreign enum variants in patterns.
+
+import gui_layout_constraints::arithmetic as arithmetic
+import container
+
+/// Start offset of every item along the main axis.
+///
+/// `available` is the full main extent including gaps, `sizes` are the
+/// resolved item extents, and `gap` is the fixed space between neighbours.
+/// Free space is distributed by `mode`:
+///
+/// - `JustifyStart`: all free space after the last item.
+/// - `JustifyCenter`: half before (floor), half after.
+/// - `JustifyEnd`: all free space before the first item.
+/// - `JustifySpaceBetween`: evenly across the gaps; with one item it behaves
+///   like Start.
+/// - `JustifySpaceAround`: each item gets an equal share, split between its
+///   two sides, so the outer edges get half a share.
+export fn justify(available: Int, sizes: [Int], gap: Int, mode: container::Justify) -> Result<[Int], String>:
+    if available < 0:
+        Err("available space must be non-negative")
+    else:
+        if gap < 0:
+            Err("gap must be non-negative")
+        else:
+            var negative = false
+            for extent in sizes:
+                if extent < 0:
+                    negative = true
+            if negative:
+                Err("item sizes must be non-negative")
+            else:
+                let count = sizes.length
+                let gap_count = 0
+                if count > 1:
+                    gap_count = count - 1
+                match arithmetic::checked_multiply(gap, gap_count):
+                    Err(error): Err(error)
+                    Ok(gaps):
+                        match arithmetic::checked_sum(sizes):
+                            Err(error): Err(error)
+                            Ok(used):
+                                match arithmetic::checked_add(gaps, used):
+                                    Err(error): Err(error)
+                                    Ok(occupied):
+                                        if occupied > available:
+                                            Err("items and gaps exceed available space")
+                                        else:
+                                            let free = available - occupied
+                                            offsets_from(free, sizes, gap, mode)
+
+fn offsets_from(free: Int, sizes: [Int], gap: Int, mode: container::Justify) -> Result<[Int], String>:
+    let count = sizes.length
+    var leading = 0
+    var between: [Int] = []
+    var slot = 0
+    while slot < count:
+        between = list_append_builtin(between, 0)
+        slot = slot + 1
+    if mode == container::JustifyCenter:
+        leading = free / 2
+    else:
+        if mode == container::JustifyEnd:
+            leading = free
+        else:
+            if mode == container::JustifySpaceBetween:
+                if count > 1:
+                    let base = free / (count - 1)
+                    let extra = free % (count - 1)
+                    var index = 0
+                    while index < count - 1:
+                        var share = base
+                        if index < extra:
+                            share = base + 1
+                        between[index] = share
+                        index = index + 1
+            else:
+                if mode == container::JustifySpaceAround:
+                    if count > 0:
+                        let base = free / count
+                        let extra = free % count
+                        var shares: [Int] = []
+                        var index = 0
+                        while index < count:
+                            var share = base
+                            if index < extra:
+                                share = base + 1
+                            shares = list_append_builtin(shares, share)
+                            index = index + 1
+                        leading = shares[0] / 2
+                        var gap_index = 0
+                        while gap_index < count - 1:
+                            let right = shares[gap_index] - shares[gap_index] / 2
+                            let left = shares[gap_index + 1] / 2
+                            between[gap_index] = right + left
+                            gap_index = gap_index + 1
+    var offsets: [Int] = []
+    var position = leading
+    var item_index = 0
+    for extent in sizes:
+        offsets = list_append_builtin(offsets, position)
+        match arithmetic::checked_add(position, extent):
+            Err(error):
+                return Err(error)
+            Ok(next):
+                position = next
+        if item_index < count - 1:
+            match arithmetic::checked_add(position, gap):
+                Err(error):
+                    return Err(error)
+                Ok(next):
+                    position = next
+            match arithmetic::checked_add(position, between[item_index]):
+                Err(error):
+                    return Err(error)
+                Ok(next):
+                    position = next
+        item_index = item_index + 1
+    Ok(offsets)

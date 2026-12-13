@@ -1,0 +1,117 @@
+//! Selectors: an element name, a set of classes, and an optional interaction
+//! state.
+//!
+//! A selector is plain data. Matching is a pure function (see `matching`), and
+//! specificity is the documented score used by the cascade:
+//!
+//! - element: 1
+//! - each class: 10
+//! - state: 10
+//!
+//! There is no global selector registry and no hidden state.
+
+export struct Selector:
+    element: String
+    classes: [String]
+    state: String
+
+/// The states a selector may name, plus `""` (matches any state).
+export fn valid_state(state_name: String) -> Bool:
+    if state_name == "":
+        true
+    else:
+        if state_name == "hover":
+            true
+        else:
+            if state_name == "focus":
+                true
+            else:
+                if state_name == "pressed":
+                    true
+                else:
+                    state_name == "disabled"
+
+/// An element selector with no classes and no state.
+export fn simple(element: String) -> Selector:
+    Selector { element: element, classes: [], state: "" }
+
+/// Append a class. Classes are matched as a set (order does not matter to
+/// `matches`), but selector equality is structural, so order is preserved.
+export fn with_class(value: Selector, class_name: String) -> Selector:
+    Selector {
+        element: value.element,
+        classes: list_append_builtin(value.classes, class_name),
+        state: value.state,
+    }
+
+/// Replace the state constraint; `""` means any state.
+export fn with_state(value: Selector, state_name: String) -> Selector:
+    Selector { element: value.element, classes: value.classes, state: state_name }
+
+export fn class_count(value: Selector) -> Int:
+    value.classes.length
+
+fn contains_class(classes: [String], name: String) -> Bool:
+    var found = false
+    for existing in classes:
+        if existing == name:
+            found = true
+    found
+
+export fn has_class(value: Selector, class_name: String) -> Bool:
+    contains_class(value.classes, class_name)
+
+/// Element 1, each class 10, state 10.
+export fn specificity(value: Selector) -> Int:
+    var score = 0
+    if value.element != "":
+        score = score + 1
+    score = score + value.classes.length * 10
+    if value.state != "":
+        score = score + 10
+    score
+
+fn classes_equal(a: [String], b: [String]) -> Bool:
+    if a.length != b.length:
+        false
+    else:
+        var same = true
+        var i = 0
+        while i < a.length:
+            if a[i] != b[i]:
+                same = false
+            i = i + 1
+        same
+
+/// Structural equality: element, class list in order, and state.
+export fn selector_eq(a: Selector, b: Selector) -> Bool:
+    var same = a.element == b.element
+    same = same && a.state == b.state
+    same = same && classes_equal(a.classes, b.classes)
+    same
+
+/// Stable textual form: `button`, `button.primary`, `button.primary:hover`.
+export fn describe_selector(value: Selector) -> String:
+    var out = value.element
+    for class_name in value.classes:
+        out = out + "." + class_name
+    if value.state != "":
+        out = out + ":" + value.state
+    out
+
+/// Non-empty element, non-empty class names, and a known state.
+export fn validate_selector(value: Selector) -> Result<Selector, String>:
+    if value.element == "":
+        Err("selector element must not be empty")
+    else:
+        if !valid_state(value.state):
+            Err("unknown selector state `{value.state}`")
+        else:
+            var empty_classes = 0
+            for class_name in value.classes:
+                if class_name == "":
+                    empty_classes = empty_classes + 1
+            if empty_classes > 0:
+                Err("selector class must not be empty")
+            else:
+                Ok(value)

@@ -1,0 +1,69 @@
+//! Focus contract: ring projection onto the button state.
+
+import button
+import gui_focus_management::ring
+import gui_widget_core::composition
+import gui_widget_core::identity
+import gui_widget_core::semantics
+import gui_widget_core::state as widget_state
+import input
+
+fn expect_arena(value: Result<composition::WidgetArena, String>) -> composition::WidgetArena:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected arena: {e}")
+
+fn expect_ring(value: Result<ring::FocusRing, String>) -> ring::FocusRing:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected ring: {e}")
+
+fn expect_state(value: Result<button::ButtonState, String>) -> button::ButtonState:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected state: {e}")
+
+fn insert_button(
+    arena: composition::WidgetArena,
+    parent: identity::WidgetId,
+    slot: Int,
+    flags: widget_state::WidgetFlags,
+) -> composition::WidgetArena:
+    match composition::insert(arena, Some(parent), slot, semantics::Button, [], flags):
+        Ok(next): next
+        Err(e): panic("insert: {e}")
+
+main():
+    var arena = expect_arena(composition::insert_root(composition::empty_arena(), semantics::Generic, [], widget_state::default_flags()))
+    let root = identity::root_id()
+    arena = insert_button(arena, root, 0, widget_state::interactive_flags())
+    arena = insert_button(arena, root, 1, widget_state::interactive_flags())
+
+    // An empty ring blurs the button.
+    let idle = button::button_state()
+    let empty = ring::ring_from_arena(arena)
+    let blurred = expect_state(input::focus_event(idle, empty, arena))
+    assert(!blurred.focused, "empty ring blurs")
+
+    // Ring traversal focuses the first eligible widget.
+    let moved = expect_ring(ring::ring_next(empty, arena))
+    let focused = expect_state(input::focus_event(idle, moved, arena))
+    assert(focused.focused, "ring focus focuses the button")
+
+    // A disabled button cannot take ring focus.
+    let disabled = button::with_enabled(idle, false)
+    match input::focus_event(disabled, moved, arena):
+        Ok(_): panic("disabled focus must fail")
+        Err(e): assert(e == "cannot focus a disabled button", "disabled message")
+
+    // An ineligible ring entry is an error naming the reason.
+    let bare_arena = expect_arena(composition::insert_root(composition::empty_arena(), semantics::Generic, [], widget_state::default_flags()))
+    let bare_ids = [identity::root_id()]
+    let ineligible = ring::FocusRing { order: bare_ids, index: 0 }
+    match input::focus_event(idle, ineligible, bare_arena):
+        Ok(_): panic("ineligible focus must fail")
+        Err(e): assert(e.length > 0, "ineligible message")
+
+    // A ring over no entries blurs an already-focused button.
+    let blurring = expect_state(input::focus_event(focused, empty, arena))
+    assert(!blurring.focused, "empty ring blurs a focused button")

@@ -1,0 +1,22 @@
+//! Label invariants: binding keys, names, roles, and non-empty announcements.
+
+import label
+import style_role
+
+/// Check the label's invariants and return it unchanged. A bound label needs a
+/// key, an explicit name must not be empty, the style role must be known, and
+/// something must be displayable or announceable.
+export fn validate(value: label::Label) -> Result<label::Label, String>:
+    if value.bound && value.bound_key == "":
+        Err("bound label needs a non-empty binding key")
+    else:
+        if value.has_explicit_name && value.accessible_name == "":
+            Err("explicit accessible name must not be empty")
+        else:
+            if !style_role::style_role_valid(value.style_role):
+                Err(style_role::style_role_error(value.style_role))
+            else:
+                if label::effective_name(value) == "":
+                    Err("label has no accessible name")
+                else:
+                    Ok(value)

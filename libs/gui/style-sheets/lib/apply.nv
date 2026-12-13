@@ -1,0 +1,157 @@
+//! Applying declarations to a widget-core property bag.
+//!
+//! Declaration keys that name a widget-core property are mapped to the typed
+//! key (`label` -> `Label`, `enabled` -> `Enabled`, ...). Everything else, and
+//! any mapped key whose value cannot be parsed (a flag must be `true`/`false`,
+//! a number must be an integer), becomes a `Custom` text property named by the
+//! declaration key. No declaration is silently dropped.
+//!
+//! The bag is ordered: `set_property` replaces in place, so applying a
+//! declaration never reorders the untouched properties.
+
+import gui_widget_core::properties
+import declaration
+
+fn digit_value(c: Char) -> Int:
+    let digits = "0123456789"
+    var found = -1
+    var i = 0
+    while i < digits.length:
+        if digits[i] == c:
+            if found < 0:
+                found = i
+        i = i + 1
+    found
+
+/// `true` / `false` only; every other spelling is rejected.
+export fn parse_bool(text: String) -> Option<Bool>:
+    if text == "true":
+        Some(true)
+    else:
+        if text == "false":
+            Some(false)
+        else:
+            None
+
+/// An optionally negative decimal integer. Non-ASCII text is rejected instead
+/// of indexing past the end: the walk spends a byte budget per character.
+export fn parse_integer(text: String) -> Option<Int>:
+    if text.length == 0:
+        None
+    else:
+        var negative = false
+        var start = 0
+        if text[0] == '-':
+            negative = true
+            start = 1
+        var acc = 0
+        var ok = true
+        var i = start
+        var budget = text.length - start
+        while budget > 0:
+            let c = text[i]
+            let cs = "{c}"
+            let d = digit_value(c)
+            if d < 0:
+                ok = false
+            else:
+                acc = acc * 10 + d
+            budget = budget - cs.length
+            i = i + 1
+        if !ok:
+            None
+        else:
+            if i == start:
+                None
+            else:
+                if negative:
+                    Some(0 - acc)
+                else:
+                    Some(acc)
+
+fn text_key(name: String) -> Option<properties::PropertyKey>:
+    if name == "name":
+        Some(properties::Name)
+    else:
+        if name == "label":
+            Some(properties::Label)
+        else:
+            if name == "value":
+                Some(properties::Value)
+            else:
+                if name == "placeholder":
+                    Some(properties::Placeholder)
+                else:
+                    if name == "style-token":
+                        Some(properties::StyleToken)
+                    else:
+                        None
+
+fn flag_key(name: String) -> Option<properties::PropertyKey>:
+    if name == "enabled":
+        Some(properties::Enabled)
+    else:
+        if name == "visible":
+            Some(properties::Visible)
+        else:
+            if name == "focusable":
+                Some(properties::Focusable)
+            else:
+                if name == "checked":
+                    Some(properties::Checked)
+                else:
+                    if name == "expanded":
+                        Some(properties::Expanded)
+                    else:
+                        None
+
+fn number_key(name: String) -> Option<properties::PropertyKey>:
+    if name == "selected-index":
+        Some(properties::SelectedIndex)
+    else:
+        if name == "minimum":
+            Some(properties::Minimum)
+        else:
+            if name == "maximum":
+                Some(properties::Maximum)
+            else:
+                if name == "range-value":
+                    Some(properties::RangeValue)
+                else:
+                    None
+
+fn flag_property(key: properties::PropertyKey, name: String, value: String) -> properties::Property:
+    match parse_bool(value):
+        Some(flag): properties::flag_property(key, flag)
+        None: properties::custom_text_property(name, value)
+
+fn number_property(key: properties::PropertyKey, name: String, value: String) -> properties::Property:
+    match parse_integer(value):
+        Some(number): properties::number_property(key, number)
+        None: properties::custom_text_property(name, value)
+
+fn mapped_property(value: declaration::Declaration) -> Option<properties::Property>:
+    match text_key(value.key):
+        Some(key): Some(properties::text_property(key, value.value))
+        None:
+            match flag_key(value.key):
+                Some(key): Some(flag_property(key, value.key, value.value))
+                None:
+                    match number_key(value.key):
+                        Some(key): Some(number_property(key, value.key, value.value))
+                        None: None
+
+/// Apply declarations left to right over `props`, returning a new bag.
+export fn apply(
+    props: [properties::Property],
+    declarations: [declaration::Declaration],
+) -> [properties::Property]:
+    var out = props
+    for d in declarations:
+        match mapped_property(d):
+            Some(property):
+                out = properties::set_property(out, property)
+            None:
+                let custom = properties::custom_text_property(d.key, d.value)
+                out = properties::set_property(out, custom)
+    out

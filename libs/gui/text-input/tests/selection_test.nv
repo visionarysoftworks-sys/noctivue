@@ -1,0 +1,65 @@
+//! Caret movement, selection extension, select-all, and editing:
+//! insertion replaces the selection, backspace/delete respect the bounds.
+
+import text_state
+import selection
+
+fn typed(value: String) -> text_state::TextInputState:
+    text_state::input_state(value)
+
+fn main():
+    // Caret movement clamps at both bounds.
+    let at_end = typed("abc")
+    assert(selection::move_caret(at_end, selection::MoveLeft).caret == 2, "left")
+    assert(selection::move_caret(at_end, selection::MoveRight).caret == 3, "right clamps at end")
+    assert(selection::move_caret(at_end, selection::MoveHome).caret == 0, "home")
+    let at_start = selection::move_caret(at_end, selection::MoveHome)
+    assert(selection::move_caret(at_start, selection::MoveLeft).caret == 0, "left clamps at start")
+    assert(selection::move_caret(at_start, selection::MoveRight).caret == 1, "right")
+    assert(selection::move_caret(at_start, selection::MoveEnd).caret == 3, "end")
+    assert(selection::caret_move_name(selection::MoveHome) == "home", "move name")
+    // Select all covers the value with the caret at the end.
+    let all = selection::select_all(typed("hello"))
+    assert(all.selection_start == 0, "select all start")
+    assert(all.selection_end == 5, "select all end")
+    assert(all.caret == 5, "select all caret")
+    assert(selection::selection_text(all) == "hello", "select all text")
+    let picked = selection::selection_range(all)
+    assert(picked.start == 0, "range start")
+    assert(picked.end == 5, "range end")
+    // Shift+Left from the end selects backwards, and the range stays ordered.
+    let extended = selection::extend_caret(at_end, selection::MoveLeft)
+    assert(extended.caret == 2, "extend caret")
+    assert(extended.selection_start == 2, "extend start")
+    assert(extended.selection_end == 3, "extend end")
+    let extended_more = selection::extend_caret(extended, selection::MoveLeft)
+    assert(extended_more.selection_start == 1, "extend again")
+    assert(extended_more.selection_end == 3, "extend anchor stays")
+    // A plain move collapses an active selection onto its edge.
+    assert(selection::move_caret(all, selection::MoveLeft).caret == 0, "left collapses to start")
+    assert(selection::move_caret(all, selection::MoveRight).caret == 5, "right collapses to end")
+    // Insertion replaces the selection and collapses after it.
+    let replaced = selection::insert_text(all, "hi")
+    assert(replaced.value == "hi", "insert replaces selection")
+    assert(replaced.caret == 2, "insert caret after text")
+    assert(!text_state::has_selection(replaced), "insert collapses selection")
+    let middle = text_state::set_value(typed("ad"), "ad")
+    let mid_caret = selection::move_caret(middle, selection::MoveHome)
+    let inserted = selection::insert_text(selection::move_caret(mid_caret, selection::MoveRight), "bc")
+    assert(inserted.value == "abcd", "insert in the middle")
+    // Backspace deletes the selection first, otherwise the preceding char.
+    assert(selection::backspace(all).value == "", "backspace deletes selection")
+    assert(selection::backspace(at_end).value == "ab", "backspace deletes char")
+    assert(selection::backspace(at_start).value == "abc", "backspace at start is a no-op")
+    // Delete-forward deletes the selection first, otherwise the next char.
+    assert(selection::delete_forward(all).value == "", "delete deletes selection")
+    assert(selection::delete_forward(at_start).value == "bc", "delete removes next")
+    assert(selection::delete_forward(at_end).value == "abc", "delete at end is a no-op")
+    // Explicit selection deletion.
+    assert(selection::delete_selection(all).value == "", "delete selection")
+    assert(selection::delete_selection(at_end).value == "abc", "delete collapsed is a no-op")
+    // Multibyte editing is character-indexed.
+    let japanese = typed("日本語")
+    let trimmed = selection::backspace(japanese)
+    assert(trimmed.value == "日本", "backspace one character")
+    assert(trimmed.caret == 2, "backspace caret")

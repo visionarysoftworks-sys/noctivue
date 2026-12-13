@@ -1,0 +1,214 @@
+//! The accessible button state machine.
+//!
+//! `ButtonState` is plain immutable data: every transition returns a new value,
+//! nothing is global, and no renderer is assumed. The machine prevents
+//! impossible states by construction:
+//!
+//! - disabling clears focus, hover and press;
+//! - focus requires an enabled button;
+//! - hover requires an enabled button;
+//! - press requires an enabled, not already pressed button;
+//! - release requires a press and reports whether the pointer was still over
+//!   the button (`Activated`) or not (`ReleasedOutside`);
+//! - keyboard activation requires an enabled, focused button and only accepts
+//!   Enter or Space.
+//!
+//! Rejected requests are `Err` values with a specific message, never silently
+//! ignored.
+
+/// The observable state of one button.
+export struct ButtonState:
+    enabled: Bool
+    focused: Bool
+    hovered: Bool
+    pressed: Bool
+    activated_count: Int
+
+/// A completed interaction. Both variants carry the resulting state so callers
+/// can thread it without a second step.
+export enum ButtonEvent:
+    Activated(ButtonState)
+    ReleasedOutside(ButtonState)
+
+/// An enabled, idle button.
+export fn button_state() -> ButtonState:
+    ButtonState {
+        enabled: true,
+        focused: false,
+        hovered: false,
+        pressed: false,
+        activated_count: 0,
+    }
+
+fn copy(
+    current: ButtonState,
+    enabled: Bool,
+    focused: Bool,
+    hovered: Bool,
+    pressed: Bool,
+    activated_count: Int,
+) -> ButtonState:
+    ButtonState {
+        enabled: enabled,
+        focused: focused,
+        hovered: hovered,
+        pressed: pressed,
+        activated_count: activated_count,
+    }
+
+/// Structural equality, field by field.
+export fn state_equal(a: ButtonState, b: ButtonState) -> Bool:
+    var same = a.enabled == b.enabled
+    same = same && a.focused == b.focused
+    same = same && a.hovered == b.hovered
+    same = same && a.pressed == b.pressed
+    same = same && a.activated_count == b.activated_count
+    same
+
+/// Enable or disable. Disabling clears focus, hover and press; the activation
+/// count is preserved.
+export fn with_enabled(current: ButtonState, value: Bool) -> ButtonState:
+    if value:
+        copy(current, true, current.focused, current.hovered, current.pressed, current.activated_count)
+    else:
+        copy(current, false, false, false, false, current.activated_count)
+
+/// Focus or blur. Focusing a disabled button is rejected; blurring is always
+/// legal.
+export fn with_focused(current: ButtonState, value: Bool) -> Result<ButtonState, String>:
+    if value:
+        if !current.enabled:
+            Err("cannot focus a disabled button")
+        else:
+            Ok(copy(current, current.enabled, true, current.hovered, current.pressed, current.activated_count))
+    else:
+        Ok(copy(current, current.enabled, false, current.hovered, current.pressed, current.activated_count))
+
+/// Pointer hover. A disabled button never becomes hovered; leaving always
+/// clears the flag.
+export fn hover(current: ButtonState, value: Bool) -> ButtonState:
+    if !value:
+        copy(current, current.enabled, current.focused, false, current.pressed, current.activated_count)
+    else:
+        if current.enabled:
+            copy(current, current.enabled, current.focused, true, current.pressed, current.activated_count)
+        else:
+            current
+
+/// Begin a press. Disabled and already-pressed buttons are rejected.
+export fn press(current: ButtonState) -> Result<ButtonState, String>:
+    if !current.enabled:
+        Err("cannot press a disabled button")
+    else:
+        if current.pressed:
+            Err("button is already pressed")
+        else:
+            Ok(copy(current, current.enabled, current.focused, current.hovered, true, current.activated_count))
+
+/// End a press. Releasing while hovered activates the button and increments
+/// its activation count; releasing elsewhere reports `ReleasedOutside` and
+/// keeps the count. A release without a press is an error.
+export fn release(current: ButtonState) -> Result<ButtonEvent, String>:
+    if !current.pressed:
+        Err("button is not pressed")
+    else:
+        if !current.enabled:
+            Err("cannot release a disabled button")
+        else:
+            if current.hovered:
+                let next = copy(current, current.enabled, current.focused, current.hovered, false, current.activated_count + 1)
+                Ok(Activated(next))
+            else:
+                let next = copy(current, current.enabled, current.focused, current.hovered, false, current.activated_count)
+                Ok(ReleasedOutside(next))
+
+/// Keys that activate a button: Enter, Space, or the space character.
+export fn is_activation_key(key: String) -> Bool:
+    key == "Enter" || key == "Space" || key == " "
+
+/// One-shot keyboard activation. Requires an enabled, focused button and an
+/// activation key; increments the activation count.
+export fn activate_by_key(current: ButtonState, key: String) -> Result<ButtonEvent, String>:
+    if !current.enabled:
+        Err("cannot activate a disabled button")
+    else:
+        if !current.focused:
+            Err("button must be focused to activate by keyboard")
+        else:
+            if !is_activation_key(key):
+                Err("unsupported activation key `{key}`; use Enter or Space")
+            else:
+                let next = copy(current, current.enabled, true, current.hovered, false, current.activated_count + 1)
+                Ok(Activated(next))
+
+/// Begin a keyboard press. Requires an enabled, focused button; the same
+/// double-press rejection as [`press`] applies.
+export fn keyboard_press(current: ButtonState) -> Result<ButtonState, String>:
+    if !current.enabled:
+        Err("cannot activate a disabled button")
+    else:
+        if !current.focused:
+            Err("button must be focused to activate by keyboard")
+        else:
+            press(current)
+
+/// Complete a keyboard press: clears it and increments the activation count.
+/// Unlike a pointer release, keyboard activation does not depend on hover.
+export fn keyboard_release(current: ButtonState) -> Result<ButtonState, String>:
+    if !current.pressed:
+        Err("button is not pressed")
+    else:
+        if !current.enabled:
+            Err("cannot activate a disabled button")
+        else:
+            Ok(copy(current, current.enabled, current.focused, current.hovered, false, current.activated_count + 1))
+
+/// Abort an interaction: clears press and hover, keeps focus, enabled and the
+/// activation count.
+export fn cancel(current: ButtonState) -> ButtonState:
+    copy(current, current.enabled, current.focused, false, false, current.activated_count)
+
+/// True while a press is in progress.
+export fn is_active(current: ButtonState) -> Bool:
+    current.pressed
+
+/// Stable, ordered description for logs and tests:
+/// `enabled,focused,activated=2`.
+export fn describe(current: ButtonState) -> String:
+    var parts: [String] = []
+    if current.enabled:
+        parts = list_append_builtin(parts, "enabled")
+    else:
+        parts = list_append_builtin(parts, "disabled")
+    if current.focused:
+        parts = list_append_builtin(parts, "focused")
+    if current.hovered:
+        parts = list_append_builtin(parts, "hovered")
+    if current.pressed:
+        parts = list_append_builtin(parts, "pressed")
+    let count = "{current.activated_count}"
+    parts = list_append_builtin(parts, "activated=" + count)
+    var out = ""
+    for part in parts:
+        if out == "":
+            out = part
+        else:
+            out = out + "," + part
+    out
+
+/// The state carried by an event.
+export fn button_event_state(value: ButtonEvent) -> ButtonState:
+    match value:
+        Activated(next): next
+        ReleasedOutside(next): next
+
+/// Stable event name: `activated` or `released-outside`.
+export fn button_event_name(value: ButtonEvent) -> String:
+    match value:
+        Activated(_): "activated"
+        ReleasedOutside(_): "released-outside"
+
+export fn button_event_is_activated(value: ButtonEvent) -> Bool:
+    match value:
+        Activated(_): true
+        ReleasedOutside(_): false

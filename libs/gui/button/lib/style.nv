@@ -1,0 +1,28 @@
+//! Theme lookup keys for button states.
+//!
+//! `style_state` maps the button state machine onto the base-token suffix
+//! convention of `gui_theme_engine`: `normal`, `hovered`, `pressed`, `focused`
+//! or `disabled`. Precedence is fixed: disabled wins over everything, then
+//! pressed, then focused, then hovered. The names match
+//! `gui_theme_engine::state::state_name` exactly, so callers can resolve
+//! `base.<state>` tokens with `resolve_state`.
+//!
+//! This module deliberately returns a plain string instead of importing
+//! `gui_theme_engine::state::InteractionState`: Noctivue's flat import
+//! namespace would merge its `Pressed` variant with event-routing's
+//! `PointerAction::Pressed`, breaking the event module when both are linked.
+
+import button
+
+/// Theme token suffix for the button: `normal`, `hovered`, `pressed`,
+/// `focused` or `disabled`.
+export fn style_state(current: button::ButtonState) -> String:
+    if !current.enabled:
+        return "disabled"
+    if current.pressed:
+        return "pressed"
+    if current.focused:
+        return "focused"
+    if current.hovered:
+        return "hovered"
+    return "normal"

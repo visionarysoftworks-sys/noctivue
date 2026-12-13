@@ -1,0 +1,102 @@
+//! Theme token resolution for declaration values.
+//!
+//! A value "looks like a token" when it is dotted (`color.accent`,
+//! `spacing.md`): at least one dot, every segment non-empty, no whitespace, and
+//! it does not start with `#` or a digit. Values such as `12`, `#ff0000`,
+//! `true`, or `system-ui` are not token-looking and are kept verbatim.
+//!
+//! A token-looking value must exist in the theme; an unknown token is an
+//! error that names the declaration key and the theme engine message. Nothing
+//! is resolved implicitly and there is no global theme.
+
+import gui_theme_engine::color
+import gui_theme_engine::resolve
+import gui_theme_engine::theme
+import gui_theme_engine::tokens
+import declaration
+
+fn is_digit(c: Char) -> Bool:
+    let digits = "0123456789"
+    var found = false
+    var i = 0
+    while i < digits.length:
+        if digits[i] == c:
+            found = true
+        i = i + 1
+    found
+
+export fn looks_like_token(value: String) -> Bool:
+    if value.length == 0:
+        false
+    else:
+        if value[0] == '#':
+            false
+        else:
+            if is_digit(value[0]):
+                false
+            else:
+                var dots = 0
+                var segment = 0
+                var invalid = false
+                var i = 0
+                var budget = value.length
+                while budget > 0:
+                    let c = value[i]
+                    let cs = "{c}"
+                    if c == '.':
+                        if segment == 0:
+                            invalid = true
+                        else:
+                            dots = dots + 1
+                            segment = 0
+                    else:
+                        if cs == " ":
+                            invalid = true
+                        else:
+                            if cs == "\t":
+                                invalid = true
+                            else:
+                                segment = segment + 1
+                    budget = budget - cs.length
+                    i = i + 1
+                if invalid:
+                    false
+                else:
+                    if dots == 0:
+                        false
+                    else:
+                        segment > 0
+
+fn render_token(token: tokens::Token) -> String:
+    match tokens::token_color(token):
+        Some(value):
+            color::to_hex(value)
+        None:
+            match tokens::token_length(token):
+                Some(length): "{length}"
+                None:
+                    match tokens::token_number(token):
+                        Some(number): "{number}"
+                        None:
+                            match tokens::token_text(token):
+                                Some(text): text
+                                None: ""
+
+/// Resolve every token-looking declaration value against `value`.
+export fn resolve_tokens(
+    value: theme::Theme,
+    declarations: [declaration::Declaration],
+) -> Result<[declaration::Declaration], String>:
+    var out: [declaration::Declaration] = []
+    for d in declarations:
+        if looks_like_token(d.value):
+            match resolve::resolve(value, d.value):
+                Ok(token):
+                    let rendered = render_token(token)
+                    let resolved = declaration::make_declaration(d.key, rendered)
+                    out = list_append_builtin(out, resolved)
+                Err(e):
+                    return Err("cannot resolve `{d.key}`: {e}")
+        else:
+            out = list_append_builtin(out, d)
+    Ok(out)

@@ -1,0 +1,44 @@
+//! Package entry point: one import of `main` exposes every namespace through
+//! `export *`, so a consumer can reach modules without more head imports.
+
+import main as entry
+import gui_event_routing::event
+import gui_accessibility_tree::role
+import gui_typography::font
+import gui_widget_core::identity
+
+fn gui_key(name: String) -> event::Event:
+    match event::key_down(name, event::no_modifiers()):
+        Ok(value): value
+        Err(e): panic("expected event: {e}")
+
+fn root() -> identity::WidgetId:
+    identity::root_id()
+
+fn main():
+    let empty = entry::text_state::empty_input()
+    assert(empty.value == "", "entry point exposes state")
+    let selected = entry::selection::select_all(entry::text_state::input_state("abc"))
+    assert(entry::selection::selection_text(selected) == "abc", "entry point exposes selection")
+    let copied = entry::clipboard::copy(selected)
+    assert(copied == "abc", "entry point exposes clipboard")
+    let checked = entry::validation::validate_non_empty(empty)
+    assert(!entry::validation::is_valid(checked), "entry point exposes validation")
+    let message = entry::validation::validation_message(checked)
+    assert(message == "value must not be empty", "entry point exposes the message")
+    match entry::ime::set_composition(entry::text_state::input_state("ac"), "b"):
+        Ok(session):
+            assert(entry::ime::composition_preedit(session) == "b", "entry point exposes composition")
+        Err(e):
+            panic("expected a composition session: {e}")
+    match entry::input::key_event(entry::text_state::input_state("ab"), gui_key("a")):
+        Ok(grown):
+            assert(grown.value == "aba", "entry point exposes input")
+        Err(e):
+            panic("expected key handling: {e}")
+    let id = root()
+    let accessible = entry::access::to_accessible_node(entry::text_state::input_state("x"), id, "Name")
+    assert(accessible.role == role::RoleTextInput, "entry point exposes a11y")
+    match entry::style::to_font_request(entry::text_state::empty_input(), font::default_request()):
+        Ok(_): assert(true, "entry point exposes style")
+        Err(e): panic("expected a font request: {e}")

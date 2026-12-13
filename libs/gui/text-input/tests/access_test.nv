@@ -1,0 +1,41 @@
+//! Accessibility projection: role, name, value, and states for enabled,
+//! focused, selected, and disabled inputs.
+
+import text_state
+import selection
+import access
+import gui_accessibility_tree::role
+import gui_widget_core::identity
+
+fn expect_state(result: Result<text_state::TextInputState, String>) -> text_state::TextInputState:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected state: {e}")
+
+fn main():
+    let id = identity::root_id()
+    let value = text_state::input_state("hello")
+    let plain = access::to_accessible_node(value, id, "Search")
+    assert(plain.name == "Search", "accessible name")
+    assert(plain.value == "hello", "accessible value")
+    assert(plain.states.enabled, "enabled state")
+    assert(plain.states.visible, "visible state")
+    assert(plain.states.focusable, "focusable state")
+    assert(!plain.states.focused, "not focused")
+    assert(!plain.states.selected, "not selected")
+    // Focus and selection are projected.
+    let focused = expect_state(text_state::focus(value))
+    let selected = selection::select_all(focused)
+    let projected = access::to_accessible_node(selected, id, "Search")
+    assert(projected.states.focused, "focused state")
+    assert(projected.states.selected, "selected state")
+    // Disabled inputs stay in the tree but are not focusable.
+    let disabled = access::to_accessible_node(text_state::set_enabled(value, false), id, "Search")
+    assert(!disabled.states.enabled, "disabled state")
+    assert(!disabled.states.focusable, "disabled is not focusable")
+    assert(disabled.states.visible, "disabled stays visible")
+    // The id and role name round-trip.
+    let role_node = access::to_accessible_node(value, identity::root_id(), "Search")
+    let described_role = role::role_name(role_node.role)
+    assert(described_role == "text-input", "role name")
+    assert(identity::id_key(plain.id) == "/", "node id")

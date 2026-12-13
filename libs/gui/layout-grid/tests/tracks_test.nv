@@ -1,0 +1,63 @@
+//! Track contract: constructors validate payloads and helpers summarize kinds.
+
+import tracks
+
+fn expect_track(result: Result<tracks::Track, String>, label: String) -> tracks::Track:
+    match result:
+        Ok(value): value
+        Err(error): panic("{label}: {error}")
+
+main():
+    let fixed = expect_track(tracks::fixed_track(12), "fixed")
+    assert(tracks::valid_track(fixed), "fixed track is valid")
+    assert(tracks::track_kind_name(fixed) == "fixed", "fixed kind name")
+    assert(tracks::describe_track(fixed) == "fixed(12)", "fixed description")
+
+    let auto = tracks::auto_track()
+    assert(tracks::valid_track(auto), "auto track is valid")
+    assert(tracks::track_kind_name(auto) == "auto", "auto kind name")
+    assert(tracks::describe_track(auto) == "auto", "auto description")
+
+    let flex = expect_track(tracks::flex_track(3), "flex")
+    assert(tracks::valid_track(flex), "flex track is valid")
+    assert(tracks::track_kind_name(flex) == "flex", "flex kind name")
+    assert(tracks::describe_track(flex) == "flex(3)", "flex description")
+
+    let wrapped_fixed = expect_track(tracks::track(tracks::Fixed(7)), "wrapped fixed")
+    assert(tracks::describe_track(wrapped_fixed) == "fixed(7)", "wrapped fixed description")
+    let wrapped_auto = expect_track(tracks::track(tracks::Auto), "wrapped auto")
+    assert(tracks::describe_track(wrapped_auto) == "auto", "wrapped auto description")
+    let wrapped_flex = expect_track(tracks::track(tracks::Flex(2)), "wrapped flex")
+    assert(tracks::describe_track(wrapped_flex) == "flex(2)", "wrapped flex description")
+
+    match tracks::fixed_track(-1):
+        Ok(_): panic("negative fixed extent must be rejected")
+        Err(error): assert(error.length > 0, "negative fixed message")
+    match tracks::flex_track(0):
+        Ok(_): panic("zero flex weight must be rejected")
+        Err(error): assert(error.length > 0, "zero flex message")
+    match tracks::flex_track(-2):
+        Ok(_): panic("negative flex weight must be rejected")
+        Err(error): assert(error.length > 0, "negative flex message")
+    match tracks::track(tracks::Fixed(-5)):
+        Ok(_): panic("wrapped negative fixed must be rejected")
+        Err(error): assert(error.length > 0, "wrapped negative fixed message")
+    match tracks::track(tracks::Flex(0)):
+        Ok(_): panic("wrapped zero flex must be rejected")
+        Err(error): assert(error.length > 0, "wrapped zero flex message")
+
+    let bad_kind = tracks::Fixed(-1)
+    let hand_built = tracks::Track { kind: bad_kind }
+    assert(!tracks::valid_track(hand_built), "hand-built invalid track is rejected")
+
+    let parts = [fixed, auto, flex]
+    assert(tracks::valid_tracks(parts), "all tracks valid")
+    assert(tracks::describe_tracks(parts) == "fixed(12),auto,flex(3)", "track list description")
+    assert(tracks::valid_tracks([]), "empty track list is valid")
+
+    let fixed_parts = tracks::fixed_extents(parts)
+    assert(fixed_parts[0] == 12 && fixed_parts[1] == 0 && fixed_parts[2] == 0, "fixed extents")
+    let flex_parts = tracks::flex_weights(parts)
+    assert(flex_parts[0] == 0 && flex_parts[1] == 0 && flex_parts[2] == 3, "flex weights")
+    let auto_parts = tracks::auto_flags(parts)
+    assert(!auto_parts[0] && auto_parts[1] && !auto_parts[2], "auto flags")

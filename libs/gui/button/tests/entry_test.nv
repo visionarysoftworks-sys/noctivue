@@ -1,0 +1,24 @@
+//! Package entry point: one import of `main` exposes every namespace through
+//! `export *`, so a consumer can reach modules without more head imports.
+
+import gui_focus_management::ring
+import gui_widget_core::composition
+import gui_widget_core::identity
+import main as entry
+
+fn main():
+    let idle = entry::button::button_state()
+    assert(entry::button::describe(idle) == "enabled,activated=0", "entry exposes button")
+
+    let hovered = entry::button::hover(idle, true)
+    assert(entry::style::style_state(hovered) == "hovered", "entry exposes style")
+
+    let projected = entry::a11y::to_accessible_node(idle, identity::root_id(), "Save")
+    assert(projected.name == "Save", "entry exposes a11y")
+    assert(projected.states.enabled, "accessible states")
+
+    let empty = ring::empty_ring()
+    let arena = composition::empty_arena()
+    match entry::input::focus_event(idle, empty, arena):
+        Ok(blurred): assert(!blurred.focused, "entry exposes input")
+        Err(e): panic("expected blur: {e}")

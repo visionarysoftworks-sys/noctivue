@@ -1,0 +1,46 @@
+//! Validation state for a text input.
+//!
+//! Validation is a message, not an exception: an empty string means valid and
+//! anything else is the reason shown to the user. These helpers set that field
+//! deterministically; they never reject or truncate the value.
+
+import gui_input_methods::text as ime_text
+import text_state
+
+/// Replace the validation message, keeping everything else.
+export fn set_validation(current: text_state::TextInputState, message: String) -> text_state::TextInputState:
+    TextInputState {
+        value: current.value,
+        caret: current.caret,
+        selection_start: current.selection_start,
+        selection_end: current.selection_end,
+        focused: current.focused,
+        enabled: current.enabled,
+        placeholder: current.placeholder,
+        validation: message,
+    }
+
+/// Require at least one character.
+export fn validate_non_empty(current: text_state::TextInputState) -> text_state::TextInputState:
+    let length = ime_text::text_length(current.value)
+    if length == 0:
+        set_validation(current, "value must not be empty")
+    else:
+        set_validation(current, "")
+
+/// Require at most `limit` characters. A negative limit is itself invalid.
+export fn max_length(current: text_state::TextInputState, limit: Int) -> text_state::TextInputState:
+    let length = ime_text::text_length(current.value)
+    if limit < 0:
+        set_validation(current, "maximum length must not be negative")
+    else:
+        if length > limit:
+            set_validation(current, "value exceeds maximum length of {limit}")
+        else:
+            set_validation(current, "")
+
+export fn is_valid(current: text_state::TextInputState) -> Bool:
+    current.validation == ""
+
+export fn validation_message(current: text_state::TextInputState) -> String:
+    current.validation

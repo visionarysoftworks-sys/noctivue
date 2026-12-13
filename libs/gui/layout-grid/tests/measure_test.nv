@@ -1,0 +1,131 @@
+//! Measurement contract: fixed/auto/flex mixes, gaps, spanning minimums,
+//! largest-remainder rounding, determinism, overflow, and invalid input.
+
+import tracks
+import spec
+import sizing
+
+fn fixed(value: Int) -> tracks::Track:
+    match tracks::fixed_track(value):
+        Ok(track): track
+        Err(error): panic("fixed: {error}")
+
+fn flex(weight: Int) -> tracks::Track:
+    match tracks::flex_track(weight):
+        Ok(track): track
+        Err(error): panic("flex: {error}")
+
+fn auto() -> tracks::Track:
+    tracks::auto_track()
+
+fn expect_spec(result: Result<spec::GridSpec, String>, label: String) -> spec::GridSpec:
+    match result:
+        Ok(value): value
+        Err(error): panic("{label}: {error}")
+
+fn expect_child(result: Result<spec::ChildMinimum, String>, label: String) -> spec::ChildMinimum:
+    match result:
+        Ok(value): value
+        Err(error): panic("{label}: {error}")
+
+fn expect_measure(result: Result<spec::Measure, String>, label: String) -> spec::Measure:
+    match result:
+        Ok(value): value
+        Err(error): panic("{label}: {error}")
+
+main():
+    // Fixed tracks keep their extents; gaps are counted between tracks.
+    let grid_a = expect_spec(spec::grid_spec([fixed(10), fixed(20)], [fixed(5)], 4, 2), "a")
+    let measure_a = expect_measure(sizing::measure(grid_a, 100, 50, []), "a")
+    assert(measure_a.column_sizes[0] == 10 && measure_a.column_sizes[1] == 20, "fixed columns")
+    assert(measure_a.leftover_width == 66, "fixed column leftover")
+    assert(measure_a.row_sizes[0] == 5, "fixed row")
+    assert(measure_a.leftover_height == 45, "fixed row leftover")
+    assert(spec::measure_columns(measure_a) == 2 && spec::measure_rows(measure_a) == 1, "measure counts")
+
+    // Flex tracks absorb the surplus by weight.
+    let grid_b = expect_spec(spec::grid_spec([fixed(10), flex(1), flex(2)], [fixed(10)], 0, 0), "b")
+    let measure_b = expect_measure(sizing::measure(grid_b, 40, 10, []), "b")
+    assert(measure_b.column_sizes[0] == 10, "flex base column")
+    assert(measure_b.column_sizes[1] == 10, "flex weight 1 share")
+    assert(measure_b.column_sizes[2] == 20, "flex weight 2 share")
+    assert(measure_b.leftover_width == 0, "flex absorbs all width")
+    assert(measure_b.leftover_height == 0, "fixed row absorbs nothing")
+
+    // Auto tracks follow child minimums.
+    let child_c = expect_child(spec::child_minimum(0, 0, 1, 1, 25, 8), "c")
+    let grid_c = expect_spec(spec::grid_spec([auto(), fixed(10)], [auto()], 5, 0), "c")
+    let measure_c = expect_measure(sizing::measure(grid_c, 100, 20, [child_c]), "c")
+    assert(measure_c.column_sizes[0] == 25, "auto column follows child minimum")
+    assert(measure_c.column_sizes[1] == 10, "fixed column beside auto")
+    assert(measure_c.leftover_width == 60, "auto column leftover")
+    assert(measure_c.row_sizes[0] == 8, "auto row follows child minimum")
+    assert(measure_c.leftover_height == 12, "auto row leftover")
+
+    // A spanning child contributes its minimum to each auto track it spans.
+    let child_d = expect_child(spec::child_minimum(0, 0, 2, 1, 30, 4), "d")
+    let grid_d = expect_spec(spec::grid_spec([auto(), auto()], [fixed(4)], 0, 0), "d")
+    let measure_d = expect_measure(sizing::measure(grid_d, 60, 4, [child_d]), "d")
+    assert(measure_d.column_sizes[0] == 30 && measure_d.column_sizes[1] == 30, "spanning minimum reaches both auto tracks")
+
+    // Largest-remainder rounding: ties go to the lower index.
+    let grid_e = expect_spec(spec::grid_spec([flex(1), flex(1), flex(1)], [fixed(1)], 0, 0), "e")
+    let measure_e = expect_measure(sizing::measure(grid_e, 10, 1, []), "e")
+    assert(measure_e.column_sizes[0] == 4, "rounding first share")
+    assert(measure_e.column_sizes[1] == 3, "rounding second share")
+    assert(measure_e.column_sizes[2] == 3, "rounding third share")
+    let measure_e2 = expect_measure(sizing::measure(grid_e, 11, 1, []), "e2")
+    assert(measure_e2.column_sizes[0] == 4, "rounding 11 first share")
+    assert(measure_e2.column_sizes[1] == 4, "rounding 11 second share")
+    assert(measure_e2.column_sizes[2] == 3, "rounding 11 third share")
+    let measure_e3 = expect_measure(sizing::measure(grid_e, 10, 1, []), "e3")
+    assert(measure_e3.column_sizes[0] == 4 && measure_e3.column_sizes[1] == 3 && measure_e3.column_sizes[2] == 3, "deterministic repeat")
+
+    // Auto minimum then flex absorbs the rest.
+    let child_f = expect_child(spec::child_minimum(0, 0, 1, 1, 20, 5), "f")
+    let grid_f = expect_spec(spec::grid_spec([auto(), flex(1)], [fixed(5)], 0, 0), "f")
+    let measure_f = expect_measure(sizing::measure(grid_f, 50, 5, [child_f]), "f")
+    assert(measure_f.column_sizes[0] == 20 && measure_f.column_sizes[1] == 30, "auto then flex")
+    assert(measure_f.leftover_width == 0, "auto plus flex leaves no slack")
+
+    // A tight available extent overflows instead of shrinking rigid tracks.
+    let grid_g = expect_spec(spec::grid_spec([fixed(10)], [fixed(4)], 2, 2), "g")
+    let measure_g = expect_measure(sizing::measure(grid_g, 0, 0, []), "g")
+    assert(measure_g.column_sizes[0] == 10 && measure_g.row_sizes[0] == 4, "rigid tracks do not shrink")
+    assert(measure_g.leftover_width == -10, "negative width leftover reports overflow")
+    assert(measure_g.leftover_height == -4, "negative height leftover reports overflow")
+
+    // Overflow-checked arithmetic.
+    let grid_h = expect_spec(spec::grid_spec([fixed(9223372036854775807), fixed(1)], [fixed(1)], 0, 0), "h")
+    match sizing::measure(grid_h, 10, 10, []):
+        Ok(_): panic("overflowing track sum must be rejected")
+        Err(error): assert(error.length > 0, "track sum overflow message")
+    let grid_h2 = expect_spec(spec::grid_spec([fixed(1), fixed(1)], [fixed(1)], 9223372036854775807, 0), "h2")
+    match sizing::measure(grid_h2, 10, 10, []):
+        Ok(_): panic("overflowing gap sum must be rejected")
+        Err(error): assert(error.length > 0, "gap sum overflow message")
+
+    // Child placements must stay inside the grid.
+    let child_i = expect_child(spec::child_minimum(2, 0, 1, 1, 10, 10), "i")
+    let grid_i = expect_spec(spec::grid_spec([fixed(10), fixed(10)], [fixed(10)], 0, 0), "i")
+    match sizing::measure(grid_i, 20, 10, [child_i]):
+        Ok(_): panic("child column outside the grid must be rejected")
+        Err(error): assert(error.length > 0, "child column range message")
+    let child_i2 = expect_child(spec::child_minimum(0, 1, 1, 1, 10, 10), "i2")
+    match sizing::measure(grid_i, 20, 10, [child_i2]):
+        Ok(_): panic("child row outside the grid must be rejected")
+        Err(error): assert(error.length > 0, "child row range message")
+
+    // Invalid input.
+    match sizing::measure(grid_a, -1, 10, []):
+        Ok(_): panic("negative available width must be rejected")
+        Err(error): assert(error.length > 0, "negative available width message")
+    match sizing::measure(grid_a, 10, -1, []):
+        Ok(_): panic("negative available height must be rejected")
+        Err(error): assert(error.length > 0, "negative available height message")
+    let bad_kind = tracks::Flex(0)
+    let bad_track = tracks::Track { kind: bad_kind }
+    let bad_grid = spec::GridSpec { columns: [bad_track], rows: [fixed(10)], column_gap: 0, row_gap: 0 }
+    match sizing::measure(bad_grid, 10, 10, []):
+        Ok(_): panic("invalid grid spec must be rejected")
+        Err(error): assert(error.length > 0, "invalid grid spec message")

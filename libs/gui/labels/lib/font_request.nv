@@ -1,0 +1,15 @@
+//! Typography requests for labels.
+//!
+//! The label's style role selects a `typography.<role>.*` token group; the
+//! request is the theme's resolved family, size, and weight. Nothing here loads
+//! or shapes a font.
+
+import gui_theme_engine::theme
+import gui_typography::font as font
+import gui_typography::theme_adapter as theme_adapter
+import label
+
+/// The validated font request for the label's role in `source`. Fails when the
+/// role has no typography tokens in the theme.
+export fn to_font_request(value: label::Label, source: theme::Theme) -> Result<font::FontRequest, String>:
+    theme_adapter::font_request_from_theme(source, value.style_role)

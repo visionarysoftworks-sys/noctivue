@@ -1,0 +1,53 @@
+//! Minimal clipboard usage: the deterministic fake, paste/copy, refusal.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import capability
+import edit
+import provider
+
+fn expect_provider(value: Result<provider::ClipboardProvider, String>) -> provider::ClipboardProvider:
+    match value:
+        Ok(found): found
+        Err(error): panic("expected provider: {error}")
+
+fn expect_text(value: Result<String, String>) -> String:
+    match value:
+        Ok(found): found
+        Err(error): panic("expected text: {error}")
+
+fn expect_pasted(value: Result<edit::Pasted, String>) -> edit::Pasted:
+    match value:
+        Ok(found): found
+        Err(error): panic("expected pasted: {error}")
+
+main():
+    // A working in-memory clipboard; a native adapter supplies the real one.
+    var clip = provider::test_provider()
+    println("fresh: " + provider::describe_provider(clip))
+
+    // Write, read back, and watch consecutive identical writes collapse.
+    clip = expect_provider(provider::write(clip, "second"))
+    clip = expect_provider(provider::write(clip, "second"))
+    println("written: " + provider::describe_provider(clip))
+    println("read: " + expect_text(provider::read(clip)))
+
+    // Paste at a caret and copy a selection back out.
+    let pasted = expect_pasted(edit::paste_into(clip, "hello world", 5))
+    println("pasted: " + pasted.text)
+    println("caret: {pasted.caret}")
+    let copied = expect_text(edit::copy_from(pasted.text, 6, 12))
+    println("copied: " + copied)
+
+    // History is bounded and most-recent-first.
+    clip = expect_provider(provider::write(clip, "third"))
+    let entries = provider::history(clip)
+    println("history[0]: " + entries[0])
+    println("history[1]: " + entries[1])
+
+    // A denied platform clipboard fails explicitly, never silently.
+    let denied = capability::unavailable("permission denied")
+    println("denied: " + capability::describe(denied))
+    let blocked = provider::unavailable_provider("permission denied")
+    match provider::read(blocked):
+        Ok(_): println("unexpected read")
+        Err(error): println("blocked: " + error)

@@ -1,0 +1,73 @@
+//! Keyboard contract: focus requirement, Enter/Space activation, key events.
+
+import button
+import gui_event_routing::event
+import input
+
+fn expect_event(value: Result<event::Event, String>) -> event::Event:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected event: {e}")
+
+fn expect_state(value: Result<button::ButtonState, String>) -> button::ButtonState:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected state: {e}")
+
+fn expect_button_event(value: Result<button::ButtonEvent, String>) -> button::ButtonEvent:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected button event: {e}")
+
+main():
+    let idle = button::button_state()
+
+    // Activation requires focus.
+    match button::activate_by_key(idle, "Enter"):
+        Ok(_): panic("unfocused activation must fail")
+        Err(e): assert(e == "button must be focused to activate by keyboard", "focus requirement")
+
+    let focused = expect_state(button::with_focused(idle, true))
+
+    // Enter activates and counts.
+    let enter = expect_button_event(button::activate_by_key(focused, "Enter"))
+    let after_enter = button::button_event_state(enter)
+    assert(after_enter.activated_count == 1, "Enter counted")
+
+    // Space activates and counts too.
+    let space = expect_button_event(button::activate_by_key(after_enter, " "))
+    let after_space = button::button_event_state(space)
+    assert(after_space.activated_count == 2, "space activates")
+
+    // The event name is stable.
+    let named = expect_button_event(button::activate_by_key(after_space, "Enter"))
+    assert(button::button_event_name(named) == "activated", "activation name")
+
+    // Other keys are rejected.
+    match button::activate_by_key(after_space, "Escape"):
+        Ok(_): panic("Escape must not activate")
+        Err(e): assert(e.length > 0, "unsupported key message")
+
+    // key_event: key down presses, repeat is ignored, key up activates.
+    let down = expect_event(event::key_down("Enter", event::no_modifiers()))
+    let up = expect_event(event::key_up("Enter", event::no_modifiers()))
+    let repeat = expect_event(event::key_repeat("Enter", event::no_modifiers()))
+    let pressed = expect_state(input::key_event(focused, down))
+    assert(pressed.pressed, "key down presses")
+    let repeated = expect_state(input::key_event(pressed, repeat))
+    assert(repeated.pressed, "repeat keeps the press")
+    assert(repeated.activated_count == 0, "repeat does not activate")
+    let activated = expect_state(input::key_event(pressed, up))
+    assert(!activated.pressed, "key up releases")
+    assert(activated.activated_count == 1, "key up activates")
+
+    // A stray key up is a no-op.
+    let stray_up = expect_event(event::key_up("Enter", event::no_modifiers()))
+    let stray = expect_state(input::key_event(focused, stray_up))
+    assert(button::state_equal(stray, focused), "stray key up is ignored")
+
+    // Non-activation keys and non-keyboard events are ignored.
+    let tab = expect_event(event::key_down("Tab", event::no_modifiers()))
+    assert(button::state_equal(expect_state(input::key_event(focused, tab)), focused), "Tab ignored")
+    let text = expect_event(event::text_commit("x"))
+    assert(button::state_equal(expect_state(input::key_event(focused, text)), focused), "text ignored")

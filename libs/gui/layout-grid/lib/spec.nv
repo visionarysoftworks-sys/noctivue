@@ -1,0 +1,179 @@
+//! Grid specification, placement, child minimums, measurement results, and cells.
+//!
+//! `GridSpec` is a non-empty column and row track list plus non-negative gaps.
+//! `Placement` is a zero-based address with positive spans. `ChildMinimum` is
+//! the smallest size a child can accept, used by auto tracks. `Measure` carries
+//! resolved track sizes, the gaps used to resolve them, and the signed leftover
+//! per axis. `Cell` is the rectangle a placement resolves to. Everything is
+//! plain immutable data: no renderer, no native handles.
+
+import tracks
+import gui_layout_constraints::geometry
+import gui_layout_constraints::arithmetic
+
+export struct GridSpec:
+    columns: [tracks::Track]
+    rows: [tracks::Track]
+    column_gap: Int
+    row_gap: Int
+
+/// Build and validate a grid specification.
+export fn grid_spec(columns: [tracks::Track], rows: [tracks::Track], column_gap: Int, row_gap: Int) -> Result<GridSpec, String>:
+    let spec = GridSpec {
+        columns: columns,
+        rows: rows,
+        column_gap: column_gap,
+        row_gap: row_gap,
+    }
+    require_spec(spec)
+
+export fn valid_spec(spec: GridSpec) -> Bool:
+    let gaps_ok = spec.column_gap >= 0 && spec.row_gap >= 0
+    if !gaps_ok:
+        false
+    else:
+        if spec.columns.length == 0 || spec.rows.length == 0:
+            false
+        else:
+            let columns_ok = tracks::valid_tracks(spec.columns)
+            columns_ok && tracks::valid_tracks(spec.rows)
+
+/// Validate non-negative gaps, at least one track per axis, and every track.
+export fn require_spec(spec: GridSpec) -> Result<GridSpec, String>:
+    if spec.column_gap < 0:
+        Err("column gap must be non-negative")
+    else:
+        if spec.row_gap < 0:
+            Err("row gap must be non-negative")
+        else:
+            if spec.columns.length == 0:
+                Err("grid needs at least one column track")
+            else:
+                if spec.rows.length == 0:
+                    Err("grid needs at least one row track")
+                else:
+                    if !tracks::valid_tracks(spec.columns):
+                        Err("each column track must be valid: fixed >= 0, flex > 0")
+                    else:
+                        if !tracks::valid_tracks(spec.rows):
+                            Err("each row track must be valid: fixed >= 0, flex > 0")
+                        else:
+                            Ok(spec)
+
+export struct Placement:
+    column: Int
+    row: Int
+    column_span: Int
+    row_span: Int
+
+/// Build and validate a placement: non-negative address, spans of at least 1.
+export fn placement(column: Int, row: Int, column_span: Int, row_span: Int) -> Result<Placement, String>:
+    let value = Placement {
+        column: column,
+        row: row,
+        column_span: column_span,
+        row_span: row_span,
+    }
+    require_placement(value)
+
+export fn valid_placement(value: Placement) -> Bool:
+    value.column >= 0 && value.row >= 0 && value.column_span >= 1 && value.row_span >= 1
+
+export fn require_placement(value: Placement) -> Result<Placement, String>:
+    if value.column < 0:
+        Err("placement column must be non-negative")
+    else:
+        if value.row < 0:
+            Err("placement row must be non-negative")
+        else:
+            if value.column_span < 1:
+                Err("placement column span must be at least 1")
+            else:
+                if value.row_span < 1:
+                    Err("placement row span must be at least 1")
+                else:
+                    Ok(value)
+
+export struct ChildMinimum:
+    column: Int
+    row: Int
+    column_span: Int
+    row_span: Int
+    minimum_width: Int
+    minimum_height: Int
+
+/// Build and validate a child's minimum size at a placement.
+export fn child_minimum(column: Int, row: Int, column_span: Int, row_span: Int, minimum_width: Int, minimum_height: Int) -> Result<ChildMinimum, String>:
+    let address = placement(column, row, column_span, row_span)?
+    if minimum_width < 0:
+        Err("child minimum width must be non-negative")
+    else:
+        if minimum_height < 0:
+            Err("child minimum height must be non-negative")
+        else:
+            let value = ChildMinimum {
+                column: address.column,
+                row: address.row,
+                column_span: address.column_span,
+                row_span: address.row_span,
+                minimum_width: minimum_width,
+                minimum_height: minimum_height,
+            }
+            Ok(value)
+
+export fn valid_child_minimum(value: ChildMinimum) -> Bool:
+    value.column >= 0 && value.row >= 0 && value.column_span >= 1 && value.row_span >= 1 && value.minimum_width >= 0 && value.minimum_height >= 0
+
+/// Resolved track sizes plus the gaps and leftover that produced them.
+///
+/// `leftover_width` and `leftover_height` are signed: non-negative slack when
+/// no flex track can absorb it, zero when flex tracks absorb everything, and
+/// negative when fixed/auto minimums overflow the available extent.
+export struct Measure:
+    column_sizes: [Int]
+    row_sizes: [Int]
+    column_gap: Int
+    row_gap: Int
+    leftover_width: Int
+    leftover_height: Int
+
+/// Number of measured columns.
+export fn measure_columns(measurement: Measure) -> Int:
+    measurement.column_sizes.length
+
+/// Number of measured rows.
+export fn measure_rows(measurement: Measure) -> Int:
+    measurement.row_sizes.length
+
+export struct Cell:
+    x: Int
+    y: Int
+    width: Int
+    height: Int
+
+/// Build a cell. Extents must be non-negative; the origin may be any integer
+/// so a future viewport offset can move the grid without redefining the type.
+export fn cell(x: Int, y: Int, width: Int, height: Int) -> Result<Cell, String>:
+    if width < 0 || height < 0:
+        Err("cell width and height must be non-negative")
+    else:
+        Ok(Cell { x: x, y: y, width: width, height: height })
+
+export fn cell_rect(value: Cell) -> geometry::Rect:
+    geometry::rect(value.x, value.y, value.width, value.height)
+
+export fn cell_right(value: Cell) -> Result<Int, String>:
+    arithmetic::checked_add(value.x, value.width)
+
+export fn cell_bottom(value: Cell) -> Result<Int, String>:
+    arithmetic::checked_add(value.y, value.height)
+
+/// Half-open containment: the right and bottom edges are excluded.
+export fn cell_contains(value: Cell, x: Int, y: Int) -> Bool:
+    match cell_right(value):
+        Err(_): false
+        Ok(right):
+            match cell_bottom(value):
+                Err(_): false
+                Ok(bottom):
+                    x >= value.x && x < right && y >= value.y && y < bottom

@@ -1,0 +1,166 @@
+//! Caret movement, selection, and single-line editing.
+//!
+//! Every operation normalizes its input first (see [`text_state::normalized`]), so a
+//! hand-built out-of-range state is clamped instead of panicking. Editing is
+//! character-indexed through `gui_input_methods::text`: inserts and deletes
+//! replace the selection when one is active, and the caret ends collapsed at
+//! the edit point.
+
+import gui_input_methods::range as ime_range
+import gui_input_methods::text as ime_text
+import text_state
+
+/// A caret movement understood by [`move_caret`] and [`extend_caret`].
+export enum CaretMove:
+    MoveLeft()
+    MoveRight()
+    MoveHome()
+    MoveEnd()
+
+export fn caret_move_name(movement: CaretMove) -> String:
+    match movement:
+        MoveLeft: "left"
+        MoveRight: "right"
+        MoveHome: "home"
+        MoveEnd: "end"
+
+fn target_offset(base: text_state::TextInputState, movement: CaretMove) -> Int:
+    let length = ime_text::text_length(base.value)
+    match movement:
+        MoveLeft:
+            if base.caret > 0:
+                base.caret - 1
+            else:
+                0
+        MoveRight:
+            if base.caret < length:
+                base.caret + 1
+            else:
+                length
+        MoveHome:
+            0
+        MoveEnd:
+            length
+
+/// The opposite selection edge from the caret, or the caret itself when the
+/// selection is collapsed.
+fn anchor_of(base: text_state::TextInputState) -> Int:
+    if base.selection_start == base.selection_end:
+        base.caret
+    else:
+        if base.caret == base.selection_end:
+            base.selection_start
+        else:
+            base.selection_end
+
+/// Move the caret and collapse the selection. Left/Right collapse an active
+/// selection onto its start/end edge first; Home/End go to the text bounds.
+export fn move_caret(current: text_state::TextInputState, movement: CaretMove) -> text_state::TextInputState:
+    let base = text_state::normalized(current)
+    let length = ime_text::text_length(base.value)
+    var target = base.caret
+    if base.selection_start != base.selection_end:
+        match movement:
+            MoveLeft:
+                target = base.selection_start
+            MoveRight:
+                target = base.selection_end
+            MoveHome:
+                target = 0
+            MoveEnd:
+                target = length
+    else:
+        target = target_offset(base, movement)
+    text_state::rebuild(base, base.value, target, target, target)
+
+/// Extend the selection: the far edge stays anchored and the caret moves.
+/// With no selection the anchor is the caret, so Shift+Left from the end
+/// selects the preceding character.
+export fn extend_caret(current: text_state::TextInputState, movement: CaretMove) -> text_state::TextInputState:
+    let base = text_state::normalized(current)
+    let target = target_offset(base, movement)
+    let anchor = anchor_of(base)
+    var start = anchor
+    var end = target
+    if start > end:
+        let swap = start; start = end; end = swap
+    text_state::rebuild(base, base.value, target, start, end)
+
+/// Select the whole value with the caret at the end.
+export fn select_all(current: text_state::TextInputState) -> text_state::TextInputState:
+    let base = text_state::normalized(current)
+    let length = ime_text::text_length(base.value)
+    text_state::rebuild(base, base.value, length, 0, length)
+
+/// The selection as a validated-style half-open range. The state is
+/// normalized first, so the range is always ordered and inside the text.
+export fn selection_range(current: text_state::TextInputState) -> ime_range::TextRange:
+    let base = text_state::normalized(current)
+    ime_range::TextRange { start: base.selection_start, end: base.selection_end }
+
+/// The selected text, or `""` when the selection is collapsed.
+export fn selection_text(current: text_state::TextInputState) -> String:
+    let base = text_state::normalized(current)
+    match ime_text::text_slice(base.value, base.selection_start, base.selection_end):
+        Ok(text): text
+        Err(_): ""
+
+fn delete_range(base: text_state::TextInputState, start: Int, end: Int) -> text_state::TextInputState:
+    let length = ime_text::text_length(base.value)
+    match ime_text::text_slice(base.value, 0, start):
+        Err(_): base
+        Ok(before):
+            match ime_text::text_slice(base.value, end, length):
+                Err(_): base
+                Ok(after):
+                    let combined = before + after
+                    text_state::rebuild(base, combined, start, start, start)
+
+/// Delete the selected text. A collapsed selection is a no-op.
+export fn delete_selection(current: text_state::TextInputState) -> text_state::TextInputState:
+    let base = text_state::normalized(current)
+    if base.selection_start == base.selection_end:
+        base
+    else:
+        delete_range(base, base.selection_start, base.selection_end)
+
+/// Insert `text`, replacing the selection. The caret collapses after the
+/// insertion.
+export fn insert_text(current: text_state::TextInputState, text: String) -> text_state::TextInputState:
+    let base = text_state::normalized(current)
+    let length = ime_text::text_length(base.value)
+    let inserted_length = ime_text::text_length(text)
+    match ime_text::text_slice(base.value, 0, base.selection_start):
+        Err(_): base
+        Ok(before):
+            match ime_text::text_slice(base.value, base.selection_end, length):
+                Err(_): base
+                Ok(after):
+                    let combined = before + text + after
+                    let caret = base.selection_start + inserted_length
+                    text_state::rebuild(base, combined, caret, caret, caret)
+
+/// Delete the selection, or the character before the caret when collapsed.
+/// At offset zero this is a no-op.
+export fn backspace(current: text_state::TextInputState) -> text_state::TextInputState:
+    let base = text_state::normalized(current)
+    if base.selection_start != base.selection_end:
+        delete_selection(base)
+    else:
+        if base.caret == 0:
+            base
+        else:
+            delete_range(base, base.caret - 1, base.caret)
+
+/// Delete the selection, or the character after the caret when collapsed.
+/// At the end of the text this is a no-op.
+export fn delete_forward(current: text_state::TextInputState) -> text_state::TextInputState:
+    let base = text_state::normalized(current)
+    let length = ime_text::text_length(base.value)
+    if base.selection_start != base.selection_end:
+        delete_selection(base)
+    else:
+        if base.caret >= length:
+            base
+        else:
+            delete_range(base, base.caret, base.caret + 1)

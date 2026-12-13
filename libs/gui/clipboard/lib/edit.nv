@@ -1,0 +1,46 @@
+//! Paste and copy helpers over character indices.
+//!
+//! Indices count runtime `Char` values, the same unit as `string[index]`, not
+//! UTF-8 bytes. Bounds are validated before any slicing, so a bad caret or
+//! selection is a named error rather than a panic or a silent clamp.
+
+import provider
+import text
+
+/// Result of a paste: the merged text and the caret after the pasted text.
+export struct Pasted:
+    text: String
+    caret: Int
+
+/// Insert the clipboard text into `target` at `caret`.
+///
+/// The clipboard must be readable and non-empty; an out-of-range caret fails
+/// before the clipboard is consulted.
+export fn paste_into(clip: provider::ClipboardProvider, target: String, caret: Int) -> Result<Pasted, String>:
+    let total = text::char_count(target)
+    if caret < 0 || caret > total:
+        Err("caret {caret} is outside 0..{total}")
+    else:
+        match provider::read(clip):
+            Err(error): Err(error)
+            Ok(pasted_text):
+                let before = text::char_slice(target, 0, caret)
+                let after = text::char_slice(target, caret, total)
+                let merged = before + pasted_text + after
+                let next_caret = caret + text::char_count(pasted_text)
+                let result = Pasted { text: merged, caret: next_caret }
+                Ok(result)
+
+/// Copy the character range `[start, end)` out of `source`.
+export fn copy_from(source: String, start: Int, end: Int) -> Result<String, String>:
+    let total = text::char_count(source)
+    if start < 0:
+        Err("selection start is negative: {start}")
+    else:
+        if end < start:
+            Err("selection is inverted: {start}..{end}")
+        else:
+            if end > total:
+                Err("selection end {end} exceeds text length {total}")
+            else:
+                Ok(text::char_slice(source, start, end))

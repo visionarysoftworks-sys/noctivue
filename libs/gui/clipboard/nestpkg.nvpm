@@ -1,0 +1,8 @@
+package:
+    name: gui_clipboard
+    version: 0.0.1
+    description: Text clipboard read/write capability contract with explicit permission and platform failures, bounded history, paste/copy helpers, and a deterministic test fake for the Noctivue GUI feature libraries; no renderer assumptions.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue
+dependencies:
+    gui_window_management: =0.0.1

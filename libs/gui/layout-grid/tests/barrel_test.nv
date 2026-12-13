@@ -1,0 +1,15 @@
+//! Barrel contract: one import exposes all four namespaces.
+
+import main as surface
+
+main():
+    let track = surface::auto_track()
+    assert(surface::track_kind_name(track) == "auto", "barrel re-exports tracks")
+    match surface::fixed_track(10):
+        Ok(fixed):
+            assert(surface::describe_track(fixed) == "fixed(10)", "barrel fixed track")
+        Err(error): panic("barrel fixed: {error}")
+    match surface::grid_spec([track], [track], 0, 0):
+        Ok(grid):
+            assert(surface::valid_spec(grid), "barrel re-exports spec")
+        Err(error): panic("barrel spec: {error}")

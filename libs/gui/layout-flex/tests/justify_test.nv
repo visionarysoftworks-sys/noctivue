@@ -1,0 +1,57 @@
+//! Main-axis justification: every mode, remainder rounding, gaps, errors.
+
+import container
+import gui_layout_constraints::arithmetic as arithmetic
+import justify
+
+fn expect_ints(result: Result<[Int], String>) -> [Int]:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected ints: {e}")
+
+fn expect_err(result: Result<[Int], String>, label: String):
+    match result:
+        Ok(_): panic("{label}: expected an error")
+        Err(e): assert(e.length > 0, "{label}: error message")
+
+fn same_ints(actual: [Int], expected: [Int], label: String):
+    assert(actual.length == expected.length, "{label}: length")
+    var i = 0
+    while i < actual.length:
+        assert(actual[i] == expected[i], "{label}: element {i}")
+        i = i + 1
+
+main():
+    // available 100, sizes 10+20, gap 4: occupied 34, free 66.
+    let two = [10, 20]
+    same_ints(expect_ints(justify::justify(100, two, 4, container::JustifyStart)), [0, 14], "start")
+    same_ints(expect_ints(justify::justify(100, two, 4, container::JustifyCenter)), [33, 47], "center")
+    same_ints(expect_ints(justify::justify(100, two, 4, container::JustifyEnd)), [66, 80], "end")
+    same_ints(expect_ints(justify::justify(100, two, 4, container::JustifySpaceBetween)), [0, 80], "space-between")
+    same_ints(expect_ints(justify::justify(100, two, 4, container::JustifySpaceAround)), [16, 63], "space-around")
+
+    // Remainder units go to the earliest slot (largest remainder, ties by index).
+    same_ints(expect_ints(justify::justify(5, [0, 0, 0], 0, container::JustifySpaceBetween)), [0, 3, 5], "space-between remainder")
+    same_ints(expect_ints(justify::justify(5, [0, 0], 0, container::JustifySpaceAround)), [1, 4], "space-around odd remainder")
+    same_ints(expect_ints(justify::justify(4, [0, 0], 0, container::JustifySpaceAround)), [1, 3], "space-around even")
+    same_ints(expect_ints(justify::justify(10, [1], 0, container::JustifyCenter)), [4], "center floors")
+
+    // Degenerate inputs stay deterministic.
+    same_ints(expect_ints(justify::justify(10, [4], 7, container::JustifyStart)), [0], "single item ignores gap")
+    same_ints(expect_ints(justify::justify(10, [4], 7, container::JustifySpaceBetween)), [0], "single space-between")
+    same_ints(expect_ints(justify::justify(10, [4], 7, container::JustifySpaceAround)), [3], "single space-around")
+    same_ints(expect_ints(justify::justify(10, [], 7, container::JustifySpaceAround)), [], "empty")
+    same_ints(expect_ints(justify::justify(0, [], 0, container::JustifyCenter)), [], "empty zero")
+
+    // Everything fits exactly: no free space to distribute.
+    same_ints(expect_ints(justify::justify(34, two, 4, container::JustifySpaceBetween)), [0, 14], "exact fit")
+
+    expect_err(justify::justify(-1, [1], 0, container::JustifyStart), "negative available")
+    expect_err(justify::justify(10, [1], -1, container::JustifyStart), "negative gap")
+    expect_err(justify::justify(10, [-1], 0, container::JustifyStart), "negative size")
+    expect_err(justify::justify(5, [10], 0, container::JustifyStart), "items do not fit")
+    expect_err(justify::justify(10, [5, 5], 1, container::JustifyStart), "gaps exceed")
+
+    // Overflow-checked: gap * count and occupied sum.
+    let huge = arithmetic::max_int()
+    expect_err(justify::justify(huge, [1, 1], huge, container::JustifyStart), "gap product overflow")

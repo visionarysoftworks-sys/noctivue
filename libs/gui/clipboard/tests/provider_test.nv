@@ -1,0 +1,112 @@
+//! Provider value model: limits, read/write, deduplication, bounded history,
+//! clearing, and explicit refusal.
+
+import provider
+
+fn expect_provider(value: Result<provider::ClipboardProvider, String>) -> provider::ClipboardProvider:
+    match value:
+        Ok(found): found
+        Err(error): panic("expected provider: {error}")
+
+fn expect_text(value: Result<String, String>) -> String:
+    match value:
+        Ok(found): found
+        Err(error): panic("expected text: {error}")
+
+main():
+    // Limits and validation.
+    let limit = provider::max_text_length()
+    assert(limit > 0, "positive limit")
+    assert(provider::default_max_entries() > 0, "positive default history")
+    match provider::validate_text("short"):
+        Ok(found): assert(found == "short", "short text accepted")
+        Err(error): panic("short text must be accepted: {error}")
+
+    // Build an over-limit string by doubling, then a within-limit one the same
+    // way (cheap: a handful of concatenations, no per-character slicing).
+    var big = "x"
+    while big.length <= limit:
+        big = big + big
+    match provider::validate_text(big):
+        Ok(_): panic("oversized text must be refused")
+        Err(_): assert(true, "oversized text refused")
+    var small = "x"
+    while small.length * 2 <= limit:
+        small = small + small
+    match provider::validate_text(small):
+        Ok(found): assert(found.length == small.length, "within-limit text accepted")
+        Err(error): panic("within-limit text must be accepted: {error}")
+
+    // An empty provider cannot be read.
+    var clip = provider::test_provider()
+    assert(clip.max_entries == provider::default_max_entries(), "default bound")
+    match provider::read(clip):
+        Ok(_): panic("empty clipboard must not read")
+        Err(error): assert(error == "clipboard is empty", "empty read error")
+
+    // Writes replace contents and prepend history.
+    clip = expect_provider(provider::write(clip, "one"))
+    assert(clip.contents == "one", "written contents")
+    assert(expect_text(provider::read(clip)) == "one", "read written text")
+    var entries: [String] = provider::history(clip)
+    assert(entries.length == 1, "one history entry")
+    assert(entries[0] == "one", "history head")
+
+    // Consecutive identical writes are deduplicated.
+    clip = expect_provider(provider::write(clip, "one"))
+    entries = provider::history(clip)
+    assert(entries.length == 1, "duplicate write keeps one entry")
+
+    clip = expect_provider(provider::write(clip, "two"))
+    clip = expect_provider(provider::write(clip, "three"))
+    entries = provider::history(clip)
+    assert(entries.length == 3, "three history entries")
+    assert(entries[0] == "three", "most recent first")
+    assert(entries[1] == "two", "history order")
+    assert(entries[2] == "one", "history tail")
+
+    // The history bound drops the oldest entries.
+    let bounded = expect_provider(provider::with_max_entries(clip, 2))
+    assert(provider::history(bounded).length == 2, "bounded history")
+    let after_bound = expect_provider(provider::write(bounded, "four"))
+    let after_entries = provider::history(after_bound)
+    assert(after_entries.length == 2, "bound holds after write")
+    assert(after_entries[0] == "four", "new head")
+    assert(after_entries[1] == "three", "oldest dropped")
+
+    let no_history = expect_provider(provider::with_max_entries(clip, 0))
+    let silent_write = expect_provider(provider::write(no_history, "ignored"))
+    assert(provider::history(silent_write).length == 0, "zero bound keeps nothing")
+    assert(silent_write.contents == "ignored", "contents still update")
+
+    match provider::with_max_entries(clip, -1):
+        Ok(_): panic("negative bound must fail")
+        Err(_): assert(true, "negative bound refused")
+
+    // Clearing keeps history but empties contents.
+    let cleared = provider::clear(clip)
+    assert(cleared.contents == "", "cleared contents")
+    assert(provider::history(cleared).length == 3, "clear keeps history")
+    match provider::read(cleared):
+        Ok(_): panic("cleared clipboard must not read")
+        Err(error): assert(error == "clipboard is empty", "cleared read error")
+
+    // Unavailable providers refuse with the recorded reason.
+    let blocked = provider::unavailable_provider("no clipboard service")
+    match provider::read(blocked):
+        Ok(_): panic("blocked read must fail")
+        Err(error): assert(error == "clipboard read is not permitted: no clipboard service", "blocked read reason")
+    let blocked_write = provider::unavailable_provider("no clipboard service")
+    match provider::write(blocked_write, "x"):
+        Ok(_): panic("blocked write must fail")
+        Err(error): assert(error == "clipboard write is not permitted: no clipboard service", "blocked write reason")
+
+    let silent = provider::unavailable_provider("")
+    match provider::read(silent):
+        Ok(_): panic("silent read must fail")
+        Err(error): assert(error == "clipboard read is not permitted on this platform", "default read reason")
+
+    // Stable diagnostic text.
+    let fresh = provider::test_provider()
+    assert(provider::describe_provider(fresh) == "clipboard available (read,write) contents:0 history:0 max:8", "fresh describe")
+    assert(provider::describe_provider(clip) == "clipboard available (read,write) contents:5 history:3 max:8", "used describe")
