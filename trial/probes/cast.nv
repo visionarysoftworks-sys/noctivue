@@ -1,0 +1,4 @@
+main():
+    let number = 7
+    let address = number as Int
+    println("{address}")

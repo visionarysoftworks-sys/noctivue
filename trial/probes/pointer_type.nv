@@ -1,0 +1,4 @@
+extern "C" fn write(handle: Int, buffer: *const Char, length: Int) -> Int
+
+main():
+    println("pointer type in extern signature parsed")

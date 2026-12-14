@@ -1,0 +1,4 @@
+export extern "C" fn trial_hook(value: Int) -> Int
+
+main():
+    println("export extern parsed")

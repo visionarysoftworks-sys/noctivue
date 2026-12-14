@@ -1,0 +1,4 @@
+extern "C" fn get_std_handle(kind: Int) -> Int
+
+main():
+    println("extern declaration parsed")

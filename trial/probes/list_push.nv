@@ -1,0 +1,4 @@
+main():
+    var values = [1, 2]
+    values.push(3)
+    println("{values.length}")

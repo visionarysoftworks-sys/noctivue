@@ -1,0 +1,3 @@
+main():
+    unsafe:
+        println("unsafe block parsed")

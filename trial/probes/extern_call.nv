@@ -1,0 +1,6 @@
+extern "C" fn GetStdHandle(kind: Int) -> Int
+
+main():
+    unsafe:
+        let handle = GetStdHandle(-11)
+        println("{handle}")

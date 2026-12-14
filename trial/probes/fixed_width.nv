@@ -1,0 +1,5 @@
+main():
+    let small: UInt8 = 255
+    let signed: Int32 = -3
+    let wide: UInt = 7
+    println("{small} {signed} {wide}")

@@ -1,0 +1,8 @@
+#[repr(C)]
+struct Header:
+    length: Int
+    kind: UInt8
+
+main():
+    let header = Header { length: 4, kind: 2 }
+    println("{header.length} {header.kind}")
