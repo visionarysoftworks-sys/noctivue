@@ -73,19 +73,49 @@ pub(crate) fn shared_target_dir() -> PathBuf {
         .unwrap_or_else(|| std::env::temp_dir().join("noctivue-target-cache"))
 }
 
-/// Absolute path to the `runtime-native` crate source, baked at compile
-/// time from this crate's manifest location. `canonicalize` normalizes the
-/// `..` for the generated TOML (a literal `../` inside the temp crate's
-/// manifest would resolve against the TEMP dir, not here — the classic
-/// mistake; absolutize at the source).
+/// Directory holding the `runtime-native` crate source used to link native
+/// builds.
+///
+/// Resolution order:
+///   1. `NOCT_RUNTIME_NATIVE` - explicit override.
+///   2. `<exe_dir>/../lib/noctivue/runtime-native` - the installed SDK layout.
+///   3. `CARGO_MANIFEST_DIR/../runtime-native` - a source checkout (baked at
+///      compile time; the only option during development).
+///
+/// The old implementation only had (3), so a copied SDK still linked against
+/// the build machine's checkout.
+fn resolve_runtime_native(
+    override_dir: Option<PathBuf>,
+    exe_dir: Option<&Path>,
+    dev_dir: PathBuf,
+) -> PathBuf {
+    if let Some(dir) = override_dir {
+        return dir;
+    }
+    if let Some(exe_dir) = exe_dir {
+        let candidate = exe_dir
+            .join("..")
+            .join("lib")
+            .join("noctivue")
+            .join("runtime-native");
+        if candidate.is_dir() {
+            return candidate;
+        }
+    }
+    dev_dir
+}
+
 fn runtime_native_dir() -> PathBuf {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+    let override_dir = std::env::var_os("NOCT_RUNTIME_NATIVE")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from);
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf));
+    let dev_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")
         .join("runtime-native");
-    match dir.canonicalize() {
-        Ok(abs) => abs,
-        Err(_) => dir,
-    }
+    resolve_runtime_native(override_dir, exe_dir.as_deref(), dev_dir)
 }
 
 fn usage() {
@@ -2227,6 +2257,38 @@ fn write_shim(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn runtime_native_dir_prefers_the_sdk_then_the_override() {
+        let root = std::env::temp_dir().join(format!(
+            "noct-runtime-native-resolve-{}",
+            std::process::id()
+        ));
+        let exe_dir = root.join("sdk").join("bin");
+        let sdk_runtime = root
+            .join("sdk")
+            .join("lib")
+            .join("noctivue")
+            .join("runtime-native");
+        std::fs::create_dir_all(&sdk_runtime).unwrap();
+        let dev = root.join("dev").join("runtime-native");
+
+        assert_eq!(
+            resolve_runtime_native(None, Some(&exe_dir), dev.clone()),
+            exe_dir
+                .join("..")
+                .join("lib")
+                .join("noctivue")
+                .join("runtime-native")
+        );
+        assert_eq!(
+            resolve_runtime_native(Some(sdk_runtime.clone()), Some(&exe_dir), dev.clone()),
+            sdk_runtime
+        );
+        assert_eq!(resolve_runtime_native(None, None, dev.clone()), dev);
+
+        std::fs::remove_dir_all(&root).ok();
+    }
 
     #[test]
     fn native_object_extension_uses_the_requested_target() {

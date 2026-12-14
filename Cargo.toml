@@ -12,8 +12,10 @@ members = [
 [workspace.package]
 version = "0.0.1"
 edition = "2021"
-authors = ["Noctivue Contributor"]
+authors = ["Noctivue Contributors"]
 license = "MIT"
+repository = "https://github.com/visionarysoftworks-sys/noctivue"
+homepage = "https://noctivue-docs.netlify.app"
 
 # Root package — hosts the workspace-level integration test.
 [package]
@@ -23,6 +25,7 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 description = "Noctivue language workspace root"
+readme = "README.md"
 
 [dependencies]
 compiler = { path = "compiler" }

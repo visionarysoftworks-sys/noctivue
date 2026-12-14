@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
 description = "Noctivue native-mode runtime: allocation, I/O, and trap facilities called from Cranelift-compiled code via extern \"C\""
 
 [lib]

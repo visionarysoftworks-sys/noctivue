@@ -82,7 +82,7 @@ if (-not (Test-Path $stdlibPath -PathType Container)) {
 $stageName = "noctivue-$Version-$Target"
 $stage = Join-Path $outPath $stageName
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
-foreach ($dir in @('bin', 'lib\noctivue\stdlib', 'share\noctivue\docs', 'share\noctivue\templates')) {
+foreach ($dir in @('bin', 'lib\noctivue\stdlib', 'lib\noctivue\runtime-native', 'share\noctivue\docs', 'share\noctivue\templates')) {
     New-Item -ItemType Directory -Force -Path (Join-Path $stage $dir) | Out-Null
 }
 
@@ -90,6 +90,9 @@ Write-Host "staging $stageName"
 Copy-Item $noct (Join-Path $stage 'bin')
 Copy-Item $lsp (Join-Path $stage 'bin')
 Copy-Item (Join-Path $stdlibPath '*') (Join-Path $stage 'lib\noctivue\stdlib') -Recurse -Force
+# `noct build` compiles the runtime as a path dependency; the SDK ships its
+# source so native builds work outside a development checkout.
+Copy-Item (Join-Path $root 'runtime-native') (Join-Path $stage 'lib\noctivue\runtime-native') -Recurse -Force
 Copy-Item (Join-Path $root 'LICENSE') $stage
 Copy-Item (Join-Path $root 'README.md') $stage
 
@@ -113,6 +116,7 @@ $manifest = [ordered]@{
     layout     = [ordered]@{
         bin       = 'bin'
         stdlib    = 'lib/noctivue/stdlib'
+        runtime   = 'lib/noctivue/runtime-native'
         templates = 'share/noctivue/templates'
         docs      = 'share/noctivue/docs'
     }

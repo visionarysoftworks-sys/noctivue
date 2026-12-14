@@ -12,6 +12,7 @@ noctivue-<version>-<target>/
 ├── bin/noct.exe
 ├── bin/noctivue-lsp.exe
 ├── lib/noctivue/stdlib/
+├── lib/noctivue/runtime-native/  # source compiled by `noct build`
 ├── share/noctivue/docs/          # when a docs build is supplied
 ├── share/noctivue/templates/     # when a templates directory is supplied
 ├── LICENSE
@@ -55,5 +56,7 @@ Parameters:
   produce the same archive bytes. Verify with `Get-FileHash` on two runs.
 - Libraries are not bundled (D2); the SDK ships the stdlib and fetches
   first-party libraries from the signed registry.
+- `runtime-native` source is bundled because `noct build` links it as a path
+  dependency. Native builds still require `cargo` and a C linker on the host.
 - `sdk.json` is the machine-readable manifest; `noct sdk info` will read it
   once that command exists (S3).
