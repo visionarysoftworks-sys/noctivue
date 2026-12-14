@@ -7,7 +7,7 @@ COPY . .
 RUN cargo build --release -p noct-cli \
     && mkdir -p /stage/bin /stage/lib /stage/app \
     && cp target/release/noct /stage/bin/noct \
-    && cp -R stdlib /stage/lib/stdlib \
+    && cp -R stdlib /stage/lib/noctivue/stdlib \
     && cp -R examples/reference-crud/. /stage/app/
 
 FROM debian:bookworm-slim
@@ -22,21 +22,21 @@ WORKDIR /opt/noctivue/app
 # Health/readiness is GET /health; metrics are GET /metrics.
 EXPOSE 18080
 CMD ["/opt/noctivue/bin/noct", "run", \
-     "../lib/stdlib/core/convert.nv", \
-     "../lib/stdlib/core/compare.nv", \
-     "../lib/stdlib/option/option.nv", \
-     "../lib/stdlib/result/result.nv", \
-     "../lib/stdlib/strings/string.nv", \
-     "../lib/stdlib/strings/format.nv", \
-     "../lib/stdlib/testing/assertions.nv", \
-     "../lib/stdlib/net/http/request.nv", \
-     "../lib/stdlib/net/http/response.nv", \
-     "../lib/stdlib/net/http/client.nv", \
-     "../lib/stdlib/net/http/server.nv", \
-     "../lib/stdlib/db/sqlite.nv", \
-     "../lib/stdlib/db/pool.nv", \
-     "../lib/stdlib/observability/correlation.nv", \
-     "../lib/stdlib/observability/metrics.nv", \
-     "../lib/stdlib/observability/tracing.nv", \
-     "../lib/stdlib/env/variables.nv", \
+     "../lib/noctivue/stdlib/core/convert.nv", \
+     "../lib/noctivue/stdlib/core/compare.nv", \
+     "../lib/noctivue/stdlib/option/option.nv", \
+     "../lib/noctivue/stdlib/result/result.nv", \
+     "../lib/noctivue/stdlib/strings/string.nv", \
+     "../lib/noctivue/stdlib/strings/format.nv", \
+     "../lib/noctivue/stdlib/testing/assertions.nv", \
+     "../lib/noctivue/stdlib/net/http/request.nv", \
+     "../lib/noctivue/stdlib/net/http/response.nv", \
+     "../lib/noctivue/stdlib/net/http/client.nv", \
+     "../lib/noctivue/stdlib/net/http/server.nv", \
+     "../lib/noctivue/stdlib/db/sqlite.nv", \
+     "../lib/noctivue/stdlib/db/pool.nv", \
+     "../lib/noctivue/stdlib/observability/correlation.nv", \
+     "../lib/noctivue/stdlib/observability/metrics.nv", \
+     "../lib/noctivue/stdlib/observability/tracing.nv", \
+     "../lib/noctivue/stdlib/env/variables.nv", \
      "lib/main.nv"]
