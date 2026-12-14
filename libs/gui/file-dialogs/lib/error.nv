@@ -1,0 +1,56 @@
+//! Explicit file dialog failures.
+//!
+//! `FileDialogErrorKind` separates the situations a caller handles
+//! differently: the platform cannot present a picker (`DialogUnsupported`),
+//! the user dismissed it (`DialogCancelled`), the request or result was
+//! malformed (`DialogInvalid`), or an attached adapter failed at the platform
+//! boundary (`DialogPlatform`).
+//!
+//! The variants are prefixed because Noctivue merges enum variants from every
+//! imported module into one flat namespace; a bare `Cancelled` would shadow
+//! (or be shadowed by) unrelated event enums in a program that links them.
+
+/// What went wrong, in the categories a caller handles differently.
+export enum FileDialogErrorKind:
+    DialogUnsupported()
+    DialogCancelled()
+    DialogInvalid()
+    DialogPlatform()
+
+/// A categorized failure with a human-readable message.
+export struct FileDialogError:
+    kind: FileDialogErrorKind
+    message: String
+
+/// The platform has no picker, or the adapter denied it.
+export fn unsupported_error(message: String) -> FileDialogError:
+    FileDialogError { kind: DialogUnsupported, message: message }
+
+/// The user dismissed the dialog.
+export fn cancelled_error() -> FileDialogError:
+    FileDialogError { kind: DialogCancelled, message: "file dialog was cancelled" }
+
+/// The request or result is malformed.
+export fn invalid_error(message: String) -> FileDialogError:
+    FileDialogError { kind: DialogInvalid, message: message }
+
+/// The adapter failed at the platform boundary.
+export fn platform_error(message: String) -> FileDialogError:
+    FileDialogError { kind: DialogPlatform, message: message }
+
+/// Stable kind name: `unsupported`, `cancelled`, `invalid`, or `platform`.
+export fn error_kind_name(kind: FileDialogErrorKind) -> String:
+    match kind:
+        DialogUnsupported: "unsupported"
+        DialogCancelled: "cancelled"
+        DialogInvalid: "invalid"
+        DialogPlatform: "platform"
+
+/// Stable one-line description: `unsupported: no picker on this platform`.
+export fn describe_error(value: FileDialogError) -> String:
+    let name = error_kind_name(value.kind)
+    name + ": " + value.message
+
+/// Whether the error is a user cancellation rather than a failure.
+export fn is_cancelled(value: FileDialogError) -> Bool:
+    value.kind == DialogCancelled

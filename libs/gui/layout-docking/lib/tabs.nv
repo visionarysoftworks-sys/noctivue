@@ -1,0 +1,170 @@
+//! Tab lifecycle for dock nodes: activate, add, and close.
+//!
+//! Every operation returns a new layout and rejects a missing node, an
+//! out-of-range tab index, or a duplicate/empty tab name with a specific
+//! message. Closing the last tab of a node removes the node, and closing the
+//! active tab activates the neighbour that took its place.
+
+import layout
+import node
+
+/// Replace one node in a list, keeping the order.
+fn replace_at(nodes: [node::DockNode], position: Int, entry: node::DockNode) -> [node::DockNode]:
+    var updated: [node::DockNode] = []
+    var cursor = 0
+    while cursor < position:
+        updated = list_append_builtin(updated, nodes[cursor])
+        cursor = cursor + 1
+    updated = list_append_builtin(updated, entry)
+    cursor = position + 1
+    while cursor < nodes.length:
+        updated = list_append_builtin(updated, nodes[cursor])
+        cursor = cursor + 1
+    updated
+
+/// Index of the node with `id`, or -1.
+fn position_of(nodes: [node::DockNode], id: String) -> Int:
+    var position = 0 - 1
+    var index = 0
+    while index < nodes.length:
+        if nodes[index].id == id:
+            position = index
+        index = index + 1
+    position
+
+/// Make tab `index` the active tab of node `id`.
+export fn activate_tab(entry_layout: layout::DockLayout, id: String, index: Int) -> Result<layout::DockLayout, String>:
+    match layout::require_layout(entry_layout):
+        Err(error): Err(error)
+        Ok(checked):
+            let position = position_of(checked.nodes, id)
+            if position < 0:
+                Err("dock node `{id}` does not exist")
+            else:
+                let current = checked.nodes[position]
+                if index < 0 || index >= current.tabs.length:
+                    Err("dock tab index {index} is out of range")
+                else:
+                    let updated = node::DockNode {
+                        id: current.id,
+                        side: current.side,
+                        ratio: current.ratio,
+                        min_extent: current.min_extent,
+                        visible: current.visible,
+                        tabs: current.tabs,
+                        active_tab: index,
+                    }
+                    let nodes = replace_at(checked.nodes, position, updated)
+                    let next = layout::DockLayout { nodes: nodes, focused: checked.focused }
+                    Ok(next)
+
+/// Append a tab to node `id`. The new tab becomes active when it is the only
+/// tab; otherwise the active tab is unchanged.
+export fn add_tab(entry_layout: layout::DockLayout, id: String, tab: String) -> Result<layout::DockLayout, String>:
+    match layout::require_layout(entry_layout):
+        Err(error): Err(error)
+        Ok(checked):
+            let position = position_of(checked.nodes, id)
+            if position < 0:
+                Err("dock node `{id}` does not exist")
+            else:
+                if tab == "":
+                    Err("dock tab name must not be empty")
+                else:
+                    let current = checked.nodes[position]
+                    var duplicate = false
+                    var probe = 0
+                    while probe < current.tabs.length && !duplicate:
+                        if current.tabs[probe] == tab:
+                            duplicate = true
+                        probe = probe + 1
+                    if duplicate:
+                        Err("dock tab `{tab}` already exists on `{id}`")
+                    else:
+                        var next_tabs: [String] = []
+                        var cursor = 0
+                        while cursor < current.tabs.length:
+                            next_tabs = list_append_builtin(next_tabs, current.tabs[cursor])
+                            cursor = cursor + 1
+                        next_tabs = list_append_builtin(next_tabs, tab)
+                        var next_active = current.active_tab
+                        if next_tabs.length == 1:
+                            next_active = 0
+                        let updated = node::DockNode {
+                            id: current.id,
+                            side: current.side,
+                            ratio: current.ratio,
+                            min_extent: current.min_extent,
+                            visible: current.visible,
+                            tabs: next_tabs,
+                            active_tab: next_active,
+                        }
+                        let nodes = replace_at(checked.nodes, position, updated)
+                        let next = layout::DockLayout { nodes: nodes, focused: checked.focused }
+                        Ok(next)
+
+/// Close tab `index` of node `id`.
+///
+/// Closing the last remaining tab removes the node (and clears the focus when
+/// it pointed at that node). Closing the active tab keeps the active index in
+/// range by clamping to the new last tab.
+export fn close_tab(entry_layout: layout::DockLayout, id: String, index: Int) -> Result<layout::DockLayout, String>:
+    match layout::require_layout(entry_layout):
+        Err(error): Err(error)
+        Ok(checked):
+            let position = position_of(checked.nodes, id)
+            if position < 0:
+                Err("dock node `{id}` does not exist")
+            else:
+                let current = checked.nodes[position]
+                if index < 0 || index >= current.tabs.length:
+                    Err("dock tab index {index} is out of range")
+                else:
+                    var next_tabs: [String] = []
+                    var cursor = 0
+                    while cursor < current.tabs.length:
+                        if cursor != index:
+                            next_tabs = list_append_builtin(next_tabs, current.tabs[cursor])
+                        cursor = cursor + 1
+                    var focus = checked.focused
+                    if next_tabs.length == 0:
+                        if focus == id:
+                            focus = ""
+                        var kept: [node::DockNode] = []
+                        var walker = 0
+                        while walker < checked.nodes.length:
+                            if walker != position:
+                                kept = list_append_builtin(kept, checked.nodes[walker])
+                            walker = walker + 1
+                        let emptied = layout::DockLayout { nodes: kept, focused: focus }
+                        Ok(emptied)
+                    else:
+                        var next_active = current.active_tab
+                        if index < current.active_tab:
+                            next_active = current.active_tab - 1
+                        else:
+                            if index == current.active_tab:
+                                if next_active >= next_tabs.length:
+                                    next_active = next_tabs.length - 1
+                        let updated = node::DockNode {
+                            id: current.id,
+                            side: current.side,
+                            ratio: current.ratio,
+                            min_extent: current.min_extent,
+                            visible: current.visible,
+                            tabs: next_tabs,
+                            active_tab: next_active,
+                        }
+                        let nodes = replace_at(checked.nodes, position, updated)
+                        let next = layout::DockLayout { nodes: nodes, focused: focus }
+                        Ok(next)
+
+/// Name of the active tab of node `id`.
+export fn active_tab_name(entry_layout: layout::DockLayout, id: String) -> Result<String, String>:
+    match layout::find_node(entry_layout, id):
+        None: Err("dock node `{id}` does not exist")
+        Some(entry):
+            if entry.active_tab < 0 || entry.active_tab >= entry.tabs.length:
+                Err("dock node `{id}` has an out-of-range active tab")
+            else:
+                Ok(entry.tabs[entry.active_tab])

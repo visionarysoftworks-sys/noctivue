@@ -1,0 +1,113 @@
+//! Overflow contract: exact fit, one-slot-short, too narrow, disabled overflow,
+//! invalid widths and overflow-safe arithmetic.
+
+import item
+import layout
+import toolbar
+
+fn expect_item(value: Result<item::ToolbarItem, String>) -> item::ToolbarItem:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected item: {e}")
+
+fn expect_toolbar(value: Result<toolbar::Toolbar, String>) -> toolbar::Toolbar:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected toolbar: {e}")
+
+fn expect_layout(value: Result<layout::ToolbarLayout, String>) -> layout::ToolbarLayout:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected layout: {e}")
+
+fn expect_layout_error(value: Result<layout::ToolbarLayout, String>) -> String:
+    match value:
+        Ok(_): panic("expected an error")
+        Err(e): e
+
+fn row() -> toolbar::Toolbar:
+    var bar = toolbar::empty_toolbar()
+    bar = expect_toolbar(toolbar::add_item(bar, expect_item(item::toolbar_button("a", "A", ""))))
+    bar = expect_toolbar(toolbar::add_item(bar, expect_item(item::toolbar_button("b", "B", ""))))
+    bar = expect_toolbar(toolbar::add_item(bar, expect_item(item::toolbar_button("c", "C", ""))))
+    bar
+
+fn max_int() -> Int:
+    9223372036854775807
+
+main():
+    // Exact fit: no indicator, nothing hidden.
+    let exact = expect_layout(layout::layout(row(), 30, 10))
+    assert(!exact.has_overflow, "exact fit is not overflow")
+    assert(exact.visible.length == 3, "exact fit shows all")
+    assert(exact.overflowed.length == 0, "exact fit hides none")
+
+    // One slot short: the indicator takes the last visible slot.
+    let short = expect_layout(layout::layout(row(), 20, 10))
+    assert(short.has_overflow, "one short overflows")
+    assert(short.visible.length == 2, "one item plus indicator")
+    assert(short.visible[0] == "a", "first item visible")
+    assert(short.visible[1] == "more", "indicator last")
+    assert(short.overflowed.length == 2, "two overflowed")
+    assert(short.overflowed[0] == "b", "overflow order")
+    assert(short.overflowed[1] == "c", "overflow order")
+
+    // Exactly one slot: only the indicator fits.
+    let indicator_only = expect_layout(layout::layout(row(), 10, 10))
+    assert(indicator_only.has_overflow, "indicator only overflows")
+    assert(indicator_only.visible.length == 1, "only indicator")
+    assert(indicator_only.visible[0] == "more", "indicator id")
+    assert(indicator_only.overflowed.length == 3, "everything else overflows")
+
+    // Too narrow: not even the indicator fits.
+    assert(
+        expect_layout_error(layout::layout(row(), 5, 10)) == "toolbar is too narrow for the overflow indicator",
+        "too narrow",
+    )
+
+    // Overflow disabled is an explicit error, never silent truncation.
+    let fixed = toolbar::set_overflow(row(), false)
+    assert(
+        expect_layout_error(layout::layout(fixed, 20, 10)) == "toolbar does not fit and overflow is disabled",
+        "overflow disabled",
+    )
+    let fixed_exact = expect_layout(layout::layout(toolbar::set_overflow(row(), false), 30, 10))
+    assert(!fixed_exact.has_overflow, "disabled overflow still allows exact fit")
+
+    // Width validation.
+    assert(
+        expect_layout_error(layout::layout(row(), 0 - 1, 10)) == "toolbar available width must be non-negative",
+        "negative width",
+    )
+    assert(expect_layout_error(layout::layout(row(), 10, 0)) == "toolbar item width must be positive", "zero item width")
+    assert(expect_layout_error(layout::layout(row(), 10, 0 - 5)) == "toolbar item width must be positive", "negative item width")
+
+    // An empty toolbar fits anywhere, even at zero width.
+    let empty = expect_layout(layout::layout(toolbar::empty_toolbar(), 0, 10))
+    assert(empty.visible.length == 0, "empty visible")
+    assert(empty.overflowed.length == 0, "empty overflowed")
+    assert(!empty.has_overflow, "empty has no overflow")
+
+    // Overflow-safe arithmetic: slot counts, never slot * width.
+    let huge = expect_layout(layout::layout(row(), max_int(), 1))
+    assert(!huge.has_overflow, "huge width fits everything")
+    assert(huge.visible.length == 3, "huge width shows all")
+    let one_slot = expect_layout(layout::layout(row(), max_int(), max_int()))
+    assert(one_slot.has_overflow, "one slot overflows")
+    assert(one_slot.visible[0] == "more", "one slot is the indicator")
+
+    // Stable description.
+    assert(
+        layout::layout_describe(short) == "visible=[a,more],overflowed=[b,c],has_overflow=true",
+        "layout describe",
+    )
+
+    // Layout validates the toolbar it is given.
+    var entries: [item::ToolbarItem] = []
+    entries = list_append_builtin(entries, expect_item(item::toolbar_button("dup", "One", "")))
+    entries = list_append_builtin(entries, expect_item(item::toolbar_button("dup", "Two", "")))
+    let repeated = toolbar::Toolbar { items: entries, active_id: "", overflow: true }
+    assert(
+        expect_layout_error(layout::layout(repeated, 100, 10)) == "toolbar has a duplicate item id `dup`",
+        "layout validates ids",
+    )

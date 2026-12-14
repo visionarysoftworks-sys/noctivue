@@ -1,0 +1,38 @@
+//! Modal focus scope: modal while open, plain root scope while closed, and
+//! stack entry.
+
+import kind
+import gui_focus_management::scope
+import gui_widget_core::identity
+import modal
+import state
+
+fn expect_dialog(result: Result<state::DialogState, String>) -> state::DialogState:
+    match result:
+        Ok(entry): entry
+        Err(e): panic("expected dialog: {e}")
+
+main():
+    let dialog_id = identity::root_id()
+    let closed = expect_dialog(state::dialog(kind::Info, "Info", "Message"))
+
+    let closed_scope = modal::dialog_scope(closed, dialog_id)
+    assert(!closed_scope.modal, "closed scope is not modal")
+    assert(identity::id_eq(closed_scope.root, dialog_id), "closed scope root kept")
+
+    let opened = expect_dialog(state::open_dialog(closed))
+    let open_scope = modal::dialog_scope(opened, dialog_id)
+    assert(open_scope.modal, "open scope is modal")
+    assert(identity::id_eq(open_scope.root, dialog_id), "open scope root kept")
+
+    let stack = modal::enter_dialog_scope(opened, scope::empty_scope_stack(), dialog_id)
+    assert(scope::scope_stack_depth(stack) == 1, "one scope on the stack")
+    assert(scope::scope_is_modal(stack), "the stack is modal")
+    match scope::active_scope(stack):
+        Some(active): assert(identity::id_eq(active.root, dialog_id), "active scope root")
+        None: panic("expected an active scope")
+
+    // Entering a second dialog scope nests it.
+    let nested = modal::enter_dialog_scope(opened, stack, dialog_id)
+    assert(scope::scope_stack_depth(nested) == 2, "nested scope depth")
+    assert(scope::scope_stack_depth(stack) == 1, "original stack untouched")

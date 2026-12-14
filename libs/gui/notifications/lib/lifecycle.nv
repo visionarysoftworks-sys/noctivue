@@ -1,0 +1,22 @@
+//! Queue reaction to normalized GUI events.
+//!
+//! Only window lifecycle events affect a notification queue: closing the
+//! owning window clears every notification, because a toast cannot outlive
+//! its window. Focus, blur, resize, pointer, keyboard, text, and widget
+//! attach/detach are deliberately no-ops here.
+
+import gui_event_routing::event as routing
+import queue
+
+/// Apply one normalized event. `WindowClosed` clears the queue but keeps the
+/// id counter and capacity; every other event returns the queue unchanged.
+export fn apply_event(value: queue::NotificationQueue, event_value: routing::Event) -> queue::NotificationQueue:
+    match routing::lifecycle_payload(event_value):
+        None: value
+        Some(payload):
+            if payload.kind == routing::WindowClosed:
+                queue::clear(value)
+            else:
+                value
+
+export *

@@ -1,0 +1,34 @@
+//! Host-window metadata: title, fixed decorated configuration, and size errors.
+
+import kind
+import gui_window_management::config
+import state
+import window
+
+fn expect_dialog(result: Result<state::DialogState, String>) -> state::DialogState:
+    match result:
+        Ok(entry): entry
+        Err(e): panic("expected dialog: {e}")
+
+fn expect_config(result: Result<config::WindowConfig, String>) -> config::WindowConfig:
+    match result:
+        Ok(entry): entry
+        Err(e): panic("expected config: {e}")
+
+main():
+    let opened = expect_dialog(state::dialog(kind::Warning, "Unsaved changes", "You have unsaved work."))
+    assert(window::dialog_window_title(opened) == "Unsaved changes", "window title is the dialog title")
+
+    let built = expect_config(window::dialog_window_config(opened, 320, 180))
+    assert(built.title == "Unsaved changes", "config title")
+    assert(!built.resizable, "dialog windows are fixed")
+    assert(built.decorations, "dialog windows are decorated")
+    assert(built.size.width == 320, "width kept")
+    assert(built.size.height == 180, "height kept")
+
+    match window::dialog_window_config(opened, 0, 180):
+        Ok(_): panic("zero width must fail")
+        Err(e): assert(e == "dialog window width must be positive", "width message")
+    match window::dialog_window_config(opened, 320, 0):
+        Ok(_): panic("zero height must fail")
+        Err(e): assert(e == "dialog window height must be positive", "height message")

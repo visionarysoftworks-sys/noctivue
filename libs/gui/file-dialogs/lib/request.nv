@@ -1,0 +1,158 @@
+//! Validated file dialog requests.
+//!
+//! A request is everything an adapter needs to present a picker: a title, a
+//! mode, optional filters, an optional starting directory, a multi-selection
+//! flag, and an optional default file name. Requests are immutable values;
+//! every builder returns a new one and re-validates the whole request.
+//!
+//! Cross-field rules are deliberate, not cosmetic:
+//! - a save dialog chooses exactly one destination, so `multiple` is rejected;
+//! - `default_name` suggests a file name, which only a save dialog has;
+//! - filter names are unique so a picker can label them unambiguously.
+
+import filter
+import mode
+import strings::string as string_api
+
+/// Everything an adapter needs to present a picker.
+export struct FileDialogRequest:
+    title: String
+    mode: FileDialogMode
+    filters: [FileFilter]
+    initial_dir: String
+    multiple: Bool
+    default_name: String
+
+fn no_filters() -> [FileFilter]:
+    let items: [FileFilter] = []
+    items
+
+/// A bare request: no filters, platform starting directory, one path, no
+/// suggested name.
+export fn dialog_request(title: String, mode_value: FileDialogMode) -> FileDialogRequest:
+    FileDialogRequest {
+        title: title,
+        mode: mode_value,
+        filters: no_filters(),
+        initial_dir: "",
+        multiple: false,
+        default_name: "",
+    }
+
+/// A request that opens one existing file.
+export fn open_file_request(title: String) -> FileDialogRequest:
+    dialog_request(title, mode::OpenFile)
+
+/// A request that chooses one destination file.
+export fn save_file_request(title: String) -> FileDialogRequest:
+    dialog_request(title, mode::SaveFile)
+
+/// A request that opens one folder.
+export fn open_folder_request(title: String) -> FileDialogRequest:
+    dialog_request(title, mode::OpenFolder)
+
+fn name_seen(items: [String], candidate: String) -> Bool:
+    var found = false
+    for item in items:
+        if item == candidate:
+            found = true
+    found
+
+/// Re-check a hand-built request.
+export fn validate_request(value: FileDialogRequest) -> Result<FileDialogRequest, String>:
+    if string_api::string_len(value.title) == 0:
+        Err("file dialog title must not be empty")
+    else:
+        let mode_value = value.mode
+        let is_save = mode_value == mode::SaveFile
+        if is_save && value.multiple:
+            Err("a save file dialog cannot choose multiple paths")
+        else:
+            if !is_save && value.default_name != "":
+                Err("a default file name is only valid for a save file dialog")
+            else:
+                var seen_names: [String] = []
+                for item in value.filters:
+                    let checked = filter::validate_filter(item)
+                    match checked:
+                        Err(problem):
+                            return Err(problem)
+                        Ok(valid):
+                            if name_seen(seen_names, valid.name):
+                                return Err("file filter name `{valid.name}` is duplicated")
+                            seen_names = list_append_builtin(seen_names, valid.name)
+                Ok(value)
+
+/// Append one filter and re-validate (a duplicate name is rejected).
+export fn with_filter(value: FileDialogRequest, extra: FileFilter) -> Result<FileDialogRequest, String>:
+    let filters = list_append_builtin(value.filters, extra)
+    let next = FileDialogRequest {
+        title: value.title,
+        mode: value.mode,
+        filters: filters,
+        initial_dir: value.initial_dir,
+        multiple: value.multiple,
+        default_name: value.default_name,
+    }
+    validate_request(next)
+
+/// Replace the filter list and re-validate.
+export fn with_filters(value: FileDialogRequest, filters: [FileFilter]) -> Result<FileDialogRequest, String>:
+    let next = FileDialogRequest {
+        title: value.title,
+        mode: value.mode,
+        filters: filters,
+        initial_dir: value.initial_dir,
+        multiple: value.multiple,
+        default_name: value.default_name,
+    }
+    validate_request(next)
+
+/// Set the starting directory; empty means the platform default.
+export fn with_initial_dir(value: FileDialogRequest, directory: String) -> FileDialogRequest:
+    FileDialogRequest {
+        title: value.title,
+        mode: value.mode,
+        filters: value.filters,
+        initial_dir: directory,
+        multiple: value.multiple,
+        default_name: value.default_name,
+    }
+
+/// Allow or forbid several paths; a save dialog rejects `true`.
+export fn with_multiple(value: FileDialogRequest, multiple: Bool) -> Result<FileDialogRequest, String>:
+    let next = FileDialogRequest {
+        title: value.title,
+        mode: value.mode,
+        filters: value.filters,
+        initial_dir: value.initial_dir,
+        multiple: multiple,
+        default_name: value.default_name,
+    }
+    validate_request(next)
+
+/// Suggest a file name; empty clears it. Only a save dialog accepts one.
+export fn with_default_name(value: FileDialogRequest, name: String) -> Result<FileDialogRequest, String>:
+    let next = FileDialogRequest {
+        title: value.title,
+        mode: value.mode,
+        filters: value.filters,
+        initial_dir: value.initial_dir,
+        multiple: value.multiple,
+        default_name: name,
+    }
+    validate_request(next)
+
+/// Stable one-line description for logs and exact test assertions.
+export fn describe_request(value: FileDialogRequest) -> String:
+    let mode_text = mode::mode_name(value.mode)
+    var out = mode_text + " \"" + value.title + "\""
+    let filter_count = value.filters.length
+    out = out + " filters:" + "{filter_count}"
+    if value.multiple:
+        out = out + " multiple"
+    if value.initial_dir != "":
+        out = out + " dir:" + value.initial_dir
+    if value.default_name != "":
+        out = out + " name:" + value.default_name
+    out

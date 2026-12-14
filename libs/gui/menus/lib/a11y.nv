@@ -1,0 +1,37 @@
+//! Accessibility projection for a menu entry.
+//!
+//! The node is renderer-neutral: role `RoleMenuItem`, the entry label as the
+//! accessible name, and the state subset assistive technology cares about.
+//! A disabled entry stays in the tree but is reported as not focusable; a
+//! checked entry raises `checked`; a submenu raises `expanded`; a separator is
+//! named `separator` when it has no label.
+
+import gui_accessibility_tree::node
+import gui_accessibility_tree::role
+import gui_widget_core::identity
+import item
+
+/// Project a menu entry into an accessible node at widget id `id`.
+export fn to_accessible_node(entry: item::MenuItem, id: identity::WidgetId) -> node::AccessibleNode:
+    let kind = item::kind_name(entry.kind)
+    var name = entry.label
+    if kind == "separator" && name == "":
+        name = "separator"
+    var focusable = false
+    if entry.enabled && kind != "separator":
+        focusable = true
+    var expanded = false
+    if kind == "submenu":
+        expanded = true
+    let states = node::AccessibleStates {
+        enabled: entry.enabled,
+        visible: true,
+        focusable: focusable,
+        focused: false,
+        pressed: false,
+        checked: entry.checked,
+        expanded: expanded,
+        selected: false,
+        sensitive: false,
+    }
+    node::node(id, role::RoleMenuItem, name, "", states)

@@ -1,0 +1,70 @@
+//! Gesture recognition thresholds.
+//!
+//! Every field is a positive logical-pixel or millisecond bound. Validation is
+//! explicit so a hand-built configuration cannot silently disable a gesture:
+//! a zero or negative threshold is an error.
+
+/// Recognition thresholds in logical pixels and milliseconds.
+export struct GestureConfig:
+    tap_max_distance: Int
+    tap_max_ms: Int
+    long_press_min_ms: Int
+    pan_min_distance: Int
+    pinch_min_delta: Int
+
+/// The balanced defaults used by [`new_default_recognizer`](recognizer::new_default_recognizer):
+/// an 8 px / 300 ms tap, a 500 ms long press, a 10 px pan slop, and a 16 px
+/// pinch change.
+export fn default_config() -> GestureConfig:
+    GestureConfig {
+        tap_max_distance: 8,
+        tap_max_ms: 300,
+        long_press_min_ms: 500,
+        pan_min_distance: 10,
+        pinch_min_delta: 16,
+    }
+
+/// Validate a configuration: every threshold must be strictly positive.
+export fn validate_config(settings: GestureConfig) -> Result<GestureConfig, String>:
+    if settings.tap_max_distance <= 0:
+        Err("tap_max_distance must be positive")
+    else:
+        if settings.tap_max_ms <= 0:
+            Err("tap_max_ms must be positive")
+        else:
+            if settings.long_press_min_ms <= 0:
+                Err("long_press_min_ms must be positive")
+            else:
+                if settings.pan_min_distance <= 0:
+                    Err("pan_min_distance must be positive")
+                else:
+                    if settings.pinch_min_delta <= 0:
+                        Err("pinch_min_delta must be positive")
+                    else:
+                        Ok(settings)
+
+/// Build and validate a configuration in one step.
+export fn gesture_config(
+    tap_max_distance: Int,
+    tap_max_ms: Int,
+    long_press_min_ms: Int,
+    pan_min_distance: Int,
+    pinch_min_delta: Int,
+) -> Result<GestureConfig, String>:
+    let settings = GestureConfig {
+        tap_max_distance: tap_max_distance,
+        tap_max_ms: tap_max_ms,
+        long_press_min_ms: long_press_min_ms,
+        pan_min_distance: pan_min_distance,
+        pinch_min_delta: pinch_min_delta,
+    }
+    validate_config(settings)
+
+/// Stable field-complete description for logs and exact test assertions.
+export fn config_describe(settings: GestureConfig) -> String:
+    let tap_distance = "{settings.tap_max_distance}"
+    let tap_time = "{settings.tap_max_ms}"
+    let long_press = "{settings.long_press_min_ms}"
+    let pan = "{settings.pan_min_distance}"
+    let pinch = "{settings.pinch_min_delta}"
+    "gesture_config(tap_max_distance=" + tap_distance + ",tap_max_ms=" + tap_time + ",long_press_min_ms=" + long_press + ",pan_min_distance=" + pan + ",pinch_min_delta=" + pinch + ")"

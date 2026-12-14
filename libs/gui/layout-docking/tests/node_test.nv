@@ -1,0 +1,59 @@
+//! Node contract: validated construction, tab list rules, active index.
+
+import node
+import side
+
+fn expect_node(result: Result<node::DockNode, String>) -> node::DockNode:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected node: {e}")
+
+fn expect_err(result: Result<node::DockNode, String>, label: String):
+    match result:
+        Ok(_): panic("{label}: expected an error")
+        Err(e): assert(e.length > 0, "{label}: error message")
+
+main():
+    let entry = expect_node(node::dock_node("editor", side::Center, 500, 40, true, ["code", "preview"], 1))
+    assert(entry.id == "editor", "id kept")
+    assert(entry.ratio == 500, "ratio kept")
+    assert(entry.min_extent == 40, "minimum kept")
+    assert(entry.visible, "visible kept")
+    assert(entry.active_tab == 1, "active kept")
+    assert(node::valid_node(entry), "constructed node is valid")
+    assert(node::node_tab_count(entry) == 2, "tab count")
+    assert(node::node_has_tab(entry, "code"), "has code")
+    assert(!node::node_has_tab(entry, "terminal"), "does not have terminal")
+
+    expect_err(node::dock_node("", side::Left, 0, 0, true, ["a"], 0), "empty id")
+    expect_err(node::dock_node("a", side::Left, 0 - 1, 0, true, ["a"], 0), "negative ratio")
+    expect_err(node::dock_node("a", side::Left, 1001, 0, true, ["a"], 0), "ratio above 1000")
+    expect_err(node::dock_node("a", side::Left, 0, 0 - 1, true, ["a"], 0), "negative minimum")
+    let no_tabs: [String] = []
+    expect_err(node::dock_node("a", side::Left, 0, 0, true, no_tabs, 0), "no tabs")
+    expect_err(node::dock_node("a", side::Left, 0, 0, true, [""], 0), "empty tab")
+    expect_err(node::dock_node("a", side::Left, 0, 0, true, ["x", "x"], 0), "duplicate tabs")
+    expect_err(node::dock_node("a", side::Left, 0, 0, true, ["x"], 0 - 1), "negative active")
+    expect_err(node::dock_node("a", side::Left, 0, 0, true, ["x"], 1), "active out of range")
+
+    // A hand-built value that skipped the constructor is re-checked.
+    let broken = node::DockNode {
+        id: "a",
+        side: side::Left,
+        ratio: 2000,
+        min_extent: 0,
+        visible: true,
+        tabs: ["x"],
+        active_tab: 0,
+    }
+    assert(!node::valid_node(broken), "bad ratio is invalid")
+    let no_focus = node::DockNode {
+        id: "b",
+        side: side::Top,
+        ratio: 0,
+        min_extent: 0,
+        visible: false,
+        tabs: ["only"],
+        active_tab: 0,
+    }
+    assert(node::valid_node(no_focus), "hidden node is still valid")

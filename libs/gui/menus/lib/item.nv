@@ -1,0 +1,288 @@
+//! Menu items: the tree model and its validation.
+//!
+//! A menu item is plain data. `MenuItemKind` says what it is (`Item`,
+//! `Separator`, `Submenu`), and a submenu carries its nested entries in
+//! `children`. Nothing here assumes a renderer or a native menu handle.
+//!
+//! Validation is explicit and fails closed:
+//!
+//! - a non-separator needs a non-empty id and label;
+//! - a submenu needs at least one child;
+//! - a plain item and a separator must not have children;
+//! - non-empty ids are unique across the whole tree.
+//!
+//! [`menu_item`] validates one item and its subtree; [`validate_items`]
+//! validates a list and returns the checked entries as [`MenuItems`].
+
+export enum MenuItemKind:
+    Item()
+    Separator()
+    Submenu()
+
+export struct MenuItem:
+    id: String
+    label: String
+    kind: MenuItemKind
+    enabled: Bool
+    checked: Bool
+    children: [MenuItem]
+
+/// A validated menu entry list. Only [`validate_items`] constructs one, so a
+/// value of this type has passed the shape and uniqueness rules.
+export struct MenuItems:
+    entries: [MenuItem]
+
+/// A menu entry.
+export fn menu_entry(id: String, label: String, kind: MenuItemKind, enabled: Bool, checked: Bool, children: [MenuItem]) -> MenuItem:
+    MenuItem { id: id, label: label, kind: kind, enabled: enabled, checked: checked, children: children }
+
+/// Stable lower-case kind name: `item`, `separator`, or `submenu`.
+export fn kind_name(kind: MenuItemKind) -> String:
+    match kind:
+        Item: "item"
+        Separator: "separator"
+        Submenu: "submenu"
+
+/// Parse a kind name produced by [`kind_name`]; unknown names are errors.
+export fn kind_from_name(name: String) -> Result<MenuItemKind, String>:
+    if name == "item":
+        Ok(Item)
+    else:
+        if name == "separator":
+            Ok(Separator)
+        else:
+            if name == "submenu":
+                Ok(Submenu)
+            else:
+                Err("unknown menu item kind `{name}`")
+
+/// A plain activatable entry.
+export fn item(id: String, label: String) -> MenuItem:
+    MenuItem { id: id, label: label, kind: Item, enabled: true, checked: false, children: [] }
+
+/// A checkable entry with an explicit checked flag.
+export fn check_item(id: String, label: String, checked: Bool) -> MenuItem:
+    MenuItem { id: id, label: label, kind: Item, enabled: true, checked: checked, children: [] }
+
+/// A submenu entry with nested children.
+export fn submenu_item(id: String, label: String, children: [MenuItem]) -> MenuItem:
+    MenuItem { id: id, label: label, kind: Submenu, enabled: true, checked: false, children: children }
+
+/// A non-activatable separator. Its id and label are empty and it is disabled
+/// by construction.
+export fn separator() -> MenuItem:
+    MenuItem { id: "", label: "", kind: Separator, enabled: false, checked: false, children: [] }
+
+/// Replace the enabled flag; children and the checked flag are preserved.
+export fn with_enabled(entry: MenuItem, value: Bool) -> MenuItem:
+    MenuItem { id: entry.id, label: entry.label, kind: entry.kind, enabled: value, checked: entry.checked, children: entry.children }
+
+/// Replace the checked flag; everything else is preserved.
+export fn with_checked(entry: MenuItem, value: Bool) -> MenuItem:
+    MenuItem { id: entry.id, label: entry.label, kind: entry.kind, enabled: entry.enabled, checked: value, children: entry.children }
+
+/// Replace the label; everything else is preserved.
+export fn with_label(entry: MenuItem, value: String) -> MenuItem:
+    MenuItem { id: entry.id, label: value, kind: entry.kind, enabled: entry.enabled, checked: entry.checked, children: entry.children }
+
+/// Replace the children; everything else is preserved.
+export fn with_children(entry: MenuItem, entries: [MenuItem]) -> MenuItem:
+    MenuItem { id: entry.id, label: entry.label, kind: entry.kind, enabled: entry.enabled, checked: entry.checked, children: entries }
+
+/// True for a plain activatable entry.
+export fn is_action(entry: MenuItem) -> Bool:
+    kind_name(entry.kind) == "item"
+
+/// True for a submenu.
+export fn is_submenu(entry: MenuItem) -> Bool:
+    kind_name(entry.kind) == "submenu"
+
+/// True for a separator.
+export fn is_separator(entry: MenuItem) -> Bool:
+    kind_name(entry.kind) == "separator"
+
+/// True when the entry can take the active highlight: enabled and not a
+/// separator.
+export fn is_focusable(entry: MenuItem) -> Bool:
+    if !entry.enabled:
+        false
+    else:
+        kind_name(entry.kind) != "separator"
+
+/// Number of direct children.
+export fn child_count(entry: MenuItem) -> Int:
+    entry.children.length
+
+/// First direct entry with this id, or `None`.
+export fn find_in_level(items: [MenuItem], id: String) -> Option<MenuItem>:
+    var found: Option<MenuItem> = None
+    for entry in items:
+        if found == None && entry.id == id:
+            found = Some(entry)
+    found
+
+/// First entry with this id anywhere in the subtree, in pre-order.
+export fn find_item(items: [MenuItem], id: String) -> Option<MenuItem>:
+    var pending = items
+    var cursor = 0
+    var found: Option<MenuItem> = None
+    while cursor < pending.length && found == None:
+        let entry = pending[cursor]
+        if entry.id == id:
+            found = Some(entry)
+        else:
+            for child in entry.children:
+                pending = list_append_builtin(pending, child)
+        cursor = cursor + 1
+    found
+
+/// True when `id` occurs anywhere in the subtree.
+export fn contains_item(items: [MenuItem], id: String) -> Bool:
+    match find_item(items, id):
+        None: false
+        Some(_): true
+
+/// Index of `id` in this level, or -1. An empty id never identifies an entry
+/// (separators are not addressable).
+export fn index_of(items: [MenuItem], id: String) -> Int:
+    if id == "":
+        0 - 1
+    else:
+        var found = 0 - 1
+        var i = 0
+        for entry in items:
+            if found < 0 && entry.id == id:
+                found = i
+            i = i + 1
+        found
+
+fn collect_ids(items: [MenuItem], acc: [String]) -> [String]:
+    var out = acc
+    for entry in items:
+        if entry.id != "":
+            out = list_append_builtin(out, entry.id)
+        out = collect_ids(entry.children, out)
+    out
+
+/// Every non-empty id in pre-order, including nested submenu entries.
+export fn ids_preorder(items: [MenuItem]) -> [String]:
+    let empty: [String] = []
+    collect_ids(items, empty)
+
+fn collect_focusable(items: [MenuItem], acc: [String]) -> [String]:
+    var out = acc
+    for entry in items:
+        if is_focusable(entry) && entry.id != "":
+            out = list_append_builtin(out, entry.id)
+        out = collect_focusable(entry.children, out)
+    out
+
+/// Every focusable id in pre-order, including nested submenu entries.
+export fn focusable_ids(items: [MenuItem]) -> [String]:
+    let empty: [String] = []
+    collect_focusable(items, empty)
+
+/// First focusable id in this level, or `""` when there is none.
+export fn first_focusable(items: [MenuItem]) -> String:
+    for entry in items:
+        if is_focusable(entry):
+            return entry.id
+    ""
+
+/// Last focusable id in this level, or `""` when there is none.
+export fn last_focusable(items: [MenuItem]) -> String:
+    var found = ""
+    for entry in items:
+        if is_focusable(entry):
+            found = entry.id
+    found
+
+/// Checked flag of `id`, or `None` when it is absent.
+export fn checked_of(items: [MenuItem], id: String) -> Option<Bool>:
+    match find_item(items, id):
+        None: None
+        Some(entry): Some(entry.checked)
+
+/// Enabled flag of `id`, or `None` when it is absent.
+export fn enabled_of(items: [MenuItem], id: String) -> Option<Bool>:
+    match find_item(items, id):
+        None: None
+        Some(entry): Some(entry.enabled)
+
+fn id_in(ids: [String], id: String) -> Bool:
+    var found = false
+    for candidate in ids:
+        if candidate == id:
+            found = true
+    found
+
+struct Scan:
+    entries: [MenuItem]
+    ids: [String]
+    message: String
+
+fn scan_level(items: [MenuItem], seen: [String]) -> Scan:
+    var ids = seen
+    var out: [MenuItem] = []
+    var message = ""
+    for entry in items:
+        let kind = kind_name(entry.kind)
+        var entry_message = ""
+        if kind == "separator":
+            if entry.children.length != 0:
+                entry_message = "menu separator must not have children"
+        else:
+            if entry.id == "":
+                entry_message = "menu item id must not be empty"
+            else:
+                if entry.label == "":
+                    entry_message = "menu item label must not be empty"
+                else:
+                    if kind == "submenu" && entry.children.length == 0:
+                        entry_message = "menu submenu `{entry.id}` must have children"
+                    else:
+                        if kind == "item" && entry.children.length != 0:
+                            entry_message = "menu item `{entry.id}` must not have children"
+        if entry_message == "" && message == "":
+            if entry.id != "":
+                if id_in(ids, entry.id):
+                    entry_message = "duplicate menu id `{entry.id}`"
+                else:
+                    ids = list_append_builtin(ids, entry.id)
+        let children = scan_level(entry.children, ids)
+        ids = children.ids
+        if message == "":
+            if entry_message != "":
+                message = entry_message
+            else:
+                if children.message != "":
+                    message = children.message
+        let rebuilt = MenuItem {
+            id: entry.id,
+            label: entry.label,
+            kind: entry.kind,
+            enabled: entry.enabled,
+            checked: entry.checked,
+            children: children.entries,
+        }
+        out = list_append_builtin(out, rebuilt)
+    Scan { entries: out, ids: ids, message: message }
+
+/// Validate one item and its whole subtree: shape rules plus unique non-empty
+/// ids. Returns the item unchanged so validation can be threaded inline.
+export fn menu_item(entry: MenuItem) -> Result<MenuItem, String>:
+    let single: [MenuItem] = [entry]
+    match validate_items(single):
+        Err(e): Err(e)
+        Ok(valid): Ok(valid.entries[0])
+
+/// Validate a list of items and their subtrees, including duplicate ids across
+/// sibling subtrees. Returns the checked entries.
+export fn validate_items(items: [MenuItem]) -> Result<MenuItems, String>:
+    let empty: [String] = []
+    let scanned = scan_level(items, empty)
+    if scanned.message != "":
+        Err(scanned.message)
+    else:
+        let valid = MenuItems { entries: scanned.entries }
+        Ok(valid)

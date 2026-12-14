@@ -1,0 +1,38 @@
+//! Severity contract: stable names, total order, labels, and round trip.
+
+import severity
+
+main():
+    let all = severity::all_severities()
+    assert(all.length == 4, "four severities")
+
+    for item in all:
+        let name = severity::severity_name(item)
+        match severity::severity_from_name(name):
+            Ok(parsed):
+                assert(severity::severity_name(parsed) == name, "name round trip {name}")
+            Err(error):
+                panic("expected {name} to parse: {error}")
+
+    assert(severity::severity_rank(severity::Info) == 0, "info is least urgent")
+    assert(severity::severity_rank(severity::Success) == 1, "success rank")
+    assert(severity::severity_rank(severity::Warning) == 2, "warning rank")
+    assert(severity::severity_rank(severity::Error) == 3, "error is most urgent")
+
+    assert(severity::severity_at_least(severity::Error, severity::Info), "error is at least info")
+    assert(severity::severity_at_least(severity::Warning, severity::Warning), "rank is inclusive")
+    assert(!severity::severity_at_least(severity::Success, severity::Warning), "success is below warning")
+
+    assert(!severity::severity_is_urgent(severity::Info), "info is not urgent")
+    assert(!severity::severity_is_urgent(severity::Success), "success is not urgent")
+    assert(severity::severity_is_urgent(severity::Warning), "warning is urgent")
+    assert(severity::severity_is_urgent(severity::Error), "error is urgent")
+
+    assert(severity::severity_label(severity::Info) == "Information", "info label")
+    assert(severity::severity_label(severity::Error) == "Error", "error label")
+
+    match severity::severity_from_name("nonsense"):
+        Ok(_):
+            panic("unknown severity must fail")
+        Err(error):
+            assert(error.length > 0, "unknown severity has a message")

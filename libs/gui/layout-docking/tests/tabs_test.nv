@@ -1,0 +1,104 @@
+//! Tab lifecycle: activate, add, close, active-index adjustment, node removal.
+
+import layout
+import node
+import side
+import tabs
+
+fn make(id: String, names: [String], active: Int) -> node::DockNode:
+    match node::dock_node(id, side::Left, 200, 0, true, names, active):
+        Ok(value): value
+        Err(e): panic("expected node: {e}")
+
+fn expect_layout(result: Result<layout::DockLayout, String>) -> layout::DockLayout:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected layout: {e}")
+
+fn expect_layout_err(result: Result<layout::DockLayout, String>, label: String):
+    match result:
+        Ok(_): panic("{label}: expected an error")
+        Err(e): assert(e.length > 0, "{label}: error message")
+
+fn one(id: String, names: [String], active: Int) -> layout::DockLayout:
+    let empty = layout::empty_layout()
+    expect_layout(layout::add_node(empty, make(id, names, active)))
+
+fn tab_text(value: layout::DockLayout, id: String) -> String:
+    let entry = match_one(value, id)
+    var text = ""
+    for name in entry.tabs:
+        if text == "":
+            text = name
+        else:
+            text = text + "," + name
+    text
+
+fn match_one(value: layout::DockLayout, id: String) -> node::DockNode:
+    match layout::find_node(value, id):
+        Some(entry): entry
+        None: panic("missing node {id}")
+
+fn active_of(value: layout::DockLayout, id: String) -> Int:
+    let entry = match_one(value, id)
+    entry.active_tab
+
+main():
+    let base = one("a", ["one", "two", "three"], 1)
+
+    let switched = expect_layout(tabs::activate_tab(base, "a", 2))
+    assert(active_of(switched, "a") == 2, "activate index 2")
+    match tabs::active_tab_name(switched, "a"):
+        Ok(name): assert(name == "three", "active name")
+        Err(e): panic(e)
+    expect_layout_err(tabs::activate_tab(base, "a", 3), "activate out of range")
+    expect_layout_err(tabs::activate_tab(base, "a", 0 - 1), "activate negative")
+    expect_layout_err(tabs::activate_tab(base, "ghost", 0), "activate missing node")
+
+    let appended = expect_layout(tabs::add_tab(base, "a", "four"))
+    assert(tab_text(appended, "a") == "one,two,three,four", "tab appended")
+    assert(active_of(appended, "a") == 1, "active unchanged by append")
+    expect_layout_err(tabs::add_tab(base, "a", "one"), "duplicate tab")
+    expect_layout_err(tabs::add_tab(base, "a", ""), "empty tab")
+    expect_layout_err(tabs::add_tab(base, "ghost", "x"), "add to missing node")
+
+    // Closing a tab before the active one shifts the active index down.
+    let closed_before = expect_layout(tabs::close_tab(base, "a", 0))
+    assert(tab_text(closed_before, "a") == "two,three", "first tab closed")
+    assert(active_of(closed_before, "a") == 0, "active follows its tab")
+
+    // Closing the active tab keeps a neighbour active.
+    let closed_active = expect_layout(tabs::close_tab(base, "a", 1))
+    assert(tab_text(closed_active, "a") == "one,three", "active tab closed")
+    assert(active_of(closed_active, "a") == 1, "next tab becomes active")
+
+    // Closing after the active tab changes nothing about it.
+    let closed_after = expect_layout(tabs::close_tab(base, "a", 2))
+    assert(active_of(closed_after, "a") == 1, "active unchanged")
+
+    // Closing the last active tab clamps to the new end.
+    let last_active = one("a", ["one", "two"], 1)
+    let clamped = expect_layout(tabs::close_tab(last_active, "a", 1))
+    assert(active_of(clamped, "a") == 0, "active clamps")
+
+    // The last tab closes the node and clears its focus.
+    let single = one("a", ["only"], 0)
+    let emptied = expect_layout(tabs::close_tab(single, "a", 0))
+    assert(layout::node_count(emptied) == 0, "node removed with its last tab")
+    assert(emptied.focused == "", "focus cleared with the node")
+
+    // Removing a non-focused node keeps the focus.
+    let first = make("a", ["a1", "a2"], 0)
+    let second = make("b", ["b1"], 0)
+    let blank = layout::empty_layout()
+    let with_a = expect_layout(layout::add_node(blank, first))
+    let both = expect_layout(layout::add_node(with_a, second))
+    let focused_a = expect_layout(layout::focus_node(both, "a"))
+    let trimmed = expect_layout(tabs::close_tab(focused_a, "b", 0))
+    assert(trimmed.focused == "a", "focus survives another node closing")
+
+    expect_layout_err(tabs::close_tab(base, "a", 3), "close out of range")
+    expect_layout_err(tabs::close_tab(base, "ghost", 0), "close missing node")
+    match tabs::active_tab_name(base, "ghost"):
+        Ok(_): panic("missing node has no active tab")
+        Err(e): assert(e.length > 0, "missing node message")

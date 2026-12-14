@@ -1,0 +1,42 @@
+//! Stable textual descriptions of dialog values.
+
+import action
+import kind
+import state
+
+fn open_word(value: Bool) -> String:
+    if value:
+        "open"
+    else:
+        "closed"
+
+fn dismiss_word(value: Bool) -> String:
+    if value:
+        "dismissible"
+    else:
+        "fixed"
+
+fn actions_text(entries: [action::DialogAction]) -> String:
+    var out = ""
+    for entry in entries:
+        let text = action::describe_action(entry)
+        if out == "":
+            out = text
+        else:
+            out = out + ", " + text
+    out
+
+fn focus_text(dialog_state: state::DialogState) -> String:
+    match state::focused_action_id(dialog_state):
+        Some(id): id
+        None: "none"
+
+/// Field-complete description for logs and exact test assertions:
+/// `dialog[info] open dismissible focus=ok actions=[ok(primary,enabled)] "Title": Message`.
+export fn describe(dialog_state: state::DialogState) -> String:
+    let kind_text = kind::kind_name(dialog_state.kind)
+    let open_text = open_word(dialog_state.open)
+    let dismiss_text = dismiss_word(dialog_state.dismissible)
+    let focus = focus_text(dialog_state)
+    let actions = actions_text(dialog_state.actions)
+    "dialog[" + kind_text + "] " + open_text + " " + dismiss_text + " focus=" + focus + " actions=[" + actions + "] \"" + dialog_state.title + "\": " + dialog_state.message

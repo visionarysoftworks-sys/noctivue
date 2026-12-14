@@ -1,0 +1,95 @@
+//! Result contract: constructors, impossible combinations, multiple and
+//! filter validation, folder mode, description.
+
+import filter
+import request
+import result
+
+fn expect_result(value: Result<result::FileDialogResult, String>) -> result::FileDialogResult:
+    match value:
+        Ok(found): found
+        Err(problem): panic("expected result: {problem}")
+
+fn expect_error(value: Result<result::FileDialogResult, String>) -> String:
+    match value:
+        Ok(_): panic("expected a result error")
+        Err(problem): problem
+
+fn expect_request(value: Result<request::FileDialogRequest, String>) -> request::FileDialogRequest:
+    match value:
+        Ok(found): found
+        Err(problem): panic("expected request: {problem}")
+
+fn expect_filter(value: Result<filter::FileFilter, String>) -> filter::FileFilter:
+    match value:
+        Ok(found): found
+        Err(problem): panic("expected filter: {problem}")
+
+main():
+    // Constructors are total and explicit.
+    let picked = result::accepted(["a.nv"])
+    assert(picked.accepted, "accepted flag")
+    assert(!picked.cancelled, "accepted is not cancelled")
+    assert(picked.paths.length == 1, "accepted keeps paths")
+    let dismissed = result::cancelled()
+    assert(dismissed.cancelled, "cancelled flag")
+    assert(!dismissed.accepted, "cancelled is not accepted")
+    assert(dismissed.paths.length == 0, "cancelled has no paths")
+
+    // A well-formed result passes.
+    let single = request::open_file_request("Open")
+    let ok_single = expect_result(result::validate_result(picked, single))
+    assert(ok_single.paths[0] == "a.nv", "validated path kept")
+    let ok_cancel = expect_result(result::validate_result(dismissed, single))
+    assert(ok_cancel.cancelled, "cancelled validates")
+
+    // Exactly one outcome is set.
+    let both = result::FileDialogResult { accepted: true, cancelled: true, paths: [] }
+    assert(expect_error(result::validate_result(both, single)) == "file dialog result cannot be both accepted and cancelled", "both flags")
+    let neither = result::FileDialogResult { accepted: false, cancelled: false, paths: [] }
+    assert(expect_error(result::validate_result(neither, single)) == "file dialog result must be accepted or cancelled", "neither flag")
+    let cancel_with_path = result::FileDialogResult { accepted: false, cancelled: true, paths: ["a.nv"] }
+    assert(expect_error(result::validate_result(cancel_with_path, single)) == "a cancelled file dialog cannot return paths", "cancelled with paths")
+    let empty_accept: [String] = []
+    let accept_nothing = result::accepted(empty_accept)
+    assert(expect_error(result::validate_result(accept_nothing, single)) == "an accepted file dialog must return at least one path", "accepted without paths")
+
+    // Multiple paths require an explicit multiple request.
+    let two = result::accepted(["a.nv", "b.nv"])
+    assert(expect_error(result::validate_result(two, single)) == "this file dialog request allows only one path", "multiple rejected")
+    let multi_value = request::with_multiple(single, true)
+    let multi = expect_request(multi_value)
+    match result::validate_result(two, multi):
+        Ok(found): assert(found.paths.length == 2, "multiple accepted")
+        Err(problem): panic("multiple must validate: {problem}")
+
+    // File paths must match a request filter.
+    let sources = expect_filter(filter::file_filter("Sources", ["nv"]))
+    let filtered_value = request::with_filter(single, sources)
+    let filtered = expect_request(filtered_value)
+    match result::validate_result(picked, filtered):
+        Ok(_): assert(true, "matching extension accepted")
+        Err(problem): panic("matching extension must validate: {problem}")
+    let wrong = result::accepted(["notes.txt"])
+    assert(expect_error(result::validate_result(wrong, filtered)) == "path `notes.txt` does not match any file filter", "filter mismatch")
+
+    // Folder mode ignores file filters: folders are not files.
+    let folder = request::open_folder_request("Folder")
+    let folder_sources = expect_filter(filter::file_filter("Sources", ["nv"]))
+    let folder_filter_value = request::with_filter(folder, folder_sources)
+    let folder_filter = expect_request(folder_filter_value)
+    let chosen_folder = result::accepted(["some.folder"])
+    match result::validate_result(chosen_folder, folder_filter):
+        Ok(_): assert(true, "folder mode skips filters")
+        Err(problem): panic("folder mode must accept: {problem}")
+
+    // Empty path strings are rejected even without filters.
+    let blank = result::accepted([""])
+    assert(expect_error(result::validate_result(blank, single)) == "file dialog paths must not be empty", "empty path")
+
+    // Stable descriptions.
+    assert(result::describe_result(dismissed) == "cancelled", "describe cancelled")
+    let pair = result::accepted(["a.nv", "b.nv"])
+    assert(result::describe_result(pair) == "accepted a.nv b.nv", "describe accepted")
+    let incomplete = result::FileDialogResult { accepted: false, cancelled: false, paths: [] }
+    assert(result::describe_result(incomplete) == "incomplete", "describe incomplete")

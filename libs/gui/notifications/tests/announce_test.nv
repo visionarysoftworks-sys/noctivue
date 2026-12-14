@@ -1,0 +1,70 @@
+//! Announcement contract: deterministic status text, politeness, metadata,
+//! queue order, and the RoleAlert node projection.
+
+import announce
+import gui_accessibility_tree::node as node
+import gui_accessibility_tree::role as role
+import gui_widget_core::identity as identity
+import notification
+import queue
+import severity
+
+fn toast(level: severity::Severity, title: String, message: String) -> notification::Notification:
+    let value = notification::Notification {
+        id: 0,
+        severity: level,
+        title: title,
+        message: message,
+        timeout_ms: 1000,
+        created_ms: 0,
+        actions: [],
+    }
+    value
+
+fn empty(capacity: Int) -> queue::NotificationQueue:
+    match queue::empty_queue(capacity):
+        Ok(value): value
+        Err(error): panic("empty queue: {error}")
+
+fn enqueue(value: queue::NotificationQueue, item: notification::Notification) -> queue::NotificationQueue:
+    match queue::push(value, item):
+        Ok(next): next
+        Err(error): panic("push: {error}")
+
+main():
+    let failure = toast(severity::Error, "Build failed", "3 errors found")
+    let saved = toast(severity::Info, "Saved", "")
+
+    assert(
+        announce::announcement(failure) == "Error: Build failed. 3 errors found",
+        "error announcement",
+    )
+    assert(announce::announcement(saved) == "Information: Saved", "message omitted when empty")
+
+    assert(announce::politeness_name(announce::Assertive) == "assertive", "assertive name")
+    assert(announce::politeness_name(announce::Polite) == "polite", "polite name")
+    assert(announce::politeness_for(failure) == announce::Assertive, "error is assertive")
+    assert(announce::politeness_for(saved) == announce::Polite, "info is polite")
+
+    let meta = announce::announcement_metadata(failure)
+    assert(meta.text == announce::announcement(failure), "metadata carries the text")
+    assert(meta.politeness == announce::Assertive, "metadata politeness")
+    assert(meta.atomic, "metadata is atomic")
+
+    let id = identity::root_id()
+    let entry = announce::to_accessible_node(failure, id)
+    assert(entry.role == role::RoleAlert, "alert role")
+    assert(entry.name == announce::announcement(failure), "node name is the announcement")
+    assert(entry.value == "", "node value is empty")
+    assert(entry.states.enabled, "alert node is enabled")
+    assert(entry.states.visible, "alert node is visible")
+    assert(!entry.states.focusable, "alert node is not focusable")
+    assert(identity::id_eq(entry.id, id), "node keeps the widget id")
+
+    var q = empty(3)
+    q = enqueue(q, toast(severity::Info, "Saved", ""))
+    q = enqueue(q, toast(severity::Error, "Build failed", "3 errors found"))
+    let lines = announce::queue_announcements(q)
+    assert(lines.length == 2, "two announcements")
+    assert(lines[0] == "Error: Build failed. 3 errors found", "most urgent announced first")
+    assert(lines[1] == "Information: Saved", "less urgent announced second")

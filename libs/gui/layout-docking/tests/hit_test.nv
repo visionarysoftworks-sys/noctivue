@@ -1,0 +1,70 @@
+//! Hit testing: pointer events map to dock nodes, other events miss quietly.
+
+import gui_event_routing::event
+import hit
+import layout
+import node
+import regions
+import side
+
+fn make(id: String, side_value: side::DockSide, split: Int) -> node::DockNode:
+    match node::dock_node(id, side_value, split, 0, true, ["tab"], 0):
+        Ok(value): value
+        Err(e): panic("expected node: {e}")
+
+fn expect_layout(result: Result<layout::DockLayout, String>) -> layout::DockLayout:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected layout: {e}")
+
+fn expect_event(result: Result<event::Event, String>) -> event::Event:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected event: {e}")
+
+fn expect_region(result: Result<Option<regions::DockRegion>, String>) -> Option<regions::DockRegion>:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected region: {e}")
+
+fn expect_node_id(result: Result<Option<String>, String>) -> Option<String>:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected node id: {e}")
+
+main():
+    var value = layout::empty_layout()
+    value = expect_layout(layout::add_node(value, make("a", side::Left, 200)))
+    value = expect_layout(layout::add_node(value, make("c", side::Center, 500)))
+
+    let inside = event::pointer_pressed(10, 10, event::Primary)
+    match expect_region(hit::pointer_region(inside, value, 800, 600)):
+        Some(region): assert(region.node_id == "a", "pointer in left dock")
+        None: panic("expected a left hit")
+    match expect_node_id(hit::pointer_node(inside, value, 800, 600)):
+        Some(id): assert(id == "a", "node id in left dock")
+        None: panic("expected a left node id")
+
+    let middle = event::pointer_pressed(200, 10, event::Primary)
+    match expect_node_id(hit::pointer_node(middle, value, 800, 600)):
+        Some(id): assert(id == "c", "pointer in center")
+        None: panic("expected a center hit")
+
+    let outside = event::pointer_pressed(900, 900, event::Primary)
+    match expect_region(hit::pointer_region(outside, value, 800, 600)):
+        Some(_): panic("outside must miss")
+        None: assert(true, "outside misses")
+
+    let corner = event::pointer_pressed(800, 600, event::Primary)
+    match expect_region(hit::pointer_region(corner, value, 800, 600)):
+        Some(_): panic("exclusive edge must miss")
+        None: assert(true, "exclusive edge misses")
+
+    let key = expect_event(event::key_down("Enter", event::no_modifiers()))
+    match expect_region(hit::pointer_region(key, value, 800, 600)):
+        Some(_): panic("keyboard event must miss")
+        None: assert(true, "keyboard event misses")
+
+    match hit::pointer_node(inside, value, 0 - 1, 600):
+        Ok(_): panic("negative width must fail")
+        Err(e): assert(e.length > 0, "negative width message")

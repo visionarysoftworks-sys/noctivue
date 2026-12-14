@@ -1,0 +1,45 @@
+//! Dialog kinds: what a dialog means, not how it looks.
+//!
+//! The kind is a small closed set so an adapter can choose an icon, a tone, or
+//! a sound without inspecting free-form text. Names are stable lowercase
+//! strings and [`kind_from_name`] round-trips them.
+
+export enum DialogKind:
+    Info()
+    Warning()
+    Error()
+    Confirm()
+    Custom()
+
+/// Stable lowercase name: `info`, `warning`, `error`, `confirm`, `custom`.
+export fn kind_name(kind_value: DialogKind) -> String:
+    match kind_value:
+        Info: "info"
+        Warning: "warning"
+        Error: "error"
+        Confirm: "confirm"
+        Custom: "custom"
+
+/// Parse a name produced by [`kind_name`]. Unknown names are an error that
+/// quotes the input.
+export fn kind_from_name(name: String) -> Result<DialogKind, String>:
+    if name == "info":
+        Ok(Info)
+    else:
+        if name == "warning":
+            Ok(Warning)
+        else:
+            if name == "error":
+                Ok(Error)
+            else:
+                if name == "confirm":
+                    Ok(Confirm)
+                else:
+                    if name == "custom":
+                        Ok(Custom)
+                    else:
+                        Err("unknown dialog kind `{name}`")
+
+/// Alias of [`kind_from_name`] for the contract's `from_name` spelling.
+export fn from_name(name: String) -> Result<DialogKind, String>:
+    kind_from_name(name)

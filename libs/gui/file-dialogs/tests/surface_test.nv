@@ -1,0 +1,49 @@
+//! Public surface: every module imports together without name collisions,
+//! and each namespace's main entry point is reachable.
+
+import capability
+import error
+import filter
+import mode
+import picker
+import request
+import result
+
+fn expect_filter(value: Result<filter::FileFilter, String>) -> filter::FileFilter:
+    match value:
+        Ok(found): found
+        Err(problem): panic("expected filter: {problem}")
+
+fn expect_request(value: Result<request::FileDialogRequest, String>) -> request::FileDialogRequest:
+    match value:
+        Ok(found): found
+        Err(problem): panic("expected request: {problem}")
+
+fn expect_picked(value: Result<result::FileDialogResult, error::FileDialogError>) -> result::FileDialogResult:
+    match value:
+        Ok(found): found
+        Err(problem): panic("expected picked: {problem.message}")
+
+main():
+    // mode
+    let default_mode = mode::OpenFile
+    assert(mode::mode_name(default_mode) == "open-file", "mode surface")
+
+    // filter + request
+    let sources = expect_filter(filter::file_filter("Sources", ["nv"]))
+    let dialog = expect_request(request::with_filter(request::open_file_request("Open"), sources))
+
+    // capability
+    let ready = capability::available()
+    assert(capability::is_available(ready), "capability surface")
+
+    // picker + result
+    let chosen = ["notes.nv"]
+    let picked = expect_picked(picker::fake_picker(dialog, chosen))
+    assert(picked.accepted, "picker surface")
+    assert(result::describe_result(picked) == "accepted notes.nv", "result surface")
+
+    // error
+    let dismissed = error::cancelled_error()
+    assert(error::is_cancelled(dismissed), "error surface")
+    assert(error::describe_error(dismissed) == "cancelled: file dialog was cancelled", "error describe surface")

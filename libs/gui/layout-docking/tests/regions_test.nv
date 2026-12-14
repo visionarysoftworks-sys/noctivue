@@ -1,0 +1,208 @@
+//! Region geometry: one region per visible node, exact sums, determinism,
+//! minimum extents, and hit testing.
+
+import gui_layout_constraints::geometry
+import layout
+import node
+import regions
+import side
+
+fn make(id: String, side_value: side::DockSide, split: Int, minimum: Int, shown: Bool) -> node::DockNode:
+    match node::dock_node(id, side_value, split, minimum, shown, ["tab"], 0):
+        Ok(value): value
+        Err(e): panic("expected node: {e}")
+
+fn expect_layout(result: Result<layout::DockLayout, String>) -> layout::DockLayout:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected layout: {e}")
+
+fn expect_regions(result: Result<[regions::DockRegion], String>) -> [regions::DockRegion]:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected regions: {e}")
+
+fn expect_regions_err(result: Result<[regions::DockRegion], String>, label: String):
+    match result:
+        Ok(_): panic("{label}: expected an error")
+        Err(e): assert(e.length > 0, "{label}: error message")
+
+fn region_of(placed: [regions::DockRegion], id: String) -> regions::DockRegion:
+    var found = false
+    var position = 0
+    var index = 0
+    while index < placed.length && !found:
+        if placed[index].node_id == id:
+            found = true
+            position = index
+        index = index + 1
+    if !found:
+        panic("missing region {id}")
+    placed[position]
+
+fn has_region(placed: [regions::DockRegion], id: String) -> Bool:
+    var found = false
+    for region in placed:
+        if region.node_id == id:
+            found = true
+    found
+
+fn assert_box(region: regions::DockRegion, x: Int, y: Int, width: Int, height: Int, label: String):
+    assert(region.x == x, "{label}: x")
+    assert(region.y == y, "{label}: y")
+    assert(region.width == width, "{label}: width")
+    assert(region.height == height, "{label}: height")
+
+fn add_all(entries: [node::DockNode]) -> layout::DockLayout:
+    var value = layout::empty_layout()
+    for entry in entries:
+        value = expect_layout(layout::add_node(value, entry))
+    value
+
+main():
+    let empty = layout::empty_layout()
+    let no_regions = expect_regions(regions::regions(empty, 800, 600))
+    assert(no_regions.length == 0, "empty layout has no regions")
+
+    // One node on each side.
+    let single_left = add_all([make("a", side::Left, 250, 0, true)])
+    let left_regions = expect_regions(regions::regions(single_left, 800, 600))
+    assert(left_regions.length == 1, "one region")
+    assert_box(left_regions[0], 0, 0, 200, 600, "single left")
+
+    let single_right = add_all([make("a", side::Right, 400, 0, true)])
+    let right_regions = expect_regions(regions::regions(single_right, 800, 600))
+    assert_box(right_regions[0], 480, 0, 320, 600, "single right")
+
+    let single_top = add_all([make("a", side::Top, 300, 0, true)])
+    let top_regions = expect_regions(regions::regions(single_top, 800, 600))
+    assert_box(top_regions[0], 0, 0, 800, 180, "single top")
+
+    let single_bottom = add_all([make("a", side::Bottom, 200, 0, true)])
+    let bottom_regions = expect_regions(regions::regions(single_bottom, 800, 600))
+    assert_box(bottom_regions[0], 0, 480, 800, 120, "single bottom")
+
+    let single_center = add_all([make("a", side::Center, 123, 0, true)])
+    let center_regions = expect_regions(regions::regions(single_center, 800, 600))
+    assert_box(center_regions[0], 0, 0, 800, 600, "single center")
+
+    // All five sides: left and right own full-height columns, top and bottom
+    // live between them, center fills the rest with no gaps.
+    let all_sides = add_all([
+        make("bottom", side::Bottom, 250, 0, true),
+        make("center", side::Center, 100, 0, true),
+        make("left", side::Left, 200, 0, true),
+        make("right", side::Right, 200, 0, true),
+        make("top", side::Top, 250, 0, true),
+    ])
+    let placed = expect_regions(regions::regions(all_sides, 800, 600))
+    assert(placed.length == 5, "five regions")
+    assert_box(region_of(placed, "left"), 0, 0, 160, 600, "all left")
+    assert_box(region_of(placed, "right"), 640, 0, 160, 600, "all right")
+    assert_box(region_of(placed, "top"), 160, 0, 480, 150, "all top")
+    assert_box(region_of(placed, "bottom"), 160, 450, 480, 150, "all bottom")
+    assert_box(region_of(placed, "center"), 160, 150, 480, 300, "all center")
+
+    let left_region = region_of(placed, "left")
+    let right_region = region_of(placed, "right")
+    let top_region = region_of(placed, "top")
+    let bottom_region = region_of(placed, "bottom")
+    let center_region = region_of(placed, "center")
+    assert(left_region.x + left_region.width == center_region.x, "left touches center")
+    assert(center_region.x + center_region.width == right_region.x, "center touches right")
+    assert(top_region.y + top_region.height == center_region.y, "top touches center")
+    assert(center_region.y + center_region.height == bottom_region.y, "center touches bottom")
+    assert(left_region.width + center_region.width + right_region.width == 800, "column sum")
+    assert(top_region.height + center_region.height + bottom_region.height == 600, "row sum")
+
+    // Two nodes on one side stack along the band.
+    let stacked = add_all([
+        make("a", side::Left, 300, 0, true),
+        make("b", side::Left, 300, 0, true),
+    ])
+    let stack_regions = expect_regions(regions::regions(stacked, 800, 600))
+    assert_box(region_of(stack_regions, "a"), 0, 0, 480, 300, "stack a")
+    assert_box(region_of(stack_regions, "b"), 0, 300, 480, 300, "stack b")
+
+    // A minimum extent grows the band into the center remainder.
+    let guarded = add_all([make("a", side::Left, 100, 200, true)])
+    let guarded_regions = expect_regions(regions::regions(guarded, 800, 600))
+    assert(guarded_regions[0].width == 200, "minimum width honored")
+
+    // Impossible minimums are an explicit error.
+    let impossible = add_all([make("a", side::Left, 100, 900, true)])
+    expect_regions_err(regions::regions(impossible, 800, 600), "minimum cannot fit")
+
+    // Overflowing side ratios are rejected.
+    let overflow = add_all([
+        make("l", side::Left, 600, 0, true),
+        make("r", side::Right, 500, 0, true),
+    ])
+    expect_regions_err(regions::regions(overflow, 800, 600), "horizontal ratios exceed 1000")
+    let vertical_overflow = add_all([
+        make("t", side::Top, 600, 0, true),
+        make("b", side::Bottom, 500, 0, true),
+    ])
+    expect_regions_err(regions::regions(vertical_overflow, 800, 600), "vertical ratios exceed 1000")
+
+    expect_regions_err(regions::regions(empty, 0 - 1, 600), "negative width")
+    expect_regions_err(regions::regions(empty, 800, 0 - 1), "negative height")
+
+    // Hidden nodes produce no region.
+    let hidden = add_all([make("a", side::Left, 400, 0, false)])
+    let hidden_regions = expect_regions(regions::regions(hidden, 800, 600))
+    assert(!has_region(hidden_regions, "a"), "hidden node has no region")
+
+    // Zero available space yields zero-size regions, not errors.
+    let zero = expect_regions(regions::regions(single_center, 0, 0))
+    assert(zero.length == 1, "zero layout keeps the region")
+    assert_box(zero[0], 0, 0, 0, 0, "zero region")
+
+    // Rounding is deterministic: the extra unit goes to the center reserve.
+    let rounded_layout = add_all([
+        make("l", side::Left, 333, 0, true),
+        make("r", side::Right, 333, 0, true),
+    ])
+    let rounded = expect_regions(regions::regions(rounded_layout, 100, 10))
+    let rounded_left = region_of(rounded, "l")
+    let rounded_right = region_of(rounded, "r")
+    assert(rounded_left.width == 33, "left rounds down")
+    assert(rounded_right.width == 33, "right rounds down")
+    assert(rounded_right.x == 67, "right starts after the rounded bands")
+
+    // Hit testing.
+    assert(regions::region_contains(center_region, 160, 150), "center top-left inside")
+    assert(regions::region_contains(center_region, 639, 449), "center bottom-right inside")
+    assert(!regions::region_contains(center_region, 640, 449), "right edge is exclusive")
+    assert(!regions::region_contains(center_region, 160, 450), "bottom edge is exclusive")
+    match regions::region_at(placed, 10, 10):
+        Some(hit): assert(hit.node_id == "left", "hit left")
+        None: panic("expected the left region")
+    match regions::region_at(placed, 200, 200):
+        Some(hit): assert(hit.node_id == "center", "hit center")
+        None: panic("expected the center region")
+    match regions::region_at(placed, 700, 10):
+        Some(hit): assert(hit.node_id == "right", "hit right")
+        None: panic("expected the right region")
+    match regions::region_at(placed, 400, 10):
+        Some(hit): assert(hit.node_id == "top", "hit top")
+        None: panic("expected the top region")
+    match regions::region_at(placed, 400, 590):
+        Some(hit): assert(hit.node_id == "bottom", "hit bottom")
+        None: panic("expected the bottom region")
+    match regions::region_at(placed, 0 - 5, 0):
+        Some(_): panic("negative point must miss")
+        None: assert(true, "negative point misses")
+    match regions::region_at(placed, 800, 600):
+        Some(_): panic("exclusive edge must miss")
+        None: assert(true, "exclusive edge misses")
+
+    let rect = regions::region_rect(center_region)
+    assert(rect.origin.x == 160, "rect x")
+    assert(rect.origin.y == 150, "rect y")
+    assert(rect.width == 480, "rect width")
+    assert(rect.height == 300, "rect height")
+    let checked = geometry::require_rect(rect)
+    match checked:
+        Ok(_): assert(true, "rect is valid")
+        Err(e): panic(e)

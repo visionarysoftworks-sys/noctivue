@@ -1,0 +1,95 @@
+//! Key handling: Tab/Shift+Tab, Enter, Escape, refused keys, and ignored
+//! events.
+
+import gui_event_routing::event
+import action
+import kind
+import state
+import input
+
+fn expect_dialog(result: Result<state::DialogState, String>) -> state::DialogState:
+    match result:
+        Ok(entry): entry
+        Err(e): panic("expected dialog: {e}")
+
+fn expect_action(result: Result<action::DialogAction, String>) -> action::DialogAction:
+    match result:
+        Ok(entry): entry
+        Err(e): panic("expected action: {e}")
+
+fn expect_event(result: Result<event::Event, String>) -> event::Event:
+    match result:
+        Ok(entry): entry
+        Err(e): panic("expected event: {e}")
+
+fn key(name: String) -> event::Event:
+    expect_event(event::key_down(name, event::no_modifiers()))
+
+fn shift_key(name: String) -> event::Event:
+    expect_event(event::key_down(name, event::modifier_flags(true, false, false, false)))
+
+fn two_actions() -> state::DialogState:
+    let base = expect_dialog(state::dialog(kind::Confirm, "Save?", "Keep changes."))
+    let save = expect_action(action::primary_action("save", "Save"))
+    let cancel = expect_action(action::secondary_action("cancel", "Cancel"))
+    let one = expect_dialog(state::with_action(base, save))
+    expect_dialog(state::with_action(one, cancel))
+
+fn focus_id(dialog_value: state::DialogState) -> String:
+    match state::focused_action_id(dialog_value):
+        Some(id): id
+        None: "none"
+
+main():
+    let opened = expect_dialog(state::open_dialog(two_actions()))
+
+    // Tab moves forward and wraps; Shift+Tab moves backward and wraps.
+    let after_tab = expect_dialog(input::handle_key(opened, key("Tab")))
+    assert(focus_id(after_tab) == "cancel", "tab moves forward")
+    let wrapped = expect_dialog(input::handle_key(after_tab, key("Tab")))
+    assert(focus_id(wrapped) == "save", "tab wraps")
+    let after_shift = expect_dialog(input::handle_key(wrapped, shift_key("Tab")))
+    assert(focus_id(after_shift) == "cancel", "shift+tab moves backward")
+    let shift_wrapped = expect_dialog(input::handle_key(after_shift, shift_key("Tab")))
+    assert(focus_id(shift_wrapped) == "save", "shift+tab wraps")
+
+    // Enter accepts and closes; the focused id stays readable.
+    let accepted = expect_dialog(input::handle_key(opened, key("Enter")))
+    assert(!accepted.open, "enter closes")
+    assert(focus_id(accepted) == "save", "enter keeps the accepted id")
+
+    // Escape dismisses a dismissible dialog.
+    let escaped = expect_dialog(input::handle_key(opened, key("Escape")))
+    assert(!escaped.open, "escape closes")
+
+    // Escape on a non-dismissible dialog is refused, not silently ignored.
+    let fixed = state::with_dismissible(opened, false)
+    match input::handle_key(fixed, key("Escape")):
+        Ok(_): panic("non-dismissible escape must fail")
+        Err(e): assert(e == "dialog is not dismissible", "non-dismissible message")
+
+    // A closed dialog refuses dialog keys.
+    let closed = two_actions()
+    match input::handle_key(closed, key("Tab")):
+        Ok(_): panic("closed tab must fail")
+        Err(e): assert(e == "dialog is not open", "closed message")
+
+    // Unrelated keys, key-up, and non-keyboard events are ignored.
+    let unrelated = expect_dialog(input::handle_key(opened, key("A")))
+    assert(focus_id(unrelated) == "save", "unrelated key keeps focus")
+    let released = expect_event(event::key_up("Enter", event::no_modifiers()))
+    let after_up = expect_dialog(input::handle_key(opened, released))
+    assert(after_up.open, "key-up is ignored")
+    let pointer = event::pointer_moved(10, 20)
+    let after_pointer = expect_dialog(input::handle_key(opened, pointer))
+    assert(after_pointer.open, "pointer event is ignored")
+
+    // Tab with no enabled action is an error.
+    let no_enabled = expect_dialog(state::dialog(kind::Info, "Info", "Message"))
+    let opened_empty = expect_dialog(state::open_dialog(no_enabled))
+    match input::handle_key(opened_empty, key("Tab")):
+        Ok(_): panic("tab without actions must fail")
+        Err(e): assert(e == "dialog has no actions", "no actions message")
+    match input::handle_key(opened_empty, key("Enter")):
+        Ok(_): panic("enter without focus must fail")
+        Err(e): assert(e == "dialog has no focused action", "no focus message")

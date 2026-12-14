@@ -1,0 +1,68 @@
+//! Minimal drag-and-drop usage: payload, target, session, drop, pointer.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import gui_event_routing::event
+import effect
+import payload
+import session
+import target
+
+fn expect_payload(value: Result<payload::DragPayload, String>) -> payload::DragPayload:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected payload: {e}")
+
+fn expect_target(value: Result<target::DragTarget, String>) -> target::DragTarget:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected target: {e}")
+
+fn expect_session(value: Result<session::DragSession, String>) -> session::DragSession:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected session: {e}")
+
+fn expect_drop(value: Result<session::DropResult, String>) -> session::DropResult:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected drop: {e}")
+
+main():
+    let content = expect_payload(payload::make_payload("text/plain", "hello", "editor"))
+    println("payload: " + payload::payload_describe(content))
+
+    let canvas = expect_target(target::make_target(
+        "canvas",
+        ["text/plain", "image/png"],
+        [effect::Move, effect::Copy],
+        false,
+    ))
+    println("target: " + target::target_describe(canvas))
+
+    let started = expect_session(session::start(content, 10, 20))
+    println("started: " + session::describe(started))
+
+    let over = expect_session(session::enter_target(started, canvas))
+    println("over: " + session::describe(over))
+    println("announce: " + session::accessible_announcement(over))
+
+    let moved = session::move_over(over, 12, 24)
+    let result = expect_drop(session::drop(moved))
+    let effect_text = effect::effect_name(result.effect)
+    println("dropped: " + result.target + " effect=" + effect_text)
+
+    // A drop without a target is refused.
+    let no_target = expect_session(session::start(content, 0, 0))
+    match session::drop(no_target):
+        Ok(_): println("unexpected drop")
+        Err(e): println("refused: " + e)
+
+    // Pointer mapping: press starts a pointer drag, move repositions, cancel ends it.
+    let pointer_started = expect_session(session::pointer_event(
+        session::idle_session(),
+        event::pointer_pressed(4, 5, event::Primary),
+    ))
+    let pointer_moved = expect_session(session::pointer_event(pointer_started, event::pointer_moved(6, 7)))
+    println("pointer: " + session::describe(pointer_moved))
+    let pointer_cancelled = expect_session(session::pointer_event(pointer_moved, event::pointer_cancelled()))
+    println("pointer: " + session::describe(pointer_cancelled))

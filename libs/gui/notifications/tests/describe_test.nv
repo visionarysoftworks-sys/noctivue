@@ -1,0 +1,54 @@
+//! Description contract: exact, field-complete text in display order.
+
+import describe
+import notification
+import queue
+import severity
+
+fn toast(
+    level: severity::Severity,
+    title: String,
+    message: String,
+    timeout_ms: Int,
+    created_ms: Int,
+    actions: [String],
+) -> notification::Notification:
+    let value = notification::Notification {
+        id: 0,
+        severity: level,
+        title: title,
+        message: message,
+        timeout_ms: timeout_ms,
+        created_ms: created_ms,
+        actions: actions,
+    }
+    value
+
+fn empty(capacity: Int) -> queue::NotificationQueue:
+    match queue::empty_queue(capacity):
+        Ok(value): value
+        Err(error): panic("empty queue: {error}")
+
+fn enqueue(value: queue::NotificationQueue, item: notification::Notification) -> queue::NotificationQueue:
+    match queue::push(value, item):
+        Ok(next): next
+        Err(error): panic("push: {error}")
+
+main():
+    let blank = empty(3)
+    assert(
+        describe::describe(blank) == "notifications(0/3,next=1): empty",
+        "empty queue description",
+    )
+
+    var q = empty(3)
+    q = enqueue(q, toast(severity::Info, "Saved", "", 5000, 0, []))
+    q = enqueue(q, toast(severity::Error, "Build failed", "3 errors", 0, 100, ["retry", "dismiss"]))
+    let expected = "notifications(2/3,next=3): #2 error \"Build failed\" \"3 errors\" timeout=sticky created=100 actions=[retry,dismiss]; #1 info \"Saved\" \"\" timeout=5000ms created=0 actions=[]"
+    assert(describe::describe(q) == expected, "full queue description")
+
+    let one = toast(severity::Warning, "Low disk", "90% used", 8000, 42, [])
+    assert(
+        describe::describe_notification(one) == "#0 warning \"Low disk\" \"90% used\" timeout=8000ms created=42 actions=[]",
+        "notification description",
+    )

@@ -1,0 +1,67 @@
+//! Host contract: placement round trips, stack metrics, clamping, and
+//! saturating height arithmetic.
+
+import gui_window_management::size as window_size
+import host
+
+main():
+    let all = host::all_placements()
+    assert(all.length == 6, "six placements")
+    for item in all:
+        let name = host::placement_name(item)
+        match host::placement_from_name(name):
+            Ok(parsed):
+                assert(host::placement_name(parsed) == name, "round trip {name}")
+            Err(error):
+                panic("expected {name} to parse: {error}")
+
+    assert(host::placement_is_top(host::TopStart), "top-start is top")
+    assert(host::placement_is_top(host::TopCenter), "top-center is top")
+    assert(!host::placement_is_top(host::BottomEnd), "bottom-end is bottom")
+    assert(host::placement_alignment(host::TopStart) == "start", "start alignment")
+    assert(host::placement_alignment(host::BottomCenter) == "center", "center alignment")
+    assert(host::placement_alignment(host::TopEnd) == "end", "end alignment")
+
+    match host::toast_stack(host::TopEnd, 40, 8):
+        Ok(stack):
+            assert(host::stack_height(stack, 0) == 0, "empty stack has no height")
+            assert(host::stack_height(stack, 1) == 40, "one item")
+            assert(host::stack_height(stack, 3) == 136, "three items and two gaps")
+            let bounds = window_size::LogicalSize { width: 800, height: 600 }
+            let extent = host::stack_extent(stack, 3, bounds)
+            assert(extent.width == 800, "full width")
+            assert(extent.height == 136, "unclamped height")
+            assert(host::stack_offset_y(stack, 3, bounds) == 0, "top anchored")
+
+            let tight = window_size::LogicalSize { width: 320, height: 100 }
+            let clamped = host::stack_extent(stack, 3, tight)
+            assert(clamped.height == 100, "height clamped to window")
+        Err(error):
+            panic("valid stack rejected: {error}")
+
+    match host::toast_stack(host::BottomEnd, 40, 8):
+        Ok(stack):
+            let bounds = window_size::LogicalSize { width: 800, height: 600 }
+            assert(host::stack_offset_y(stack, 3, bounds) == 464, "bottom anchored")
+            let tight = window_size::LogicalSize { width: 320, height: 100 }
+            assert(host::stack_offset_y(stack, 3, tight) == 0, "bottom clamps at zero")
+        Err(error):
+            panic("valid stack rejected: {error}")
+
+    match host::toast_stack(host::TopStart, 0, 8):
+        Ok(_):
+            panic("zero item height must fail")
+        Err(error):
+            assert(error.length > 0, "zero item height has a message")
+    match host::toast_stack(host::TopStart, 40, 0 - 1):
+        Ok(_):
+            panic("negative gap must fail")
+        Err(error):
+            assert(error.length > 0, "negative gap has a message")
+
+    match host::toast_stack(host::TopStart, 2, 1):
+        Ok(stack):
+            let huge = host::stack_height(stack, window_size::max_extent())
+            assert(huge == window_size::max_extent(), "height saturates")
+        Err(error):
+            panic("valid stack rejected: {error}")

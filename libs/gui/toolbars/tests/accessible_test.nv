@@ -1,0 +1,88 @@
+//! Accessibility contract: roles, names, focusability and state tokens.
+
+import accessible
+import gui_widget_core::identity
+import item
+
+fn expect_item(value: Result<item::ToolbarItem, String>) -> item::ToolbarItem:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected item: {e}")
+
+fn expect_id(value: Result<identity::WidgetId, String>) -> identity::WidgetId:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected id: {e}")
+
+main():
+    // A plain button: name from the label, enabled and focusable.
+    let save = expect_item(item::toolbar_button("save", "Save", ""))
+    let id = expect_id(identity::child_id(identity::root_id(), 2))
+    let node = accessible::to_accessible_node(save, id)
+    assert(identity::id_key(node.id) == "/2", "node id")
+    assert(node.name == "Save", "accessible name")
+    assert(node.enabled, "enabled")
+    assert(node.focusable, "focusable")
+    assert(!node.pressed, "not pressed")
+    assert(accessible::accessible_states(node) == "enabled,focusable", "button states")
+    assert(accessible::accessible_role_name(node) == "button", "button role")
+
+    // An empty label falls back to the kind name.
+    let unnamed = item::ToolbarItem {
+        id: "save",
+        label: "",
+        kind: item::Button,
+        enabled: true,
+        toggled: false,
+        group: "",
+    }
+    let unnamed_node = accessible::to_accessible_node(unnamed, identity::root_id())
+    assert(unnamed_node.name == "button", "button fallback name")
+    assert(accessible::item_accessible_name(unnamed) == "button", "item fallback name")
+
+    // A disabled button stays in the tree but is not focusable.
+    let disabled = item::ToolbarItem {
+        id: "save",
+        label: "Save",
+        kind: item::Button,
+        enabled: false,
+        toggled: false,
+        group: "",
+    }
+    let disabled_node = accessible::to_accessible_node(disabled, identity::root_id())
+    assert(!disabled_node.enabled, "disabled")
+    assert(!disabled_node.focusable, "disabled is not focusable")
+    assert(accessible::accessible_states(disabled_node) == "disabled", "disabled states")
+
+    // A toggle exposes its state as pressed.
+    let bold = item::ToolbarItem {
+        id: "bold",
+        label: "Bold",
+        kind: item::Toggle,
+        enabled: true,
+        toggled: true,
+        group: "",
+    }
+    let bold_node = accessible::to_accessible_node(bold, identity::root_id())
+    assert(bold_node.pressed, "toggle is pressed")
+    assert(accessible::accessible_states(bold_node) == "enabled,focusable,pressed", "toggle states")
+    assert(accessible::accessible_role_name(bold_node) == "button", "toggle uses the button role")
+
+    // Separators and spacers are generic, named decoration and never focusable.
+    let rule = expect_item(item::toolbar_separator("rule", ""))
+    let rule_node = accessible::to_accessible_node(rule, identity::root_id())
+    assert(rule_node.name == "separator", "separator name")
+    assert(!rule_node.focusable, "separator is not focusable")
+    assert(accessible::accessible_states(rule_node) == "enabled", "separator states")
+    assert(accessible::accessible_role_name(rule_node) == "generic", "separator role")
+
+    let gap = expect_item(item::toolbar_spacer("gap", ""))
+    let gap_node = accessible::to_accessible_node(gap, identity::root_id())
+    assert(gap_node.name == "spacer", "spacer name")
+    assert(!gap_node.focusable, "spacer is not focusable")
+
+    // The role mapping is available without building a node.
+    let button_role = accessible::accessible_role(item::Button)
+    assert(accessible::toolbar_role_name(button_role) == "button", "button role mapping")
+    let separator_role = accessible::accessible_role(item::Separator)
+    assert(accessible::toolbar_role_name(separator_role) == "generic", "separator role mapping")

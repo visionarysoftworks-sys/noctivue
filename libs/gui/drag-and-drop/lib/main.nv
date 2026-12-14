@@ -1,0 +1,16 @@
+//! `gui_drag_and_drop` 0.0.1 public surface.
+//!
+//! One import exposes the drag-and-drop namespaces: `effect` (drop effects),
+//! `payload` (payload descriptors), `target` (drop targets and capabilities),
+//! `negotiate` (effect negotiation), `session` (the state machine and pointer
+//! mapping), and `bridge` (widget identity and window scale adapters).
+//! Nothing here assumes a renderer or a native handle.
+
+import effect
+import payload
+import target
+import negotiate
+import session
+import bridge
+
+export *

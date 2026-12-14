@@ -1,0 +1,140 @@
+//! Normalized touch points.
+//!
+//! A [`TouchPoint`] is one finger tracked in logical pixels: its identity, its
+//! current position, where it went down, and when. Values are immutable; every
+//! update returns a fresh point through a checked constructor. Nothing here
+//! reads a native input queue: an adapter decodes platform touch input into
+//! these values and the recognizer consumes them.
+
+/// One tracked contact in logical pixels and milliseconds.
+export struct TouchPoint:
+    id: Int
+    x: Int
+    y: Int
+    start_x: Int
+    start_y: Int
+    start_ms: Int
+    current_ms: Int
+
+/// Validate a hand-built point: the id and start time are non-negative and the
+/// current time does not precede the touch start. Coordinates may be negative
+/// (logical space is not required to start at the origin).
+export fn validate_point(sample: TouchPoint) -> Result<TouchPoint, String>:
+    if sample.id < 0:
+        Err("touch point id must be non-negative")
+    else:
+        if sample.start_ms < 0:
+            Err("touch point start time must be non-negative")
+        else:
+            if sample.current_ms < sample.start_ms:
+                Err("touch point time must not precede its start")
+            else:
+                Ok(sample)
+
+/// Create a point at touch-down: start and current position/time coincide.
+export fn touch_point(id: Int, x: Int, y: Int, at_ms: Int) -> Result<TouchPoint, String>:
+    if id < 0:
+        Err("touch point id must be non-negative")
+    else:
+        if at_ms < 0:
+            Err("touch point time must be non-negative")
+        else:
+            let created = TouchPoint {
+                id: id,
+                x: x,
+                y: y,
+                start_x: x,
+                start_y: y,
+                start_ms: at_ms,
+                current_ms: at_ms,
+            }
+            Ok(created)
+
+/// Move a point to a new position at a later time. Time never goes backwards:
+/// `at_ms` must be at least the point's current time. The touch origin and id
+/// are preserved.
+export fn moved_point(sample: TouchPoint, x: Int, y: Int, at_ms: Int) -> Result<TouchPoint, String>:
+    if at_ms < sample.current_ms:
+        Err("touch time must not go backwards")
+    else:
+        let moved = TouchPoint {
+            id: sample.id,
+            x: x,
+            y: y,
+            start_x: sample.start_x,
+            start_y: sample.start_y,
+            start_ms: sample.start_ms,
+            current_ms: at_ms,
+        }
+        validate_point(moved)
+
+/// Advance a point's clock without moving it; used for hold detection.
+export fn held_point(sample: TouchPoint, at_ms: Int) -> Result<TouchPoint, String>:
+    moved_point(sample, sample.x, sample.y, at_ms)
+
+/// Horizontal travel since touch-down.
+export fn point_dx(sample: TouchPoint) -> Int:
+    sample.x - sample.start_x
+
+/// Vertical travel since touch-down.
+export fn point_dy(sample: TouchPoint) -> Int:
+    sample.y - sample.start_y
+
+/// Squared travel distance since touch-down. Squared values avoid a square
+/// root for threshold checks and cannot overflow for realistic UI coordinates.
+export fn point_distance_squared(sample: TouchPoint) -> Int:
+    let dx = point_dx(sample)
+    let dy = point_dy(sample)
+    dx * dx + dy * dy
+
+/// Travel distance since touch-down (integer floor).
+export fn point_distance(sample: TouchPoint) -> Int:
+    let squared = point_distance_squared(sample)
+    integer_sqrt(squared)
+
+/// Milliseconds elapsed since touch-down.
+export fn point_duration_ms(sample: TouchPoint) -> Int:
+    sample.current_ms - sample.start_ms
+
+/// Squared distance between two arbitrary coordinate pairs.
+export fn coordinates_distance_squared(ax: Int, ay: Int, bx: Int, by: Int) -> Int:
+    let dx = bx - ax
+    let dy = by - ay
+    dx * dx + dy * dy
+
+/// Squared distance between the current positions of two points (pinch span).
+export fn points_distance_squared(a: TouchPoint, b: TouchPoint) -> Int:
+    coordinates_distance_squared(a.x, a.y, b.x, b.y)
+
+/// Squared distance between the touch-down positions of two points (the pinch
+/// baseline).
+export fn points_start_distance_squared(a: TouchPoint, b: TouchPoint) -> Int:
+    coordinates_distance_squared(a.start_x, a.start_y, b.start_x, b.start_y)
+
+/// Integer floor square root of a non-negative value. Negative input yields
+/// `0`; the implementation divides instead of multiplying so large values do
+/// not overflow.
+export fn integer_sqrt(value: Int) -> Int:
+    if value <= 0:
+        0
+    else:
+        var low = 1
+        var high = value
+        var found = 0
+        while low <= high:
+            let mid = low + (high - low) / 2
+            if mid <= value / mid:
+                found = mid
+                low = mid + 1
+            else:
+                high = mid - 1
+        found
+
+/// Stable field-complete description for logs and exact test assertions.
+export fn point_describe(sample: TouchPoint) -> String:
+    let id = "{sample.id}"
+    let position = "{sample.x},{sample.y}"
+    let origin = "{sample.start_x},{sample.start_y}"
+    let start = "{sample.start_ms}"
+    let now = "{sample.current_ms}"
+    "touch_point(id=" + id + ",at=" + position + ",start=" + origin + ",t=" + start + ".." + now + ")"

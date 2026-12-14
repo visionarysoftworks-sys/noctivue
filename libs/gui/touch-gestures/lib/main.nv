@@ -1,0 +1,19 @@
+//! `gui_touch_gestures` 0.0.1 public surface.
+//!
+//! One import exposes the gesture namespaces:
+//! `point` (normalized touch points), `phase` (contact lifecycle),
+//! `config` (recognition thresholds), `gesture` (recognized kinds and event
+//! payloads), `recognizer` (the deterministic state machine), `input` (adapters
+//! from `gui_event_routing` pointer events), and `target` (binding to
+//! `gui_widget_core` widget identity).
+//! Nothing here assumes a renderer; native adapters stay in the runtime.
+
+import point
+import phase
+import config
+import gesture
+import recognizer
+import input
+import target
+
+export *

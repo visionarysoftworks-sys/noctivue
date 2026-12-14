@@ -1,0 +1,14 @@
+//! `gui_menus` 0.0.1 public surface.
+//!
+//! One import exposes the menu namespaces: `item` (the entry tree and its
+//! validation), `menu` (open/close, navigation, activation, checked toggling,
+//! and description), `input` (keyboard mapping), and `a11y` (accessibility
+//! projection). Nothing here assumes a renderer; native menu handles stay in
+//! runtime adapters.
+
+import item
+import menu
+import input
+import a11y
+
+export *

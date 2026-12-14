@@ -1,0 +1,94 @@
+//! Accessibility projection for a dialog.
+//!
+//! The dialog is one node with the `dialog` role: its name is the title and
+//! its value carries the message, because the 0.0.2 accessible-node model has
+//! no separate description slot. [`to_accessible_tree`] adds one button node
+//! per action below the dialog id. [`announcement`] is the one-line text a
+//! screen reader or status region speaks when the dialog opens.
+
+import gui_accessibility_tree::node
+import gui_accessibility_tree::role
+import gui_accessibility_tree::tree
+import gui_widget_core::identity
+import action
+import state
+
+fn dialog_states(dialog_state: state::DialogState) -> node::AccessibleStates:
+    node::AccessibleStates {
+        enabled: true,
+        visible: dialog_state.open,
+        focusable: true,
+        focused: dialog_state.open,
+        pressed: false,
+        checked: false,
+        expanded: false,
+        selected: false,
+        sensitive: false,
+    }
+
+/// The dialog as one accessible node: role `dialog`, name = title, value =
+/// message. The node is disabled for assistive technology while closed and
+/// focused while open.
+export fn to_accessible_node(dialog_state: state::DialogState, id: identity::WidgetId) -> node::AccessibleNode:
+    let accessible_role = role::RoleDialog
+    let name = dialog_state.title
+    let description = dialog_state.message
+    let states = dialog_states(dialog_state)
+    node::node(id, accessible_role, name, description, states)
+
+fn action_states(entry: action::DialogAction, focused: Bool, open: Bool) -> node::AccessibleStates:
+    let is_focused = focused && entry.enabled && open
+    let reachable = entry.enabled && open
+    node::AccessibleStates {
+        enabled: entry.enabled,
+        visible: open,
+        focusable: reachable,
+        focused: is_focused,
+        pressed: false,
+        checked: false,
+        expanded: false,
+        selected: false,
+        sensitive: false,
+    }
+
+fn action_node(entry: action::DialogAction, id: identity::WidgetId, focused: Bool, open: Bool) -> node::AccessibleNode:
+    let accessible_role = role::RoleButton
+    let label = entry.label
+    let value = entry.kind
+    let states = action_states(entry, focused, open)
+    node::node(id, accessible_role, label, value, states)
+
+/// The dialog node plus one button node per action, in action order, as
+/// children of `id`. The tree is rebuilt from scratch and every insert is
+/// checked.
+export fn to_accessible_tree(dialog_state: state::DialogState, id: identity::WidgetId) -> Result<tree::AccessibilityTree, String>:
+    let root_node = to_accessible_node(dialog_state, id)
+    match tree::insert(tree::empty_tree(), root_node):
+        Err(e): Err(e)
+        Ok(started):
+            var current = started
+            var slot = 0
+            var failure = ""
+            for entry in dialog_state.actions:
+                let focused = slot == dialog_state.focused_action
+                match identity::child_id(id, slot):
+                    Err(e):
+                        if failure == "":
+                            failure = e
+                    Ok(child):
+                        let child_node = action_node(entry, child, focused, dialog_state.open)
+                        match tree::insert(current, child_node):
+                            Err(e):
+                                if failure == "":
+                                    failure = e
+                            Ok(next):
+                                current = next
+                slot = slot + 1
+            if failure != "":
+                Err(failure)
+            else:
+                Ok(current)
+
+/// The one-line announcement for a dialog: `Dialog <title>: <message>`.
+export fn announcement(dialog_state: state::DialogState) -> String:
+    "Dialog {dialog_state.title}: {dialog_state.message}"

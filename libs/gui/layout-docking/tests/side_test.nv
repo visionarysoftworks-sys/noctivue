@@ -1,0 +1,45 @@
+//! Side contract: stable names, parsing round trip, axis predicates, rank.
+
+import side
+
+fn expect_side(result: Result<side::DockSide, String>) -> side::DockSide:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected side: {e}")
+
+main():
+    assert(side::side_name(side::Left) == "left", "left name")
+    assert(side::side_name(side::Right) == "right", "right name")
+    assert(side::side_name(side::Top) == "top", "top name")
+    assert(side::side_name(side::Bottom) == "bottom", "bottom name")
+    assert(side::side_name(side::Center) == "center", "center name")
+
+    let names = ["left", "right", "top", "bottom", "center"]
+    var expected_rank = 0
+    for name in names:
+        let parsed = expect_side(side::side_from_name(name))
+        assert(side::side_name(parsed) == name, "round trip {name}")
+        expected_rank = expected_rank + 1
+
+    assert(side::side_rank(side::Left) == 0, "left rank")
+    assert(side::side_rank(side::Right) == 1, "right rank")
+    assert(side::side_rank(side::Top) == 2, "top rank")
+    assert(side::side_rank(side::Bottom) == 3, "bottom rank")
+    assert(side::side_rank(side::Center) == 4, "center rank")
+
+    assert(side::side_is_horizontal(side::Left), "left is horizontal")
+    assert(side::side_is_horizontal(side::Right), "right is horizontal")
+    assert(!side::side_is_horizontal(side::Top), "top is not horizontal")
+    assert(!side::side_is_horizontal(side::Bottom), "bottom is not horizontal")
+    assert(!side::side_is_horizontal(side::Center), "center is not horizontal")
+    assert(side::side_is_vertical(side::Top), "top is vertical")
+    assert(side::side_is_vertical(side::Bottom), "bottom is vertical")
+    assert(!side::side_is_vertical(side::Left), "left is not vertical")
+    assert(!side::side_is_vertical(side::Center), "center is not vertical")
+
+    match side::side_from_name("middle"):
+        Ok(_): panic("unknown side must fail")
+        Err(e): assert(e.length > 0, "unknown side message")
+    match side::side_from_name(""):
+        Ok(_): panic("empty side must fail")
+        Err(e): assert(e.length > 0, "empty side message")

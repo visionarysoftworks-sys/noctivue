@@ -1,0 +1,11 @@
+package:
+    name: gui_menus
+    version: 0.0.1
+    description: Menu, submenu, and item models with pointer/keyboard navigation, activation, dismissal, checked toggling, and accessibility projection for the Noctivue GUI feature libraries; no renderer assumptions.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue
+dependencies:
+    gui_widget_core: =0.0.2
+    gui_event_routing: =0.0.1
+    gui_focus_management: =0.0.2
+    gui_accessibility_tree: =0.0.2

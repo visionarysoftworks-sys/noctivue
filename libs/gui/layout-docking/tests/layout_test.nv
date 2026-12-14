@@ -1,0 +1,103 @@
+//! Layout contract: sorted insertion, duplicate ids, removal, focus.
+
+import layout
+import node
+import side
+
+fn make(id: String, ratio: Int) -> node::DockNode:
+    match node::dock_node(id, side::Left, ratio, 0, true, ["tab"], 0):
+        Ok(value): value
+        Err(e): panic("expected node: {e}")
+
+fn expect_layout(result: Result<layout::DockLayout, String>) -> layout::DockLayout:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected layout: {e}")
+
+fn expect_layout_err(result: Result<layout::DockLayout, String>, label: String):
+    match result:
+        Ok(_): panic("{label}: expected an error")
+        Err(e): assert(e.length > 0, "{label}: error message")
+
+fn ids_text(value: layout::DockLayout) -> String:
+    var text = ""
+    for id in layout::layout_ids(value):
+        if text == "":
+            text = id
+        else:
+            text = text + "," + id
+    text
+
+main():
+    let blank = layout::empty_layout()
+    assert(layout::node_count(blank) == 0, "empty has no nodes")
+    assert(blank.focused == "", "empty has no focus")
+    assert(layout::valid_layout(blank), "empty layout is valid")
+    assert(!layout::has_node(blank, "a"), "empty has no a")
+    match layout::focused_node(blank):
+        Some(_): panic("empty layout has no focused node")
+        None: assert(true, "empty focus is none")
+
+    let b_node = make("b", 100)
+    let a_node = make("a", 200)
+    let added_b = expect_layout(layout::add_node(blank, b_node))
+    assert(added_b.focused == "b", "first node becomes focused")
+    let added_a = expect_layout(layout::add_node(added_b, a_node))
+    assert(ids_text(added_a) == "a,b", "nodes stay sorted by id")
+    assert(added_a.focused == "b", "adding does not steal focus")
+    assert(layout::node_count(added_a) == 2, "two nodes")
+    assert(layout::has_node(added_a, "a"), "has a")
+    match layout::node_index(added_a, "b"):
+        Some(index): assert(index == 1, "b is second")
+        None: panic("b must have an index")
+    match layout::find_node(added_a, "a"):
+        Some(found): assert(found.id == "a", "found a")
+        None: panic("a must be found")
+    match layout::find_node(added_a, "ghost"):
+        Some(_): panic("ghost must not be found")
+        None: assert(true, "missing node is none")
+
+    expect_layout_err(layout::add_node(added_a, make("a", 50)), "duplicate id")
+
+    let focused_a = expect_layout(layout::focus_node(added_a, "a"))
+    assert(focused_a.focused == "a", "focus changes")
+    expect_layout_err(layout::focus_node(added_a, "ghost"), "focus missing node")
+
+    let removed = expect_layout(layout::remove_node(focused_a, "a"))
+    assert(ids_text(removed) == "b", "a removed")
+    assert(removed.focused == "", "removing the focused node clears focus")
+    expect_layout_err(layout::remove_node(removed, "a"), "remove missing node")
+
+    let focused_b = expect_layout(layout::focus_node(added_a, "b"))
+    let removed_other = expect_layout(layout::remove_node(focused_b, "a"))
+    assert(removed_other.focused == "b", "removing another node keeps focus")
+    let blurred = layout::clear_focus(removed_other)
+    assert(blurred.focused == "", "clear_focus drops focus")
+    assert(layout::node_count(blurred) == 1, "clear_focus keeps nodes")
+
+    // Hand-built layouts are re-checked.
+    let first = make("a", 100)
+    let second = make("b", 100)
+    let unsorted = layout::DockLayout { nodes: [second, first], focused: "" }
+    assert(!layout::valid_layout(unsorted), "unsorted layout is invalid")
+    expect_layout_err(layout::require_layout(unsorted), "unsorted layout")
+    let solo = make("a", 100)
+    let missing_focus = layout::DockLayout { nodes: [solo], focused: "ghost" }
+    assert(!layout::valid_layout(missing_focus), "missing focus is invalid")
+    expect_layout_err(layout::require_layout(missing_focus), "missing focus")
+    let twin_one = make("x", 100)
+    let twin_two = make("x", 200)
+    let duplicated = layout::DockLayout { nodes: [twin_one, twin_two], focused: "" }
+    expect_layout_err(layout::require_layout(duplicated), "duplicate ids")
+    let good = make("ok", 100)
+    let broken_node = node::DockNode {
+        id: "bad",
+        side: side::Left,
+        ratio: 0 - 5,
+        min_extent: 0,
+        visible: true,
+        tabs: ["tab"],
+        active_tab: 0,
+    }
+    let with_broken = layout::DockLayout { nodes: [broken_node, good], focused: "" }
+    expect_layout_err(layout::require_layout(with_broken), "invalid node")

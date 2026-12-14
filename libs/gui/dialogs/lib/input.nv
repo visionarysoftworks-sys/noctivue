@@ -1,0 +1,44 @@
+//! Keyboard handling for an open dialog.
+//!
+//! Only normalized key-down events are handled: Escape dismisses a
+//! dismissible dialog, Tab and Shift+Tab move focus among enabled actions, and
+//! Enter accepts the focused action. Every other event is ignored and the
+//! state is returned unchanged. A refused key is an error with a specific
+//! message; the state is never partially changed.
+
+import gui_event_routing::event
+import outcome
+import state
+
+/// Apply one normalized event. Non-keyboard events, key-up/key-repeat, and
+/// unrelated keys leave the dialog unchanged. Escape on a non-dismissible
+/// dialog, Tab with no enabled action, and Enter with no focused action are
+/// errors.
+export fn handle_key(dialog_state: state::DialogState, event_value: event::Event) -> Result<state::DialogState, String>:
+    match event::key_payload(event_value):
+        None: Ok(dialog_state)
+        Some(key):
+            if key.action != event::KeyDown:
+                Ok(dialog_state)
+            else:
+                let dialog_key = key.key == "Escape" || key.key == "Tab" || key.key == "Enter"
+                if !dialog_key:
+                    Ok(dialog_state)
+                else:
+                    if !dialog_state.open:
+                        Err("dialog is not open")
+                    else:
+                        if key.key == "Escape":
+                            match outcome::dismiss(dialog_state):
+                                Err(e): Err(e)
+                                Ok(result): Ok(result.state)
+                        else:
+                            if key.key == "Tab":
+                                var moved = state::focus_next(dialog_state)
+                                if key.modifiers.shift:
+                                    moved = state::focus_previous(dialog_state)
+                                moved
+                            else:
+                                match outcome::activate(dialog_state):
+                                    Err(e): Err(e)
+                                    Ok(result): Ok(result.state)

@@ -1,0 +1,10 @@
+//! Barrel check: the re-exported entry point resolves functions and types.
+
+import main as api
+
+main():
+    let idle = api::idle_session()
+    assert(api::describe(idle) == "drag(idle)", "describe through the barrel")
+    assert(!api::is_active(idle), "is_active through the barrel")
+    let placeholder = api::empty_payload()
+    assert(api::payload_is_empty(placeholder), "payload through the barrel")

@@ -1,0 +1,232 @@
+//! Toolbar item primitives: what an item is, and the one validator every
+//! constructor and mutator agrees on.
+//!
+//! Items are plain immutable data. `validate_item` is the single source of
+//! truth for a well-formed item; `toolbar_item` and the kind-specific helpers
+//! are the normalizing constructors that call it. Uniqueness of ids is a
+//! property of a whole toolbar and is enforced by `toolbar::add_item`.
+
+/// What an item does when a user activates it.
+///
+/// `Button` fires an action, `Toggle` flips its own `toggled` flag, and
+/// `Separator`/`Spacer` are non-interactive layout slots.
+export enum ToolbarItemKind:
+    Button()
+    Toggle()
+    Separator()
+    Spacer()
+
+/// One slot in a toolbar.
+///
+/// `group` is a free-form grouping label. Items that share a non-empty group
+/// and are adjacent stay together when a toolbar overflows; an empty group
+/// means the item stands alone.
+export struct ToolbarItem:
+    id: String
+    label: String
+    kind: ToolbarItemKind
+    enabled: Bool
+    toggled: Bool
+    group: String
+
+/// Stable kebab-case name: `button`, `toggle`, `separator`, or `spacer`.
+export fn kind_name(kind: ToolbarItemKind) -> String:
+    match kind:
+        Button: "button"
+        Toggle: "toggle"
+        Separator: "separator"
+        Spacer: "spacer"
+
+/// Parse a kind name. Rejects anything [`kind_name`] does not produce.
+export fn kind_from_name(name: String) -> Result<ToolbarItemKind, String>:
+    if name == "button":
+        Ok(Button)
+    else:
+        if name == "toggle":
+            Ok(Toggle)
+        else:
+            if name == "separator":
+                Ok(Separator)
+            else:
+                if name == "spacer":
+                    Ok(Spacer)
+                else:
+                    Err("unknown toolbar item kind `{name}`")
+
+/// True for items a user can activate (buttons and toggles).
+export fn kind_is_interactive(kind: ToolbarItemKind) -> Bool:
+    match kind:
+        Button: true
+        Toggle: true
+        Separator: false
+        Spacer: false
+
+/// Structural kind equality. Enums carry no `==`, so the stable names are
+/// compared instead.
+export fn kind_equal(a: ToolbarItemKind, b: ToolbarItemKind) -> Bool:
+    kind_name(a) == kind_name(b)
+
+/// The id reserved for the overflow indicator that `layout` appends to the
+/// visible ids. `validate_item` rejects an item that claims it, so a layout
+/// can never confuse a real item with the indicator.
+export fn overflow_item_id() -> String:
+    "more"
+
+/// Validate one item:
+///
+/// - the id is non-empty and is not [`overflow_item_id`];
+/// - buttons and toggles have a non-empty label;
+/// - separators and spacers have an empty label and are enabled, untoggled;
+/// - only toggles may be toggled.
+export fn validate_item(entry: ToolbarItem) -> Result<ToolbarItem, String>:
+    let entry_id = entry.id
+    let entry_label = entry.label
+    let entry_enabled = entry.enabled
+    let entry_toggled = entry.toggled
+    let entry_group = entry.group
+    let entry_kind = entry.kind
+    if entry_id == "":
+        Err("toolbar item id must not be empty")
+    else:
+        if entry_id == overflow_item_id():
+            Err("toolbar item id `more` is reserved for the overflow indicator")
+        else:
+            match entry_kind:
+                Button:
+                    if entry_label == "":
+                        Err("toolbar button `{entry_id}` must have a label")
+                    else:
+                        if entry_toggled:
+                            Err("toolbar button `{entry_id}` cannot be toggled")
+                        else:
+                            let validated = ToolbarItem {
+                                id: entry_id,
+                                label: entry_label,
+                                kind: Button,
+                                enabled: entry_enabled,
+                                toggled: entry_toggled,
+                                group: entry_group,
+                            }
+                            Ok(validated)
+                Toggle:
+                    if entry_label == "":
+                        Err("toolbar toggle `{entry_id}` must have a label")
+                    else:
+                        let validated = ToolbarItem {
+                            id: entry_id,
+                            label: entry_label,
+                            kind: Toggle,
+                            enabled: entry_enabled,
+                            toggled: entry_toggled,
+                            group: entry_group,
+                        }
+                        Ok(validated)
+                Separator:
+                    validate_static(
+                        entry_id,
+                        entry_label,
+                        entry_enabled,
+                        entry_toggled,
+                        Separator,
+                        entry_group,
+                        "separator",
+                    )
+                Spacer:
+                    validate_static(
+                        entry_id,
+                        entry_label,
+                        entry_enabled,
+                        entry_toggled,
+                        Spacer,
+                        entry_group,
+                        "spacer",
+                    )
+
+/// Shared rules for the non-interactive kinds.
+fn validate_static(
+    id: String,
+    label: String,
+    enabled: Bool,
+    toggled: Bool,
+    kind: ToolbarItemKind,
+    group: String,
+    name: String,
+) -> Result<ToolbarItem, String>:
+    if label != "":
+        return Err("toolbar " + name + " `" + id + "` must have an empty label")
+    if !enabled:
+        return Err("toolbar " + name + " `" + id + "` must be enabled")
+    if toggled:
+        return Err("toolbar " + name + " `" + id + "` cannot be toggled")
+    let validated = ToolbarItem {
+        id: id,
+        label: label,
+        kind: kind,
+        enabled: enabled,
+        toggled: toggled,
+        group: group,
+    }
+    Ok(validated)
+
+/// Build an enabled, untoggled item and validate it.
+export fn toolbar_item(
+    id: String,
+    label: String,
+    kind: ToolbarItemKind,
+    group: String,
+) -> Result<ToolbarItem, String>:
+    let entry = ToolbarItem {
+        id: id,
+        label: label,
+        kind: kind,
+        enabled: true,
+        toggled: false,
+        group: group,
+    }
+    validate_item(entry)
+
+/// Build a validated button item.
+export fn toolbar_button(id: String, label: String, group: String) -> Result<ToolbarItem, String>:
+    toolbar_item(id, label, Button, group)
+
+/// Build a validated toggle item.
+export fn toolbar_toggle(id: String, label: String, group: String) -> Result<ToolbarItem, String>:
+    toolbar_item(id, label, Toggle, group)
+
+/// Build a validated separator (always label-less).
+export fn toolbar_separator(id: String, group: String) -> Result<ToolbarItem, String>:
+    toolbar_item(id, "", Separator, group)
+
+/// Build a validated spacer (always label-less).
+export fn toolbar_spacer(id: String, group: String) -> Result<ToolbarItem, String>:
+    toolbar_item(id, "", Spacer, group)
+
+/// Field-by-field structural equality (enums are compared by stable name).
+export fn item_equal(a: ToolbarItem, b: ToolbarItem) -> Bool:
+    var same = a.id == b.id
+    same = same && a.label == b.label
+    same = same && a.enabled == b.enabled
+    same = same && a.toggled == b.toggled
+    same = same && a.group == b.group
+    same = same && kind_equal(a.kind, b.kind)
+    same
+
+/// Stable one-line description for logs and exact assertions:
+/// `save[button,enabled,untoggled,group=file]`. The group suffix is omitted
+/// when the item is ungrouped.
+export fn item_describe(entry: ToolbarItem) -> String:
+    let entry_id = entry.id
+    let entry_group = entry.group
+    let entry_enabled = entry.enabled
+    let entry_toggled = entry.toggled
+    let kind = kind_name(entry.kind)
+    var status = "disabled"
+    if entry_enabled:
+        status = "enabled"
+    var toggled = "untoggled"
+    if entry_toggled:
+        toggled = "toggled"
+    var group = ""
+    if entry_group != "":
+        group = ",group=" + entry_group
+    entry_id + "[" + kind + "," + status + "," + toggled + group + "]"

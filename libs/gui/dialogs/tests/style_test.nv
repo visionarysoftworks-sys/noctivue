@@ -1,0 +1,70 @@
+//! Theme bridge: kind-to-token mapping, color resolution, and the style token
+//! set.
+
+import gui_theme_engine::color
+import gui_theme_engine::resolve
+import gui_theme_engine::theme
+import gui_theme_engine::tokens
+import action
+import kind
+import state
+import style
+
+fn expect_dialog(result: Result<state::DialogState, String>) -> state::DialogState:
+    match result:
+        Ok(entry): entry
+        Err(e): panic("expected dialog: {e}")
+
+fn expect_action(result: Result<action::DialogAction, String>) -> action::DialogAction:
+    match result:
+        Ok(entry): entry
+        Err(e): panic("expected action: {e}")
+
+main():
+    // Every kind maps to a semantic color token.
+    assert(style::kind_color_token(kind::Info) == "color.accent", "info token")
+    assert(style::kind_color_token(kind::Warning) == "color.warning", "warning token")
+    assert(style::kind_color_token(kind::Error) == "color.danger", "error token")
+    assert(style::kind_color_token(kind::Confirm) == "color.success", "confirm token")
+    assert(style::kind_color_token(kind::Custom) == "color.foreground", "custom token")
+
+    // Resolution goes through the theme, so it agrees with a direct lookup.
+    let light = theme::light_theme()
+    match style::kind_color(light, kind::Error):
+        Ok(value):
+            match resolve::resolve_color(light, "color.danger"):
+                Ok(expected): assert(color::color_eq(value, expected), "error uses danger")
+                Err(e): panic("expected danger color: {e}")
+        Err(e): panic("expected kind color: {e}")
+
+    // The style token set carries the dialog facts a renderer needs.
+    let base = expect_dialog(state::dialog(kind::Confirm, "Save?", "Keep changes."))
+    let save = expect_action(action::primary_action("save", "Save"))
+    let with_save = expect_dialog(state::with_action(base, save))
+    let opened = expect_dialog(state::open_dialog(with_save))
+    let set = style::style_tokens(opened)
+    assert(tokens::token_count(set) == 7, "seven style tokens")
+    match tokens::find(set, "dialog.kind"):
+        Some(entry):
+            match tokens::token_text(entry):
+                Some(text): assert(text == "confirm", "kind token")
+                None: panic("kind token is text")
+        None: panic("expected dialog.kind")
+    match tokens::find(set, "dialog.open"):
+        Some(entry):
+            match tokens::token_number(entry):
+                Some(number): assert(number == 1, "open is 1")
+                None: panic("open token is a number")
+        None: panic("expected dialog.open")
+    match tokens::find(set, "dialog.action.count"):
+        Some(entry):
+            match tokens::token_number(entry):
+                Some(number): assert(number == 1, "one action")
+                None: panic("count token is a number")
+        None: panic("expected dialog.action.count")
+    match tokens::find(set, "dialog.focused.index"):
+        Some(entry):
+            match tokens::token_number(entry):
+                Some(number): assert(number == 0, "focused index")
+                None: panic("focused token is a number")
+        None: panic("expected dialog.focused.index")

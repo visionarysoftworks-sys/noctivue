@@ -1,0 +1,75 @@
+//! Minimal file-dialog usage: build a request, report a capability, run the
+//! deterministic fake, and see explicit refusal. Run from the package root:
+//! `noct run examples/minimal.nv`.
+
+import capability
+import error
+import filter
+import picker
+import request
+import result
+
+fn expect_request(value: Result<request::FileDialogRequest, String>) -> request::FileDialogRequest:
+    match value:
+        Ok(found): found
+        Err(problem): panic("expected request: {problem}")
+
+fn expect_filter(value: Result<filter::FileFilter, String>) -> filter::FileFilter:
+    match value:
+        Ok(found): found
+        Err(problem): panic("expected filter: {problem}")
+
+fn expect_picked(value: Result<result::FileDialogResult, error::FileDialogError>) -> result::FileDialogResult:
+    match value:
+        Ok(found): found
+        Err(problem): panic("expected picked: {problem.message}")
+
+fn expect_picker_error(value: Result<result::FileDialogResult, error::FileDialogError>) -> error::FileDialogError:
+    match value:
+        Ok(_): panic("expected a picker error")
+        Err(problem): problem
+
+/// Open several Noctivue sources from a known directory.
+fn sample_request() -> request::FileDialogRequest:
+    let sources = expect_filter(filter::file_filter("Noctivue sources", ["nv", "noct"]))
+    let multi = expect_request(request::with_multiple(request::open_file_request("Open sources"), true))
+    let located = request::with_initial_dir(multi, "C:\\work")
+    expect_request(request::with_filter(located, sources))
+
+main():
+    // 1. A validated request with a filter, a starting directory, and
+    //    multi-selection.
+    let dialog = sample_request()
+    println("request: " + request::describe_request(dialog))
+
+    // 2. A native picker is an adapter: report it honestly.
+    let ready = capability::available()
+    println("capability: " + capability::describe_capability(ready))
+    let denied = capability::unavailable("sandbox denies file access")
+    println("denied: " + capability::describe_capability(denied))
+
+    // 3. The deterministic fake returns chosen paths after validating them.
+    let chosen = ["notes.nv", "draft.noct"]
+    let picked = expect_picked(picker::fake_picker(sample_request(), chosen))
+    println("picked: " + result::describe_result(picked))
+
+    // 4. An empty choice is a cancellation, not a failure.
+    let none: [String] = []
+    let dismissed = expect_picked(picker::fake_picker(sample_request(), none))
+    println("dismissed: " + result::describe_result(dismissed))
+
+    // 5. An unavailable capability is an explicit unsupported error, never a
+    //    fabricated path.
+    let blocked = expect_picker_error(picker::open(sample_request(), capability::unavailable("sandbox denies file access")))
+    println("blocked: " + error::describe_error(blocked))
+
+    // 6. The fake enforces the request: several paths need `multiple`.
+    let strict = request::open_file_request("Open one")
+    let too_many = ["a.nv", "b.nv"]
+    let refused = expect_picker_error(picker::fake_picker(strict, too_many))
+    println("refused: " + error::describe_error(refused))
+
+    // 7. An available capability without an attached native adapter still
+    //    fails honestly instead of pretending.
+    let missing = expect_picker_error(picker::open(sample_request(), capability::available()))
+    println("adapter: " + error::describe_error(missing))

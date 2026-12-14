@@ -1,0 +1,139 @@
+//! Named extension filters for file dialogs.
+//!
+//! A filter is a display name plus a list of bare extensions (`nv`, not
+//! `.nv`). Filters are plain data: this module validates them and matches them
+//! against paths, while a native picker adapter maps them onto its own
+//! wildcard syntax.
+//!
+//! Matching is exact and case-sensitive; an adapter on a case-insensitive file
+//! system may fold case at its own boundary. An empty extension list is the
+//! conventional "all files" filter: it matches every path.
+
+import strings::format as format_api
+import strings::string as string_api
+
+/// A display name and the bare extensions it accepts.
+export struct FileFilter:
+    name: String
+    extensions: [String]
+
+fn contains_extension(items: [String], candidate: String) -> Bool:
+    var found = false
+    for item in items:
+        if item == candidate:
+            found = true
+    found
+
+fn extension_problem(extension: String) -> String:
+    if string_api::string_len(extension) == 0:
+        "file filter extension must not be empty"
+    else:
+        if has_forbidden_extension_char(extension):
+            "file filter extension `{extension}` must be a bare suffix without dots, wildcards, or path separators"
+        else:
+            ""
+
+fn has_forbidden_extension_char(extension: String) -> Bool:
+    let length = string_api::string_len(extension)
+    var index = 0
+    var bad = false
+    while index < length:
+        let c = extension[index]
+        if c == '.' || c == '/' || c == '\\' || c == '*':
+            bad = true
+        index = index + 1
+    bad
+
+/// Build and validate a filter.
+export fn file_filter(name: String, extensions: [String]) -> Result<FileFilter, String>:
+    let value = FileFilter { name: name, extensions: extensions }
+    validate_filter(value)
+
+/// A named filter that accepts every path.
+export fn all_files_filter(name: String) -> Result<FileFilter, String>:
+    let extensions: [String] = []
+    file_filter(name, extensions)
+
+/// Re-check a hand-built filter: the name is non-empty, every extension is a
+/// non-empty bare suffix, and no extension repeats.
+export fn validate_filter(value: FileFilter) -> Result<FileFilter, String>:
+    if string_api::string_len(value.name) == 0:
+        Err("file filter name must not be empty")
+    else:
+        var seen: [String] = []
+        for extension in value.extensions:
+            let problem = extension_problem(extension)
+            if problem != "":
+                return Err(problem)
+            if contains_extension(seen, extension):
+                return Err("file filter extension `{extension}` is duplicated")
+            seen = list_append_builtin(seen, extension)
+        Ok(value)
+
+/// Index of the last dot in the final path segment, or -1 when the segment has
+/// no extension. Directory dots and a trailing dot do not count.
+fn last_extension_dot(path: String) -> Int:
+    let length = string_api::string_len(path)
+    var index = length - 1
+    var found = -1
+    var scanning = true
+    while index >= 0 && scanning:
+        let c = path[index]
+        if c == '/' || c == '\\':
+            scanning = false
+        else:
+            if c == '.':
+                found = index
+                scanning = false
+        index = index - 1
+    found
+
+/// The suffix after the last dot of the final path segment, without the dot.
+/// Empty when the path has no extension, including a trailing dot.
+export fn path_extension(path: String) -> String:
+    let dot = last_extension_dot(path)
+    if dot < 0:
+        ""
+    else:
+        let length = string_api::string_len(path)
+        var out = ""
+        var index = dot + 1
+        while index < length:
+            let c = path[index]
+            out = out + format_api::format_char(c)
+            index = index + 1
+        out
+
+/// Whether a path passes the filter. An empty extension list matches all.
+export fn filter_matches(value: FileFilter, path: String) -> Bool:
+    if value.extensions.length == 0:
+        true
+    else:
+        let extension = path_extension(path)
+        contains_extension(value.extensions, extension)
+
+/// Whether a path passes any filter. An empty filter list is no restriction.
+export fn filters_match(filters: [FileFilter], path: String) -> Bool:
+    if filters.length == 0:
+        true
+    else:
+        var matched = false
+        for item in filters:
+            if filter_matches(item, path):
+                matched = true
+        matched
+
+/// Stable one-line description: `Noctivue sources (*.nv, *.noct)`, or
+/// `All files (*)` when the extension list is empty.
+export fn describe_filter(value: FileFilter) -> String:
+    if value.extensions.length == 0:
+        value.name + " (*)"
+    else:
+        var wildcards = ""
+        for extension in value.extensions:
+            let wildcard = "*." + extension
+            if wildcards == "":
+                wildcards = wildcard
+            else:
+                wildcards = wildcards + ", " + wildcard
+        value.name + " (" + wildcards + ")"

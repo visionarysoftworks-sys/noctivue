@@ -1,0 +1,28 @@
+//! Package entry point: one import of `main` exposes every namespace through
+//! `export *`. Enum variants are not required here; see the README limitations.
+
+import main as entry
+
+main():
+    let down = entry::point::touch_point(0, 1, 2, 3)
+    match down:
+        Ok(value):
+            assert(entry::point::point_dx(value) == 0, "entry exposes point")
+            let described = entry::point::point_describe(value)
+            assert(described == "touch_point(id=0,at=1,2,start=1,2,t=3..3)", "entry point describe")
+        Err(e): panic("expected point: {e}")
+
+    let settings = entry::config::default_config()
+    assert(settings.tap_max_distance == 8, "entry exposes config")
+    let empty = entry::recognizer::new_recognizer(settings)
+    assert(entry::recognizer::recognizer_is_idle(empty), "entry exposes recognizer")
+    assert(entry::gesture::neutral_scale() == 1000, "entry exposes gesture")
+
+    let parsed = entry::phase::phase_from_name("began")
+    match parsed:
+        Ok(value):
+            assert(entry::phase::phase_name(value) == "began", "entry exposes phase")
+        Err(e): panic("expected phase: {e}")
+
+    let binding = entry::target::binding_for_target("/0/1", settings)
+    assert(entry::target::binding_key(binding) == "/0/1", "entry exposes target")

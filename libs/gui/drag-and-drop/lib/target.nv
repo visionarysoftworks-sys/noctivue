@@ -1,0 +1,130 @@
+//! Drag targets: a named drop region with the payload kinds it accepts and the
+//! effects it can apply.
+//!
+//! A target is a capability descriptor, not a rectangle. Hit testing (is the
+//! pointer inside the target?) belongs to the adapter; a target "overlaps" a
+//! drag when the payload kind appears in `accepted_kinds`, which is exactly the
+//! capability overlap this package negotiates. `disabled` keeps the target
+//! visible and hoverable while refusing every drop.
+//!
+//! Lists are ordered and duplicate-free: [`make_target`] normalizes them, while
+//! [`validate_target`] rejects a hand-built value that repeats an entry instead
+//! of silently repairing it.
+
+import effect
+import payload
+
+/// A named drop region with its accepted kinds and allowed effects.
+export struct DragTarget:
+    id: String
+    accepted_kinds: [String]
+    allowed_effects: [effect::DropEffect]
+    disabled: Bool
+
+fn kind_list_contains(kinds: [String], candidate: String) -> Bool:
+    var found = false
+    for item in kinds:
+        if item == candidate:
+            found = true
+    found
+
+fn unique_kinds(kinds: [String]) -> [String]:
+    var out: [String] = []
+    for item in kinds:
+        if !kind_list_contains(out, item):
+            out = list_append_builtin(out, item)
+    out
+
+fn unique_effects(effects: [effect::DropEffect]) -> [effect::DropEffect]:
+    var out: [effect::DropEffect] = []
+    for item in effects:
+        if !effect::effect_list_contains(out, item):
+            out = list_append_builtin(out, item)
+    out
+
+fn join_kinds(kinds: [String]) -> String:
+    if kinds.length == 0:
+        "none"
+    else:
+        var out = ""
+        for item in kinds:
+            if out == "":
+                out = item
+            else:
+                out = out + "," + item
+        out
+
+/// Build a target, removing duplicate kinds and effects before validation.
+export fn make_target(
+    id: String,
+    accepted_kinds: [String],
+    allowed_effects: [effect::DropEffect],
+    disabled: Bool,
+) -> Result<DragTarget, String>:
+    let kinds = unique_kinds(accepted_kinds)
+    let effects = unique_effects(allowed_effects)
+    let candidate = DragTarget {
+        id: id,
+        accepted_kinds: kinds,
+        allowed_effects: effects,
+        disabled: disabled,
+    }
+    validate_target(candidate)
+
+/// Re-check a hand-built target: non-empty id, at least one accepted kind (all
+/// valid payload kinds, no duplicates), at least one allowed effect (all real,
+/// no duplicates). A disabled target is still valid.
+export fn validate_target(value: DragTarget) -> Result<DragTarget, String>:
+    if value.id == "":
+        Err("drag target id must not be empty")
+    else:
+        if value.accepted_kinds.length == 0:
+            Err("drag target must accept at least one payload kind")
+        else:
+            if value.allowed_effects.length == 0:
+                Err("drag target must allow at least one drop effect")
+            else:
+                var seen_kinds: [String] = []
+                for item in value.accepted_kinds:
+                    if !payload::payload_kind_is_valid(item):
+                        return Err("drag target kind must be a non-empty token without whitespace")
+                    if kind_list_contains(seen_kinds, item):
+                        return Err("drag target kinds must not repeat")
+                    seen_kinds = list_append_builtin(seen_kinds, item)
+                var seen_effects: [effect::DropEffect] = []
+                for item in value.allowed_effects:
+                    if !effect::effect_is_available(item):
+                        return Err("drag target effects must be real effects")
+                    if effect::effect_list_contains(seen_effects, item):
+                        return Err("drag target effects must not repeat")
+                    seen_effects = list_append_builtin(seen_effects, item)
+                Ok(value)
+
+/// Whether the target accepts a payload kind.
+export fn target_accepts(value: DragTarget, kind: String) -> Bool:
+    if kind == "":
+        false
+    else:
+        kind_list_contains(value.accepted_kinds, kind)
+
+/// Whether the target allows a drop effect.
+export fn target_allows(value: DragTarget, candidate: effect::DropEffect) -> Bool:
+    effect::effect_list_contains(value.allowed_effects, candidate)
+
+/// Stable description:
+/// `target(canvas accepts=text/plain,image/png effects=copy,move disabled=false)`.
+export fn target_describe(value: DragTarget) -> String:
+    let id = value.id
+    let kinds = join_kinds(value.accepted_kinds)
+    let effects = effect::describe_effects(value.allowed_effects)
+    let disabled = "{value.disabled}"
+    "target(" + id + " accepts=" + kinds + " effects=" + effects + " disabled=" + disabled + ")"
+
+/// The same target with the disabled flag replaced.
+export fn target_set_disabled(value: DragTarget, disabled: Bool) -> DragTarget:
+    DragTarget {
+        id: value.id,
+        accepted_kinds: value.accepted_kinds,
+        allowed_effects: value.allowed_effects,
+        disabled: disabled,
+    }

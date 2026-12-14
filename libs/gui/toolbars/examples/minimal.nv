@@ -1,0 +1,67 @@
+//! Minimal gui_toolbars usage: build a grouped toolbar, activate a toggle,
+//! lay it out wide and narrow, and project one item into an accessible node.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import accessible
+import gui_widget_core::identity
+import item
+import layout
+import toolbar
+
+fn expect_item(value: Result<item::ToolbarItem, String>) -> item::ToolbarItem:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected item: {e}")
+
+fn expect_toolbar(value: Result<toolbar::Toolbar, String>) -> toolbar::Toolbar:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected toolbar: {e}")
+
+fn expect_event(value: Result<toolbar::ToolbarEvent, String>) -> toolbar::ToolbarEvent:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected event: {e}")
+
+fn expect_layout(value: Result<layout::ToolbarLayout, String>) -> layout::ToolbarLayout:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected layout: {e}")
+
+fn main():
+    var bar = toolbar::empty_toolbar()
+    bar = expect_toolbar(toolbar::add_item(bar, expect_item(item::toolbar_button("save", "Save", "file"))))
+    bar = expect_toolbar(toolbar::add_item(bar, expect_item(item::toolbar_button("print", "Print", "file"))))
+    bar = expect_toolbar(toolbar::add_item(bar, expect_item(item::toolbar_separator("rule", "file"))))
+    bar = expect_toolbar(toolbar::add_item(bar, expect_item(item::toolbar_toggle("bold", "Bold", "format"))))
+    bar = expect_toolbar(toolbar::add_item(bar, expect_item(item::toolbar_toggle("italic", "Italic", "format"))))
+
+    let summary = toolbar::describe(bar)
+    println("toolbar: {summary}")
+
+    // A toggle flips its own state and becomes the active item.
+    let activated_event = expect_event(toolbar::activate(bar, "bold"))
+    let activated = activated_event.toolbar
+    let toggled = toolbar::describe(activated)
+    println("after bold: {toggled}")
+
+    // Wide enough for every item: no overflow indicator.
+    let wide = expect_layout(layout::layout(activated, 50, 10))
+    let wide_text = layout::layout_describe(wide)
+    println("wide: {wide_text}")
+
+    // Narrow: the visible row is a prefix plus the explicit "more" indicator,
+    // and the format group moves to overflow whole.
+    let narrow = expect_layout(layout::layout(activated, 40, 10))
+    let narrow_text = layout::layout_describe(narrow)
+    println("narrow: {narrow_text}")
+
+    // The accessible projection names the control and its state.
+    match toolbar::find_item(activated, "bold"):
+        Some(bold):
+            let node = accessible::to_accessible_node(bold, identity::root_id())
+            let role = accessible::accessible_role_name(node)
+            let states = accessible::accessible_states(node)
+            println("a11y: name={node.name} role={role} states=[{states}]")
+        None:
+            panic("bold should be present")

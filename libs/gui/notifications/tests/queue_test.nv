@@ -1,0 +1,165 @@
+//! Queue contract: id assignment, dedupe, capacity eviction, dismissal
+//! errors, clearing, and resizing.
+
+import notification
+import queue
+import severity
+
+fn toast(
+    level: severity::Severity,
+    title: String,
+    message: String,
+    timeout_ms: Int,
+    created_ms: Int,
+) -> notification::Notification:
+    let value = notification::Notification {
+        id: 0,
+        severity: level,
+        title: title,
+        message: message,
+        timeout_ms: timeout_ms,
+        created_ms: created_ms,
+        actions: [],
+    }
+    value
+
+fn empty(capacity: Int) -> queue::NotificationQueue:
+    match queue::empty_queue(capacity):
+        Ok(value): value
+        Err(error): panic("empty queue: {error}")
+
+fn enqueue(value: queue::NotificationQueue, item: notification::Notification) -> queue::NotificationQueue:
+    match queue::push(value, item):
+        Ok(next): next
+        Err(error): panic("push: {error}")
+
+main():
+    match queue::empty_queue(0):
+        Ok(_):
+            panic("zero capacity must fail")
+        Err(error):
+            assert(error.length > 0, "zero capacity has a message")
+
+    var q = empty(3)
+    assert(queue::is_empty(q), "new queue is empty")
+    assert(queue::count(q) == 0, "new queue count")
+    assert(queue::capacity(q) == 3, "capacity")
+    assert(queue::next_id(q) == 1, "first id is 1")
+    assert(!queue::at_capacity(q), "empty is not at capacity")
+
+    q = enqueue(q, toast(severity::Info, "A", "a", 1000, 10))
+    assert(queue::count(q) == 1, "one pushed")
+    assert(queue::next_id(q) == 2, "id advanced")
+    assert(queue::contains(q, 1), "contains assigned id")
+    match queue::find(q, 1):
+        Some(item):
+            assert(item.title == "A", "found item")
+        None:
+            panic("id 1 should exist")
+    match queue::find(q, 99):
+        Some(_):
+            panic("unknown id must not exist")
+        None:
+            assert(true, "unknown id is absent")
+
+    // Dedupe: identical title and message is a no-op; the first wins and no
+    // id is consumed.
+    q = enqueue(q, toast(severity::Error, "A", "a", 0, 5))
+    assert(queue::count(q) == 1, "duplicate ignored")
+    assert(queue::next_id(q) == 2, "duplicate does not consume an id")
+    match queue::find(q, 1):
+        Some(item):
+            assert(item.severity == severity::Info, "first notification wins")
+        None:
+            panic("original should remain")
+
+    // The same title with a different message is not a duplicate.
+    q = enqueue(q, toast(severity::Info, "A", "b", 1000, 11))
+    assert(queue::count(q) == 2, "different message is distinct")
+
+    // Capacity: the lowest severity goes first.
+    var capped = empty(2)
+    capped = enqueue(capped, toast(severity::Info, "info", "", 1000, 100))
+    capped = enqueue(capped, toast(severity::Error, "error", "", 1000, 50))
+    capped = enqueue(capped, toast(severity::Warning, "warning", "", 1000, 10))
+    assert(queue::count(capped) == 2, "capacity enforced")
+    assert(!queue::contains(capped, 1), "lowest severity evicted")
+    assert(queue::contains(capped, 2), "error kept")
+    assert(queue::contains(capped, 3), "warning kept")
+    assert(queue::at_capacity(capped), "capped queue is full")
+
+    // Equal severity: the oldest creation time goes first.
+    var aged = empty(2)
+    aged = enqueue(aged, toast(severity::Warning, "w1", "", 1000, 300))
+    aged = enqueue(aged, toast(severity::Warning, "w2", "", 1000, 100))
+    aged = enqueue(aged, toast(severity::Warning, "w3", "", 1000, 200))
+    assert(!queue::contains(aged, 2), "oldest of equal severity evicted")
+    assert(queue::contains(aged, 1), "newer kept")
+    assert(queue::contains(aged, 3), "newest kept")
+
+    // Equal severity and creation time: the smallest id goes first.
+    var tied = empty(2)
+    tied = enqueue(tied, toast(severity::Warning, "t1", "", 1000, 100))
+    tied = enqueue(tied, toast(severity::Warning, "t2", "", 1000, 100))
+    tied = enqueue(tied, toast(severity::Warning, "t3", "", 1000, 100))
+    assert(!queue::contains(tied, 1), "smallest id breaks the tie")
+    assert(queue::contains(tied, 2), "second kept")
+    assert(queue::contains(tied, 3), "third kept")
+
+    // Dismissal.
+    var d = empty(3)
+    d = enqueue(d, toast(severity::Info, "one", "", 1000, 0))
+    d = enqueue(d, toast(severity::Info, "two", "", 1000, 0))
+    match queue::dismiss(d, 1):
+        Ok(next):
+            d = next
+            assert(queue::count(d) == 1, "dismissed one")
+            assert(queue::next_id(d) == 3, "next id unchanged by dismissal")
+        Err(error):
+            panic("dismiss: {error}")
+    match queue::dismiss(d, 1):
+        Ok(_):
+            panic("double dismiss must fail")
+        Err(error):
+            assert(error.length > 0, "dismiss error has a message")
+    match queue::dismiss(d, 99):
+        Ok(_):
+            panic("unknown dismiss must fail")
+        Err(error):
+            assert(error.length > 0, "unknown dismiss has a message")
+
+    let cleared = queue::clear(d)
+    assert(queue::is_empty(cleared), "clear empties")
+    assert(queue::next_id(cleared) == 3, "clear keeps next id")
+    assert(queue::capacity(cleared) == 3, "clear keeps capacity")
+
+    // Capacity changes evict immediately.
+    var wide = empty(3)
+    wide = enqueue(wide, toast(severity::Info, "i", "", 1000, 100))
+    wide = enqueue(wide, toast(severity::Error, "e", "", 1000, 50))
+    wide = enqueue(wide, toast(severity::Warning, "w", "", 1000, 10))
+    match queue::with_capacity(wide, 1):
+        Ok(narrow):
+            assert(queue::count(narrow) == 1, "shrink evicts")
+            assert(queue::contains(narrow, 2), "highest severity survives")
+            assert(queue::capacity(narrow) == 1, "capacity updated")
+            assert(queue::at_capacity(narrow), "narrow queue is full")
+        Err(error):
+            panic("resize: {error}")
+    match queue::with_capacity(wide, 0):
+        Ok(_):
+            panic("zero capacity must fail")
+        Err(error):
+            assert(error.length > 0, "zero capacity has a message")
+
+    match queue::highest(wide):
+        Some(item):
+            assert(item.severity == severity::Error, "highest is error")
+        None:
+            panic("queue is not empty")
+    let blank = empty(1)
+    match queue::highest(blank):
+        Some(_):
+            panic("empty queue has no highest")
+        None:
+            assert(true, "empty queue has no highest")

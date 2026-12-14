@@ -1,0 +1,76 @@
+//! Expiry contract: sticky items survive, timed items expire at the deadline,
+//! and `expired` reports oldest first.
+
+import notification
+import queue
+import severity
+
+fn toast(
+    level: severity::Severity,
+    title: String,
+    timeout_ms: Int,
+    created_ms: Int,
+) -> notification::Notification:
+    let value = notification::Notification {
+        id: 0,
+        severity: level,
+        title: title,
+        message: "",
+        timeout_ms: timeout_ms,
+        created_ms: created_ms,
+        actions: [],
+    }
+    value
+
+fn empty(capacity: Int) -> queue::NotificationQueue:
+    match queue::empty_queue(capacity):
+        Ok(value): value
+        Err(error): panic("empty queue: {error}")
+
+fn enqueue(value: queue::NotificationQueue, item: notification::Notification) -> queue::NotificationQueue:
+    match queue::push(value, item):
+        Ok(next): next
+        Err(error): panic("push: {error}")
+
+main():
+    var q = empty(6)
+    q = enqueue(q, toast(severity::Info, "sticky", 0, 0))
+    q = enqueue(q, toast(severity::Info, "short", 100, 50))
+    q = enqueue(q, toast(severity::Warning, "long", 500, 50))
+    q = enqueue(q, toast(severity::Success, "early", 200, 0))
+
+    let at100 = queue::tick(q, 100)
+    assert(queue::count(at100) == 4, "nothing expired at 100")
+
+    let at150 = queue::tick(q, 150)
+    assert(queue::count(at150) == 3, "short expired at 150")
+    assert(!queue::contains(at150, 2), "short is gone")
+    assert(queue::contains(at150, 1), "sticky stays")
+    assert(queue::contains(at150, 3), "long stays")
+    assert(queue::contains(at150, 4), "early stays")
+
+    let at200 = queue::tick(q, 200)
+    assert(!queue::contains(at200, 4), "early expired at 200")
+
+    let at999 = queue::tick(q, 999)
+    assert(queue::count(at999) == 1, "only sticky survives")
+    assert(queue::contains(at999, 1), "sticky never expires")
+    assert(queue::next_id(at999) == 5, "tick keeps the id counter")
+    assert(queue::capacity(at999) == 6, "tick keeps capacity")
+
+    // expired() reports the removal order: oldest creation first.
+    var aged = empty(5)
+    aged = enqueue(aged, toast(severity::Info, "new", 10, 300))
+    aged = enqueue(aged, toast(severity::Info, "old", 10, 100))
+    aged = enqueue(aged, toast(severity::Info, "mid", 10, 200))
+    let doomed = queue::expired(aged, 1000)
+    assert(doomed.length == 3, "all three expired")
+    assert(doomed[0].id == 2, "oldest first")
+    assert(doomed[1].id == 3, "middle second")
+    assert(doomed[2].id == 1, "newest last")
+
+    // A clock that reads before creation does not expire anything.
+    var future = empty(1)
+    future = enqueue(future, toast(severity::Info, "future", 10, 500))
+    assert(queue::expired(future, 100).length == 0, "clock before creation does not expire")
+    assert(queue::count(queue::tick(future, 100)) == 1, "tick keeps a future item")

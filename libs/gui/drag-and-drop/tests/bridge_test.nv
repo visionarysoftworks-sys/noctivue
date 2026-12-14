@@ -1,0 +1,47 @@
+//! Bridges: widget path keys as target ids and window-scaled pointer points.
+
+import gui_widget_core::identity
+import gui_window_management::config
+import gui_window_management::window
+import effect
+import bridge
+import target
+
+fn expect_target(value: Result<target::DragTarget, String>) -> target::DragTarget:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected target: {e}")
+
+fn expect_config(value: Result<config::WindowConfig, String>) -> config::WindowConfig:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected config: {e}")
+
+fn expect_window(value: Result<window::Window, String>) -> window::Window:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected window: {e}")
+
+main():
+    let root = identity::root_id()
+    assert(bridge::target_id_from_widget(root) == "/", "root key")
+    match identity::child_id(root, 2):
+        Ok(child):
+            assert(bridge::target_id_from_widget(child) == "/2", "child key")
+            let built = expect_target(bridge::target_from_widget(child, ["text/plain"], [effect::Copy], false))
+            assert(built.id == "/2", "target id from widget")
+            assert(target::target_accepts(built, "text/plain"), "built target accepts")
+        Err(e): panic("expected child id: {e}")
+
+    let point = bridge::drag_point(3, 4)
+    assert(bridge::drag_point_describe(point) == "3,4", "describe point")
+
+    // Physical pixels become logical coordinates at the window scale.
+    let base = config::default_config("Demo")
+    let hidpi = expect_config(config::with_scale(base, 192))
+    let opened = expect_window(window::window_open(hidpi))
+    match bridge::point_in_window(opened, 200, 100):
+        Ok(logical):
+            assert(logical.x == 100, "scaled x")
+            assert(logical.y == 50, "scaled y")
+        Err(e): panic("expected logical point: {e}")

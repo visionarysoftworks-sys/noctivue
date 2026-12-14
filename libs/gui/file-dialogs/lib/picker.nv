@@ -1,0 +1,64 @@
+//! The picker seam: capability gating and a deterministic test fake.
+//!
+//! [`open`] is the platform-neutral entry point. It validates the request and
+//! consults the capability, but this package ships no native picker: a
+//! platform adapter owns the actual presentation. `open` therefore never
+//! invents a path - an unavailable capability is `Unsupported`, and an
+//! available one without an attached adapter is an explicit `Platform` error.
+//!
+//! [`fake_picker`] is the deterministic test double: it behaves exactly like a
+//! real dialog result validator, without a platform.
+
+import capability
+import error
+import request
+import result
+
+/// Present `value` through a native picker.
+///
+/// - An invalid request is an `Invalid` error.
+/// - An unavailable capability is an `Unsupported` error naming the reason;
+///   no path is ever fabricated.
+/// - An available capability without a native adapter attached is a
+///   `Platform` error: this package is platform-neutral.
+///
+/// A platform adapter replaces the last case with real user interaction and
+/// maps dismissal to a cancelled result.
+export fn open(value: request::FileDialogRequest, status: capability::FileDialogCapability) -> Result<result::FileDialogResult, error::FileDialogError>:
+    let checked = request::validate_request(value)
+    match checked:
+        Err(problem):
+            Err(error::invalid_error(problem))
+        Ok(_):
+            let reason = status.reason
+            let usable = capability::is_available(status)
+            if !usable:
+                if reason == "":
+                    Err(error::unsupported_error("no native file picker is available on this platform"))
+                else:
+                    Err(error::unsupported_error(reason))
+            else:
+                Err(error::platform_error("no native file picker adapter is attached"))
+
+/// Deterministic test double: `chosen` is what the user picked.
+///
+/// An empty `chosen` simulates dismissal and returns a cancelled result. A
+/// non-empty `chosen` is validated exactly like a real result (multiple
+/// rejection, filter matching, non-empty paths) and returned as accepted; a
+/// mismatch is an `Invalid` error. The request itself is validated first.
+export fn fake_picker(value: request::FileDialogRequest, chosen: [String]) -> Result<result::FileDialogResult, error::FileDialogError>:
+    let checked = request::validate_request(value)
+    match checked:
+        Err(problem):
+            Err(error::invalid_error(problem))
+        Ok(valid):
+            if chosen.length == 0:
+                Ok(result::cancelled())
+            else:
+                let picked = result::accepted(chosen)
+                let verified = result::validate_result(picked, valid)
+                match verified:
+                    Err(problem):
+                        Err(error::invalid_error(problem))
+                    Ok(outcome):
+                        Ok(outcome)

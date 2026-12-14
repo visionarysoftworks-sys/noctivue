@@ -1,0 +1,382 @@
+//! Toolbar composition: an ordered list of items, the active item, and the
+//! overflow policy.
+//!
+//! A `Toolbar` is plain immutable data. Every mutator validates its input,
+//! returns a fresh toolbar, and reports a specific error instead of silently
+//! ignoring an impossible request. `activate` is the one place where item
+//! state changes: a toggle flips, a button does not, and disabled or
+//! non-interactive items are rejected.
+
+import item
+
+/// An ordered row of toolbar items.
+///
+/// `active_id` is the id of the last successfully activated item, or an empty
+/// string when nothing is active. `overflow` enables the overflow indicator in
+/// [`layout::layout`](layout); when it is false a toolbar that does not fit is
+/// an error rather than a silently truncated row.
+export struct Toolbar:
+    items: [item::ToolbarItem]
+    active_id: String
+    overflow: Bool
+
+/// The outcome of a successful activation: which item fired, and the toolbar
+/// with its active id and toggle state updated.
+export struct ToolbarEvent:
+    activated: String
+    toolbar: Toolbar
+
+/// An empty toolbar with overflow enabled and no active item.
+export fn empty_toolbar() -> Toolbar:
+    Toolbar { items: [], active_id: "", overflow: true }
+
+/// Number of items, including separators and spacers.
+export fn item_count(toolbar: Toolbar) -> Int:
+    toolbar.items.length
+
+/// Item ids in toolbar order.
+export fn item_ids(toolbar: Toolbar) -> [String]:
+    var out: [String] = []
+    for entry in toolbar.items:
+        out = list_append_builtin(out, entry.id)
+    out
+
+/// Index of `id`, or -1 when the toolbar does not contain it.
+export fn toolbar_index(toolbar: Toolbar, id: String) -> Int:
+    var found = -1
+    var i = 0
+    for entry in toolbar.items:
+        if entry.id == id:
+            if found < 0:
+                found = i
+        i = i + 1
+    found
+
+/// True when an item with `id` is present.
+export fn has_item(toolbar: Toolbar, id: String) -> Bool:
+    toolbar_index(toolbar, id) >= 0
+
+/// The item with `id`, if present.
+export fn find_item(toolbar: Toolbar, id: String) -> Option<item::ToolbarItem>:
+    let index = toolbar_index(toolbar, id)
+    if index < 0:
+        None
+    else:
+        Some(toolbar.items[index])
+
+/// The active item, or `None` when nothing is active.
+export fn active_item(toolbar: Toolbar) -> Option<item::ToolbarItem>:
+    if toolbar.active_id == "":
+        None
+    else:
+        find_item(toolbar, toolbar.active_id)
+
+/// Append a validated item. The id must be unique within the toolbar; the
+/// reserved overflow id is rejected by [`item::validate_item`].
+export fn add_item(toolbar: Toolbar, entry: item::ToolbarItem) -> Result<Toolbar, String>:
+    match item::validate_item(entry):
+        Err(e): Err(e)
+        Ok(validated):
+            if has_item(toolbar, validated.id):
+                Err("toolbar already has an item with id `{validated.id}`")
+            else:
+                let items = list_append_builtin(toolbar.items, validated)
+                let next = Toolbar {
+                    items: items,
+                    active_id: toolbar.active_id,
+                    overflow: toolbar.overflow,
+                }
+                Ok(next)
+
+/// Remove the item with `id`. Removing the active item clears `active_id`;
+/// removing any other item leaves it untouched.
+export fn remove_item(toolbar: Toolbar, id: String) -> Result<Toolbar, String>:
+    if !has_item(toolbar, id):
+        Err("unknown toolbar item `{id}`")
+    else:
+        var out: [item::ToolbarItem] = []
+        for entry in toolbar.items:
+            if entry.id != id:
+                out = list_append_builtin(out, entry)
+        var active = toolbar.active_id
+        if active == id:
+            active = ""
+        let next = Toolbar { items: out, active_id: active, overflow: toolbar.overflow }
+        Ok(next)
+
+/// One item's updated value plus the first problem found while updating it.
+struct ItemUpdate:
+    entry: item::ToolbarItem
+    problem: String
+
+fn set_enabled_one(entry: item::ToolbarItem, target: Bool, value: Bool, id: String) -> ItemUpdate:
+    if !target:
+        let unchanged = item::ToolbarItem {
+            id: entry.id,
+            label: entry.label,
+            kind: entry.kind,
+            enabled: entry.enabled,
+            toggled: entry.toggled,
+            group: entry.group,
+        }
+        ItemUpdate { entry: unchanged, problem: "" }
+    else:
+        match entry.kind:
+            Button:
+                let replacement = item::ToolbarItem {
+                    id: entry.id,
+                    label: entry.label,
+                    kind: Button,
+                    enabled: value,
+                    toggled: entry.toggled,
+                    group: entry.group,
+                }
+                ItemUpdate { entry: replacement, problem: "" }
+            Toggle:
+                let replacement = item::ToolbarItem {
+                    id: entry.id,
+                    label: entry.label,
+                    kind: Toggle,
+                    enabled: value,
+                    toggled: entry.toggled,
+                    group: entry.group,
+                }
+                ItemUpdate { entry: replacement, problem: "" }
+            Separator:
+                let unchanged = item::ToolbarItem {
+                    id: entry.id,
+                    label: entry.label,
+                    kind: Separator,
+                    enabled: entry.enabled,
+                    toggled: entry.toggled,
+                    group: entry.group,
+                }
+                ItemUpdate {
+                    entry: unchanged,
+                    problem: "toolbar separator `" + id + "` cannot be enabled or disabled",
+                }
+            Spacer:
+                let unchanged = item::ToolbarItem {
+                    id: entry.id,
+                    label: entry.label,
+                    kind: Spacer,
+                    enabled: entry.enabled,
+                    toggled: entry.toggled,
+                    group: entry.group,
+                }
+                ItemUpdate {
+                    entry: unchanged,
+                    problem: "toolbar spacer `" + id + "` cannot be enabled or disabled",
+                }
+
+/// Enable or disable an interactive item. A toolbar separator or spacer is
+/// not interactive and is rejected. Disabling the active item clears it, so an
+/// active id always names an enabled item.
+export fn set_enabled(toolbar: Toolbar, id: String, value: Bool) -> Result<Toolbar, String>:
+    let index = toolbar_index(toolbar, id)
+    if index < 0:
+        Err("unknown toolbar item `{id}`")
+    else:
+        var out: [item::ToolbarItem] = []
+        var problem = ""
+        var i = 0
+        for entry in toolbar.items:
+            let update = set_enabled_one(entry, i == index, value, id)
+            if update.problem != "":
+                problem = update.problem
+            out = list_append_builtin(out, update.entry)
+            i = i + 1
+        if problem != "":
+            Err(problem)
+        else:
+            var active = toolbar.active_id
+            if !value && active == id:
+                active = ""
+            let next = Toolbar { items: out, active_id: active, overflow: toolbar.overflow }
+            Ok(next)
+
+fn activate_one(entry: item::ToolbarItem, target: Bool, id: String) -> ItemUpdate:
+    if !target:
+        let unchanged = item::ToolbarItem {
+            id: entry.id,
+            label: entry.label,
+            kind: entry.kind,
+            enabled: entry.enabled,
+            toggled: entry.toggled,
+            group: entry.group,
+        }
+        ItemUpdate { entry: unchanged, problem: "" }
+    else:
+        if !entry.enabled:
+            let unchanged = item::ToolbarItem {
+                id: entry.id,
+                label: entry.label,
+                kind: entry.kind,
+                enabled: entry.enabled,
+                toggled: entry.toggled,
+                group: entry.group,
+            }
+            ItemUpdate {
+                entry: unchanged,
+                problem: "cannot activate a disabled toolbar item `" + id + "`",
+            }
+        else:
+            match entry.kind:
+                Button:
+                    let replacement = item::ToolbarItem {
+                        id: entry.id,
+                        label: entry.label,
+                        kind: Button,
+                        enabled: entry.enabled,
+                        toggled: entry.toggled,
+                        group: entry.group,
+                    }
+                    ItemUpdate { entry: replacement, problem: "" }
+                Toggle:
+                    let replacement = item::ToolbarItem {
+                        id: entry.id,
+                        label: entry.label,
+                        kind: Toggle,
+                        enabled: entry.enabled,
+                        toggled: !entry.toggled,
+                        group: entry.group,
+                    }
+                    ItemUpdate { entry: replacement, problem: "" }
+                Separator:
+                    let unchanged = item::ToolbarItem {
+                        id: entry.id,
+                        label: entry.label,
+                        kind: Separator,
+                        enabled: entry.enabled,
+                        toggled: entry.toggled,
+                        group: entry.group,
+                    }
+                    ItemUpdate {
+                        entry: unchanged,
+                        problem: "cannot activate a toolbar separator `" + id + "`",
+                    }
+                Spacer:
+                    let unchanged = item::ToolbarItem {
+                        id: entry.id,
+                        label: entry.label,
+                        kind: Spacer,
+                        enabled: entry.enabled,
+                        toggled: entry.toggled,
+                        group: entry.group,
+                    }
+                    ItemUpdate {
+                        entry: unchanged,
+                        problem: "cannot activate a toolbar spacer `" + id + "`",
+                    }
+
+/// Activate one item:
+///
+/// - a button becomes the active item;
+/// - a toggle flips its `toggled` flag and becomes the active item;
+/// - a disabled item, a separator, or a spacer is an error.
+///
+/// The returned event carries the activated id and the updated toolbar.
+export fn activate(toolbar: Toolbar, id: String) -> Result<ToolbarEvent, String>:
+    let index = toolbar_index(toolbar, id)
+    if index < 0:
+        Err("unknown toolbar item `{id}`")
+    else:
+        var out: [item::ToolbarItem] = []
+        var problem = ""
+        var i = 0
+        for entry in toolbar.items:
+            let update = activate_one(entry, i == index, id)
+            if update.problem != "":
+                problem = update.problem
+            out = list_append_builtin(out, update.entry)
+            i = i + 1
+        if problem != "":
+            Err(problem)
+        else:
+            let next = Toolbar { items: out, active_id: id, overflow: toolbar.overflow }
+            let result = ToolbarEvent { activated: id, toolbar: next }
+            Ok(result)
+
+/// Activate only for a button activation key (Enter, Space, or the space
+/// character), matching `gui_button`'s activation-key rule.
+export fn activate_key(toolbar: Toolbar, id: String, key: String) -> Result<ToolbarEvent, String>:
+    if !is_activation_key(key):
+        Err("unsupported activation key `{key}`; use Enter or Space")
+    else:
+        activate(toolbar, id)
+
+/// The keys that activate a button-like item: Enter, Space, or the space
+/// character. Kept local so this package does not pull a same-named dependency
+/// symbol into its flat namespace.
+fn is_activation_key(key: String) -> Bool:
+    key == "Enter" || key == "Space" || key == " "
+
+/// Clear the active id without touching the items.
+export fn clear_active(toolbar: Toolbar) -> Toolbar:
+    Toolbar { items: toolbar.items, active_id: "", overflow: toolbar.overflow }
+
+/// Turn the overflow indicator policy on or off.
+export fn set_overflow(toolbar: Toolbar, value: Bool) -> Toolbar:
+    Toolbar { items: toolbar.items, active_id: toolbar.active_id, overflow: value }
+
+fn contains_id(ids: [String], id: String) -> Bool:
+    var found = false
+    for entry in ids:
+        if entry == id:
+            found = true
+    found
+
+/// Re-check a hand-built toolbar: every item is valid, ids are unique, the
+/// active id (when set) names an interactive item, and the overflow id is not
+/// claimed. Returns the toolbar unchanged when it is valid.
+export fn validate_toolbar(toolbar: Toolbar) -> Result<Toolbar, String>:
+    var problem = ""
+    var seen: [String] = []
+    for entry in toolbar.items:
+        match item::validate_item(entry):
+            Err(e):
+                if problem == "":
+                    problem = e
+            Ok(validated):
+                if contains_id(seen, validated.id):
+                    if problem == "":
+                        problem = "toolbar has a duplicate item id `{validated.id}`"
+                else:
+                    seen = list_append_builtin(seen, validated.id)
+    if problem != "":
+        Err(problem)
+    else:
+        if toolbar.active_id == "":
+            Ok(toolbar)
+        else:
+            match find_item(toolbar, toolbar.active_id):
+                None: Err("toolbar active id `{toolbar.active_id}` does not name an item")
+                Some(active):
+                    match active.kind:
+                        Button: Ok(toolbar)
+                        Toggle: Ok(toolbar)
+                        Separator: Err("toolbar active id `{toolbar.active_id}` names a separator")
+                        Spacer: Err("toolbar active id `{toolbar.active_id}` names a spacer")
+
+/// Stable one-line description for logs and exact assertions:
+/// `toolbar(items=2,active=save,overflow=on): save[button,...], print[...]`.
+export fn describe(toolbar: Toolbar) -> String:
+    var active = "none"
+    if toolbar.active_id != "":
+        active = toolbar.active_id
+    var overflow = "off"
+    if toolbar.overflow:
+        overflow = "on"
+    var parts = ""
+    for entry in toolbar.items:
+        let text = item::item_describe(entry)
+        if parts == "":
+            parts = text
+        else:
+            parts = parts + ", " + text
+    let count = "{toolbar.items.length}"
+    let head = "toolbar(items=" + count + ",active=" + active + ",overflow=" + overflow + ")"
+    if parts == "":
+        head
+    else:
+        head + ": " + parts

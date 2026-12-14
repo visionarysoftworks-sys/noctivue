@@ -1,0 +1,72 @@
+//! Dialog outcomes: accepted results, dismissal rules, and closed-state
+//! guarantees.
+
+import action
+import kind
+import outcome
+import state
+
+fn expect_dialog(result: Result<state::DialogState, String>) -> state::DialogState:
+    match result:
+        Ok(entry): entry
+        Err(e): panic("expected dialog: {e}")
+
+fn expect_action(result: Result<action::DialogAction, String>) -> action::DialogAction:
+    match result:
+        Ok(entry): entry
+        Err(e): panic("expected action: {e}")
+
+fn open_confirm() -> state::DialogState:
+    let base = expect_dialog(state::dialog(kind::Confirm, "Save?", "Keep changes."))
+    let save = expect_action(action::primary_action("save", "Save"))
+    let added = expect_dialog(state::with_action(base, save))
+    expect_dialog(state::open_dialog(added))
+
+fn outcome_name(value: outcome::DialogOutcome) -> String:
+    outcome::result_name(value.result)
+
+main():
+    // Accepting the focused action carries its id and closes the dialog.
+    let opened = open_confirm()
+    match outcome::activate(opened):
+        Ok(accepted):
+            assert(outcome_name(accepted) == "accepted:save", "accepted name")
+            assert(!accepted.state.open, "accepted state is closed")
+            assert(outcome::is_accepted(accepted.result), "is_accepted")
+            assert(!outcome::is_dismissed(accepted.result), "not dismissed")
+            match outcome::accepted_action_id(accepted.result):
+                Some(id): assert(id == "save", "accepted id")
+                None: panic("expected an accepted id")
+        Err(e): panic("expected acceptance: {e}")
+
+    // A closed dialog cannot be accepted or dismissed.
+    let closed = expect_dialog(state::dialog(kind::Info, "Info", "Message"))
+    match outcome::activate(closed):
+        Ok(_): panic("closed activation must fail")
+        Err(e): assert(e == "dialog is not open", "closed activation message")
+    match outcome::dismiss(closed):
+        Ok(_): panic("closed dismissal must fail")
+        Err(e): assert(e == "dialog is not open", "closed dismissal message")
+
+    // An open dialog with no focused action cannot be accepted.
+    let empty_open = expect_dialog(state::open_dialog(closed))
+    match outcome::activate(empty_open):
+        Ok(_): panic("unfocused activation must fail")
+        Err(e): assert(e == "dialog has no focused action", "unfocused activation message")
+
+    // Dismissal succeeds only when the dialog is dismissible.
+    match outcome::dismiss(empty_open):
+        Ok(dismissed):
+            assert(outcome_name(dismissed) == "dismissed", "dismissed name")
+            assert(!dismissed.state.open, "dismissed state is closed")
+            assert(outcome::is_dismissed(dismissed.result), "is_dismissed")
+            assert(!outcome::is_accepted(dismissed.result), "not accepted")
+            match outcome::accepted_action_id(dismissed.result):
+                Some(_): panic("dismissal has no accepted id")
+                None: assert(true, "dismissal has no accepted id")
+        Err(e): panic("expected dismissal: {e}")
+
+    let fixed = state::with_dismissible(empty_open, false)
+    match outcome::dismiss(fixed):
+        Ok(_): panic("non-dismissible dismissal must fail")
+        Err(e): assert(e == "dialog is not dismissible", "non-dismissible message")

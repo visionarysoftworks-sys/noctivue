@@ -1,0 +1,49 @@
+//! Accessible announcements for every session state.
+
+import effect
+import payload
+import session
+import target
+
+fn expect_payload(value: Result<payload::DragPayload, String>) -> payload::DragPayload:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected payload: {e}")
+
+fn expect_target(value: Result<target::DragTarget, String>) -> target::DragTarget:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected target: {e}")
+
+fn expect_session(value: Result<session::DragSession, String>) -> session::DragSession:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected session: {e}")
+
+main():
+    let idle = session::idle_session()
+    assert(session::accessible_announcement(idle) == "Nothing is being dragged.", "idle announcement")
+
+    let content = expect_payload(payload::make_payload("text/plain", "hello", "editor"))
+    let started = expect_session(session::start(content, 0, 0))
+    assert(session::accessible_announcement(started) == "Dragging text/plain from editor.", "dragging announcement")
+
+    let canvas = expect_target(target::make_target("canvas", ["text/plain"], [effect::Copy], false))
+    let over = expect_session(session::enter_target(started, canvas))
+    assert(
+        session::accessible_announcement(over) == "Dragging text/plain over canvas; copy will be applied on drop.",
+        "over announcement",
+    )
+
+    let locked = expect_target(target::make_target("locked", ["text/plain"], [effect::Copy], true))
+    let over_locked = expect_session(session::enter_target(started, locked))
+    assert(
+        session::accessible_announcement(over_locked) == "Dragging text/plain over locked; this target cannot accept the drop.",
+        "disabled announcement",
+    )
+
+    let dropped = expect_session(session::finish_drop(over))
+    assert(session::accessible_announcement(dropped) == "Dropped text/plain on canvas with copy.", "dropped announcement")
+
+    let cancelled = session::cancel(started)
+    assert(session::accessible_announcement(cancelled) == "Drag of text/plain was cancelled.", "cancelled announcement")

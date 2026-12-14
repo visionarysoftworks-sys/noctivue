@@ -1,0 +1,74 @@
+//! Accessible status announcements for notifications.
+//!
+//! An announcement is the short text a screen reader speaks for a status
+//! change. It is deterministic: the severity label, the title, and (when
+//! present) the message, in that order. Warning and Error are assertive; Info
+//! and Success are polite. [`to_accessible_node`] projects the same data into
+//! `gui_accessibility_tree`'s neutral node model with role `RoleAlert`.
+
+import gui_accessibility_tree::node as a11y_node
+import gui_accessibility_tree::role as a11y_role
+import gui_widget_core::identity as identity
+import notification
+import queue
+import severity
+
+/// How urgently an announcement should interrupt assistive technology.
+export enum Politeness:
+    Polite()
+    Assertive()
+
+export fn politeness_name(value: Politeness) -> String:
+    match value:
+        Polite: "polite"
+        Assertive: "assertive"
+
+/// Warning and Error are assertive; Info and Success are polite.
+export fn politeness_for(value: notification::Notification) -> Politeness:
+    if severity::severity_is_urgent(value.severity):
+        Assertive
+    else:
+        Polite
+
+/// Metadata a host hands to an assistive-technology adapter.
+export struct Announcement:
+    text: String
+    politeness: Politeness
+    atomic: Bool
+
+/// Full announcement metadata. `atomic` is always true: the whole text is one
+/// unit and should not be announced piecemeal.
+export fn announcement_metadata(value: notification::Notification) -> Announcement:
+    let text = announcement(value)
+    let politeness = politeness_for(value)
+    Announcement { text: text, politeness: politeness, atomic: true }
+
+/// Accessible status text: `Error: Build failed. 3 errors found`. The message
+/// is verbatim and omitted when empty, so the text is never just a separator.
+export fn announcement(value: notification::Notification) -> String:
+    let label = severity::severity_label(value.severity)
+    if value.message == "":
+        "{label}: {value.title}"
+    else:
+        "{label}: {value.title}. {value.message}"
+
+/// One announcement per visible notification, in display order (most urgent
+/// first).
+export fn queue_announcements(value: queue::NotificationQueue) -> [String]:
+    var out: [String] = []
+    for item in queue::visible(value):
+        out = list_append_builtin(out, announcement(item))
+    out
+
+/// Project a notification into an accessible node with role `RoleAlert`.
+/// The node name is the announcement text, the value is empty, and the states
+/// are the neutral defaults: an alert is announced, not focused.
+export fn to_accessible_node(
+    value: notification::Notification,
+    id: identity::WidgetId,
+) -> a11y_node::AccessibleNode:
+    let text = announcement(value)
+    let states = a11y_node::default_states()
+    a11y_node::node(id, a11y_role::RoleAlert, text, "", states)
+
+export *

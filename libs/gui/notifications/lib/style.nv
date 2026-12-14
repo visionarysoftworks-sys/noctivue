@@ -1,0 +1,49 @@
+//! Theme token names for notification severity.
+//!
+//! The naming convention is `notification.<severity>` for the base token plus
+//! `.accent`, `.surface`, `.text`, and `.icon` suffixes for the parts of a
+//! toast. [`resolve_style`] looks the base token up in a
+//! `gui_theme_engine` token set; this module names tokens but never invents
+//! colors.
+
+import gui_theme_engine::tokens
+import severity
+
+/// Base token: `notification.info`, `notification.success`,
+/// `notification.warning`, `notification.error`.
+export fn style_token(value: severity::Severity) -> String:
+    "notification." + severity::severity_name(value)
+
+/// Accent (border/leading bar) token: `<base>.accent`.
+export fn accent_token(value: severity::Severity) -> String:
+    style_token(value) + ".accent"
+
+/// Surface (background) token: `<base>.surface`.
+export fn surface_token(value: severity::Severity) -> String:
+    style_token(value) + ".surface"
+
+/// Text token: `<base>.text`.
+export fn text_style_token(value: severity::Severity) -> String:
+    style_token(value) + ".text"
+
+/// Icon token: `<base>.icon`.
+export fn icon_token(value: severity::Severity) -> String:
+    style_token(value) + ".icon"
+
+/// Every token a toast of this severity may resolve, in fixed order: base,
+/// accent, surface, text, icon.
+export fn style_tokens(value: severity::Severity) -> [String]:
+    [
+        style_token(value),
+        accent_token(value),
+        surface_token(value),
+        text_style_token(value),
+        icon_token(value),
+    ]
+
+/// Resolve the base style token in a theme token set. A missing token is the
+/// theme engine's own "not defined" error.
+export fn resolve_style(set: tokens::TokenSet, value: severity::Severity) -> Result<tokens::Token, String>:
+    tokens::lookup(set, style_token(value))
+
+export *

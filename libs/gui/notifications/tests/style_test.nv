@@ -1,0 +1,41 @@
+//! Style contract: token naming convention and theme resolution.
+
+import gui_theme_engine::tokens as tokens
+import severity
+import style
+
+main():
+    assert(style::style_token(severity::Info) == "notification.info", "info base")
+    assert(style::style_token(severity::Success) == "notification.success", "success base")
+    assert(style::style_token(severity::Warning) == "notification.warning", "warning base")
+    assert(style::style_token(severity::Error) == "notification.error", "error base")
+
+    assert(style::accent_token(severity::Error) == "notification.error.accent", "accent")
+    assert(style::surface_token(severity::Error) == "notification.error.surface", "surface")
+    assert(style::text_style_token(severity::Error) == "notification.error.text", "text")
+    assert(style::icon_token(severity::Error) == "notification.error.icon", "icon")
+
+    let all = style::style_tokens(severity::Error)
+    assert(all.length == 5, "five tokens")
+    assert(all[0] == "notification.error", "base first")
+    assert(all[4] == "notification.error.icon", "icon last")
+
+    let token = tokens::text_token("notification.error", "red")
+    var set = tokens::empty_set()
+    set = tokens::append(set, token)
+    match style::resolve_style(set, severity::Error):
+        Ok(resolved):
+            assert(resolved.name == "notification.error", "resolved name")
+            match tokens::token_text(resolved):
+                Some(text):
+                    assert(text == "red", "resolved text")
+                None:
+                    panic("resolved token should be text")
+        Err(error):
+            panic("style should resolve: {error}")
+
+    match style::resolve_style(set, severity::Info):
+        Ok(_):
+            panic("missing style must fail")
+        Err(error):
+            assert(error.length > 0, "missing style has a message")

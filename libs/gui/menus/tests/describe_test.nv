@@ -1,0 +1,59 @@
+//! Deterministic menu description.
+
+import item
+import menu
+
+fn sample() -> [item::MenuItem]:
+    let recent: [item::MenuItem] = [
+        item::item("recent-1", "Recent 1"),
+        item::with_enabled(item::item("recent-2", "Recent 2"), false),
+    ]
+    [
+        item::item("new", "New"),
+        item::item("open", "Open"),
+        item::separator(),
+        item::submenu_item("recent", "Recent", recent),
+        item::with_enabled(item::item("export", "Export"), false),
+        item::check_item("wrap", "Wrap", true),
+    ]
+
+fn sample_menu() -> menu::Menu:
+    match menu::with_items(sample()):
+        Ok(value): value
+        Err(e): panic("sample menu: {e}")
+
+fn main():
+    assert(
+        menu::describe(menu::empty_menu()) == "menu open=false active=- path=-",
+        "empty menu description",
+    )
+
+    let closed_expected = "menu open=false active=open path=-"
+    closed_expected = closed_expected + "\nitem new New"
+    closed_expected = closed_expected + "\n* item open Open"
+    closed_expected = closed_expected + "\nseparator"
+    closed_expected = closed_expected + "\nsubmenu recent Recent children=2"
+    closed_expected = closed_expected + "\n  item recent-1 Recent 1"
+    closed_expected = closed_expected + "\n  item recent-2 Recent 2 disabled"
+    closed_expected = closed_expected + "\nitem export Export disabled"
+    closed_expected = closed_expected + "\nitem wrap Wrap checked"
+
+    let closed = menu::set_active(sample_menu(), "open")
+    match closed:
+        Ok(value): assert(menu::describe(value) == closed_expected, "closed description")
+        Err(e): panic("set active: {e}")
+
+    let opened_expected = "menu open=true active=recent-1 path=recent"
+    opened_expected = opened_expected + "\nitem new New"
+    opened_expected = opened_expected + "\nitem open Open"
+    opened_expected = opened_expected + "\nseparator"
+    opened_expected = opened_expected + "\nsubmenu recent Recent children=2 open"
+    opened_expected = opened_expected + "\n  * item recent-1 Recent 1"
+    opened_expected = opened_expected + "\n  item recent-2 Recent 2 disabled"
+    opened_expected = opened_expected + "\nitem export Export disabled"
+    opened_expected = opened_expected + "\nitem wrap Wrap checked"
+
+    let opened = menu::navigate_into(menu::navigate_next(menu::navigate_next(menu::open_menu(sample_menu()))))
+    match opened:
+        Ok(value): assert(menu::describe(value) == opened_expected, "opened description")
+        Err(e): panic("open submenu: {e}")

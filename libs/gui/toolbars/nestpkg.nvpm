@@ -1,0 +1,9 @@
+package:
+    name: gui_toolbars
+    version: 0.0.1
+    description: Composable toolbar items, grouping, overflow metadata, activation state, and accessible names for the Noctivue GUI feature libraries; no renderer assumptions.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue
+dependencies:
+    gui_widget_core: =0.0.2
+    gui_button: =0.0.1

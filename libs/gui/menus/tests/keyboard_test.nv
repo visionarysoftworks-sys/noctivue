@@ -1,0 +1,146 @@
+//! Keyboard mapping: arrows, activation, dismissal, Home/End, Tab traversal,
+//! key-up and non-keyboard filtering.
+
+import gui_event_routing::event
+import input
+import item
+import menu
+
+fn sample() -> [item::MenuItem]:
+    let recent: [item::MenuItem] = [
+        item::item("recent-1", "Recent 1"),
+        item::item("recent-2", "Recent 2"),
+    ]
+    [
+        item::item("new", "New"),
+        item::item("open", "Open"),
+        item::separator(),
+        item::submenu_item("recent", "Recent", recent),
+        item::item("quit", "Quit"),
+    ]
+
+fn sample_menu() -> menu::Menu:
+    match menu::with_items(sample()):
+        Ok(value): value
+        Err(e): panic("sample menu: {e}")
+
+fn opened() -> menu::Menu:
+    menu::open_menu(sample_menu())
+
+fn down_event(name: String) -> event::Event:
+    match event::key_down(name, event::no_modifiers()):
+        Ok(value): value
+        Err(e): panic("key down: {e}")
+
+fn up_event(name: String) -> event::Event:
+    match event::key_up(name, event::no_modifiers()):
+        Ok(value): value
+        Err(e): panic("key up: {e}")
+
+fn shift_tab() -> event::Event:
+    let mods = event::modifier_flags(true, false, false, false)
+    match event::key_down("Tab", mods):
+        Ok(value): value
+        Err(e): panic("shift tab: {e}")
+
+fn expect_outcome(result: Result<input::KeyOutcome, String>) -> input::KeyOutcome:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected key outcome: {e}")
+
+fn expect_key(result: Result<menu::Menu, String>) -> menu::Menu:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected menu: {e}")
+
+fn active(value: menu::Menu) -> String:
+    if value.active_id == "":
+        "none"
+    else:
+        value.active_id
+
+fn event_name(value: input::KeyOutcome) -> String:
+    match value.outcome:
+        Some(found): menu::menu_event_name(found)
+        None: "none"
+
+fn main():
+    // Arrow navigation.
+    var current = opened()
+    assert(active(current) == "new", "open selects first")
+    current = expect_key(input::handle_key(current, down_event("Down")))
+    assert(active(current) == "open", "Down moves next")
+    current = expect_key(input::handle_key(current, down_event("Up")))
+    assert(active(current) == "new", "Up moves previous")
+    current = expect_key(input::handle_key(current, down_event("End")))
+    assert(active(current) == "quit", "End moves last")
+    current = expect_key(input::handle_key(current, down_event("Down")))
+    assert(active(current) == "new", "Down wraps")
+    current = expect_key(input::handle_key(current, down_event("Home")))
+    assert(active(current) == "new", "Home moves first")
+
+    // Tab and Shift+Tab reuse the focus traversal direction.
+    let tabbed = expect_outcome(input::handle_key_event(opened(), down_event("Tab")))
+    assert(active(tabbed.menu) == "open", "Tab moves next")
+    let shift_tabbed = expect_outcome(input::handle_key_event(opened(), shift_tab()))
+    assert(active(shift_tabbed.menu) == "quit", "Shift+Tab moves previous")
+
+    // Right opens a submenu, Left leaves it.
+    var submenu_active = opened()
+    submenu_active = menu::navigate_next(menu::navigate_next(submenu_active))
+    assert(active(submenu_active) == "recent", "recent is active")
+    let right = expect_outcome(input::handle_key_event(submenu_active, down_event("Right")))
+    assert(menu::depth(right.menu) == 1, "Right enters the submenu")
+    assert(active(right.menu) == "recent-1", "Right selects the first child")
+    assert(event_name(right) == "submenu-opened:recent", "Right reports the submenu")
+    let left = expect_outcome(input::handle_key_event(
+        expect_key(menu::navigate_into(expect_key(menu::set_active(opened(), "recent")))),
+        down_event("Left"),
+    ))
+    assert(menu::depth(left.menu) == 0, "Left leaves the submenu")
+    assert(active(left.menu) == "recent", "Left restores the submenu entry")
+    assert(event_name(left) == "closed", "Left reports the closure")
+
+    // Enter invokes the active item and dismisses the menu.
+    let invoked = expect_outcome(input::handle_key_event(
+        menu::navigate_last(opened()),
+        down_event("Enter"),
+    ))
+    assert(!invoked.menu.open, "Enter dismisses")
+    assert(event_name(invoked) == "invoked:quit", "Enter reports the invocation")
+
+    // Space activates too.
+    let spaced = expect_outcome(input::handle_key_event(opened(), down_event(" ")))
+    assert(!spaced.menu.open, "Space dismisses")
+    assert(event_name(spaced) == "invoked:new", "Space reports the invocation")
+
+    // Enter on a submenu opens it instead of dismissing.
+    let opened_submenu = expect_outcome(input::handle_key_event(
+        expect_key(menu::set_active(opened(), "recent")),
+        down_event("Enter"),
+    ))
+    assert(menu::depth(opened_submenu.menu) == 1, "Enter opens a submenu")
+    assert(event_name(opened_submenu) == "submenu-opened:recent", "Enter reports the submenu")
+
+    // Escape closes the innermost submenu, then the menu itself.
+    let escaped_submenu = expect_outcome(input::handle_key_event(
+        expect_key(menu::navigate_into(expect_key(menu::set_active(opened(), "recent")))),
+        down_event("Escape"),
+    ))
+    assert(menu::depth(escaped_submenu.menu) == 0, "Escape closes the submenu")
+    assert(event_name(escaped_submenu) == "closed", "Escape reports closure")
+    let escaped_root = expect_outcome(input::handle_key_event(opened(), down_event("Escape")))
+    assert(!escaped_root.menu.open, "Escape at the root dismisses")
+    assert(event_name(escaped_root) == "closed", "Escape at the root reports closure")
+
+    // Key-up, non-keyboard, and unknown keys leave the menu unchanged.
+    let released = expect_key(input::handle_key(opened(), up_event("Down")))
+    assert(active(released) == "new", "key-up does not move")
+    let pointer = expect_key(input::handle_key(opened(), event::pointer_moved(4, 5)))
+    assert(active(pointer) == "new", "pointer events are ignored")
+    let unknown = expect_key(input::handle_key(opened(), down_event("F5")))
+    assert(active(unknown) == "new", "unknown keys are ignored")
+
+    // The string adapter has the same mapping without an event value.
+    let named = expect_outcome(input::handle_key_name(opened(), "Down"))
+    assert(active(named.menu) == "open", "handle_key_name moves")

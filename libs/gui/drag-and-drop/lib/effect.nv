@@ -1,0 +1,109 @@
+//! Drop effects: what a successful drop does to the dragged content.
+//!
+//! The effect set is ordered by preference: `Copy` beats `Move`, which beats
+//! `Link`. `None` means no effect is available. `None` cannot be constructed in
+//! an expression in Noctivue: the prelude resolves the bare identifier `None`
+//! to `Option::None` before any user enum is considered. The variant is still
+//! declared so matches stay exhaustive; absence is represented by
+//! `Option<DropEffect>` everywhere in this package.
+
+/// What a successful drop does to the dragged content.
+export enum DropEffect:
+    Copy()
+    Move()
+    Link()
+    None()
+
+/// Stable lowercase name: `copy`, `move`, `link`, or `none`.
+export fn effect_name(drop_effect: DropEffect) -> String:
+    match drop_effect:
+        Copy: "copy"
+        Move: "move"
+        Link: "link"
+        None: "none"
+
+/// Parse a name. `none` yields `Option::None`, matching how absence is
+/// represented; unknown names also yield `None` and should be checked first
+/// with [`effect_name_is_known`].
+export fn effect_from_name(name: String) -> Option<DropEffect>:
+    if name == "copy":
+        Some(Copy)
+    else:
+        if name == "move":
+            Some(Move)
+        else:
+            if name == "link":
+                Some(Link)
+            else:
+                None
+
+/// Whether the name is one of the four canonical effect names.
+export fn effect_name_is_known(name: String) -> Bool:
+    name == "copy" || name == "move" || name == "link" || name == "none"
+
+/// Preference rank: `Copy` 0, `Move` 1, `Link` 2, `None` 3.
+export fn effect_rank(drop_effect: DropEffect) -> Int:
+    match drop_effect:
+        Copy: 0
+        Move: 1
+        Link: 2
+        None: 3
+
+/// The effect at a rank, or `None` outside `0..=2`.
+export fn effect_from_rank(rank: Int) -> Option<DropEffect>:
+    if rank == 0:
+        Some(Copy)
+    else:
+        if rank == 1:
+            Some(Move)
+        else:
+            if rank == 2:
+                Some(Link)
+            else:
+                None
+
+/// The three real effects in preference order. `None` is not included.
+export fn standard_effects() -> [DropEffect]:
+    [Copy, Move, Link]
+
+/// A real effect is available; `None` is not.
+export fn effect_is_available(drop_effect: DropEffect) -> Bool:
+    match drop_effect:
+        None: false
+        _: true
+
+/// Effect equality that also works for the unconstructible `None` variant.
+export fn effect_eq(first: DropEffect, second: DropEffect) -> Bool:
+    effect_name(first) == effect_name(second)
+
+/// Membership by [`effect_eq`], so a list is never inspected by identity.
+export fn effect_list_contains(effects: [DropEffect], candidate: DropEffect) -> Bool:
+    var found = false
+    for item in effects:
+        if effect_eq(item, candidate):
+            found = true
+    found
+
+/// Remove unavailable effects (`None`) and duplicates, keeping first-seen
+/// order.
+export fn available_effects(effects: [DropEffect]) -> [DropEffect]:
+    var out: [DropEffect] = []
+    for item in effects:
+        if effect_is_available(item):
+            if !effect_list_contains(out, item):
+                out = list_append_builtin(out, item)
+    out
+
+/// Comma-separated names, or `none` for an empty list.
+export fn describe_effects(effects: [DropEffect]) -> String:
+    if effects.length == 0:
+        "none"
+    else:
+        var out = ""
+        for item in effects:
+            let name = effect_name(item)
+            if out == "":
+                out = name
+            else:
+                out = out + "," + name
+        out

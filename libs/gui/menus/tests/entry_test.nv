@@ -1,0 +1,18 @@
+//! Package entry point: one import of `main` exposes every namespace through
+//! `export *`, so a consumer can reach modules without more head imports.
+
+import gui_widget_core::identity
+import main as entry
+
+fn main():
+    let plain = entry::item::item("save", "Save")
+    assert(entry::item::kind_name(plain.kind) == "item", "entry exposes item")
+
+    let empty = entry::menu::empty_menu()
+    assert(entry::menu::menu_is_empty(empty), "entry exposes menu")
+
+    let outcome = entry::input::key_outcome(empty)
+    assert(!entry::menu::has_active(outcome.menu), "entry exposes input")
+
+    let projected = entry::a11y::to_accessible_node(plain, identity::root_id())
+    assert(projected.name == "Save", "entry exposes a11y")

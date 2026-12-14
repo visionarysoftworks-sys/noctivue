@@ -1,0 +1,84 @@
+//! Minimal touch-gesture tour: tap, long press, pan, pinch, and cancel.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import config
+import gesture
+import phase
+import point
+import recognizer
+
+fn expect_point(value: Result<point::TouchPoint, String>) -> point::TouchPoint:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected point: {e}")
+
+fn expect_feed(value: Result<recognizer::RecognizerResult, String>) -> recognizer::RecognizerResult:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected feed: {e}")
+
+fn report(label: String, outcome: recognizer::RecognizerResult):
+    for event in outcome.events:
+        let described = gesture::gesture_event_describe(event)
+        println(label + ": " + described)
+
+fn main():
+    let settings = config::default_config()
+    let described_config = config::config_describe(settings)
+    println("config: " + described_config)
+    var current = recognizer::new_recognizer(settings)
+
+    // Tap: press, small jitter, quick release.
+    let down = expect_point(point::touch_point(0, 10, 10, 0))
+    let began = expect_feed(recognizer::feed(current, down, phase::TouchBegan))
+    let jitter = expect_point(point::moved_point(down, 12, 11, 60))
+    let moved = expect_feed(recognizer::feed(began.recognizer, jitter, phase::TouchMoved))
+    let up = expect_point(point::moved_point(jitter, 12, 11, 120))
+    let tapped = expect_feed(recognizer::feed(moved.recognizer, up, phase::TouchEnded))
+    report("tap", tapped)
+    current = tapped.recognizer
+
+    // Long press: hold still past the threshold.
+    let hold_down = expect_point(point::touch_point(0, 50, 50, 200))
+    let hold_began = expect_feed(recognizer::feed(current, hold_down, phase::TouchBegan))
+    let held = expect_feed(recognizer::tick(hold_began.recognizer, 700))
+    report("long_press", held)
+    let hold_up = expect_point(point::moved_point(hold_down, 50, 50, 720))
+    let hold_end = expect_feed(recognizer::feed(held.recognizer, hold_up, phase::TouchEnded))
+    current = hold_end.recognizer
+
+    // Pan: one event when x crosses, one when y crosses.
+    let pan_down = expect_point(point::touch_point(0, 0, 0, 800))
+    let pan_began = expect_feed(recognizer::feed(current, pan_down, phase::TouchBegan))
+    let pan_x = expect_point(point::moved_point(pan_down, 15, 0, 820))
+    let stepped_x = expect_feed(recognizer::feed(pan_began.recognizer, pan_x, phase::TouchMoved))
+    report("pan_x", stepped_x)
+    let pan_y = expect_point(point::moved_point(pan_x, 15, 20, 840))
+    let stepped_y = expect_feed(recognizer::feed(stepped_x.recognizer, pan_y, phase::TouchMoved))
+    report("pan_y", stepped_y)
+    let pan_up = expect_point(point::moved_point(pan_y, 15, 20, 860))
+    let pan_end = expect_feed(recognizer::feed(stepped_y.recognizer, pan_up, phase::TouchEnded))
+    current = pan_end.recognizer
+
+    // Pinch: two contacts, span grows from 100 to 130 -> scale 1300.
+    let first = expect_point(point::touch_point(0, 0, 0, 900))
+    let first_began = expect_feed(recognizer::feed(current, first, phase::TouchBegan))
+    let second = expect_point(point::touch_point(1, 100, 0, 910))
+    let second_began = expect_feed(recognizer::feed(first_began.recognizer, second, phase::TouchBegan))
+    let wider = expect_point(point::moved_point(second, 130, 0, 920))
+    let pinched = expect_feed(recognizer::feed(second_began.recognizer, wider, phase::TouchMoved))
+    report("pinch", pinched)
+    let second_up = expect_point(point::moved_point(wider, 130, 0, 930))
+    let second_end = expect_feed(recognizer::feed(pinched.recognizer, second_up, phase::TouchEnded))
+    let first_up = expect_point(point::moved_point(first, 0, 0, 940))
+    let first_end = expect_feed(recognizer::feed(second_end.recognizer, first_up, phase::TouchEnded))
+    current = first_end.recognizer
+
+    // Cancel: one event, then the recognizer is idle again.
+    let cancel_down = expect_point(point::touch_point(0, 5, 5, 1000))
+    let cancel_began = expect_feed(recognizer::feed(current, cancel_down, phase::TouchBegan))
+    let cancel_at = expect_point(point::moved_point(cancel_down, 5, 5, 1050))
+    let cancelled = expect_feed(recognizer::feed(cancel_began.recognizer, cancel_at, phase::TouchCancelled))
+    report("cancel", cancelled)
+    let summary = recognizer::describe(cancelled.recognizer)
+    println("after_cancel: " + summary)

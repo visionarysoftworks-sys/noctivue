@@ -1,0 +1,160 @@
+//! Menu item model: constructors, kind names, and tree validation.
+
+import item
+
+fn expect_items(result: Result<item::MenuItems, String>) -> item::MenuItems:
+    match result:
+        Ok(valid): valid
+        Err(e): panic("expected valid items: {e}")
+
+fn expect_item(result: Result<item::MenuItem, String>) -> item::MenuItem:
+    match result:
+        Ok(valid): valid
+        Err(e): panic("expected valid item: {e}")
+
+fn expect_items_error(result: Result<item::MenuItems, String>) -> String:
+    match result:
+        Ok(_): panic("expected an item list error")
+        Err(e): e
+
+fn expect_item_error(result: Result<item::MenuItem, String>) -> String:
+    match result:
+        Ok(_): panic("expected an item error")
+        Err(e): e
+
+fn sample_submenu() -> item::MenuItem:
+    let children: [item::MenuItem] = [
+        item::item("recent-1", "Recent 1"),
+        item::item("recent-2", "Recent 2"),
+    ]
+    item::submenu_item("recent", "Recent", children)
+
+fn main():
+    // Constructors and kind names.
+    let plain = item::item("save", "Save")
+    assert(item::kind_name(plain.kind) == "item", "plain item kind")
+    assert(plain.enabled, "plain item starts enabled")
+    assert(!plain.checked, "plain item starts unchecked")
+    assert(item::child_count(plain) == 0, "plain item has no children")
+
+    let checked = item::check_item("wrap", "Wrap", true)
+    assert(checked.checked, "check item carries its flag")
+
+    let nested = sample_submenu()
+    assert(item::kind_name(nested.kind) == "submenu", "submenu kind")
+    assert(item::child_count(nested) == 2, "submenu child count")
+    assert(item::is_submenu(nested), "is_submenu")
+    assert(!item::is_action(nested), "submenu is not an action")
+
+    let sep = item::separator()
+    assert(item::kind_name(sep.kind) == "separator", "separator kind")
+    assert(item::is_separator(sep), "is_separator")
+    assert(!sep.enabled, "separator is disabled")
+    assert(!item::is_focusable(sep), "separator is not focusable")
+
+    // Kind names round-trip.
+    match item::kind_from_name("item"):
+        Ok(value): assert(item::kind_name(value) == "item", "item round trip")
+        Err(e): panic("item kind: {e}")
+    match item::kind_from_name("separator"):
+        Ok(value): assert(item::kind_name(value) == "separator", "separator round trip")
+        Err(e): panic("separator kind: {e}")
+    match item::kind_from_name("submenu"):
+        Ok(value): assert(item::kind_name(value) == "submenu", "submenu round trip")
+        Err(e): panic("submenu kind: {e}")
+    match item::kind_from_name("bogus"):
+        Ok(_): panic("bogus kind must fail")
+        Err(e): assert(e == "unknown menu item kind `bogus`", "bogus kind message")
+
+    // Flag and field updates rebuild without touching siblings.
+    let disabled = item::with_enabled(plain, false)
+    assert(!disabled.enabled, "with_enabled disables")
+    assert(!item::is_focusable(disabled), "disabled is not focusable")
+    let relabeled = item::with_label(plain, "Save as")
+    assert(relabeled.label == "Save as", "with_label")
+    assert(relabeled.id == "save", "with_label keeps id")
+    let flagged = item::with_checked(plain, true)
+    assert(flagged.checked, "with_checked")
+
+    // A valid tree validates, and a valid single item comes back unchanged.
+    let tree: [item::MenuItem] = [
+        item::item("new", "New"),
+        item::separator(),
+        sample_submenu(),
+    ]
+    let valid = expect_items(item::validate_items(tree))
+    assert(valid.entries.length == 3, "validated tree keeps its entries")
+    let one = expect_item(item::menu_item(item::item("single", "Single")))
+    assert(one.id == "single", "menu_item returns the item")
+
+    // Shape rules.
+    let empty_id: [item::MenuItem] = [item::item("", "No id")]
+    assert(expect_items_error(item::validate_items(empty_id)) == "menu item id must not be empty", "empty id")
+    let empty_label: [item::MenuItem] = [item::item("id", "")]
+    assert(expect_items_error(item::validate_items(empty_label)) == "menu item label must not be empty", "empty label")
+
+    let no_children: [item::MenuItem] = [item::submenu_item("sub", "Sub", [])]
+    assert(
+        expect_items_error(item::validate_items(no_children)) == "menu submenu `sub` must have children",
+        "submenu without children",
+    )
+
+    let child: [item::MenuItem] = [item::item("leaf", "Leaf")]
+    let item_with_children: [item::MenuItem] = [item::menu_entry("bad", "Bad", item::Item, true, false, child)]
+    assert(
+        expect_items_error(item::validate_items(item_with_children)) == "menu item `bad` must not have children",
+        "item with children",
+    )
+
+    let separator_with_children: [item::MenuItem] = [item::menu_entry("", "", item::Separator, false, false, child)]
+    assert(
+        expect_items_error(item::validate_items(separator_with_children)) == "menu separator must not have children",
+        "separator with children",
+    )
+
+    // Duplicate ids across siblings and across the whole tree.
+    let duplicate: [item::MenuItem] = [item::item("same", "A"), item::item("same", "B")]
+    assert(
+        expect_items_error(item::validate_items(duplicate)) == "duplicate menu id `same`",
+        "duplicate siblings",
+    )
+    let nested_duplicate: [item::MenuItem] = [
+        sample_submenu(),
+        item::item("recent-2", "Clash"),
+    ]
+    assert(
+        expect_items_error(item::validate_items(nested_duplicate)) == "duplicate menu id `recent-2`",
+        "duplicate across subtree",
+    )
+    assert(
+        expect_item_error(item::menu_item(item::submenu_item(
+            "outer",
+            "Outer",
+            [item::item("dup", "One"), item::item("dup", "Two")],
+        ))) == "duplicate menu id `dup`",
+        "duplicate inside one subtree",
+    )
+
+    // Pre-order ids and focusable filtering.
+    let flat: [item::MenuItem] = [item::item("a", "A"), sample_submenu()]
+    let ids = item::ids_preorder(flat)
+    assert(ids.length == 4, "pre-order ids include children")
+    assert(ids[0] == "a", "pre-order starts at the first entry")
+    assert(ids[1] == "recent", "pre-order visits the submenu")
+    assert(ids[2] == "recent-1", "pre-order descends")
+    let focusable = item::focusable_ids(flat)
+    assert(focusable.length == 4, "all enabled entries are focusable")
+    assert(item::first_focusable(flat) == "a", "first focusable")
+    assert(item::last_focusable(flat) == "recent", "last focusable at this level")
+
+    // Lookup helpers.
+    assert(item::index_of(flat, "recent") == 1, "index of a top-level id")
+    assert(item::index_of(flat, "") == 0 - 1, "empty id is never addressable")
+    assert(item::contains_item(flat, "recent-1"), "deep contains")
+    assert(!item::contains_item(flat, "missing"), "missing contains")
+    match item::checked_of(flat, "recent-1"):
+        Some(value): assert(!value, "unchecked by default")
+        None: panic("expected a checked flag")
+    match item::enabled_of(flat, "missing"):
+        Some(_): panic("missing entry has no enabled flag")
+        None: assert(true, "missing entry")

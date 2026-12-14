@@ -1,0 +1,44 @@
+//! Payload descriptors: construction, validation, emptiness, and description.
+
+import payload
+
+fn expect_payload(value: Result<payload::DragPayload, String>) -> payload::DragPayload:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected payload: {e}")
+
+main():
+    let valid = expect_payload(payload::make_payload("text/plain", "hello", "editor"))
+    assert(payload::payload_kind_name(valid) == "text/plain", "kind kept")
+    assert(payload::payload_source_name(valid) == "editor", "source kept")
+    assert(payload::payload_data_length(valid) == 5, "five bytes of data")
+    assert(!payload::payload_is_empty(valid), "valid payload is not empty")
+    assert(payload::payload_describe(valid) == "payload(kind=text/plain source=editor bytes=5)", "describe payload")
+
+    // Empty inline data is allowed: the content may live elsewhere.
+    let metadata_only = expect_payload(payload::make_payload("application/x-note", "", "notes"))
+    assert(payload::payload_data_length(metadata_only) == 0, "empty data allowed")
+
+    // Invalid kinds and sources are refused, never repaired.
+    match payload::make_payload("", "x", "editor"):
+        Ok(_): panic("empty kind must fail")
+        Err(_): assert(true, "empty kind refused")
+    match payload::make_payload("bad kind", "x", "editor"):
+        Ok(_): panic("whitespace kind must fail")
+        Err(_): assert(true, "whitespace kind refused")
+    match payload::make_payload("text/plain", "x", ""):
+        Ok(_): panic("empty source must fail")
+        Err(_): assert(true, "empty source refused")
+
+    // A hand-built payload goes through the same validation.
+    let hand_built = payload::DragPayload { kind: "image/png", data: "bytes", source: "canvas" }
+    match payload::validate_payload(hand_built):
+        Ok(_): assert(true, "hand-built payload validates")
+        Err(e): panic("expected valid payload: {e}")
+    let broken = payload::DragPayload { kind: "", data: "", source: "" }
+    match payload::validate_payload(broken):
+        Ok(_): panic("broken payload must fail")
+        Err(_): assert(true, "broken payload refused")
+
+    let empty = payload::empty_payload()
+    assert(payload::payload_is_empty(empty), "empty placeholder is empty")

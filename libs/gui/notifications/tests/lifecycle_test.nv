@@ -1,0 +1,57 @@
+//! Lifecycle contract: only window close clears the queue.
+
+import gui_event_routing::event as event
+import lifecycle
+import notification
+import queue
+import severity
+
+fn toast(level: severity::Severity, title: String) -> notification::Notification:
+    let value = notification::Notification {
+        id: 0,
+        severity: level,
+        title: title,
+        message: "",
+        timeout_ms: 1000,
+        created_ms: 0,
+        actions: [],
+    }
+    value
+
+fn empty(capacity: Int) -> queue::NotificationQueue:
+    match queue::empty_queue(capacity):
+        Ok(value): value
+        Err(error): panic("empty queue: {error}")
+
+fn enqueue(value: queue::NotificationQueue, item: notification::Notification) -> queue::NotificationQueue:
+    match queue::push(value, item):
+        Ok(next): next
+        Err(error): panic("push: {error}")
+
+main():
+    var q = empty(3)
+    q = enqueue(q, toast(severity::Info, "one"))
+    q = enqueue(q, toast(severity::Warning, "two"))
+    assert(queue::count(q) == 2, "two notifications")
+
+    let closed = event::lifecycle_event(event::WindowClosed)
+    let after_close = lifecycle::apply_event(q, closed)
+    assert(queue::is_empty(after_close), "window close clears the queue")
+    assert(queue::next_id(after_close) == 3, "window close keeps the id counter")
+    assert(queue::capacity(after_close) == 3, "window close keeps capacity")
+
+    let focused = event::lifecycle_event(event::WindowFocused)
+    let after_focus = lifecycle::apply_event(q, focused)
+    assert(queue::count(after_focus) == 2, "focus leaves the queue alone")
+
+    let resized = event::resize_event(640, 480, 96)
+    match resized:
+        Ok(value):
+            let after_resize = lifecycle::apply_event(q, value)
+            assert(queue::count(after_resize) == 2, "resize leaves the queue alone")
+        Err(error):
+            panic("resize should build: {error}")
+
+    let moved = event::pointer_moved(10, 20)
+    let after_pointer = lifecycle::apply_event(q, moved)
+    assert(queue::count(after_pointer) == 2, "pointer leaves the queue alone")

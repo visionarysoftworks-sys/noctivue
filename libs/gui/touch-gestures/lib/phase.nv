@@ -1,0 +1,61 @@
+//! Touch phases: the lifecycle of one contact.
+//!
+//! A phase is a plain enum value. Unit variants are declared `Name()` but used
+//! bare (`TouchBegan`) in expressions and patterns. Variant names are prefixed
+//! with the concept because the language has one flat namespace per
+//! compilation: a bare `Moved` or `Cancelled` would collide with the pointer
+//! and gesture enums (see `docs/LANGUAGE_DISCOVERED_LIMITATIONS.md`).
+//! `phase_from_name` round-trips the stable names used in logs and
+//! configuration.
+
+/// The lifecycle of one contact.
+export enum TouchPhase:
+    TouchBegan()
+    TouchMoved()
+    TouchEnded()
+    TouchCancelled()
+
+/// Stable lowercase name: `began`, `moved`, `ended`, `cancelled`.
+export fn phase_name(touch_phase: TouchPhase) -> String:
+    match touch_phase:
+        TouchBegan: "began"
+        TouchMoved: "moved"
+        TouchEnded: "ended"
+        TouchCancelled: "cancelled"
+
+/// Parse a stable phase name. Unknown names are an error, never a silent
+/// fallback.
+export fn phase_from_name(name: String) -> Result<TouchPhase, String>:
+    if name == "began":
+        Ok(TouchBegan)
+    else:
+        if name == "moved":
+            Ok(TouchMoved)
+        else:
+            if name == "ended":
+                Ok(TouchEnded)
+            else:
+                if name == "cancelled":
+                    Ok(TouchCancelled)
+                else:
+                    Err("unknown touch phase `{name}`")
+
+/// True for phases where the contact is still down (`TouchBegan`,
+/// `TouchMoved`).
+export fn phase_is_active(touch_phase: TouchPhase) -> Bool:
+    if touch_phase == TouchBegan:
+        true
+    else:
+        touch_phase == TouchMoved
+
+/// True for phases that finish a contact (`TouchEnded`, `TouchCancelled`).
+export fn phase_is_terminal(touch_phase: TouchPhase) -> Bool:
+    if touch_phase == TouchEnded:
+        true
+    else:
+        touch_phase == TouchCancelled
+
+/// Stable description: `touch_phase(began)`.
+export fn phase_describe(touch_phase: TouchPhase) -> String:
+    let name = phase_name(touch_phase)
+    "touch_phase(" + name + ")"

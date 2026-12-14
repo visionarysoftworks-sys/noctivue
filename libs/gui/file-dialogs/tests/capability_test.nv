@@ -1,0 +1,36 @@
+//! Capability contract: honest reporting, description, adapter attribution.
+
+import gui_window_management::capability as window_capability
+import capability
+
+main():
+    // An available picker carries no excuse.
+    let ready = capability::available()
+    assert(ready.available, "available flag")
+    assert(ready.reason == "", "available has no reason")
+    assert(capability::is_available(ready), "is_available true")
+    assert(capability::describe_capability(ready) == "file picker available", "describe available")
+
+    // An unavailable picker names why, and never pretends otherwise.
+    let denied = capability::unavailable("sandbox denies file access")
+    assert(!denied.available, "unavailable flag")
+    assert(!capability::is_available(denied), "is_available false")
+    assert(capability::describe_capability(denied) == "file picker unavailable: sandbox denies file access", "describe denied")
+
+    // A missing reason is reported as unspecified, not hidden.
+    let silent = capability::unavailable("")
+    assert(capability::describe_capability(silent) == "file picker unavailable: unspecified", "describe silent")
+
+    // The window adapter can be named for diagnostics, but it never changes
+    // availability: window capabilities are not picker permission.
+    let window_caps = window_capability::basic_capabilities()
+    let profile = window_capability::adapter_profile("test-window", window_caps)
+    let attributed = capability::describe_capability_for_adapter(denied, profile)
+    assert(attributed == "file picker unavailable: sandbox denies file access [adapter test-window]", "adapter attribution")
+    assert(!capability::is_available(denied), "attribution leaves availability alone")
+
+    // Even a fully featured window adapter reports the picker honestly.
+    let desktop = window_capability::desktop_capabilities()
+    let desktop_profile = window_capability::adapter_profile("desktop", desktop)
+    let still_denied = capability::describe_capability_for_adapter(denied, desktop_profile)
+    assert(still_denied == "file picker unavailable: sandbox denies file access [adapter desktop]", "desktop does not grant picker")

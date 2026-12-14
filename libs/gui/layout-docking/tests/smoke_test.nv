@@ -1,0 +1,76 @@
+//! Smoke test: every namespace links and answers one simple question.
+
+import bridge
+import gui_event_routing::event
+import gui_widget_core::properties as properties
+import hit
+import layout
+import node
+import ratio
+import regions
+import serialize
+import share
+import side
+import summary
+import tabs
+
+fn expect_node(result: Result<node::DockNode, String>) -> node::DockNode:
+    match result:
+        Ok(value): value
+        Err(e): panic(e)
+
+fn expect_layout(result: Result<layout::DockLayout, String>) -> layout::DockLayout:
+    match result:
+        Ok(value): value
+        Err(e): panic(e)
+
+fn expect_int(result: Result<Int, String>) -> Int:
+    match result:
+        Ok(value): value
+        Err(e): panic(e)
+
+fn expect_regions(result: Result<[regions::DockRegion], String>) -> [regions::DockRegion]:
+    match result:
+        Ok(value): value
+        Err(e): panic(e)
+
+fn expect_string(result: Result<String, String>) -> String:
+    match result:
+        Ok(value): value
+        Err(e): panic(e)
+
+fn expect_optional_string(result: Result<Option<String>, String>) -> Option<String>:
+    match result:
+        Ok(value): value
+        Err(e): panic(e)
+
+main():
+    let entry = expect_node(node::dock_node("main", side::Center, 500, 0, true, ["tab"], 0))
+    let blank = layout::empty_layout()
+    let one = expect_layout(layout::add_node(blank, entry))
+
+    assert(side::side_name(side::Center) == "center", "side")
+    assert(layout::node_count(one) == 1, "layout")
+    let active = expect_string(tabs::active_tab_name(one, "main"))
+    assert(active == "tab", "tabs")
+    let total = expect_int(ratio::side_ratio_total(one, side::Center))
+    assert(total == 500, "ratio")
+    let placed = expect_regions(regions::regions(one, 100, 100))
+    assert(placed.length == 1, "regions")
+    let text = serialize::serialize(one)
+    let restored = expect_layout(serialize::deserialize(text))
+    assert(summary::describe(restored) == summary::describe(one), "summary")
+    let pointer = event::pointer_pressed(5, 5, event::Primary)
+    let target = expect_optional_string(hit::pointer_node(pointer, one, 100, 100))
+    match target:
+        Some(id): assert(id == "main", "hit")
+        None: panic("expected a hit")
+    let parts = expect_ints_smoke()
+    assert(parts.length == 2, "share")
+    let bag = bridge::node_properties(expect_node(node::dock_node("other", side::Left, 1, 0, true, ["t"], 0)))
+    assert(properties::property_count(bag) == 7, "bridge")
+
+fn expect_ints_smoke() -> [Int]:
+    match share::split_extent(10, [1, 1]):
+        Ok(value): value
+        Err(e): panic(e)

@@ -1,0 +1,153 @@
+//! Session transitions: start, enter, move, leave, drop, cancel, validation.
+
+import effect
+import payload
+import session
+import target
+
+fn expect_payload(value: Result<payload::DragPayload, String>) -> payload::DragPayload:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected payload: {e}")
+
+fn expect_target(value: Result<target::DragTarget, String>) -> target::DragTarget:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected target: {e}")
+
+fn expect_session(value: Result<session::DragSession, String>) -> session::DragSession:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected session: {e}")
+
+fn expect_drop(value: Result<session::DropResult, String>) -> session::DropResult:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected drop: {e}")
+
+main():
+    let idle = session::idle_session()
+    assert(idle.state == "idle", "starts idle")
+    assert(!session::is_active(idle), "idle is not active")
+    assert(!session::session_has_effect(idle), "idle has no effect")
+    assert(session::describe(idle) == "drag(idle)", "describe idle")
+    assert(session::state_is_terminal("dropped"), "dropped is terminal")
+    assert(!session::state_is_terminal("over"), "over is not terminal")
+    assert(!session::state_is_known("bogus"), "unknown state rejected")
+
+    let content = expect_payload(payload::make_payload("text/plain", "hello", "editor"))
+    let started = expect_session(session::start(content, 10, 20))
+    assert(started.state == "dragging", "start drags")
+    assert(session::is_active(started), "dragging is active")
+    assert(started.x == 10, "x kept")
+    assert(started.y == 20, "y kept")
+    assert(session::describe(started) == "drag(dragging kind=text/plain source=editor at=10,20)", "describe dragging")
+
+    // Starting again while active is refused.
+    match session::start_from(started, content, 0, 0):
+        Ok(_): panic("active session must reject a new start")
+        Err(_): assert(true, "active session rejected")
+
+    let canvas = expect_target(target::make_target("canvas", ["text/plain"], [effect::Copy, effect::Move], false))
+    let over = expect_session(session::enter_target(started, canvas))
+    assert(over.state == "over", "enter moves to over")
+    assert(over.target == "canvas", "target recorded")
+    assert(session::session_has_effect(over), "effect negotiated")
+    assert(session::session_effect_text(over) == "copy", "copy wins")
+    assert(session::describe(over) == "drag(over kind=text/plain target=canvas effect=copy at=10,20)", "describe over")
+
+    // Entering again without leaving is refused.
+    match session::enter_target(over, canvas):
+        Ok(_): panic("re-enter must fail")
+        Err(_): assert(true, "re-enter refused")
+
+    let moved = session::move_over(over, 12, 24)
+    assert(moved.x == 12, "move updates x")
+    assert(moved.y == 24, "move updates y")
+    let moved_idle = session::move_over(idle, 1, 2)
+    assert(moved_idle.x == 0, "idle move is a no-op")
+
+    let back = session::leave_target(moved)
+    assert(back.state == "dragging", "leave returns to dragging")
+    assert(back.target == "", "leave clears target")
+    assert(!session::session_has_effect(back), "leave clears effect")
+    let back_again = session::leave_target(back)
+    assert(back_again.state == "dragging", "leave on dragging is a no-op")
+
+    // A complete drop.
+    let over_again = expect_session(session::enter_target(back, canvas))
+    let result = expect_drop(session::drop(over_again))
+    assert(result.target == "canvas", "drop target")
+    assert(effect::effect_name(result.effect) == "copy", "drop effect")
+    assert(payload::payload_kind_name(result.payload) == "text/plain", "drop payload")
+    assert(session::drop_result_describe(result) == "drop(kind=text/plain target=canvas effect=copy)", "describe drop")
+
+    // Dropping without a target fails.
+    let no_target = expect_session(session::start(content, 1, 2))
+    match session::drop(no_target):
+        Ok(_): panic("drop without target must fail")
+        Err(_): assert(true, "drop without target refused")
+    match session::finish_drop(no_target):
+        Ok(_): panic("finish without target must fail")
+        Err(_): assert(true, "finish without target refused")
+
+    // A disabled target is hoverable but not droppable.
+    let locked = expect_target(target::make_target("locked", ["text/plain"], [effect::Copy], true))
+    let over_locked = expect_session(session::enter_target(no_target, locked))
+    assert(over_locked.state == "over", "disabled target still entered")
+    assert(!session::session_has_effect(over_locked), "disabled target has no effect")
+    match session::drop(over_locked):
+        Ok(_): panic("disabled drop must fail")
+        Err(_): assert(true, "disabled drop refused")
+
+    // A target that does not accept the kind is refused before entering.
+    let strict = expect_target(target::make_target("strict", ["image/png"], [effect::Copy], false))
+    match session::enter_target(no_target, strict):
+        Ok(_): panic("wrong kind must fail")
+        Err(_): assert(true, "wrong kind refused")
+
+    // Cancel is terminal and idempotent.
+    let cancelled = session::cancel(no_target)
+    assert(cancelled.state == "cancelled", "cancel cancels")
+    assert(!session::is_active(cancelled), "cancelled is not active")
+    assert(session::describe(cancelled) == "drag(cancelled kind=text/plain)", "describe cancelled")
+    let cancelled_again = session::cancel(cancelled)
+    assert(cancelled_again.state == "cancelled", "cancel is idempotent")
+    let idle_cancel = session::cancel(idle)
+    assert(idle_cancel.state == "idle", "idle cancel is a no-op")
+    match session::drop(cancelled_again):
+        Ok(_): panic("dropped after cancel must fail")
+        Err(_): assert(true, "drop after cancel refused")
+
+    // Invalid payloads cannot start a drag.
+    let broken = payload::DragPayload { kind: "", data: "", source: "" }
+    match session::start(broken, 0, 0):
+        Ok(_): panic("invalid payload must fail")
+        Err(_): assert(true, "invalid payload refused")
+
+    // Validation accepts canonical values and rejects inconsistent ones.
+    match session::validate_session(idle):
+        Ok(_): assert(true, "idle validates")
+        Err(e): panic("expected valid idle: {e}")
+    let idle_with_target = session::DragSession {
+        state: "idle",
+        payload: payload::empty_payload(),
+        x: 0,
+        y: 0,
+        target: "canvas",
+        effect: None,
+    }
+    match session::validate_session(idle_with_target):
+        Ok(_): panic("idle target must fail")
+        Err(_): assert(true, "idle target refused")
+    let over_without_target = session::DragSession {
+        state: "over",
+        payload: content,
+        x: 0,
+        y: 0,
+        target: "",
+        effect: None,
+    }
+    match session::validate_session(over_without_target):
+        Ok(_): panic("over without target must fail")
+        Err(_): assert(true, "over without target refused")

@@ -1,0 +1,73 @@
+//! Cancellation contract: explicit cancel, a third contact, and a degenerate
+//! pinch baseline all emit one `Cancelled` event and clear the recognizer.
+
+import config
+import gesture
+import phase
+import point
+import recognizer
+
+fn expect_point(value: Result<point::TouchPoint, String>) -> point::TouchPoint:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected point: {e}")
+
+fn expect_feed(value: Result<recognizer::RecognizerResult, String>) -> recognizer::RecognizerResult:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected feed: {e}")
+
+main():
+    let settings = config::default_config()
+    let idle = recognizer::new_recognizer(settings)
+
+    // Explicit cancel of a tracked contact.
+    let down = expect_point(point::touch_point(0, 100, 100, 0))
+    let began = expect_feed(recognizer::feed(idle, down, phase::TouchBegan))
+    let cancelled_at = expect_point(point::moved_point(down, 100, 100, 50))
+    let cancelled = expect_feed(recognizer::feed(began.recognizer, cancelled_at, phase::TouchCancelled))
+    assert(cancelled.events.length == 1, "cancel event")
+    let cancel_event = cancelled.events[0]
+    assert(cancel_event.gesture == gesture::GestureCancelled, "cancel gesture")
+    assert(cancel_event.x == 100 && cancel_event.y == 100, "cancel position")
+    assert(cancel_event.duration_ms == 50, "cancel duration")
+    assert(recognizer::recognizer_is_idle(cancelled.recognizer), "cleared by cancel")
+    assert(recognizer::recognizer_point_count(cancelled.recognizer) == 0, "no points left")
+
+    // A cancel with nothing tracked is still a deterministic event.
+    let stray = expect_point(point::touch_point(9, 7, 8, 100))
+    let stray_cancel = expect_feed(recognizer::feed(cancelled.recognizer, stray, phase::TouchCancelled))
+    assert(stray_cancel.events.length == 1, "stray cancel event")
+    assert(stray_cancel.events[0].x == 7 && stray_cancel.events[0].y == 8, "stray cancel position")
+    assert(recognizer::recognizer_is_idle(stray_cancel.recognizer), "stray cancel clears")
+
+    // A third contact cancels instead of being ignored.
+    let one = expect_point(point::touch_point(0, 0, 0, 0))
+    let two = expect_point(point::touch_point(1, 50, 0, 10))
+    let three = expect_point(point::touch_point(2, 100, 0, 20))
+    let step_one = expect_feed(recognizer::feed(stray_cancel.recognizer, one, phase::TouchBegan))
+    let step_two = expect_feed(recognizer::feed(step_one.recognizer, two, phase::TouchBegan))
+    let step_three = expect_feed(recognizer::feed(step_two.recognizer, three, phase::TouchBegan))
+    assert(step_three.events.length == 1, "third contact cancels")
+    assert(step_three.events[0].gesture == gesture::GestureCancelled, "third contact cancel gesture")
+    assert(step_three.events[0].duration_ms == 20, "third contact cancel duration")
+    assert(recognizer::recognizer_is_idle(step_three.recognizer), "third contact clears")
+
+    // The recognizer is reusable after a cancel.
+    let restart = expect_point(point::touch_point(0, 10, 10, 30))
+    let began_restart = expect_feed(recognizer::feed(step_three.recognizer, restart, phase::TouchBegan))
+    let lifted = expect_point(point::moved_point(restart, 10, 10, 60))
+    let tap = expect_feed(recognizer::feed(began_restart.recognizer, lifted, phase::TouchEnded))
+    assert(tap.events.length == 1, "tap after cancel")
+    assert(tap.events[0].gesture == gesture::GestureTap, "tap gesture after cancel")
+
+    // Two contacts on the same spot make the pinch baseline zero: cancel.
+    let same_a = expect_point(point::touch_point(0, 5, 5, 100))
+    let same_b = expect_point(point::touch_point(1, 5, 5, 110))
+    let same_one = expect_feed(recognizer::feed(tap.recognizer, same_a, phase::TouchBegan))
+    let same_two = expect_feed(recognizer::feed(same_one.recognizer, same_b, phase::TouchBegan))
+    let apart = expect_point(point::moved_point(same_b, 25, 5, 120))
+    let degenerate = expect_feed(recognizer::feed(same_two.recognizer, apart, phase::TouchMoved))
+    assert(degenerate.events.length == 1, "degenerate pinch cancels")
+    assert(degenerate.events[0].gesture == gesture::GestureCancelled, "degenerate pinch gesture")
+    assert(recognizer::recognizer_is_idle(degenerate.recognizer), "degenerate pinch clears")

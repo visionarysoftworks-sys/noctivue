@@ -1,0 +1,53 @@
+//! Effect negotiation: preference order, capability intersection, refusal.
+
+import effect
+import negotiate
+import target
+
+fn expect_target(value: Result<target::DragTarget, String>) -> target::DragTarget:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected target: {e}")
+
+main():
+    let move_link = expect_target(target::make_target("t", ["text/plain"], [effect::Link, effect::Move], false))
+    match negotiate::negotiate_effect(move_link, effect::standard_effects()):
+        Some(found): assert(effect::effect_eq(found, effect::Move), "move wins over link")
+        None: panic("move must negotiate")
+
+    let move_copy = expect_target(target::make_target("t", ["text/plain"], [effect::Move, effect::Copy], false))
+    match negotiate::negotiate_effect(move_copy, effect::standard_effects()):
+        Some(found): assert(effect::effect_eq(found, effect::Copy), "copy wins over move")
+        None: panic("copy must negotiate")
+
+    // The source capability set restricts the intersection.
+    let move_only = [effect::Move]
+    match negotiate::negotiate_effect(move_copy, move_only):
+        Some(found): assert(effect::effect_eq(found, effect::Move), "source restricts to move")
+        None: panic("move must negotiate")
+
+    // No intersection negotiates nothing.
+    let link_only = expect_target(target::make_target("t", ["text/plain"], [effect::Link], false))
+    let no_link = [effect::Copy, effect::Move]
+    match negotiate::negotiate_effect(link_only, no_link):
+        Some(_): panic("no intersection must yield nothing")
+        None: assert(true, "no intersection refused")
+
+    // A disabled target negotiates nothing even when effects intersect.
+    let disabled = target::target_set_disabled(move_copy, true)
+    match negotiate::negotiate_effect(disabled, effect::standard_effects()):
+        Some(_): panic("disabled target must yield nothing")
+        None: assert(true, "disabled target refused")
+
+    // Capability sets normalize and describe.
+    let caps = negotiate::drag_capabilities([effect::Copy, effect::Copy, effect::Link])
+    assert(caps.effects.length == 2, "capabilities deduplicate")
+    assert(negotiate::capabilities_support(caps, effect::Copy), "caps support copy")
+    assert(!negotiate::capabilities_support(caps, effect::Move), "caps do not support move")
+    assert(negotiate::drag_capabilities_describe(caps) == "effects:copy,link", "describe caps")
+    let standard = negotiate::standard_capabilities()
+    assert(standard.effects.length == 3, "standard caps have three effects")
+    let copy_only = negotiate::copy_capabilities()
+    match negotiate::negotiate_for_capabilities(move_copy, copy_only):
+        Some(found): assert(effect::effect_eq(found, effect::Copy), "copy-only source negotiates copy")
+        None: panic("copy must negotiate")

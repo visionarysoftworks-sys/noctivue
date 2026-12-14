@@ -1,0 +1,77 @@
+//! Dialog actions: the choices a dialog offers.
+//!
+//! An action is plain data: a stable id, a user-facing label, a visual kind,
+//! and an enabled flag. The id is the machine result reported on activation;
+//! the label is what a user reads. Kinds are strings, not an enum, so an
+//! adapter can map an unknown future kind gracefully, but [`dialog_action`]
+//! accepts only the three canonical names today.
+
+/// One choice a dialog offers: a machine id, a user label, a visual kind, and
+/// an enabled flag.
+export struct DialogAction:
+    id: String
+    label: String
+    kind: String
+    enabled: Bool
+
+/// The canonical action kinds, in display order.
+export fn action_kinds() -> [String]:
+    ["primary", "secondary", "destructive"]
+
+/// True for `primary`, `secondary`, and `destructive`.
+export fn is_action_kind(value: String) -> Bool:
+    if value == "primary":
+        true
+    else:
+        if value == "secondary":
+            true
+        else:
+            value == "destructive"
+
+/// The kind itself when it is canonical, otherwise `unknown`.
+export fn action_kind_name(value: String) -> String:
+    if is_action_kind(value):
+        value
+    else:
+        "unknown"
+
+/// Validate and build an action. The id and label must be non-empty and the
+/// kind must be one of `primary`, `secondary`, or `destructive`.
+export fn dialog_action(id: String, label: String, kind: String, enabled: Bool) -> Result<DialogAction, String>:
+    if id == "":
+        Err("dialog action id must not be empty")
+    else:
+        if label == "":
+            Err("dialog action label must not be empty")
+        else:
+            if !is_action_kind(kind):
+                Err("dialog action kind must be `primary`, `secondary`, or `destructive`")
+            else:
+                Ok(DialogAction { id: id, label: label, kind: kind, enabled: enabled })
+
+/// Re-check a hand-built action.
+export fn validate_action(value: DialogAction) -> Result<DialogAction, String>:
+    dialog_action(value.id, value.label, value.kind, value.enabled)
+
+/// An enabled primary action.
+export fn primary_action(id: String, label: String) -> Result<DialogAction, String>:
+    dialog_action(id, label, "primary", true)
+
+/// An enabled secondary action.
+export fn secondary_action(id: String, label: String) -> Result<DialogAction, String>:
+    dialog_action(id, label, "secondary", true)
+
+/// An enabled destructive action.
+export fn destructive_action(id: String, label: String) -> Result<DialogAction, String>:
+    dialog_action(id, label, "destructive", true)
+
+/// Structural equality of every field.
+export fn action_eq(a: DialogAction, b: DialogAction) -> Bool:
+    a.id == b.id && a.label == b.label && a.kind == b.kind && a.enabled == b.enabled
+
+/// Stable description: `ok(primary,enabled)`.
+export fn describe_action(value: DialogAction) -> String:
+    var flag = "enabled"
+    if !value.enabled:
+        flag = "disabled"
+    "{value.id}({value.kind},{flag})"

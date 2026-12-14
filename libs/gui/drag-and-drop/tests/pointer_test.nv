@@ -1,0 +1,76 @@
+//! Pointer mapping: press starts a pointer drag, move repositions, release
+//! drops, cancel cancels, and everything else is refused.
+
+import gui_event_routing::event
+import effect
+import payload
+import session
+import target
+
+fn expect_event(value: Result<event::Event, String>) -> event::Event:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected event: {e}")
+
+fn expect_target(value: Result<target::DragTarget, String>) -> target::DragTarget:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected target: {e}")
+
+fn expect_session(value: Result<session::DragSession, String>) -> session::DragSession:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected session: {e}")
+
+main():
+    let idle = session::idle_session()
+
+    // A press on an idle session starts a pointer drag.
+    let pressed = event::pointer_pressed(3, 4, event::Primary)
+    let dragging = expect_session(session::pointer_event(idle, pressed))
+    assert(dragging.state == "dragging", "press starts dragging")
+    assert(dragging.x == 3, "press x")
+    assert(dragging.y == 4, "press y")
+    assert(payload::payload_kind_name(dragging.payload) == "pointer", "pointer payload kind")
+
+    // A move repositions the active drag.
+    let moved = expect_session(session::pointer_event(dragging, event::pointer_moved(8, 9)))
+    assert(moved.x == 8, "move updates x")
+    assert(moved.y == 9, "move updates y")
+
+    // Pressing again while active is refused.
+    match session::pointer_event(moved, event::pointer_pressed(0, 0, event::Primary)):
+        Ok(_): panic("second press must fail")
+        Err(_): assert(true, "second press refused")
+
+    // Enter a pointer target, then release to drop.
+    let pad = expect_target(target::make_target("pad", ["pointer"], [effect::Move], false))
+    let over = expect_session(session::enter_target(moved, pad))
+    let dropped = expect_session(session::pointer_event(over, event::pointer_released(8, 9, event::Primary)))
+    assert(dropped.state == "dropped", "release drops")
+    assert(dropped.target == "pad", "release keeps target")
+
+    // A pointer cancel cancels.
+    let started = expect_session(session::pointer_event(idle, event::pointer_pressed(1, 2, event::Primary)))
+    let cancelled = expect_session(session::pointer_event(started, event::pointer_cancelled()))
+    assert(cancelled.state == "cancelled", "cancel cancels")
+
+    // A move or release without an active drag is refused.
+    match session::pointer_event(idle, event::pointer_moved(1, 2)):
+        Ok(_): panic("move without drag must fail")
+        Err(_): assert(true, "move without drag refused")
+    match session::pointer_event(idle, event::pointer_released(1, 2, event::Primary)):
+        Ok(_): panic("release without drag must fail")
+        Err(_): assert(true, "release without drag refused")
+    match session::pointer_event(started, event::pointer_released(1, 2, event::Primary)):
+        Ok(_): panic("release without target must fail")
+        Err(_): assert(true, "release without target refused")
+
+    // Wheel and non-pointer events do not drive a drag.
+    match session::pointer_event(started, event::pointer_wheel(1, 2, 3)):
+        Ok(_): panic("wheel must fail")
+        Err(_): assert(true, "wheel refused")
+    let text = expect_event(event::text_commit("hi"))
+    match session::pointer_event(started, text):
+        Ok(_): panic("text must fail")
+        Err(_): assert(true, "non-pointer refused")

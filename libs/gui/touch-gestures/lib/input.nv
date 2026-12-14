@@ -1,0 +1,57 @@
+//! Adapters from `gui_event_routing` pointer events.
+//!
+//! The routing package normalizes platform input into pointer events; this
+//! module maps those onto touch phases and touch points so a recognizer can
+//! consume them. It is a pure translation layer: no router state is read and no
+//! native queue is touched.
+
+import gui_event_routing::event
+import point
+import phase
+
+/// True for pointer actions that represent a touch contact.
+export fn pointer_is_touch_action(action: event::PointerAction) -> Bool:
+    action == event::Pressed || action == event::Moved || action == event::Released || action == event::Cancelled
+
+/// Map a pointer action onto a touch phase: press is `Began`, move is `Moved`,
+/// release is `Ended`, cancel is `Cancelled`. A wheel is not a touch contact and
+/// yields `None`.
+export fn phase_from_pointer_action(action: event::PointerAction) -> Option<phase::TouchPhase>:
+    if action == event::Pressed:
+        Some(phase::TouchBegan)
+    else:
+        if action == event::Moved:
+            Some(phase::TouchMoved)
+        else:
+            if action == event::Released:
+                Some(phase::TouchEnded)
+            else:
+                if action == event::Cancelled:
+                    Some(phase::TouchCancelled)
+                else:
+                    None
+
+/// Map the action of a pointer event onto a touch phase.
+export fn phase_from_pointer_event(pointer: event::PointerEvent) -> Option<phase::TouchPhase>:
+    phase_from_pointer_action(pointer.action)
+
+/// Start a touch point from a pressed pointer event. A non-press action is an
+/// error: use [`touch_update`] for an existing contact.
+export fn touch_begin(id: Int, pointer: event::PointerEvent, at_ms: Int) -> Result<point::TouchPoint, String>:
+    if pointer.action != event::Pressed:
+        Err("touch_begin requires a pressed pointer event")
+    else:
+        point::touch_point(id, pointer.x, pointer.y, at_ms)
+
+/// Move a tracked touch point from a moved or released pointer event. A press,
+/// wheel, or cancel is rejected: a cancel carries no reliable position, so feed
+/// the tracked point with the `Cancelled` phase instead.
+export fn touch_update(
+    tracked: point::TouchPoint,
+    pointer: event::PointerEvent,
+    at_ms: Int,
+) -> Result<point::TouchPoint, String>:
+    if pointer.action == event::Moved || pointer.action == event::Released:
+        point::moved_point(tracked, pointer.x, pointer.y, at_ms)
+    else:
+        Err("touch_update requires a moved or released pointer event")

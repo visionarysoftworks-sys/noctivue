@@ -1,0 +1,310 @@
+//! Dialog state: the value a renderer draws and an adapter drives.
+//!
+//! A dialog is plain immutable data: a kind, title, message, ordered actions,
+//! the focused action index (-1 when none), a dismissible flag, and an open
+//! flag. Every edit returns a new value and every invalid edit is an error.
+//! The focus invariant is maintained by construction: the focused action is
+//! always an enabled action, or -1 when nothing can be focused.
+
+import action
+import kind
+
+/// The whole dialog as one value: content, ordered actions, focus, and flags.
+export struct DialogState:
+    kind: kind::DialogKind
+    title: String
+    message: String
+    actions: [action::DialogAction]
+    focused_action: Int
+    dismissible: Bool
+    open: Bool
+
+/// Build a closed dialog with no actions. The title and message must not be
+/// empty; the dialog is dismissible by default and starts closed.
+export fn dialog(kind_value: kind::DialogKind, title: String, message: String) -> Result<DialogState, String>:
+    if title == "":
+        Err("dialog title must not be empty")
+    else:
+        if message == "":
+            Err("dialog message must not be empty")
+        else:
+            let no_actions: [action::DialogAction] = []
+            let built = DialogState {
+                kind: kind_value,
+                title: title,
+                message: message,
+                actions: no_actions,
+                focused_action: 0 - 1,
+                dismissible: true,
+                open: false,
+            }
+            Ok(built)
+
+/// True while the dialog is presented.
+export fn is_open(dialog_state: DialogState) -> Bool:
+    dialog_state.open
+
+/// True when Escape (or [`outcome::dismiss`]) may close the dialog.
+export fn is_dismissible(dialog_state: DialogState) -> Bool:
+    dialog_state.dismissible
+
+/// Number of actions, enabled or not.
+export fn action_count(dialog_state: DialogState) -> Int:
+    dialog_state.actions.length
+
+/// The action at an index, or `None` when the index is out of range.
+export fn action_at(dialog_state: DialogState, index: Int) -> Option<action::DialogAction>:
+    if index < 0 || index >= dialog_state.actions.length:
+        None
+    else:
+        Some(dialog_state.actions[index])
+
+/// Index of the first action with this id, or -1.
+export fn find_action_index(dialog_state: DialogState, id: String) -> Int:
+    var found = 0 - 1
+    var i = 0
+    for entry in dialog_state.actions:
+        if entry.id == id:
+            if found < 0:
+                found = i
+        i = i + 1
+    found
+
+/// The first action with this id, or `None`.
+export fn find_action(dialog_state: DialogState, id: String) -> Option<action::DialogAction>:
+    let index = find_action_index(dialog_state, id)
+    action_at(dialog_state, index)
+
+/// True when an action with this id exists.
+export fn has_action(dialog_state: DialogState, id: String) -> Bool:
+    find_action_index(dialog_state, id) >= 0
+
+fn with_open(dialog_state: DialogState, open: Bool) -> DialogState:
+    DialogState {
+        kind: dialog_state.kind,
+        title: dialog_state.title,
+        message: dialog_state.message,
+        actions: dialog_state.actions,
+        focused_action: dialog_state.focused_action,
+        dismissible: dialog_state.dismissible,
+        open: open,
+    }
+
+fn with_focus(dialog_state: DialogState, focused_action: Int) -> DialogState:
+    DialogState {
+        kind: dialog_state.kind,
+        title: dialog_state.title,
+        message: dialog_state.message,
+        actions: dialog_state.actions,
+        focused_action: focused_action,
+        dismissible: dialog_state.dismissible,
+        open: dialog_state.open,
+    }
+
+/// Append an action. The action is re-validated, its id must be unique, and
+/// the first enabled action becomes focused when nothing is focused yet.
+export fn with_action(dialog_state: DialogState, value: action::DialogAction) -> Result<DialogState, String>:
+    match action::validate_action(value):
+        Err(e): Err(e)
+        Ok(valid):
+            let action_id = valid.id
+            let action_enabled = valid.enabled
+            if has_action(dialog_state, action_id):
+                Err("duplicate dialog action id `{action_id}`")
+            else:
+                let actions = list_append_builtin(dialog_state.actions, valid)
+                var focus = dialog_state.focused_action
+                if focus < 0 && action_enabled:
+                    focus = actions.length - 1
+                let next = DialogState {
+                    kind: dialog_state.kind,
+                    title: dialog_state.title,
+                    message: dialog_state.message,
+                    actions: actions,
+                    focused_action: focus,
+                    dismissible: dialog_state.dismissible,
+                    open: dialog_state.open,
+                }
+                Ok(next)
+
+/// Replace the dismissible flag. A dialog that is not dismissible can only
+/// leave through an accepted action.
+export fn with_dismissible(dialog_state: DialogState, dismissible: Bool) -> DialogState:
+    DialogState {
+        kind: dialog_state.kind,
+        title: dialog_state.title,
+        message: dialog_state.message,
+        actions: dialog_state.actions,
+        focused_action: dialog_state.focused_action,
+        dismissible: dismissible,
+        open: dialog_state.open,
+    }
+
+/// Mark a validated dialog open. Opening an already open dialog is an error.
+export fn open_dialog(dialog_state: DialogState) -> Result<DialogState, String>:
+    if dialog_state.open:
+        Err("dialog is already open")
+    else:
+        match validate_state(dialog_state):
+            Err(e): Err(e)
+            Ok(valid):
+                let next = with_open(valid, true)
+                Ok(next)
+
+/// Mark an open dialog closed. Closing an already closed dialog is an error.
+export fn close_dialog(dialog_state: DialogState) -> Result<DialogState, String>:
+    if !dialog_state.open:
+        Err("dialog is already closed")
+    else:
+        let next = with_open(dialog_state, false)
+        Ok(next)
+
+fn validate_actions(dialog_state: DialogState) -> Result<DialogState, String>:
+    var index = 0
+    var failure = ""
+    for entry in dialog_state.actions:
+        match action::validate_action(entry):
+            Err(e):
+                if failure == "":
+                    failure = e
+            Ok(valid):
+                var earlier = 0
+                while earlier < index:
+                    if dialog_state.actions[earlier].id == valid.id:
+                        if failure == "":
+                            failure = "duplicate dialog action id `{valid.id}`"
+                    earlier = earlier + 1
+        index = index + 1
+    if failure != "":
+        Err(failure)
+    else:
+        check_focus(dialog_state)
+
+fn check_focus(dialog_state: DialogState) -> Result<DialogState, String>:
+    if dialog_state.focused_action < 0:
+        Ok(dialog_state)
+    else:
+        let focused = dialog_state.actions[dialog_state.focused_action]
+        if focused.enabled:
+            Ok(dialog_state)
+        else:
+            Err("focused dialog action is disabled")
+
+/// Re-check a hand-built state: non-empty title and message, valid unique
+/// actions, and a focused index that is -1 or points at an enabled action.
+export fn validate_state(dialog_state: DialogState) -> Result<DialogState, String>:
+    if dialog_state.title == "":
+        Err("dialog title must not be empty")
+    else:
+        if dialog_state.message == "":
+            Err("dialog message must not be empty")
+        else:
+            if dialog_state.focused_action < 0 - 1:
+                Err("dialog focus index must be -1 or an action index")
+            else:
+                if dialog_state.focused_action >= dialog_state.actions.length:
+                    Err("dialog focus index is out of range")
+                else:
+                    validate_actions(dialog_state)
+
+fn next_enabled_index(actions: [action::DialogAction], from: Int) -> Int:
+    if actions.length == 0:
+        0 - 1
+    else:
+        var cursor = from
+        if cursor < 0:
+            cursor = 0 - 1
+        var step = 0
+        var found = 0 - 1
+        while step < actions.length && found < 0:
+            cursor = (cursor + 1) % actions.length
+            if actions[cursor].enabled:
+                found = cursor
+            step = step + 1
+        found
+
+fn previous_enabled_index(actions: [action::DialogAction], from: Int) -> Int:
+    if actions.length == 0:
+        0 - 1
+    else:
+        var cursor = from
+        if cursor < 0:
+            cursor = 0
+        var step = 0
+        var found = 0 - 1
+        while step < actions.length && found < 0:
+            cursor = (cursor - 1 + actions.length) % actions.length
+            if actions[cursor].enabled:
+                found = cursor
+            step = step + 1
+        found
+
+/// Move focus to the next enabled action, wrapping. Errors when there are no
+/// actions or no enabled actions.
+export fn focus_next(dialog_state: DialogState) -> Result<DialogState, String>:
+    if dialog_state.actions.length == 0:
+        Err("dialog has no actions")
+    else:
+        let found = next_enabled_index(dialog_state.actions, dialog_state.focused_action)
+        if found < 0:
+            Err("dialog has no enabled actions")
+        else:
+            let next = with_focus(dialog_state, found)
+            Ok(next)
+
+/// Move focus to the previous enabled action, wrapping. Errors when there are
+/// no actions or no enabled actions.
+export fn focus_previous(dialog_state: DialogState) -> Result<DialogState, String>:
+    if dialog_state.actions.length == 0:
+        Err("dialog has no actions")
+    else:
+        let found = previous_enabled_index(dialog_state.actions, dialog_state.focused_action)
+        if found < 0:
+            Err("dialog has no enabled actions")
+        else:
+            let next = with_focus(dialog_state, found)
+            Ok(next)
+
+/// The id of the focused action, or `None` when nothing is focused.
+export fn focused_action_id(dialog_state: DialogState) -> Option<String>:
+    if dialog_state.focused_action < 0 || dialog_state.focused_action >= dialog_state.actions.length:
+        None
+    else:
+        Some(dialog_state.actions[dialog_state.focused_action].id)
+
+/// The focused action, or `None` when nothing is focused.
+export fn focused_action(dialog_state: DialogState) -> Option<action::DialogAction>:
+    action_at(dialog_state, dialog_state.focused_action)
+
+/// Enable or disable one action by id. Disabling the focused action moves
+/// focus to the next enabled action (wrapping), or clears it when none is
+/// enabled. Enabling an action while nothing is focused focuses it.
+export fn set_action_enabled(dialog_state: DialogState, id: String, enabled: Bool) -> Result<DialogState, String>:
+    let index = find_action_index(dialog_state, id)
+    if index < 0:
+        Err("unknown dialog action `{id}`")
+    else:
+        var updated: [action::DialogAction] = []
+        var i = 0
+        for entry in dialog_state.actions:
+            if i == index:
+                let replacement = action::DialogAction { id: entry.id, label: entry.label, kind: entry.kind, enabled: enabled }
+                updated = list_append_builtin(updated, replacement)
+            else:
+                updated = list_append_builtin(updated, entry)
+            i = i + 1
+        var focus = dialog_state.focused_action
+        if focus == index && !enabled:
+            focus = next_enabled_index(updated, index)
+        if focus < 0 && enabled:
+            focus = index
+        let next = DialogState {
+            kind: dialog_state.kind,
+            title: dialog_state.title,
+            message: dialog_state.message,
+            actions: updated,
+            focused_action: focus,
+            dismissible: dialog_state.dismissible,
+            open: dialog_state.open,
+        }
+        Ok(next)

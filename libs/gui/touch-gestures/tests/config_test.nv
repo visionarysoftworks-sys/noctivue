@@ -1,0 +1,74 @@
+//! Gesture configuration contract: defaults, validation, and description.
+
+import config
+
+fn expect_config(value: Result<config::GestureConfig, String>) -> config::GestureConfig:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected config: {e}")
+
+fn expect_error(value: Result<config::GestureConfig, String>) -> String:
+    match value:
+        Ok(_): panic("expected an error")
+        Err(message): message
+
+main():
+    let defaults = config::default_config()
+    assert(defaults.tap_max_distance == 8, "default tap distance")
+    assert(defaults.tap_max_ms == 300, "default tap time")
+    assert(defaults.long_press_min_ms == 500, "default long press")
+    assert(defaults.pan_min_distance == 10, "default pan")
+    assert(defaults.pinch_min_delta == 16, "default pinch")
+
+    let validated = expect_config(config::validate_config(defaults))
+    let described = config::config_describe(validated)
+    assert(described == "gesture_config(tap_max_distance=8,tap_max_ms=300,long_press_min_ms=500,pan_min_distance=10,pinch_min_delta=16)", "default describe")
+
+    let custom = expect_config(config::gesture_config(4, 120, 400, 6, 8))
+    assert(custom.tap_max_distance == 4, "custom tap distance")
+    assert(custom.pan_min_distance == 6, "custom pan")
+
+    let bad_tap_distance = config::GestureConfig {
+        tap_max_distance: 0,
+        tap_max_ms: 300,
+        long_press_min_ms: 500,
+        pan_min_distance: 10,
+        pinch_min_delta: 16,
+    }
+    assert(expect_error(config::validate_config(bad_tap_distance)) == "tap_max_distance must be positive", "tap distance")
+
+    let bad_tap_time = config::GestureConfig {
+        tap_max_distance: 8,
+        tap_max_ms: 0,
+        long_press_min_ms: 500,
+        pan_min_distance: 10,
+        pinch_min_delta: 16,
+    }
+    assert(expect_error(config::validate_config(bad_tap_time)) == "tap_max_ms must be positive", "tap time")
+
+    let bad_long_press = config::GestureConfig {
+        tap_max_distance: 8,
+        tap_max_ms: 300,
+        long_press_min_ms: 0 - 1,
+        pan_min_distance: 10,
+        pinch_min_delta: 16,
+    }
+    assert(expect_error(config::validate_config(bad_long_press)) == "long_press_min_ms must be positive", "long press")
+
+    let bad_pan = config::GestureConfig {
+        tap_max_distance: 8,
+        tap_max_ms: 300,
+        long_press_min_ms: 500,
+        pan_min_distance: 0,
+        pinch_min_delta: 16,
+    }
+    assert(expect_error(config::validate_config(bad_pan)) == "pan_min_distance must be positive", "pan")
+
+    let bad_pinch = config::GestureConfig {
+        tap_max_distance: 8,
+        tap_max_ms: 300,
+        long_press_min_ms: 500,
+        pan_min_distance: 10,
+        pinch_min_delta: 0,
+    }
+    assert(expect_error(config::validate_config(bad_pinch)) == "pinch_min_delta must be positive", "pinch")

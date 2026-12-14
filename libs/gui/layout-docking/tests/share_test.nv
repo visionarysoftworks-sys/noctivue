@@ -1,0 +1,55 @@
+//! Sharing contract: exact sums, largest remainder, ties, overflow, errors.
+
+import gui_layout_constraints::arithmetic as arithmetic
+import share
+
+fn expect_ints(result: Result<[Int], String>) -> [Int]:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected ints: {e}")
+
+fn expect_err(result: Result<[Int], String>, label: String):
+    match result:
+        Ok(_): panic("{label}: expected an error")
+        Err(e): assert(e.length > 0, "{label}: error message")
+
+fn same_ints(actual: [Int], expected: [Int], label: String):
+    assert(actual.length == expected.length, "{label}: length")
+    var index = 0
+    while index < actual.length:
+        assert(actual[index] == expected[index], "{label}: element {index}")
+        index = index + 1
+
+fn total_of(values: [Int]) -> Int:
+    var total = 0
+    for value in values:
+        total = total + value
+    total
+
+main():
+    same_ints(expect_ints(share::split_extent(10, [1, 1, 1])), [4, 3, 3], "ten over three")
+    same_ints(expect_ints(share::split_extent(5, [1, 1, 1])), [2, 2, 1], "five over three")
+    same_ints(expect_ints(share::split_extent(0, [1, 2])), [0, 0], "zero total")
+    same_ints(expect_ints(share::split_extent(7, [0, 1])), [0, 7], "zero weight")
+    same_ints(expect_ints(share::split_extent(5, [0, 0])), [3, 2], "all-zero splits equally")
+    same_ints(expect_ints(share::split_extent(6, [0, 0, 0])), [2, 2, 2], "equal split")
+
+    // Ties go to the lower index.
+    same_ints(expect_ints(share::split_extent(1000, [1, 1, 1])), [334, 333, 333], "tie to first")
+
+    // The sum is always exact.
+    let samples = [999, 1000, 1001, 12345]
+    for sample in samples:
+        let parts = expect_ints(share::split_extent(sample, [3, 5, 7, 11]))
+        assert(total_of(parts) == sample, "sum is exact for {sample}")
+
+    expect_err(share::split_extent(0 - 1, [1]), "negative total")
+    let empty: [Int] = []
+    expect_err(share::split_extent(10, empty), "no weights")
+    expect_err(share::split_extent(10, [1, 0 - 1]), "negative weight")
+
+    // Overflowing weight sums and remainder products are errors, not wraps.
+    let maximum = arithmetic::max_int()
+    expect_err(share::split_extent(maximum, [maximum, 1]), "weight sum overflow")
+    let big_weights = [4000000000, 4000000000]
+    expect_err(share::split_extent(maximum, big_weights), "remainder product overflow")

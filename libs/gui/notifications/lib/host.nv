@@ -1,0 +1,124 @@
+//! Toast host placement and stack metrics.
+//!
+//! A host anchors a vertical stack of toasts at a window edge. Placement only
+//! decides anchoring; the stack extent is item height times count plus gaps,
+//! clamped to the window bounds supplied by `gui_window_management`. This is
+//! layout arithmetic, not a renderer: no native handle, no pixels, no drawing.
+
+import gui_window_management::size as window_size
+
+/// Where a toast stack is anchored in its window.
+export enum Placement:
+    TopStart()
+    TopCenter()
+    TopEnd()
+    BottomStart()
+    BottomCenter()
+    BottomEnd()
+
+/// Every placement, in the fixed order used for iteration and tests.
+export fn all_placements() -> [Placement]:
+    [TopStart, TopCenter, TopEnd, BottomStart, BottomCenter, BottomEnd]
+
+export fn placement_name(value: Placement) -> String:
+    match value:
+        TopStart: "top-start"
+        TopCenter: "top-center"
+        TopEnd: "top-end"
+        BottomStart: "bottom-start"
+        BottomCenter: "bottom-center"
+        BottomEnd: "bottom-end"
+
+export fn placement_from_name(name: String) -> Result<Placement, String>:
+    if name == "top-start":
+        Ok(TopStart)
+    else:
+        if name == "top-center":
+            Ok(TopCenter)
+        else:
+            if name == "top-end":
+                Ok(TopEnd)
+            else:
+                if name == "bottom-start":
+                    Ok(BottomStart)
+                else:
+                    if name == "bottom-center":
+                        Ok(BottomCenter)
+                    else:
+                        if name == "bottom-end":
+                            Ok(BottomEnd)
+                        else:
+                            Err("unknown toast placement `{name}`")
+
+export fn placement_is_top(value: Placement) -> Bool:
+    match value:
+        TopStart: true
+        TopCenter: true
+        TopEnd: true
+        _: false
+
+/// Horizontal alignment name: `start`, `center`, or `end`.
+export fn placement_alignment(value: Placement) -> String:
+    match value:
+        TopStart: "start"
+        BottomStart: "start"
+        TopCenter: "center"
+        BottomCenter: "center"
+        TopEnd: "end"
+        BottomEnd: "end"
+
+/// A stack configuration: anchor plus per-item metrics.
+export struct ToastStack:
+    placement: Placement
+    item_height: Int
+    gap: Int
+
+/// Validate metrics: item height positive, gap non-negative.
+export fn toast_stack(placement: Placement, item_height: Int, gap: Int) -> Result<ToastStack, String>:
+    if item_height <= 0:
+        Err("toast item height must be positive")
+    else:
+        if gap < 0:
+            Err("toast gap must be non-negative")
+        else:
+            let value = ToastStack { placement: placement, item_height: item_height, gap: gap }
+            Ok(value)
+
+/// Pixel height of `count` items including gaps. Zero for an empty stack and
+/// saturating at the largest `Int` instead of overflowing.
+export fn stack_height(value: ToastStack, count: Int) -> Int:
+    if count <= 0 || value.item_height <= 0:
+        0
+    else:
+        let maximum = window_size::max_extent()
+        if count > maximum / value.item_height:
+            maximum
+        else:
+            let items = count * value.item_height
+            let gaps = count - 1
+            if value.gap > 0 && gaps > (maximum - items) / value.gap:
+                maximum
+            else:
+                items + gaps * value.gap
+
+/// The stack region: full window width, stack height clamped to the window.
+export fn stack_extent(value: ToastStack, count: Int, bounds: window_size::LogicalSize) -> window_size::LogicalSize:
+    let wanted = stack_height(value, count)
+    var height = wanted
+    if height > bounds.height:
+        height = bounds.height
+    if height < 0:
+        height = 0
+    let extent = window_size::LogicalSize { width: bounds.width, height: height }
+    extent
+
+/// Vertical origin of the stack: `0` for top placements, otherwise the window
+/// height minus the (clamped) stack height, never negative.
+export fn stack_offset_y(value: ToastStack, count: Int, bounds: window_size::LogicalSize) -> Int:
+    if placement_is_top(value.placement):
+        0
+    else:
+        let extent = stack_extent(value, count, bounds)
+        bounds.height - extent.height
+
+export *

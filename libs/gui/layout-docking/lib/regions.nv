@@ -1,0 +1,327 @@
+//! Region geometry: turn a layout and an available window size into rectangles.
+//!
+//! Edge docks own their full cross axis: Left and Right columns span the whole
+//! height, and Top and Bottom rows span the width left between those columns.
+//! The Center fills what remains. A side's band extent is the sum of its
+//! visible nodes' ratios in per-mille of the axis; nodes on one side stack
+//! along the band and split it by ratio (equally when every ratio is zero).
+//! Minimum extents are honored by growing a band into the center remainder; if
+//! that is impossible the projection is an explicit error.
+//!
+//! Rounding is deterministic: shares come from the widget foundation's
+//! overflow-checked largest-remainder distribution (ties by node order), and
+//! offsets come from `gui_layout_flex` justification with zero gap.
+
+import gui_layout_constraints::arithmetic as arithmetic
+import gui_layout_constraints::geometry
+import gui_layout_flex::container as flex_container
+import gui_layout_flex::justify as flex_justify
+import layout
+import node
+import share
+import side
+
+/// One projected rectangle for a dock node, in window coordinates.
+export struct DockRegion:
+    node_id: String
+    x: Int
+    y: Int
+    width: Int
+    height: Int
+
+/// Visible nodes grouped by side, each group in layout order.
+struct Groups:
+    lefts: [node::DockNode]
+    rights: [node::DockNode]
+    tops: [node::DockNode]
+    bottoms: [node::DockNode]
+    centers: [node::DockNode]
+
+/// One pass over the nodes, keeping only visible ones.
+fn group(nodes: [node::DockNode]) -> Groups:
+    var lefts: [node::DockNode] = []
+    var rights: [node::DockNode] = []
+    var tops: [node::DockNode] = []
+    var bottoms: [node::DockNode] = []
+    var centers: [node::DockNode] = []
+    var index = 0
+    while index < nodes.length:
+        let entry = nodes[index]
+        if entry.visible:
+            let rank = side::side_rank(entry.side)
+            if rank == 0:
+                lefts = list_append_builtin(lefts, entry)
+            else:
+                if rank == 1:
+                    rights = list_append_builtin(rights, entry)
+                else:
+                    if rank == 2:
+                        tops = list_append_builtin(tops, entry)
+                    else:
+                        if rank == 3:
+                            bottoms = list_append_builtin(bottoms, entry)
+                        else:
+                            centers = list_append_builtin(centers, entry)
+        index = index + 1
+    let grouped = Groups {
+        lefts: lefts,
+        rights: rights,
+        tops: tops,
+        bottoms: bottoms,
+        centers: centers,
+    }
+    grouped
+
+/// Sum of ratios, overflow-checked.
+fn ratio_total(entries: [node::DockNode]) -> Result<Int, String>:
+    var total = 0
+    for entry in entries:
+        total = arithmetic::checked_add(total, entry.ratio)?
+    Ok(total)
+
+/// Largest minimum extent in a group (0 when empty).
+fn largest_minimum(entries: [node::DockNode]) -> Int:
+    var largest = 0
+    for entry in entries:
+        if entry.min_extent > largest:
+            largest = entry.min_extent
+    largest
+
+/// Split an extent across a group by ratio. All-zero ratios split equally.
+fn split_stack(extent: Int, entries: [node::DockNode]) -> Result<[Int], String>:
+    if entries.length == 0:
+        let empty: [Int] = []
+        Ok(empty)
+    else:
+        var weights: [Int] = []
+        for entry in entries:
+            weights = list_append_builtin(weights, entry.ratio)
+        let total = arithmetic::checked_sum(weights)?
+        if total == 0:
+            var ones: [Int] = []
+            var index = 0
+            while index < entries.length:
+                ones = list_append_builtin(ones, 1)
+                index = index + 1
+            share::split_extent(extent, ones)
+        else:
+            share::split_extent(extent, weights)
+
+/// Start offset of every stacked extent, via flex justification with no gap.
+fn stack_offsets(extent: Int, sizes: [Int]) -> Result<[Int], String>:
+    if sizes.length == 0:
+        let empty: [Int] = []
+        Ok(empty)
+    else:
+        flex_justify::justify(extent, sizes, 0, flex_container::JustifyStart)
+
+/// Validate one rectangle against the available extent.
+fn checked_region(
+    node_id: String,
+    x: Int,
+    y: Int,
+    width: Int,
+    height: Int,
+    available_width: Int,
+    available_height: Int,
+) -> Result<DockRegion, String>:
+    if x < 0 || y < 0 || width < 0 || height < 0:
+        Err("dock region for `{node_id}` has a negative origin or extent")
+    else:
+        let right = arithmetic::checked_add(x, width)?
+        if right > available_width:
+            Err("dock region for `{node_id}` exceeds the available width")
+        else:
+            let bottom = arithmetic::checked_add(y, height)?
+            if bottom > available_height:
+                Err("dock region for `{node_id}` exceeds the available height")
+            else:
+                let region = DockRegion {
+                    node_id: node_id,
+                    x: x,
+                    y: y,
+                    width: width,
+                    height: height,
+                }
+                Ok(region)
+
+/// Append the stacked regions of one side band.
+fn push_stack(
+    out: [DockRegion],
+    entries: [node::DockNode],
+    sizes: [Int],
+    offsets: [Int],
+    origin_x: Int,
+    origin_y: Int,
+    width: Int,
+    height: Int,
+    horizontal_stack: Bool,
+    available_width: Int,
+    available_height: Int,
+) -> Result<[DockRegion], String>:
+    var result = out
+    var index = 0
+    while index < entries.length:
+        var x = origin_x
+        var y = origin_y
+        var item_width = width
+        var item_height = height
+        if horizontal_stack:
+            x = origin_x + offsets[index]
+            item_width = sizes[index]
+        else:
+            y = origin_y + offsets[index]
+            item_height = sizes[index]
+        let entry_id = entries[index].id
+        let region = checked_region(entry_id, x, y, item_width, item_height, available_width, available_height)?
+        result = list_append_builtin(result, region)
+        index = index + 1
+    Ok(result)
+
+/// Project a layout into non-overlapping rectangles.
+///
+/// Regions come back in side order (left, right, top, bottom, center), each
+/// side in layout order. Hidden nodes produce no region. The sum of the
+/// horizontal extents of the three columns equals `available_width`, and the
+/// sum of the vertical extents of the three rows equals `available_height`.
+export fn regions(
+    entry_layout: layout::DockLayout,
+    available_width: Int,
+    available_height: Int,
+) -> Result<[DockRegion], String>:
+    if available_width < 0 || available_height < 0:
+        Err("available width and height must be non-negative")
+    else:
+        let checked = layout::require_layout(entry_layout)?
+        let grouped = group(checked.nodes)
+        let left_total = ratio_total(grouped.lefts)?
+        let right_total = ratio_total(grouped.rights)?
+        let top_total = ratio_total(grouped.tops)?
+        let bottom_total = ratio_total(grouped.bottoms)?
+        let horizontal_used = arithmetic::checked_add(left_total, right_total)?
+        let vertical_used = arithmetic::checked_add(top_total, bottom_total)?
+        if horizontal_used > 1000:
+            Err("left and right dock ratios exceed 1000 per-mille")
+        else:
+            if vertical_used > 1000:
+                Err("top and bottom dock ratios exceed 1000 per-mille")
+            else:
+                project(grouped, available_width, available_height, left_total, right_total, top_total, bottom_total)
+
+fn project(
+    grouped: Groups,
+    available_width: Int,
+    available_height: Int,
+    left_total: Int,
+    right_total: Int,
+    top_total: Int,
+    bottom_total: Int,
+) -> Result<[DockRegion], String>:
+    let horizontal_weights = [left_total, 1000 - left_total - right_total, right_total]
+    let vertical_weights = [top_total, 1000 - top_total - bottom_total, bottom_total]
+    let columns = share::split_extent(available_width, horizontal_weights)?
+    let rows = share::split_extent(available_height, vertical_weights)?
+    var left_band = columns[0]
+    var right_band = columns[2]
+    var top_band = rows[0]
+    var bottom_band = rows[2]
+    var middle_width = available_width - left_band - right_band
+    var middle_height = available_height - top_band - bottom_band
+    let left_minimum = largest_minimum(grouped.lefts)
+    let right_minimum = largest_minimum(grouped.rights)
+    let top_minimum = largest_minimum(grouped.tops)
+    let bottom_minimum = largest_minimum(grouped.bottoms)
+    let center_minimum = largest_minimum(grouped.centers)
+    if left_band < left_minimum:
+        let extra = left_minimum - left_band
+        if middle_width < extra:
+            return Err("left dock minimum extent does not fit the layout")
+        left_band = left_minimum
+        middle_width = middle_width - extra
+    if right_band < right_minimum:
+        let extra = right_minimum - right_band
+        if middle_width < extra:
+            return Err("right dock minimum extent does not fit the layout")
+        right_band = right_minimum
+        middle_width = middle_width - extra
+    if top_band < top_minimum:
+        let extra = top_minimum - top_band
+        if middle_height < extra:
+            return Err("top dock minimum extent does not fit the layout")
+        top_band = top_minimum
+        middle_height = middle_height - extra
+    if bottom_band < bottom_minimum:
+        let extra = bottom_minimum - bottom_band
+        if middle_height < extra:
+            return Err("bottom dock minimum extent does not fit the layout")
+        bottom_band = bottom_minimum
+        middle_height = middle_height - extra
+    if center_minimum > middle_width:
+        Err("center dock minimum extent does not fit the layout")
+    else:
+        place(grouped, available_width, available_height, left_band, right_band, top_band, bottom_band, middle_width, middle_height)
+
+fn place(
+    grouped: Groups,
+    available_width: Int,
+    available_height: Int,
+    left_band: Int,
+    right_band: Int,
+    top_band: Int,
+    bottom_band: Int,
+    middle_width: Int,
+    middle_height: Int,
+) -> Result<[DockRegion], String>:
+    let middle_x = left_band
+    let middle_y = top_band
+    let right_x = available_width - right_band
+    let bottom_y = available_height - bottom_band
+    var out: [DockRegion] = []
+    let left_sizes = split_stack(available_height, grouped.lefts)?
+    let left_offsets = stack_offsets(available_height, left_sizes)?
+    out = push_stack(out, grouped.lefts, left_sizes, left_offsets, 0, 0, left_band, available_height, false, available_width, available_height)?
+    let right_sizes = split_stack(available_height, grouped.rights)?
+    let right_offsets = stack_offsets(available_height, right_sizes)?
+    out = push_stack(out, grouped.rights, right_sizes, right_offsets, right_x, 0, right_band, available_height, false, available_width, available_height)?
+    let top_sizes = split_stack(middle_width, grouped.tops)?
+    let top_offsets = stack_offsets(middle_width, top_sizes)?
+    out = push_stack(out, grouped.tops, top_sizes, top_offsets, middle_x, 0, middle_width, top_band, true, available_width, available_height)?
+    let bottom_sizes = split_stack(middle_width, grouped.bottoms)?
+    let bottom_offsets = stack_offsets(middle_width, bottom_sizes)?
+    out = push_stack(out, grouped.bottoms, bottom_sizes, bottom_offsets, middle_x, bottom_y, middle_width, bottom_band, true, available_width, available_height)?
+    let center_sizes = split_stack(middle_width, grouped.centers)?
+    let center_offsets = stack_offsets(middle_width, center_sizes)?
+    out = push_stack(out, grouped.centers, center_sizes, center_offsets, middle_x, middle_y, middle_width, middle_height, true, available_width, available_height)?
+    Ok(out)
+
+/// Rectangle form of a region, for consumers using `gui_layout_constraints`.
+export fn region_rect(region: DockRegion) -> geometry::Rect:
+    geometry::rect(region.x, region.y, region.width, region.height)
+
+fn within(origin: Int, extent: Int, value: Int) -> Bool:
+    if extent <= 0:
+        false
+    else:
+        match arithmetic::checked_subtract(value, origin):
+            Err(_): false
+            Ok(offset): offset >= 0 && offset < extent
+
+/// True when the point lies inside the half-open region.
+export fn region_contains(region: DockRegion, x: Int, y: Int) -> Bool:
+    within(region.x, region.width, x) && within(region.y, region.height, y)
+
+/// First region containing the point, if any.
+export fn region_at(placed: [DockRegion], x: Int, y: Int) -> Option<DockRegion>:
+    var index = 0
+    var found = false
+    var position = 0
+    while index < placed.length && !found:
+        if region_contains(placed[index], x, y):
+            found = true
+            position = index
+        index = index + 1
+    if found:
+        let region = placed[position]
+        Some(region)
+    else:
+        None

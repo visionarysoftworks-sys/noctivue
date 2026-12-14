@@ -1,0 +1,111 @@
+//! Item contract: kind names, validation rules, equality and descriptions.
+
+import item
+
+fn expect_item(value: Result<item::ToolbarItem, String>) -> item::ToolbarItem:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected item: {e}")
+
+fn expect_error(value: Result<item::ToolbarItem, String>) -> String:
+    match value:
+        Ok(_): panic("expected an error")
+        Err(e): e
+
+fn expect_kind(value: Result<item::ToolbarItemKind, String>) -> item::ToolbarItemKind:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected kind: {e}")
+
+main():
+    // Stable kind names round-trip.
+    assert(item::kind_name(item::Button) == "button", "button name")
+    assert(item::kind_name(item::Toggle) == "toggle", "toggle name")
+    assert(item::kind_name(item::Separator) == "separator", "separator name")
+    assert(item::kind_name(item::Spacer) == "spacer", "spacer name")
+    assert(item::kind_name(expect_kind(item::kind_from_name("toggle"))) == "toggle", "parse toggle")
+    match item::kind_from_name("menu"):
+        Ok(_): panic("unknown kind must fail")
+        Err(e): assert(e == "unknown toolbar item kind `menu`", "unknown kind message")
+
+    // Interaction traits.
+    assert(item::kind_is_interactive(item::Button), "button is interactive")
+    assert(item::kind_is_interactive(item::Toggle), "toggle is interactive")
+    assert(!item::kind_is_interactive(item::Separator), "separator is not interactive")
+    assert(!item::kind_is_interactive(item::Spacer), "spacer is not interactive")
+    assert(item::kind_equal(item::Button, item::Button), "kind equal")
+    assert(!item::kind_equal(item::Button, item::Toggle), "kind not equal")
+
+    // A valid constructor sets the defaults.
+    let save = expect_item(item::toolbar_button("save", "Save", "file"))
+    assert(save.id == "save", "id")
+    assert(save.label == "Save", "label")
+    assert(save.enabled, "enabled by default")
+    assert(!save.toggled, "untoggled by default")
+    assert(save.group == "file", "group")
+    assert(item::item_describe(save) == "save[button,enabled,untoggled,group=file]", "describe")
+
+    let bold = expect_item(item::toolbar_toggle("bold", "Bold", "format"))
+    assert(item::item_describe(bold) == "bold[toggle,enabled,untoggled,group=format]", "toggle describe")
+    let rule = expect_item(item::toolbar_separator("rule", "format"))
+    assert(item::item_describe(rule) == "rule[separator,enabled,untoggled,group=format]", "separator describe")
+    let gap = expect_item(item::toolbar_spacer("gap", ""))
+    assert(item::item_describe(gap) == "gap[spacer,enabled,untoggled]", "spacer describe")
+
+    // Identity rules.
+    assert(expect_error(item::toolbar_item("", "Nameless", item::Button, "")) == "toolbar item id must not be empty", "empty id")
+    assert(expect_error(item::toolbar_item("more", "More", item::Button, "")) == "toolbar item id `more` is reserved for the overflow indicator", "reserved id")
+
+    // Label rules.
+    assert(expect_error(item::toolbar_item("save", "", item::Button, "")) == "toolbar button `save` must have a label", "button label")
+    assert(expect_error(item::toolbar_item("bold", "", item::Toggle, "")) == "toolbar toggle `bold` must have a label", "toggle label")
+    assert(expect_error(item::toolbar_item("rule", "Rule", item::Separator, "")) == "toolbar separator `rule` must have an empty label", "separator label")
+    assert(expect_error(item::toolbar_item("gap", "Gap", item::Spacer, "")) == "toolbar spacer `gap` must have an empty label", "spacer label")
+
+    // Non-interactive items cannot carry impossible state.
+    let toggled_button = item::ToolbarItem {
+        id: "save",
+        label: "Save",
+        kind: item::Button,
+        enabled: true,
+        toggled: true,
+        group: "",
+    }
+    assert(expect_error(item::validate_item(toggled_button)) == "toolbar button `save` cannot be toggled", "button toggled")
+
+    let disabled_separator = item::ToolbarItem {
+        id: "rule",
+        label: "",
+        kind: item::Separator,
+        enabled: false,
+        toggled: false,
+        group: "",
+    }
+    assert(expect_error(item::validate_item(disabled_separator)) == "toolbar separator `rule` must be enabled", "separator enabled")
+
+    let toggled_spacer = item::ToolbarItem {
+        id: "gap",
+        label: "",
+        kind: item::Spacer,
+        enabled: true,
+        toggled: true,
+        group: "",
+    }
+    assert(expect_error(item::validate_item(toggled_spacer)) == "toolbar spacer `gap` cannot be toggled", "spacer toggled")
+
+    // Structural equality is field by field. Items are built fresh for each
+    // comparison because enum-carrying values are move-only.
+    assert(
+        item::item_equal(
+            expect_item(item::toolbar_button("copy", "Copy", "edit")),
+            expect_item(item::toolbar_button("copy", "Copy", "edit")),
+        ),
+        "items equal",
+    )
+    assert(
+        !item::item_equal(
+            expect_item(item::toolbar_button("copy", "Copy", "edit")),
+            expect_item(item::toolbar_button("copy", "Copy", "view")),
+        ),
+        "groups differ",
+    )

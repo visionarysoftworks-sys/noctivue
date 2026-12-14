@@ -1,0 +1,28 @@
+//! Stable descriptions of dialog state.
+
+import action
+import describe
+import kind
+import state
+
+fn expect_dialog(result: Result<state::DialogState, String>) -> state::DialogState:
+    match result:
+        Ok(entry): entry
+        Err(e): panic("expected dialog: {e}")
+
+fn expect_action(result: Result<action::DialogAction, String>) -> action::DialogAction:
+    match result:
+        Ok(entry): entry
+        Err(e): panic("expected action: {e}")
+
+main():
+    let base = expect_dialog(state::dialog(kind::Info, "Info", "Message"))
+    assert(describe::describe(base) == "dialog[info] closed dismissible focus=none actions=[] \"Info\": Message", "empty description")
+
+    let save = expect_action(action::primary_action("save", "Save"))
+    let with_save = expect_dialog(state::with_action(base, save))
+    assert(describe::describe(with_save) == "dialog[info] closed dismissible focus=save actions=[save(primary,enabled)] \"Info\": Message", "one action description")
+
+    let opened = expect_dialog(state::open_dialog(with_save))
+    let fixed = state::with_dismissible(opened, false)
+    assert(describe::describe(fixed) == "dialog[info] open fixed focus=save actions=[save(primary,enabled)] \"Info\": Message", "open fixed description")

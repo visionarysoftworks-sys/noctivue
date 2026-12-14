@@ -1,0 +1,46 @@
+//! Accessibility projection: role, name fallback, and exposed states.
+
+import a11y
+import gui_accessibility_tree::node
+import gui_accessibility_tree::role
+import gui_widget_core::identity
+import item
+
+fn main():
+    let id = identity::root_id()
+
+    // A plain enabled item is a focusable menu item.
+    let plain = a11y::to_accessible_node(item::item("save", "Save"), id)
+    assert(plain.role == role::RoleMenuItem, "menu item role")
+    assert(node::accessible_name(plain) == "Save", "label is the accessible name")
+    assert(plain.states.enabled, "item is enabled")
+    assert(plain.states.visible, "item is visible")
+    assert(plain.states.focusable, "item is focusable")
+    assert(!plain.states.checked, "item is unchecked")
+    assert(!plain.states.expanded, "item is not expanded")
+    assert(node::states_describe(plain.states) == "enabled,visible,focusable", "plain states")
+
+    // A disabled item stays in the tree but cannot take focus.
+    let disabled_entry = item::with_enabled(item::item("export", "Export"), false)
+    let disabled = a11y::to_accessible_node(disabled_entry, id)
+    assert(!disabled.states.enabled, "disabled item is not enabled")
+    assert(!disabled.states.focusable, "disabled item is not focusable")
+
+    // A checked item raises checked; a submenu raises expanded.
+    let checked = a11y::to_accessible_node(item::check_item("wrap", "Wrap", true), id)
+    assert(checked.states.checked, "checked item raises checked")
+    let children: [item::MenuItem] = [item::item("recent-1", "Recent 1")]
+    let submenu = a11y::to_accessible_node(item::submenu_item("recent", "Recent", children), id)
+    assert(submenu.states.expanded, "submenu raises expanded")
+    assert(submenu.states.focusable, "submenu is focusable")
+
+    // A separator is named and never focusable.
+    let bare_separator = a11y::to_accessible_node(item::separator(), id)
+    assert(node::accessible_name(bare_separator) == "separator", "separator fallback name")
+    assert(!bare_separator.states.focusable, "separator is not focusable")
+    assert(!bare_separator.states.enabled, "separator is not enabled")
+
+    // A labelled separator keeps its label.
+    let labelled = item::menu_entry("dash", "Section", item::Separator, false, false, [])
+    let labelled_separator = a11y::to_accessible_node(labelled, id)
+    assert(node::accessible_name(labelled_separator) == "Section", "separator label")

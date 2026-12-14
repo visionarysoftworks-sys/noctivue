@@ -1,0 +1,25 @@
+//! Focus-scope bridge for modal dialogs.
+//!
+//! A dialog owns a focus scope rooted at its widget id. While the dialog is
+//! open the scope is modal, so a focus ring can be restricted to the dialog
+//! subtree; a closed dialog only yields an ordinary root scope. Nothing here
+//! enforces modality on its own: the caller pushes the scope onto its stack and
+//! routes input through it.
+
+import gui_focus_management::scope
+import gui_widget_core::identity
+import state
+
+/// The dialog's focus scope: modal while open, an ordinary root scope while
+/// closed.
+export fn dialog_scope(dialog_state: state::DialogState, root: identity::WidgetId) -> scope::FocusScope:
+    if dialog_state.open:
+        scope::modal_scope(root)
+    else:
+        scope::root_scope(root)
+
+/// Push the dialog scope onto an existing stack. The stack is a plain value,
+/// so the caller's stack is unchanged.
+export fn enter_dialog_scope(dialog_state: state::DialogState, stack: scope::ScopeStack, root: identity::WidgetId) -> scope::ScopeStack:
+    let entry = dialog_scope(dialog_state, root)
+    scope::enter_scope(stack, entry)

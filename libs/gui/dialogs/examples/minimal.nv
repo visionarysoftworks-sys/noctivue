@@ -1,0 +1,102 @@
+//! Minimal dialogs usage: build a confirm dialog, open it, move focus with
+//! Tab, disable an action, accept it, and project the state to accessibility,
+//! focus scope, window metadata, and theme tokens.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import kind
+import action
+import state
+import outcome
+import input
+import a11y
+import describe
+import modal
+import window
+import gui_event_routing::event
+import gui_accessibility_tree::snapshot
+import gui_accessibility_tree::tree
+import gui_widget_core::identity
+
+fn expect_dialog(result: Result<state::DialogState, String>) -> state::DialogState:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected dialog: {e}")
+
+fn expect_action(result: Result<action::DialogAction, String>) -> action::DialogAction:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected action: {e}")
+
+fn expect_event(result: Result<event::Event, String>) -> event::Event:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected event: {e}")
+
+fn key(name: String) -> event::Event:
+    expect_event(event::key_down(name, event::no_modifiers()))
+
+fn expect_tree(result: Result<tree::AccessibilityTree, String>) -> tree::AccessibilityTree:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected tree: {e}")
+
+fn main():
+    let prompt = expect_dialog(state::dialog(kind::Confirm, "Save changes?", "Your edits will be lost."))
+    let save = expect_action(action::primary_action("save", "Save"))
+    let discard = expect_action(action::destructive_action("discard", "Discard"))
+    let cancel = expect_action(action::secondary_action("cancel", "Cancel"))
+    let one = expect_dialog(state::with_action(prompt, save))
+    let two = expect_dialog(state::with_action(one, discard))
+    let three = expect_dialog(state::with_action(two, cancel))
+    let opened = expect_dialog(state::open_dialog(three))
+
+    let announced = a11y::announcement(opened)
+    println("announce: {announced}")
+
+    let tabbed = expect_dialog(input::handle_key(opened, key("Tab")))
+    match state::focused_action_id(tabbed):
+        Some(id): println("tab focus: {id}")
+        None: println("tab focus: none")
+
+    let edited = expect_dialog(state::set_action_enabled(tabbed, "discard", false))
+    let skipped = expect_dialog(input::handle_key(edited, key("Tab")))
+    match state::focused_action_id(skipped):
+        Some(id): println("after disable, tab focus: {id}")
+        None: println("after disable, tab focus: none")
+
+    let summary = describe::describe(skipped)
+    println("state: {summary}")
+
+    let dialog_id = identity::root_id()
+    let scoped = modal::dialog_scope(skipped, dialog_id)
+    if scoped.modal:
+        println("scope: modal")
+
+    match window::dialog_window_config(skipped, 360, 200):
+        Ok(config):
+            let title = window::dialog_window_title(skipped)
+            println("window: {title}")
+        Err(e):
+            println("window error: {e}")
+
+    let source = expect_tree(a11y::to_accessible_tree(skipped, dialog_id))
+    for line in snapshot::snapshot_lines(source):
+        println(line)
+
+    match outcome::activate(skipped):
+        Ok(result):
+            let name = outcome::result_name(result.result)
+            println("activate: {name}")
+            if !result.state.open:
+                println("dialog closed")
+        Err(e):
+            println("activate error: {e}")
+
+    let notice = expect_dialog(state::dialog(kind::Info, "Saved", "All changes are on disk."))
+    let notice_open = expect_dialog(state::open_dialog(notice))
+    match outcome::dismiss(notice_open):
+        Ok(result):
+            let name = outcome::result_name(result.result)
+            println("dismiss: {name}")
+        Err(e):
+            println("dismiss error: {e}")

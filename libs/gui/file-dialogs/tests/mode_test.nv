@@ -1,0 +1,35 @@
+//! Mode contract: names, parsing, and per-mode rules.
+
+import mode
+
+fn expect_mode(value: Result<mode::FileDialogMode, String>) -> mode::FileDialogMode:
+    match value:
+        Ok(found): found
+        Err(problem): panic("expected mode: {problem}")
+
+main():
+    assert(mode::mode_name(mode::OpenFile) == "open-file", "open-file name")
+    assert(mode::mode_name(mode::SaveFile) == "save-file", "save-file name")
+    assert(mode::mode_name(mode::OpenFolder) == "open-folder", "open-folder name")
+
+    // Names round-trip.
+    for item in [mode::OpenFile, mode::SaveFile, mode::OpenFolder]:
+        let name = mode::mode_name(item)
+        let parsed = expect_mode(mode::mode_from_name(name))
+        assert(mode::mode_name(parsed) == name, "mode round trip")
+
+    match mode::mode_from_name("bogus"):
+        Ok(_): panic("unknown mode must fail")
+        Err(problem): assert(problem == "unknown file dialog mode `bogus`", "unknown mode message")
+
+    // Only save is single-path and file-named.
+    assert(mode::mode_allows_multiple(mode::OpenFile), "open allows multiple")
+    assert(mode::mode_allows_multiple(mode::OpenFolder), "folder allows multiple")
+    assert(!mode::mode_allows_multiple(mode::SaveFile), "save is single")
+
+    assert(mode::mode_is_save(mode::SaveFile), "save is save")
+    assert(!mode::mode_is_save(mode::OpenFile), "open is not save")
+    assert(!mode::mode_is_save(mode::OpenFolder), "folder is not save")
+
+    assert(mode::mode_is_folder(mode::OpenFolder), "folder is folder")
+    assert(!mode::mode_is_folder(mode::OpenFile), "open is not folder")

@@ -1,0 +1,42 @@
+//! Timeout policy contract: sticky zero, severity defaults, capping, labels.
+
+import policy
+import severity
+
+main():
+    assert(policy::max_timeout_ms() == 60000, "max timeout")
+
+    assert(policy::is_sticky_timeout(0), "zero is sticky")
+    assert(!policy::is_sticky_timeout(1), "positive is not sticky")
+
+    assert(policy::default_timeout_ms(severity::Info) == 5000, "info default")
+    assert(policy::default_timeout_ms(severity::Success) == 4000, "success default")
+    assert(policy::default_timeout_ms(severity::Warning) == 8000, "warning default")
+    assert(policy::default_timeout_ms(severity::Error) == 0, "error default is sticky")
+
+    match policy::normalize_timeout_ms(0 - 1):
+        Ok(_):
+            panic("negative timeout must fail")
+        Err(error):
+            assert(error.length > 0, "negative timeout has a message")
+
+    match policy::normalize_timeout_ms(0):
+        Ok(value):
+            assert(value == 0, "sticky stays zero")
+        Err(_):
+            panic("zero is valid")
+
+    match policy::normalize_timeout_ms(1500):
+        Ok(value):
+            assert(value == 1500, "in-range timeout is kept")
+        Err(_):
+            panic("1500 is valid")
+
+    match policy::normalize_timeout_ms(999999):
+        Ok(value):
+            assert(value == policy::max_timeout_ms(), "large timeout is capped")
+        Err(_):
+            panic("large timeout is valid")
+
+    assert(policy::timeout_label(0) == "sticky", "sticky label")
+    assert(policy::timeout_label(1500) == "1500ms", "millisecond label")

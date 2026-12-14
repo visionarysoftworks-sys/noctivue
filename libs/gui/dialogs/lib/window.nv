@@ -1,0 +1,30 @@
+//! Host-window metadata for a dialog.
+//!
+//! A dialog is drawn in a window owned by an adapter; this module never opens
+//! one. It derives the window title and a fixed, decorated configuration from
+//! the dialog state. Modal presentation stays a focus-scope concern (`modal`),
+//! not a window flag.
+
+import gui_window_management::config
+import gui_window_management::size
+import state
+
+/// The title a host window should show for the dialog.
+export fn dialog_window_title(dialog_state: state::DialogState) -> String:
+    dialog_state.title
+
+/// A non-resizable, decorated window configuration sized to the dialog
+/// content. The size is clamped into the default limits by window-management
+/// and the result is re-validated.
+export fn dialog_window_config(dialog_state: state::DialogState, width: Int, height: Int) -> Result<config::WindowConfig, String>:
+    if width <= 0:
+        Err("dialog window width must be positive")
+    else:
+        if height <= 0:
+            Err("dialog window height must be positive")
+        else:
+            let base = config::default_config(dialog_state.title)
+            let fixed = config::with_resizable(base, false)
+            let candidate = size::LogicalSize { width: width, height: height }
+            let sized = config::with_size(fixed, candidate)
+            config::validate_config(sized)

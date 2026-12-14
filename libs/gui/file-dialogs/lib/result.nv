@@ -1,0 +1,78 @@
+//! File dialog outcomes.
+//!
+//! A result is either accepted with one or more paths, or cancelled. The
+//! constructors are total; [`validate_result`] is the contract check that
+//! rejects impossible combinations and paths the request did not allow.
+
+import filter
+import mode
+import request
+import strings::string as string_api
+
+/// What a picker returned: an accepted selection or a cancellation.
+export struct FileDialogResult:
+    accepted: Bool
+    cancelled: Bool
+    paths: [String]
+
+fn no_paths() -> [String]:
+    let items: [String] = []
+    items
+
+/// A completed dialog that returned `paths`.
+export fn accepted(paths: [String]) -> FileDialogResult:
+    FileDialogResult { accepted: true, cancelled: false, paths: paths }
+
+/// A dismissed dialog: no paths.
+export fn cancelled() -> FileDialogResult:
+    FileDialogResult { accepted: false, cancelled: true, paths: no_paths() }
+
+/// Stable one-line description: `cancelled`, `accepted <paths...>`, or
+/// `incomplete` for a hand-built value that is neither.
+export fn describe_result(value: FileDialogResult) -> String:
+    if value.cancelled:
+        "cancelled"
+    else:
+        if value.accepted:
+            var out = "accepted"
+            for path in value.paths:
+                out = out + " " + path
+            out
+        else:
+            "incomplete"
+
+fn validate_paths(value: FileDialogResult, origin: request::FileDialogRequest) -> Result<FileDialogResult, String>:
+    let folder_mode = origin.mode == mode::OpenFolder
+    for path in value.paths:
+        if string_api::string_len(path) == 0:
+            return Err("file dialog paths must not be empty")
+        if !folder_mode && !filter::filters_match(origin.filters, path):
+            return Err("path `{path}` does not match any file filter")
+    Ok(value)
+
+/// Check a result against the request it answers.
+///
+/// Rules:
+/// - exactly one of accepted/cancelled is set;
+/// - an accepted result has at least one non-empty path;
+/// - a cancelled result has no paths;
+/// - several paths require `request.multiple`;
+/// - file paths must match at least one request filter (folder mode and an
+///   empty filter list impose none).
+export fn validate_result(value: FileDialogResult, origin: request::FileDialogRequest) -> Result<FileDialogResult, String>:
+    if value.accepted && value.cancelled:
+        Err("file dialog result cannot be both accepted and cancelled")
+    else:
+        if !value.accepted && !value.cancelled:
+            Err("file dialog result must be accepted or cancelled")
+        else:
+            if value.cancelled && value.paths.length > 0:
+                Err("a cancelled file dialog cannot return paths")
+            else:
+                if value.accepted && value.paths.length == 0:
+                    Err("an accepted file dialog must return at least one path")
+                else:
+                    if value.paths.length > 1 && !origin.multiple:
+                        Err("this file dialog request allows only one path")
+                    else:
+                        validate_paths(value, origin)

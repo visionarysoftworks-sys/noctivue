@@ -1,0 +1,51 @@
+//! Package entry point: one import of `main` exposes every namespace through
+//! `export *`, so a consumer can reach modules without more head imports.
+
+import gui_widget_core::identity
+import item
+import main as entry
+import toolbar
+
+fn expect_item(value: Result<item::ToolbarItem, String>) -> item::ToolbarItem:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected item: {e}")
+
+fn add(bar: toolbar::Toolbar, entry_value: item::ToolbarItem) -> toolbar::Toolbar:
+    match entry::toolbar::add_item(bar, entry_value):
+        Ok(found): found
+        Err(e): panic("expected toolbar: {e}")
+
+main():
+    // `entry::item` is reachable through the barrel.
+    let save = expect_item(entry::item::toolbar_button("save", "Save", "file"))
+    assert(entry::item::kind_name(save.kind) == "button", "entry exposes item")
+
+    // `entry::toolbar` and `entry::layout` compose.
+    var bar = entry::toolbar::empty_toolbar()
+    bar = add(bar, expect_item(entry::item::toolbar_button("save", "Save", "file")))
+    bar = add(bar, expect_item(entry::item::toolbar_toggle("bold", "Bold", "format")))
+    assert(entry::toolbar::item_count(bar) == 2, "entry exposes toolbar")
+    let runs = entry::layout::group_runs(bar)
+    assert(runs.length == 2, "entry exposes layout")
+    match entry::layout::layout(bar, 10, 10):
+        Err(e): panic("expected layout: {e}")
+        Ok(placed):
+            assert(placed.has_overflow, "overflow")
+            assert(placed.visible[0] == "more", "indicator")
+
+    // `entry::accessible` projects an item.
+    let bold = expect_item(entry::item::toolbar_toggle("bold", "Bold", "format"))
+    let node = entry::accessible::to_accessible_node(bold, identity::root_id())
+    assert(node.name == "Bold", "entry exposes accessible")
+    assert(node.focusable, "accessible focusable")
+
+    // `entry::toolbar::describe` is reachable too.
+    var described = entry::toolbar::empty_toolbar()
+    described = add(described, expect_item(entry::item::toolbar_button("save", "Save", "file")))
+    assert(
+        entry::toolbar::describe(described) == "toolbar(items=1,active=none,overflow=on): save[button,enabled,untoggled,group=file]",
+        "entry exposes describe",
+    )
+    let reserved = entry::item::overflow_item_id()
+    assert(reserved == "more", "entry exposes overflow id")

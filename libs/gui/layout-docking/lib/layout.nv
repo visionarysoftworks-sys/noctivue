@@ -1,0 +1,212 @@
+//! The docking layout: an id-sorted list of dock nodes plus a focused id.
+//!
+//! `DockLayout` is plain data, so every entry point re-validates it:
+//! `require_layout` rejects duplicate or unsorted ids, invalid nodes and a
+//! focused id that names no node. Mutators return a new layout and keep the
+//! list sorted by id, which makes tie-breaking, serialization and region
+//! emission stable. `empty_layout` is the only unvalidated starting point and
+//! it is valid by construction.
+
+import node
+import side
+
+export struct DockLayout:
+    nodes: [node::DockNode]
+    focused: String
+
+/// No nodes and no focus.
+export fn empty_layout() -> DockLayout:
+    DockLayout { nodes: [], focused: "" }
+
+/// Number of dock nodes in the layout.
+export fn node_count(layout: DockLayout) -> Int:
+    layout.nodes.length
+
+/// Node ids in layout order (ascending id).
+export fn layout_ids(layout: DockLayout) -> [String]:
+    var ids: [String] = []
+    var index = 0
+    while index < layout.nodes.length:
+        ids = list_append_builtin(ids, layout.nodes[index].id)
+        index = index + 1
+    ids
+
+/// First node with `id`, or `None`.
+export fn find_node(layout: DockLayout, id: String) -> Option<node::DockNode>:
+    var index = 0
+    var found = false
+    var position = 0
+    while index < layout.nodes.length && !found:
+        if layout.nodes[index].id == id:
+            found = true
+            position = index
+        index = index + 1
+    if found:
+        let entry = layout.nodes[position]
+        Some(entry)
+    else:
+        None
+
+/// True when a node with `id` exists.
+export fn has_node(layout: DockLayout, id: String) -> Bool:
+    var found = false
+    var index = 0
+    while index < layout.nodes.length && !found:
+        if layout.nodes[index].id == id:
+            found = true
+        index = index + 1
+    found
+
+/// Index of the node with `id`, or `None`.
+export fn node_index(layout: DockLayout, id: String) -> Option<Int>:
+    var index = 0
+    var found = false
+    var position = 0
+    while index < layout.nodes.length && !found:
+        if layout.nodes[index].id == id:
+            found = true
+            position = index
+        index = index + 1
+    if found:
+        Some(position)
+    else:
+        None
+
+/// The focused node, or `None` when nothing is focused.
+export fn focused_node(layout: DockLayout) -> Option<node::DockNode>:
+    if layout.focused == "":
+        None
+    else:
+        find_node(layout, layout.focused)
+
+/// Every node on `wanted`, in layout order.
+export fn side_nodes(layout: DockLayout, wanted: side::DockSide) -> [node::DockNode]:
+    var matches: [node::DockNode] = []
+    var index = 0
+    while index < layout.nodes.length:
+        if layout.nodes[index].side == wanted:
+            matches = list_append_builtin(matches, layout.nodes[index])
+        index = index + 1
+    matches
+
+/// Re-check a hand-built layout, returning it unchanged when it is valid.
+///
+/// A valid layout has nodes sorted by strictly ascending id (so ids are
+/// unique), every node passes `node::valid_node`, and `focused` is either the
+/// empty string or an existing node id.
+export fn require_layout(layout: DockLayout) -> Result<DockLayout, String>:
+    let focus = layout.focused
+    var focus_found = focus == ""
+    var problem = ""
+    var previous = ""
+    var index = 0
+    while index < layout.nodes.length && problem == "":
+        let entry = layout.nodes[index]
+        let entry_id = entry.id
+        if entry_id == focus:
+            focus_found = true
+        if !node::valid_node(entry):
+            problem = "dock node {index} is invalid"
+        else:
+            if index > 0 && !(previous < entry_id):
+                problem = "dock nodes must be sorted by id and unique (`{previous}` before `{entry_id}`)"
+        previous = entry_id
+        index = index + 1
+    if problem == "" && !focus_found:
+        problem = "focused dock node `{focus}` does not exist"
+    if problem != "":
+        Err(problem)
+    else:
+        Ok(layout)
+
+/// Structural validity without the `Result` wrapper.
+export fn valid_layout(layout: DockLayout) -> Bool:
+    match require_layout(layout):
+        Ok(_): true
+        Err(_): false
+
+/// Insert a validated node, keeping the list sorted by id.
+///
+/// A duplicate id is rejected. When the layout had no focus, the new node
+/// becomes focused; otherwise focus is unchanged.
+export fn add_node(layout: DockLayout, entry: node::DockNode) -> Result<DockLayout, String>:
+    match require_layout(layout):
+        Err(error): Err(error)
+        Ok(checked):
+            let entry_id = entry.id
+            var duplicate = false
+            var probe = 0
+            while probe < checked.nodes.length && !duplicate:
+                if checked.nodes[probe].id == entry_id:
+                    duplicate = true
+                probe = probe + 1
+            if duplicate:
+                Err("dock node `{entry_id}` already exists")
+            else:
+                var position = 0
+                while position < checked.nodes.length && checked.nodes[position].id < entry_id:
+                    position = position + 1
+                var merged: [node::DockNode] = []
+                var index = 0
+                while index < position:
+                    merged = list_append_builtin(merged, checked.nodes[index])
+                    index = index + 1
+                merged = list_append_builtin(merged, entry)
+                while index < checked.nodes.length:
+                    merged = list_append_builtin(merged, checked.nodes[index])
+                    index = index + 1
+                var focus = checked.focused
+                if focus == "":
+                    focus = entry_id
+                let next = DockLayout { nodes: merged, focused: focus }
+                Ok(next)
+
+/// Remove a node by id. Removing the focused node clears the focus.
+export fn remove_node(layout: DockLayout, id: String) -> Result<DockLayout, String>:
+    match require_layout(layout):
+        Err(error): Err(error)
+        Ok(checked):
+            var position = 0 - 1
+            var index = 0
+            while index < checked.nodes.length:
+                if checked.nodes[index].id == id:
+                    position = index
+                index = index + 1
+            if position < 0:
+                Err("dock node `{id}` does not exist")
+            else:
+                var kept: [node::DockNode] = []
+                var cursor = 0
+                while cursor < checked.nodes.length:
+                    if cursor != position:
+                        kept = list_append_builtin(kept, checked.nodes[cursor])
+                    cursor = cursor + 1
+                var focus = checked.focused
+                if focus == id:
+                    focus = ""
+                let next = DockLayout { nodes: kept, focused: focus }
+                Ok(next)
+
+/// Focus an existing node by id.
+export fn focus_node(layout: DockLayout, id: String) -> Result<DockLayout, String>:
+    match require_layout(layout):
+        Err(error): Err(error)
+        Ok(checked):
+            var found = false
+            var index = 0
+            while index < checked.nodes.length && !found:
+                if checked.nodes[index].id == id:
+                    found = true
+                index = index + 1
+            if !found:
+                Err("dock node `{id}` does not exist")
+            else:
+                let next = DockLayout { nodes: checked.nodes, focused: id }
+                Ok(next)
+
+/// Drop the focus while keeping every node. Total: a layout with no focus is
+/// valid, and this is the inverse of the automatic focus `add_node` gives the
+/// first node.
+export fn clear_focus(layout: DockLayout) -> DockLayout:
+    let next = DockLayout { nodes: layout.nodes, focused: "" }
+    next

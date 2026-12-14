@@ -1,0 +1,366 @@
+//! Split ratios and splitter resizing.
+//!
+//! A node's `ratio` is per-mille of the axis its side measures. `set_ratio`
+//! assigns one node's ratio and renormalizes the other visible nodes on the
+//! same side so the side totals exactly 1000 per-mille, honoring pixel minimums
+//! when an available extent is supplied. `resize_by` moves a side splitter by a
+//! pixel delta and clamps to minimum extents and to the space the opposite side
+//! leaves free. All rounding uses the largest-remainder method with ties by node
+//! order, and every multiplication is overflow-checked.
+
+import gui_layout_constraints::arithmetic as arithmetic
+import layout
+import node
+import share
+import side
+
+/// Divide, rounding up. Both arguments are validated.
+fn ceil_div(value: Int, divisor: Int) -> Result<Int, String>:
+    if divisor <= 0:
+        Err("divisor must be positive")
+    else:
+        if value < 0:
+            Err("value must be non-negative")
+        else:
+            let whole = value / divisor
+            let rest = value % divisor
+            if rest == 0:
+                Ok(whole)
+            else:
+                arithmetic::checked_add(whole, 1)
+
+/// Smallest per-mille ratio that can hold `min_extent` pixels of `available`.
+fn min_ratio(min_extent: Int, available: Int) -> Result<Int, String>:
+    if min_extent == 0:
+        Ok(0)
+    else:
+        if available <= 0:
+            Err("minimum extent needs a positive available extent")
+        else:
+            match arithmetic::checked_multiply(min_extent, 1000):
+                Err(error): Err(error)
+                Ok(scaled): ceil_div(scaled, available)
+
+/// Split `total` by non-negative weights. An all-zero weight list splits
+/// equally. Remainder units go to the largest remainders, ties by index.
+fn split_weighted(total: Int, weights: [Int]) -> Result<[Int], String>:
+    if weights.length == 0:
+        let empty: [Int] = []
+        Ok(empty)
+    else:
+        share::split_extent(total, weights)
+
+/// Split `total` so every slot gets at least its floor, and the rest is shared
+/// by weight. Fails when the floors alone exceed `total`.
+fn split_with_floors(total: Int, weights: [Int], floors: [Int]) -> Result<[Int], String>:
+    if weights.length != floors.length:
+        Err("weights and floors must have the same length")
+    else:
+        if total < 0:
+            Err("total must be non-negative")
+        else:
+            var negative = false
+            for floor_value in floors:
+                if floor_value < 0:
+                    negative = true
+            if negative:
+                Err("floors must be non-negative")
+            else:
+                match arithmetic::checked_sum(floors):
+                    Err(error): Err(error)
+                    Ok(reserved):
+                        if reserved > total:
+                            Err("minimum extents do not fit the available space")
+                        else:
+                            let free = total - reserved
+                            match split_weighted(free, weights):
+                                Err(error): Err(error)
+                                Ok(shares):
+                                    var result: [Int] = []
+                                    var index = 0
+                                    while index < shares.length:
+                                        match arithmetic::checked_add(floors[index], shares[index]):
+                                            Err(error):
+                                                return Err(error)
+                                            Ok(value):
+                                                result = list_append_builtin(result, value)
+                                        index = index + 1
+                                    Ok(result)
+
+/// Rebuild a node with a new ratio, keeping everything else.
+fn with_ratio(entry: node::DockNode, ratio: Int) -> node::DockNode:
+    node::DockNode {
+        id: entry.id,
+        side: entry.side,
+        ratio: ratio,
+        min_extent: entry.min_extent,
+        visible: entry.visible,
+        tabs: entry.tabs,
+        active_tab: entry.active_tab,
+    }
+
+/// Replace one node in a list, keeping the order.
+fn replace_at(nodes: [node::DockNode], position: Int, entry: node::DockNode) -> [node::DockNode]:
+    var updated: [node::DockNode] = []
+    var cursor = 0
+    while cursor < position:
+        updated = list_append_builtin(updated, nodes[cursor])
+        cursor = cursor + 1
+    updated = list_append_builtin(updated, entry)
+    cursor = position + 1
+    while cursor < nodes.length:
+        updated = list_append_builtin(updated, nodes[cursor])
+        cursor = cursor + 1
+    updated
+
+/// Sum of the visible ratios on one side, overflow-checked.
+export fn side_ratio_total(entry_layout: layout::DockLayout, side_value: side::DockSide) -> Result<Int, String>:
+    match layout::require_layout(entry_layout):
+        Err(error): Err(error)
+        Ok(checked):
+            var total = 0
+            var failure = ""
+            var index = 0
+            while index < checked.nodes.length && failure == "":
+                let candidate = checked.nodes[index]
+                if candidate.visible && candidate.side == side_value:
+                    match arithmetic::checked_add(total, candidate.ratio):
+                        Err(error):
+                            failure = error
+                        Ok(value):
+                            total = value
+                index = index + 1
+            if failure != "":
+                Err(failure)
+            else:
+                Ok(total)
+
+/// Set node `id`'s ratio and renormalize the rest of its side.
+///
+/// The other visible nodes on the side share `1000 - ratio`, weighted by their
+/// current ratios (equally when they are all zero). With `available` pixels,
+/// each node keeps at least the ratio its `min_extent` needs; pass `0` when no
+/// axis extent is known to skip that floor. A side with no siblings keeps the
+/// requested ratio instead of being forced to 1000.
+export fn set_ratio(entry_layout: layout::DockLayout, id: String, ratio: Int, available: Int) -> Result<layout::DockLayout, String>:
+    if ratio < 0 || ratio > 1000:
+        Err("dock ratio must be between 0 and 1000")
+    else:
+        if available < 0:
+            Err("available extent must be non-negative")
+        else:
+            match layout::require_layout(entry_layout):
+                Err(error): Err(error)
+                Ok(checked):
+                    var position = 0 - 1
+                    var probe = 0
+                    while probe < checked.nodes.length:
+                        if checked.nodes[probe].id == id:
+                            position = probe
+                        probe = probe + 1
+                    if position < 0:
+                        Err("dock node `{id}` does not exist")
+                    else:
+                        let current = checked.nodes[position]
+                        let wanted_side = current.side
+                        var target_min = 0
+                        var min_failed = false
+                        var min_message = ""
+                        if available > 0:
+                            match min_ratio(current.min_extent, available):
+                                Err(error):
+                                    min_failed = true
+                                    min_message = error
+                                Ok(value):
+                                    target_min = value
+                        if min_failed:
+                            Err(min_message)
+                        else:
+                            if target_min > 1000:
+                                Err("dock node minimum extent exceeds the whole axis")
+                            else:
+                                var target = ratio
+                                if target < target_min:
+                                    target = target_min
+                                var other_ratios: [Int] = []
+                                var other_floors: [Int] = []
+                                var walker = 0
+                                while walker < checked.nodes.length:
+                                    let candidate = checked.nodes[walker]
+                                    if walker != position && candidate.visible && candidate.side == wanted_side:
+                                        other_ratios = list_append_builtin(other_ratios, candidate.ratio)
+                                        var floor_value = 0
+                                        if available > 0:
+                                            match min_ratio(candidate.min_extent, available):
+                                                Err(error):
+                                                    return Err(error)
+                                                Ok(value):
+                                                    floor_value = value
+                                        other_floors = list_append_builtin(other_floors, floor_value)
+                                    walker = walker + 1
+                                if other_ratios.length == 0:
+                                    let updated = with_ratio(current, target)
+                                    let nodes = replace_at(checked.nodes, position, updated)
+                                    let next = layout::DockLayout { nodes: nodes, focused: checked.focused }
+                                    Ok(next)
+                                else:
+                                    let remaining = 1000 - target
+                                    match split_with_floors(remaining, other_ratios, other_floors):
+                                        Err(error): Err(error)
+                                        Ok(other_shares):
+                                            var updated_nodes: [node::DockNode] = []
+                                            var cursor = 0
+                                            var share_index = 0
+                                            while cursor < checked.nodes.length:
+                                                if cursor == position:
+                                                    updated_nodes = list_append_builtin(updated_nodes, with_ratio(checked.nodes[cursor], target))
+                                                else:
+                                                    let candidate = checked.nodes[cursor]
+                                                    if candidate.visible && candidate.side == wanted_side:
+                                                        updated_nodes = list_append_builtin(updated_nodes, with_ratio(candidate, other_shares[share_index]))
+                                                        share_index = share_index + 1
+                                                    else:
+                                                        updated_nodes = list_append_builtin(updated_nodes, candidate)
+                                                cursor = cursor + 1
+                                            let next = layout::DockLayout { nodes: updated_nodes, focused: checked.focused }
+                                            Ok(next)
+
+/// Resize one edge dock by a pixel delta against `available` pixels.
+///
+/// The side's ratios are rescaled together: the new total is clamped so every
+/// node keeps its `min_extent` and so the opposite side on the same axis keeps
+/// its ratios. `Center` is rejected because it has no edge splitter. A delta
+/// that clamps away is not an error: the layout comes back unchanged.
+export fn resize_by(
+    entry_layout: layout::DockLayout,
+    side_value: side::DockSide,
+    delta: Int,
+    available: Int,
+) -> Result<layout::DockLayout, String>:
+    if available <= 0:
+        Err("resize needs a positive available extent")
+    else:
+        if side_value == side::Center:
+            Err("the center region cannot be resized by a side splitter")
+        else:
+            match layout::require_layout(entry_layout):
+                Err(error): Err(error)
+                Ok(checked):
+                    var side_count = 0
+                    var current_ratios: [Int] = []
+                    var min_ratios: [Int] = []
+                    var min_pixels = 0
+                    var current_total = 0
+                    var min_total = 0
+                    var opposite_total = 0
+                    var failure = ""
+                    var index = 0
+                    while index < checked.nodes.length && failure == "":
+                        let candidate = checked.nodes[index]
+                        if candidate.visible:
+                            if candidate.side == side_value:
+                                side_count = side_count + 1
+                                current_ratios = list_append_builtin(current_ratios, candidate.ratio)
+                                match arithmetic::checked_add(current_total, candidate.ratio):
+                                    Err(error):
+                                        failure = error
+                                    Ok(value):
+                                        current_total = value
+                                match arithmetic::checked_add(min_pixels, candidate.min_extent):
+                                    Err(error):
+                                        failure = error
+                                    Ok(value):
+                                        min_pixels = value
+                                match min_ratio(candidate.min_extent, available):
+                                    Err(error):
+                                        failure = error
+                                    Ok(value):
+                                        min_ratios = list_append_builtin(min_ratios, value)
+                                        match arithmetic::checked_add(min_total, value):
+                                            Err(error):
+                                                failure = error
+                                            Ok(next):
+                                                min_total = next
+                            else:
+                                var on_opposite = false
+                                if side_value == side::Left:
+                                    on_opposite = candidate.side == side::Right
+                                else:
+                                    if side_value == side::Right:
+                                        on_opposite = candidate.side == side::Left
+                                    else:
+                                        if side_value == side::Top:
+                                            on_opposite = candidate.side == side::Bottom
+                                        else:
+                                            on_opposite = candidate.side == side::Top
+                                if on_opposite:
+                                    match arithmetic::checked_add(opposite_total, candidate.ratio):
+                                        Err(error):
+                                            failure = error
+                                        Ok(value):
+                                            opposite_total = value
+                        index = index + 1
+                    if failure != "":
+                        Err(failure)
+                    else:
+                        if side_count == 0:
+                            Err("no visible nodes on the requested side")
+                        else:
+                            let max_total = 1000 - opposite_total
+                            if max_total < 0:
+                                Err("opposite side ratios exceed 1000")
+                            else:
+                                if min_total > max_total:
+                                    Err("minimum extents exceed the space left by the opposite side")
+                                else:
+                                    match arithmetic::checked_multiply(available, current_total):
+                                        Err(error): Err(error)
+                                        Ok(scaled):
+                                            let current_extent = scaled / 1000
+                                            match arithmetic::checked_multiply(available, max_total):
+                                                Err(error): Err(error)
+                                                Ok(max_scaled):
+                                                    let max_pixels = max_scaled / 1000
+                                                    var desired = current_extent
+                                                    match arithmetic::checked_add(current_extent, delta):
+                                                        Err(error):
+                                                            failure = error
+                                                        Ok(value):
+                                                            desired = value
+                                                    if failure != "":
+                                                        Err(failure)
+                                                    else:
+                                                        if desired < min_pixels:
+                                                            desired = min_pixels
+                                                        if desired > max_pixels:
+                                                            desired = max_pixels
+                                                        if desired < 0:
+                                                            desired = 0
+                                                        match arithmetic::checked_multiply(desired, 1000):
+                                                            Err(error): Err(error)
+                                                            Ok(ratio_scaled):
+                                                                var new_total = ratio_scaled / available
+                                                                if new_total < min_total:
+                                                                    new_total = min_total
+                                                                if new_total > max_total:
+                                                                    new_total = max_total
+                                                                if new_total == current_total:
+                                                                    Ok(checked)
+                                                                else:
+                                                                    match split_with_floors(new_total, current_ratios, min_ratios):
+                                                                        Err(error): Err(error)
+                                                                        Ok(rescaled):
+                                                                            var updated_nodes: [node::DockNode] = []
+                                                                            var cursor = 0
+                                                                            var share_index = 0
+                                                                            while cursor < checked.nodes.length:
+                                                                                let candidate = checked.nodes[cursor]
+                                                                                if candidate.visible && candidate.side == side_value:
+                                                                                    let updated = with_ratio(candidate, rescaled[share_index])
+                                                                                    updated_nodes = list_append_builtin(updated_nodes, updated)
+                                                                                    share_index = share_index + 1
+                                                                                else:
+                                                                                    updated_nodes = list_append_builtin(updated_nodes, candidate)
+                                                                                cursor = cursor + 1
+                                                                            let next = layout::DockLayout { nodes: updated_nodes, focused: checked.focused }
+                                                                            Ok(next)

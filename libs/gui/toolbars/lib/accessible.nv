@@ -1,0 +1,126 @@
+//! Accessible projection for toolbar items.
+//!
+//! The projection is renderer-neutral and stays inside this package's
+//! dependency set: it uses widget-core's `WidgetId` for identity and a local
+//! role enum, not the native accessibility model. Button-like items project
+//! the button role (the same semantic `gui_button` projects to `RoleButton`);
+//! separators and spacers are generic, non-focusable decoration.
+//!
+//! The role is local on purpose: Noctivue has one flat namespace per
+//! compilation, and importing widget-core's `SemanticRole` here would merge its
+//! `Button` variant with `ToolbarItemKind::Button`. Bridging the local role to
+//! `SemanticRole` or `gui_accessibility_tree::AccessibleRole` belongs to the
+//! adapter that composes those packages.
+
+import gui_widget_core::identity
+import item
+
+/// The accessible role of a toolbar item.
+///
+/// Variant names are package-prefixed so a consumer can import this package
+/// next to `gui_accessibility_tree::role` without a flat-namespace collision.
+export enum ToolbarAccessibleRole:
+    ToolbarRoleButton()
+    ToolbarRoleGeneric()
+
+/// Stable role name: `button` or `generic`.
+export fn toolbar_role_name(value: ToolbarAccessibleRole) -> String:
+    match value:
+        ToolbarRoleButton: "button"
+        ToolbarRoleGeneric: "generic"
+
+/// A toolbar item as assistive technology sees it.
+///
+/// `name` is never empty: an explicit label wins, otherwise the role fallback
+/// (`button`, `toggle`, `separator`, `spacer`) is used. `pressed` mirrors the
+/// toggle state, which is how a toggle button is announced.
+export struct ToolbarAccessibleNode:
+    id: identity::WidgetId
+    role: ToolbarAccessibleRole
+    name: String
+    enabled: Bool
+    focusable: Bool
+    pressed: Bool
+
+/// Role and interaction fallback for one kind.
+struct AccessibleTraits:
+    role: ToolbarAccessibleRole
+    interactive: Bool
+    fallback: String
+
+fn traits_for(kind: item::ToolbarItemKind) -> AccessibleTraits:
+    match kind:
+        Button:
+            AccessibleTraits { role: ToolbarRoleButton, interactive: true, fallback: "button" }
+        Toggle:
+            AccessibleTraits { role: ToolbarRoleButton, interactive: true, fallback: "toggle" }
+        Separator:
+            AccessibleTraits { role: ToolbarRoleGeneric, interactive: false, fallback: "separator" }
+        Spacer:
+            AccessibleTraits { role: ToolbarRoleGeneric, interactive: false, fallback: "spacer" }
+
+/// The accessible role of an item kind: the button role for buttons and
+/// toggles, the generic role for separators and spacers.
+export fn accessible_role(kind: item::ToolbarItemKind) -> ToolbarAccessibleRole:
+    let traits = traits_for(kind)
+    traits.role
+
+fn name_for(label: String, fallback: String) -> String:
+    if label == "":
+        fallback
+    else:
+        label
+
+/// The accessible name of an item: its label, or the kind fallback when the
+/// label is empty.
+export fn item_accessible_name(entry: item::ToolbarItem) -> String:
+    let traits = traits_for(entry.kind)
+    name_for(entry.label, traits.fallback)
+
+/// Project one item into an accessible node keyed by `id`.
+///
+/// Focusability is `enabled && interactive`, so a disabled button stays in the
+/// tree but is not focusable, and a separator is never focusable.
+export fn to_accessible_node(
+    entry: item::ToolbarItem,
+    id: identity::WidgetId,
+) -> ToolbarAccessibleNode:
+    let traits = traits_for(entry.kind)
+    let name = name_for(entry.label, traits.fallback)
+    let enabled = entry.enabled
+    var focusable = false
+    if enabled && traits.interactive:
+        focusable = true
+    let node = ToolbarAccessibleNode {
+        id: id,
+        role: traits.role,
+        name: name,
+        enabled: enabled,
+        focusable: focusable,
+        pressed: entry.toggled,
+    }
+    node
+
+/// Canonical role name of a node (`button` or `generic`).
+export fn accessible_role_name(value: ToolbarAccessibleNode) -> String:
+    toolbar_role_name(value.role)
+
+/// Stable ordered state tokens: `enabled`/`disabled`, then `focusable`, then
+/// `pressed` when raised.
+export fn accessible_states(value: ToolbarAccessibleNode) -> String:
+    var parts: [String] = []
+    if value.enabled:
+        parts = list_append_builtin(parts, "enabled")
+    else:
+        parts = list_append_builtin(parts, "disabled")
+    if value.focusable:
+        parts = list_append_builtin(parts, "focusable")
+    if value.pressed:
+        parts = list_append_builtin(parts, "pressed")
+    var out = ""
+    for part in parts:
+        if out == "":
+            out = part
+        else:
+            out = out + "," + part
+    out

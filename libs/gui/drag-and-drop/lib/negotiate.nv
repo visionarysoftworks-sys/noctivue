@@ -1,0 +1,66 @@
+//! Capability negotiation between what a drag source can do and what a drop
+//! target allows.
+//!
+//! A source advertises a `DragCapabilities` set (an adapter may support only
+//! some effects); a target advertises its allowed effects. The negotiated effect
+//! is the first entry of the intersection in preference order `Copy`, `Move`,
+//! `Link`. A disabled target, an empty intersection, or a target that allows
+//! nothing negotiates no effect (`Option::None`), and a drop with no effect is
+//! rejected by the session.
+
+import effect
+import target
+
+/// The effects a drag source can offer.
+export struct DragCapabilities:
+    effects: [effect::DropEffect]
+
+/// Normalize a capability set: unavailable effects and duplicates removed.
+export fn drag_capabilities(effects: [effect::DropEffect]) -> DragCapabilities:
+    let available = effect::available_effects(effects)
+    DragCapabilities { effects: available }
+
+/// The common desktop source: copy, move, and link.
+export fn standard_capabilities() -> DragCapabilities:
+    let effects = effect::standard_effects()
+    DragCapabilities { effects: effects }
+
+/// Nothing but a copy source.
+export fn copy_capabilities() -> DragCapabilities:
+    let effects = [effect::Copy]
+    DragCapabilities { effects: effects }
+
+/// Whether the source capability set can offer an effect.
+export fn capabilities_support(caps: DragCapabilities, candidate: effect::DropEffect) -> Bool:
+    effect::effect_list_contains(caps.effects, candidate)
+
+/// First allowed intersection in `Copy > Move > Link` order.
+export fn negotiate_effect(
+    value: target::DragTarget,
+    available: [effect::DropEffect],
+) -> Option<effect::DropEffect>:
+    if value.disabled:
+        None
+    else:
+        if effect::effect_list_contains(available, effect::Copy) && target::target_allows(value, effect::Copy):
+            Some(effect::Copy)
+        else:
+            if effect::effect_list_contains(available, effect::Move) && target::target_allows(value, effect::Move):
+                Some(effect::Move)
+            else:
+                if effect::effect_list_contains(available, effect::Link) && target::target_allows(value, effect::Link):
+                    Some(effect::Link)
+                else:
+                    None
+
+/// [`negotiate_effect`] against a capability set.
+export fn negotiate_for_capabilities(
+    value: target::DragTarget,
+    caps: DragCapabilities,
+) -> Option<effect::DropEffect>:
+    negotiate_effect(value, caps.effects)
+
+/// `effects:copy,move` or `effects:none`.
+export fn drag_capabilities_describe(caps: DragCapabilities) -> String:
+    let names = effect::describe_effects(caps.effects)
+    "effects:" + names

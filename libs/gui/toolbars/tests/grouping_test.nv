@@ -1,0 +1,84 @@
+//! Grouping contract: adjacent items in one group form one atomic run, and
+//! overflow never splits a group.
+
+import item
+import layout
+import toolbar
+
+fn expect_item(value: Result<item::ToolbarItem, String>) -> item::ToolbarItem:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected item: {e}")
+
+fn expect_toolbar(value: Result<toolbar::Toolbar, String>) -> toolbar::Toolbar:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected toolbar: {e}")
+
+fn expect_layout(value: Result<layout::ToolbarLayout, String>) -> layout::ToolbarLayout:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected layout: {e}")
+
+fn grouped() -> toolbar::Toolbar:
+    var bar = toolbar::empty_toolbar()
+    bar = expect_toolbar(toolbar::add_item(bar, expect_item(item::toolbar_button("cut", "Cut", "edit"))))
+    bar = expect_toolbar(toolbar::add_item(bar, expect_item(item::toolbar_button("copy", "Copy", "edit"))))
+    bar = expect_toolbar(toolbar::add_item(bar, expect_item(item::toolbar_separator("rule", "edit"))))
+    bar = expect_toolbar(toolbar::add_item(bar, expect_item(item::toolbar_button("zoom", "Zoom", ""))))
+    bar = expect_toolbar(toolbar::add_item(bar, expect_item(item::toolbar_button("fit", "Fit", ""))))
+    bar = expect_toolbar(toolbar::add_item(bar, expect_item(item::toolbar_toggle("bold", "Bold", "format"))))
+    bar = expect_toolbar(toolbar::add_item(bar, expect_item(item::toolbar_toggle("italic", "Italic", "format"))))
+    bar
+
+main():
+    // Adjacent same-group items form one run; ungrouped items stand alone.
+    let runs = layout::group_runs(grouped())
+    assert(runs.length == 4, "four runs")
+    assert(runs[0].group == "edit", "first group")
+    assert(runs[0].ids.length == 3, "edit run size")
+    assert(runs[1].group == "", "ungrouped run")
+    assert(runs[1].ids.length == 1, "ungrouped is singleton")
+    assert(runs[2].ids.length == 1, "second ungrouped is singleton")
+    assert(runs[3].group == "format", "last group")
+    assert(runs[3].ids.length == 2, "format run size")
+
+    // A group name that reappears after another group starts a new run.
+    var repeated = toolbar::empty_toolbar()
+    repeated = expect_toolbar(toolbar::add_item(repeated, expect_item(item::toolbar_button("a", "A", "g"))))
+    repeated = expect_toolbar(toolbar::add_item(repeated, expect_item(item::toolbar_button("b", "B", "h"))))
+    repeated = expect_toolbar(toolbar::add_item(repeated, expect_item(item::toolbar_button("c", "C", "g"))))
+    let split = layout::group_runs(repeated)
+    assert(split.length == 3, "non-adjacent group splits")
+
+    // Exact fit is not overflow: seven items in seven slots.
+    let exact = expect_layout(layout::layout(grouped(), 70, 10))
+    assert(!exact.has_overflow, "exact fit has no overflow")
+    assert(exact.overflowed.length == 0, "exact fit hides nothing")
+    assert(exact.visible.length == 7, "exact fit shows everything")
+    assert(exact.visible[6] == "italic", "exact fit keeps order")
+
+    // A group that does not fit moves to overflow whole, and everything after
+    // it overflows too: the visible row is always a prefix, never a reordered
+    // selection.
+    let tight = expect_layout(layout::layout(grouped(), 20, 10))
+    assert(tight.has_overflow, "two slots overflow seven items")
+    assert(tight.visible.length == 1, "only the indicator fits")
+    assert(tight.visible[0] == "more", "indicator is last")
+    assert(tight.overflowed.length == 7, "everything overflows after the first miss")
+    assert(tight.overflowed[0] == "cut", "first overflowed")
+    assert(tight.overflowed[2] == "rule", "separator follows its group")
+
+    // Two-item group fits exactly in the usable slots; the next group does not.
+    var boundary = toolbar::empty_toolbar()
+    boundary = expect_toolbar(toolbar::add_item(boundary, expect_item(item::toolbar_button("g1", "G1", "g"))))
+    boundary = expect_toolbar(toolbar::add_item(boundary, expect_item(item::toolbar_button("g2", "G2", "g"))))
+    boundary = expect_toolbar(toolbar::add_item(boundary, expect_item(item::toolbar_button("x", "X", "h"))))
+    boundary = expect_toolbar(toolbar::add_item(boundary, expect_item(item::toolbar_button("y", "Y", "h"))))
+    let split_layout = expect_layout(layout::layout(boundary, 30, 10))
+    assert(split_layout.has_overflow, "boundary overflows")
+    assert(split_layout.visible[0] == "g1", "group fits")
+    assert(split_layout.visible[1] == "g2", "group stays whole")
+    assert(split_layout.visible[2] == "more", "indicator after the fitting group")
+    assert(split_layout.overflowed[0] == "x", "next group overflows whole")
+    assert(split_layout.overflowed[1] == "y", "next group stays whole")

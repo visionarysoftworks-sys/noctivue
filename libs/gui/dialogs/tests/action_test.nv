@@ -1,0 +1,56 @@
+//! Dialog actions: validation, canonical kinds, equality, and description.
+
+import action
+
+fn expect_action(result: Result<action::DialogAction, String>) -> action::DialogAction:
+    match result:
+        Ok(entry): entry
+        Err(e): panic("expected action: {e}")
+
+main():
+    let ok = expect_action(action::dialog_action("ok", "OK", "primary", true))
+    assert(ok.id == "ok", "id kept")
+    assert(ok.label == "OK", "label kept")
+    assert(ok.kind == "primary", "kind kept")
+    assert(ok.enabled, "enabled kept")
+
+    // Rejected input names the problem.
+    match action::dialog_action("", "OK", "primary", true):
+        Ok(_): panic("empty id must fail")
+        Err(e): assert(e == "dialog action id must not be empty", "empty id message")
+    match action::dialog_action("ok", "", "primary", true):
+        Ok(_): panic("empty label must fail")
+        Err(e): assert(e == "dialog action label must not be empty", "empty label message")
+    match action::dialog_action("ok", "OK", "fancy", true):
+        Ok(_): panic("unknown kind must fail")
+        Err(e): assert(e == "dialog action kind must be `primary`, `secondary`, or `destructive`", "kind message")
+
+    // Canonical kind helpers.
+    assert(action::is_action_kind("primary"), "primary is canonical")
+    assert(action::is_action_kind("secondary"), "secondary is canonical")
+    assert(action::is_action_kind("destructive"), "destructive is canonical")
+    assert(!action::is_action_kind("fancy"), "fancy is not canonical")
+    assert(action::action_kind_name("secondary") == "secondary", "known kind name")
+    assert(action::action_kind_name("fancy") == "unknown", "unknown kind name")
+    assert(action::action_kinds().length == 3, "three canonical kinds")
+
+    // Convenience constructors are enabled.
+    let yes = expect_action(action::primary_action("yes", "Yes"))
+    assert(yes.enabled && yes.kind == "primary", "primary constructor")
+    let maybe = expect_action(action::secondary_action("maybe", "Maybe"))
+    assert(maybe.enabled && maybe.kind == "secondary", "secondary constructor")
+    let no = expect_action(action::destructive_action("no", "No"))
+    assert(no.enabled && no.kind == "destructive", "destructive constructor")
+
+    // Hand-built actions are re-validated.
+    let hand = action::DialogAction { id: "x", label: "X", kind: "destructive", enabled: false }
+    let checked = expect_action(action::validate_action(hand))
+    assert(!checked.enabled, "disabled kept")
+
+    // Equality covers every field; description is stable.
+    let same = expect_action(action::dialog_action("ok", "OK", "primary", true))
+    let changed = expect_action(action::dialog_action("ok", "OK", "primary", false))
+    assert(action::action_eq(ok, same), "equal actions")
+    assert(!action::action_eq(ok, changed), "enabled differs")
+    assert(action::describe_action(ok) == "ok(primary,enabled)", "enabled description")
+    assert(action::describe_action(changed) == "ok(primary,disabled)", "disabled description")

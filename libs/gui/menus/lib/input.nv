@@ -1,0 +1,122 @@
+//! Keyboard adapter for the menu state machine.
+//!
+//! [`handle_key`] maps normalized `gui_event_routing` key events onto menu
+//! transitions and returns the new menu. [`handle_key_event`] is the richer
+//! form: it also reports the [`menu::MenuEvent`] raised by the key, if any.
+//!
+//! Mapping (key-down and key-repeat only; key-up is ignored):
+//!
+//! - Up / Down: previous / next focusable entry, wrapping;
+//! - Home / End: first / last focusable entry;
+//! - Right: activate the active entry (open its submenu);
+//! - Left: close the innermost submenu;
+//! - Enter / Space: activate the active entry;
+//! - Escape: close the innermost submenu, or dismiss the menu at the root;
+//! - Tab / Shift+Tab: next / previous, reusing the focus package's traversal
+//!   direction;
+//! - anything else: unchanged.
+//!
+//! Non-keyboard events are ignored. Entering an already-open submenu toggles
+//! it closed, and invoking a leaf item dismisses the menu; read
+//! `menu.active_id` before the key (or use [`handle_key_event`]) to learn what
+//! was invoked.
+
+import gui_event_routing::event
+import gui_focus_management::traversal
+import menu
+
+/// The menu after a key plus the event the key raised, if any.
+export struct KeyOutcome:
+    menu: menu::Menu
+    outcome: Option<menu::MenuEvent>
+
+/// An outcome with no reported event.
+export fn key_outcome(current: menu::Menu) -> KeyOutcome:
+    KeyOutcome { menu: current, outcome: None }
+
+fn reported(current: menu::Menu, value: menu::MenuEvent) -> KeyOutcome:
+    KeyOutcome { menu: current, outcome: Some(value) }
+
+fn is_activation_key(key: String) -> Bool:
+    key == "Enter" || key == "Space" || key == " "
+
+fn tab_direction(event_value: event::Event) -> String:
+    match traversal::traversal_direction(event_value):
+        None: ""
+        Some(direction): traversal::direction_name(direction)
+
+/// Handle one normalized event, reporting the menu event it raised. See the
+/// module documentation for the key mapping.
+export fn handle_key_event(current: menu::Menu, event_value: event::Event) -> Result<KeyOutcome, String>:
+    let direction = tab_direction(event_value)
+    if direction == "forward":
+        Ok(key_outcome(menu::navigate_next(current)))
+    else:
+        if direction == "backward":
+            Ok(key_outcome(menu::navigate_previous(current)))
+        else:
+            match event::key_payload(event_value):
+                None: Ok(key_outcome(current))
+                Some(key):
+                    if event::key_action_name(key.action) == "up":
+                        Ok(key_outcome(current))
+                    else:
+                        handle_key_name(current, key.key)
+
+fn activate_active(current: menu::Menu) -> Result<KeyOutcome, String>:
+    if current.active_id == "":
+        Ok(key_outcome(current))
+    else:
+        match menu::activate(current, current.active_id):
+            Err(e): Err(e)
+            Ok(outcome):
+                match menu::apply_event(current, outcome):
+                    Err(e): Err(e)
+                    Ok(next): Ok(reported(next, outcome))
+
+fn leave_level(current: menu::Menu) -> KeyOutcome:
+    if current.path.length == 0:
+        key_outcome(current)
+    else:
+        reported(menu::navigate_out(current), menu::Closed)
+
+fn escape(current: menu::Menu) -> KeyOutcome:
+    if current.path.length == 0:
+        reported(menu::close_menu(current), menu::Closed)
+    else:
+        reported(menu::navigate_out(current), menu::Closed)
+
+/// Handle one already-decoded key name. This is the adapter for callers that
+/// normalize input themselves; see [`handle_key_event`] for the mapping.
+export fn handle_key_name(current: menu::Menu, key: String) -> Result<KeyOutcome, String>:
+    if key == "Up":
+        Ok(key_outcome(menu::navigate_previous(current)))
+    else:
+        if key == "Down":
+            Ok(key_outcome(menu::navigate_next(current)))
+        else:
+            if key == "Home":
+                Ok(key_outcome(menu::navigate_first(current)))
+            else:
+                if key == "End":
+                    Ok(key_outcome(menu::navigate_last(current)))
+                else:
+                    if key == "Right":
+                        activate_active(current)
+                    else:
+                        if key == "Left":
+                            Ok(leave_level(current))
+                        else:
+                            if is_activation_key(key):
+                                activate_active(current)
+                            else:
+                                if key == "Escape":
+                                    Ok(escape(current))
+                                else:
+                                    Ok(key_outcome(current))
+
+/// Handle one normalized event and return the resulting menu.
+export fn handle_key(current: menu::Menu, event_value: event::Event) -> Result<menu::Menu, String>:
+    match handle_key_event(current, event_value):
+        Err(e): Err(e)
+        Ok(result): Ok(result.menu)

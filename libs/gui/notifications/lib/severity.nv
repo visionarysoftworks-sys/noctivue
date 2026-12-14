@@ -1,0 +1,68 @@
+//! Notification severity levels.
+//!
+//! Severity is a total order used for display and for capacity eviction:
+//! `Info` < `Success` < `Warning` < `Error`. Names are stable lowercase
+//! strings and [`severity_from_name`] round-trips them. The enum is plain
+//! data: no renderer, color, or icon is assumed here.
+
+export enum Severity:
+    Info()
+    Success()
+    Warning()
+    Error()
+
+/// Every severity, from least to most urgent.
+export fn all_severities() -> [Severity]:
+    [Info, Success, Warning, Error]
+
+/// Stable lowercase name: `info`, `success`, `warning`, `error`.
+export fn severity_name(value: Severity) -> String:
+    match value:
+        Info: "info"
+        Success: "success"
+        Warning: "warning"
+        Error: "error"
+
+/// Human-readable label for announcements and logs: `Information`,
+/// `Success`, `Warning`, `Error`.
+export fn severity_label(value: Severity) -> String:
+    match value:
+        Info: "Information"
+        Success: "Success"
+        Warning: "Warning"
+        Error: "Error"
+
+/// Order rank: `Info` 0, `Success` 1, `Warning` 2, `Error` 3. Higher is more
+/// urgent.
+export fn severity_rank(value: Severity) -> Int:
+    match value:
+        Info: 0
+        Success: 1
+        Warning: 2
+        Error: 3
+
+/// Parse a name produced by [`severity_name`]; unknown names are an error.
+export fn severity_from_name(name: String) -> Result<Severity, String>:
+    if name == "info":
+        Ok(Info)
+    else:
+        if name == "success":
+            Ok(Success)
+        else:
+            if name == "warning":
+                Ok(Warning)
+            else:
+                if name == "error":
+                    Ok(Error)
+                else:
+                    Err("unknown notification severity `{name}`")
+
+/// True when `value` is at least as urgent as `other`.
+export fn severity_at_least(value: Severity, other: Severity) -> Bool:
+    severity_rank(value) >= severity_rank(other)
+
+/// Warning and Error are urgent; Info and Success are not.
+export fn severity_is_urgent(value: Severity) -> Bool:
+    severity_rank(value) >= 2
+
+export *

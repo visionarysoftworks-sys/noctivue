@@ -1,0 +1,67 @@
+//! Minimal docking layout: build an IDE-like frame, project its regions,
+//! hit-test a pointer, resize a splitter, and round-trip the saved state.
+//!
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import gui_event_routing::event
+import hit
+import layout
+import node
+import ratio
+import regions
+import serialize
+import side
+import summary
+import tabs
+
+fn panel(id: String, side_value: side::DockSide, split: Int, minimum: Int, names: [String]) -> node::DockNode:
+    match node::dock_node(id, side_value, split, minimum, true, names, 0):
+        Ok(value): value
+        Err(e): panic("panel {id}: {e}")
+
+fn expect_layout(result: Result<layout::DockLayout, String>) -> layout::DockLayout:
+    match result:
+        Ok(value): value
+        Err(e): panic("layout: {e}")
+
+fn expect_regions(result: Result<[regions::DockRegion], String>) -> [regions::DockRegion]:
+    match result:
+        Ok(value): value
+        Err(e): panic("regions: {e}")
+
+fn expect_int(result: Result<Int, String>) -> Int:
+    match result:
+        Ok(value): value
+        Err(e): panic("int: {e}")
+
+fn main():
+    var dock = layout::empty_layout()
+    dock = expect_layout(layout::add_node(dock, panel("explorer", side::Left, 220, 120, ["Files", "Search"])))
+    dock = expect_layout(layout::add_node(dock, panel("terminal", side::Bottom, 250, 80, ["Terminal", "Problems"])))
+    dock = expect_layout(layout::add_node(dock, panel("inspector", side::Right, 180, 100, ["Inspector"])))
+    dock = expect_layout(layout::add_node(dock, panel("editor", side::Center, 500, 200, ["main.nv", "lib.nv"])))
+    dock = expect_layout(tabs::activate_tab(dock, "editor", 1))
+
+    println(summary::describe(dock))
+
+    let placed = expect_regions(regions::regions(dock, 960, 640))
+    for region in placed:
+        println("region {region.node_id}: {region.x},{region.y} {region.width}x{region.height}")
+
+    let pointer = event::pointer_pressed(20, 20, event::Primary)
+    match hit::pointer_node(pointer, dock, 960, 640):
+        Ok(target):
+            match target:
+                Some(id): println("pointer hits {id}")
+                None: println("pointer hits nothing")
+        Err(e): panic(e)
+
+    let resized = expect_layout(ratio::resize_by(dock, side::Left, 0 - 40, 960))
+    let left_total = expect_int(ratio::side_ratio_total(resized, side::Left))
+    println("left per-mille after resize: {left_total}")
+
+    let saved = serialize::serialize(resized)
+    println("serialized:")
+    println(saved)
+    let restored = expect_layout(serialize::deserialize(saved))
+    println(summary::describe(restored))

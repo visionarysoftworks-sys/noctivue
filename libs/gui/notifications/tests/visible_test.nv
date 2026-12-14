@@ -1,0 +1,56 @@
+//! Display-order contract: severity descending, then id ascending.
+
+import notification
+import queue
+import severity
+
+fn toast(level: severity::Severity, title: String, created_ms: Int) -> notification::Notification:
+    let value = notification::Notification {
+        id: 0,
+        severity: level,
+        title: title,
+        message: "",
+        timeout_ms: 1000,
+        created_ms: created_ms,
+        actions: [],
+    }
+    value
+
+fn empty(capacity: Int) -> queue::NotificationQueue:
+    match queue::empty_queue(capacity):
+        Ok(value): value
+        Err(error): panic("empty queue: {error}")
+
+fn enqueue(value: queue::NotificationQueue, item: notification::Notification) -> queue::NotificationQueue:
+    match queue::push(value, item):
+        Ok(next): next
+        Err(error): panic("push: {error}")
+
+fn titles(value: queue::NotificationQueue) -> [String]:
+    var out: [String] = []
+    for item in queue::visible(value):
+        out = list_append_builtin(out, item.title)
+    out
+
+main():
+    var q = empty(5)
+    q = enqueue(q, toast(severity::Info, "info", 0))
+    q = enqueue(q, toast(severity::Error, "error", 0))
+    q = enqueue(q, toast(severity::Warning, "warning", 0))
+    q = enqueue(q, toast(severity::Success, "success", 0))
+    let ordered = titles(q)
+    assert(ordered.length == 4, "four visible")
+    assert(ordered[0] == "error", "error first")
+    assert(ordered[1] == "warning", "warning second")
+    assert(ordered[2] == "success", "success third")
+    assert(ordered[3] == "info", "info last")
+
+    var ties = empty(5)
+    ties = enqueue(ties, toast(severity::Info, "first", 500))
+    ties = enqueue(ties, toast(severity::Info, "second", 100))
+    let tie_titles = titles(ties)
+    assert(tie_titles[0] == "first", "earlier id first despite later creation")
+    assert(tie_titles[1] == "second", "later id second")
+
+    let blank = empty(2)
+    assert(titles(blank).length == 0, "empty queue has nothing visible")

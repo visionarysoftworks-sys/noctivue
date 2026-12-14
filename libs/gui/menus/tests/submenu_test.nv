@@ -1,0 +1,111 @@
+//! Submenu navigation: entering, nesting, leaving, and the failure cases.
+
+import item
+import menu
+
+fn sample() -> [item::MenuItem]:
+    let deep: [item::MenuItem] = [item::item("deep-1", "Deep 1")]
+    let tools_children: [item::MenuItem] = [
+        item::item("alpha", "Alpha"),
+        item::submenu_item("more", "More", deep),
+        item::item("beta", "Beta"),
+    ]
+    let locked_children: [item::MenuItem] = [item::item("x", "X")]
+    [
+        item::item("new", "New"),
+        item::submenu_item("tools", "Tools", tools_children),
+        item::with_enabled(item::submenu_item("locked", "Locked", locked_children), false),
+    ]
+
+fn sample_menu() -> menu::Menu:
+    match menu::with_items(sample()):
+        Ok(value): value
+        Err(e): panic("sample menu: {e}")
+
+fn expect_menu(result: Result<menu::Menu, String>) -> menu::Menu:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected menu: {e}")
+
+fn expect_error(result: Result<menu::Menu, String>) -> String:
+    match result:
+        Ok(_): panic("expected a menu error")
+        Err(e): e
+
+fn active(value: menu::Menu) -> String:
+    if value.active_id == "":
+        "none"
+    else:
+        value.active_id
+
+fn main():
+    // Enter the tools submenu from the root.
+    var current = menu::open_menu(sample_menu())
+    assert(active(current) == "new", "open selects the first focusable")
+    current = menu::navigate_next(current)
+    assert(active(current) == "tools", "tools is next")
+    current = expect_menu(menu::navigate_into(current))
+    assert(menu::depth(current) == 1, "one submenu open")
+    assert(menu::path_key(current) == "tools", "path key")
+    assert(menu::path_contains(current, "tools"), "path contains tools")
+    assert(!menu::path_contains(current, "more"), "path does not contain more")
+    assert(active(current) == "alpha", "first child is active")
+
+    // A nested submenu opens on top and leaves back to its parent entry.
+    current = menu::navigate_next(current)
+    assert(active(current) == "more", "more is next")
+    current = expect_menu(menu::navigate_into(current))
+    assert(menu::depth(current) == 2, "two submenus open")
+    assert(menu::path_key(current) == "tools/more", "nested path key")
+    assert(active(current) == "deep-1", "deep child is active")
+    current = menu::navigate_out(current)
+    assert(menu::depth(current) == 1, "nested submenu closed")
+    assert(active(current) == "more", "parent entry restored")
+    current = menu::navigate_out(current)
+    assert(menu::depth(current) == 0, "all submenus closed")
+    assert(active(current) == "tools", "root entry restored")
+    current = menu::navigate_out(current)
+    assert(menu::depth(current) == 0, "leaving the root is a no-op")
+    assert(active(current) == "tools", "root active is unchanged")
+
+    // Reopening the menu returns to the root level; closing clears everything.
+    current = expect_menu(menu::navigate_into(menu::navigate_next(menu::open_menu(sample_menu()))))
+    assert(menu::depth(current) == 1, "reentered submenu")
+    let reopened = menu::open_menu(current)
+    assert(menu::depth(reopened) == 0, "open_menu returns to the root")
+    assert(reopened.open, "open_menu opens")
+    let closed = menu::close_menu(reopened)
+    assert(!closed.open, "close_menu closes")
+    assert(active(closed) == "none", "close_menu clears active")
+    assert(menu::depth(closed) == 0, "close_menu clears the path")
+
+    // Impossible entries are rejected with a specific message.
+    let idle = sample_menu()
+    assert(
+        expect_error(menu::navigate_into(idle)) == "cannot open a submenu without an active menu item",
+        "no active item",
+    )
+    assert(
+        expect_error(menu::navigate_into(menu::navigate_first(idle))) == "active menu item `new` is not a submenu",
+        "not a submenu",
+    )
+    let locked = menu::Menu { items: sample(), open: true, active_id: "locked", path: [] }
+    assert(
+        expect_error(menu::navigate_into(locked)) == "menu item `locked` is disabled",
+        "disabled submenu",
+    )
+
+    // A hand-built submenu with no children fails closed.
+    let empty_children: [item::MenuItem] = [item::submenu_item("empty", "Empty", [])]
+    let broken = menu::Menu { items: empty_children, open: true, active_id: "empty", path: [] }
+    assert(
+        expect_error(menu::navigate_into(broken)) == "menu submenu `empty` has no children",
+        "submenu without children",
+    )
+
+    // A nested id is not addressable from the root level.
+    let root = sample_menu()
+    assert(
+        expect_error(menu::set_active(root, "alpha")) == "no menu item `alpha` at the current level",
+        "nested id at the root",
+    )

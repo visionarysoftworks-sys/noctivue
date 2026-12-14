@@ -1,0 +1,164 @@
+//! Ratio contract: renormalization, minimums, splitter clamping, overflow.
+
+import gui_layout_constraints::arithmetic as arithmetic
+import layout
+import node
+import ratio
+import side
+
+fn make(id: String, side_value: side::DockSide, split: Int, minimum: Int) -> node::DockNode:
+    match node::dock_node(id, side_value, split, minimum, true, ["tab"], 0):
+        Ok(value): value
+        Err(e): panic("expected node: {e}")
+
+fn hidden(id: String, side_value: side::DockSide, split: Int) -> node::DockNode:
+    match node::dock_node(id, side_value, split, 0, false, ["tab"], 0):
+        Ok(value): value
+        Err(e): panic("expected node: {e}")
+
+fn expect_layout(result: Result<layout::DockLayout, String>) -> layout::DockLayout:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected layout: {e}")
+
+fn expect_layout_err(result: Result<layout::DockLayout, String>, label: String):
+    match result:
+        Ok(_): panic("{label}: expected an error")
+        Err(e): assert(e.length > 0, "{label}: error message")
+
+fn expect_int(result: Result<Int, String>) -> Int:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected int: {e}")
+
+fn ratio_of(value: layout::DockLayout, id: String) -> Int:
+    match layout::find_node(value, id):
+        Some(entry): entry.ratio
+        None: panic("missing node {id}")
+
+fn total_of(value: layout::DockLayout, side_value: side::DockSide) -> Int:
+    expect_int(ratio::side_ratio_total(value, side_value))
+
+fn pair() -> layout::DockLayout:
+    let empty = layout::empty_layout()
+    let first = make("a", side::Left, 300, 0)
+    let with_a = expect_layout(layout::add_node(empty, first))
+    let second = make("b", side::Left, 300, 0)
+    expect_layout(layout::add_node(with_a, second))
+
+main():
+    let base = pair()
+    assert(total_of(base, side::Left) == 600, "initial total")
+    assert(total_of(base, side::Right) == 0, "empty side total")
+
+    let normalized = expect_layout(ratio::set_ratio(base, "a", 400, 0))
+    assert(ratio_of(normalized, "a") == 400, "target ratio")
+    assert(ratio_of(normalized, "b") == 600, "sibling absorbs the rest")
+    assert(total_of(normalized, side::Left) == 1000, "side totals 1000")
+
+    // Deterministic largest remainder across equal siblings.
+    let empty = layout::empty_layout()
+    let one = expect_layout(layout::add_node(empty, make("a", side::Left, 1, 0)))
+    let two = expect_layout(layout::add_node(one, make("b", side::Left, 1, 0)))
+    let three = expect_layout(layout::add_node(two, make("c", side::Left, 1, 0)))
+    let split = expect_layout(ratio::set_ratio(three, "a", 500, 0))
+    assert(ratio_of(split, "a") == 500, "target 500")
+    assert(ratio_of(split, "b") == 250, "first sibling 250")
+    assert(ratio_of(split, "c") == 250, "second sibling 250")
+
+    // A sibling minimum is honored when an axis extent is known.
+    let empty = layout::empty_layout()
+    let small = expect_layout(layout::add_node(empty, make("a", side::Left, 300, 0)))
+    let big = expect_layout(layout::add_node(small, make("b", side::Left, 300, 500)))
+    let floored = expect_layout(ratio::set_ratio(big, "a", 100, 1000))
+    assert(ratio_of(floored, "a") == 100, "target kept")
+    assert(ratio_of(floored, "b") == 900, "sibling keeps its minimum")
+
+    // Without an available extent the pixel floor is not applied.
+    let unfloored = expect_layout(ratio::set_ratio(big, "a", 400, 0))
+    assert(ratio_of(unfloored, "b") == 600, "no pixel floor without an extent")
+
+    // The target itself is raised to its own minimum.
+    let empty = layout::empty_layout()
+    let guarded = expect_layout(layout::add_node(empty, make("a", side::Left, 300, 200)))
+    let raised = expect_layout(layout::add_node(guarded, make("b", side::Left, 300, 0)))
+    let clamped_target = expect_layout(ratio::set_ratio(raised, "a", 50, 1000))
+    assert(ratio_of(clamped_target, "a") == 200, "target minimum wins")
+    assert(ratio_of(clamped_target, "b") == 800, "sibling gets the rest")
+
+    // Impossible floors are an error.
+    let empty = layout::empty_layout()
+    let greedy = expect_layout(layout::add_node(empty, make("a", side::Left, 300, 0)))
+    let huge = expect_layout(layout::add_node(greedy, make("b", side::Left, 300, 1000)))
+    expect_layout_err(ratio::set_ratio(huge, "a", 100, 1000), "floors cannot fit")
+
+    // A lone node keeps the requested ratio.
+    let empty = layout::empty_layout()
+    let lone = expect_layout(layout::add_node(empty, make("a", side::Left, 300, 0)))
+    let lone_set = expect_layout(ratio::set_ratio(lone, "a", 250, 1000))
+    assert(ratio_of(lone_set, "a") == 250, "lone node keeps its ratio")
+
+    expect_layout_err(ratio::set_ratio(base, "a", 1001, 0), "ratio above range")
+    expect_layout_err(ratio::set_ratio(base, "a", 0 - 1, 0), "negative ratio")
+    expect_layout_err(ratio::set_ratio(base, "a", 100, 0 - 1), "negative available")
+    expect_layout_err(ratio::set_ratio(base, "ghost", 100, 0), "missing node")
+
+    // Resizing clamps to minimum extents.
+    let empty = layout::empty_layout()
+    let left = expect_layout(layout::add_node(empty, make("a", side::Left, 500, 100)))
+    let right = expect_layout(layout::add_node(left, make("b", side::Left, 500, 100)))
+    let squeezed = expect_layout(ratio::resize_by(right, side::Left, 0 - 900, 1000))
+    assert(total_of(squeezed, side::Left) == 200, "clamped total")
+    assert(ratio_of(squeezed, "a") == 100, "first minimum")
+    assert(ratio_of(squeezed, "b") == 100, "second minimum")
+
+    // Growing redistributes the free space by ratio.
+    let grown = expect_layout(ratio::resize_by(squeezed, side::Left, 100, 1000))
+    assert(total_of(grown, side::Left) == 300, "grown total")
+    assert(ratio_of(grown, "a") == 150, "first grows")
+    assert(ratio_of(grown, "b") == 150, "second grows")
+
+    // The opposite side caps growth.
+    let empty = layout::empty_layout()
+    let left = expect_layout(layout::add_node(empty, make("a", side::Left, 500, 0)))
+    let right = expect_layout(layout::add_node(left, make("r", side::Right, 400, 0)))
+    let capped = expect_layout(ratio::resize_by(right, side::Left, 500, 1000))
+    assert(total_of(capped, side::Left) == 600, "capped by right side")
+    assert(total_of(capped, side::Right) == 400, "right side untouched")
+
+    // Rescaling two weighted nodes is deterministic.
+    let empty = layout::empty_layout()
+    let heavy = expect_layout(layout::add_node(empty, make("a", side::Left, 600, 0)))
+    let light = expect_layout(layout::add_node(heavy, make("b", side::Left, 400, 0)))
+    let shrunk = expect_layout(ratio::resize_by(light, side::Left, 0 - 100, 1000))
+    assert(ratio_of(shrunk, "a") == 540, "600 of 900")
+    assert(ratio_of(shrunk, "b") == 360, "400 of 900")
+
+    // A fully collapsed side is legal when nothing has a minimum.
+    let empty = layout::empty_layout()
+    let only = expect_layout(layout::add_node(empty, make("a", side::Left, 300, 0)))
+    let collapsed = expect_layout(ratio::resize_by(only, side::Left, 0 - 500, 1000))
+    assert(total_of(collapsed, side::Left) == 0, "side collapses to zero")
+
+    // A zero delta leaves the layout unchanged.
+    let unchanged = expect_layout(ratio::resize_by(base, side::Left, 0, 1000))
+    assert(ratio_of(unchanged, "a") == 300, "zero delta keeps a")
+    assert(ratio_of(unchanged, "b") == 300, "zero delta keeps b")
+
+    expect_layout_err(ratio::resize_by(base, side::Center, 10, 1000), "center resize")
+    expect_layout_err(ratio::resize_by(base, side::Left, 10, 0), "zero available")
+    expect_layout_err(ratio::resize_by(base, side::Left, 10, 0 - 1), "negative available")
+
+    let empty = layout::empty_layout()
+    let no_side = expect_layout(layout::add_node(empty, make("c", side::Center, 500, 0)))
+    expect_layout_err(ratio::resize_by(no_side, side::Left, 10, 1000), "no nodes on side")
+
+    let empty = layout::empty_layout()
+    let invisible = expect_layout(layout::add_node(empty, hidden("a", side::Left, 500)))
+    expect_layout_err(ratio::resize_by(invisible, side::Left, 10, 1000), "hidden nodes do not count")
+
+    // Minimum extents that cannot be represented in per-mille overflow.
+    let maximum = arithmetic::max_int()
+    let empty = layout::empty_layout()
+    let oversized = expect_layout(layout::add_node(empty, make("a", side::Left, 500, maximum)))
+    expect_layout_err(ratio::resize_by(oversized, side::Left, 10, 1), "minimum ratio overflow")

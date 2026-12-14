@@ -1,0 +1,9 @@
+package:
+    name: gui_touch_gestures
+    version: 0.0.1
+    description: Normalized touch points and deterministic tap, long-press, pan, pinch, and cancellation recognizers for the Noctivue GUI feature libraries; no renderer assumptions.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue
+dependencies:
+    gui_widget_core: =0.0.2
+    gui_event_routing: =0.0.1

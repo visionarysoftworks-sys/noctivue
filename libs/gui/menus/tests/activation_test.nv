@@ -1,0 +1,81 @@
+//! Activation outcomes and applying them to the menu.
+
+import item
+import menu
+
+fn sample() -> [item::MenuItem]:
+    let recent: [item::MenuItem] = [
+        item::item("recent-1", "Recent 1"),
+        item::item("recent-2", "Recent 2"),
+    ]
+    [
+        item::item("new", "New"),
+        item::submenu_item("recent", "Recent", recent),
+        item::menu_entry("dash", "", item::Separator, false, false, []),
+        item::with_enabled(item::item("export", "Export"), false),
+    ]
+
+fn sample_menu() -> menu::Menu:
+    match menu::with_items(sample()):
+        Ok(value): value
+        Err(e): panic("sample menu: {e}")
+
+fn expect_event(result: Result<menu::MenuEvent, String>) -> String:
+    match result:
+        Ok(value): menu::menu_event_name(value)
+        Err(e): panic("expected event: {e}")
+
+fn expect_event_error(result: Result<menu::MenuEvent, String>) -> String:
+    match result:
+        Ok(_): panic("expected an activation error")
+        Err(e): e
+
+fn expect_menu(result: Result<menu::Menu, String>) -> menu::Menu:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected menu: {e}")
+
+fn main():
+    let base = sample_menu()
+
+    // A leaf item is invoked; a submenu opens; an empty id dismisses.
+    assert(expect_event(menu::activate(base, "new")) == "invoked:new", "invoke item")
+    assert(expect_event(menu::activate(base, "recent")) == "submenu-opened:recent", "open submenu")
+    assert(expect_event(menu::activate(base, "")) == "closed", "empty id dismisses")
+
+    // Separators, disabled entries, and unknown ids cannot activate.
+    assert(
+        expect_event_error(menu::activate(base, "dash")) == "menu separator `dash` cannot be activated",
+        "separator activation",
+    )
+    assert(
+        expect_event_error(menu::activate(base, "export")) == "menu item `export` is disabled",
+        "disabled activation",
+    )
+    assert(
+        expect_event_error(menu::activate(base, "missing")) == "no menu item `missing` at the current level",
+        "unknown activation",
+    )
+
+    // Applying an invoked event dismisses the menu.
+    var invoked = menu::open_menu(base)
+    invoked = expect_menu(menu::apply_event(invoked, menu::Invoked("new")))
+    assert(!invoked.open, "invocation dismisses")
+    assert(invoked.active_id == "", "invocation clears active")
+    assert(menu::depth(invoked) == 0, "invocation clears path")
+
+    // Applying a submenu event enters it, and a closed event leaves again.
+    var entered = menu::open_menu(base)
+    entered = expect_menu(menu::apply_event(entered, menu::SubmenuOpened("recent")))
+    assert(menu::depth(entered) == 1, "submenu event enters")
+    assert(entered.active_id == "recent-1", "first child active")
+    let left = expect_menu(menu::apply_event(entered, menu::Closed))
+    assert(menu::depth(left) == 0, "closed event leaves the submenu")
+    assert(left.active_id == "recent", "closed event restores the submenu entry")
+    let dismissed = expect_menu(menu::apply_event(left, menu::Closed))
+    assert(!dismissed.open, "closed event at the root dismisses")
+
+    // Event names are stable.
+    assert(menu::menu_event_name(menu::Invoked("x")) == "invoked:x", "invoked name")
+    assert(menu::menu_event_name(menu::SubmenuOpened("x")) == "submenu-opened:x", "submenu name")
+    assert(menu::menu_event_name(menu::Closed) == "closed", "closed name")

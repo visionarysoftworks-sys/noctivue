@@ -1,0 +1,39 @@
+//! Touch point contract: construction, movement, measurements, validation.
+
+import point
+
+fn expect_point(value: Result<point::TouchPoint, String>) -> point::TouchPoint:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected point: {e}")
+
+main():
+    let down = expect_point(point::touch_point(0, 10, 20, 100))
+    assert(down.id == 0, "id")
+    assert(down.x == 10 && down.y == 20, "position")
+    assert(down.start_x == 10 && down.start_y == 20, "start position")
+    assert(down.start_ms == 100 && down.current_ms == 100, "start time")
+    assert(point::point_duration_ms(down) == 0, "no duration yet")
+
+    let moved = expect_point(point::moved_point(down, 13, 24, 140))
+    assert(moved.x == 13 && moved.y == 24, "moved position")
+    assert(moved.start_x == 10 && moved.start_y == 20, "origin preserved")
+    assert(point::point_dx(moved) == 3, "dx")
+    assert(point::point_dy(moved) == 4, "dy")
+    assert(point::point_distance_squared(moved) == 25, "distance squared")
+    assert(point::point_distance(moved) == 5, "distance")
+    assert(point::point_duration_ms(moved) == 40, "duration")
+
+    let held = expect_point(point::held_point(moved, 200))
+    assert(held.x == 13 && held.y == 24, "hold keeps position")
+    assert(held.current_ms == 200, "hold advances time")
+
+    let first = expect_point(point::touch_point(0, 0, 0, 0))
+    let second = expect_point(point::touch_point(1, 30, 40, 0))
+    assert(point::points_distance_squared(first, second) == 2500, "pair distance")
+    assert(point::points_start_distance_squared(first, second) == 2500, "pair start distance")
+    assert(point::integer_sqrt(2500) == 50, "integer sqrt")
+    assert(point::integer_sqrt(0) == 0, "sqrt zero")
+
+    let described = point::point_describe(moved)
+    assert(described == "touch_point(id=0,at=13,24,start=10,20,t=100..140)", "describe")

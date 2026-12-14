@@ -1,0 +1,93 @@
+//! Serialization contract: exact format, round trip, escaping, corruption.
+
+import layout
+import node
+import serialize
+import side
+
+fn make(id: String, side_value: side::DockSide, split: Int, minimum: Int, shown: Bool, names: [String], active: Int) -> node::DockNode:
+    match node::dock_node(id, side_value, split, minimum, shown, names, active):
+        Ok(value): value
+        Err(e): panic("expected node: {e}")
+
+fn expect_layout(result: Result<layout::DockLayout, String>) -> layout::DockLayout:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected layout: {e}")
+
+fn expect_text(result: Result<layout::DockLayout, String>) -> layout::DockLayout:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected text to parse: {e}")
+
+fn expect_reject(text: String, label: String):
+    match serialize::deserialize(text):
+        Ok(_): panic("{label}: expected rejection")
+        Err(e): assert(e.length > 0, "{label}: rejection message")
+
+fn simple_layout() -> layout::DockLayout:
+    var value = layout::empty_layout()
+    value = expect_layout(layout::add_node(value, make("left", side::Left, 250, 10, true, ["one", "two"], 1)))
+    value = expect_layout(layout::add_node(value, make("center", side::Center, 750, 0, true, ["code"], 0)))
+    expect_layout(layout::focus_node(value, "left"))
+
+main():
+    let empty_text = serialize::serialize(layout::empty_layout())
+    assert(empty_text == "docking-v1\nfocused", "empty text is versioned")
+
+    let value = simple_layout()
+    let text = serialize::serialize(value)
+    let expected = "docking-v1\nfocused left\nnode center center 750 0 1 0 1 code\nnode left left 250 10 1 1 2 one two"
+    assert(text == expected, "exact canonical text")
+    assert(serialize::serialize(value) == text, "serialization is stable")
+
+    let restored = expect_text(serialize::deserialize(text))
+    assert(serialize::serialize(restored) == text, "round trip is exact")
+    assert(restored.focused == "left", "focus round trips")
+
+    // Escaping: spaces, backslashes, tabs and newlines survive a round trip.
+    var tricky = layout::empty_layout()
+    let special = make("a panel", side::Right, 100, 0, false, ["main view", "a\\b", "tab\tone", "line\nbreak"], 3)
+    tricky = expect_layout(layout::add_node(tricky, special))
+    let tricky_text = serialize::serialize(tricky)
+    assert(serialize::serialize(expect_text(serialize::deserialize(tricky_text))) == tricky_text, "escaped round trip")
+
+    // A missing focus is the bare record.
+    var unfocused = layout::empty_layout()
+    unfocused = expect_layout(layout::add_node(unfocused, make("solo", side::Top, 1, 0, true, ["t"], 0)))
+    unfocused = layout::clear_focus(unfocused)
+    let unfocused_text = serialize::serialize(unfocused)
+    match serialize::deserialize(unfocused_text):
+        Ok(parsed): assert(parsed.focused == "", "empty focus round trips")
+        Err(e): panic(e)
+
+    expect_reject("", "empty text")
+    expect_reject("docking-v1", "no focused line")
+    expect_reject("docking-v2\nfocused", "wrong version")
+    expect_reject("docking-v1\nnot-focused", "bad focused record")
+    expect_reject("docking-v1\nfocused a b", "focused record with two ids")
+    expect_reject("docking-v1\nfocused ghost\nnode a left 100 0 1 0 1 t", "focused id missing")
+    expect_reject("docking-v1\nfocused\nwidget a", "unknown record")
+    expect_reject("docking-v1\nfocused\nnode a middle 100 0 1 0 1 t", "unknown side")
+    expect_reject("docking-v1\nfocused\nnode a left 1x 0 1 0 1 t", "bad integer")
+    expect_reject("docking-v1\nfocused\nnode a left 0100 0 1 0 1 t", "leading zero")
+    expect_reject("docking-v1\nfocused\nnode a left 100 0 2 0 1 t", "bad visibility")
+    expect_reject("docking-v1\nfocused\nnode a left 100 0 1 0 2 t", "tab count mismatch")
+    expect_reject("docking-v1\nfocused\nnode a left 100 0 1 0 0", "no tabs")
+    expect_reject("docking-v1\nfocused\nnode a left 100 0 1 5 1 t", "active out of range")
+    expect_reject("docking-v1\nfocused\nnode a left -1 0 1 0 1 t", "negative ratio")
+    expect_reject("docking-v1\nfocused\nnode a\\q left 100 0 1 0 1 t", "bad escape")
+    expect_reject("docking-v1\nfocused\nnode  a left 100 0 1 0 1 t", "double space")
+    expect_reject("docking-v1\nfocused\nnode a left 100 0 1 0 1 t\n", "trailing newline")
+    expect_reject(
+        "docking-v1\nfocused\nnode b left 100 0 1 0 1 t\nnode a left 100 0 1 0 1 t",
+        "unsorted nodes",
+    )
+    expect_reject(
+        "docking-v1\nfocused\nnode a left 100 0 1 0 1 t\nnode a left 200 0 1 0 1 t",
+        "duplicate nodes",
+    )
+    expect_reject(
+        "docking-v1\nfocused\nnode a left 100 0 1 0 1 t t",
+        "extra tab token",
+    )

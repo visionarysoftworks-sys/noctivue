@@ -1,0 +1,27 @@
+//! Summary contract: one stable line, every field, empty focus as `-`.
+
+import layout
+import node
+import side
+import summary
+
+fn make(id: String, side_value: side::DockSide, split: Int, minimum: Int, shown: Bool, names: [String], active: Int) -> node::DockNode:
+    match node::dock_node(id, side_value, split, minimum, shown, names, active):
+        Ok(value): value
+        Err(e): panic("expected node: {e}")
+
+fn expect_layout(result: Result<layout::DockLayout, String>) -> layout::DockLayout:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected layout: {e}")
+
+main():
+    assert(summary::describe(layout::empty_layout()) == "docking nodes=0 focused=-", "empty summary")
+
+    var value = layout::empty_layout()
+    value = expect_layout(layout::add_node(value, make("a-left", side::Left, 250, 10, true, ["one", "two"], 1)))
+    value = expect_layout(layout::add_node(value, make("c-center", side::Center, 500, 0, false, ["code"], 0)))
+    let text = summary::describe(value)
+    let expected = "docking nodes=2 focused=a-left; left a-left ratio=250 min=10 visible tabs=one|two active=1; center c-center ratio=500 min=0 hidden tabs=code active=0"
+    assert(text == expected, "full summary")
+    assert(summary::describe(value) == text, "summary is stable")

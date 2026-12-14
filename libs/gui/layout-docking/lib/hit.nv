@@ -1,0 +1,44 @@
+//! Pointer hit testing for dock regions.
+//!
+//! This is the small adapter between normalized GUI events and the geometry
+//! projection: given a pointer event, a layout, and the available window size,
+//! it reports which dock node (if any) is under the pointer. Non-pointer
+//! events are not errors; they simply hit nothing.
+
+import gui_event_routing::event
+import layout
+import regions
+
+/// Region under the pointer, or `None` for a non-pointer event or empty space.
+export fn pointer_region(
+    event_value: event::Event,
+    entry_layout: layout::DockLayout,
+    available_width: Int,
+    available_height: Int,
+) -> Result<Option<regions::DockRegion>, String>:
+    match event::pointer_payload(event_value):
+        None:
+            let nothing: Option<regions::DockRegion> = None
+            Ok(nothing)
+        Some(pointer):
+            let placed = regions::regions(entry_layout, available_width, available_height)?
+            let hit = regions::region_at(placed, pointer.x, pointer.y)
+            Ok(hit)
+
+/// Dock node id under the pointer, or `None`.
+export fn pointer_node(
+    event_value: event::Event,
+    entry_layout: layout::DockLayout,
+    available_width: Int,
+    available_height: Int,
+) -> Result<Option<String>, String>:
+    match pointer_region(event_value, entry_layout, available_width, available_height):
+        Err(error): Err(error)
+        Ok(region):
+            match region:
+                None:
+                    let nothing: Option<String> = None
+                    Ok(nothing)
+                Some(value):
+                    let id = value.node_id
+                    Ok(Some(id))

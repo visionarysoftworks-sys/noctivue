@@ -1,0 +1,68 @@
+//! Targets: normalization, validation, capability checks, and description.
+
+import effect
+import target
+
+fn expect_target(value: Result<target::DragTarget, String>) -> target::DragTarget:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected target: {e}")
+
+main():
+    let widget = expect_target(target::make_target(
+        "canvas",
+        ["text/plain", "image/png", "text/plain"],
+        [effect::Move, effect::Copy, effect::Move],
+        false,
+    ))
+    assert(widget.accepted_kinds.length == 2, "duplicate kinds collapse")
+    assert(widget.allowed_effects.length == 2, "duplicate effects collapse")
+    assert(target::target_accepts(widget, "text/plain"), "accepts text")
+    assert(target::target_accepts(widget, "image/png"), "accepts image")
+    assert(!target::target_accepts(widget, "application/json"), "rejects json")
+    assert(!target::target_accepts(widget, ""), "rejects empty kind")
+    assert(target::target_allows(widget, effect::Copy), "allows copy")
+    assert(!target::target_allows(widget, effect::Link), "does not allow link")
+    assert(target::target_describe(widget) == "target(canvas accepts=text/plain,image/png effects=move,copy disabled=false)", "describe target")
+
+    // Invalid descriptors fail closed.
+    match target::make_target("", ["text/plain"], [effect::Copy], false):
+        Ok(_): panic("empty id must fail")
+        Err(_): assert(true, "empty id refused")
+    match target::make_target("t", [], [effect::Copy], false):
+        Ok(_): panic("no kinds must fail")
+        Err(_): assert(true, "no kinds refused")
+    match target::make_target("t", ["bad kind"], [effect::Copy], false):
+        Ok(_): panic("whitespace kind must fail")
+        Err(_): assert(true, "whitespace kind refused")
+    match target::make_target("t", ["text/plain"], [], false):
+        Ok(_): panic("no effects must fail")
+        Err(_): assert(true, "no effects refused")
+
+    // Hand-built duplicates are rejected, not silently repaired.
+    let repeated_kinds = target::DragTarget {
+        id: "t",
+        accepted_kinds: ["text/plain", "text/plain"],
+        allowed_effects: [effect::Copy],
+        disabled: false,
+    }
+    match target::validate_target(repeated_kinds):
+        Ok(_): panic("repeated kinds must fail")
+        Err(_): assert(true, "repeated kinds refused")
+    let repeated_effects = target::DragTarget {
+        id: "t",
+        accepted_kinds: ["text/plain"],
+        allowed_effects: [effect::Copy, effect::Copy],
+        disabled: false,
+    }
+    match target::validate_target(repeated_effects):
+        Ok(_): panic("repeated effects must fail")
+        Err(_): assert(true, "repeated effects refused")
+
+    // Disabled targets stay valid and stay describable.
+    let disabled = target::target_set_disabled(widget, true)
+    assert(disabled.disabled, "disabled flag set")
+    assert(target::target_accepts(disabled, "text/plain"), "disabled still accepts")
+    match target::validate_target(disabled):
+        Ok(_): assert(true, "disabled target is valid")
+        Err(e): panic("expected valid disabled target: {e}")

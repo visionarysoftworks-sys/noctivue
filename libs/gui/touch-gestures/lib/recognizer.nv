@@ -1,0 +1,526 @@
+//! Deterministic gesture recognition over normalized touch points.
+//!
+//! The recognizer is an explicit value, not a global: [`feed`] consumes a
+//! recognizer plus one touch sample and returns the advanced recognizer and the
+//! events produced by that sample. It never reads a clock or an input queue, so
+//! a recorded stream replays exactly.
+//!
+//! States are stable strings on the public struct:
+//!
+//! - `idle`: no contacts are tracked.
+//! - `pressed`: one contact is down and nothing is recognized yet.
+//! - `long_press`: a long press was emitted.
+//! - `pan_x`, `pan_y`, `pan_xy`: pan was emitted for the named planes.
+//! - `pinch`: two contacts are down and no pinch event was emitted yet.
+//! - `pinching`: a pinch event was emitted.
+//! - `multi`: a multi-touch gesture lost a contact; events are suppressed until
+//!   every contact ends.
+//!
+//! A cancel phase, a third contact, or a degenerate pinch baseline emits one
+//! cancelled event and clears the recognizer.
+
+import point
+import config
+import gesture
+import phase
+
+/// Explicit recognizer value: tracked contacts, thresholds, state label, and
+/// the gesture start time.
+export struct Recognizer:
+    points: [point::TouchPoint]
+    config: config::GestureConfig
+    state: String
+    start_ms: Int
+
+/// Advanced recognizer plus the events one sample produced.
+export struct RecognizerResult:
+    recognizer: Recognizer
+    events: [gesture::GestureEvent]
+
+/// At most two contacts are tracked: one drives tap/long-press/pan, two drive
+/// pinch. A third contact cancels the gesture instead of being ignored.
+export fn max_touch_points() -> Int:
+    2
+
+/// A fresh recognizer with the given thresholds.
+export fn new_recognizer(settings: config::GestureConfig) -> Recognizer:
+    let created = Recognizer {
+        points: [],
+        config: settings,
+        state: "idle",
+        start_ms: 0,
+    }
+    created
+
+/// A fresh recognizer with [`default_config`](config::default_config).
+export fn new_default_recognizer() -> Recognizer:
+    let settings = config::default_config()
+    new_recognizer(settings)
+
+/// Deep copy of a move-only recognizer (the points list is rebuilt).
+export fn recognizer_copy(recognizer: Recognizer) -> Recognizer:
+    var points: [point::TouchPoint] = []
+    for existing in recognizer.points:
+        points = list_append_builtin(points, existing)
+    let settings = recognizer.config
+    let state_text = recognizer.state
+    let start = recognizer.start_ms
+    let copied = Recognizer {
+        points: points,
+        config: settings,
+        state: state_text,
+        start_ms: start,
+    }
+    copied
+
+/// The current state label (see the module documentation).
+export fn recognizer_state_name(recognizer: Recognizer) -> String:
+    recognizer.state
+
+/// Number of contacts currently tracked.
+export fn recognizer_point_count(recognizer: Recognizer) -> Int:
+    recognizer.points.length
+
+/// True when no contact is tracked.
+export fn recognizer_is_idle(recognizer: Recognizer) -> Bool:
+    recognizer.points.length == 0
+
+/// True when at least one contact is tracked.
+export fn recognizer_is_active(recognizer: Recognizer) -> Bool:
+    recognizer.points.length > 0
+
+/// Stable summary for logs and exact test assertions.
+export fn describe(recognizer: Recognizer) -> String:
+    let state_text = recognizer.state
+    let count = recognizer.points.length
+    let start = recognizer.start_ms
+    let settings = config::config_describe(recognizer.config)
+    "recognizer(state=" + state_text + ",points=" + "{count}" + ",start_ms=" + "{start}" + ",config=" + settings + ")"
+
+/// Current span between the two tracked contacts, or `None` when the count is
+/// not exactly two.
+export fn pinch_span(recognizer: Recognizer) -> Option<Int>:
+    if recognizer.points.length != 2:
+        None
+    else:
+        let squared = point::points_distance_squared(recognizer.points[0], recognizer.points[1])
+        Some(point::integer_sqrt(squared))
+
+/// Live pinch scale in per-mille against the touch-down span (`1000` is
+/// unchanged), or `None` when the count is not two or the baseline is zero.
+export fn pinch_scale(recognizer: Recognizer) -> Option<Int>:
+    if recognizer.points.length != 2:
+        None
+    else:
+        let baseline_squared = point::points_start_distance_squared(recognizer.points[0], recognizer.points[1])
+        let baseline = point::integer_sqrt(baseline_squared)
+        if baseline == 0:
+            None
+        else:
+            let span_squared = point::points_distance_squared(recognizer.points[0], recognizer.points[1])
+            let span = point::integer_sqrt(span_squared)
+            Some(span * 1000 / baseline)
+
+fn idle_recognizer(settings: config::GestureConfig) -> Recognizer:
+    Recognizer {
+        points: [],
+        config: settings,
+        state: "idle",
+        start_ms: 0,
+    }
+
+fn reset_from(recognizer: Recognizer) -> Recognizer:
+    let settings = recognizer.config
+    idle_recognizer(settings)
+
+fn latest_ms(recognizer: Recognizer) -> Int:
+    var latest = recognizer.start_ms
+    for existing in recognizer.points:
+        if existing.current_ms > latest:
+            latest = existing.current_ms
+    latest
+
+fn check_time_order(recognizer: Recognizer, sample: point::TouchPoint) -> Result<point::TouchPoint, String>:
+    let latest = latest_ms(recognizer)
+    if sample.current_ms < latest:
+        Err("touch time must not go backwards")
+    else:
+        Ok(sample)
+
+fn tracked_index(recognizer: Recognizer, id: Int) -> Int:
+    var found = -1
+    var index = 0
+    for existing in recognizer.points:
+        if existing.id == id:
+            found = index
+        index = index + 1
+    found
+
+fn absolute(value: Int) -> Int:
+    if value < 0:
+        0 - value
+    else:
+        value
+
+fn state_has_pan_x(state_text: String) -> Bool:
+    state_text == "pan_x" || state_text == "pan_xy"
+
+fn state_has_pan_y(state_text: String) -> Bool:
+    state_text == "pan_y" || state_text == "pan_xy"
+
+struct PanStep:
+    events: [gesture::GestureEvent]
+    state: String
+
+fn pan_step(sample: point::TouchPoint, settings: config::GestureConfig, current_state: String) -> PanStep:
+    let dx = point::point_dx(sample)
+    let dy = point::point_dy(sample)
+    let abs_dx = absolute(dx)
+    let abs_dy = absolute(dy)
+    let elapsed = point::point_duration_ms(sample)
+    var events: [gesture::GestureEvent] = []
+    var next_state = current_state
+    if abs_dx >= settings.pan_min_distance && !state_has_pan_x(current_state):
+        let event = gesture::pan_gesture(sample.x, sample.y, dx, 0, elapsed)
+        events = list_append_builtin(events, event)
+        if state_has_pan_y(current_state):
+            next_state = "pan_xy"
+        else:
+            next_state = "pan_x"
+    if abs_dy >= settings.pan_min_distance && !state_has_pan_y(current_state):
+        let event = gesture::pan_gesture(sample.x, sample.y, 0, dy, elapsed)
+        events = list_append_builtin(events, event)
+        if next_state == "pan_x" || next_state == "pan_xy":
+            next_state = "pan_xy"
+        else:
+            next_state = "pan_y"
+    let step = PanStep {
+        events: events,
+        state: next_state,
+    }
+    step
+
+fn cancelled_outcome(recognizer: Recognizer, x: Int, y: Int, duration_ms: Int) -> RecognizerResult:
+    let event = gesture::cancelled_gesture(x, y, duration_ms)
+    let events: [gesture::GestureEvent] = [event]
+    let reset = reset_from(recognizer)
+    let outcome = RecognizerResult {
+        recognizer: reset,
+        events: events,
+    }
+    outcome
+
+fn too_many_outcome(recognizer: Recognizer, sample: point::TouchPoint) -> RecognizerResult:
+    let first = recognizer.points[0]
+    let duration = sample.current_ms - recognizer.start_ms
+    cancelled_outcome(recognizer, first.x, first.y, duration)
+
+fn feed_cancelled(recognizer: Recognizer, sample: point::TouchPoint) -> RecognizerResult:
+    var duration = sample.current_ms - sample.start_ms
+    if recognizer.points.length > 0:
+        duration = sample.current_ms - recognizer.start_ms
+    cancelled_outcome(recognizer, sample.x, sample.y, duration)
+
+fn feed_began(recognizer: Recognizer, sample: point::TouchPoint) -> Result<RecognizerResult, String>:
+    if recognizer.points.length >= max_touch_points():
+        let outcome = too_many_outcome(recognizer, sample)
+        Ok(outcome)
+    else:
+        let index = tracked_index(recognizer, sample.id)
+        if index >= 0:
+            Err("touch point id is already tracked")
+        else:
+            let settings = recognizer.config
+            let was_empty = recognizer.points.length == 0
+            var start = recognizer.start_ms
+            if was_empty:
+                start = sample.start_ms
+            var next_state = "pinch"
+            if was_empty:
+                next_state = "pressed"
+            else:
+                if recognizer.state == "multi":
+                    next_state = "multi"
+            let points = list_append_builtin(recognizer.points, sample)
+            let next = Recognizer {
+                points: points,
+                config: settings,
+                state: next_state,
+                start_ms: start,
+            }
+            let events: [gesture::GestureEvent] = []
+            let outcome = RecognizerResult {
+                recognizer: next,
+                events: events,
+            }
+            Ok(outcome)
+
+fn update_recognizer(
+    recognizer: Recognizer,
+    index: Int,
+    updated: point::TouchPoint,
+) -> Result<RecognizerResult, String>:
+    let settings = recognizer.config
+    let current_state = recognizer.state
+    let start = recognizer.start_ms
+    let points = recognizer.points
+    points[index] = updated
+    let count = points.length
+    let next = Recognizer {
+        points: points,
+        config: settings,
+        state: current_state,
+        start_ms: start,
+    }
+    if count == 2:
+        pinch_step(next)
+    else:
+        if count == 1:
+            single_step(next)
+        else:
+            Err("recognizer has no tracked touch point")
+
+fn feed_moved(recognizer: Recognizer, sample: point::TouchPoint) -> Result<RecognizerResult, String>:
+    let index = tracked_index(recognizer, sample.id)
+    if index < 0:
+        Err("moved touch point is not tracked")
+    else:
+        let tracked = recognizer.points[index]
+        match point::moved_point(tracked, sample.x, sample.y, sample.current_ms):
+            Err(e): Err(e)
+            Ok(updated): update_recognizer(recognizer, index, updated)
+
+fn single_step(recognizer: Recognizer) -> Result<RecognizerResult, String>:
+    let sample = recognizer.points[0]
+    let settings = recognizer.config
+    let current_state = recognizer.state
+    let start = recognizer.start_ms
+    var events: [gesture::GestureEvent] = []
+    var next_state = current_state
+    if current_state == "pressed":
+        let dx = point::point_dx(sample)
+        let dy = point::point_dy(sample)
+        let abs_dx = absolute(dx)
+        let abs_dy = absolute(dy)
+        if abs_dx >= settings.pan_min_distance || abs_dy >= settings.pan_min_distance:
+            let step = pan_step(sample, settings, current_state)
+            events = step.events
+            next_state = step.state
+        else:
+            let elapsed = point::point_duration_ms(sample)
+            if elapsed >= settings.long_press_min_ms:
+                let squared = point::point_distance_squared(sample)
+                let tap_limit = settings.tap_max_distance * settings.tap_max_distance
+                if squared <= tap_limit:
+                    let event = gesture::long_press_gesture(sample.x, sample.y, elapsed)
+                    events = list_append_builtin(events, event)
+                    next_state = "long_press"
+    else:
+        if state_has_pan_x(current_state) || state_has_pan_y(current_state):
+            let step = pan_step(sample, settings, current_state)
+            events = step.events
+            next_state = step.state
+    let points = recognizer.points
+    let next = Recognizer {
+        points: points,
+        config: settings,
+        state: next_state,
+        start_ms: start,
+    }
+    let outcome = RecognizerResult {
+        recognizer: next,
+        events: events,
+    }
+    Ok(outcome)
+
+fn pinch_step(recognizer: Recognizer) -> Result<RecognizerResult, String>:
+    let first = recognizer.points[0]
+    let second = recognizer.points[1]
+    let settings = recognizer.config
+    let current_state = recognizer.state
+    let start = recognizer.start_ms
+    let baseline_squared = point::points_start_distance_squared(first, second)
+    let baseline = point::integer_sqrt(baseline_squared)
+    if baseline == 0:
+        let mid_x = (first.x + second.x) / 2
+        let mid_y = (first.y + second.y) / 2
+        let duration = second.current_ms - start
+        let outcome = cancelled_outcome(recognizer, mid_x, mid_y, duration)
+        Ok(outcome)
+    else:
+        let span_squared = point::points_distance_squared(first, second)
+        let span = point::integer_sqrt(span_squared)
+        let changed = absolute(span - baseline)
+        var events: [gesture::GestureEvent] = []
+        var next_state = current_state
+        if current_state == "pinch" && changed >= settings.pinch_min_delta:
+            let scale = span * 1000 / baseline
+            let mid_x = (first.x + second.x) / 2
+            let mid_y = (first.y + second.y) / 2
+            let duration = second.current_ms - start
+            let event = gesture::pinch_gesture(mid_x, mid_y, scale, duration)
+            events = list_append_builtin(events, event)
+            next_state = "pinching"
+        let points = recognizer.points
+        let next = Recognizer {
+            points: points,
+            config: settings,
+            state: next_state,
+            start_ms: start,
+        }
+        let outcome = RecognizerResult {
+            recognizer: next,
+            events: events,
+        }
+        Ok(outcome)
+
+fn pinch_end_events(
+    first: point::TouchPoint,
+    second: point::TouchPoint,
+    settings: config::GestureConfig,
+    current_state: String,
+    start_ms: Int,
+) -> [gesture::GestureEvent]:
+    var events: [gesture::GestureEvent] = []
+    if current_state == "pinch":
+        let baseline_squared = point::points_start_distance_squared(first, second)
+        let baseline = point::integer_sqrt(baseline_squared)
+        if baseline > 0:
+            let span_squared = point::points_distance_squared(first, second)
+            let span = point::integer_sqrt(span_squared)
+            let changed = absolute(span - baseline)
+            if changed >= settings.pinch_min_delta:
+                let scale = span * 1000 / baseline
+                let mid_x = (first.x + second.x) / 2
+                let mid_y = (first.y + second.y) / 2
+                let duration = second.current_ms - start_ms
+                let event = gesture::pinch_gesture(mid_x, mid_y, scale, duration)
+                events = list_append_builtin(events, event)
+    events
+
+fn ended_events(sample: point::TouchPoint, settings: config::GestureConfig, current_state: String) -> [gesture::GestureEvent]:
+    var events: [gesture::GestureEvent] = []
+    if current_state == "pressed":
+        let dx = point::point_dx(sample)
+        let dy = point::point_dy(sample)
+        let abs_dx = absolute(dx)
+        let abs_dy = absolute(dy)
+        if abs_dx >= settings.pan_min_distance || abs_dy >= settings.pan_min_distance:
+            let step = pan_step(sample, settings, current_state)
+            events = step.events
+        else:
+            let elapsed = point::point_duration_ms(sample)
+            let squared = point::point_distance_squared(sample)
+            let tap_limit = settings.tap_max_distance * settings.tap_max_distance
+            if elapsed >= settings.long_press_min_ms && squared <= tap_limit:
+                let event = gesture::long_press_gesture(sample.x, sample.y, elapsed)
+                events = list_append_builtin(events, event)
+            else:
+                if squared <= tap_limit:
+                    if elapsed <= settings.tap_max_ms:
+                        let event = gesture::tap_gesture(sample.x, sample.y, elapsed)
+                        events = list_append_builtin(events, event)
+                    else:
+                        let event = gesture::tap_hold_gesture(sample.x, sample.y, elapsed)
+                        events = list_append_builtin(events, event)
+    else:
+        if state_has_pan_x(current_state) || state_has_pan_y(current_state):
+            let step = pan_step(sample, settings, current_state)
+            events = step.events
+    events
+
+fn feed_ended(recognizer: Recognizer, sample: point::TouchPoint) -> Result<RecognizerResult, String>:
+    let index = tracked_index(recognizer, sample.id)
+    if index < 0:
+        Err("ended touch point is not tracked")
+    else:
+        let tracked = recognizer.points[index]
+        match point::moved_point(tracked, sample.x, sample.y, sample.current_ms):
+            Err(e): Err(e)
+            Ok(updated):
+                let settings = recognizer.config
+                let current_state = recognizer.state
+                let start = recognizer.start_ms
+                let points = recognizer.points
+                points[index] = updated
+                let before = points.length
+                var events: [gesture::GestureEvent] = []
+                if before == 2:
+                    let first = points[0]
+                    let second = points[1]
+                    events = pinch_end_events(first, second, settings, current_state, start)
+                else:
+                    events = ended_events(updated, settings, current_state)
+                var remaining: [point::TouchPoint] = []
+                var position = 0
+                for existing in points:
+                    if position != index:
+                        remaining = list_append_builtin(remaining, existing)
+                    position = position + 1
+                if remaining.length == 0:
+                    let idle = idle_recognizer(settings)
+                    let outcome = RecognizerResult {
+                        recognizer: idle,
+                        events: events,
+                    }
+                    Ok(outcome)
+                else:
+                    let next = Recognizer {
+                        points: remaining,
+                        config: settings,
+                        state: "multi",
+                        start_ms: start,
+                    }
+                    let outcome = RecognizerResult {
+                        recognizer: next,
+                        events: events,
+                    }
+                    Ok(outcome)
+
+/// Feed one normalized touch sample.
+///
+/// `TouchBegan` adds a contact, `TouchMoved` updates a tracked one,
+/// `TouchEnded` completes it, and `TouchCancelled` aborts the whole gesture.
+/// Events are produced in a fixed order: pan planes x then y, a long press or
+/// tap only when no pan was recognized, and a pinch only when two contacts are
+/// down. Invalid samples (negative id, time before the touch start, time before
+/// the latest tracked time, or an untracked id on `TouchMoved`/`TouchEnded`)
+/// are errors; a third contact is not an error but a cancelled event that
+/// clears the recognizer.
+export fn feed(
+    recognizer: Recognizer,
+    sample: point::TouchPoint,
+    touch_phase: phase::TouchPhase,
+) -> Result<RecognizerResult, String>:
+    match point::validate_point(sample):
+        Err(e): Err(e)
+        Ok(valid):
+            match check_time_order(recognizer, valid):
+                Err(e): Err(e)
+                Ok(ordered):
+                    if touch_phase == phase::TouchBegan:
+                        feed_began(recognizer, ordered)
+                    else:
+                        if touch_phase == phase::TouchMoved:
+                            feed_moved(recognizer, ordered)
+                        else:
+                            if touch_phase == phase::TouchEnded:
+                                feed_ended(recognizer, ordered)
+                            else:
+                                let outcome = feed_cancelled(recognizer, ordered)
+                                Ok(outcome)
+
+/// Advance time without moving the single tracked contact; this is what makes
+/// a long press fire while the finger is held still. Requires exactly one
+/// tracked contact; with two, movement events are the only clock.
+export fn tick(recognizer: Recognizer, at_ms: Int) -> Result<RecognizerResult, String>:
+    if recognizer.points.length == 0:
+        Err("tick requires a tracked touch point")
+    else:
+        if recognizer.points.length > 1:
+            Err("tick supports a single touch point")
+        else:
+            let tracked = recognizer.points[0]
+            match point::held_point(tracked, at_ms):
+                Err(e): Err(e)
+                Ok(updated): update_recognizer(recognizer, 0, updated)

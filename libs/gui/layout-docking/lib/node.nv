@@ -1,0 +1,107 @@
+//! A dock node: one panel group placed on a side of a docking layout.
+//!
+//! A node owns a non-empty, duplicate-free tab list, the index of its active
+//! tab, a per-mille split ratio, and a minimum extent. Both `ratio` and
+//! `min_extent` are measured along the axis the node's side governs: width for
+//! `Left`, `Right` and `Center`, height for `Top` and `Bottom`. Construction is
+//! validated; `valid_node` re-checks a hand-built value.
+
+import side
+
+export struct DockNode:
+    id: String
+    side: side::DockSide
+    ratio: Int
+    min_extent: Int
+    visible: Bool
+    tabs: [String]
+    active_tab: Int
+
+/// The first problem with a tab list, or the empty string when it is valid.
+fn tab_problem(tabs: [String]) -> String:
+    if tabs.length == 0:
+        "dock node needs at least one tab"
+    else:
+        var problem = ""
+        var index = 0
+        while index < tabs.length && problem == "":
+            let tab = tabs[index]
+            if tab == "":
+                problem = "dock node tab names must not be empty"
+            else:
+                var earlier = 0
+                while earlier < index && problem == "":
+                    if tabs[earlier] == tab:
+                        problem = "dock node tab `{tab}` is duplicated"
+                    earlier = earlier + 1
+            index = index + 1
+        problem
+
+/// Validate and build a node.
+///
+/// Rejected: an empty id, a ratio outside `0..=1000`, a negative minimum, an
+/// empty tab list, an empty or duplicate tab name, and an active index outside
+/// the tab list.
+export fn dock_node(
+    id: String,
+    side_value: side::DockSide,
+    ratio: Int,
+    min_extent: Int,
+    visible: Bool,
+    tabs: [String],
+    active_tab: Int,
+) -> Result<DockNode, String>:
+    if id == "":
+        Err("dock node id must not be empty")
+    else:
+        if ratio < 0 || ratio > 1000:
+            Err("dock node ratio must be between 0 and 1000")
+        else:
+            if min_extent < 0:
+                Err("dock node minimum extent must be non-negative")
+            else:
+                let problem = tab_problem(tabs)
+                if problem != "":
+                    Err(problem)
+                else:
+                    if active_tab < 0 || active_tab >= tabs.length:
+                        Err("dock node active tab must index the tab list")
+                    else:
+                        let built = DockNode {
+                            id: id,
+                            side: side_value,
+                            ratio: ratio,
+                            min_extent: min_extent,
+                            visible: visible,
+                            tabs: tabs,
+                            active_tab: active_tab,
+                        }
+                        Ok(built)
+
+/// Structural validity without the `Result` wrapper.
+export fn valid_node(value: DockNode) -> Bool:
+    match dock_node(
+        value.id,
+        value.side,
+        value.ratio,
+        value.min_extent,
+        value.visible,
+        value.tabs,
+        value.active_tab,
+    ):
+        Ok(_): true
+        Err(_): false
+
+/// Number of tabs the node owns.
+export fn node_tab_count(value: DockNode) -> Int:
+    value.tabs.length
+
+/// True when `tab` is one of the node's tab names.
+export fn node_has_tab(value: DockNode, tab: String) -> Bool:
+    var found = false
+    var index = 0
+    while index < value.tabs.length && !found:
+        if value.tabs[index] == tab:
+            found = true
+        index = index + 1
+    found

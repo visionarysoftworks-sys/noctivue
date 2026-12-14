@@ -1,0 +1,72 @@
+//! Minimal gui_menus usage: build a small File menu, drive it with the
+//! keyboard, enter a submenu, toggle a checked item, activate an entry, and
+//! project an entry into the accessibility tree.
+//!
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import gui_accessibility_tree::node
+import gui_event_routing::event
+import gui_widget_core::identity
+import main as menus
+
+fn expect_menu(result: Result<menus::menu::Menu, String>) -> menus::menu::Menu:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected menu: {e}")
+
+fn expect_event(result: Result<menus::menu::MenuEvent, String>) -> menus::menu::MenuEvent:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected event: {e}")
+
+fn key(name: String) -> event::Event:
+    match event::key_down(name, event::no_modifiers()):
+        Ok(value): value
+        Err(e): panic("key: {e}")
+
+fn main():
+    let recent_children: [menus::item::MenuItem] = [
+        menus::item::item("recent-report", "report.txt"),
+        menus::item::item("recent-notes", "notes.md"),
+    ]
+    let items: [menus::item::MenuItem] = [
+        menus::item::item("new", "New"),
+        menus::item::item("open", "Open"),
+        menus::item::separator(),
+        menus::item::submenu_item("recent", "Recent", recent_children),
+        menus::item::check_item("wrap", "Wrap", false),
+        menus::item::with_enabled(menus::item::item("export", "Export"), false),
+    ]
+
+    var current = expect_menu(menus::menu::with_items(items))
+    current = menus::menu::open_menu(current)
+    println(menus::menu::describe(current))
+
+    // Down twice: New -> Open -> Recent. Right opens the submenu.
+    current = expect_menu(menus::input::handle_key(current, key("Down")))
+    current = expect_menu(menus::input::handle_key(current, key("Down")))
+    current = expect_menu(menus::input::handle_key(current, key("Right")))
+    println(menus::menu::describe(current))
+
+    // Escape backs out to the parent level, then a check item toggles.
+    current = expect_menu(menus::input::handle_key(current, key("Escape")))
+    let toggled = expect_menu(menus::menu::toggle_checked(current, "wrap"))
+    let checked = menus::menu::is_checked(toggled, "wrap")
+    var checked_text = "false"
+    if checked:
+        checked_text = "true"
+    println("wrap checked: " + checked_text)
+
+    // Activate the first entry and apply the outcome: the menu dismisses.
+    let first = menus::menu::navigate_first(toggled)
+    let outcome = expect_event(menus::menu::activate(first, "new"))
+    println("outcome: " + menus::menu::menu_event_name(outcome))
+    let dismissed = expect_menu(menus::menu::apply_event(first, outcome))
+    println(menus::menu::describe(dismissed))
+
+    // Accessibility projection for one entry.
+    let wrap = menus::item::check_item("wrap", "Wrap", true)
+    let projected = menus::a11y::to_accessible_node(wrap, identity::root_id())
+    let name = node::accessible_name(projected)
+    let states = node::states_describe(projected.states)
+    println("a11y: " + name + " [" + states + "]")

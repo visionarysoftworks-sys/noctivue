@@ -1,0 +1,48 @@
+//! Timeout policy for notifications.
+//!
+//! `timeout_ms == 0` means **sticky**: the notification never expires on its
+//! own and must be dismissed explicitly (or evicted by capacity). Positive
+//! timeouts are milliseconds from `created_ms` and are capped so an adapter
+//! cannot schedule an unbounded timer. Defaults are severity-aware; an Error
+//! defaults to sticky because it usually needs an explicit acknowledgement or
+//! an action.
+
+import severity
+
+/// Longest timeout an adapter is expected to honor.
+export fn max_timeout_ms() -> Int:
+    60000
+
+/// True for the documented sticky value, `0`.
+export fn is_sticky_timeout(timeout_ms: Int) -> Bool:
+    timeout_ms == 0
+
+/// Default timeout for a new notification of this severity: Info 5000,
+/// Success 4000, Warning 8000, Error 0 (sticky).
+export fn default_timeout_ms(value: severity::Severity) -> Int:
+    match value:
+        Info: 5000
+        Success: 4000
+        Warning: 8000
+        Error: 0
+
+/// Validate and cap a requested timeout. A negative value is an error; `0`
+/// stays sticky; a positive value above [`max_timeout_ms`] is capped.
+export fn normalize_timeout_ms(timeout_ms: Int) -> Result<Int, String>:
+    if timeout_ms < 0:
+        Err("notification timeout must be non-negative")
+    else:
+        if timeout_ms > max_timeout_ms():
+            Ok(max_timeout_ms())
+        else:
+            Ok(timeout_ms)
+
+/// Stable label for logs and tests: `sticky` or `<n>ms`.
+export fn timeout_label(timeout_ms: Int) -> String:
+    if timeout_ms == 0:
+        "sticky"
+    else:
+        let value = "{timeout_ms}"
+        value + "ms"
+
+export *

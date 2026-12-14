@@ -1,0 +1,35 @@
+//! Widget-foundation bridge: a dock node as a typed property bag.
+//!
+//! `gui_widget_core` properties are the ordered, renderer-free vocabulary a
+//! stylesheet or accessibility tree reads. This module maps the docking fields
+//! onto that vocabulary with fixed keys and a fixed order, so two runs over the
+//! same node always produce the same bag.
+
+import gui_widget_core::properties as properties
+import node
+import side
+
+/// Properties of one node, in this order: `name` (the id), `visible`,
+/// `selected-index` (the active tab), `minimum` (the minimum extent), and the
+/// custom text entries `side`, `ratio` and `tab-count`.
+export fn node_properties(entry: node::DockNode) -> [properties::Property]:
+    var bag: [properties::Property] = []
+    let name_property = properties::text_property(properties::Name, entry.id)
+    bag = list_append_builtin(bag, name_property)
+    let visible_property = properties::flag_property(properties::Visible, entry.visible)
+    bag = list_append_builtin(bag, visible_property)
+    let active_property = properties::number_property(properties::SelectedIndex, entry.active_tab)
+    bag = list_append_builtin(bag, active_property)
+    let minimum_property = properties::number_property(properties::Minimum, entry.min_extent)
+    bag = list_append_builtin(bag, minimum_property)
+    let side_text = side::side_name(entry.side)
+    let side_property = properties::custom_text_property("side", side_text)
+    bag = list_append_builtin(bag, side_property)
+    let ratio_text = "{entry.ratio}"
+    let ratio_property = properties::custom_text_property("ratio", ratio_text)
+    bag = list_append_builtin(bag, ratio_property)
+    let tab_count = entry.tabs.length
+    let count_text = "{tab_count}"
+    let count_property = properties::custom_text_property("tab-count", count_text)
+    bag = list_append_builtin(bag, count_property)
+    bag

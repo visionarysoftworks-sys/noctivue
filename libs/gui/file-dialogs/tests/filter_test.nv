@@ -1,0 +1,73 @@
+//! Filter contract: validation, extension extraction, matching, description.
+
+import filter
+
+fn expect_filter(value: Result<filter::FileFilter, String>) -> filter::FileFilter:
+    match value:
+        Ok(found): found
+        Err(problem): panic("expected filter: {problem}")
+
+fn expect_error(value: Result<filter::FileFilter, String>) -> String:
+    match value:
+        Ok(_): panic("expected a filter error")
+        Err(problem): problem
+
+main():
+    // Valid construction keeps name and extension order.
+    let sources = expect_filter(filter::file_filter("Noctivue sources", ["nv", "noct"]))
+    assert(sources.name == "Noctivue sources", "filter name")
+    assert(sources.extensions.length == 2, "two extensions")
+    assert(sources.extensions[0] == "nv", "first extension")
+    assert(sources.extensions[1] == "noct", "second extension")
+
+    // Validation is specific about what failed.
+    let empty_name = expect_error(filter::file_filter("", ["nv"]))
+    assert(empty_name == "file filter name must not be empty", "empty name message")
+    let dotted = expect_error(filter::file_filter("Bad", [".nv"]))
+    assert(dotted == "file filter extension `.nv` must be a bare suffix without dots, wildcards, or path separators", "dotted extension message")
+    let wildcard = expect_error(filter::file_filter("Bad", ["*"]))
+    assert(wildcard == "file filter extension `*` must be a bare suffix without dots, wildcards, or path separators", "wildcard extension message")
+    let empty_extension = expect_error(filter::file_filter("Bad", [""]))
+    assert(empty_extension == "file filter extension must not be empty", "empty extension message")
+    let duplicate = expect_error(filter::file_filter("Bad", ["nv", "nv"]))
+    assert(duplicate == "file filter extension `nv` is duplicated", "duplicate extension message")
+
+    // A hand-built filter goes through the same checks.
+    let hand_built = filter::FileFilter { name: "", extensions: ["nv"] }
+    match filter::validate_filter(hand_built):
+        Ok(_): panic("empty name must fail")
+        Err(problem): assert(problem == "file filter name must not be empty", "validate hand-built")
+
+    // Path extension extraction: final segment only, no dot.
+    assert(filter::path_extension("notes.nv") == "nv", "simple extension")
+    assert(filter::path_extension("archive.tar.gz") == "gz", "last dot wins")
+    assert(filter::path_extension("notes") == "", "no extension")
+    assert(filter::path_extension("notes.") == "", "trailing dot is no extension")
+    assert(filter::path_extension("folder.name/notes") == "", "directory dot ignored")
+    assert(filter::path_extension("folder.name/notes.nv") == "nv", "file dot after directory dot")
+    assert(filter::path_extension("C:\\work\\notes.nv") == "nv", "windows separator")
+    assert(filter::path_extension("") == "", "empty path")
+
+    // Matching is exact and case-sensitive.
+    assert(filter::filter_matches(sources, "notes.nv"), "nv matches")
+    assert(filter::filter_matches(sources, "deep/dir/notes.noct"), "noct matches")
+    assert(!filter::filter_matches(sources, "notes.txt"), "txt does not match")
+    assert(!filter::filter_matches(sources, "notes.NV"), "case matters")
+    assert(!filter::filter_matches(sources, "notes"), "no extension does not match")
+
+    // An empty extension list is the all-files filter.
+    let everything = expect_filter(filter::all_files_filter("All files"))
+    assert(filter::filter_matches(everything, "anything"), "all files matches plain")
+    assert(filter::filter_matches(everything, "a.b.c"), "all files matches dotted")
+
+    // A filter list restricts only when non-empty.
+    let filters: [filter::FileFilter] = []
+    assert(filter::filters_match(filters, "anything"), "empty list is no restriction")
+    let only_sources = [expect_filter(filter::file_filter("Noctivue sources", ["nv", "noct"]))]
+    assert(filter::filters_match(only_sources, "a.nv"), "list matches member")
+    assert(!filter::filters_match(only_sources, "a.txt"), "list rejects outsider")
+
+    // Stable descriptions.
+    let described = expect_filter(filter::file_filter("Noctivue sources", ["nv", "noct"]))
+    assert(filter::describe_filter(described) == "Noctivue sources (*.nv, *.noct)", "describe sources")
+    assert(filter::describe_filter(everything) == "All files (*)", "describe all files")

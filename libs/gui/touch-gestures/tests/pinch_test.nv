@@ -1,0 +1,84 @@
+//! Pinch contract: two contacts, baseline span, threshold, and per-mille scale.
+
+import config
+import gesture
+import phase
+import point
+import recognizer
+
+fn expect_point(value: Result<point::TouchPoint, String>) -> point::TouchPoint:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected point: {e}")
+
+fn expect_feed(value: Result<recognizer::RecognizerResult, String>) -> recognizer::RecognizerResult:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected feed: {e}")
+
+fn expect_scale(value: Option<Int>) -> Int:
+    match value:
+        Some(found): found
+        None: panic("expected a pinch scale")
+
+fn expect_span(value: Option<Int>) -> Int:
+    match value:
+        Some(found): found
+        None: panic("expected a pinch span")
+
+main():
+    let settings = config::default_config()
+
+    let idle = recognizer::new_recognizer(settings)
+    let first = expect_point(point::touch_point(0, 0, 0, 0))
+    let began_first = expect_feed(recognizer::feed(idle, first, phase::TouchBegan))
+    let second = expect_point(point::touch_point(1, 100, 0, 0))
+    let began_second = expect_feed(recognizer::feed(began_first.recognizer, second, phase::TouchBegan))
+    assert(recognizer::recognizer_state_name(began_second.recognizer) == "pinch", "pinch state")
+    assert(recognizer::recognizer_point_count(began_second.recognizer) == 2, "two contacts")
+    assert(expect_span(recognizer::pinch_span(began_second.recognizer)) == 100, "initial span")
+    assert(expect_scale(recognizer::pinch_scale(began_second.recognizer)) == 1000, "initial scale")
+
+    let small = expect_point(point::moved_point(second, 108, 0, 10))
+    let below = expect_feed(recognizer::feed(began_second.recognizer, small, phase::TouchMoved))
+    assert(below.events.length == 0, "below pinch threshold")
+    assert(expect_scale(recognizer::pinch_scale(below.recognizer)) == 1080, "live scale below threshold")
+    assert(recognizer::recognizer_state_name(below.recognizer) == "pinch", "still pinch state")
+
+    let crossed = expect_point(point::moved_point(small, 116, 0, 20))
+    let recognized = expect_feed(recognizer::feed(below.recognizer, crossed, phase::TouchMoved))
+    assert(recognized.events.length == 1, "pinch emitted")
+    let pinch = recognized.events[0]
+    assert(pinch.gesture == gesture::GesturePinch, "pinch gesture")
+    assert(pinch.scale == 1160, "pinch scale")
+    assert(pinch.x == 58 && pinch.y == 0, "pinch midpoint")
+    assert(pinch.duration_ms == 20, "pinch duration")
+    assert(recognizer::recognizer_state_name(recognized.recognizer) == "pinching", "pinching state")
+
+    let wider = expect_point(point::moved_point(crossed, 150, 0, 30))
+    let continued = expect_feed(recognizer::feed(recognized.recognizer, wider, phase::TouchMoved))
+    assert(continued.events.length == 0, "pinch is not repeated")
+    assert(expect_scale(recognizer::pinch_scale(continued.recognizer)) == 1500, "live scale after event")
+
+    // Lifting one contact suppresses further events until every contact ends.
+    let lift_second = expect_point(point::moved_point(wider, 150, 0, 40))
+    let lifted = expect_feed(recognizer::feed(continued.recognizer, lift_second, phase::TouchEnded))
+    assert(lifted.events.length == 0, "no extra pinch on lift")
+    assert(recognizer::recognizer_state_name(lifted.recognizer) == "multi", "multi state")
+    let move_remaining = expect_point(point::moved_point(first, 10, 0, 50))
+    let remaining_move = expect_feed(recognizer::feed(lifted.recognizer, move_remaining, phase::TouchMoved))
+    assert(remaining_move.events.length == 0, "multi suppresses pan")
+    let end_remaining = expect_point(point::moved_point(move_remaining, 10, 0, 60))
+    let finished = expect_feed(recognizer::feed(remaining_move.recognizer, end_remaining, phase::TouchEnded))
+    assert(recognizer::recognizer_is_idle(finished.recognizer), "idle after multi")
+
+    // A pinch is also measured when the second contact ends without a move.
+    let down_a = expect_point(point::touch_point(2, 0, 0, 0))
+    let began_a = expect_feed(recognizer::feed(finished.recognizer, down_a, phase::TouchBegan))
+    let down_b = expect_point(point::touch_point(3, 100, 0, 0))
+    let began_b = expect_feed(recognizer::feed(began_a.recognizer, down_b, phase::TouchBegan))
+    let end_b = expect_point(point::moved_point(down_b, 120, 0, 10))
+    let ended_b = expect_feed(recognizer::feed(began_b.recognizer, end_b, phase::TouchEnded))
+    assert(ended_b.events.length == 1, "pinch measured on end")
+    assert(ended_b.events[0].gesture == gesture::GesturePinch, "end pinch gesture")
+    assert(ended_b.events[0].scale == 1200, "end pinch scale")

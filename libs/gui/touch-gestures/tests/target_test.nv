@@ -1,0 +1,51 @@
+//! Widget binding contract: canonical widget keys, recognizer ownership, and
+//! update summaries.
+
+import config
+import gesture
+import gui_widget_core::identity
+import phase
+import point
+import recognizer
+import target
+
+fn expect_id(value: Result<identity::WidgetId, String>) -> identity::WidgetId:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected id: {e}")
+
+fn expect_point(value: Result<point::TouchPoint, String>) -> point::TouchPoint:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected point: {e}")
+
+fn expect_update(value: Result<target::BindingUpdate, String>) -> target::BindingUpdate:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected update: {e}")
+
+main():
+    let settings = config::default_config()
+    let root = identity::root_id()
+    let child = expect_id(identity::child_id(root, 2))
+    let binding = target::binding_for_widget(child, settings)
+    assert(target::binding_key(binding) == "/2", "widget key")
+
+    let recognizer_text = recognizer::describe(binding.recognizer)
+    let expected = "gesture_binding(target=/2," + recognizer_text + ")"
+    assert(target::binding_describe(binding) == expected, "binding describe")
+
+    let down = expect_point(point::touch_point(0, 5, 5, 0))
+    let began = expect_update(target::binding_feed(binding, down, phase::TouchBegan))
+    assert(began.binding.target == "/2", "update keeps target")
+    assert(began.events.length == 0, "no event on begin")
+
+    let up = expect_point(point::moved_point(down, 5, 5, 100))
+    let ended = expect_update(target::binding_feed(began.binding, up, phase::TouchEnded))
+    assert(ended.events.length == 1, "tap event")
+    assert(ended.events[0].gesture == gesture::GestureTap, "tap gesture")
+    let described = target::update_describe(ended)
+    assert(described == "binding_update(target=/2,state=idle,events=1)", "update describe")
+
+    let named = target::binding_for_target("status-bar", settings)
+    assert(target::binding_key(named) == "status-bar", "custom target key")

@@ -1,0 +1,68 @@
+//! Event-routing adapter contract: pointer actions map onto touch phases and
+//! pointer payloads become normalized touch points.
+
+import gui_event_routing::event
+import input
+import phase
+import point
+
+fn expect_pointer(value: Option<event::PointerEvent>) -> event::PointerEvent:
+    match value:
+        Some(found): found
+        None: panic("expected a pointer payload")
+
+fn expect_phase(value: Option<phase::TouchPhase>) -> phase::TouchPhase:
+    match value:
+        Some(found): found
+        None: panic("expected a touch phase")
+
+fn expect_point(value: Result<point::TouchPoint, String>) -> point::TouchPoint:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected point: {e}")
+
+fn expect_point_error(value: Result<point::TouchPoint, String>) -> String:
+    match value:
+        Ok(_): panic("expected an error")
+        Err(message): message
+
+main():
+    let pressed_event = event::pointer_pressed(10, 20, event::Primary)
+    let pressed = expect_pointer(event::pointer_payload(pressed_event))
+    assert(input::pointer_is_touch_action(pressed.action), "press is a touch")
+    assert(phase::phase_name(expect_phase(input::phase_from_pointer_action(pressed.action))) == "began", "press phase")
+    assert(phase::phase_name(expect_phase(input::phase_from_pointer_event(pressed))) == "began", "press event phase")
+
+    let moved_event = event::pointer_moved(15, 25)
+    let moved = expect_pointer(event::pointer_payload(moved_event))
+    assert(phase::phase_name(expect_phase(input::phase_from_pointer_action(moved.action))) == "moved", "move phase")
+
+    let released_event = event::pointer_released(15, 25, event::Primary)
+    let released = expect_pointer(event::pointer_payload(released_event))
+    assert(phase::phase_name(expect_phase(input::phase_from_pointer_action(released.action))) == "ended", "release phase")
+
+    let cancelled_event = event::pointer_cancelled()
+    let cancelled = expect_pointer(event::pointer_payload(cancelled_event))
+    assert(phase::phase_name(expect_phase(input::phase_from_pointer_action(cancelled.action))) == "cancelled", "cancel phase")
+
+    let wheel_event = event::pointer_wheel(0, 0, 5)
+    let wheel = expect_pointer(event::pointer_payload(wheel_event))
+    assert(!input::pointer_is_touch_action(wheel.action), "wheel is not a touch")
+    match input::phase_from_pointer_action(wheel.action):
+        Some(_): panic("wheel must not map to a touch phase")
+        None: assert(true, "wheel has no phase")
+
+    let down = expect_point(input::touch_begin(0, pressed, 100))
+    assert(down.x == 10 && down.y == 20, "begin position")
+    assert(down.start_ms == 100 && down.current_ms == 100, "begin time")
+
+    let updated = expect_point(input::touch_update(down, moved, 150))
+    assert(updated.x == 15 && updated.y == 25, "update position")
+    assert(updated.start_x == 10 && updated.start_y == 20, "update keeps origin")
+    assert(updated.current_ms == 150, "update time")
+
+    let begin_error = expect_point_error(input::touch_begin(1, moved, 100))
+    assert(begin_error == "touch_begin requires a pressed pointer event", "begin needs press")
+
+    let update_error = expect_point_error(input::touch_update(updated, pressed, 160))
+    assert(update_error == "touch_update requires a moved or released pointer event", "update needs move")

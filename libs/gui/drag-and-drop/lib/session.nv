@@ -1,0 +1,434 @@
+//! Drag session state machine: idle -> dragging -> over -> dropped, with
+//! cancellation from any active state.
+//!
+//! A session is an immutable value. Every transition returns a new session (or
+//! an explicit error); the previous value is never mutated. The state is a
+//! string so adapters can log and serialize it without a native enum:
+//!
+//! | state | payload | target | effect |
+//! | --- | --- | --- | --- |
+//! | `idle` | empty placeholder | empty | absent |
+//! | `dragging` | valid | empty | absent |
+//! | `over` | valid | set | negotiated, may be absent |
+//! | `dropped` | valid | set | present |
+//! | `cancelled` | valid | empty | absent |
+//!
+//! The session's `effect` is `Option<DropEffect>` rather than `DropEffect`: the
+//! Noctivue prelude resolves the bare identifier `None` to `Option::None`, so a
+//! `DropEffect::None` value cannot be constructed in an expression. Absence is
+//! therefore `Option::None`, which is exactly the "no effect" the contract
+//! describes; `DropEffect::None` stays declared so matches remain exhaustive.
+
+import gui_event_routing::event
+import effect
+import negotiate
+import payload
+import target
+
+/// An immutable drag state: state name, payload, pointer position, target id,
+/// and negotiated effect.
+export struct DragSession:
+    state: String
+    payload: payload::DragPayload
+    x: Int
+    y: Int
+    target: String
+    effect: Option<effect::DropEffect>
+
+/// The outcome of a completed drop.
+export struct DropResult:
+    payload: payload::DragPayload
+    target: String
+    effect: effect::DropEffect
+
+/// The `idle` state name.
+export fn state_idle() -> String:
+    "idle"
+
+/// The `dragging` state name.
+export fn state_dragging() -> String:
+    "dragging"
+
+/// The `over` state name.
+export fn state_over() -> String:
+    "over"
+
+/// The `dropped` state name.
+export fn state_dropped() -> String:
+    "dropped"
+
+/// The `cancelled` state name.
+export fn state_cancelled() -> String:
+    "cancelled"
+
+/// Whether the state is one of the five canonical names.
+export fn state_is_known(state_name: String) -> Bool:
+    if state_name == state_idle():
+        true
+    else:
+        if state_name == state_dragging():
+            true
+        else:
+            if state_name == state_over():
+                true
+            else:
+                if state_name == state_dropped():
+                    true
+                else:
+                    state_name == state_cancelled()
+
+/// Active states can still transition: `dragging` and `over`.
+export fn state_is_active(state_name: String) -> Bool:
+    state_name == state_dragging() || state_name == state_over()
+
+/// Terminal states never transition again: `dropped` and `cancelled`.
+export fn state_is_terminal(state_name: String) -> Bool:
+    state_name == state_dropped() || state_name == state_cancelled()
+
+/// The canonical starting value: no payload, no target, no effect.
+export fn idle_session() -> DragSession:
+    let placeholder = payload::empty_payload()
+    DragSession {
+        state: state_idle(),
+        payload: placeholder,
+        x: 0,
+        y: 0,
+        target: "",
+        effect: None,
+    }
+
+/// Whether a drop effect was negotiated for the current target.
+export fn session_has_effect(session: DragSession) -> Bool:
+    match session.effect:
+        Some(_): true
+        None: false
+
+/// Effect name, or `none` when no effect was negotiated.
+export fn session_effect_text(session: DragSession) -> String:
+    match session.effect:
+        Some(negotiated): effect::effect_name(negotiated)
+        None: "none"
+
+/// Re-check a hand-built session against the state table. Returns the session
+/// unchanged on success.
+export fn validate_session(session: DragSession) -> Result<DragSession, String>:
+    var problem = ""
+    if !state_is_known(session.state):
+        problem = "unknown drag session state `{session.state}`"
+    else:
+        if session.state == state_idle():
+            if !payload::payload_is_empty(session.payload):
+                problem = "an idle drag session must not carry a payload"
+            else:
+                if session.target != "":
+                    problem = "an idle drag session must not have a target"
+                else:
+                    if session_has_effect(session):
+                        problem = "an idle drag session must not have an effect"
+        else:
+            match payload::validate_payload(session.payload):
+                Err(error):
+                    problem = error
+                Ok(_):
+                    if session.state == state_dragging():
+                        if session.target != "":
+                            problem = "a dragging drag session must not have a target"
+                        else:
+                            if session_has_effect(session):
+                                problem = "a dragging drag session must not have an effect"
+                    else:
+                        if session.state == state_over():
+                            if session.target == "":
+                                problem = "an over drag session must have a target"
+                        else:
+                            if session.state == state_dropped():
+                                if session.target == "":
+                                    problem = "a dropped drag session must have a target"
+                                else:
+                                    if !session_has_effect(session):
+                                        problem = "a dropped drag session must have an effect"
+                            else:
+                                if session.target != "":
+                                    problem = "a cancelled drag session must not have a target"
+                                else:
+                                    if session_has_effect(session):
+                                        problem = "a cancelled drag session must not have an effect"
+    if problem != "":
+        Err(problem)
+    else:
+        Ok(session)
+
+/// Begin a fresh drag with a validated payload at a logical position.
+export fn start(drag_payload: payload::DragPayload, x: Int, y: Int) -> Result<DragSession, String>:
+    match payload::validate_payload(drag_payload):
+        Err(error): Err(error)
+        Ok(valid):
+            let session = DragSession {
+                state: state_dragging(),
+                payload: valid,
+                x: x,
+                y: y,
+                target: "",
+                effect: None,
+            }
+            Ok(session)
+
+/// Begin a drag only when `session` is not already active. Terminal and idle
+/// sessions may start a new drag.
+export fn start_from(
+    session: DragSession,
+    drag_payload: payload::DragPayload,
+    x: Int,
+    y: Int,
+) -> Result<DragSession, String>:
+    if is_active(session):
+        Err("a drag is already active; cancel it before starting another")
+    else:
+        start(drag_payload, x, y)
+
+/// Enter a target with the full standard effect set.
+export fn enter_target(
+    session: DragSession,
+    drag_target: target::DragTarget,
+) -> Result<DragSession, String>:
+    let available = effect::standard_effects()
+    enter_target_with_effects(session, drag_target, available)
+
+/// Enter a target using a source capability set.
+export fn enter_target_with_capabilities(
+    session: DragSession,
+    drag_target: target::DragTarget,
+    caps: negotiate::DragCapabilities,
+) -> Result<DragSession, String>:
+    let available = caps.effects
+    enter_target_with_effects(session, drag_target, available)
+
+/// Enter a target when the session is dragging. The payload kind must be in the
+/// target's accepted kinds (capability overlap), and the effect is the first
+/// allowed intersection in `Copy > Move > Link` order. A disabled target is
+/// entered with no effect so the hover is announced but the drop is refused.
+export fn enter_target_with_effects(
+    session: DragSession,
+    drag_target: target::DragTarget,
+    available: [effect::DropEffect],
+) -> Result<DragSession, String>:
+    if session.state != state_dragging():
+        Err("enter_target requires a dragging session; leave the current target first")
+    else:
+        match target::validate_target(drag_target):
+            Err(error): Err(error)
+            Ok(valid_target):
+                let kind = payload::payload_kind_name(session.payload)
+                if !target::target_accepts(valid_target, kind):
+                    Err("drag target `{valid_target.id}` does not accept payload kind `{kind}`")
+                else:
+                    let offered = effect::available_effects(available)
+                    let negotiated = negotiate::negotiate_effect(valid_target, offered)
+                    let next = DragSession {
+                        state: state_over(),
+                        payload: session.payload,
+                        x: session.x,
+                        y: session.y,
+                        target: valid_target.id,
+                        effect: negotiated,
+                    }
+                    Ok(next)
+
+/// Update the pointer position. Non-active sessions are returned unchanged.
+export fn move_over(session: DragSession, x: Int, y: Int) -> DragSession:
+    if is_active(session):
+        DragSession {
+            state: session.state,
+            payload: session.payload,
+            x: x,
+            y: y,
+            target: session.target,
+            effect: session.effect,
+        }
+    else:
+        session
+
+/// Leave the current target, returning to `dragging`. Non-over sessions are
+/// returned unchanged.
+export fn leave_target(session: DragSession) -> DragSession:
+    if session.state == state_over():
+        DragSession {
+            state: state_dragging(),
+            payload: session.payload,
+            x: session.x,
+            y: session.y,
+            target: "",
+            effect: None,
+        }
+    else:
+        session
+
+/// Complete a drop and return the session in the terminal `dropped` state.
+/// Requires an `over` session with a target and a negotiated effect.
+export fn finish_drop(session: DragSession) -> Result<DragSession, String>:
+    if session.state != state_over():
+        Err("drop requires a drag session over a target")
+    else:
+        if session.target == "":
+            Err("drop requires a target")
+        else:
+            if !session_has_effect(session):
+                Err("no drop effect was negotiated for the target")
+            else:
+                let dropped = DragSession {
+                    state: state_dropped(),
+                    payload: session.payload,
+                    x: session.x,
+                    y: session.y,
+                    target: session.target,
+                    effect: session.effect,
+                }
+                Ok(dropped)
+
+/// Complete a drop and return its result. A session with no target or no
+/// negotiated effect is an error, never a silent copy.
+export fn drop(session: DragSession) -> Result<DropResult, String>:
+    match finish_drop(session):
+        Err(error): Err(error)
+        Ok(dropped):
+            match dropped.effect:
+                Some(negotiated):
+                    let result = DropResult {
+                        payload: dropped.payload,
+                        target: dropped.target,
+                        effect: negotiated,
+                    }
+                    Ok(result)
+                None: Err("no drop effect was negotiated for the target")
+
+/// Stable description of a completed drop:
+/// `drop(kind=text/plain target=canvas effect=copy)`.
+export fn drop_result_describe(result: DropResult) -> String:
+    let kind = payload::payload_kind_name(result.payload)
+    let effect_text = effect::effect_name(result.effect)
+    "drop(kind=" + kind + " target=" + result.target + " effect=" + effect_text + ")"
+
+/// Cancel an active drag. Dropped and cancelled sessions are terminal and are
+/// returned unchanged; an idle session has nothing to cancel.
+export fn cancel(session: DragSession) -> DragSession:
+    if is_active(session):
+        DragSession {
+            state: state_cancelled(),
+            payload: session.payload,
+            x: session.x,
+            y: session.y,
+            target: "",
+            effect: None,
+        }
+    else:
+        session
+
+/// Whether the session is in `dragging` or `over`.
+export fn is_active(session: DragSession) -> Bool:
+    state_is_active(session.state)
+
+/// Stable, field-complete description for logs and exact test assertions.
+export fn describe(session: DragSession) -> String:
+    let point = "{session.x},{session.y}"
+    if session.state == state_idle():
+        "drag(idle)"
+    else:
+        if session.state == state_dragging():
+            let kind = payload::payload_kind_name(session.payload)
+            let source = payload::payload_source_name(session.payload)
+            "drag(dragging kind=" + kind + " source=" + source + " at=" + point + ")"
+        else:
+            if session.state == state_over():
+                let kind = payload::payload_kind_name(session.payload)
+                let effect_text = session_effect_text(session)
+                "drag(over kind=" + kind + " target=" + session.target + " effect=" + effect_text + " at=" + point + ")"
+            else:
+                if session.state == state_dropped():
+                    let kind = payload::payload_kind_name(session.payload)
+                    let effect_text = session_effect_text(session)
+                    "drag(dropped kind=" + kind + " target=" + session.target + " effect=" + effect_text + ")"
+                else:
+                    if session.state == state_cancelled():
+                        let kind = payload::payload_kind_name(session.payload)
+                        "drag(cancelled kind=" + kind + ")"
+                    else:
+                        "drag(unknown state=" + session.state + ")"
+
+/// One sentence suitable for a screen reader or status line.
+export fn accessible_announcement(session: DragSession) -> String:
+    if session.state == state_idle():
+        "Nothing is being dragged."
+    else:
+        if session.state == state_dragging():
+            let kind = payload::payload_kind_name(session.payload)
+            let source = payload::payload_source_name(session.payload)
+            "Dragging " + kind + " from " + source + "."
+        else:
+            if session.state == state_over():
+                let kind = payload::payload_kind_name(session.payload)
+                if session_has_effect(session):
+                    let effect_text = session_effect_text(session)
+                    "Dragging " + kind + " over " + session.target + "; " + effect_text + " will be applied on drop."
+                else:
+                    "Dragging " + kind + " over " + session.target + "; this target cannot accept the drop."
+            else:
+                if session.state == state_dropped():
+                    let kind = payload::payload_kind_name(session.payload)
+                    let effect_text = session_effect_text(session)
+                    "Dropped " + kind + " on " + session.target + " with " + effect_text + "."
+                else:
+                    if session.state == state_cancelled():
+                        let kind = payload::payload_kind_name(session.payload)
+                        "Drag of " + kind + " was cancelled."
+                    else:
+                        "Drag state is unknown."
+
+/// Map a normalized pointer event onto the session.
+///
+/// - `pressed` on a non-active session starts a pointer drag (payload kind
+///   `pointer`, data `x,y`, source `pointer`); on an active session it errors.
+/// - `moved` repositions an active session.
+/// - `released` completes an active drag and returns the dropped session.
+/// - `cancelled` cancels.
+/// - a wheel event does not drive a drag.
+///
+/// Applications dragging real content call [`start`] with their payload first
+/// and route only moved/released/cancelled through this function.
+export fn pointer_event(session: DragSession, event_value: event::Event) -> Result<DragSession, String>:
+    if !event::event_is_pointer(event_value):
+        Err("drag pointer events must be pointer input")
+    else:
+        match event::pointer_payload(event_value):
+            None: Err("pointer event has no payload")
+            Some(pointer):
+                let action = event::pointer_action_name(pointer.action)
+                let x = pointer.x
+                let y = pointer.y
+                if action == "pressed":
+                    if is_active(session):
+                        Err("a pointer press cannot start a drag while one is active")
+                    else:
+                        let data = "{x},{y}"
+                        let pointer_payload = payload::DragPayload {
+                            kind: "pointer",
+                            data: data,
+                            source: "pointer",
+                        }
+                        start(pointer_payload, x, y)
+                else:
+                    if action == "moved":
+                        if is_active(session):
+                            Ok(move_over(session, x, y))
+                        else:
+                            Err("pointer moved without an active drag")
+                    else:
+                        if action == "released":
+                            if is_active(session):
+                                finish_drop(session)
+                            else:
+                                Err("pointer released without an active drag")
+                        else:
+                            if action == "cancelled":
+                                Ok(cancel(session))
+                            else:
+                                Err("pointer wheel does not drive a drag")

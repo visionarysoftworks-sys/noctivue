@@ -1,0 +1,105 @@
+//! Action focus: skipping disabled actions, wrapping both ways, and the
+//! no-action / no-enabled-action errors.
+
+import action
+import kind
+import state
+
+fn expect_dialog(result: Result<state::DialogState, String>) -> state::DialogState:
+    match result:
+        Ok(entry): entry
+        Err(e): panic("expected dialog: {e}")
+
+fn expect_action(result: Result<action::DialogAction, String>) -> action::DialogAction:
+    match result:
+        Ok(entry): entry
+        Err(e): panic("expected action: {e}")
+
+fn add(dialog_value: state::DialogState, id: String, enabled: Bool) -> state::DialogState:
+    let entry = expect_action(action::dialog_action(id, id, "secondary", enabled))
+    expect_dialog(state::with_action(dialog_value, entry))
+
+fn mixed_focus() -> state::DialogState:
+    var current = expect_dialog(state::dialog(kind::Custom, "Choose", "Pick one."))
+    current = add(current, "a", true)
+    current = add(current, "b", false)
+    current = add(current, "c", true)
+    current = add(current, "d", false)
+    current = add(current, "e", true)
+    current
+
+fn focus_id(dialog_value: state::DialogState) -> String:
+    match state::focused_action_id(dialog_value):
+        Some(id): id
+        None: "none"
+
+main():
+    var current = mixed_focus()
+    assert(focus_id(current) == "a", "first enabled action focused")
+
+    // Forward skips disabled actions and wraps.
+    current = expect_dialog(state::focus_next(current))
+    assert(focus_id(current) == "c", "next skips b")
+    current = expect_dialog(state::focus_next(current))
+    assert(focus_id(current) == "e", "next is e")
+    current = expect_dialog(state::focus_next(current))
+    assert(focus_id(current) == "a", "next wraps to a")
+
+    // Backward skips disabled actions and wraps.
+    current = expect_dialog(state::focus_previous(current))
+    assert(focus_id(current) == "e", "previous wraps to e")
+    current = expect_dialog(state::focus_previous(current))
+    assert(focus_id(current) == "c", "previous skips d")
+    current = expect_dialog(state::focus_previous(current))
+    assert(focus_id(current) == "a", "previous is a")
+
+    // From "nothing focused" forward starts at the first enabled action and
+    // backward at the last enabled action.
+    let unfocused = expect_dialog(state::dialog(kind::Info, "Title", "Message"))
+    let with_actions = add(unfocused, "x", true)
+    let cleared = state::DialogState {
+        kind: with_actions.kind,
+        title: with_actions.title,
+        message: with_actions.message,
+        actions: with_actions.actions,
+        focused_action: 0 - 1,
+        dismissible: with_actions.dismissible,
+        open: with_actions.open,
+    }
+    match state::focus_next(cleared):
+        Ok(moved): assert(focus_id(moved) == "x", "forward starts at first")
+        Err(e): panic("expected forward focus: {e}")
+    match state::focus_previous(cleared):
+        Ok(moved): assert(focus_id(moved) == "x", "backward starts at last")
+        Err(e): panic("expected backward focus: {e}")
+
+    // Disabling the focused action hands focus to the next enabled one.
+    let before = mixed_focus()
+    match state::set_action_enabled(before, "a", false):
+        Ok(after):
+            assert(focus_id(after) == "c", "focus moves past disabled a")
+        Err(e): panic("expected edit: {e}")
+
+    // Enabling while nothing is focused focuses the action.
+    match state::set_action_enabled(cleared, "x", false):
+        Ok(disabled):
+            assert(focus_id(disabled) == "none", "disabling clears the only focus")
+        Err(e): panic("expected edit: {e}")
+
+    // Unknown ids are errors.
+    match state::set_action_enabled(before, "zzz", true):
+        Ok(_): panic("unknown action must fail")
+        Err(e): assert(e == "unknown dialog action `zzz`", "unknown action message")
+
+    // No actions and no enabled actions are distinct errors.
+    let empty = expect_dialog(state::dialog(kind::Info, "Title", "Message"))
+    match state::focus_next(empty):
+        Ok(_): panic("empty dialog must fail")
+        Err(e): assert(e == "dialog has no actions", "no actions message")
+    let all_disabled = add(empty, "only", false)
+    match state::focus_next(all_disabled):
+        Ok(_): panic("all-disabled dialog must fail")
+        Err(e): assert(e == "dialog has no enabled actions", "no enabled message")
+    match state::focus_previous(all_disabled):
+        Ok(_): panic("all-disabled dialog must fail backward")
+        Err(e): assert(e == "dialog has no enabled actions", "no enabled message backward")

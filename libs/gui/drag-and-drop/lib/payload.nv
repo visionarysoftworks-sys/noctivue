@@ -1,0 +1,92 @@
+//! Drag payload descriptors: what is being dragged, its inline data, and where
+//! it came from.
+//!
+//! A payload is plain data. `kind` is a MIME-like token (`text/plain`,
+//! `image/png`) that targets match against; `data` is the inline representation
+//! (it may be empty when the content lives elsewhere); `source` names the
+//! originating widget or adapter and must not be empty. Nothing here inspects
+//! or copies the underlying content beyond the string it is given.
+
+/// What is being dragged, its inline data, and where it came from.
+export struct DragPayload:
+    kind: String
+    data: String
+    source: String
+
+/// The placeholder carried by an idle session. Not a valid payload.
+export fn empty_payload() -> DragPayload:
+    DragPayload { kind: "", data: "", source: "" }
+
+/// Whether a payload is the canonical empty placeholder.
+export fn payload_is_empty(value: DragPayload) -> Bool:
+    if value.kind != "":
+        false
+    else:
+        if value.data != "":
+            false
+        else:
+            value.source == ""
+
+/// The payload's MIME-like kind.
+export fn payload_kind_name(value: DragPayload) -> String:
+    value.kind
+
+/// The payload's originating widget or adapter name.
+export fn payload_source_name(value: DragPayload) -> String:
+    value.source
+
+/// Byte length of the inline data; `String.length` counts UTF-8 bytes.
+export fn payload_data_length(value: DragPayload) -> Int:
+    value.data.length
+
+fn contains_char(value: String, needle: Char) -> Bool:
+    var found = false
+    var index = 0
+    var remaining = value.length
+    while remaining > 0:
+        let c = value[index]
+        let encoded = "{c}"
+        if c == needle:
+            found = true
+        remaining = remaining - encoded.length
+        index = index + 1
+    found
+
+/// A kind is one non-empty token without spaces, tabs, or line breaks.
+export fn payload_kind_is_valid(kind: String) -> Bool:
+    if kind == "":
+        false
+    else:
+        if contains_char(kind, ' '):
+            false
+        else:
+            if contains_char(kind, '\t'):
+                false
+            else:
+                if contains_char(kind, '\n'):
+                    false
+                else:
+                    !contains_char(kind, '\r')
+
+/// Build a payload and validate it.
+export fn make_payload(kind: String, data: String, source: String) -> Result<DragPayload, String>:
+    let candidate = DragPayload { kind: kind, data: data, source: source }
+    validate_payload(candidate)
+
+/// Re-check a hand-built payload. The kind must be a non-empty token without
+/// whitespace and the source must not be empty; the data may be empty.
+export fn validate_payload(value: DragPayload) -> Result<DragPayload, String>:
+    if !payload_kind_is_valid(value.kind):
+        Err("drag payload kind must be a non-empty token without whitespace")
+    else:
+        if value.source == "":
+            Err("drag payload source must not be empty")
+        else:
+            Ok(value)
+
+/// Stable description: `payload(kind=text/plain source=editor bytes=5)`.
+export fn payload_describe(value: DragPayload) -> String:
+    let kind = value.kind
+    let source = value.source
+    let bytes = "{value.data.length}"
+    "payload(kind=" + kind + " source=" + source + " bytes=" + bytes + ")"

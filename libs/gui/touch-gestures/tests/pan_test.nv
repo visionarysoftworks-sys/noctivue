@@ -1,0 +1,85 @@
+//! Pan contract: one event per plane crossing, deltas, and precedence over tap.
+
+import config
+import gesture
+import phase
+import point
+import recognizer
+
+fn expect_point(value: Result<point::TouchPoint, String>) -> point::TouchPoint:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected point: {e}")
+
+fn expect_feed(value: Result<recognizer::RecognizerResult, String>) -> recognizer::RecognizerResult:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected feed: {e}")
+
+main():
+    let settings = config::default_config()
+
+    // Planes cross one at a time: exactly one event per plane.
+    let idle = recognizer::new_recognizer(settings)
+    let down = expect_point(point::touch_point(0, 0, 0, 0))
+    let began = expect_feed(recognizer::feed(idle, down, phase::TouchBegan))
+    let x_move = expect_point(point::moved_point(down, 12, 0, 10))
+    let x_step = expect_feed(recognizer::feed(began.recognizer, x_move, phase::TouchMoved))
+    assert(x_step.events.length == 1, "x plane event")
+    let x_event = x_step.events[0]
+    assert(x_event.gesture == gesture::GesturePan, "x plane pan")
+    assert(x_event.delta_x == 12 && x_event.delta_y == 0, "x plane delta")
+    assert(recognizer::recognizer_state_name(x_step.recognizer) == "pan_x", "pan x state")
+
+    let x_again = expect_point(point::moved_point(x_move, 18, 0, 20))
+    let x_repeat = expect_feed(recognizer::feed(x_step.recognizer, x_again, phase::TouchMoved))
+    assert(x_repeat.events.length == 0, "x plane is not repeated")
+
+    let y_move = expect_point(point::moved_point(x_again, 18, 15, 30))
+    let y_step = expect_feed(recognizer::feed(x_repeat.recognizer, y_move, phase::TouchMoved))
+    assert(y_step.events.length == 1, "y plane event")
+    let y_event = y_step.events[0]
+    assert(y_event.delta_x == 0 && y_event.delta_y == 15, "y plane delta")
+    assert(recognizer::recognizer_state_name(y_step.recognizer) == "pan_xy", "pan xy state")
+
+    let both_again = expect_point(point::moved_point(y_move, 25, 25, 40))
+    let settled = expect_feed(recognizer::feed(y_step.recognizer, both_again, phase::TouchMoved))
+    assert(settled.events.length == 0, "both planes settled")
+
+    let pan_up = expect_point(point::moved_point(both_again, 25, 25, 50))
+    let pan_end = expect_feed(recognizer::feed(settled.recognizer, pan_up, phase::TouchEnded))
+    assert(pan_end.events.length == 0, "no tap after pan")
+    assert(recognizer::recognizer_is_idle(pan_end.recognizer), "cleared after pan")
+
+    // A diagonal move crosses both planes in one sample, x first then y.
+    let down_two = expect_point(point::touch_point(1, 0, 0, 100))
+    let began_two = expect_feed(recognizer::feed(pan_end.recognizer, down_two, phase::TouchBegan))
+    let diagonal = expect_point(point::moved_point(down_two, 12, 13, 110))
+    let crossed = expect_feed(recognizer::feed(began_two.recognizer, diagonal, phase::TouchMoved))
+    assert(crossed.events.length == 2, "two plane events")
+    let first = crossed.events[0]
+    let second = crossed.events[1]
+    assert(first.delta_x == 12 && first.delta_y == 0, "x plane first")
+    assert(second.delta_x == 0 && second.delta_y == 13, "y plane second")
+    assert(recognizer::recognizer_state_name(crossed.recognizer) == "pan_xy", "diagonal state")
+    let diagonal_end = expect_point(point::moved_point(diagonal, 12, 13, 120))
+    let diagonal_done = expect_feed(recognizer::feed(crossed.recognizer, diagonal_end, phase::TouchEnded))
+
+    // Negative movement crosses by magnitude and keeps the sign.
+    let down_three = expect_point(point::touch_point(2, 50, 50, 200))
+    let began_three = expect_feed(recognizer::feed(diagonal_done.recognizer, down_three, phase::TouchBegan))
+    let left = expect_point(point::moved_point(down_three, 35, 50, 210))
+    let left_step = expect_feed(recognizer::feed(began_three.recognizer, left, phase::TouchMoved))
+    assert(left_step.events.length == 1, "negative pan event")
+    assert(left_step.events[0].delta_x == 0 - 15, "negative delta")
+    let left_end = expect_point(point::moved_point(left, 35, 50, 220))
+    let left_done = expect_feed(recognizer::feed(left_step.recognizer, left_end, phase::TouchEnded))
+
+    // Ending on a pan-distance jump still recognizes the pan.
+    let down_four = expect_point(point::touch_point(3, 0, 0, 300))
+    let began_four = expect_feed(recognizer::feed(left_done.recognizer, down_four, phase::TouchBegan))
+    let jump = expect_point(point::moved_point(down_four, 20, 0, 340))
+    let jump_end = expect_feed(recognizer::feed(began_four.recognizer, jump, phase::TouchEnded))
+    assert(jump_end.events.length == 1, "pan recognized on end")
+    assert(jump_end.events[0].gesture == gesture::GesturePan, "end pan gesture")
+    assert(jump_end.events[0].delta_x == 20, "end pan delta")

@@ -1,0 +1,257 @@
+//! A bounded notification queue.
+//!
+//! The queue owns ids, deduplication, capacity, and expiry bookkeeping so a
+//! host only has to append, dismiss, and tick. Every operation returns a new
+//! value; nothing is global or mutated in place.
+//!
+//! Invariants after [`push`]:
+//! - ids are unique and assigned from `next_id` (starting at 1), which never
+//!   goes backwards;
+//! - no two items share a title and message (the first one wins);
+//! - `items.length` never exceeds `max_visible`; the entry evicted first is
+//!   the lowest severity, then the oldest creation time, then the smallest id.
+
+import notification
+import severity
+
+export struct NotificationQueue:
+    items: [notification::Notification]
+    next_id: Int
+    max_visible: Int
+
+/// An empty queue with a positive capacity and the first id at 1.
+export fn empty_queue(max_visible: Int) -> Result<NotificationQueue, String>:
+    if max_visible < 1:
+        Err("notification queue capacity must be at least 1")
+    else:
+        let value = NotificationQueue { items: [], next_id: 1, max_visible: max_visible }
+        Ok(value)
+
+export fn count(value: NotificationQueue) -> Int:
+    value.items.length
+
+export fn capacity(value: NotificationQueue) -> Int:
+    value.max_visible
+
+export fn is_empty(value: NotificationQueue) -> Bool:
+    value.items.length == 0
+
+export fn at_capacity(value: NotificationQueue) -> Bool:
+    value.items.length >= value.max_visible
+
+/// The next id [`push`] will assign.
+export fn next_id(value: NotificationQueue) -> Int:
+    value.next_id
+
+/// The stored notification with this id, or `None`.
+export fn find(value: NotificationQueue, id: Int) -> Option<notification::Notification>:
+    var found: Option<notification::Notification> = None
+    for item in value.items:
+        if item.id == id && found == None:
+            found = Some(item)
+    found
+
+export fn contains(value: NotificationQueue, id: Int) -> Bool:
+    match find(value, id):
+        Some(_): true
+        None: false
+
+/// Drop every notification but keep the id counter and capacity.
+export fn clear(value: NotificationQueue) -> NotificationQueue:
+    NotificationQueue { items: [], next_id: value.next_id, max_visible: value.max_visible }
+
+fn contains_content(items: [notification::Notification], title: String, message: String) -> Bool:
+    var found = false
+    for item in items:
+        if item.title == title && item.message == message:
+            found = true
+    found
+
+fn remove_at(values: [notification::Notification], index: Int) -> [notification::Notification]:
+    var out: [notification::Notification] = []
+    var i = 0
+    for item in values:
+        if i != index:
+            out = list_append_builtin(out, item)
+        i = i + 1
+    out
+
+fn remove_rank_at(values: [Int], index: Int) -> [Int]:
+    var out: [Int] = []
+    var i = 0
+    for item in values:
+        if i != index:
+            out = list_append_builtin(out, item)
+        i = i + 1
+    out
+
+fn ranks_of(items: [notification::Notification]) -> [Int]:
+    var out: [Int] = []
+    for item in items:
+        out = list_append_builtin(out, severity::severity_rank(item.severity))
+    out
+
+/// Index evicted first: lowest severity rank, then oldest `created_ms`, then
+/// smallest id.
+fn eviction_index(items: [notification::Notification], ranks: [Int]) -> Int:
+    var best = 0
+    var i = 1
+    while i < items.length:
+        let candidate_rank = ranks[i]
+        let best_rank = ranks[best]
+        if candidate_rank < best_rank:
+            best = i
+        else:
+            if candidate_rank == best_rank:
+                if items[i].created_ms < items[best].created_ms:
+                    best = i
+                else:
+                    if items[i].created_ms == items[best].created_ms && items[i].id < items[best].id:
+                        best = i
+        i = i + 1
+    best
+
+fn evict_to_capacity(value: NotificationQueue) -> NotificationQueue:
+    var items = value.items
+    var ranks = ranks_of(items)
+    while items.length > value.max_visible:
+        let index = eviction_index(items, ranks)
+        items = remove_at(items, index)
+        ranks = remove_rank_at(ranks, index)
+    NotificationQueue { items: items, next_id: value.next_id, max_visible: value.max_visible }
+
+/// Append a notification.
+///
+/// The incoming record is validated first; an identical title and message
+/// already in the queue makes this a no-op (the existing entry wins and no id
+/// is consumed). Otherwise the queue assigns the next id, appends, and evicts
+/// down to `max_visible`.
+export fn push(value: NotificationQueue, candidate: notification::Notification) -> Result<NotificationQueue, String>:
+    match notification::validate_notification(candidate):
+        Err(error): Err(error)
+        Ok(valid):
+            if contains_content(value.items, valid.title, valid.message):
+                Ok(value)
+            else:
+                let assigned = notification::Notification {
+                    id: value.next_id,
+                    severity: valid.severity,
+                    title: valid.title,
+                    message: valid.message,
+                    timeout_ms: valid.timeout_ms,
+                    created_ms: valid.created_ms,
+                    actions: valid.actions,
+                }
+                let items = list_append_builtin(value.items, assigned)
+                let grown = NotificationQueue {
+                    items: items,
+                    next_id: value.next_id + 1,
+                    max_visible: value.max_visible,
+                }
+                Ok(evict_to_capacity(grown))
+
+/// Remove the notification with `id`. An unknown id is an error, never a
+/// silent no-op.
+export fn dismiss(value: NotificationQueue, id: Int) -> Result<NotificationQueue, String>:
+    var kept: [notification::Notification] = []
+    var removed = false
+    for item in value.items:
+        if item.id == id:
+            removed = true
+        else:
+            kept = list_append_builtin(kept, item)
+    if !removed:
+        Err("notification {id} is not in the queue")
+    else:
+        let next = NotificationQueue { items: kept, next_id: value.next_id, max_visible: value.max_visible }
+        Ok(next)
+
+/// Remove every timed-out, non-sticky notification. Sticky entries stay until
+/// dismissed or evicted. Equivalent to removing [`expired`] oldest first.
+export fn tick(value: NotificationQueue, now_ms: Int) -> NotificationQueue:
+    var kept: [notification::Notification] = []
+    for item in value.items:
+        if !notification::is_expired(item, now_ms):
+            kept = list_append_builtin(kept, item)
+    NotificationQueue { items: kept, next_id: value.next_id, max_visible: value.max_visible }
+
+/// Timed-out, non-sticky notifications in removal order: oldest `created_ms`
+/// first, then smallest id. Empty when nothing has expired.
+export fn expired(value: NotificationQueue, now_ms: Int) -> [notification::Notification]:
+    var remaining = value.items
+    var out: [notification::Notification] = []
+    var running = true
+    while running:
+        var best = -1
+        var i = 0
+        for item in remaining:
+            if notification::is_expired(item, now_ms):
+                if best < 0:
+                    best = i
+                else:
+                    if item.created_ms < remaining[best].created_ms:
+                        best = i
+                    else:
+                        if item.created_ms == remaining[best].created_ms && item.id < remaining[best].id:
+                            best = i
+            i = i + 1
+        if best < 0:
+            running = false
+        else:
+            out = list_append_builtin(out, remaining[best])
+            remaining = remove_at(remaining, best)
+    out
+
+fn display_precedes(rank_a: Int, id_a: Int, rank_b: Int, id_b: Int) -> Bool:
+    if rank_a != rank_b:
+        rank_a > rank_b
+    else:
+        id_a < id_b
+
+/// Notifications in display order: severity rank descending (Error first),
+/// then id ascending so equal severities keep arrival order.
+export fn visible(value: NotificationQueue) -> [notification::Notification]:
+    let ranks = ranks_of(value.items)
+    var order: [Int] = []
+    var index = 0
+    for item in value.items:
+        let rank = ranks[index]
+        let id = item.id
+        var placed: [Int] = []
+        var inserted = false
+        for existing in order:
+            if !inserted && display_precedes(rank, id, ranks[existing], value.items[existing].id):
+                placed = list_append_builtin(placed, index)
+                inserted = true
+            placed = list_append_builtin(placed, existing)
+        if !inserted:
+            placed = list_append_builtin(placed, index)
+        order = placed
+        index = index + 1
+    var out: [notification::Notification] = []
+    for position in order:
+        out = list_append_builtin(out, value.items[position])
+    out
+
+/// The most urgent notification in display order, or `None` when empty.
+export fn highest(value: NotificationQueue) -> Option<notification::Notification>:
+    let ordered = visible(value)
+    if ordered.length == 0:
+        None
+    else:
+        Some(ordered[0])
+
+/// Change the capacity, evicting immediately when it shrinks. The new
+/// capacity must be at least 1.
+export fn with_capacity(value: NotificationQueue, max_visible: Int) -> Result<NotificationQueue, String>:
+    if max_visible < 1:
+        Err("notification queue capacity must be at least 1")
+    else:
+        let resized = NotificationQueue {
+            items: value.items,
+            next_id: value.next_id,
+            max_visible: max_visible,
+        }
+        Ok(evict_to_capacity(resized))
+
+export *

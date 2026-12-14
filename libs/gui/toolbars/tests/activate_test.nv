@@ -1,0 +1,102 @@
+//! Activation contract: active id, toggle flips, disabled and non-interactive
+//! rejection, unknown ids, keyboard keys.
+
+import item
+import toolbar
+
+fn expect_item(value: Result<item::ToolbarItem, String>) -> item::ToolbarItem:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected item: {e}")
+
+fn expect_toolbar(value: Result<toolbar::Toolbar, String>) -> toolbar::Toolbar:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected toolbar: {e}")
+
+fn expect_event(value: Result<toolbar::ToolbarEvent, String>) -> toolbar::ToolbarEvent:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected event: {e}")
+
+fn expect_event_error(value: Result<toolbar::ToolbarEvent, String>) -> String:
+    match value:
+        Ok(_): panic("expected an error")
+        Err(e): e
+
+fn toggled_of(value: toolbar::Toolbar, id: String) -> Bool:
+    match toolbar::find_item(value, id):
+        Some(found): found.toggled
+        None: panic("missing item")
+
+fn sample() -> toolbar::Toolbar:
+    var bar = toolbar::empty_toolbar()
+    bar = expect_toolbar(toolbar::add_item(bar, expect_item(item::toolbar_button("save", "Save", "file"))))
+    bar = expect_toolbar(toolbar::add_item(bar, expect_item(item::toolbar_toggle("bold", "Bold", "format"))))
+    bar = expect_toolbar(toolbar::add_item(bar, expect_item(item::toolbar_separator("rule", "format"))))
+    bar = expect_toolbar(toolbar::add_item(bar, expect_item(item::toolbar_spacer("gap", "format"))))
+    bar
+
+main():
+    // A button activates without changing its toggle state.
+    let event = expect_event(toolbar::activate(sample(), "save"))
+    assert(event.activated == "save", "activated id")
+    let after_button = event.toolbar
+    assert(after_button.active_id == "save", "button becomes active")
+    assert(!toggled_of(after_button, "save"), "button stays untoggled")
+
+    // A toggle flips each time and becomes active.
+    let first = expect_event(toolbar::activate(sample(), "bold"))
+    let after_first = first.toolbar
+    assert(after_first.active_id == "bold", "toggle becomes active")
+    assert(toggled_of(after_first, "bold"), "toggle turns on")
+    let second = expect_event(toolbar::activate(after_first, "bold"))
+    let after_second = second.toolbar
+    assert(!toggled_of(after_second, "bold"), "toggle turns off")
+
+    // Disabled items are rejected with the item named.
+    let disabled = expect_toolbar(toolbar::set_enabled(sample(), "save", false))
+    assert(
+        expect_event_error(toolbar::activate(disabled, "save")) == "cannot activate a disabled toolbar item `save`",
+        "disabled activation",
+    )
+
+    // Separators and spacers are not activatable.
+    assert(
+        expect_event_error(toolbar::activate(sample(), "rule")) == "cannot activate a toolbar separator `rule`",
+        "separator activation",
+    )
+    assert(
+        expect_event_error(toolbar::activate(sample(), "gap")) == "cannot activate a toolbar spacer `gap`",
+        "spacer activation",
+    )
+
+    // Unknown ids are rejected.
+    assert(
+        expect_event_error(toolbar::activate(sample(), "ghost")) == "unknown toolbar item `ghost`",
+        "unknown activation",
+    )
+
+    // Keyboard activation accepts Enter, Space and the space character.
+    let by_enter = expect_event(toolbar::activate_key(sample(), "save", "Enter"))
+    assert(by_enter.activated == "save", "enter activates")
+    let by_space = expect_event(toolbar::activate_key(sample(), "save", "Space"))
+    assert(by_space.activated == "save", "space activates")
+    let by_character = expect_event(toolbar::activate_key(sample(), "save", " "))
+    assert(by_character.activated == "save", "space character activates")
+    assert(
+        expect_event_error(toolbar::activate_key(sample(), "save", "Escape"))
+            == "unsupported activation key `Escape`; use Enter or Space",
+        "non-activation key",
+    )
+
+    // Active item lookup follows the active id.
+    let active = expect_event(toolbar::activate(sample(), "bold"))
+    let active_bar = active.toolbar
+    match toolbar::active_item(active_bar):
+        Some(found): assert(found.id == "bold", "active item is bold")
+        None: panic("expected an active item")
+    let cleared = toolbar::clear_active(active_bar)
+    match toolbar::active_item(cleared):
+        Some(_): panic("cleared toolbar has no active item")
+        None: assert(true, "cleared")

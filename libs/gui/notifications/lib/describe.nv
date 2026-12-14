@@ -1,0 +1,68 @@
+//! Stable textual descriptions for logs, snapshots, and exact test
+//! assertions.
+//!
+//! `describe` renders the queue in display order (most urgent first) with
+//! every bookkeeping field visible; `describe_notification` renders one
+//! record. Strings are quoted and escaped so a title cannot blur field
+//! boundaries. The format is for humans and diffs, not a parser input.
+
+import notification
+import policy
+import queue
+import severity
+
+fn escape(text: String) -> String:
+    var out = ""
+    var i = 0
+    while i < text.length:
+        let c = text[i]
+        if c == '\\':
+            out = out + "\\\\"
+        else:
+            if c == '"':
+                out = out + "\\\""
+            else:
+                if c == '\n':
+                    out = out + "\\n"
+                else:
+                    out = out + "{c}"
+        i = i + 1
+    out
+
+fn join_with(parts: [String], separator: String) -> String:
+    var out = ""
+    for part in parts:
+        if out == "":
+            out = part
+        else:
+            out = out + separator + part
+    out
+
+/// One record: `#2 error "Build failed" "3 errors" timeout=sticky
+/// created=120 actions=[retry,dismiss]`.
+export fn describe_notification(value: notification::Notification) -> String:
+    let id = "{value.id}"
+    let name = severity::severity_name(value.severity)
+    let title = escape(value.title)
+    let message = escape(value.message)
+    let timeout = policy::timeout_label(value.timeout_ms)
+    let created = "{value.created_ms}"
+    let actions = join_with(value.actions, ",")
+    "#" + id + " " + name + " \"" + title + "\" \"" + message + "\" timeout=" + timeout + " created=" + created + " actions=[" + actions + "]"
+
+/// The whole queue: `notifications(2/3,next=4): #2 error ...; #1 info ...`.
+/// Empty is explicit: `notifications(0/3,next=1): empty`.
+export fn describe(value: queue::NotificationQueue) -> String:
+    let total = "{queue::count(value)}"
+    let maximum = "{queue::capacity(value)}"
+    let next = "{queue::next_id(value)}"
+    let header = "notifications(" + total + "/" + maximum + ",next=" + next + "): "
+    if queue::is_empty(value):
+        header + "empty"
+    else:
+        var parts: [String] = []
+        for item in queue::visible(value):
+            parts = list_append_builtin(parts, describe_notification(item))
+        header + join_with(parts, "; ")
+
+export *

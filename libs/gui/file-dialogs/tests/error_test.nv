@@ -1,0 +1,28 @@
+//! Error contract: kinds, stable descriptions, cancellation predicate.
+
+import error
+
+main():
+    // Unsupported: the platform cannot present a picker.
+    let unsupported = error::unsupported_error("no picker on this platform")
+    assert(error::error_kind_name(unsupported.kind) == "unsupported", "unsupported kind")
+    assert(error::describe_error(unsupported) == "unsupported: no picker on this platform", "unsupported describe")
+    assert(!error::is_cancelled(unsupported), "unsupported is not cancellation")
+
+    // Cancelled: the user dismissed it; this is not a failure.
+    let dismissed = error::cancelled_error()
+    assert(error::error_kind_name(dismissed.kind) == "cancelled", "cancelled kind")
+    assert(error::describe_error(dismissed) == "cancelled: file dialog was cancelled", "cancelled describe")
+    assert(error::is_cancelled(dismissed), "cancelled predicate")
+
+    // Invalid: the request or result was malformed.
+    let invalid = error::invalid_error("title must not be empty")
+    assert(error::error_kind_name(invalid.kind) == "invalid", "invalid kind")
+    assert(error::describe_error(invalid) == "invalid: title must not be empty", "invalid describe")
+    assert(!error::is_cancelled(invalid), "invalid is not cancellation")
+
+    // Platform: the adapter failed at the OS boundary.
+    let platform = error::platform_error("the picker process exited with 1")
+    assert(error::error_kind_name(platform.kind) == "platform", "platform kind")
+    assert(error::describe_error(platform) == "platform: the picker process exited with 1", "platform describe")
+    assert(!error::is_cancelled(platform), "platform is not cancellation")

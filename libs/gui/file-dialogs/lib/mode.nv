@@ -1,0 +1,46 @@
+//! File dialog modes.
+//!
+//! A mode names what the user is choosing: existing files, a destination file
+//! name, or folders. The mode is plain data that a native picker adapter maps
+//! onto its platform dialog; nothing here presents one.
+
+/// What a picker is being asked to choose.
+export enum FileDialogMode:
+    OpenFile()
+    SaveFile()
+    OpenFolder()
+
+/// Stable mode name: `open-file`, `save-file`, or `open-folder`.
+export fn mode_name(value: FileDialogMode) -> String:
+    match value:
+        OpenFile: "open-file"
+        SaveFile: "save-file"
+        OpenFolder: "open-folder"
+
+/// Parse a mode name; unknown names are an error.
+export fn mode_from_name(name: String) -> Result<FileDialogMode, String>:
+    if name == "open-file":
+        Ok(OpenFile)
+    else:
+        if name == "save-file":
+            Ok(SaveFile)
+        else:
+            if name == "open-folder":
+                Ok(OpenFolder)
+            else:
+                Err("unknown file dialog mode `{name}`")
+
+/// Only opening modes can return several paths; a save chooses one name.
+export fn mode_allows_multiple(value: FileDialogMode) -> Bool:
+    if value == SaveFile:
+        false
+    else:
+        true
+
+/// A save mode asks for a destination, not an existing file.
+export fn mode_is_save(value: FileDialogMode) -> Bool:
+    value == SaveFile
+
+/// A folder mode chooses directories, where file filters do not apply.
+export fn mode_is_folder(value: FileDialogMode) -> Bool:
+    value == OpenFolder

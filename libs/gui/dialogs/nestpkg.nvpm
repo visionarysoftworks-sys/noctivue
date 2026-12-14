@@ -1,0 +1,13 @@
+package:
+    name: gui_dialogs
+    version: 0.0.1
+    description: Dialog state, modal focus scope, actions and results, dismissal rules, and accessible announcement metadata for the Noctivue GUI feature libraries; no renderer assumptions.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue
+dependencies:
+    gui_widget_core: =0.0.2
+    gui_window_management: =0.0.1
+    gui_event_routing: =0.0.1
+    gui_focus_management: =0.0.2
+    gui_accessibility_tree: =0.0.2
+    gui_theme_engine: =0.0.1

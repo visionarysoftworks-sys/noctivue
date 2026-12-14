@@ -1,0 +1,10 @@
+package:
+    name: gui_drag_and_drop
+    version: 0.0.1
+    description: Drag payload descriptors, target capability negotiation, and enter/over/leave/drop/cancel session transitions for the Noctivue GUI feature libraries; no renderer or native handle assumptions.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue
+dependencies:
+    gui_widget_core: =0.0.2
+    gui_event_routing: =0.0.1
+    gui_window_management: =0.0.1

@@ -1,0 +1,112 @@
+//! Dialog state: validated construction, action edits, open/close, and the
+//! focus invariant.
+
+import action
+import kind
+import state
+
+fn expect_dialog(result: Result<state::DialogState, String>) -> state::DialogState:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected dialog: {e}")
+
+fn expect_action(result: Result<action::DialogAction, String>) -> action::DialogAction:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected action: {e}")
+
+fn build_dialog() -> state::DialogState:
+    expect_dialog(state::dialog(kind::Confirm, "Save changes?", "Discard or save before closing."))
+
+main():
+    // Validated construction and the initial shape.
+    let initial = build_dialog()
+    assert(initial.title == "Save changes?", "title kept")
+    assert(initial.message == "Discard or save before closing.", "message kept")
+    assert(kind::kind_name(initial.kind) == "confirm", "kind kept")
+    assert(state::action_count(initial) == 0, "no actions initially")
+    assert(initial.focused_action == 0 - 1, "nothing focused initially")
+    assert(initial.dismissible, "dismissible by default")
+    assert(!initial.open, "closed by default")
+    assert(!state::is_open(initial), "is_open agrees")
+    assert(state::is_dismissible(initial), "is_dismissible agrees")
+
+    // Empty title or message is refused.
+    match state::dialog(kind::Info, "", "message"):
+        Ok(_): panic("empty title must fail")
+        Err(e): assert(e == "dialog title must not be empty", "empty title message")
+    match state::dialog(kind::Info, "Title", ""):
+        Ok(_): panic("empty message must fail")
+        Err(e): assert(e == "dialog message must not be empty", "empty message message")
+
+    // The first enabled action becomes focused; a disabled one does not.
+    let disabled = expect_action(action::dialog_action("later", "Later", "secondary", false))
+    let with_disabled = expect_dialog(state::with_action(initial, disabled))
+    assert(with_disabled.focused_action == 0 - 1, "disabled action is not focused")
+    let save = expect_action(action::primary_action("save", "Save"))
+    let with_save = expect_dialog(state::with_action(with_disabled, save))
+    assert(with_save.focused_action == 1, "first enabled action is focused")
+    assert(state::action_count(with_save) == 2, "two actions")
+
+    // Ids are unique.
+    let duplicate = expect_action(action::secondary_action("save", "Save again"))
+    match state::with_action(with_save, duplicate):
+        Ok(_): panic("duplicate id must fail")
+        Err(e): assert(e == "duplicate dialog action id `save`", "duplicate message")
+
+    // A hand-built action is re-validated.
+    let broken = action::DialogAction { id: "", label: "Broken", kind: "primary", enabled: true }
+    match state::with_action(initial, broken):
+        Ok(_): panic("invalid action must fail")
+        Err(e): assert(e == "dialog action id must not be empty", "invalid action message")
+
+    // Lookup and accessors.
+    assert(state::has_action(with_save, "save"), "has save")
+    assert(!state::has_action(with_save, "nope"), "missing action")
+    assert(state::find_action_index(with_save, "save") == 1, "save index")
+    match state::focused_action_id(with_save):
+        Some(id): assert(id == "save", "focused id")
+        None: panic("expected a focused action")
+
+    // Open and close are explicit transitions.
+    let opened = expect_dialog(state::open_dialog(with_save))
+    assert(opened.open, "opened")
+    match state::open_dialog(opened):
+        Ok(_): panic("double open must fail")
+        Err(e): assert(e == "dialog is already open", "double open message")
+    let closed = expect_dialog(state::close_dialog(opened))
+    assert(!closed.open, "closed")
+    match state::close_dialog(closed):
+        Ok(_): panic("double close must fail")
+        Err(e): assert(e == "dialog is already closed", "double close message")
+
+    // Hand-built states are checked.
+    let bad_focus = state::DialogState {
+        kind: kind::Info,
+        title: "Title",
+        message: "Message",
+        actions: with_save.actions,
+        focused_action: 5,
+        dismissible: true,
+        open: false,
+    }
+    match state::validate_state(bad_focus):
+        Ok(_): panic("out-of-range focus must fail")
+        Err(e): assert(e == "dialog focus index is out of range", "focus range message")
+    let negative_focus = state::DialogState {
+        kind: kind::Info,
+        title: "Title",
+        message: "Message",
+        actions: with_save.actions,
+        focused_action: 0 - 2,
+        dismissible: true,
+        open: false,
+    }
+    match state::validate_state(negative_focus):
+        Ok(_): panic("negative focus must fail")
+        Err(e): assert(e == "dialog focus index must be -1 or an action index", "negative focus message")
+
+    // Dismissibility is a pure edit.
+    let fixed = state::with_dismissible(with_save, false)
+    assert(!fixed.dismissible, "fixed")
+    assert(with_save.dismissible, "original untouched")

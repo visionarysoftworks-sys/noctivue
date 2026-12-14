@@ -1,0 +1,125 @@
+//! Recognized gestures and their event payload.
+//!
+//! [`Gesture`] names what was recognized; [`GestureEvent`] is the flat payload a
+//! recognizer emits. One event shape keeps consumers simple: fields a gesture
+//! does not use carry canonical values (`delta_x`/`delta_y` are zero outside a
+//! pan, `scale` is the neutral per-mille `1000` outside a pinch).
+//!
+//! Variant names are prefixed with the concept because the language has one
+//! flat namespace per compilation, so a bare `Cancelled` would collide with
+//! the touch phase and pointer action enums.
+
+/// What the recognizer recognized.
+export enum Gesture:
+    GestureTap()
+    GestureTapHold()
+    GestureLongPress()
+    GesturePan()
+    GesturePinch()
+    GestureCancelled()
+
+/// Flat event payload: unused fields carry canonical values.
+export struct GestureEvent:
+    gesture: Gesture
+    x: Int
+    y: Int
+    delta_x: Int
+    delta_y: Int
+    scale: Int
+    duration_ms: Int
+
+/// Neutral scale: one-to-one, expressed per-mille.
+export fn neutral_scale() -> Int:
+    1000
+
+/// Stable lowercase gesture name: `tap`, `tap_hold`, `long_press`, `pan`,
+/// `pinch`, `cancelled`.
+export fn gesture_name(kind: Gesture) -> String:
+    match kind:
+        GestureTap: "tap"
+        GestureTapHold: "tap_hold"
+        GestureLongPress: "long_press"
+        GesturePan: "pan"
+        GesturePinch: "pinch"
+        GestureCancelled: "cancelled"
+
+/// Parse a stable gesture name. Unknown names are an error.
+export fn gesture_from_name(name: String) -> Result<Gesture, String>:
+    if name == "tap":
+        Ok(GestureTap)
+    else:
+        if name == "tap_hold":
+            Ok(GestureTapHold)
+        else:
+            if name == "long_press":
+                Ok(GestureLongPress)
+            else:
+                if name == "pan":
+                    Ok(GesturePan)
+                else:
+                    if name == "pinch":
+                        Ok(GesturePinch)
+                    else:
+                        if name == "cancelled":
+                            Ok(GestureCancelled)
+                        else:
+                            Err("unknown gesture `{name}`")
+
+/// Build an event payload. No field is validated here: the recognizer is the
+/// only producer in normal use, and hand-built events are plain data.
+export fn gesture_event(
+    kind: Gesture,
+    x: Int,
+    y: Int,
+    delta_x: Int,
+    delta_y: Int,
+    scale: Int,
+    duration_ms: Int,
+) -> GestureEvent:
+    let built = GestureEvent {
+        gesture: kind,
+        x: x,
+        y: y,
+        delta_x: delta_x,
+        delta_y: delta_y,
+        scale: scale,
+        duration_ms: duration_ms,
+    }
+    built
+
+/// A completed tap.
+export fn tap_gesture(x: Int, y: Int, duration_ms: Int) -> GestureEvent:
+    gesture_event(GestureTap, x, y, 0, 0, neutral_scale(), duration_ms)
+
+/// A press held past the tap window but below the long-press threshold.
+export fn tap_hold_gesture(x: Int, y: Int, duration_ms: Int) -> GestureEvent:
+    gesture_event(GestureTapHold, x, y, 0, 0, neutral_scale(), duration_ms)
+
+/// A long press.
+export fn long_press_gesture(x: Int, y: Int, duration_ms: Int) -> GestureEvent:
+    gesture_event(GestureLongPress, x, y, 0, 0, neutral_scale(), duration_ms)
+
+/// A pan step for one plane; the other plane's delta is zero.
+export fn pan_gesture(x: Int, y: Int, delta_x: Int, delta_y: Int, duration_ms: Int) -> GestureEvent:
+    gesture_event(GesturePan, x, y, delta_x, delta_y, neutral_scale(), duration_ms)
+
+/// A pinch measurement; `scale` is per-mille (`1000` is unchanged).
+export fn pinch_gesture(x: Int, y: Int, scale: Int, duration_ms: Int) -> GestureEvent:
+    gesture_event(GesturePinch, x, y, 0, 0, scale, duration_ms)
+
+/// A cancelled gesture; the recognizer is cleared after it.
+export fn cancelled_gesture(x: Int, y: Int, duration_ms: Int) -> GestureEvent:
+    gesture_event(GestureCancelled, x, y, 0, 0, neutral_scale(), duration_ms)
+
+/// The event's gesture name.
+export fn gesture_event_name(event_value: GestureEvent) -> String:
+    gesture_name(event_value.gesture)
+
+/// Stable field-complete description for logs and exact test assertions.
+export fn gesture_event_describe(event_value: GestureEvent) -> String:
+    let name = gesture_name(event_value.gesture)
+    let position = "{event_value.x},{event_value.y}"
+    let delta = "{event_value.delta_x},{event_value.delta_y}"
+    let scale = "{event_value.scale}"
+    let duration = "{event_value.duration_ms}"
+    "gesture_event(" + name + ",at=" + position + ",delta=" + delta + ",scale=" + scale + ",duration=" + duration + ")"

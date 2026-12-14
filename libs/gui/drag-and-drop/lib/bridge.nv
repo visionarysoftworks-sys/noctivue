@@ -1,0 +1,56 @@
+//! Bridges to the foundation packages: widget identity and window scale.
+//!
+//! Target ids and payload sources are widget path keys (`/0/2`), and pointer
+//! coordinates arriving from an adapter are physical pixels that a window
+//! converts to logical ones at its DPI. Keeping these conversions here means
+//! the session model stays free of both widget trees and window handles.
+
+import gui_widget_core::identity
+import gui_window_management::scale
+import gui_window_management::size
+import gui_window_management::window
+import effect
+import target
+
+/// A logical pointer position in the coordinate space of a window.
+export struct DragPoint:
+    x: Int
+    y: Int
+
+/// Build a logical point.
+export fn drag_point(x: Int, y: Int) -> DragPoint:
+    DragPoint { x: x, y: y }
+
+/// `x,y`.
+export fn drag_point_describe(point: DragPoint) -> String:
+    let x = "{point.x}"
+    let y = "{point.y}"
+    x + "," + y
+
+/// Widget path key suitable as a target id.
+export fn target_id_from_widget(id: identity::WidgetId) -> String:
+    identity::id_key(id)
+
+/// Build a target whose id is a widget path key.
+export fn target_from_widget(
+    id: identity::WidgetId,
+    accepted_kinds: [String],
+    allowed_effects: [effect::DropEffect],
+    disabled: Bool,
+) -> Result<target::DragTarget, String>:
+    let key = identity::id_key(id)
+    target::make_target(key, accepted_kinds, allowed_effects, disabled)
+
+/// Convert physical pointer pixels to logical coordinates at the window's
+/// scale. Both axes must be non-negative (the scale contract's rounding rule).
+export fn point_in_window(
+    value: window::Window,
+    physical_x: Int,
+    physical_y: Int,
+) -> Result<DragPoint, String>:
+    let physical = size::LogicalSize { width: physical_x, height: physical_y }
+    match scale::physical_to_logical(physical, value.config.scale):
+        Err(error): Err(error)
+        Ok(logical):
+            let point = DragPoint { x: logical.width, y: logical.height }
+            Ok(point)

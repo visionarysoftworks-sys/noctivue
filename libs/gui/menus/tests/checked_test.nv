@@ -1,0 +1,74 @@
+//! Checked toggling: nested items, round trips, and rejected targets.
+
+import item
+import menu
+
+fn sample() -> [item::MenuItem]:
+    let format_children: [item::MenuItem] = [
+        item::check_item("bold", "Bold", true),
+        item::with_enabled(item::check_item("off", "Off", false), false),
+    ]
+    [
+        item::check_item("wrap", "Wrap", false),
+        item::submenu_item("format", "Format", format_children),
+        item::item("plain", "Plain"),
+    ]
+
+fn sample_menu() -> menu::Menu:
+    match menu::with_items(sample()):
+        Ok(value): value
+        Err(e): panic("sample menu: {e}")
+
+fn expect_menu(result: Result<menu::Menu, String>) -> menu::Menu:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected menu: {e}")
+
+fn expect_error(result: Result<menu::Menu, String>) -> String:
+    match result:
+        Ok(_): panic("expected a toggle error")
+        Err(e): e
+
+fn main():
+    // A root check item toggles on and back off.
+    let wrap_on = expect_menu(menu::toggle_checked(sample_menu(), "wrap"))
+    assert(menu::is_checked(wrap_on, "wrap"), "wrap toggled on")
+    let wrap_off = expect_menu(menu::toggle_checked(wrap_on, "wrap"))
+    assert(!menu::is_checked(wrap_off, "wrap"), "wrap toggled off")
+
+    // A nested check item toggles in place without disturbing its siblings.
+    let bold_off = expect_menu(menu::toggle_checked(sample_menu(), "bold"))
+    assert(!menu::is_checked(bold_off, "bold"), "bold toggled off")
+    assert(!menu::is_checked(bold_off, "off"), "sibling stays unchecked")
+
+    // Toggling preserves open state, active entry, and path.
+    let selected = expect_menu(menu::set_active(menu::open_menu(sample_menu()), "format"))
+    let opened = expect_menu(menu::navigate_into(selected))
+    let toggled = expect_menu(menu::toggle_checked(opened, "bold"))
+    assert(toggled.open, "toggle keeps the menu open")
+    assert(menu::depth(toggled) == 1, "toggle keeps the submenu path")
+    assert(toggled.active_id == "bold", "toggle keeps the active entry")
+
+    // Only enabled plain items are checkable.
+    assert(
+        expect_error(menu::toggle_checked(sample_menu(), "format")) == "menu entry `format` is not a checkable item",
+        "submenu is not checkable",
+    )
+    assert(
+        expect_error(menu::toggle_checked(sample_menu(), "off")) == "menu item `off` is disabled",
+        "disabled is not checkable",
+    )
+    assert(
+        expect_error(menu::toggle_checked(sample_menu(), "missing")) == "no menu item `missing` in this menu",
+        "unknown is not checkable",
+    )
+    assert(
+        expect_error(menu::toggle_checked(sample_menu(), "")) == "menu item id must not be empty",
+        "empty id is not checkable",
+    )
+
+    // Raw item flags round-trip through the item helpers.
+    let flagged = item::with_checked(item::item("x", "X"), true)
+    match item::checked_of([flagged], "x"):
+        Some(value): assert(value, "with_checked sets the flag")
+        None: panic("expected the checked flag")

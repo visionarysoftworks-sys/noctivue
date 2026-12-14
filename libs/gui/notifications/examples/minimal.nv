@@ -1,0 +1,50 @@
+//! Minimal notification queue: push three toasts, expire one by time,
+//! dismiss one, and print accessible announcements.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import announce
+import describe
+import notification
+import queue
+import severity
+
+fn toast(
+    level: severity::Severity,
+    title: String,
+    message: String,
+    timeout_ms: Int,
+    created_ms: Int,
+) -> notification::Notification:
+    match notification::notification(0, level, title, message, timeout_ms, created_ms, []):
+        Ok(value): value
+        Err(error): panic("expected a valid notification: {error}")
+
+fn enqueue(value: queue::NotificationQueue, item: notification::Notification) -> queue::NotificationQueue:
+    match queue::push(value, item):
+        Ok(next): next
+        Err(error): panic("expected push: {error}")
+
+fn main_queue() -> queue::NotificationQueue:
+    match queue::empty_queue(3):
+        Ok(value): value
+        Err(error): panic("expected a queue: {error}")
+
+main():
+    var q = main_queue()
+    q = enqueue(q, toast(severity::Info, "Saved", "Draft stored", 5000, 0))
+    q = enqueue(q, toast(severity::Warning, "Low disk", "90% used", 8000, 100))
+    q = enqueue(q, toast(severity::Error, "Build failed", "3 errors found", 0, 200))
+
+    println(describe::describe(q))
+
+    let after_tick = queue::tick(q, 5000)
+    let remaining = queue::count(after_tick)
+    println("after tick: {remaining} visible")
+    for line in announce::queue_announcements(after_tick):
+        println("announce: " + line)
+
+    match queue::dismiss(after_tick, 2):
+        Ok(after_dismiss):
+            println(describe::describe(after_dismiss))
+        Err(error):
+            panic("expected dismiss: {error}")

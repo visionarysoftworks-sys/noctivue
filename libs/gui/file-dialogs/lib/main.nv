@@ -1,0 +1,20 @@
+//! `gui_file_dialogs` 0.0.1 public surface.
+//!
+//! One import exposes the file dialog namespaces:
+//! `mode` (open/save/folder), `filter` (named extension filters),
+//! `request` (validated dialog requests), `capability` (adapter reporting),
+//! `result` (outcomes and result validation), `error` (explicit failures), and
+//! `picker` (capability-gated open plus a deterministic test fake).
+//!
+//! Nothing here presents a native dialog: a platform adapter owns the picker,
+//! and `picker::open` never fabricates a path.
+
+import mode
+import filter
+import request
+import capability
+import result
+import error
+import picker
+
+export *

@@ -1,0 +1,118 @@
+//! Notification record contract: validation, predicates, expiry math, and
+//! field replacement.
+
+import notification
+import severity
+
+fn sample() -> notification::Notification:
+    let value = notification::Notification {
+        id: 7,
+        severity: severity::Info,
+        title: "Saved",
+        message: "All changes stored",
+        timeout_ms: 5000,
+        created_ms: 100,
+        actions: ["undo"],
+    }
+    value
+
+main():
+    match notification::notification(1, severity::Warning, "Disk almost full", "", 8000, 10, []):
+        Ok(value):
+            assert(value.id == 1, "id kept")
+            assert(value.severity == severity::Warning, "severity kept")
+        Err(error):
+            panic("valid notification rejected: {error}")
+
+    match notification::notification(1, severity::Info, "", "", 100, 0, []):
+        Ok(_):
+            panic("empty title must fail")
+        Err(error):
+            assert(error.length > 0, "empty title has a message")
+
+    match notification::notification(1, severity::Info, "Title", "", 0 - 5, 0, []):
+        Ok(_):
+            panic("negative timeout must fail")
+        Err(error):
+            assert(error.length > 0, "negative timeout has a message")
+
+    let hand = sample()
+    match notification::validate_notification(hand):
+        Ok(_):
+            assert(true, "hand-built notification is valid")
+        Err(error):
+            panic("sample should be valid: {error}")
+
+    let bad = notification::Notification {
+        id: 1,
+        severity: severity::Info,
+        title: "x",
+        message: "",
+        timeout_ms: 0 - 1,
+        created_ms: 0,
+        actions: [],
+    }
+    match notification::validate_notification(bad):
+        Ok(_):
+            panic("negative timeout must fail validation")
+        Err(error):
+            assert(error.length > 0, "validation error has a message")
+
+    assert(!notification::is_sticky(hand), "sample is timed")
+    assert(notification::has_actions(hand), "sample has an action")
+    assert(notification::action_count(hand) == 1, "one action")
+    let bare = notification::with_actions(hand, [])
+    assert(!notification::has_actions(bare), "no actions after clearing")
+
+    match notification::with_timeout(hand, 0):
+        Ok(value):
+            assert(notification::is_sticky(value), "zero timeout is sticky")
+            assert(!notification::is_expired(value, 999999), "sticky never expires")
+            match notification::remaining_ms(value, 999999):
+                Some(_):
+                    panic("sticky has no remaining time")
+                None:
+                    assert(true, "sticky has no remaining time")
+        Err(error):
+            panic("sticky timeout is valid: {error}")
+
+    assert(!notification::is_expired(hand, 100), "not expired at creation")
+    assert(!notification::is_expired(hand, 5099), "not expired before deadline")
+    assert(notification::is_expired(hand, 5100), "expired at deadline")
+    assert(!notification::is_expired(hand, 50), "clock before creation does not expire")
+
+    match notification::remaining_ms(hand, 100):
+        Some(value):
+            assert(value == 5000, "full timeout remaining")
+        None:
+            panic("timed notification has remaining time")
+    match notification::remaining_ms(hand, 2600):
+        Some(value):
+            assert(value == 2500, "half remaining")
+        None:
+            panic("timed notification has remaining time")
+    match notification::remaining_ms(hand, 99999):
+        Some(value):
+            assert(value == 0, "remaining clamps at zero")
+        None:
+            panic("timed notification has remaining time")
+
+    let twin = notification::with_severity(hand, severity::Error)
+    assert(notification::same_content(hand, twin), "same title and message")
+    let renamed = notification::with_message(hand, "different")
+    assert(!notification::same_content(hand, renamed), "different message")
+
+    let copy = sample()
+    assert(notification::notification_equal(hand, copy), "field equality")
+    assert(!notification::notification_equal(hand, twin), "severity differs")
+
+    match notification::with_title(hand, ""):
+        Ok(_):
+            panic("empty title must fail")
+        Err(error):
+            assert(error.length > 0, "empty title has a message")
+    match notification::with_title(hand, "Renamed"):
+        Ok(value):
+            assert(value.title == "Renamed", "title replaced")
+        Err(error):
+            panic("renamed title is valid: {error}")

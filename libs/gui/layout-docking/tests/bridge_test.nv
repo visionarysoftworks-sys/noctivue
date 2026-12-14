@@ -1,0 +1,70 @@
+//! Widget-foundation bridge: deterministic property order and values.
+
+import bridge
+import gui_widget_core::properties as properties
+import node
+import side
+
+fn make() -> node::DockNode:
+    match node::dock_node("editor", side::Center, 400, 20, true, ["a", "b"], 1):
+        Ok(value): value
+        Err(e): panic("expected node: {e}")
+
+fn expect_text(result: Option<String>) -> String:
+    match result:
+        Some(value): value
+        None: panic("expected text")
+
+fn expect_flag(result: Option<Bool>) -> Bool:
+    match result:
+        Some(value): value
+        None: panic("expected flag")
+
+fn expect_number(result: Option<Int>) -> Int:
+    match result:
+        Some(value): value
+        None: panic("expected number")
+
+fn assert_custom(bag: [properties::Property], name: String, expected_text: String):
+    match properties::find_custom(bag, name):
+        Some(property):
+            let expected = properties::Property {
+                key: properties::Custom,
+                name: name,
+                value: properties::TextValue(expected_text),
+            }
+            assert(properties::property_eq(property, expected), "custom {name}")
+        None:
+            panic("missing custom property {name}")
+
+main():
+    let entry = make()
+    let bag = bridge::node_properties(entry)
+    assert(properties::property_count(bag) == 7, "seven properties")
+
+    let names = properties::property_names(bag)
+    var joined = ""
+    for name in names:
+        if joined == "":
+            joined = name
+        else:
+            joined = joined + "," + name
+    assert(joined == "name,visible,selected-index,minimum,side,ratio,tab-count", "stable order")
+
+    assert(expect_text(properties::property_text(bag, properties::Name)) == "editor", "name")
+    assert(expect_flag(properties::property_flag(bag, properties::Visible)), "visible")
+    assert(expect_number(properties::property_number(bag, properties::SelectedIndex)) == 1, "active")
+    assert(expect_number(properties::property_number(bag, properties::Minimum)) == 20, "minimum")
+    assert_custom(bag, "side", "center")
+    assert_custom(bag, "ratio", "400")
+    assert_custom(bag, "tab-count", "2")
+
+    // The bag is a fresh, deterministic value every time.
+    let again = bridge::node_properties(make())
+    let first_names = properties::property_names(bag)
+    let second_names = properties::property_names(again)
+    assert(first_names.length == second_names.length, "same length")
+    var index = 0
+    while index < first_names.length:
+        assert(first_names[index] == second_names[index], "same order")
+        index = index + 1

@@ -1,0 +1,35 @@
+//! One-line human-readable summary of a docking layout.
+//!
+//! `describe` is total and never fails: it prints the stored fields as they
+//! are, so it also works on a hand-built layout that has not been validated.
+//! The output is stable and is meant for logs and exact test assertions.
+
+import layout
+import side
+
+/// `docking nodes=N focused=ID; side ID ratio=R min=M visible|hidden
+/// tabs=a|b active=K; ...` with `-` for an empty focus.
+export fn describe(value: layout::DockLayout) -> String:
+    let node_total = value.nodes.length
+    let count_text = "{node_total}"
+    var focus = value.focused
+    if focus == "":
+        focus = "-"
+    var out = "docking nodes=" + count_text + " focused=" + focus
+    for entry in value.nodes:
+        let side_text = side::side_name(entry.side)
+        let ratio_text = "{entry.ratio}"
+        let min_text = "{entry.min_extent}"
+        let active_text = "{entry.active_tab}"
+        var visibility = "hidden"
+        if entry.visible:
+            visibility = "visible"
+        var tabs_text = ""
+        var index = 0
+        while index < entry.tabs.length:
+            if index > 0:
+                tabs_text = tabs_text + "|"
+            tabs_text = tabs_text + entry.tabs[index]
+            index = index + 1
+        out = out + "; " + side_text + " " + entry.id + " ratio=" + ratio_text + " min=" + min_text + " " + visibility + " tabs=" + tabs_text + " active=" + active_text
+    out

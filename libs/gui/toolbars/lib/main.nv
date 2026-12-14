@@ -1,0 +1,14 @@
+//! `gui_toolbars` 0.0.1 public surface.
+//!
+//! One import exposes the toolbar namespaces: `item` (item kinds, records and
+//! validation), `toolbar` (composition, activation and description), `layout`
+//! (grouping and overflow-aware layout) and `accessible` (the semantic
+//! accessibility projection). Nothing here assumes a renderer; native
+//! adapters stay in the runtime.
+
+import item
+import toolbar
+import layout
+import accessible
+
+export *

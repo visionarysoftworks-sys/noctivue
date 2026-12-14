@@ -1,0 +1,48 @@
+//! File dialog capability reporting and explicit refusal.
+//!
+//! A native picker is an adapter, not a given: a platform may have no file
+//! dialog service, a sandbox may deny it, or an adapter may only support some
+//! modes. A `FileDialogCapability` is the adapter's honest report, and every
+//! fallible picker operation consults it instead of assuming a desktop.
+//!
+//! The window adapter is the platform boundary that owns OS services, so
+//! [`describe_capability_for_adapter`] can attribute a report to it. Window
+//! feature flags are not picker permission: the profile only names the
+//! adapter, it never changes availability.
+
+import gui_window_management::capability as window_capability
+
+/// An adapter's honest report about the native picker on this platform.
+export struct FileDialogCapability:
+    available: Bool
+    reason: String
+
+/// A native picker can be presented.
+export fn available() -> FileDialogCapability:
+    FileDialogCapability { available: true, reason: "" }
+
+/// No native picker. `reason` should name the platform, sandbox, or permission
+/// failure; an empty reason is described as `unspecified`.
+export fn unavailable(reason: String) -> FileDialogCapability:
+    FileDialogCapability { available: false, reason: reason }
+
+/// Whether the native picker can be presented.
+export fn is_available(value: FileDialogCapability) -> Bool:
+    value.available
+
+/// Stable one-line description:
+/// `file picker available` or `file picker unavailable: <reason>`.
+export fn describe_capability(value: FileDialogCapability) -> String:
+    if value.available:
+        "file picker available"
+    else:
+        if value.reason == "":
+            "file picker unavailable: unspecified"
+        else:
+            "file picker unavailable: " + value.reason
+
+/// The same report attributed to the window adapter that owns the platform
+/// service. Availability itself is unchanged.
+export fn describe_capability_for_adapter(value: FileDialogCapability, profile: window_capability::AdapterProfile) -> String:
+    let base = describe_capability(value)
+    base + " [adapter " + profile.name + "]"

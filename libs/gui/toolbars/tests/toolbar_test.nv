@@ -1,0 +1,123 @@
+//! Toolbar composition contract: defaults, add/remove, enablement, active id,
+//! overflow policy, validation and stable descriptions.
+
+import item
+import toolbar
+
+fn expect_item(value: Result<item::ToolbarItem, String>) -> item::ToolbarItem:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected item: {e}")
+
+fn expect_toolbar(value: Result<toolbar::Toolbar, String>) -> toolbar::Toolbar:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected toolbar: {e}")
+
+fn expect_error(value: Result<toolbar::Toolbar, String>) -> String:
+    match value:
+        Ok(_): panic("expected an error")
+        Err(e): e
+
+fn enabled_of(value: toolbar::Toolbar, id: String) -> Bool:
+    match toolbar::find_item(value, id):
+        Some(found): found.enabled
+        None: panic("missing item")
+
+fn sample() -> toolbar::Toolbar:
+    var bar = toolbar::empty_toolbar()
+    bar = expect_toolbar(toolbar::add_item(bar, expect_item(item::toolbar_button("save", "Save", "file"))))
+    bar = expect_toolbar(toolbar::add_item(bar, expect_item(item::toolbar_button("print", "Print", "file"))))
+    bar = expect_toolbar(toolbar::add_item(bar, expect_item(item::toolbar_toggle("bold", "Bold", "format"))))
+    bar = expect_toolbar(toolbar::add_item(bar, expect_item(item::toolbar_separator("rule", "format"))))
+    bar
+
+main():
+    // Defaults.
+    let empty = toolbar::empty_toolbar()
+    assert(toolbar::item_count(empty) == 0, "empty count")
+    assert(empty.active_id == "", "no active id")
+    assert(empty.overflow, "overflow enabled by default")
+    assert(toolbar::describe(empty) == "toolbar(items=0,active=none,overflow=on)", "empty describe")
+    let nothing = toolbar::active_item(empty)
+    match nothing:
+        None: assert(true, "no active item")
+        Some(_): panic("empty toolbar has an active item")
+
+    // Ordered insertion.
+    let bar = sample()
+    assert(toolbar::item_count(bar) == 4, "four items")
+    let ids = toolbar::item_ids(bar)
+    assert(ids.length == 4, "four ids")
+    assert(ids[0] == "save", "first id")
+    assert(ids[1] == "print", "second id")
+    assert(ids[2] == "bold", "third id")
+    assert(ids[3] == "rule", "fourth id")
+    assert(toolbar::has_item(bar, "bold"), "has bold")
+    assert(!toolbar::has_item(bar, "ghost"), "no ghost")
+    assert(toolbar::toolbar_index(bar, "rule") == 3, "rule index")
+    assert(toolbar::toolbar_index(bar, "ghost") == 0 - 1, "missing index")
+
+    // Duplicate ids are rejected.
+    let duplicate = expect_item(item::toolbar_button("save", "Save again", ""))
+    assert(expect_error(toolbar::add_item(bar, duplicate)) == "toolbar already has an item with id `save`", "duplicate id")
+
+    // Removal: unknown fails, non-active keeps the active id, active clears it.
+    assert(expect_error(toolbar::remove_item(bar, "ghost")) == "unknown toolbar item `ghost`", "remove unknown")
+    let active = toolbar::Toolbar { items: bar.items, active_id: "save", overflow: true }
+    let removed_other = expect_toolbar(toolbar::remove_item(active, "print"))
+    assert(toolbar::item_count(removed_other) == 3, "removed one")
+    assert(removed_other.active_id == "save", "non-active removal keeps active")
+    let removed_active = expect_toolbar(toolbar::remove_item(removed_other, "save"))
+    assert(removed_active.active_id == "", "active removal clears active")
+
+    // Enablement.
+    let disabled = expect_toolbar(toolbar::set_enabled(bar, "bold", false))
+    assert(!enabled_of(disabled, "bold"), "bold disabled")
+    assert(enabled_of(disabled, "save"), "save untouched")
+    assert(expect_error(toolbar::set_enabled(bar, "ghost", false)) == "unknown toolbar item `ghost`", "enable unknown")
+    assert(expect_error(toolbar::set_enabled(bar, "rule", false)) == "toolbar separator `rule` cannot be enabled or disabled", "separator enablement")
+    let active_bold = toolbar::Toolbar { items: bar.items, active_id: "bold", overflow: true }
+    let disabled_active = expect_toolbar(toolbar::set_enabled(active_bold, "bold", false))
+    assert(disabled_active.active_id == "", "disabling active clears it")
+
+    // Active id and overflow policy helpers.
+    let cleared = toolbar::clear_active(active_bold)
+    assert(cleared.active_id == "", "clear active")
+    assert(toolbar::item_count(cleared) == 4, "clear keeps items")
+    let fixed = toolbar::set_overflow(cleared, false)
+    assert(!fixed.overflow, "overflow off")
+    assert(toolbar::set_overflow(fixed, true).overflow, "overflow on")
+
+    // One-line description.
+    var single = toolbar::empty_toolbar()
+    single = expect_toolbar(toolbar::add_item(single, expect_item(item::toolbar_button("save", "Save", "file"))))
+    assert(
+        toolbar::describe(single) == "toolbar(items=1,active=none,overflow=on): save[button,enabled,untoggled,group=file]",
+        "describe one item",
+    )
+
+    // Validation of hand-built toolbars.
+    let valid = toolbar::validate_toolbar(bar)
+    match valid:
+        Ok(_): assert(true, "sample is valid")
+        Err(e): panic("sample should be valid: {e}")
+    let separator_active = toolbar::Toolbar { items: bar.items, active_id: "rule", overflow: true }
+    assert(expect_error(toolbar::validate_toolbar(separator_active)) == "toolbar active id `rule` names a separator", "separator active")
+    let ghost_active = toolbar::Toolbar { items: bar.items, active_id: "ghost", overflow: true }
+    assert(expect_error(toolbar::validate_toolbar(ghost_active)) == "toolbar active id `ghost` does not name an item", "ghost active")
+
+    var entries: [item::ToolbarItem] = []
+    entries = list_append_builtin(entries, expect_item(item::toolbar_button("dup", "One", "")))
+    entries = list_append_builtin(entries, expect_item(item::toolbar_button("dup", "Two", "")))
+    let repeated = toolbar::Toolbar { items: entries, active_id: "", overflow: true }
+    assert(expect_error(toolbar::validate_toolbar(repeated)) == "toolbar has a duplicate item id `dup`", "duplicate validation")
+
+    // Lookup is explicit about absence.
+    let fresh = sample()
+    match toolbar::find_item(fresh, "bold"):
+        Some(found): assert(found.id == "bold", "found bold")
+        None: panic("bold should be present")
+    match toolbar::find_item(fresh, "ghost"):
+        Some(_): panic("ghost should be absent")
+        None: assert(true, "ghost is absent")

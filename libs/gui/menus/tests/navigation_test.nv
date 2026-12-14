@@ -1,0 +1,134 @@
+//! Menu navigation: skipping separators and disabled entries, wrapping, and
+//! staying inside the current submenu level.
+
+import item
+import menu
+
+fn sample() -> [item::MenuItem]:
+    let children: [item::MenuItem] = [
+        item::item("recent-1", "Recent 1"),
+        item::with_enabled(item::item("recent-2", "Recent 2"), false),
+        item::separator(),
+        item::item("recent-3", "Recent 3"),
+    ]
+    [
+        item::item("new", "New"),
+        item::item("open", "Open"),
+        item::separator(),
+        item::submenu_item("recent", "Recent", children),
+        item::with_enabled(item::item("export", "Export"), false),
+        item::item("quit", "Quit"),
+    ]
+
+fn sample_menu() -> menu::Menu:
+    match menu::with_items(sample()):
+        Ok(value): value
+        Err(e): panic("sample menu: {e}")
+
+fn active(value: menu::Menu) -> String:
+    if value.active_id == "":
+        "none"
+    else:
+        value.active_id
+
+fn expect_error(result: Result<menu::Menu, String>) -> String:
+    match result:
+        Ok(_): panic("expected a menu error")
+        Err(e): e
+
+fn main():
+    // An empty menu cannot navigate.
+    let empty = menu::empty_menu()
+    assert(menu::menu_is_empty(empty), "empty menu")
+    assert(!menu::has_active(empty), "nothing active")
+    assert(menu::depth(empty) == 0, "root depth")
+    let still_empty = menu::navigate_next(empty)
+    assert(active(still_empty) == "none", "empty stays inactive")
+    assert(menu::path_key(empty) == "", "empty path key")
+
+    // Forward from nothing selects the first focusable entry, then skips the
+    // separator and the disabled export entry.
+    var current = sample_menu()
+    assert(active(current) == "none", "nothing active before navigation")
+    current = menu::navigate_next(current)
+    assert(active(current) == "new", "first focusable")
+    current = menu::navigate_next(current)
+    assert(active(current) == "open", "second focusable")
+    current = menu::navigate_next(current)
+    assert(active(current) == "recent", "submenu is focusable")
+    current = menu::navigate_next(current)
+    assert(active(current) == "quit", "skips separator and disabled entry")
+    current = menu::navigate_next(current)
+    assert(active(current) == "new", "wraps to the first focusable")
+
+    // Backward from nothing selects the last focusable entry, and wraps.
+    var backward = sample_menu()
+    backward = menu::navigate_previous(backward)
+    assert(active(backward) == "quit", "last focusable")
+    backward = menu::navigate_previous(backward)
+    assert(active(backward) == "recent", "previous skips disabled")
+    backward = menu::navigate_previous(backward)
+    assert(active(backward) == "open", "previous is open")
+    backward = menu::navigate_previous(backward)
+    assert(active(backward) == "new", "previous is new")
+    backward = menu::navigate_previous(backward)
+    assert(active(backward) == "quit", "previous wraps")
+
+    // First/last and explicit selection.
+    var selected = menu::navigate_last(sample_menu())
+    assert(active(selected) == "quit", "navigate_last")
+    selected = menu::navigate_first(selected)
+    assert(active(selected) == "new", "navigate_first")
+    selected = menu::navigate_next(selected)
+    assert(menu::active_index(selected) == 1, "active index")
+    match menu::active_item(selected):
+        Some(entry): assert(entry.id == "open", "active item")
+        None: panic("expected an active item")
+    selected = menu::clear_active(selected)
+    assert(active(selected) == "none", "clear_active")
+    match menu::active_item(selected):
+        Some(_): panic("expected no active item")
+        None: assert(true, "no active item")
+
+    // set_active rejects unknown, separator, and disabled entries.
+    let base = sample_menu()
+    assert(expect_error(menu::set_active(base, "")) == "menu active id must not be empty", "empty active id")
+    assert(
+        expect_error(menu::set_active(base, "missing")) == "no menu item `missing` at the current level",
+        "unknown active id",
+    )
+    assert(
+        expect_error(menu::set_active(base, "export")) == "menu item `export` is disabled",
+        "disabled active id",
+    )
+    match menu::set_active(base, "open"):
+        Ok(value): assert(active(value) == "open", "set_active")
+        Err(e): panic("set active: {e}")
+
+    // A level with no focusable entries leaves the active id alone.
+    let barren_items: [item::MenuItem] = [
+        item::separator(),
+        item::with_enabled(item::item("off", "Off"), false),
+    ]
+    match menu::with_items(barren_items):
+        Ok(barren):
+            let moved = menu::navigate_next(barren)
+            assert(active(moved) == "none", "no focusable entry to move to")
+        Err(e): panic("barren menu: {e}")
+
+    // Navigation inside an open submenu stays at that level: the disabled
+    // child and the separator are skipped, and the level wraps on itself.
+    var inside = menu::navigate_first(sample_menu())
+    while inside.active_id != "recent":
+        inside = menu::navigate_next(inside)
+    match menu::navigate_into(inside):
+        Ok(opened):
+            assert(menu::depth(opened) == 1, "one open submenu")
+            assert(active(opened) == "recent-1", "first child is active")
+            let next = menu::navigate_next(opened)
+            assert(active(next) == "recent-3", "skips disabled child and separator")
+            let wrapped = menu::navigate_next(next)
+            assert(active(wrapped) == "recent-1", "wraps inside the submenu")
+            let back = menu::navigate_previous(wrapped)
+            assert(active(back) == "recent-3", "previous wraps inside the submenu")
+        Err(e): panic("open submenu: {e}")

@@ -1,0 +1,101 @@
+//! Request contract: defaults, builders, cross-field validation, description.
+
+import filter
+import mode
+import request
+
+fn expect_request(value: Result<request::FileDialogRequest, String>) -> request::FileDialogRequest:
+    match value:
+        Ok(found): found
+        Err(problem): panic("expected request: {problem}")
+
+fn expect_error(value: Result<request::FileDialogRequest, String>) -> String:
+    match value:
+        Ok(_): panic("expected a request error")
+        Err(problem): problem
+
+fn expect_filter(value: Result<filter::FileFilter, String>) -> filter::FileFilter:
+    match value:
+        Ok(found): found
+        Err(problem): panic("expected filter: {problem}")
+
+fn open_request() -> request::FileDialogRequest:
+    request::dialog_request("Open", mode::OpenFile)
+
+main():
+    // Defaults are conservative: no filters, platform directory, one path.
+    let base = open_request()
+    assert(base.title == "Open", "title")
+    assert(base.filters.length == 0, "no filters")
+    assert(base.initial_dir == "", "platform directory")
+    assert(!base.multiple, "single path")
+    assert(base.default_name == "", "no default name")
+
+    // Mode shortcuts.
+    assert(request::open_file_request("Open").mode == mode::OpenFile, "open file shortcut")
+    assert(request::save_file_request("Save").mode == mode::SaveFile, "save file shortcut")
+    assert(request::open_folder_request("Folder").mode == mode::OpenFolder, "folder shortcut")
+
+    // A filter appends.
+    let sources = expect_filter(filter::file_filter("Sources", ["nv"]))
+    let accepted_sources = expect_request(request::with_filter(open_request(), sources))
+    assert(accepted_sources.filters.length == 1, "one filter")
+    assert(accepted_sources.filters[0].name == "Sources", "filter kept")
+
+    // A duplicate filter name is refused.
+    let first = expect_filter(filter::file_filter("Sources", ["nv"]))
+    let seeded = expect_request(request::with_filter(open_request(), first))
+    let again = expect_filter(filter::file_filter("Sources", ["noct"]))
+    let duplicate_name = expect_error(request::with_filter(seeded, again))
+    assert(duplicate_name == "file filter name `Sources` is duplicated", "duplicate filter name")
+
+    // The filter list can be replaced wholesale.
+    let text = expect_filter(filter::file_filter("Text", ["txt"]))
+    let replaced = expect_request(request::with_filters(open_request(), [text]))
+    assert(replaced.filters.length == 1, "filters replaced")
+    assert(replaced.filters[0].name == "Text", "replacement kept")
+
+    // A malformed filter is rejected through the request too.
+    let bad_filter = filter::FileFilter { name: "Bad", extensions: [".nv"] }
+    let bad_list = [bad_filter]
+    match request::with_filters(open_request(), bad_list):
+        Ok(_): panic("dotted extension must fail")
+        Err(problem): assert(problem == "file filter extension `.nv` must be a bare suffix without dots, wildcards, or path separators", "invalid filter propagated")
+
+    // Directory is unvalidated adapter data; empty means default.
+    let located = request::with_initial_dir(open_request(), "C:\\work")
+    assert(located.initial_dir == "C:\\work", "initial dir set")
+    assert(request::with_initial_dir(located, "").initial_dir == "", "initial dir cleared")
+
+    // Save rejects multiple; opening allows it.
+    let multi = expect_request(request::with_multiple(open_request(), true))
+    assert(multi.multiple, "open can be multiple")
+    let save = request::save_file_request("Save")
+    let save_error = expect_error(request::with_multiple(save, true))
+    assert(save_error == "a save file dialog cannot choose multiple paths", "save rejects multiple")
+
+    // A default name belongs to save only.
+    let named = expect_request(request::with_default_name(request::save_file_request("Save"), "notes.nv"))
+    assert(named.default_name == "notes.nv", "default name set")
+    let name_error = expect_error(request::with_default_name(open_request(), "notes.nv"))
+    assert(name_error == "a default file name is only valid for a save file dialog", "open rejects default name")
+
+    // Hand-built requests get the same treatment.
+    let empty_title = request::FileDialogRequest {
+        title: "",
+        mode: mode::OpenFile,
+        filters: [],
+        initial_dir: "",
+        multiple: false,
+        default_name: "",
+    }
+    match request::validate_request(empty_title):
+        Ok(_): panic("empty title must fail")
+        Err(problem): assert(problem == "file dialog title must not be empty", "empty title message")
+
+    // Stable description, with optional parts in a fixed order.
+    assert(request::describe_request(open_request()) == "open-file \"Open\" filters:0", "describe bare")
+    assert(request::describe_request(multi) == "open-file \"Open\" filters:0 multiple", "describe multiple")
+    let described_filter = expect_filter(filter::file_filter("Sources", ["nv"]))
+    let described_request = expect_request(request::with_filter(named, described_filter))
+    assert(request::describe_request(described_request) == "save-file \"Save\" filters:1 name:notes.nv", "describe full")

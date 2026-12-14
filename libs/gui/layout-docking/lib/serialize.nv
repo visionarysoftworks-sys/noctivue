@@ -1,0 +1,299 @@
+//! Versioned text serialization for docking layouts.
+//!
+//! The format is line based and stable:
+//!
+//! ```text
+//! docking-v1
+//! focused <escaped-id>
+//! node <id> <side> <ratio> <min> <0|1> <active> <tab-count> <tab>...
+//! ```
+//!
+//! `focused` may omit its id (an empty focus). Tokens escape backslash, space,
+//! newline, tab and carriage return as `\\`, `\s`, `\n`, `\t` and `\r`.
+//! `serialize` is total and preserves the layout order it is given;
+//! `deserialize` is strict: unknown records, bad escapes, non-canonical
+//! integers, duplicate or unsorted ids, a wrong tab count, an out-of-range tab,
+//! or a missing focused id are all rejected with a specific message.
+
+import gui_layout_constraints::arithmetic as arithmetic
+import layout
+import node
+import side
+
+/// Value of an ASCII digit char, or -1. The language has no `char -> Int`.
+fn digit_value(c: Char) -> Int:
+    if c == '0':
+        0
+    else:
+        if c == '1':
+            1
+        else:
+            if c == '2':
+                2
+            else:
+                if c == '3':
+                    3
+                else:
+                    if c == '4':
+                        4
+                    else:
+                        if c == '5':
+                            5
+                        else:
+                            if c == '6':
+                                6
+                            else:
+                                if c == '7':
+                                    7
+                                else:
+                                    if c == '8':
+                                        8
+                                    else:
+                                        if c == '9':
+                                            9
+                                        else:
+                                            0 - 1
+
+/// Escape one token so it never contains a space or a line break.
+fn escape_token(text: String) -> String:
+    var out = ""
+    var index = 0
+    while index < text.length:
+        let c = text[index]
+        if c == '\\':
+            out = out + "\\\\"
+        else:
+            if c == ' ':
+                out = out + "\\s"
+            else:
+                if c == '\n':
+                    out = out + "\\n"
+                else:
+                    if c == '\t':
+                        out = out + "\\t"
+                    else:
+                        if c == '\r':
+                            out = out + "\\r"
+                        else:
+                            let piece = "{c}"
+                            out = out + piece
+        index = index + 1
+    out
+
+/// Inverse of `escape_token`; rejects unknown escapes and raw control chars.
+fn unescape_token(text: String) -> Result<String, String>:
+    var out = ""
+    var index = 0
+    while index < text.length:
+        let c = text[index]
+        if c == '\\':
+            if index + 1 >= text.length:
+                return Err("escape sequence ends at the end of the token")
+            let escaped = text[index + 1]
+            if escaped == '\\':
+                out = out + "\\"
+            else:
+                if escaped == 's':
+                    out = out + " "
+                else:
+                    if escaped == 'n':
+                        out = out + "\n"
+                    else:
+                        if escaped == 't':
+                            out = out + "\t"
+                        else:
+                            if escaped == 'r':
+                                out = out + "\r"
+                            else:
+                                return Err("unknown escape sequence in token")
+            index = index + 2
+        else:
+            if c == '\t' || c == '\r' || c == '\n':
+                return Err("raw control character in token")
+            let piece = "{c}"
+            out = out + piece
+            index = index + 1
+    Ok(out)
+
+/// Split on single spaces, keeping empty segments for the caller to reject.
+fn split_spaces(line: String) -> [String]:
+    var tokens: [String] = []
+    var current = ""
+    var index = 0
+    while index < line.length:
+        let c = line[index]
+        if c == ' ':
+            tokens = list_append_builtin(tokens, current)
+            current = ""
+        else:
+            let piece = "{c}"
+            current = current + piece
+        index = index + 1
+    tokens = list_append_builtin(tokens, current)
+    tokens
+
+/// Split on newlines; a trailing newline yields a final empty segment.
+fn split_lines(text: String) -> [String]:
+    var lines: [String] = []
+    var current = ""
+    var index = 0
+    while index < text.length:
+        let c = text[index]
+        if c == '\n':
+            lines = list_append_builtin(lines, current)
+            current = ""
+        else:
+            let piece = "{c}"
+            current = current + piece
+        index = index + 1
+    lines = list_append_builtin(lines, current)
+    lines
+
+/// Canonical non-negative integer: digits only, no sign, no leading zero.
+fn parse_int(token: String) -> Result<Int, String>:
+    if token == "":
+        Err("expected an integer, found an empty token")
+    else:
+        if token.length > 1 && token[0] == '0':
+            Err("integer `{token}` has a leading zero")
+        else:
+            var value = 0
+            var failure = ""
+            var index = 0
+            while index < token.length && failure == "":
+                let digit = digit_value(token[index])
+                if digit < 0:
+                    failure = "token `{token}` is not a non-negative integer"
+                else:
+                    match arithmetic::checked_multiply(value, 10):
+                        Err(error):
+                            failure = error
+                        Ok(scaled):
+                            match arithmetic::checked_add(scaled, digit):
+                                Err(error):
+                                    failure = error
+                                Ok(next):
+                                    value = next
+                index = index + 1
+            if failure != "":
+                Err(failure)
+            else:
+                Ok(value)
+
+/// Render a layout. Total: an invalid hand-built layout still renders, and
+/// `deserialize` rejects it on the way back.
+export fn serialize(value: layout::DockLayout) -> String:
+    var lines: [String] = []
+    lines = list_append_builtin(lines, "docking-v1")
+    if value.focused == "":
+        lines = list_append_builtin(lines, "focused")
+    else:
+        let focus = escape_token(value.focused)
+        lines = list_append_builtin(lines, "focused " + focus)
+    for entry in value.nodes:
+        let id_text = escape_token(entry.id)
+        let side_text = side::side_name(entry.side)
+        let ratio_text = "{entry.ratio}"
+        let min_text = "{entry.min_extent}"
+        var visible_text = "0"
+        if entry.visible:
+            visible_text = "1"
+        let active_text = "{entry.active_tab}"
+        let tab_count = entry.tabs.length
+        let count_text = "{tab_count}"
+        var line = "node " + id_text + " " + side_text + " " + ratio_text + " " + min_text + " " + visible_text + " " + active_text + " " + count_text
+        var index = 0
+        while index < entry.tabs.length:
+            let tab_text = escape_token(entry.tabs[index])
+            line = line + " " + tab_text
+            index = index + 1
+        lines = list_append_builtin(lines, line)
+    var text = ""
+    var index = 0
+    while index < lines.length:
+        if index > 0:
+            text = text + "\n"
+        text = text + lines[index]
+        index = index + 1
+    text
+
+/// Parse the focused record. A missing id means an empty focus.
+fn parse_focus(line: String) -> Result<String, String>:
+    let tokens = split_spaces(line)
+    if tokens.length == 0 || tokens[0] != "focused":
+        Err("second line must be a focused record")
+    else:
+        if tokens.length == 1:
+            Ok("")
+        else:
+            if tokens.length == 2:
+                unescape_token(tokens[1])
+            else:
+                Err("focused record takes at most one id")
+
+/// Parse one node record, including its tab list.
+fn parse_node_record(tokens: [String], line_number: Int) -> Result<node::DockNode, String>:
+    if tokens.length < 8:
+        Err("line {line_number} is not a complete node record")
+    else:
+        let record = tokens[0]
+        if record != "node":
+            Err("line {line_number} has unknown record `{record}`")
+        else:
+            let entry_id = unescape_token(tokens[1])?
+            let side_value = side::side_from_name(tokens[2])?
+            let ratio_value = parse_int(tokens[3])?
+            let min_value = parse_int(tokens[4])?
+            let visible_text = tokens[5]
+            var visible = false
+            if visible_text == "1":
+                visible = true
+            else:
+                if visible_text != "0":
+                    return Err("line {line_number} visibility must be 0 or 1")
+            let active = parse_int(tokens[6])?
+            let count = parse_int(tokens[7])?
+            let expected = arithmetic::checked_add(8, count)?
+            if tokens.length != expected:
+                Err("line {line_number} declares {count} tabs but carries a different number")
+            else:
+                var tabs: [String] = []
+                var tab_index = 0
+                while tab_index < count:
+                    let tab = unescape_token(tokens[8 + tab_index])?
+                    tabs = list_append_builtin(tabs, tab)
+                    tab_index = tab_index + 1
+                node::dock_node(entry_id, side_value, ratio_value, min_value, visible, tabs, active)
+
+/// Parse the canonical form produced by `serialize`.
+export fn deserialize(text: String) -> Result<layout::DockLayout, String>:
+    let lines = split_lines(text)
+    if lines.length < 2:
+        Err("docking text needs a version line and a focused line")
+    else:
+        if lines[0] != "docking-v1":
+            Err("unsupported docking text version")
+        else:
+            let focus = parse_focus(lines[1])?
+            var nodes: [node::DockNode] = []
+            var previous = ""
+            var has_previous = false
+            var index = 2
+            while index < lines.length:
+                let tokens = split_spaces(lines[index])
+                var empty_token = false
+                for token in tokens:
+                    if token == "":
+                        empty_token = true
+                if empty_token:
+                    return Err("line {index} contains an empty field")
+                let entry = parse_node_record(tokens, index)?
+                let entry_id = entry.id
+                if has_previous && !(previous < entry_id):
+                    return Err("node ids must be sorted and unique (`{previous}` before `{entry_id}`)")
+                nodes = list_append_builtin(nodes, entry)
+                previous = entry_id
+                has_previous = true
+                index = index + 1
+            let result = layout::DockLayout { nodes: nodes, focused: focus }
+            layout::require_layout(result)

@@ -1,0 +1,157 @@
+//! Overflow-aware toolbar layout.
+//!
+//! The model is intentionally simple and renderer-free: every item occupies
+//! the same `item_width`, so the number of slots is `available_width /
+//! item_width`. Items in the same non-empty group are one atomic run: a group
+//! either fits completely or moves to overflow completely, so a group is never
+//! split across the visible row and the overflow bucket.
+//!
+//! When not everything fits, one slot is reserved for the explicit "more"
+//! indicator (`item::overflow_item_id`), which is the last visible id. All
+//! arithmetic is done in slot counts, so `Int` maximum widths cannot overflow.
+
+import item
+import toolbar
+
+/// One atomic grouping run: a maximal sequence of adjacent items that share a
+/// non-empty group. Ungrouped items are emitted as one-id runs.
+export struct ToolbarRun:
+    group: String
+    ids: [String]
+
+/// The visible and hidden id split produced by [`layout`].
+///
+/// `visible` contains the ids that fit; when `has_overflow` is true its last
+/// entry is the "more" indicator, not a real item. `overflowed` keeps the
+/// original toolbar order.
+export struct ToolbarLayout:
+    visible: [String]
+    overflowed: [String]
+    has_overflow: Bool
+
+/// Split a toolbar into atomic grouping runs.
+///
+/// Adjacent items with the same non-empty group form one run; an empty group
+/// is always a one-item run. A group name that appears again after another
+/// group starts a new run, so runs never reorder the toolbar.
+export fn group_runs(value: toolbar::Toolbar) -> [ToolbarRun]:
+    var runs: [ToolbarRun] = []
+    var current_group = ""
+    var current_ids: [String] = []
+    var open = false
+    for entry in value.items:
+        let group = entry.group
+        let entry_id = entry.id
+        if group == "":
+            if open:
+                let finished = ToolbarRun { group: current_group, ids: current_ids }
+                runs = list_append_builtin(runs, finished)
+                current_ids = []
+                open = false
+            var single_ids: [String] = []
+            single_ids = list_append_builtin(single_ids, entry_id)
+            let single = ToolbarRun { group: "", ids: single_ids }
+            runs = list_append_builtin(runs, single)
+        else:
+            if open && group == current_group:
+                current_ids = list_append_builtin(current_ids, entry_id)
+            else:
+                if open:
+                    let finished = ToolbarRun { group: current_group, ids: current_ids }
+                    runs = list_append_builtin(runs, finished)
+                current_group = group
+                current_ids = []
+                current_ids = list_append_builtin(current_ids, entry_id)
+                open = true
+    if open:
+        let finished = ToolbarRun { group: current_group, ids: current_ids }
+        runs = list_append_builtin(runs, finished)
+    runs
+
+fn join_ids(ids: [String]) -> String:
+    var out = ""
+    for entry in ids:
+        if out == "":
+            out = entry
+        else:
+            out = out + "," + entry
+    out
+
+/// Lay a toolbar out into a fixed number of equal-width slots.
+///
+/// - `item_width` must be positive and `available_width` non-negative.
+/// - The toolbar must be valid (see `toolbar::validate_toolbar`).
+/// - Exact fit is not overflow: when the item count equals the slot count,
+///   every item is visible.
+/// - When items do not fit and overflow is enabled, the last visible slot is
+///   the "more" indicator. A width of zero slots is an error because even the
+///   indicator cannot be shown.
+/// - When items do not fit and overflow is disabled, this is an error rather
+///   than a silent truncation.
+export fn layout(
+    value: toolbar::Toolbar,
+    available_width: Int,
+    item_width: Int,
+) -> Result<ToolbarLayout, String>:
+    if item_width <= 0:
+        Err("toolbar item width must be positive")
+    else:
+        if available_width < 0:
+            Err("toolbar available width must be non-negative")
+        else:
+            match toolbar::validate_toolbar(value):
+                Err(e): Err(e)
+                Ok(validated): layout_valid(validated, available_width, item_width)
+
+fn layout_valid(
+    value: toolbar::Toolbar,
+    available_width: Int,
+    item_width: Int,
+) -> Result<ToolbarLayout, String>:
+    let total = value.items.length
+    let capacity = available_width / item_width
+    if total <= capacity:
+        let ids = toolbar::item_ids(value)
+        let result = ToolbarLayout { visible: ids, overflowed: [], has_overflow: false }
+        Ok(result)
+    else:
+        if !value.overflow:
+            Err("toolbar does not fit and overflow is disabled")
+        else:
+            if capacity == 0:
+                Err("toolbar is too narrow for the overflow indicator")
+            else:
+                let usable = capacity - 1
+                let runs = group_runs(value)
+                var visible: [String] = []
+                var overflowed: [String] = []
+                var remaining = usable
+                var stopped = false
+                for run in runs:
+                    let run_ids = run.ids
+                    let run_size = run_ids.length
+                    if !stopped && run_size <= remaining:
+                        for entry_id in run_ids:
+                            visible = list_append_builtin(visible, entry_id)
+                        remaining = remaining - run_size
+                    else:
+                        stopped = true
+                        for entry_id in run_ids:
+                            overflowed = list_append_builtin(overflowed, entry_id)
+                visible = list_append_builtin(visible, item::overflow_item_id())
+                let result = ToolbarLayout {
+                    visible: visible,
+                    overflowed: overflowed,
+                    has_overflow: stopped,
+                }
+                Ok(result)
+
+/// Stable one-line description for logs and exact assertions:
+/// `visible=[save,bold,more],overflowed=[print],has_overflow=true`.
+export fn layout_describe(value: ToolbarLayout) -> String:
+    let visible = join_ids(value.visible)
+    let overflowed = join_ids(value.overflowed)
+    var flag = "false"
+    if value.has_overflow:
+        flag = "true"
+    "visible=[" + visible + "],overflowed=[" + overflowed + "],has_overflow=" + flag

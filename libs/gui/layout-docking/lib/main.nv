@@ -1,0 +1,25 @@
+//! `gui_layout_docking` 0.0.1 public surface.
+//!
+//! One import exposes the docking namespaces: `side` (dock sides), `node`
+//! (validated dock nodes), `layout` (the layout and its node lifecycle),
+//! `tabs` (tab activation and closing), `ratio` (split ratios and splitter
+//! resizing), `regions` (geometry projection and hit testing), `serialize`
+//! (versioned text state), `summary` (one-line description), and `hit`
+//! (pointer-to-node mapping).
+//!
+//! Nothing here assumes a renderer: a region is a plain rectangle and the
+//! caller decides how to draw it.
+
+import side
+import node
+import layout
+import tabs
+import ratio
+import regions
+import serialize
+import summary
+import hit
+import share
+import bridge
+
+export *

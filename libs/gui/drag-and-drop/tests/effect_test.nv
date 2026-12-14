@@ -1,0 +1,49 @@
+//! Drop effects: names, ranks, capability lists, and equality.
+
+import effect
+
+main():
+    assert(effect::effect_name(effect::Copy) == "copy", "copy name")
+    assert(effect::effect_name(effect::Move) == "move", "move name")
+    assert(effect::effect_name(effect::Link) == "link", "link name")
+
+    let standard = effect::standard_effects()
+    assert(standard.length == 3, "three standard effects")
+    assert(effect::effect_list_contains(standard, effect::Copy), "copy is standard")
+    assert(effect::effect_list_contains(standard, effect::Link), "link is standard")
+
+    assert(effect::effect_rank(effect::Copy) == 0, "copy ranks first")
+    assert(effect::effect_rank(effect::Move) == 1, "move ranks second")
+    assert(effect::effect_rank(effect::Link) == 2, "link ranks third")
+
+    match effect::effect_from_rank(0):
+        Some(found): assert(effect::effect_eq(found, effect::Copy), "rank 0 is copy")
+        None: panic("rank 0 must exist")
+    match effect::effect_from_rank(2):
+        Some(found): assert(effect::effect_eq(found, effect::Link), "rank 2 is link")
+        None: panic("rank 2 must exist")
+    match effect::effect_from_rank(3):
+        Some(_): panic("rank 3 is the none effect")
+        None: assert(true, "rank 3 has no real effect")
+
+    assert(effect::effect_eq(effect::Copy, effect::Copy), "copy equals itself")
+    assert(!effect::effect_eq(effect::Copy, effect::Move), "copy differs from move")
+
+    match effect::effect_from_name("move"):
+        Some(found): assert(effect::effect_eq(found, effect::Move), "parse move")
+        None: panic("move must parse")
+    match effect::effect_from_name("none"):
+        Some(_): panic("none is absence, not a value")
+        None: assert(true, "none parses as absence")
+    assert(effect::effect_name_is_known("none"), "none is a known name")
+    assert(effect::effect_name_is_known("copy"), "copy is a known name")
+    assert(!effect::effect_name_is_known("bogus"), "bogus is unknown")
+
+    assert(effect::effect_is_available(effect::Copy), "copy is available")
+    assert(effect::effect_is_available(effect::Link), "link is available")
+
+    let deduped = effect::available_effects([effect::Copy, effect::Copy, effect::Move])
+    assert(deduped.length == 2, "duplicates collapse")
+    assert(effect::describe_effects(deduped) == "copy,move", "describe effects")
+    let empty: [effect::DropEffect] = []
+    assert(effect::describe_effects(empty) == "none", "empty describes as none")

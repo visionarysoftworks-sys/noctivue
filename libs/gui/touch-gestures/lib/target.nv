@@ -1,0 +1,80 @@
+//! Bind a recognizer to a stable widget identity.
+//!
+//! `gui_widget_core::identity::WidgetId` is a root-to-node path; its canonical
+//! key (`/0/2`) is deterministic, serializable, and comparable. A
+//! [`GestureBinding`] stores that key next to one recognizer so an application
+//! can keep a per-widget gesture table without depending on a renderer or a
+//! global registry.
+
+import gui_widget_core::identity
+import config
+import gesture
+import point
+import phase
+import recognizer
+
+/// A stable target key plus its recognizer.
+export struct GestureBinding:
+    target: String
+    recognizer: recognizer::Recognizer
+
+/// Advanced binding plus the events one sample produced.
+export struct BindingUpdate:
+    binding: GestureBinding
+    events: [gesture::GestureEvent]
+
+/// Bind a fresh recognizer to a widget id. The id is reduced to its canonical
+/// key; the original path is not retained.
+export fn binding_for_widget(widget: identity::WidgetId, settings: config::GestureConfig) -> GestureBinding:
+    let key = identity::id_key(widget)
+    binding_for_target(key, settings)
+
+/// Bind a fresh recognizer to any stable target key (a widget key, a control
+/// name, or a test label).
+export fn binding_for_target(target: String, settings: config::GestureConfig) -> GestureBinding:
+    let created_recognizer = recognizer::new_recognizer(settings)
+    let created = GestureBinding {
+        target: target,
+        recognizer: created_recognizer,
+    }
+    created
+
+/// The canonical target key of a binding.
+export fn binding_key(binding: GestureBinding) -> String:
+    binding.target
+
+/// Feed one sample through the bound recognizer. The update carries the
+/// advanced binding and the events produced by this sample.
+export fn binding_feed(
+    binding: GestureBinding,
+    sample: point::TouchPoint,
+    touch_phase: phase::TouchPhase,
+) -> Result<BindingUpdate, String>:
+    let target_key = binding.target
+    match recognizer::feed(binding.recognizer, sample, touch_phase):
+        Err(e): Err(e)
+        Ok(outcome):
+            let advanced = outcome.recognizer
+            let produced = outcome.events
+            let next_binding = GestureBinding {
+                target: target_key,
+                recognizer: advanced,
+            }
+            let update = BindingUpdate {
+                binding: next_binding,
+                events: produced,
+            }
+            Ok(update)
+
+/// Stable summary of a binding for logs and exact test assertions.
+export fn binding_describe(binding: GestureBinding) -> String:
+    let target_key = binding.target
+    let recognizer_text = recognizer::describe(binding.recognizer)
+    "gesture_binding(target=" + target_key + "," + recognizer_text + ")"
+
+/// Stable summary of an update. Consumes the update (events are move-only).
+export fn update_describe(update: BindingUpdate) -> String:
+    let target_key = update.binding.target
+    let state_text = update.binding.recognizer.state
+    let count = update.events.length
+    "binding_update(target=" + target_key + ",state=" + state_text + ",events=" + "{count}" + ")"

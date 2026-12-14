@@ -1,0 +1,56 @@
+//! Theme bridge for dialogs.
+//!
+//! Dialog state is mapped onto semantic token names; a renderer resolves them
+//! against whichever theme is active. No color is hard-coded here, and the
+//! kind-to-token mapping is total so every dialog has an emphasis color.
+
+import gui_theme_engine::color
+import gui_theme_engine::resolve
+import gui_theme_engine::theme
+import gui_theme_engine::tokens
+import kind
+import state
+
+/// The semantic color token that carries a kind's emphasis: info uses the
+/// accent, warning the warning color, error the danger color, confirm the
+/// success color, and custom the foreground.
+export fn kind_color_token(kind_value: kind::DialogKind) -> String:
+    if kind_value == kind::Info:
+        "color.accent"
+    else:
+        if kind_value == kind::Warning:
+            "color.warning"
+        else:
+            if kind_value == kind::Error:
+                "color.danger"
+            else:
+                if kind_value == kind::Confirm:
+                    "color.success"
+                else:
+                    "color.foreground"
+
+/// Resolve the kind's emphasis color from a theme.
+export fn kind_color(value: theme::Theme, kind_value: kind::DialogKind) -> Result<color::Color, String>:
+    let name = kind_color_token(kind_value)
+    resolve::resolve_color(value, name)
+
+fn bool_number(value: Bool) -> Int:
+    if value:
+        1
+    else:
+        0
+
+/// The dialog as an ordered token set a renderer can merge into its theme:
+/// `dialog.kind`, `dialog.title`, `dialog.message`, `dialog.action.count`,
+/// `dialog.focused.index`, `dialog.open`, and `dialog.dismissible`.
+export fn style_tokens(dialog_state: state::DialogState) -> tokens::TokenSet:
+    var out = tokens::empty_set()
+    let kind_text = kind::kind_name(dialog_state.kind)
+    out = tokens::append(out, tokens::text_token("dialog.kind", kind_text))
+    out = tokens::append(out, tokens::text_token("dialog.title", dialog_state.title))
+    out = tokens::append(out, tokens::text_token("dialog.message", dialog_state.message))
+    out = tokens::append(out, tokens::number_token("dialog.action.count", dialog_state.actions.length))
+    out = tokens::append(out, tokens::number_token("dialog.focused.index", dialog_state.focused_action))
+    out = tokens::append(out, tokens::number_token("dialog.open", bool_number(dialog_state.open)))
+    out = tokens::append(out, tokens::number_token("dialog.dismissible", bool_number(dialog_state.dismissible)))
+    out

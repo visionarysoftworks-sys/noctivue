@@ -1,0 +1,89 @@
+//! Tap, tap-hold, and long-press contract.
+
+import config
+import gesture
+import phase
+import point
+import recognizer
+
+fn expect_point(value: Result<point::TouchPoint, String>) -> point::TouchPoint:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected point: {e}")
+
+fn expect_feed(value: Result<recognizer::RecognizerResult, String>) -> recognizer::RecognizerResult:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected feed: {e}")
+
+main():
+    let settings = config::default_config()
+
+    // A press, a small jitter, and a quick release is a tap.
+    let idle = recognizer::new_recognizer(settings)
+    let down = expect_point(point::touch_point(0, 100, 100, 0))
+    let began = expect_feed(recognizer::feed(idle, down, phase::TouchBegan))
+    assert(began.events.length == 0, "no event on begin")
+    assert(recognizer::recognizer_state_name(began.recognizer) == "pressed", "pressed state")
+    assert(recognizer::recognizer_point_count(began.recognizer) == 1, "one tracked point")
+    assert(recognizer::recognizer_is_active(began.recognizer), "active after begin")
+
+    let jittered = expect_point(point::moved_point(down, 103, 104, 100))
+    let during = expect_feed(recognizer::feed(began.recognizer, jittered, phase::TouchMoved))
+    assert(during.events.length == 0, "small move is not a pan")
+    assert(recognizer::recognizer_state_name(during.recognizer) == "pressed", "still pressed")
+
+    let released = expect_point(point::moved_point(jittered, 103, 104, 180))
+    let ended = expect_feed(recognizer::feed(during.recognizer, released, phase::TouchEnded))
+    assert(ended.events.length == 1, "tap emitted")
+    let tap = ended.events[0]
+    assert(tap.gesture == gesture::GestureTap, "tap gesture")
+    assert(tap.x == 103 && tap.y == 104, "tap position")
+    assert(tap.duration_ms == 180, "tap duration")
+    assert(tap.scale == gesture::neutral_scale(), "tap neutral scale")
+    assert(recognizer::recognizer_is_idle(ended.recognizer), "cleared after tap")
+
+    // Released after the tap window but before the long-press threshold.
+    let down_hold = expect_point(point::touch_point(1, 0, 0, 0))
+    let began_hold = expect_feed(recognizer::feed(ended.recognizer, down_hold, phase::TouchBegan))
+    let released_hold = expect_point(point::moved_point(down_hold, 0, 0, 400))
+    let held = expect_feed(recognizer::feed(began_hold.recognizer, released_hold, phase::TouchEnded))
+    assert(held.events.length == 1, "tap hold emitted")
+    assert(held.events[0].gesture == gesture::GestureTapHold, "tap hold gesture")
+
+    // A tick past the long-press threshold emits exactly one long press.
+    let down_long = expect_point(point::touch_point(2, 10, 10, 0))
+    let began_long = expect_feed(recognizer::feed(held.recognizer, down_long, phase::TouchBegan))
+    let before = expect_feed(recognizer::tick(began_long.recognizer, 499))
+    assert(before.events.length == 0, "no long press before threshold")
+    let after = expect_feed(recognizer::tick(before.recognizer, 500))
+    assert(after.events.length == 1, "long press emitted")
+    let long_press = after.events[0]
+    assert(long_press.gesture == gesture::GestureLongPress, "long press gesture")
+    assert(long_press.duration_ms == 500, "long press duration")
+    assert(recognizer::recognizer_state_name(after.recognizer) == "long_press", "long press state")
+    let repeated = expect_feed(recognizer::tick(after.recognizer, 900))
+    assert(repeated.events.length == 0, "long press is not repeated")
+
+    // Releasing after a long press emits nothing more.
+    let long_up = expect_point(point::moved_point(down_long, 10, 10, 950))
+    let long_end = expect_feed(recognizer::feed(repeated.recognizer, long_up, phase::TouchEnded))
+    assert(long_end.events.length == 0, "no tap after long press")
+    assert(recognizer::recognizer_is_idle(long_end.recognizer), "cleared after long press")
+
+    // A release past the long-press threshold without intermediate samples is
+    // still a long press, not a tap.
+    let down_silent = expect_point(point::touch_point(3, 5, 5, 0))
+    let began_silent = expect_feed(recognizer::feed(long_end.recognizer, down_silent, phase::TouchBegan))
+    let silent_up = expect_point(point::moved_point(down_silent, 5, 5, 600))
+    let silent_end = expect_feed(recognizer::feed(began_silent.recognizer, silent_up, phase::TouchEnded))
+    assert(silent_end.events.length == 1, "silent long press emitted")
+    assert(silent_end.events[0].gesture == gesture::GestureLongPress, "silent long press gesture")
+
+    // A move outside the tap slop suppresses the long press.
+    let down_far = expect_point(point::touch_point(4, 0, 0, 0))
+    let began_far = expect_feed(recognizer::feed(silent_end.recognizer, down_far, phase::TouchBegan))
+    let far = expect_point(point::moved_point(down_far, 9, 0, 10))
+    let moved_far = expect_feed(recognizer::feed(began_far.recognizer, far, phase::TouchMoved))
+    let ticked_far = expect_feed(recognizer::tick(moved_far.recognizer, 600))
+    assert(ticked_far.events.length == 0, "outside slop is not a long press")

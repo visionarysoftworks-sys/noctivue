@@ -1,0 +1,65 @@
+//! Touch phase and gesture payload contract: names, classification, describe.
+
+import gesture
+import phase
+
+fn expect_phase(value: Result<phase::TouchPhase, String>) -> phase::TouchPhase:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected phase: {e}")
+
+fn expect_gesture(value: Result<gesture::Gesture, String>) -> gesture::Gesture:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected gesture: {e}")
+
+main():
+    let began = expect_phase(phase::phase_from_name("began"))
+    assert(phase::phase_name(began) == "began", "began round trip")
+    assert(phase::phase_is_active(began), "began is active")
+    assert(!phase::phase_is_terminal(began), "began is not terminal")
+    assert(phase::phase_describe(began) == "touch_phase(began)", "began describe")
+
+    let moved = expect_phase(phase::phase_from_name("moved"))
+    assert(phase::phase_is_active(moved), "moved is active")
+    let ended = expect_phase(phase::phase_from_name("ended"))
+    assert(phase::phase_is_terminal(ended), "ended is terminal")
+    let cancelled = expect_phase(phase::phase_from_name("cancelled"))
+    assert(phase::phase_is_terminal(cancelled), "cancelled is terminal")
+
+    match phase::phase_from_name("unknown"):
+        Ok(_): panic("unknown phase must fail")
+        Err(e): assert(e == "unknown touch phase `unknown`", "phase error")
+
+    assert(gesture::gesture_name(gesture::GestureTap) == "tap", "tap name")
+    assert(gesture::gesture_name(gesture::GestureTapHold) == "tap_hold", "tap hold name")
+    assert(gesture::gesture_name(gesture::GestureLongPress) == "long_press", "long press name")
+    assert(gesture::gesture_name(gesture::GesturePan) == "pan", "pan name")
+    assert(gesture::gesture_name(gesture::GesturePinch) == "pinch", "pinch name")
+    assert(gesture::gesture_name(gesture::GestureCancelled) == "cancelled", "cancelled name")
+
+    let parsed = expect_gesture(gesture::gesture_from_name("pinch"))
+    assert(gesture::gesture_name(parsed) == "pinch", "gesture round trip")
+    match gesture::gesture_from_name("swipe"):
+        Ok(_): panic("unknown gesture must fail")
+        Err(e): assert(e == "unknown gesture `swipe`", "gesture error")
+
+    let tap = gesture::tap_gesture(10, 20, 50)
+    assert(tap.x == 10 && tap.y == 20, "tap position")
+    assert(tap.delta_x == 0 && tap.delta_y == 0, "tap has no delta")
+    assert(tap.scale == gesture::neutral_scale(), "tap neutral scale")
+    assert(tap.duration_ms == 50, "tap duration")
+    assert(gesture::gesture_event_name(tap) == "tap", "tap event name")
+    let described = gesture::gesture_event_describe(tap)
+    assert(described == "gesture_event(tap,at=10,20,delta=0,0,scale=1000,duration=50)", "tap describe")
+
+    let pan = gesture::pan_gesture(1, 2, 7, 0 - 3, 80)
+    assert(pan.delta_x == 7 && pan.delta_y == 0 - 3, "pan delta")
+    assert(gesture::gesture_event_name(pan) == "pan", "pan event name")
+
+    let pinch = gesture::pinch_gesture(5, 6, 1250, 90)
+    assert(pinch.scale == 1250, "pinch scale")
+    assert(gesture::gesture_event_name(pinch) == "pinch", "pinch event name")
+
+    let cancelled = gesture::cancelled_gesture(0, 0, 10)
+    assert(gesture::gesture_event_name(cancelled) == "cancelled", "cancelled event name")

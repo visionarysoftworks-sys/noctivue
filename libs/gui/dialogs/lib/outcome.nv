@@ -1,0 +1,77 @@
+//! Dialog outcomes: what activation or dismissal produced.
+//!
+//! [`activate`] accepts the focused, enabled action and closes the dialog;
+//! [`dismiss`] closes a dismissible dialog without a choice. Both return the
+//! closed state together with the result so a caller never reads a stale
+//! value. Invalid requests are errors, never silent closes.
+
+import state
+
+/// The result of leaving a dialog: a chosen action id or a dismissal.
+export enum DialogResult:
+    Accepted(String)
+    Dismissed()
+
+/// A result together with the dialog state after the transition.
+export struct DialogOutcome:
+    result: DialogResult
+    state: state::DialogState
+
+/// Stable name: `accepted:<id>` or `dismissed`.
+export fn result_name(value: DialogResult) -> String:
+    match value:
+        Accepted(id): "accepted:{id}"
+        Dismissed: "dismissed"
+
+/// The accepted action id, or `None` for a dismissal.
+export fn accepted_action_id(value: DialogResult) -> Option<String>:
+    match value:
+        Accepted(id): Some(id)
+        Dismissed: None
+
+/// True when the result carries an accepted action id.
+export fn is_accepted(value: DialogResult) -> Bool:
+    match value:
+        Accepted(_): true
+        Dismissed: false
+
+/// True when the result is a plain dismissal.
+export fn is_dismissed(value: DialogResult) -> Bool:
+    match value:
+        Accepted(_): false
+        Dismissed: true
+
+/// Accept the focused action. The dialog must be open and have a focused,
+/// enabled action; the returned state is closed.
+export fn activate(dialog_state: state::DialogState) -> Result<DialogOutcome, String>:
+    if !dialog_state.open:
+        Err("dialog is not open")
+    else:
+        match state::focused_action(dialog_state):
+            None: Err("dialog has no focused action")
+            Some(chosen):
+                if !chosen.enabled:
+                    Err("focused dialog action is disabled")
+                else:
+                    match state::close_dialog(dialog_state):
+                        Err(e): Err(e)
+                        Ok(closed):
+                            let action_id = chosen.id
+                            let result = Accepted(action_id)
+                            let outcome = DialogOutcome { result: result, state: closed }
+                            Ok(outcome)
+
+/// Dismiss the dialog without a choice. Only an open, dismissible dialog can
+/// be dismissed; the returned state is closed.
+export fn dismiss(dialog_state: state::DialogState) -> Result<DialogOutcome, String>:
+    if !dialog_state.open:
+        Err("dialog is not open")
+    else:
+        if !dialog_state.dismissible:
+            Err("dialog is not dismissible")
+        else:
+            match state::close_dialog(dialog_state):
+                Err(e): Err(e)
+                Ok(closed):
+                    let outcome = DialogOutcome { result: Dismissed, state: closed }
+                    Ok(outcome)

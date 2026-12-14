@@ -1,0 +1,90 @@
+//! Picker seam: capability gating, no fabricated paths, deterministic fake.
+
+import capability
+import error
+import filter
+import mode
+import picker
+import request
+import result
+
+fn expect_picked(value: Result<result::FileDialogResult, error::FileDialogError>) -> result::FileDialogResult:
+    match value:
+        Ok(found): found
+        Err(problem): panic("expected a picked result: {problem.message}")
+
+fn expect_picker_error(value: Result<result::FileDialogResult, error::FileDialogError>) -> error::FileDialogError:
+    match value:
+        Ok(_): panic("expected a picker error")
+        Err(problem): problem
+
+fn expect_request(value: Result<request::FileDialogRequest, String>) -> request::FileDialogRequest:
+    match value:
+        Ok(found): found
+        Err(problem): panic("expected request: {problem}")
+
+fn expect_filter(value: Result<filter::FileFilter, String>) -> filter::FileFilter:
+    match value:
+        Ok(found): found
+        Err(problem): panic("expected filter: {problem}")
+
+main():
+    let source_request = request::open_file_request("Open")
+
+    // An unavailable capability is an explicit unsupported error, never a
+    // fake path.
+    let denied = capability::unavailable("sandbox denies file access")
+    let denied_error = expect_picker_error(picker::open(source_request, denied))
+    assert(error::error_kind_name(denied_error.kind) == "unsupported", "denied kind")
+    assert(denied_error.message == "sandbox denies file access", "denied reason kept")
+
+    // An empty reason still says something useful.
+    let silent = capability::unavailable("")
+    let silent_error = expect_picker_error(picker::open(source_request, silent))
+    assert(silent_error.message == "no native file picker is available on this platform", "silent reason fallback")
+
+    // An available capability without an attached adapter is a platform
+    // error: this package is platform-neutral and never invents an outcome.
+    let ready = capability::available()
+    let no_adapter = expect_picker_error(picker::open(source_request, ready))
+    assert(error::error_kind_name(no_adapter.kind) == "platform", "no adapter kind")
+    assert(no_adapter.message == "no native file picker adapter is attached", "no adapter message")
+
+    // A malformed request is rejected before the capability is consulted.
+    let broken = request::dialog_request("", mode::OpenFile)
+    let invalid = expect_picker_error(picker::open(broken, denied))
+    assert(error::error_kind_name(invalid.kind) == "invalid", "invalid request kind")
+    assert(invalid.message == "file dialog title must not be empty", "invalid request message")
+
+    // The fake picker: empty chosen means the user cancelled.
+    let chosen_none: [String] = []
+    let dismissed = expect_picked(picker::fake_picker(source_request, chosen_none))
+    assert(dismissed.cancelled, "fake cancels with no paths")
+
+    // A matching choice is accepted and returned unchanged.
+    let chosen = ["notes.nv"]
+    let picked = expect_picked(picker::fake_picker(source_request, chosen))
+    assert(picked.accepted, "fake accepts")
+    assert(picked.paths[0] == "notes.nv", "fake keeps path")
+
+    // The fake applies the same multiple and filter rules as a real result.
+    let two = ["a.nv", "b.nv"]
+    let multiple_error = expect_picker_error(picker::fake_picker(source_request, two))
+    assert(multiple_error.message == "this file dialog request allows only one path", "fake rejects multiple")
+
+    let sources = expect_filter(filter::file_filter("Sources", ["nv"]))
+    let filtered_value = request::with_filter(source_request, sources)
+    let filtered = expect_request(filtered_value)
+    let wrong = ["notes.txt"]
+    let filter_error = expect_picker_error(picker::fake_picker(filtered, wrong))
+    assert(filter_error.message == "path `notes.txt` does not match any file filter", "fake rejects filter mismatch")
+
+    // Folder mode accepts a folder even with file filters attached.
+    let folder = request::open_folder_request("Folder")
+    let folder_chosen = ["some.folder"]
+    let folder_picked = expect_picked(picker::fake_picker(folder, folder_chosen))
+    assert(folder_picked.paths[0] == "some.folder", "fake folder pick")
+
+    // The fake validates the request first, like open does.
+    let invalid_fake = expect_picker_error(picker::fake_picker(broken, chosen))
+    assert(error::error_kind_name(invalid_fake.kind) == "invalid", "fake validates request")

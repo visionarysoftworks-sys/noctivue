@@ -1,0 +1,8 @@
+package:
+    name: gui_file_dialogs
+    version: 0.0.1
+    description: Platform-neutral file and folder dialog requests, filters, results, cancellation, capability reporting, and explicit unsupported or invalid errors for the Noctivue GUI feature libraries; a native picker is an adapter, never assumed.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue
+dependencies:
+    gui_window_management: =0.0.1

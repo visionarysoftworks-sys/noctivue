@@ -1,0 +1,84 @@
+//! Accessibility projection: the dialog node, the announced text, and the
+//! dialog-plus-actions tree.
+
+import gui_accessibility_tree::node
+import gui_accessibility_tree::role
+import gui_accessibility_tree::tree
+import gui_widget_core::identity
+import action
+import a11y
+import kind
+import state
+
+fn expect_dialog(result: Result<state::DialogState, String>) -> state::DialogState:
+    match result:
+        Ok(entry): entry
+        Err(e): panic("expected dialog: {e}")
+
+fn expect_action(result: Result<action::DialogAction, String>) -> action::DialogAction:
+    match result:
+        Ok(entry): entry
+        Err(e): panic("expected action: {e}")
+
+fn expect_id(result: Result<identity::WidgetId, String>) -> identity::WidgetId:
+    match result:
+        Ok(entry): entry
+        Err(e): panic("expected id: {e}")
+
+fn expect_tree(result: Result<tree::AccessibilityTree, String>) -> tree::AccessibilityTree:
+    match result:
+        Ok(entry): entry
+        Err(e): panic("expected tree: {e}")
+
+fn sample() -> state::DialogState:
+    let base = expect_dialog(state::dialog(kind::Warning, "Unsaved changes", "You have unsaved work."))
+    let save = expect_action(action::primary_action("save", "Save"))
+    let later = expect_action(action::dialog_action("later", "Later", "secondary", false))
+    let one = expect_dialog(state::with_action(base, save))
+    expect_dialog(state::with_action(one, later))
+
+main():
+    let dialog_id = identity::root_id()
+    let opened = expect_dialog(state::open_dialog(sample()))
+
+    // One dialog node: role, name, message-as-value, and exposed states.
+    let entry = a11y::to_accessible_node(opened, dialog_id)
+    assert(entry.role == role::RoleDialog, "dialog role")
+    assert(node::accessible_name(entry) == "Unsaved changes", "title is the name")
+    assert(entry.value == "You have unsaved work.", "message is the value")
+    assert(entry.states.enabled, "enabled")
+    assert(entry.states.visible, "visible while open")
+    assert(entry.states.focusable, "focusable")
+    assert(entry.states.focused, "focused while open")
+
+    // A closed dialog is not exposed as visible or focused.
+    let closed = sample()
+    let closed_entry = a11y::to_accessible_node(closed, dialog_id)
+    assert(!closed_entry.states.visible, "closed is hidden")
+    assert(!closed_entry.states.focused, "closed is not focused")
+
+    // Announcement is exactly the contract text.
+    let text = a11y::announcement(opened)
+    assert(text == "Dialog Unsaved changes: You have unsaved work.", "announcement text")
+
+    // The tree mirrors the action list below the dialog id.
+    let source = expect_tree(a11y::to_accessible_tree(opened, dialog_id))
+    assert(tree::node_count(source) == 3, "dialog plus two actions")
+    match tree::root(source):
+        Some(found): assert(identity::id_eq(found, dialog_id), "root is the dialog id")
+        None: panic("expected a tree root")
+    let first_id = expect_id(identity::child_id(dialog_id, 0))
+    let second_id = expect_id(identity::child_id(dialog_id, 1))
+    match tree::find(source, first_id):
+        Some(child):
+            assert(child.role == role::RoleButton, "action is a button")
+            assert(node::accessible_name(child) == "Save", "action label is the name")
+            assert(child.value == "primary", "action kind is the value")
+            assert(child.states.enabled, "enabled action")
+            assert(child.states.focused, "focused action")
+        None: panic("expected the first action node")
+    match tree::find(source, second_id):
+        Some(child):
+            assert(!child.states.enabled, "disabled action")
+            assert(!child.states.focused, "disabled action is not focused")
+        None: panic("expected the second action node")

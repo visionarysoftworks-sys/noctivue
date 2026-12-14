@@ -1,0 +1,21 @@
+//! `gui_notifications` 0.0.1 public surface.
+//!
+//! One import exposes the notification namespaces: `severity` (levels and
+//! ordering), `policy` (timeout rules), `notification` (the record),
+//! `queue` (bounded, deduplicating, expiring queue), `announce` (accessible
+//! status text and node projection), `style` (theme token names), `describe`
+//! (stable log text), `host` (toast placement metrics), and `lifecycle`
+//! (window-close reaction). Nothing here assumes a renderer; native adapters
+//! stay in the runtime.
+
+import severity
+import policy
+import notification
+import queue
+import announce
+import style
+import describe
+import host
+import lifecycle
+
+export *

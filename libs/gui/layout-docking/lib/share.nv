@@ -1,0 +1,83 @@
+//! Deterministic integer sharing.
+//!
+//! `split_extent` is the largest-remainder method: every slot gets its floor
+//! share, then leftover units go to the largest remainders with ties to the
+//! lower index. Shares always sum to the total, so region and ratio math never
+//! loses or invents a unit. All products are overflow-checked.
+
+import gui_layout_constraints::arithmetic as arithmetic
+
+fn ones(count: Int) -> [Int]:
+    var values: [Int] = []
+    var index = 0
+    while index < count:
+        values = list_append_builtin(values, 1)
+        index = index + 1
+    values
+
+/// Split `total` across non-negative weights.
+///
+/// An all-zero weight list splits equally. Fails on a negative total, an empty
+/// weight list, a negative weight, or integer overflow.
+export fn split_extent(total: Int, weights: [Int]) -> Result<[Int], String>:
+    if total < 0:
+        Err("total must be non-negative")
+    else:
+        if weights.length == 0:
+            Err("distribution needs at least one weight")
+        else:
+            var negative = false
+            for weight in weights:
+                if weight < 0:
+                    negative = true
+            if negative:
+                Err("weights must be non-negative")
+            else:
+                let weight_total = arithmetic::checked_sum(weights)?
+                if weight_total == 0:
+                    let equal = ones(weights.length)
+                    split_positive(total, weights.length, equal)
+                else:
+                    split_positive(total, weight_total, weights)
+
+/// Split with a known positive weight total.
+fn split_positive(total: Int, weight_total: Int, weights: [Int]) -> Result<[Int], String>:
+    let unit = total / weight_total
+    let rest = total % weight_total
+    var shares: [Int] = []
+    var remainders: [Int] = []
+    var assigned = 0
+    for weight in weights:
+        let base = unit * weight
+        let scaled = arithmetic::checked_multiply(rest, weight)?
+        let share = base + scaled / weight_total
+        shares = list_append_builtin(shares, share)
+        remainders = list_append_builtin(remainders, scaled % weight_total)
+        assigned = assigned + share
+    award(shares, remainders, weights, total - assigned)
+
+/// Give leftover units to the largest remainders, ties to the lower index.
+fn award(shares_in: [Int], remainders: [Int], weights: [Int], extra_in: Int) -> Result<[Int], String>:
+    var shares = shares_in
+    var awarded: [Bool] = []
+    var marker = 0
+    while marker < remainders.length:
+        awarded = list_append_builtin(awarded, false)
+        marker = marker + 1
+    var extra = extra_in
+    while extra > 0:
+        var best = 0 - 1
+        var best_remainder = 0 - 1
+        var index = 0
+        for remainder in remainders:
+            if !awarded[index] && weights[index] > 0 && remainder > best_remainder:
+                best = index
+                best_remainder = remainder
+            index = index + 1
+        if best < 0:
+            extra = 0
+        else:
+            shares[best] = shares[best] + 1
+            awarded[best] = true
+            extra = extra - 1
+    Ok(shares)

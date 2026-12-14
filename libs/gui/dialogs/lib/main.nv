@@ -1,0 +1,24 @@
+//! `gui_dialogs` 0.0.1 public surface.
+//!
+//! One import exposes the dialog namespaces: `kind` (dialog kinds), `action`
+//! (validated actions), `state` (the dialog state machine and action focus),
+//! `outcome` (activation and dismissal results), `input` (normalized key
+//! handling), `a11y` (accessible node/tree and announcement text), `modal`
+//! (the modal focus-scope bridge), `window` (host-window metadata), `style`
+//! (theme token bridge), and `describe` (stable textual form).
+//!
+//! Nothing here assumes a renderer: drawing, window handles, and platform
+//! input stay behind runtime adapters.
+
+import kind
+import action
+import state
+import outcome
+import input
+import a11y
+import modal
+import window
+import style
+import describe
+
+export *

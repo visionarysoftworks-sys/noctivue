@@ -1,0 +1,92 @@
+//! Invalid input contract: bad points, reversed time, untracked ids, duplicate
+//! contacts, and impossible ticks are errors, never silent repairs.
+
+import config
+import phase
+import point
+import recognizer
+
+fn expect_point_error(value: Result<point::TouchPoint, String>) -> String:
+    match value:
+        Ok(_): panic("expected an error")
+        Err(message): message
+
+fn expect_feed_error(value: Result<recognizer::RecognizerResult, String>) -> String:
+    match value:
+        Ok(_): panic("expected an error")
+        Err(message): message
+
+fn expect_point(value: Result<point::TouchPoint, String>) -> point::TouchPoint:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected point: {e}")
+
+fn expect_feed(value: Result<recognizer::RecognizerResult, String>) -> recognizer::RecognizerResult:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected feed: {e}")
+
+main():
+    assert(expect_point_error(point::touch_point(0 - 1, 0, 0, 0)) == "touch point id must be non-negative", "negative id")
+    assert(expect_point_error(point::touch_point(0, 0, 0, 0 - 1)) == "touch point time must be non-negative", "negative time")
+
+    let down = expect_point(point::touch_point(0, 10, 10, 100))
+    assert(expect_point_error(point::moved_point(down, 20, 20, 50)) == "touch time must not go backwards", "move backwards")
+    assert(expect_point_error(point::held_point(down, 99)) == "touch time must not go backwards", "hold backwards")
+
+    let reversed = point::TouchPoint {
+        id: 0,
+        x: 1,
+        y: 2,
+        start_x: 1,
+        start_y: 2,
+        start_ms: 100,
+        current_ms: 50,
+    }
+    let reversed_error = expect_point_error(point::validate_point(reversed))
+    assert(reversed_error == "touch point time must not precede its start", "validate reversed")
+
+    let bad_id = point::TouchPoint {
+        id: 0 - 5,
+        x: 0,
+        y: 0,
+        start_x: 0,
+        start_y: 0,
+        start_ms: 0,
+        current_ms: 0,
+    }
+    let bad_id_error = expect_point_error(point::validate_point(bad_id))
+    assert(bad_id_error == "touch point id must be non-negative", "validate id")
+
+    let settings = config::default_config()
+    let idle = recognizer::new_recognizer(settings)
+    let began = expect_feed(recognizer::feed(idle, down, phase::TouchBegan))
+
+    let stray_move = expect_point(point::touch_point(5, 0, 0, 110))
+    assert(expect_feed_error(recognizer::feed(began.recognizer, stray_move, phase::TouchMoved)) == "moved touch point is not tracked", "untracked move")
+
+    let duplicate = expect_point(point::touch_point(0, 30, 30, 110))
+    assert(expect_feed_error(recognizer::feed(began.recognizer, duplicate, phase::TouchBegan)) == "touch point id is already tracked", "duplicate begin")
+
+    let late = expect_point(point::touch_point(1, 0, 0, 90))
+    assert(expect_feed_error(recognizer::feed(began.recognizer, late, phase::TouchBegan)) == "touch time must not go backwards", "cross-point time")
+
+    let bad_sample = point::TouchPoint {
+        id: 0 - 1,
+        x: 0,
+        y: 0,
+        start_x: 0,
+        start_y: 0,
+        start_ms: 0,
+        current_ms: 0,
+    }
+    assert(expect_feed_error(recognizer::feed(idle, bad_sample, phase::TouchBegan)) == "touch point id must be non-negative", "invalid sample")
+
+    assert(expect_feed_error(recognizer::tick(idle, 10)) == "tick requires a tracked touch point", "tick idle")
+
+    let second = expect_point(point::touch_point(1, 50, 0, 120))
+    let two_down = expect_feed(recognizer::feed(began.recognizer, second, phase::TouchBegan))
+    assert(expect_feed_error(recognizer::tick(two_down.recognizer, 130)) == "tick supports a single touch point", "tick two")
+
+    let stray_end = expect_point(point::touch_point(7, 0, 0, 140))
+    assert(expect_feed_error(recognizer::feed(idle, stray_end, phase::TouchEnded)) == "ended touch point is not tracked", "untracked end")

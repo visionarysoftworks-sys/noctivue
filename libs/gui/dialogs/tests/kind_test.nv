@@ -1,0 +1,26 @@
+//! Dialog kinds: stable names, round-tripping, and unknown-name errors.
+
+import kind
+
+main():
+    assert(kind::kind_name(kind::Info) == "info", "info name")
+    assert(kind::kind_name(kind::Warning) == "warning", "warning name")
+    assert(kind::kind_name(kind::Error) == "error", "error name")
+    assert(kind::kind_name(kind::Confirm) == "confirm", "confirm name")
+    assert(kind::kind_name(kind::Custom) == "custom", "custom name")
+
+    let names = ["info", "warning", "error", "confirm", "custom"]
+    for name in names:
+        match kind::kind_from_name(name):
+            Ok(parsed):
+                assert(kind::kind_name(parsed) == name, "round trip {name}")
+            Err(e):
+                panic("expected kind {name}: {e}")
+
+    match kind::kind_from_name("bogus"):
+        Ok(_): panic("unknown kind must fail")
+        Err(e): assert(e == "unknown dialog kind `bogus`", "unknown kind message")
+
+    match kind::from_name("error"):
+        Ok(parsed): assert(kind::kind_name(parsed) == "error", "from_name alias")
+        Err(e): panic("expected error kind: {e}")

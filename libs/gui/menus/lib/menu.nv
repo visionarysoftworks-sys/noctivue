@@ -1,0 +1,412 @@
+//! Menu state: open/close, the active entry, the submenu path, navigation,
+//! activation, dismissal, checked toggling, and a deterministic description.
+//!
+//! `Menu` is plain immutable data. `active_id` is the highlighted entry at the
+//! current level (empty when nothing is active) and `path` is the chain of open
+//! submenu ids from the root level inwards. Every transition returns a new
+//! value; nothing is global and no renderer is assumed.
+//!
+//! Navigation skips separators and disabled entries, wraps at both ends, and
+//! never leaves the current submenu level. Activation is a pure query that
+//! reports what would happen ([`MenuEvent`]); [`apply_event`] performs it.
+
+import item
+
+export struct Menu:
+    items: [item::MenuItem]
+    open: Bool
+    active_id: String
+    path: [String]
+
+/// What activating an entry does: invoke a leaf item, open (or close) a
+/// submenu, or dismiss the menu.
+export enum MenuEvent:
+    Invoked(String)
+    SubmenuOpened(String)
+    Closed()
+
+/// A closed, empty menu with nothing active.
+export fn empty_menu() -> Menu:
+    Menu { items: [], open: false, active_id: "", path: [] }
+
+/// A validated closed menu over `items`. Invalid trees are rejected with the
+/// specific reason from [`item::validate_items`].
+export fn with_items(items: [item::MenuItem]) -> Result<Menu, String>:
+    match item::validate_items(items):
+        Err(e): Err(e)
+        Ok(_):
+            let created = Menu { items: items, open: false, active_id: "", path: [] }
+            Ok(created)
+
+fn with_state(menu: Menu, active: String, path: [String]) -> Menu:
+    Menu { items: menu.items, open: menu.open, active_id: active, path: path }
+
+/// True when there is an active entry.
+export fn has_active(menu: Menu) -> Bool:
+    menu.active_id != ""
+
+/// Number of open submenu levels: 0 at the root menu.
+export fn depth(menu: Menu) -> Int:
+    menu.path.length
+
+/// True when the menu has no entries at all.
+export fn menu_is_empty(menu: Menu) -> Bool:
+    menu.items.length == 0
+
+/// Slash-joined submenu path, or `""` at the root level.
+export fn path_key(menu: Menu) -> String:
+    var out = ""
+    for segment in menu.path:
+        if out == "":
+            out = segment
+        else:
+            out = out + "/" + segment
+    out
+
+/// True when `id` is one of the open submenus.
+export fn path_contains(menu: Menu, id: String) -> Bool:
+    var found = false
+    for segment in menu.path:
+        if segment == id:
+            found = true
+    found
+
+fn path_contains_id(path: [String], id: String) -> Bool:
+    var found = false
+    for segment in path:
+        if segment == id:
+            found = true
+    found
+
+/// Entries at the current level, resolved from `path`. A hand-built menu with
+/// a path that does not resolve to a submenu yields an empty list.
+export fn current_items(menu: Menu) -> [item::MenuItem]:
+    var level = menu.items
+    for segment in menu.path:
+        match item::find_in_level(level, segment):
+            None:
+                level = []
+            Some(entry):
+                if item::kind_name(entry.kind) == "submenu":
+                    level = entry.children
+                else:
+                    level = []
+    level
+
+/// The active entry at the current level, or `None`.
+export fn active_item(menu: Menu) -> Option<item::MenuItem>:
+    if menu.active_id == "":
+        None
+    else:
+        item::find_in_level(current_items(menu), menu.active_id)
+
+/// Index of the active entry at the current level, or -1.
+export fn active_index(menu: Menu) -> Int:
+    item::index_of(current_items(menu), menu.active_id)
+
+fn entry_is_focusable(items: [item::MenuItem], id: String) -> Bool:
+    match item::find_in_level(items, id):
+        None: false
+        Some(entry): item::is_focusable(entry)
+
+/// Open the menu at the root level. The active entry is kept when it is still
+/// focusable at the root, otherwise the first focusable entry is selected.
+export fn open_menu(menu: Menu) -> Menu:
+    var active = ""
+    if menu.active_id != "" && entry_is_focusable(menu.items, menu.active_id):
+        active = menu.active_id
+    else:
+        active = item::first_focusable(menu.items)
+    Menu { items: menu.items, open: true, active_id: active, path: [] }
+
+/// Dismiss the menu: closed, nothing active, no open submenus.
+export fn close_menu(menu: Menu) -> Menu:
+    Menu { items: menu.items, open: false, active_id: "", path: [] }
+
+/// Highlight the next focusable entry in this level, wrapping. With nothing
+/// active this selects the first focusable entry.
+export fn navigate_next(menu: Menu) -> Menu:
+    let level = current_items(menu)
+    let count = level.length
+    if count == 0:
+        menu
+    else:
+        let start = active_index(menu)
+        var cursor = 0
+        if start >= 0:
+            cursor = (start + 1) % count
+        var found = ""
+        var steps = 0
+        while steps < count && found == "":
+            let candidate = level[cursor]
+            if item::is_focusable(candidate):
+                found = candidate.id
+            else:
+                cursor = (cursor + 1) % count
+            steps = steps + 1
+        if found == "":
+            menu
+        else:
+            with_state(menu, found, menu.path)
+
+/// Highlight the previous focusable entry in this level, wrapping. With
+/// nothing active this selects the last focusable entry.
+export fn navigate_previous(menu: Menu) -> Menu:
+    let level = current_items(menu)
+    let count = level.length
+    if count == 0:
+        menu
+    else:
+        let start = active_index(menu)
+        var cursor = count - 1
+        if start >= 0:
+            cursor = (start - 1 + count) % count
+        var found = ""
+        var steps = 0
+        while steps < count && found == "":
+            let candidate = level[cursor]
+            if item::is_focusable(candidate):
+                found = candidate.id
+            else:
+                cursor = (cursor - 1 + count) % count
+            steps = steps + 1
+        if found == "":
+            menu
+        else:
+            with_state(menu, found, menu.path)
+
+/// Highlight the first focusable entry in this level.
+export fn navigate_first(menu: Menu) -> Menu:
+    let found = item::first_focusable(current_items(menu))
+    if found == "":
+        menu
+    else:
+        with_state(menu, found, menu.path)
+
+/// Highlight the last focusable entry in this level.
+export fn navigate_last(menu: Menu) -> Menu:
+    let found = item::last_focusable(current_items(menu))
+    if found == "":
+        menu
+    else:
+        with_state(menu, found, menu.path)
+
+/// Clear the active entry, keeping the open submenu path.
+export fn clear_active(menu: Menu) -> Menu:
+    with_state(menu, "", menu.path)
+
+/// Highlight `id` at the current level. Unknown, separator, and disabled ids
+/// are rejected with a specific message.
+export fn set_active(menu: Menu, id: String) -> Result<Menu, String>:
+    if id == "":
+        Err("menu active id must not be empty")
+    else:
+        match item::find_in_level(current_items(menu), id):
+            None: Err("no menu item `{id}` at the current level")
+            Some(entry):
+                if item::kind_name(entry.kind) == "separator":
+                    Err("menu separator `{id}` cannot be active")
+                else:
+                    if !entry.enabled:
+                        Err("menu item `{id}` is disabled")
+                    else:
+                        let next = with_state(menu, id, menu.path)
+                        Ok(next)
+
+/// Open the active submenu and highlight its first focusable child. The active
+/// entry must be an enabled submenu with children.
+export fn navigate_into(menu: Menu) -> Result<Menu, String>:
+    match active_item(menu):
+        None: Err("cannot open a submenu without an active menu item")
+        Some(entry):
+            let id = entry.id
+            if item::kind_name(entry.kind) != "submenu":
+                Err("active menu item `{id}` is not a submenu")
+            else:
+                if !entry.enabled:
+                    Err("menu item `{id}` is disabled")
+                else:
+                    if entry.children.length == 0:
+                        Err("menu submenu `{id}` has no children")
+                    else:
+                        let path = list_append_builtin(menu.path, id)
+                        let active = item::first_focusable(entry.children)
+                        let next = Menu { items: menu.items, open: menu.open, active_id: active, path: path }
+                        Ok(next)
+
+/// Close the innermost submenu and restore its submenu entry as active. At the
+/// root level this is a no-op.
+export fn navigate_out(menu: Menu) -> Menu:
+    if menu.path.length == 0:
+        menu
+    else:
+        var out: [String] = []
+        var i = 0
+        while i < menu.path.length - 1:
+            out = list_append_builtin(out, menu.path[i])
+            i = i + 1
+        let parent = menu.path[menu.path.length - 1]
+        with_state(menu, parent, out)
+
+/// What activating `id` at the current level would do. Plain items report
+/// `Invoked`, submenus report `SubmenuOpened`, and an empty id reports
+/// `Closed` (there is no target, so activation only dismisses). Separators,
+/// disabled entries, and unknown ids are errors.
+export fn activate(menu: Menu, id: String) -> Result<MenuEvent, String>:
+    if id == "":
+        Ok(Closed)
+    else:
+        match item::find_in_level(current_items(menu), id):
+            None: Err("no menu item `{id}` at the current level")
+            Some(entry):
+                let kind = item::kind_name(entry.kind)
+                if kind == "separator":
+                    Err("menu separator `{id}` cannot be activated")
+                else:
+                    if !entry.enabled:
+                        Err("menu item `{id}` is disabled")
+                    else:
+                        if kind == "submenu":
+                            Ok(SubmenuOpened(id))
+                        else:
+                            Ok(Invoked(id))
+
+/// Apply an activation outcome: an invoked item dismisses the menu, opening a
+/// submenu enters it, and closing a submenu leaves the current level (or
+/// dismisses the root menu).
+export fn apply_event(menu: Menu, outcome: MenuEvent) -> Result<Menu, String>:
+    match outcome:
+        Invoked(_): Ok(close_menu(menu))
+        Closed:
+            if menu.path.length == 0:
+                Ok(close_menu(menu))
+            else:
+                Ok(navigate_out(menu))
+        SubmenuOpened(id):
+            match set_active(menu, id):
+                Err(e): Err(e)
+                Ok(next): navigate_into(next)
+
+/// Stable event name: `invoked:<id>`, `submenu-opened:<id>`, or `closed`.
+export fn menu_event_name(outcome: MenuEvent) -> String:
+    match outcome:
+        Invoked(id): "invoked:" + id
+        SubmenuOpened(id): "submenu-opened:" + id
+        Closed: "closed"
+
+/// Toggle the checked flag of `id` anywhere in the tree. Only enabled plain
+/// items are checkable; separators, submenus, disabled entries, and unknown ids
+/// are rejected.
+export fn toggle_checked(menu: Menu, id: String) -> Result<Menu, String>:
+    if id == "":
+        Err("menu item id must not be empty")
+    else:
+        match item::find_item(menu.items, id):
+            None: Err("no menu item `{id}` in this menu")
+            Some(entry):
+                if item::kind_name(entry.kind) != "item":
+                    Err("menu entry `{id}` is not a checkable item")
+                else:
+                    if !entry.enabled:
+                        Err("menu item `{id}` is disabled")
+                    else:
+                        let items = toggle_in(menu.items, id)
+                        let next = Menu { items: items, open: menu.open, active_id: menu.active_id, path: menu.path }
+                        Ok(next)
+
+fn toggle_in(items: [item::MenuItem], target: String) -> [item::MenuItem]:
+    var out: [item::MenuItem] = []
+    for entry in items:
+        let entry_id = entry.id
+        var next_children: [item::MenuItem] = []
+        if entry_id == target:
+            next_children = entry.children
+        else:
+            next_children = toggle_in(entry.children, target)
+        var checked = entry.checked
+        if entry_id == target:
+            checked = !checked
+        let rebuilt = item::MenuItem {
+            id: entry_id,
+            label: entry.label,
+            kind: entry.kind,
+            enabled: entry.enabled,
+            checked: checked,
+            children: next_children,
+        }
+        out = list_append_builtin(out, rebuilt)
+    out
+
+/// True when `id` exists and its checked flag is raised.
+export fn is_checked(menu: Menu, id: String) -> Bool:
+    match item::checked_of(menu.items, id):
+        None: false
+        Some(value): value
+
+/// Deterministic multi-line description for logs and exact test assertions:
+///
+/// ```text
+/// menu open=true active=save path=file/recent
+/// * item save Save
+///   item export Export checked
+///   separator
+///   submenu recent Recent children=2 open
+///     item report report.txt disabled
+/// ```
+///
+/// The header carries the open flag, the active id (or `-`) and the submenu
+/// path (or `-`). Each entry line is indented two spaces per depth, prefixed
+/// with `* ` when active, and appends `disabled`, `checked`, `children=<n>`,
+/// and `open` when they apply.
+export fn describe(menu: Menu) -> String:
+    let open_text = "false"
+    if menu.open:
+        open_text = "true"
+    let active_text = "-"
+    if menu.active_id != "":
+        active_text = menu.active_id
+    let path_text = "-"
+    if menu.path.length != 0:
+        path_text = path_key(menu)
+    var out = "menu open=" + open_text + " active=" + active_text + " path=" + path_text
+    let lines = describe_level(menu.items, 0, menu.active_id, menu.path)
+    for line in lines:
+        out = out + "\n" + line
+    out
+
+fn describe_level(items: [item::MenuItem], indent_depth: Int, active: String, path: [String]) -> [String]:
+    var lines: [String] = []
+    for entry in items:
+        let line = describe_entry(entry, indent_depth, active, path)
+        lines = list_append_builtin(lines, line)
+        for child in describe_level(entry.children, indent_depth + 1, active, path):
+            lines = list_append_builtin(lines, child)
+    lines
+
+fn describe_entry(entry: item::MenuItem, indent_depth: Int, active: String, path: [String]) -> String:
+    var indent = ""
+    var i = 0
+    while i < indent_depth:
+        indent = indent + "  "
+        i = i + 1
+    var marker = ""
+    if active != "" && entry.id == active:
+        marker = "* "
+    let kind = item::kind_name(entry.kind)
+    var line = indent + marker + kind
+    if kind == "separator":
+        if entry.label != "":
+            line = line + " " + entry.label
+    else:
+        line = line + " " + entry.id + " " + entry.label
+    if kind != "separator" && !entry.enabled:
+        line = line + " disabled"
+    if entry.checked:
+        line = line + " checked"
+    if kind == "submenu":
+        let count = entry.children.length
+        let count_text = "{count}"
+        line = line + " children=" + count_text
+        if path_contains_id(path, entry.id):
+            line = line + " open"
+    line

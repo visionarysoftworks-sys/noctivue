@@ -1,0 +1,183 @@
+//! A single toast/notification record.
+//!
+//! A notification is plain immutable data: identity, severity, a short
+//! title, an optional message, a timeout, the creation timestamp, and optional
+//! action labels. Nothing is validated implicitly; [`notification`] and
+//! [`validate_notification`] return `Result` so an invalid record cannot
+//! silently enter a queue.
+
+import policy
+import severity
+
+export struct Notification:
+    id: Int
+    severity: severity::Severity
+    title: String
+    message: String
+    timeout_ms: Int
+    created_ms: Int
+    actions: [String]
+
+/// Build and validate a notification. The title must be non-empty and the
+/// timeout non-negative (`0` is sticky).
+export fn notification(
+    id: Int,
+    level: severity::Severity,
+    title: String,
+    message: String,
+    timeout_ms: Int,
+    created_ms: Int,
+    actions: [String],
+) -> Result<Notification, String>:
+    let value = Notification {
+        id: id,
+        severity: level,
+        title: title,
+        message: message,
+        timeout_ms: timeout_ms,
+        created_ms: created_ms,
+        actions: actions,
+    }
+    validate_notification(value)
+
+/// Re-check a hand-built notification. The title is checked first, then the
+/// timeout.
+export fn validate_notification(value: Notification) -> Result<Notification, String>:
+    if value.title == "":
+        Err("notification title must not be empty")
+    else:
+        if value.timeout_ms < 0:
+            Err("notification timeout must be non-negative")
+        else:
+            Ok(value)
+
+/// True when the notification never expires on its own (`timeout_ms == 0`).
+export fn is_sticky(value: Notification) -> Bool:
+    policy::is_sticky_timeout(value.timeout_ms)
+
+/// True when at least one action label is attached.
+export fn has_actions(value: Notification) -> Bool:
+    value.actions.length > 0
+
+export fn action_count(value: Notification) -> Int:
+    value.actions.length
+
+/// Dedupe identity: two notifications with the same title and message are the
+/// same content, regardless of id, severity, timeout, or actions.
+export fn same_content(a: Notification, b: Notification) -> Bool:
+    a.title == b.title && a.message == b.message
+
+/// True when the notification has a positive timeout and `now_ms` is at or
+/// past `created_ms + timeout_ms`. Sticky (non-positive) timeouts never
+/// expire; a clock that reads before the creation time does not expire them
+/// either.
+export fn is_expired(value: Notification, now_ms: Int) -> Bool:
+    if value.timeout_ms <= 0:
+        false
+    else:
+        if now_ms < value.created_ms:
+            false
+        else:
+            now_ms - value.created_ms >= value.timeout_ms
+
+/// Milliseconds left before expiry, clamped at `0`; `None` for a sticky
+/// notification. A clock before the creation time reports the full timeout.
+export fn remaining_ms(value: Notification, now_ms: Int) -> Option<Int>:
+    if value.timeout_ms <= 0:
+        None
+    else:
+        if now_ms < value.created_ms:
+            Some(value.timeout_ms)
+        else:
+            let elapsed = now_ms - value.created_ms
+            if elapsed >= value.timeout_ms:
+                Some(0)
+            else:
+                Some(value.timeout_ms - elapsed)
+
+/// Replace the title after validating it.
+export fn with_title(value: Notification, title: String) -> Result<Notification, String>:
+    let next = Notification {
+        id: value.id,
+        severity: value.severity,
+        title: title,
+        message: value.message,
+        timeout_ms: value.timeout_ms,
+        created_ms: value.created_ms,
+        actions: value.actions,
+    }
+    validate_notification(next)
+
+/// Replace the message; the empty string clears it.
+export fn with_message(value: Notification, message: String) -> Notification:
+    Notification {
+        id: value.id,
+        severity: value.severity,
+        title: value.title,
+        message: message,
+        timeout_ms: value.timeout_ms,
+        created_ms: value.created_ms,
+        actions: value.actions,
+    }
+
+/// Replace the timeout after validating it (`0` is sticky).
+export fn with_timeout(value: Notification, timeout_ms: Int) -> Result<Notification, String>:
+    let next = Notification {
+        id: value.id,
+        severity: value.severity,
+        title: value.title,
+        message: value.message,
+        timeout_ms: timeout_ms,
+        created_ms: value.created_ms,
+        actions: value.actions,
+    }
+    validate_notification(next)
+
+/// Replace the severity.
+export fn with_severity(value: Notification, level: severity::Severity) -> Notification:
+    Notification {
+        id: value.id,
+        severity: level,
+        title: value.title,
+        message: value.message,
+        timeout_ms: value.timeout_ms,
+        created_ms: value.created_ms,
+        actions: value.actions,
+    }
+
+/// Replace the action labels.
+export fn with_actions(value: Notification, actions: [String]) -> Notification:
+    Notification {
+        id: value.id,
+        severity: value.severity,
+        title: value.title,
+        message: value.message,
+        timeout_ms: value.timeout_ms,
+        created_ms: value.created_ms,
+        actions: actions,
+    }
+
+fn actions_equal(a: [String], b: [String]) -> Bool:
+    if a.length != b.length:
+        false
+    else:
+        var same = true
+        var i = 0
+        while i < a.length:
+            if a[i] != b[i]:
+                same = false
+            i = i + 1
+        same
+
+/// Field-by-field equality (the language has no `==` for structs).
+export fn notification_equal(a: Notification, b: Notification) -> Bool:
+    var same = a.id == b.id
+    same = same && a.severity == b.severity
+    same = same && a.title == b.title
+    same = same && a.message == b.message
+    same = same && a.timeout_ms == b.timeout_ms
+    same = same && a.created_ms == b.created_ms
+    same = same && actions_equal(a.actions, b.actions)
+    same
+
+export *
