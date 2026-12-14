@@ -1,0 +1,214 @@
+/* Noctivue docs theme
+ * Deep-night surfaces, moonlit violet, warm amber for "light" accents.
+ */
+
+:root {
+  --ifm-color-primary: #6c5ce7;
+  --ifm-color-primary-dark: #5a49d6;
+  --ifm-color-primary-darker: #5241cc;
+  --ifm-color-primary-darkest: #4031ab;
+  --ifm-color-primary-light: #8173ec;
+  --ifm-color-primary-lighter: #8d81ee;
+  --ifm-color-primary-lightest: #aba2f3;
+  --ifm-font-family-base: 'Space Grotesk', system-ui, -apple-system, 'Segoe UI',
+    sans-serif;
+  --ifm-font-family-monospace: 'IBM Plex Mono', ui-monospace, 'Cascadia Code',
+    Consolas, monospace;
+  --ifm-code-font-size: 92%;
+  --ifm-heading-font-weight: 600;
+  --ifm-background-color: #fbfaff;
+  --ifm-navbar-shadow: 0 1px 0 rgba(20, 18, 40, 0.08);
+  --nv-amber: #d97706;
+  --nv-amber-soft: #fbbf24;
+  --docusaurus-highlighted-code-line-bg: rgba(108, 92, 231, 0.12);
+}
+
+[data-theme='dark'] {
+  --ifm-color-primary: #a79bff;
+  --ifm-color-primary-dark: #8f7fff;
+  --ifm-color-primary-darker: #8371ff;
+  --ifm-color-primary-darkest: #5f47ff;
+  --ifm-color-primary-light: #bfb6ff;
+  --ifm-color-primary-lighter: #cbc3ff;
+  --ifm-color-primary-lightest: #eeeaff;
+  --ifm-background-color: #0a0913;
+  --ifm-background-surface-color: #12101f;
+  --ifm-navbar-background-color: rgba(10, 9, 19, 0.85);
+  --ifm-footer-background-color: #08070f;
+  --ifm-toc-border-color: rgba(167, 155, 255, 0.12);
+  --ifm-color-emphasis-300: rgba(167, 155, 255, 0.2);
+  --docusaurus-highlighted-code-line-bg: rgba(167, 155, 255, 0.16);
+  --nv-amber: #fbbf24;
+  --nv-amber-soft: #fcd34d;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  letter-spacing: -0.02em;
+}
+
+[data-theme='dark'] .navbar {
+  backdrop-filter: blur(12px);
+}
+
+.navbar__title {
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.navbar__logo {
+  height: 26px;
+}
+
+.menu__link--active:not(.menu__link--sublist) {
+  font-weight: 600;
+}
+
+.markdown h1:first-child,
+.theme-doc-markdown > h1 {
+  font-size: 2.4rem;
+  line-height: 1.15;
+}
+
+.markdown > p:first-of-type {
+  font-size: 1.06rem;
+}
+
+/* Inline code: keep it quiet unless it is a code block. */
+.markdown code {
+  border: 1px solid rgba(108, 92, 231, 0.18);
+  border-radius: 5px;
+  padding: 0.1rem 0.32rem;
+}
+
+[data-theme='dark'] .markdown code {
+  border-color: rgba(167, 155, 255, 0.18);
+  background-color: rgba(167, 155, 255, 0.08);
+}
+
+.theme-code-block {
+  border-radius: 10px;
+  box-shadow: 0 1px 0 rgba(20, 18, 40, 0.08), 0 14px 40px -24px rgba(20, 18, 40, 0.5);
+}
+
+[data-theme='dark'] .theme-code-block {
+  border: 1px solid rgba(167, 155, 255, 0.12);
+  box-shadow: 0 18px 50px -30px rgba(0, 0, 0, 0.9);
+}
+
+/* The sidebar gets a subtle "rule" instead of a hard border. */
+.theme-doc-sidebar-container {
+  border-right: 1px solid rgba(108, 92, 231, 0.12) !important;
+}
+
+[data-theme='dark'] .theme-doc-sidebar-container {
+  border-right-color: rgba(167, 155, 255, 0.1) !important;
+}
+
+/* Admonitions */
+.theme-admonition {
+  border-radius: 10px;
+}
+
+/* Document "last updated" line */
+.theme-doc-footer {
+  opacity: 0.75;
+  font-size: 0.85rem;
+}
+
+/* Prism token colours for Noctivue, tuned for both themes. */
+.token.keyword,
+.token.tag {
+  color: #7c3aed;
+  font-weight: 500;
+}
+
+[data-theme='dark'] .token.keyword,
+[data-theme='dark'] .token.tag {
+  color: #c4b5fd;
+}
+
+.token.function {
+  color: #0f766e;
+}
+
+[data-theme='dark'] .token.function {
+  color: #5eead4;
+}
+
+.token.type,
+.token.class-name {
+  color: #b45309;
+}
+
+[data-theme='dark'] .token.type,
+[data-theme='dark'] .token.class-name {
+  color: #fcd34d;
+}
+
+.token.string,
+.token.char {
+  color: #15803d;
+}
+
+[data-theme='dark'] .token.string,
+[data-theme='dark'] .token.char {
+  color: #86efac;
+}
+
+.token.number,
+.token.boolean {
+  color: #b91c1c;
+}
+
+[data-theme='dark'] .token.number,
+[data-theme='dark'] .token.boolean {
+  color: #fca5a5;
+}
+
+.token.interpolation {
+  color: #b45309;
+}
+
+[data-theme='dark'] .token.interpolation {
+  color: #fcd34d;
+}
+
+.token.comment {
+  color: #6b7280;
+  font-style: italic;
+}
+
+[data-theme='dark'] .token.comment {
+  color: #7c8698;
+}
+
+.token.operator {
+  color: #475569;
+}
+
+[data-theme='dark'] .token.operator {
+  color: #94a3b8;
+}
+
+/* Tables read better with a little breathing room. */
+.markdown table {
+  display: table;
+  width: 100%;
+  font-size: 0.95rem;
+}
+
+.markdown table th {
+  font-weight: 600;
+}

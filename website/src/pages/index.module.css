@@ -1,0 +1,360 @@
+/* Landing page */
+
+.hero {
+  position: relative;
+  overflow: hidden;
+  background:
+    radial-gradient(900px 480px at 82% -10%, rgba(167, 155, 255, 0.28), transparent 68%),
+    radial-gradient(700px 420px at 8% 110%, rgba(251, 191, 36, 0.1), transparent 70%),
+    linear-gradient(160deg, #0a0913 0%, #12101f 55%, #1b1735 100%);
+  color: #f4f1ff;
+  padding: 5.5rem 0 5rem;
+  border-bottom: 1px solid rgba(167, 155, 255, 0.14);
+}
+
+.heroGlow {
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.055) 1px, transparent 1px);
+  background-size: 22px 22px;
+  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.55), transparent 78%);
+  pointer-events: none;
+}
+
+.heroGrid {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1.02fr 0.98fr;
+  gap: 4rem;
+  align-items: center;
+}
+
+.heroCopy {
+  animation: rise 600ms ease both;
+}
+
+.eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0 0 1.1rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+  color: #bfb6ff;
+}
+
+.dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #fbbf24;
+  box-shadow: 0 0 14px rgba(251, 191, 36, 0.8);
+}
+
+.title {
+  margin: 0;
+  font-size: clamp(2.8rem, 6vw, 4.6rem);
+  line-height: 0.98;
+  font-weight: 700;
+  letter-spacing: -0.045em;
+  color: #f8f6ff;
+}
+
+.tagline {
+  margin: 1.25rem 0 0;
+  font-size: clamp(1.1rem, 2.1vw, 1.45rem);
+  font-weight: 500;
+  color: #c4b5fd;
+}
+
+.lede {
+  max-width: 34rem;
+  margin: 1rem 0 0;
+  font-size: 1.05rem;
+  line-height: 1.6;
+  color: rgba(233, 229, 255, 0.78);
+}
+
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.8rem;
+  margin-top: 1.8rem;
+}
+
+.primary {
+  background: #f4f1ff;
+  color: #17132e;
+  border: 1px solid #f4f1ff;
+  font-weight: 600;
+}
+
+.primary:hover {
+  background: #ffffff;
+  color: #17132e;
+}
+
+.secondary {
+  color: #e6e1ff;
+  border-color: rgba(230, 225, 255, 0.4);
+}
+
+.secondary:hover {
+  color: #ffffff;
+  border-color: #f4f1ff;
+  background: rgba(230, 225, 255, 0.08);
+}
+
+.heroFootnote {
+  margin: 1.5rem 0 0;
+  font-size: 0.9rem;
+  color: rgba(233, 229, 255, 0.6);
+}
+
+.heroFootnote a {
+  color: #d8d0ff;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.stack {
+  display: grid;
+  gap: 0.9rem;
+}
+
+.card {
+  border: 1px solid rgba(167, 155, 255, 0.22);
+  border-radius: 14px;
+  background: rgba(10, 9, 19, 0.62);
+  backdrop-filter: blur(6px);
+  box-shadow: 0 24px 60px -36px rgba(0, 0, 0, 0.95);
+  overflow: hidden;
+  animation: rise 600ms ease both;
+  animation-delay: var(--delay, 0ms);
+}
+
+.cardHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.65rem;
+  padding: 0.65rem 1rem;
+  border-bottom: 1px solid rgba(167, 155, 255, 0.13);
+  background: rgba(167, 155, 255, 0.06);
+}
+
+.cardLabel {
+  font-family: 'IBM Plex Mono', ui-monospace, Consolas, monospace;
+  font-size: 0.72rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #fcd34d;
+}
+
+.cardNote {
+  font-size: 0.78rem;
+  color: rgba(233, 229, 255, 0.5);
+}
+
+.cardBody {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  padding: 0.95rem 1rem 1.05rem;
+  overflow-x: auto;
+}
+
+.codeLine {
+  display: block;
+  font-family: 'IBM Plex Mono', ui-monospace, Consolas, monospace;
+  font-size: 0.82rem;
+  line-height: 1.65;
+  color: #e9e5ff;
+  white-space: pre;
+}
+
+.codeLine .kw,
+.kw {
+  color: #c4b5fd;
+}
+
+.codeLine .str,
+.str {
+  color: #86efac;
+}
+
+.codeLine .comment,
+.comment {
+  color: #7c8698;
+  font-style: italic;
+}
+
+.features {
+  padding: 4.5rem 0 3.5rem;
+  background: var(--ifm-background-color);
+}
+
+.featureGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2.5rem;
+}
+
+.feature {
+  position: relative;
+  padding-top: 1.1rem;
+  border-top: 1px solid rgba(108, 92, 231, 0.25);
+}
+
+.featureIndex {
+  font-family: 'IBM Plex Mono', ui-monospace, Consolas, monospace;
+  font-size: 0.75rem;
+  letter-spacing: 0.1em;
+  color: var(--nv-amber);
+}
+
+.featureTitle {
+  margin: 0.55rem 0 0.45rem;
+  font-size: 1.15rem;
+}
+
+.featureBody {
+  margin: 0;
+  color: var(--ifm-color-emphasis-700);
+  line-height: 1.65;
+  font-size: 0.96rem;
+}
+
+.glance {
+  padding: 4.5rem 0;
+  background:
+    linear-gradient(180deg, rgba(108, 92, 231, 0.05), transparent 60%),
+    var(--ifm-background-color);
+  border-top: 1px solid rgba(108, 92, 231, 0.12);
+}
+
+[data-theme='dark'] .glance {
+  background:
+    radial-gradient(700px 300px at 20% 0%, rgba(167, 155, 255, 0.09), transparent 70%),
+    #08070f;
+  border-top-color: rgba(167, 155, 255, 0.1);
+}
+
+.glanceInner {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 3.5rem;
+  align-items: center;
+}
+
+.glance .eyebrow {
+  color: var(--nv-amber);
+}
+
+.glanceTitle {
+  margin: 0.3rem 0 0.6rem;
+  font-size: clamp(1.7rem, 3.2vw, 2.3rem);
+  letter-spacing: -0.03em;
+}
+
+.glanceBody {
+  margin: 0;
+  max-width: 32rem;
+  line-height: 1.65;
+  color: var(--ifm-color-emphasis-700);
+}
+
+.textLink {
+  display: inline-block;
+  margin-top: 1rem;
+  font-weight: 600;
+  color: var(--ifm-color-primary);
+}
+
+.codePanel {
+  border: 1px solid rgba(167, 155, 255, 0.18);
+  border-radius: 14px;
+  background: #0a0913;
+  padding: 1.2rem 1.3rem;
+  box-shadow: 0 24px 60px -40px rgba(0, 0, 0, 0.9);
+  overflow-x: auto;
+}
+
+.codePanel .codeLine {
+  font-size: 0.84rem;
+  color: #e9e5ff;
+}
+
+.cta {
+  padding: 4.5rem 0 5rem;
+  text-align: center;
+  background: var(--ifm-background-color);
+}
+
+.ctaTitle {
+  margin: 0;
+  font-size: clamp(1.6rem, 3vw, 2.1rem);
+}
+
+.ctaBody {
+  max-width: 38rem;
+  margin: 0.8rem auto 0;
+  color: var(--ifm-color-emphasis-700);
+  line-height: 1.65;
+}
+
+.cta .buttons {
+  justify-content: center;
+}
+
+.cta .primary {
+  background: var(--ifm-color-primary);
+  border-color: var(--ifm-color-primary);
+  color: #0a0913;
+}
+
+.cta .primary:hover {
+  background: var(--ifm-color-primary-light);
+  border-color: var(--ifm-color-primary-light);
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (max-width: 996px) {
+  .hero {
+    padding: 3.5rem 0 3rem;
+  }
+
+  .heroGrid {
+    grid-template-columns: 1fr;
+    gap: 2.5rem;
+  }
+
+  .featureGrid {
+    grid-template-columns: 1fr;
+    gap: 1.75rem;
+  }
+
+  .glanceInner {
+    grid-template-columns: 1fr;
+    gap: 2rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .heroCopy,
+  .card {
+    animation: none;
+  }
+}

@@ -1,0 +1,168 @@
+---
+title: Strings
+description: Concatenation, interpolation, comparison, length, and indexing for Noctivue strings.
+sidebar_position: 7
+---
+
+# Strings
+
+A `String` is text in double quotes. Strings are values: you can bind them, pass
+them, compare them, and join them.
+
+```nv
+main():
+    let name = "Noctivue"
+    let greeting = "Hello, " + name + "!"
+    println(greeting)
+```
+
+Output:
+
+```text
+Hello, Noctivue!
+```
+
+## Interpolation
+
+`{expression}` inside a string inserts a value. This is usually clearer than
+concatenation:
+
+```nv
+main():
+    let name = "Ada"
+    let count = 3
+    println("Hello, {name}. You have {count} messages.")
+    println("Next year: {count + 1}")
+```
+
+Output:
+
+```text
+Hello, Ada. You have 3 messages.
+Next year: 4
+```
+
+Interpolation can contain function calls and comparisons:
+
+```nv
+fn double(n: Int) -> Int:
+    n * 2
+
+main():
+    let value = 5
+    println("{value} doubled is {double(value)}")
+    println("positive: {value > 0}")
+```
+
+Output:
+
+```text
+5 doubled is 10
+positive: true
+```
+
+## Escapes
+
+| Escape | Meaning |
+|---|---|
+| `\n` | newline |
+| `\t` | tab |
+| `\"` | a double quote inside the string |
+
+```nv
+main():
+    print("line one\nline two\n")
+    print("tab\there\n")
+    print("she said \"hello\"\n")
+```
+
+Output:
+
+```text
+line one
+line two
+tab	here
+she said "hello"
+```
+
+## Length
+
+`.length` returns the string's length. The current build counts UTF-8 bytes, so
+for plain ASCII text the number matches the character count:
+
+```nv
+main():
+    let word = "hello"
+    println("{word.length}")
+```
+
+Output:
+
+```text
+5
+```
+
+## Indexing
+
+`text[index]` returns a `Char` and indexes by character:
+
+```nv
+main():
+    let word = "hello"
+    println("{word[0]}")
+    println("{word[1]}")
+    println("{word[4]}")
+```
+
+Output:
+
+```text
+h
+e
+o
+```
+
+## Comparing strings
+
+`==` and `!=` compare text. Ordering comparisons work too:
+
+```nv
+main():
+    let word = "hello"
+    println("{word == "hello"} {word == "world"}")
+    println("{"abc" < "abd"}")
+```
+
+Output:
+
+```text
+true false
+true
+```
+
+## String methods are not ready
+
+Method calls such as `.to_uppercase()`, `.contains()`, and `.starts_with()` are
+not available in the current build. Use concatenation, interpolation, equality,
+and indexing. If you need a helper, write a function and call it:
+
+```nv
+fn shout(text: String) -> String:
+    text + "!"
+
+main():
+    println(shout("hello"))
+```
+
+Output:
+
+```text
+hello!
+```
+
+The [Language status](/docs/reference/status) page tracks the standard library
+work.
+
+## Next
+
+Model your own data with [structs](/docs/language/structs).
