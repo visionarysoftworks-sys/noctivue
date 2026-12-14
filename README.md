@@ -1,81 +1,109 @@
-# Noctivue Language Specification v0.1
+# Noctivue
 
-Experimental language specification; implementation is in progress. See
-`docs/PROGRESS_SURVEY.md` for the current implementation snapshot and
-`docs/DECISIONS.md` for the status taxonomy (Confirmed / Proposed /
-Experimental / Deferred / Open) used throughout this set.
+**Write it short. Write it all out. Same language.**
 
-**Scope tiers (ROADMAP.md, IMPLEMENTATION_PLAN.md):** M0–M3 is the
-core-language MVP (non-UI programs only). M4 adds what a *standard*
-app needs (networking, a database, logging). M5 adds what an
-*enterprise-grade* app needs (observability, security auditing,
-resilience, deployment/CI, a stability policy). UI-M1 validated a bounded
-prototype; full UI-M2 delivery for Windows desktop, browser, and Android is
-part of M7, Windows-native first. M6 is where the "one language
-instead of C++/Python/Rust/Flutter/Java/JS" claim (ROADMAP.md §6) gets
-checkable exit criteria: a WASM/web backend, script/REPL mode, a
-freestanding embedded profile, and scoped C++ interop. M7 is where
-existing-ecosystem *library* breadth (PyPI/npm/Maven/crates.io) gets
-addressed, via an explicitly tiered trust system rather than a single
-"import anything" claim. See DECISIONS.md ADR-013 (M4/M5), ADR-014
-(M6), and ADR-015 (M7) for the amendments.
+Noctivue is a general-purpose programming language built around colon-first
+blocks and a simple idea: the same program should be expressible at different
+densities. A one-line script and a fully expanded module are the same language,
+the same syntax tree, and the same runtime.
 
-## Start here
-
-- `docs/ARCHITECTURE.md` — high-level overview and document index
-- `docs/EXECUTION_GUIDE.md` — how to actually build this, phase by phase
-- `docs/PROGRESS_SURVEY.md` — where implementation actually stands today, what's next
-- `docs/IMPLEMENTATION_PLAN.md` — the phased build order and exit criteria
-- `docs/POST_M7_ROADMAP.md` — gated language and framework work after M7
-- `docs/SCAFFOLD.md` — the concrete repo layout to start from
-
-## Third-party registry
-
-Third-party (non-stdlib) packages are published to the Noctivue registry at
-https://github.com/noctivue-language/registry: a signed index (production root
-pinned in the CLI) plus immutable GitHub Release assets. `noct publish` remains
-a local dry run; real releases use `noct registry publish`, and consumers fetch
-with `--index <dir|https-url>`. See `docs/REGISTRY_PUBLISH_WORKFLOW.md` and
-`docs/REGISTRY_INDEX_V1_DESIGN.md` for the trust model and publication protocol.
-
-## Full document list
-
-```
-docs/
-├── ARCHITECTURE.md           high-level overview + doc index
-├── LANGUAGE_SPEC.md          lexical foundation, keywords
-├── SYNTAX.md                 full grammar (EBNF), density levels
-├── TYPE_SYSTEM.md            types, generics, traits, inference
-├── MEMORY_MODEL.md           native ownership + managed ARC
-├── ERROR_HANDLING.md         Result/Option, ?, panics
-├── CONCURRENCY.md            structured concurrency
-├── UI_SPEC.md                widget tree, UI state, research gates
-├── MODULES.md                imports/exports
-├── FFI.md                    C ABI, unsafe
-├── NIR.md                    intermediate representation
-├── COMPILER_ARCHITECTURE.md  pipeline, colon-first parsing strategy
-├── RUNTIME.md                native + managed runtime facilities
-├── TOOLCHAIN.md              noct CLI, formatter, LSP, package manager
-├── AI_TOOLING.md             machine-readable compiler interfaces
-├── STYLE_GUIDE.md            naming conventions, file identity/branding
-├── ROADMAP.md                milestones, comparative notes
-├── DECISIONS.md              ADR log, status taxonomy, consistency review
-├── SCAFFOLD.md               concrete starter repo layout
-├── IMPLEMENTATION_PLAN.md    phased build order + exit criteria
-├── POST_M7_ROADMAP.md        gated language/framework roadmap after M7
-├── EXECUTION_GUIDE.md        care/precision guidance per phase, mega doc
-└── PROGRESS_SURVEY.md        implementation snapshot, remaining gates, next steps
-
-examples/
-└── dashboard.nv               ~100-line worked UI example
+```nv
+main(): println("Hello, Noctivue!")
 ```
 
-## Reading order for someone about to start building
+Noctivue is pre-1.0 (`noct 0.0.1`). The compiler, interpreter, runtime, standard
+library, and package ecosystem are under active development.
 
-1. `docs/ARCHITECTURE.md` — orient yourself
-2. `docs/LANGUAGE_SPEC.md` + `docs/SYNTAX.md` — the language itself
-3. `docs/DECISIONS.md` — what's actually settled vs. open, and why
-4. `docs/SCAFFOLD.md` — the repo layout
-5. `docs/IMPLEMENTATION_PLAN.md` — what order to build in
-6. `docs/EXECUTION_GUIDE.md` — how to build each phase without the
-   mistakes this design is most exposed to
+## Documentation
+
+The official documentation is at
+**[noctivue-docs.netlify.app](https://noctivue-docs.netlify.app)**.
+
+It teaches only behavior the current build actually runs, and keeps a
+[language status](https://noctivue-docs.netlify.app/docs/reference/status)
+ledger for features that are still landing. Internal design and planning
+documents are not published.
+
+## Build from source
+
+Requirements: Rust stable with Cargo.
+
+```bash
+git clone https://github.com/visionarysoftworks-sys/noctivue.git
+cd noctivue
+cargo build --release
+```
+
+The toolchain binary is `target/release/noct` (`noct.exe` on Windows):
+
+```bash
+./target/release/noct --help
+```
+
+## Quick start
+
+Create `hello.nv`:
+
+```nv
+main():
+    println("Hello, Noctivue!")
+```
+
+Run it:
+
+```bash
+noct run hello.nv
+```
+
+Or scaffold a project:
+
+```bash
+noct create hello_app
+cd hello_app
+noct run
+```
+
+`main` is the entry point and runs automatically; do not call it yourself.
+`print` writes without a newline, `println` adds one.
+
+## Repository layout
+
+| Path | Contents |
+|---|---|
+| `compiler/` | Lexer, parser, type checker, HIR/NIR, and native code generation |
+| `interp/` | Phase 1 interpreter |
+| `runtime-native/` | Native runtime |
+| `noct-cli/` | The `noct` toolchain: run, test, build, fmt, lint, doc, and package commands |
+| `noctivue-lsp/` | Language server |
+| `noctivue-syntax/` | Syntax definitions and highlighting assets |
+| `nestpkg/` | Package manager core |
+| `stdlib/` | Standard library packages |
+| `libs/` | In-tree library sources |
+| `website/` | Documentation site (Docusaurus) |
+| `editors/` | VS Code and Neovim support |
+| `examples/` | Example programs |
+| `tools/` | Developer tooling |
+| `tests/` | Integration tests and fixtures |
+| `assets/` | Icons and GUI assets |
+| `deploy/` | Deployment configuration |
+| `flagship/` | Core GUI libraries |
+| `incubator/` | Experimental libraries |
+
+## Contributing
+
+Contributions are welcome. Read
+[CONTRIBUTING.md](CONTRIBUTING.md) first, and note the
+[Code of Conduct](CODE_OF_CONDUCT.md).
+
+- Bugs and feature requests: [GitHub Issues](https://github.com/visionarysoftworks-sys/noctivue/issues)
+- Questions and help: [SUPPORT.md](SUPPORT.md)
+- Security reports: [SECURITY.md](SECURITY.md) - never a public issue
+
+## Sponsors
+
+There are no sponsors yet. See [SPONSORS.md](SPONSORS.md) for how sponsorship
+will be handled.
+
+## License
+
+MIT - see [LICENSE](LICENSE).

@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Documentation
+    url: https://noctivue-docs.netlify.app
+    about: Learn the language, the CLI, and what the current build supports.
+  - name: Report a security vulnerability
+    url: https://github.com/visionarysoftworks-sys/noctivue/security/policy
+    about: Report vulnerabilities privately, never in a public issue.
