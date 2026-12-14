@@ -1,0 +1,186 @@
+//! RFC 6901 JSON Pointer - the slice JSON Patch needs.
+//!
+//! `json_pointer` (0.0.1) is being built in parallel and is not published
+//! yet, so this package carries a local implementation of the three rules
+//! JSON Patch needs: parsing text into reference tokens, rendering tokens
+//! back to text, and deciding when a token is an array index.
+//!
+//! The token model is exactly RFC 6901 section 3: `""` is the document
+//! root, `/a/0` is two tokens, `~1` decodes to `/` and `~0` to `~`, and
+//! empty tokens are legal (`/` is one empty token). When `json_pointer`
+//! becomes available this module is deleted in favour of
+//! `json_pointer::pointer`, whose `PointerTokens`, `parse`, `render` and
+//! `array_index` this mirrors one for one.
+
+/// A parsed pointer: its ordered list of reference tokens.
+export struct Pointer:
+    tokens: [String]
+
+/// The root pointer: no tokens, rendered as `""`.
+export fn root() -> Pointer:
+    let empty: [String] = []
+    Pointer { tokens: empty }
+
+/// Parse `text` into tokens (RFC 6901 section 3).
+///
+/// `""` is the root and yields no tokens. Any other text must start with
+/// `/`; each following segment becomes one token, with `~1` decoded to
+/// `/` and `~0` to `~`. Empty tokens are legal: `/` is one empty token
+/// and `/a//b` has an empty token in the middle.
+///
+/// Errors name the offset of the offending character:
+///
+/// - text that is neither empty nor `/`-prefixed:
+///   `pointer must be empty or start with '/' at offset 0`;
+/// - a `~` with nothing behind it:
+///   `invalid pointer: dangling '~' at offset N`;
+/// - any other escape:
+///   `invalid pointer: unknown escape '~X' at offset N`.
+export fn parse(text: String) -> Result<Pointer, String>:
+    if text == "":
+        Ok(root())
+    else:
+        if text[0] != '/':
+            Err("pointer must be empty or start with '/' at offset 0")
+        else:
+            ptr_scan(text)
+
+/// INTERNAL - decode every token of `text` after its leading `/`.
+fn ptr_scan(text: String) -> Result<Pointer, String>:
+    var out: [String] = []
+    var current = ""
+    var message = ""
+    var failed = false
+    var i = 1
+    while i < text.length && !failed:
+        let c = text[i]
+        if c == '/':
+            out = list_append_builtin(out, current)
+            current = ""
+        else:
+            if c == '~':
+                if i + 1 >= text.length:
+                    failed = true
+                    message = ptr_dangling(i)
+                else:
+                    let escaped = text[i + 1]
+                    if escaped == '0':
+                        current = current + "~"
+                        i = i + 1
+                    else:
+                        if escaped == '1':
+                            current = current + "/"
+                            i = i + 1
+                        else:
+                            failed = true
+                            message = ptr_escape(i, escaped)
+            else:
+                current = current + "{c}"
+        i = i + 1
+    if failed:
+        Err(message)
+    else:
+        out = list_append_builtin(out, current)
+        let built = Pointer { tokens: out }
+        Ok(built)
+
+/// INTERNAL - error text for a `~` at the end of the pointer.
+fn ptr_dangling(offset: Int) -> String:
+    "invalid pointer: dangling '~' at offset " + "{offset}"
+
+/// INTERNAL - error text for `~` followed by something unexpected.
+fn ptr_escape(offset: Int, escaped: Char) -> String:
+    "invalid pointer: unknown escape '~{escaped}' at offset " + "{offset}"
+
+/// The pointer text for `p`: one `/` per token, `~` re-encoded as `~0`
+/// and `/` as `~1`.
+///
+/// Rendering is the inverse of [`parse`] at the token level:
+/// `parse(render(p))` yields the same tokens as `p`.
+export fn render(p: Pointer) -> String:
+    var out = ""
+    for token in p.tokens:
+        out = out + "/" + ptr_encode(token)
+    out
+
+/// INTERNAL - one token, escaped for [`render`].
+fn ptr_encode(token: String) -> String:
+    var out = ""
+    for c in token:
+        if c == '~':
+            out = out + "~0"
+        else:
+            if c == '/':
+                out = out + "~1"
+            else:
+                out = out + "{c}"
+    out
+
+/// Number of tokens: 0 for the root pointer.
+export fn token_count(p: Pointer) -> Int:
+    p.tokens.length
+
+/// The array index a token denotes, or `None` when it denotes none.
+///
+/// An index is decimal digits with no leading zero (`0` is an index,
+/// `01` is not), at most 18 digits so the value cannot overflow `Int`.
+/// The empty token and `-` (the past-the-end marker, which only `add`
+/// accepts) also yield `None`, as does anything with a non-digit char.
+export fn array_index(token: String) -> Option<Int>:
+    if token == "" || token == "-":
+        None
+    else:
+        if token.length > 18:
+            None
+        else:
+            var value = 0
+            var valid = true
+            var i = 0
+            while i < token.length && valid:
+                let digit = ptr_digit(token[i])
+                if digit < 0:
+                    valid = false
+                else:
+                    value = value * 10 + digit
+                i = i + 1
+            if !valid:
+                None
+            else:
+                if token.length > 1 && token[0] == '0':
+                    None
+                else:
+                    Some(value)
+
+/// INTERNAL - the value of an ASCII digit char, or -1 when `c` is no digit.
+fn ptr_digit(c: Char) -> Int:
+    if c == '0':
+        0
+    else:
+        if c == '1':
+            1
+        else:
+            if c == '2':
+                2
+            else:
+                if c == '3':
+                    3
+                else:
+                    if c == '4':
+                        4
+                    else:
+                        if c == '5':
+                            5
+                        else:
+                            if c == '6':
+                                6
+                            else:
+                                if c == '7':
+                                    7
+                                else:
+                                    if c == '8':
+                                        8
+                                    else:
+                                        if c == '9':
+                                            9
+                                        else:
+                                            0 - 1

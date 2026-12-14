@@ -1,0 +1,280 @@
+//! The JSON value tree and every operation that inspects it.
+//!
+//! ## Representation
+//!
+//! `Value` is a recursive enum:
+//!
+//! - `Null`, `Bool`, `Number` (an `Int`), `String`;
+//! - `Array([Value])`;
+//! - `Object([Field])`, where `Field { key, value }`.
+//!
+//! The language has no map type, so an object is an ORDERED list of fields.
+//! The parser preserves document order and rejects duplicate keys;
+//! [`stringify`] re-renders that same order, so a parsed document round-trips.
+//!
+//! ## Why everything lives here
+//!
+//! This compiler cannot match a foreign enum in a pattern, so every
+//! `match` over `Value` is in this module. Other modules and tests call the
+//! functions below (`get`, `index`, `stringify`, `validate`, `equals`).
+//!
+//! ## Moves
+//!
+//! Enums are move-only: every function here consumes the value it inspects.
+//! Build a fresh value (or re-parse) when you need the same data twice.
+
+import ascii
+
+export enum Value:
+    Null()
+    Bool(Bool)
+    Number(Int)
+    String(String)
+    Array([Value])
+    Object([Field])
+
+/// One object entry: an ordered `(key, value)` pair.
+export struct Field:
+    key: String
+    value: Value
+
+/// The JSON null value.
+export fn null_value() -> Value:
+    Null
+
+/// A JSON boolean.
+export fn bool_value(b: Bool) -> Value:
+    Bool(b)
+
+/// A JSON number. The language has one numeric type, a signed 64-bit
+/// `Int`, so JSON numbers are integers only.
+export fn number_value(n: Int) -> Value:
+    Number(n)
+
+/// A JSON string.
+export fn string_value(s: String) -> Value:
+    String(s)
+
+/// A JSON array.
+export fn array(items: [Value]) -> Value:
+    Array(items)
+
+/// A JSON object from ordered fields.
+export fn object(fields: [Field]) -> Value:
+    Object(fields)
+
+/// One object field.
+export fn field(key: String, value: Value) -> Field:
+    Field { key: key, value: value }
+
+/// Variant name: `null`, `bool`, `number`, `string`, `array` or `object`.
+export fn kind_name(value: Value) -> String:
+    match value:
+        Null: "null"
+        Bool(_): "bool"
+        Number(_): "number"
+        String(_): "string"
+        Array(_): "array"
+        Object(_): "object"
+
+/// Structural equality.
+///
+/// Arrays compare element by element and objects compare field by field in
+/// document order (the representation is an ordered list, not a map).
+/// Enums are move-only, so both inputs are consumed.
+export fn equals(a: Value, b: Value) -> Bool:
+    match a:
+        Null:
+            match b:
+                Null: true
+                _: false
+        Bool(a_value):
+            match b:
+                Bool(b_value): a_value == b_value
+                _: false
+        Number(a_value):
+            match b:
+                Number(b_value): a_value == b_value
+                _: false
+        String(a_value):
+            match b:
+                String(b_value): a_value == b_value
+                _: false
+        Array(a_items):
+            match b:
+                Array(b_items): list_equals(a_items, b_items)
+                _: false
+        Object(a_fields):
+            match b:
+                Object(b_fields): fields_equal(a_fields, b_fields)
+                _: false
+
+/// INTERNAL - element-wise [`equals`] for two arrays of the same length.
+export fn list_equals(xs: [Value], ys: [Value]) -> Bool:
+    if xs.length != ys.length:
+        false
+    else:
+        var same = true
+        var i = 0
+        while i < xs.length && same:
+            let x = xs[i]
+            let y = ys[i]
+            if !equals(x, y):
+                same = false
+            i = i + 1
+        same
+
+/// INTERNAL - field-wise [`equals`] for two objects, order included.
+export fn fields_equal(xs: [Field], ys: [Field]) -> Bool:
+    if xs.length != ys.length:
+        false
+    else:
+        var same = true
+        var i = 0
+        while i < xs.length && same:
+            if xs[i].key != ys[i].key:
+                same = false
+            else:
+                let x = xs[i].value
+                let y = ys[i].value
+                if !equals(x, y):
+                    same = false
+            i = i + 1
+        same
+
+/// The value of object `key`, or `None` when `value` is not an object or
+/// the key is absent. The first occurrence wins; the parser never produces
+/// duplicates, but a hand-built object may.
+export fn get(value: Value, key: String) -> Option<Value>:
+    match value:
+        Object(fields):
+            var found: Option<Value> = None
+            var done = false
+            for entry in fields:
+                if !done:
+                    if entry.key == key:
+                        let inner = entry.value
+                        found = Some(inner)
+                        done = true
+            found
+        _: None
+
+/// Element `i` of an array, or `None` when `value` is not an array or `i`
+/// is out of range.
+export fn index(value: Value, i: Int) -> Option<Value>:
+    match value:
+        Array(items):
+            if i < 0 || i >= items.length:
+                None
+            else:
+                let item = items[i]
+                Some(item)
+        _: None
+
+/// Render a value as compact JSON text.
+///
+/// Strings are quoted and escaped (`"`, `\`, newline, carriage return, tab,
+/// and the remaining ASCII controls as `\u00XX`); objects keep field order.
+/// This is the exact inverse of [`parse`](parser::parse) for every value the
+/// parser produces, so `parse(stringify(v))` equals `v`.
+export fn stringify(value: Value) -> String:
+    match value:
+        Null: "null"
+        Bool(b):
+            if b:
+                "true"
+            else:
+                "false"
+        Number(n): "{n}"
+        String(s): quote(s)
+        Array(items):
+            var out = "["
+            var first = true
+            for item in items:
+                if !first:
+                    out = out + ","
+                out = out + stringify(item)
+                first = false
+            out + "]"
+        Object(fields):
+            var out = "\{"
+            var first = true
+            for entry in fields:
+                if !first:
+                    out = out + ","
+                out = out + quote(entry.key) + ":" + stringify(entry.value)
+                first = false
+            out + "\}"
+
+/// INTERNAL - a JSON string literal for `text`, escapes included.
+export fn quote(text: String) -> String:
+    var out = "\""
+    for c in text:
+        if c == '"':
+            out = out + "\\\""
+        else:
+            if c == '\\':
+                out = out + "\\\\"
+            else:
+                if c == '\n':
+                    out = out + "\\n"
+                else:
+                    if c == '\r':
+                        out = out + "\\r"
+                    else:
+                        if c == '\t':
+                            out = out + "\\t"
+                        else:
+                            let code = ascii::ascii_code(c)
+                            if code >= 0 && code < 32:
+                                let high = ascii::hex_digit(code / 16)
+                                let low = ascii::hex_digit(code % 16)
+                                out = out + "\\u00" + high + low
+                            else:
+                                out = out + "{c}"
+    out + "\""
+
+/// Every structural problem in `value`, as human-readable messages.
+///
+/// The only invariant a `Value` can violate is a duplicate object key, at
+/// any depth; each problem is prefixed with a JSON-path-like location
+/// (`$.a[0].b`). An empty list means the value is valid. The value is
+/// consumed, because enums are move-only.
+export fn validate(value: Value) -> [String]:
+    let empty: [String] = []
+    validate_at(value, "$", empty)
+
+/// INTERNAL - [`validate`] with an accumulated path and problem list.
+export fn validate_at(value: Value, path: String, problems: [String]) -> [String]:
+    match value:
+        Null: problems
+        Bool(_): problems
+        Number(_): problems
+        String(_): problems
+        Array(items):
+            var out = problems
+            var i = 0
+            while i < items.length:
+                let item = items[i]
+                let child_path = path + "[" + "{i}" + "]"
+                out = validate_at(item, child_path, out)
+                i = i + 1
+            out
+        Object(fields):
+            var out = problems
+            var i = 0
+            while i < fields.length:
+                let key = fields[i].key
+                var j = 0
+                var duplicate = false
+                while j < i:
+                    if fields[j].key == key:
+                        duplicate = true
+                    j = j + 1
+                let child_path = path + "." + key
+                if duplicate:
+                    out = list_append_builtin(out, child_path + ": duplicate key")
+                let child = fields[i].value
+                out = validate_at(child, child_path, out)
+                i = i + 1
+            out

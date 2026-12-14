@@ -1,0 +1,29 @@
+//! `protobuf` public surface: a wire-format subset over `data_model`'s
+//! value tree (no schema compiler).
+//!
+//! One import exposes the flat names and these namespaces:
+//!
+//! - `wire` - `WireType`, `wire_type_from_code`, `wire_type_code`,
+//!   `wire_type_name`;
+//! - `varint` - `VarintStep`, `encode_varint`, `decode_varint`;
+//! - `zigzag` - `zigzag_encode`, `zigzag_decode`;
+//! - `field` - `Field`, the constructors and the payload accessors;
+//! - `message` - `encode_field`, `encode_message`, `decode_message`, the
+//!   string field helpers and the field-number check;
+//! - `error` - `Error`, `wire_error`, `describe`;
+//! - `ascii` - INTERNAL ASCII table helpers;
+//! - `api` - package metadata and the capability list.
+//!
+//! Every operation is a pure function of its arguments: no I/O, no global
+//! state.
+
+import api
+import ascii
+import error
+import field
+import message
+import varint
+import wire
+import zigzag
+
+export *

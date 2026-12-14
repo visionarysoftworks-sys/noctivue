@@ -1,0 +1,57 @@
+//! Canonical rendering: sorted object keys, stable order, equality.
+
+import canonical
+import parse_error
+import parser
+import value
+
+fn json_of(text: String) -> value::Value:
+    match parser::parse(text):
+        Err(e): panic("bad json `" + text + "`: " + parse_error::describe(e))
+        Ok(parsed): parsed
+
+fn expect_canonical(document: String, wanted: String, label: String):
+    let rendered = canonical::canonical(json_of(document))
+    assert(rendered == wanted, label + ": expected `" + wanted + "`, got `" + rendered + "`")
+
+fn expect_equals(a_text: String, b_text: String, wanted: Bool, label: String):
+    let a = json_of(a_text)
+    let b = json_of(b_text)
+    let same = canonical::canonical_equals(a, b)
+    assert(same == wanted, label + ": expected " + "{wanted}" + ", got " + "{same}")
+
+fn main():
+    // Scalars use the compact form.
+    expect_canonical("null", "null", "null")
+    expect_canonical("true", "true", "true")
+    expect_canonical("-3", "-3", "number")
+    expect_canonical("\"a\\nb\"", "\"a\\nb\"", "string escape")
+
+    // Object keys are sorted; arrays keep order.
+    expect_canonical("\{\"b\":1,\"a\":2\}", "\{\"a\":2,\"b\":1\}", "keys sorted")
+    expect_canonical("[2,1]", "[2,1]", "array order kept")
+    expect_canonical("\{\"b\":\{\"y\":1,\"x\":2\},\"a\":[3,2]\}", "\{\"a\":[3,2],\"b\":\{\"x\":2,\"y\":1\}\}", "nested sorted")
+
+    // UTF-8 byte order: a < z < e-acute.
+    expect_canonical("\{\"\u{e9}\":1,\"z\":2,\"a\":3\}", "\{\"a\":3,\"z\":2,\"\u{e9}\":1\}", "non-ASCII key order")
+
+    // Duplicate keys stay stable, so the text is deterministic. The parser
+    // rejects duplicates, so the object is built by hand.
+    let dup_first = value::field("a", value::number_value(1))
+    let dup_second = value::field("a", value::number_value(2))
+    let dup = value::object([dup_first, dup_second])
+    let dup_text = canonical::canonical(dup)
+    assert(dup_text == "\{\"a\":1,\"a\":2\}", "duplicate keys stable")
+
+    // Canonical text is independent of the input order.
+    let first = canonical::canonical(json_of("\{\"x\":1,\"y\":2\}"))
+    let second = canonical::canonical(json_of("\{\"y\":2,\"x\":1\}"))
+    assert(first == second, "same text for reordered objects")
+
+    // canonical_equals ignores object order but not array order or payloads.
+    expect_equals("\{\"a\":1,\"b\":2\}", "\{\"b\":2,\"a\":1\}", true, "object order ignored")
+    expect_equals("[1,2]", "[2,1]", false, "array order matters")
+    expect_equals("\{\"a\":1\}", "\{\"a\":2\}", false, "payload matters")
+    expect_equals("\{\"a\":\{\"x\":1,\"y\":2\}\}", "\{\"a\":\{\"y\":2,\"x\":1\}\}", true, "nested order ignored")
+    expect_equals("1", "\{\"a\":1\}", false, "kind matters")
+    println("canonical: ok")

@@ -1,6 +1,8 @@
 package:
     name: xml
     version: 0.0.1
-    description: Encode, decode, validate or transform xml data with streaming support, resource limits and compatibility tests.
+    description: Non-validating XML parser and renderer - typed element tree, entities, CDATA, offset-bearing errors and a generic value projection.
     license: MIT
     x-repository: https://github.com/visionarysoftworks-sys/noctivue
+dependencies:
+    data_model: =0.0.1

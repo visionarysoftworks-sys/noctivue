@@ -1,0 +1,57 @@
+//! Zigzag: the exact map, its representable range, and inversion.
+
+import zigzag
+
+fn expect_encoded(n: Int, expected: Int):
+    match zigzag::zigzag_encode(n):
+        Ok(encoded): assert(encoded == expected, "zigzag_encode({n})")
+        Err(e): panic("zigzag_encode({n}): " + e)
+
+fn expect_encoded_error(n: Int):
+    match zigzag::zigzag_encode(n):
+        Ok(encoded):
+            panic("zigzag_encode({n}) should fail, got {encoded}")
+        Err(e): assert(e != "", "zigzag_encode({n}) error message")
+
+fn expect_decoded(encoded: Int, expected: Int):
+    match zigzag::zigzag_decode(encoded):
+        Ok(decoded): assert(decoded == expected, "zigzag_decode({encoded})")
+        Err(e): panic("zigzag_decode({encoded}): " + e)
+
+fn main():
+    // The exact table.
+    expect_encoded(0, 0)
+    expect_encoded(-1, 1)
+    expect_encoded(1, 2)
+    expect_encoded(-2, 3)
+    expect_encoded(2, 4)
+    expect_encoded(-3, 5)
+
+    // The representable range: the doubled value must fit in Int.
+    expect_encoded(4611686018427387903, 9223372036854775806)
+    expect_encoded(-4611686018427387904, 9223372036854775807)
+    expect_encoded_error(4611686018427387904)
+    expect_encoded_error(-9223372036854775808)
+
+    // Decoding is total over non-negative Ints.
+    expect_decoded(0, 0)
+    expect_decoded(1, -1)
+    expect_decoded(2, 1)
+    expect_decoded(3, -2)
+    expect_decoded(4, 2)
+    expect_decoded(9223372036854775807, -4611686018427387904)
+    match zigzag::zigzag_decode(-1):
+        Ok(v): panic("zigzag_decode(-1) should fail")
+        Err(e): assert(e != "", "negative encoded value is named")
+
+    // Round trip inside the representable range.
+    let samples = [0, -1, 1, -2, 2, 1000, -1000, 4611686018427387903, -4611686018427387904]
+    for n in samples:
+        match zigzag::zigzag_encode(n):
+            Ok(encoded):
+                match zigzag::zigzag_decode(encoded):
+                    Ok(decoded): assert(decoded == n, "round trip {n}")
+                    Err(e): panic("decode: " + e)
+            Err(e): panic("encode: " + e)
+
+    println("zigzag: ok")

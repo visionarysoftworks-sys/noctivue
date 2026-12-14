@@ -1,0 +1,46 @@
+//! Field records: constructors tag the payload slot, accessors enforce it.
+
+import field
+import wire
+
+fn main():
+    // A varint field carries an int and no text.
+    let v = field::varint_field(1, 150)
+    assert(v.number == 1, "varint field number")
+    assert(v.text_value == "", "varint field text slot is empty")
+    match field::field_int(v):
+        Ok(n): assert(n == 150, "varint field int")
+        Err(e): panic("field_int: " + e)
+
+    let v_again = field::varint_field(1, 150)
+    match field::field_text(v_again):
+        Ok(t): panic("varint field should not carry text, got " + t)
+        Err(_): assert(true, "varint field text is an error")
+
+    // A string field carries text and no int.
+    let s = field::string_field(2, "testing")
+    assert(s.number == 2, "string field number")
+    match field::field_text(s):
+        Ok(t): assert(t == "testing", "string field text")
+        Err(e): panic("field_text: " + e)
+
+    let s_again = field::string_field(2, "testing")
+    match field::field_int(s_again):
+        Ok(n): panic("string field should not carry an int, got {n}")
+        Err(_): assert(true, "string field int is an error")
+
+    // I64/I32 fields are int-tagged.
+    match field::field_int(field::i64_field(3, -5)):
+        Ok(n): assert(n == -5, "I64 field int")
+        Err(e): panic("I64 field_int: " + e)
+    match field::field_int(field::i32_field(4, -7)):
+        Ok(n): assert(n == -7, "I32 field int")
+        Err(e): panic("I32 field_int: " + e)
+
+    // The wire tag is preserved.
+    let v_tag = field::varint_field(1, 150)
+    assert(wire::wire_type_code(v_tag.wire) == 0, "varint tag")
+    let s_tag = field::string_field(2, "testing")
+    assert(wire::wire_type_code(s_tag.wire) == 2, "len tag")
+
+    println("field: ok")

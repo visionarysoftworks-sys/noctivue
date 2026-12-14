@@ -1,0 +1,48 @@
+//! Structural inspection: depth, node count and the typed debug rendering.
+
+import inspect
+import value
+
+fn main():
+    // depth_of: 0 for scalars, 1 plus the deepest child for containers.
+    assert(inspect::depth_of(value::int_value(1)) == 0, "scalar depth")
+    assert(inspect::depth_of(value::text_value("x")) == 0, "text depth")
+    let empty_items: [value::Value] = []
+    assert(inspect::depth_of(value::array_value(empty_items)) == 1, "empty array depth")
+    let flat = [value::int_value(1), value::int_value(2)]
+    assert(inspect::depth_of(value::array_value(flat)) == 1, "flat array depth")
+    let inner_items = [value::int_value(1)]
+    let inner = value::array_value(inner_items)
+    let outer_items = [inner]
+    assert(inspect::depth_of(value::array_value(outer_items)) == 2, "nested array depth")
+    let f = value::field("a", value::int_value(1))
+    assert(inspect::depth_of(value::object_value([f])) == 1, "object depth")
+
+    // size_of: every Value counts once; object keys are not Values.
+    assert(inspect::size_of(value::int_value(1)) == 1, "scalar size")
+    let two = [value::int_value(1), value::int_value(2)]
+    assert(inspect::size_of(value::array_value(two)) == 3, "array size")
+    let item = [value::int_value(2)]
+    let arr = value::array_value(item)
+    let fa = value::field("a", value::int_value(1))
+    let fb = value::field("b", arr)
+    assert(inspect::size_of(value::object_value([fa, fb])) == 4, "object size")
+
+    // render_debug: typed scalars, document order, one separator style.
+    let entry = value::field("a", value::int_value(1))
+    let obj = value::object_value([entry])
+    assert(inspect::render_debug(obj) == "\{\"a\": int(1)\}", "object debug")
+    assert(inspect::render_debug(value::float_value(2.0)) == "float(2.0)", "float debug")
+    assert(inspect::render_debug(value::text_value("hi")) == "text(\"hi\")", "text debug")
+    assert(inspect::render_debug(value::bytes_value([10, 255])) == "bytes(0a ff)", "bytes debug")
+    assert(inspect::render_debug(value::null_value()) == "null", "null debug")
+    let arr_items = [value::bool_value(true), value::null_value()]
+    assert(inspect::render_debug(value::array_value(arr_items)) == "[true, null]", "array debug")
+
+    // Debug keeps object order; canonical sorts it.
+    let second = value::field("b", value::int_value(2))
+    let first = value::field("a", value::int_value(1))
+    let ordered = value::object_value([second, first])
+    assert(inspect::render_debug(ordered) == "\{\"b\": int(2), \"a\": int(1)\}", "debug keeps order")
+
+    println("inspect: ok")

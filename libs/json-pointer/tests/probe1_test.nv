@@ -1,0 +1,19 @@
+//! Probe 1: is a foreign Value reusable after passing it to two
+//! consuming query functions?
+
+import json::parser
+import json::query
+import json::value
+
+fn probe(v: value::Value) -> Bool:
+    let as_object = query::is_object(v)
+    let as_array = query::is_array(v)
+    as_object || as_array
+
+fn main():
+    match parser::parse("[1,2]"):
+        Ok(root):
+            assert(probe(root), "probe 1: reuse after two consuming calls")
+        Err(e):
+            println("probe 1 failed to parse: {e.message}")
+    println("probe 1: ok")

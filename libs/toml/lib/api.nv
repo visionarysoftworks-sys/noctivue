@@ -1,7 +1,8 @@
-//! TOML - declared package identity.
+//! TOML - package metadata and implemented surface.
 //!
-//! Status: 0.0.1 scaffold. The primitive contract is defined as it is
-//! implemented; this module is the stable entry point until then.
+//! The implementation lives in `ascii` (text helpers), `parse_error` (the
+//! error record), `parser` (text to `data_model::Value`), `render` (value to
+//! text) and `query` (dotted-key lookup), all re-exported by `main`.
 
 export fn package_name() -> String:
     "toml"
@@ -11,3 +12,17 @@ export fn package_domain() -> String:
 
 export fn package_priority() -> String:
     "P2"
+
+/// Implemented primitives, grouped by module.
+export fn capabilities() -> [String]:
+    [
+        "parse(text) -> Result<Value, ParseError>",
+        "ParseError \{ line, offset, message \} / describe / error_code",
+        "render(value) -> Result<String, String>",
+        "get(value, dotted_key) -> Option<Value>",
+        "dotted keys, [table], [[array-of-tables]], comments",
+        "basic strings with escapes, decimal integers, booleans, arrays"
+    ]
+
+export fn capability_count() -> Int:
+    capabilities().length

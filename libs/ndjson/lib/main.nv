@@ -1,0 +1,19 @@
+//! `ndjson` public surface: newline-delimited JSON over the `json` package's
+//! `Value`.
+//!
+//! One import exposes the flat names and these namespaces:
+//!
+//! - `documents` - `parse_lines`, `parse_limited`, `count`, `render`,
+//!   `render_pretty`;
+//! - `parse_error` - `ParseError`, `parse_error`, `describe` (the shared
+//!   `json` error record, with NDJSON-adjusted offsets);
+//! - `api` - package metadata and the capability list.
+//!
+//! `Value` itself comes from the `json` dependency: import `json::value` to
+//! build or inspect one.
+
+import api
+import documents
+import json::parse_error
+
+export *

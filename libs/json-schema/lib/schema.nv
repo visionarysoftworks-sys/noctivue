@@ -1,0 +1,603 @@
+//! JSON Schema-style schemas over `json`'s `Value`.
+//!
+//! A [`Schema`] is a record of the keywords this package understands:
+//! `type`, `required`, `properties`, `items`, `minimum`, `maximum`,
+//! `min_length`, `max_length`, `enum`, `min_items` and `max_items`. Every
+//! keyword is optional; an empty schema accepts every value.
+//!
+//! Build a schema with the constructors and `with_*` builders below, or from
+//! a JSON document with [`compile`]. `compile` rejects unknown keywords,
+//! duplicate keywords and malformed keyword values, so a schema that came
+//! from JSON is always well formed.
+//!
+//! Schemas contain lists (and `enum` holds JSON values), so a `Schema` is
+//! move-only: builders return a fresh schema instead of mutating in place.
+//! Function arguments are borrowed at the call site, so a schema can be
+//! handed to several calls in a row.
+
+import json::codec
+import json::query
+import json::value
+
+/// One named sub-schema of `properties`.
+export struct Property:
+    key: String
+    schema: Schema
+
+/// A JSON Schema-style schema: every keyword is optional.
+///
+/// An empty list or `None` means the keyword is absent. `items` holds zero
+/// or one schema; the language has no recursive `Option<Schema>` field, so a
+/// list is the optional slot.
+///
+/// Constructing the struct directly bypasses keyword checks; prefer the
+/// constructors and `with_*` builders below, or [`compile`] for JSON input.
+export struct Schema:
+    types: [String]
+    required: [String]
+    properties: [Property]
+    items: [Schema]
+    minimum: Option<Int>
+    maximum: Option<Int>
+    min_length: Option<Int>
+    max_length: Option<Int>
+    enum_values: [value::Value]
+    min_items: Option<Int>
+    max_items: Option<Int>
+
+/// A fresh empty `[String]`.
+fn no_strings() -> [String]:
+    let empty: [String] = []
+    empty
+
+/// A fresh empty `[Property]`.
+fn no_properties() -> [Property]:
+    let empty: [Property] = []
+    empty
+
+/// A fresh empty `[Schema]`.
+fn no_items() -> [Schema]:
+    let empty: [Schema] = []
+    empty
+
+/// A fresh empty `[value::Value]`.
+fn no_values() -> [value::Value]:
+    let empty: [value::Value] = []
+    empty
+
+/// The empty schema: every value is valid.
+export fn empty() -> Schema:
+    Schema {
+        types: no_strings(),
+        required: no_strings(),
+        properties: no_properties(),
+        items: no_items(),
+        minimum: None,
+        maximum: None,
+        min_length: None,
+        max_length: None,
+        enum_values: no_values(),
+        min_items: None,
+        max_items: None
+    }
+
+/// One `(key, schema)` property entry.
+export fn property(key: String, child: Schema) -> Property:
+    Property { key: key, schema: child }
+
+/// True for the JSON Schema type names this package understands:
+/// `null`, `boolean`, `object`, `array`, `number`, `integer`, `string`.
+export fn is_type_name(name: String) -> Bool:
+    match name:
+        "null": true
+        "boolean": true
+        "object": true
+        "array": true
+        "number": true
+        "integer": true
+        "string": true
+        _: false
+
+/// True when a value of `kind` (as `json` names it) satisfies type `name`.
+///
+/// `json` names the kinds `null`, `bool`, `number`, `string`, `array` and
+/// `object`; JSON Schema says `boolean` for `bool` and `integer` is a
+/// `number` (the language has no fractional numbers).
+export fn kind_accepts(kind: String, name: String) -> Bool:
+    match name:
+        "null": kind == "null"
+        "boolean": kind == "bool"
+        "object": kind == "object"
+        "array": kind == "array"
+        "number": kind == "number"
+        "integer": kind == "number"
+        "string": kind == "string"
+        _: false
+
+/// True when any name in `types` accepts `kind`. An empty list means no
+/// constraint, which callers treat specially.
+export fn kind_accepts_list(types: [String], kind: String) -> Bool:
+    var matched = false
+    for name in types:
+        if kind_accepts(kind, name):
+            matched = true
+    matched
+
+/// True when `v` satisfies the JSON Schema type `name`.
+export fn type_matches(v: value::Value, name: String) -> Bool:
+    let kind = value::kind_name(v)
+    kind_accepts(kind, name)
+
+/// The type list as `a|b`, or `any` when empty.
+export fn describe_type_list(types: [String]) -> String:
+    if types.length == 0:
+        "any"
+    else:
+        describe_join(types, "|")
+
+/// INTERNAL - join strings with `separator`.
+fn describe_join(parts: [String], separator: String) -> String:
+    var out = ""
+    var first = true
+    for part in parts:
+        if !first:
+            out = out + separator
+        out = out + part
+        first = false
+    out
+
+/// INTERNAL - render a string list as `[a, b]`.
+fn describe_string_list(names: [String]) -> String:
+    "[" + describe_join(names, ", ") + "]"
+
+/// INTERNAL - render properties as `[key: schema, ...]`.
+fn describe_properties(props: [Property]) -> String:
+    var rendered: [String] = []
+    for prop in props:
+        let text = prop.key + ": " + describe(prop.schema)
+        rendered = list_append_builtin(rendered, text)
+    "[" + describe_join(rendered, ", ") + "]"
+
+/// INTERNAL - render enum candidates with the JSON renderer.
+fn describe_enum(candidates: [value::Value]) -> String:
+    var rendered: [String] = []
+    for candidate in candidates:
+        rendered = list_append_builtin(rendered, value::stringify(candidate))
+    "[" + describe_join(rendered, ", ") + "]"
+
+/// INTERNAL - append `name: n` when the option is present.
+fn describe_option(parts: [String], o: Option<Int>, name: String) -> [String]:
+    match o:
+        Some(n):
+            list_append_builtin(parts, name + ": " + "{n}")
+        None:
+            parts
+
+/// A compact, deterministic summary of `schema`.
+///
+/// Every present keyword appears once, in a fixed order, wrapped in braces:
+/// `{type: object, required: [name], properties: [name: {type: string}]}`.
+/// The empty schema is `{}`.
+export fn describe(s: Schema) -> String:
+    var parts: [String] = []
+    if s.types.length > 0:
+        parts = list_append_builtin(parts, "type: " + describe_type_list(s.types))
+    if s.required.length > 0:
+        parts = list_append_builtin(parts, "required: " + describe_string_list(s.required))
+    if s.properties.length > 0:
+        parts = list_append_builtin(parts, "properties: " + describe_properties(s.properties))
+    if s.items.length > 0:
+        parts = list_append_builtin(parts, "items: " + describe(s.items[0]))
+    parts = describe_option(parts, s.minimum, "minimum")
+    parts = describe_option(parts, s.maximum, "maximum")
+    parts = describe_option(parts, s.min_length, "min_length")
+    parts = describe_option(parts, s.max_length, "max_length")
+    if s.enum_values.length > 0:
+        parts = list_append_builtin(parts, "enum: " + describe_enum(s.enum_values))
+    parts = describe_option(parts, s.min_items, "min_items")
+    parts = describe_option(parts, s.max_items, "max_items")
+    "\{" + describe_join(parts, ", ") + "\}"
+
+// --- Builders -----------------------------------------------------------
+
+/// Add `name` to the accepted types, rejecting an unknown type name.
+export fn with_type(s: Schema, name: String) -> Result<Schema, String>:
+    if is_type_name(name):
+        var out = s
+        out.types = list_append_builtin(out.types, name)
+        Ok(out)
+    else:
+        Err("unknown type `" + name + "`")
+
+/// Replace the accepted type list.
+export fn with_types(s: Schema, names: [String]) -> Schema:
+    var out = s
+    out.types = names
+    out
+
+/// An empty schema that only accepts `name`.
+export fn of_type(name: String) -> Result<Schema, String>:
+    with_type(empty(), name)
+
+/// Require object key `key`.
+export fn with_required(s: Schema, key: String) -> Schema:
+    var out = s
+    out.required = list_append_builtin(out.required, key)
+    out
+
+/// Require every key in `keys`.
+export fn with_required_list(s: Schema, keys: [String]) -> Schema:
+    var out = s
+    for key in keys:
+        out.required = list_append_builtin(out.required, key)
+    out
+
+/// Add a property schema, replacing an entry with the same key.
+export fn with_property(s: Schema, key: String, child: Schema) -> Schema:
+    var out = s
+    var kept: [Property] = []
+    var replaced = false
+    for entry in out.properties:
+        if entry.key == key:
+            let fresh = property(key, child)
+            kept = list_append_builtin(kept, fresh)
+            replaced = true
+        else:
+            kept = list_append_builtin(kept, entry)
+    if !replaced:
+        let extra = property(key, child)
+        kept = list_append_builtin(kept, extra)
+    out.properties = kept
+    out
+
+/// Add every property in `props`.
+export fn with_properties(s: Schema, props: [Property]) -> Schema:
+    var out = s
+    for prop in props:
+        out = with_property(out, prop.key, prop.schema)
+    out
+
+/// Validate array elements against `child`.
+export fn with_items(s: Schema, child: Schema) -> Schema:
+    var out = s
+    let single = [child]
+    out.items = single
+    out
+
+/// Set the smallest accepted number.
+export fn with_minimum(s: Schema, n: Int) -> Schema:
+    var out = s
+    out.minimum = Some(n)
+    out
+
+/// Set the largest accepted number.
+export fn with_maximum(s: Schema, n: Int) -> Schema:
+    var out = s
+    out.maximum = Some(n)
+    out
+
+/// Set the shortest accepted string, in characters.
+export fn with_min_length(s: Schema, n: Int) -> Schema:
+    var out = s
+    out.min_length = Some(n)
+    out
+
+/// Set the longest accepted string, in characters.
+export fn with_max_length(s: Schema, n: Int) -> Schema:
+    var out = s
+    out.max_length = Some(n)
+    out
+
+/// Set the smallest accepted array size.
+export fn with_min_items(s: Schema, n: Int) -> Schema:
+    var out = s
+    out.min_items = Some(n)
+    out
+
+/// Set the largest accepted array size.
+export fn with_max_items(s: Schema, n: Int) -> Schema:
+    var out = s
+    out.max_items = Some(n)
+    out
+
+/// Allow one more enum candidate.
+export fn with_enum_value(s: Schema, candidate: value::Value) -> Schema:
+    var out = s
+    out.enum_values = list_append_builtin(out.enum_values, candidate)
+    out
+
+/// Allow every candidate in `candidates`.
+export fn with_enum_values(s: Schema, candidates: [value::Value]) -> Schema:
+    var out = s
+    for candidate in candidates:
+        out.enum_values = list_append_builtin(out.enum_values, candidate)
+    out
+
+// --- Compiling a JSON schema document -----------------------------------
+
+/// Build a schema from a JSON value.
+///
+/// The value must be a JSON object. Every key must be one of the supported
+/// keywords, appear once, and carry a value of the right JSON kind:
+///
+/// - `type`: a string or an array of strings, each a known type name;
+/// - `required`: an array of strings;
+/// - `properties`: an object whose values are schemas;
+/// - `items`: a schema object;
+/// - `enum`: an array of JSON values;
+/// - `minimum`, `maximum`, `min_length`, `max_length`, `min_items`,
+///   `max_items`: integers.
+///
+/// Ranges are checked last: a minimum above the maximum (and the same for
+/// lengths and item counts) is an error, as is a negative length or count.
+export fn compile(schema_value: value::Value) -> Result<Schema, String>:
+    if query::is_object(schema_value):
+        let fields = query::entries(schema_value)
+        compile_fields(fields, empty())
+    else:
+        Err("schema must be a JSON object")
+
+/// INTERNAL - fold every object field into `start`.
+fn compile_fields(fields: [value::Field], start: Schema) -> Result<Schema, String>:
+    var current = start
+    var seen: [String] = []
+    var failed = false
+    var failure = ""
+    for entry in fields:
+        if !failed:
+            let key = entry.key
+            if compile_seen(seen, key):
+                failed = true
+                failure = "duplicate keyword `" + key + "`"
+            else:
+                seen = list_append_builtin(seen, key)
+                match compile_keyword(entry, current):
+                    Ok(updated):
+                        current = updated
+                    Err(message):
+                        failed = true
+                        failure = message
+    if failed:
+        Err(failure)
+    else:
+        compile_finish(current)
+
+/// INTERNAL - true when `key` was already folded in.
+fn compile_seen(seen: [String], key: String) -> Bool:
+    var found = false
+    var i = 0
+    while i < seen.length && !found:
+        if seen[i] == key:
+            found = true
+        i = i + 1
+    found
+
+/// INTERNAL - dispatch one keyword, returning the updated schema.
+fn compile_keyword(entry: value::Field, current: Schema) -> Result<Schema, String>:
+    match entry.key:
+        "type":
+            compile_type_value(entry.value, current)
+        "required":
+            compile_required_value(entry.value, current)
+        "properties":
+            compile_properties_value(entry.value, current)
+        "items":
+            compile_items_value(entry.value, current)
+        "enum":
+            compile_enum_value(entry.value, current)
+        "minimum":
+            compile_int_value(entry.value, current, "minimum")
+        "maximum":
+            compile_int_value(entry.value, current, "maximum")
+        "min_length":
+            compile_int_value(entry.value, current, "min_length")
+        "max_length":
+            compile_int_value(entry.value, current, "max_length")
+        "min_items":
+            compile_int_value(entry.value, current, "min_items")
+        "max_items":
+            compile_int_value(entry.value, current, "max_items")
+        _:
+            Err("unknown keyword `" + entry.key + "`")
+
+/// INTERNAL - the `type` keyword: a string or an array of strings.
+fn compile_type_values(v: value::Value) -> Result<[String], String>:
+    match codec::decode_string(v):
+        Ok(name):
+            if is_type_name(name):
+                let single = [name]
+                Ok(single)
+            else:
+                Err("unknown type `" + name + "`")
+        Err(_):
+            if query::is_array(v):
+                compile_type_name_list(query::array_items(v))
+            else:
+                Err("must be a string or an array of strings")
+
+/// INTERNAL - every element of `items` is a known type name.
+fn compile_type_name_list(items: [value::Value]) -> Result<[String], String>:
+    var out: [String] = []
+    var failed = false
+    var failure = ""
+    var i = 0
+    while i < items.length && !failed:
+        let item = items[i]
+        match codec::decode_string(item):
+            Ok(name):
+                if is_type_name(name):
+                    out = list_append_builtin(out, name)
+                else:
+                    failed = true
+                    failure = "unknown type `" + name + "` at index " + "{i}"
+            Err(_):
+                failed = true
+                failure = "array element at index " + "{i}" + " must be a string"
+        i = i + 1
+    if failed:
+        Err(failure)
+    else:
+        Ok(out)
+
+/// INTERNAL - apply the `type` keyword.
+fn compile_type_value(v: value::Value, current: Schema) -> Result<Schema, String>:
+    match compile_type_values(v):
+        Ok(names):
+            let next = with_types(current, names)
+            Ok(next)
+        Err(message):
+            Err("type: " + message)
+
+/// INTERNAL - a JSON array of strings.
+fn compile_string_list(v: value::Value) -> Result<[String], String>:
+    if query::is_array(v):
+        let items = query::array_items(v)
+        var out: [String] = []
+        var failed = false
+        var failure = ""
+        var i = 0
+        while i < items.length && !failed:
+            let item = items[i]
+            match codec::decode_string(item):
+                Ok(text):
+                    out = list_append_builtin(out, text)
+                Err(_):
+                    failed = true
+                    failure = "element at index " + "{i}" + " must be a string"
+            i = i + 1
+        if failed:
+            Err(failure)
+        else:
+            Ok(out)
+    else:
+        Err("must be an array of strings")
+
+/// INTERNAL - apply the `required` keyword.
+fn compile_required_value(v: value::Value, current: Schema) -> Result<Schema, String>:
+    match compile_string_list(v):
+        Ok(names):
+            let next = with_required_list(current, names)
+            Ok(next)
+        Err(message):
+            Err("required: " + message)
+
+/// INTERNAL - an object of named sub-schemas.
+fn compile_properties(v: value::Value) -> Result<[Property], String>:
+    if query::is_object(v):
+        let fields = query::entries(v)
+        var out: [Property] = []
+        var failed = false
+        var failure = ""
+        var i = 0
+        while i < fields.length && !failed:
+            let entry = fields[i]
+            match compile(entry.value):
+                Ok(child):
+                    let prop = property(entry.key, child)
+                    out = list_append_builtin(out, prop)
+                Err(message):
+                    failed = true
+                    failure = entry.key + ": " + message
+            i = i + 1
+        if failed:
+            Err(failure)
+        else:
+            Ok(out)
+    else:
+        Err("must be an object")
+
+/// INTERNAL - apply the `properties` keyword.
+fn compile_properties_value(v: value::Value, current: Schema) -> Result<Schema, String>:
+    match compile_properties(v):
+        Ok(props):
+            let next = with_properties(current, props)
+            Ok(next)
+        Err(message):
+            Err("properties: " + message)
+
+/// INTERNAL - apply the `items` keyword.
+fn compile_items_value(v: value::Value, current: Schema) -> Result<Schema, String>:
+    match compile(v):
+        Ok(child):
+            let next = with_items(current, child)
+            Ok(next)
+        Err(message):
+            Err("items: " + message)
+
+/// INTERNAL - apply the `enum` keyword.
+fn compile_enum_value(v: value::Value, current: Schema) -> Result<Schema, String>:
+    if query::is_array(v):
+        let values = query::array_items(v)
+        let next = with_enum_values(current, values)
+        Ok(next)
+    else:
+        Err("enum: must be an array of values")
+
+/// INTERNAL - apply one integer keyword.
+fn compile_int_value(v: value::Value, current: Schema, keyword: String) -> Result<Schema, String>:
+    match codec::decode_int(v):
+        Ok(n):
+            let next = apply_int_keyword(current, keyword, n)
+            Ok(next)
+        Err(_):
+            Err(keyword + " must be an integer")
+
+/// INTERNAL - route an integer to its builder.
+fn apply_int_keyword(s: Schema, keyword: String, n: Int) -> Schema:
+    match keyword:
+        "minimum": with_minimum(s, n)
+        "maximum": with_maximum(s, n)
+        "min_length": with_min_length(s, n)
+        "max_length": with_max_length(s, n)
+        "min_items": with_min_items(s, n)
+        "max_items": with_max_items(s, n)
+        _: s
+
+/// INTERNAL - reject impossible ranges after all keywords are folded in.
+fn compile_finish(s: Schema) -> Result<Schema, String>:
+    let problem = range_error(s)
+    if problem == "":
+        Ok(s)
+    else:
+        Err(problem)
+
+/// INTERNAL - first range problem, or `""`.
+fn range_error(s: Schema) -> String:
+    var message = ""
+    message = range_non_negative(s.min_length, "min_length")
+    if message == "":
+        message = range_non_negative(s.max_length, "max_length")
+    if message == "":
+        message = range_non_negative(s.min_items, "min_items")
+    if message == "":
+        message = range_non_negative(s.max_items, "max_items")
+    if message == "":
+        message = range_order(s.minimum, s.maximum, "minimum", "maximum")
+    if message == "":
+        message = range_order(s.min_length, s.max_length, "min_length", "max_length")
+    if message == "":
+        message = range_order(s.min_items, s.max_items, "min_items", "max_items")
+    message
+
+/// INTERNAL - `name` must not be negative.
+fn range_non_negative(o: Option<Int>, name: String) -> String:
+    match o:
+        Some(n):
+            if n < 0:
+                name + " must not be negative"
+            else:
+                ""
+        None: ""
+
+/// INTERNAL - `low_name` must not exceed `high_name`.
+fn range_order(low: Option<Int>, high: Option<Int>, low_name: String, high_name: String) -> String:
+    match low:
+        Some(l):
+            match high:
+                Some(h):
+                    if l > h:
+                        low_name + " is greater than " + high_name
+                    else:
+                        ""
+                None: ""
+        None: ""

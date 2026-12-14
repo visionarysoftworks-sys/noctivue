@@ -1,0 +1,55 @@
+//! The CSV table model and the accessors that read it.
+//!
+//! A table is a header record plus data records. The language has no map
+//! type, so columns are addressed by their position in the header and
+//! looked up by name with a linear scan. Rows produced by `parse` all have
+//! the header's width; hand-built tables may not, and `column` reports that
+//! instead of hiding it.
+
+/// A parsed CSV document: the header record and every data record.
+///
+/// The value contains lists, so it is move-only: an operation consumes the
+/// table it inspects.
+export struct Table:
+    header: [String]
+    rows: [[String]]
+
+/// Build a table from a header and rows.
+export fn make_table(header: [String], rows: [[String]]) -> Table:
+    Table { header: header, rows: rows }
+
+/// Number of data rows (the header is not counted).
+export fn row_count(value: Table) -> Int:
+    value.rows.length
+
+/// Number of columns, taken from the header width.
+export fn column_count(value: Table) -> Int:
+    value.header.length
+
+/// Every cell of the named column, in row order.
+///
+/// The first header match wins. Returns an `Err` when the name is absent or
+/// when a hand-built row is too short to reach the column index.
+export fn column(value: Table, name: String) -> Result<[String], String>:
+    var index = 0 - 1
+    var position = 0
+    for heading in value.header:
+        if index < 0 && heading == name:
+            index = position
+        position = position + 1
+    if index < 0:
+        Err("no such column: " + name)
+    else:
+        var out: [String] = []
+        var failed = false
+        var message = ""
+        for row in value.rows:
+            if row.length <= index:
+                failed = true
+                message = "row has {row.length} fields, column index {index} is out of range"
+            else:
+                out = list_append_builtin(out, row[index])
+        if failed:
+            Err(message)
+        else:
+            Ok(out)

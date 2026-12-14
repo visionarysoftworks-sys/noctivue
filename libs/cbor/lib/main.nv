@@ -1,5 +1,22 @@
-//! `cbor` public surface. Import this barrel, not `api` directly.
+//! `cbor` public surface: encode and decode a CBOR subset over the shared
+//! `data_model` value tree.
+//!
+//! One import exposes the flat names and these namespaces:
+//!
+//! - `encode` - `encode`, `try_encode`, the head helpers and the
+//!   per-item encoders;
+//! - `decode` - `decode`, `decode_item`, the per-item decoders;
+//! - `decode_error` - `DecodeError`, `cbor_error`, `describe`;
+//! - `ascii` - INTERNAL ASCII table helpers;
+//! - `api` - package metadata and the capability list.
+//!
+//! Every operation is a pure function of its arguments: no I/O, no global
+//! state.
 
 import api
+import ascii
+import decode
+import decode_error
+import encode
 
 export *

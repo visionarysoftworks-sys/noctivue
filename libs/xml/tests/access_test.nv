@@ -1,0 +1,65 @@
+//! Tree accessors: find, children_named, attribute, text_of, root_of.
+
+import error
+import node
+import parser
+
+fn parsed(input: String) -> node::Document:
+    match parser::parse(input):
+        Err(e):
+            panic("unexpected parse error: " + error::describe(e))
+        Ok(doc):
+            doc
+
+fn main():
+    // find is pre-order and includes the node itself.
+    let doc = parsed("<root><a><b>deep</b></a><c/></root>")
+    let root = node::root_of(doc)
+    match node::find(root, "b"):
+        Some(hit):
+            let text = node::text_of(hit)
+            assert(text == "deep", "found b text")
+        None:
+            panic("b not found")
+    let doc2 = parsed("<root><a/></root>")
+    let root2 = node::root_of(doc2)
+    match node::find(root2, "root"):
+        Some(_): assert(true, "root finds itself")
+        None: panic("root should find itself")
+    let doc3 = parsed("<root><a/></root>")
+    let root3 = node::root_of(doc3)
+    match node::find(root3, "missing"):
+        Some(_): panic("missing should not be found")
+        None: assert(true, "missing is None")
+
+    // children_named is direct children only.
+    let doc4 = parsed("<r><a>1</a><b/><a>2</a></r>")
+    let root4 = node::root_of(doc4)
+    let named = node::children_named(root4, "a")
+    assert(named.length == 2, "two direct a children")
+    let first = named[0]
+    let first_text = node::text_of(first)
+    assert(first_text == "1", "first a text")
+
+    // attribute: first match, None when absent, ignores short pairs.
+    let doc5 = parsed("<r id=\"7\" class=\"x\"/>")
+    let root5 = node::root_of(doc5)
+    match node::attribute(root5, "id"):
+        Some(found): assert(found == "7", "id attribute")
+        None: panic("id missing")
+    let doc6 = parsed("<r id=\"7\"/>")
+    let root6 = node::root_of(doc6)
+    match node::attribute(root6, "nope"):
+        Some(_): panic("absent attribute should be None")
+        None: assert(true, "absent attribute")
+    let short = node::make_node("r")
+    match node::attribute(short, "x"):
+        Some(_): panic("no attributes at all")
+        None: assert(true, "empty attributes")
+
+    // text_of concatenates the subtree in document order.
+    let doc7 = parsed("<r>a<b>b</b>c</r>")
+    let root7 = node::root_of(doc7)
+    let all = node::text_of(root7)
+    assert(all == "acb", "text flattens mixed content")
+    println("access: ok")

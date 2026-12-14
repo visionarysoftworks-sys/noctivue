@@ -1,0 +1,13 @@
+//! Lookup helpers over a parsed YAML value.
+
+import data_model::value as dm
+
+/// The value of mapping `key`, or `None` when `value` is not a mapping or the
+/// key is absent. The first occurrence wins.
+export fn get(value: dm::Value, key: String) -> Option<dm::Value>:
+    dm::get(value, key)
+
+/// Element `i` of a sequence, or `None` when `value` is not a sequence or `i`
+/// is out of range (negative included).
+export fn index(value: dm::Value, i: Int) -> Option<dm::Value>:
+    dm::index(value, i)

@@ -1,0 +1,92 @@
+//! Encoder: exact CBOR bytes for every supported major, including the
+//! width boundaries and canonical minimal heads.
+
+import data_model::value
+import encode
+
+fn expect_bytes(v: value::Value, expected: [Int], label: String):
+    let actual = encode::encode(v)
+    assert(actual == expected, label + ": expected " + render(expected) + ", got " + render(actual))
+
+fn render(items: [Int]) -> String:
+    var out = "["
+    var first = true
+    for b in items:
+        if !first:
+            out = out + ", "
+        out = out + "{b}"
+        first = false
+    out + "]"
+
+fn expect_error(v: value::Value, label: String):
+    match encode::try_encode(v):
+        Ok(bytes):
+            let rendered = render(bytes)
+            panic(label + ": expected an error, encoded " + rendered)
+        Err(_): assert(true, label)
+
+fn main():
+    // Integers, positive: one row per additional-information width.
+    expect_bytes(value::int_value(0), [0x00], "0")
+    expect_bytes(value::int_value(23), [0x17], "23")
+    expect_bytes(value::int_value(24), [0x18, 0x18], "24")
+    expect_bytes(value::int_value(255), [0x18, 0xff], "255")
+    expect_bytes(value::int_value(256), [0x19, 0x01, 0x00], "256")
+    expect_bytes(value::int_value(65535), [0x19, 0xff, 0xff], "65535")
+    expect_bytes(value::int_value(65536), [0x1a, 0x00, 0x01, 0x00, 0x00], "65536")
+    expect_bytes(value::int_value(1000000), [0x1a, 0x00, 0x0f, 0x42, 0x40], "1000000")
+    expect_bytes(value::int_value(4294967295), [0x1a, 0xff, 0xff, 0xff, 0xff], "4294967295")
+    expect_bytes(value::int_value(4294967296), [0x1b, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00], "4294967296")
+    expect_bytes(value::int_value(9223372036854775807), [0x1b, 0x7f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff], "max int")
+
+    // Integers, negative: major 1 carries -1 - n.
+    expect_bytes(value::int_value(-1), [0x20], "-1")
+    expect_bytes(value::int_value(-24), [0x37], "-24")
+    expect_bytes(value::int_value(-25), [0x38, 0x18], "-25")
+    expect_bytes(value::int_value(-256), [0x38, 0xff], "-256")
+    expect_bytes(value::int_value(-257), [0x39, 0x01, 0x00], "-257")
+    expect_bytes(value::int_value(-65536), [0x39, 0xff, 0xff], "-65536")
+    expect_bytes(value::int_value(-65537), [0x3a, 0x00, 0x01, 0x00, 0x00], "-65537")
+    expect_bytes(value::int_value(-4294967296), [0x3a, 0xff, 0xff, 0xff, 0xff], "-4294967296")
+    expect_bytes(value::int_value(-4294967297), [0x3b, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00], "-4294967297")
+    expect_bytes(value::int_value(-9223372036854775808), [0x3b, 0x7f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff], "min int")
+
+    // Text: ASCII, length in bytes.
+    expect_bytes(value::text_value(""), [0x60], "empty text")
+    expect_bytes(value::text_value("a"), [0x61, 0x61], "one char")
+    expect_bytes(value::text_value("IETF"), [0x64, 0x49, 0x45, 0x54, 0x46], "IETF")
+    let long_text = "aaaaaaaaaaaaaaaaaaaaaaaa"
+    expect_bytes(value::text_value(long_text), [0x78, 0x18, 0x61, 0x61, 0x61, 0x61, 0x61, 0x61, 0x61, 0x61, 0x61, 0x61, 0x61, 0x61, 0x61, 0x61, 0x61, 0x61, 0x61, 0x61, 0x61, 0x61, 0x61, 0x61, 0x61, 0x61], "24-char text")
+
+    // Byte strings: major 2.
+    expect_bytes(value::bytes_value([]), [0x40], "empty bytes")
+    expect_bytes(value::bytes_value([1, 2, 3, 4]), [0x44, 0x01, 0x02, 0x03, 0x04], "bytes")
+    expect_bytes(value::bytes_value([0xff]), [0x41, 0xff], "byte 255")
+
+    // Arrays: major 4.
+    expect_bytes(value::array_value([]), [0x80], "empty array")
+    let three = [value::int_value(1), value::int_value(2), value::int_value(3)]
+    expect_bytes(value::array_value(three), [0x83, 0x01, 0x02, 0x03], "array")
+    let inner_a = [value::int_value(1)]
+    let inner_b = [value::int_value(2), value::int_value(3)]
+    let nested = [value::array_value(inner_a), value::array_value(inner_b)]
+    expect_bytes(value::array_value(nested), [0x82, 0x81, 0x01, 0x82, 0x02, 0x03], "nested arrays")
+
+    // Maps: major 5, text keys.
+    expect_bytes(value::object_value([]), [0xa0], "empty map")
+    let a = value::field("a", value::int_value(1))
+    let pair = [value::int_value(2), value::int_value(3)]
+    let b = value::field("b", value::array_value(pair))
+    expect_bytes(value::object_value([a, b]), [0xa2, 0x61, 0x61, 0x01, 0x61, 0x62, 0x82, 0x02, 0x03], "map")
+
+    // Simple values.
+    expect_bytes(value::bool_value(false), [0xf4], "false")
+    expect_bytes(value::bool_value(true), [0xf5], "true")
+    expect_bytes(value::null_value(), [0xf6], "null")
+
+    // Named rejections: float, non-ASCII text, out-of-range byte.
+    expect_error(value::float_value(1.5), "float")
+    expect_error(value::text_value("h\u{e9}llo"), "non-ASCII text")
+    expect_error(value::bytes_value([256]), "byte 256")
+
+    println("encode: ok")

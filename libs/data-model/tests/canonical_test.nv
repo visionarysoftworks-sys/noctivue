@@ -1,0 +1,90 @@
+//! Canonical text: sorted object keys, the float rule, escaping and the
+//! tagged spellings for kinds JSON has no syntax for.
+
+import canonical
+import value
+
+fn expect_canonical(v: value::Value, wanted: String, label: String):
+    let rendered = canonical::canonical(v)
+    assert(rendered == wanted, label + ": expected `" + wanted + "`, got `" + rendered + "`")
+
+fn main():
+    // Scalars.
+    expect_canonical(value::null_value(), "null", "null")
+    expect_canonical(value::bool_value(true), "true", "true")
+    expect_canonical(value::bool_value(false), "false", "false")
+    expect_canonical(value::int_value(0 - 3), "-3", "int")
+    expect_canonical(value::text_value("a\nb"), "\"a\\nb\"", "text escape")
+    expect_canonical(value::bytes_value([10, 255]), "bytes(0a ff)", "bytes")
+    let empty_bytes: [Int] = []
+    expect_canonical(value::bytes_value(empty_bytes), "bytes()", "empty bytes")
+
+    // The float rule: integral floats keep a .0, -0.0 normalizes, the rest
+    // use the runtime's shortest round-trip text.
+    expect_canonical(value::float_value(2.0), "2.0", "float keeps .0")
+    expect_canonical(value::float_value(2.5), "2.5", "float fraction")
+    expect_canonical(value::float_value(0.1), "0.1", "float one tenth")
+    let zero = 0.0
+    let negative_zero = zero * (0.0 - 1.0)
+    expect_canonical(value::float_value(negative_zero), "0.0", "negative zero normalizes")
+
+    // Non-finite floats keep the runtime text and are flagged by validate.
+    let infinity = 1.0 / 0.0
+    expect_canonical(value::float_value(infinity), "inf", "infinity")
+    expect_canonical(value::float_value(0.0 - infinity), "-inf", "negative infinity")
+    let nan = zero / zero
+    expect_canonical(value::float_value(nan), "NaN", "NaN")
+
+    // Int and Float never share a rendering.
+    let two_int = canonical::canonical(value::int_value(2))
+    let two_float = canonical::canonical(value::float_value(2.0))
+    assert(two_int != two_float, "int 2 and float 2.0 render differently")
+
+    // Object keys are sorted; arrays keep order.
+    let fb = value::field("b", value::int_value(1))
+    let fa = value::field("a", value::int_value(2))
+    expect_canonical(value::object_value([fb, fa]), "\{\"a\":2,\"b\":1\}", "keys sorted")
+
+    let item2 = value::int_value(2)
+    let item3 = value::int_value(3)
+    expect_canonical(value::array_value([item3, item2]), "[3,2]", "array order kept")
+
+    let inner_y = value::field("y", value::int_value(1))
+    let inner_x = value::field("x", value::int_value(2))
+    let inner = value::object_value([inner_y, inner_x])
+    let nested_item2 = value::int_value(2)
+    let nested_item3 = value::int_value(3)
+    let nested_array = value::array_value([nested_item3, nested_item2])
+    let outer_b = value::field("b", inner)
+    let outer_a = value::field("a", nested_array)
+    let outer = value::object_value([outer_b, outer_a])
+    expect_canonical(outer, "\{\"a\":[3,2],\"b\":\{\"x\":2,\"y\":1\}\}", "nested sorted")
+
+    // Duplicate keys stay stable, so even an invalid object is deterministic.
+    let dup_first = value::field("a", value::int_value(1))
+    let dup_second = value::field("a", value::int_value(2))
+    let dup = value::object_value([dup_first, dup_second])
+    expect_canonical(dup, "\{\"a\":1,\"a\":2\}", "duplicate keys stable")
+
+    // Canonical text is independent of the input field order.
+    let x1 = value::field("x", value::int_value(1))
+    let y1 = value::field("y", value::int_value(2))
+    let first = canonical::canonical(value::object_value([x1, y1]))
+    let y2 = value::field("y", value::int_value(2))
+    let x2 = value::field("x", value::int_value(1))
+    let second = canonical::canonical(value::object_value([y2, x2]))
+    assert(first == second, "same text for reordered objects")
+
+    // canonical_equals ignores object order but not array order or payloads.
+    let oa1 = value::field("a", value::int_value(1))
+    let ob1 = value::field("b", value::int_value(2))
+    let p = value::object_value([oa1, ob1])
+    let ob2 = value::field("b", value::int_value(2))
+    let oa2 = value::field("a", value::int_value(1))
+    let q = value::object_value([ob2, oa2])
+    assert(canonical::canonical_equals(p, q), "object order ignored")
+    let aa = value::array_value([value::int_value(1), value::int_value(2)])
+    let bb = value::array_value([value::int_value(2), value::int_value(1)])
+    assert(!canonical::canonical_equals(aa, bb), "array order matters")
+
+    println("canonical: ok")

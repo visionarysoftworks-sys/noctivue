@@ -1,0 +1,86 @@
+//! Parser: elements, attributes, entities, comments, CDATA and every
+//! rejected shape with its offset.
+
+import error
+import node
+import parser
+import render
+
+fn expect_render(input: String, expected: String, label: String):
+    match parser::parse(input):
+        Err(e):
+            panic(label + ": unexpected error: " + error::describe(e))
+        Ok(doc):
+            let actual = render::render(doc)
+            assert(actual == expected, label + ": expected `" + expected + "`, got `" + actual + "`")
+
+fn expect_text(input: String, expected: String, label: String):
+    match parser::parse(input):
+        Err(e):
+            panic(label + ": unexpected error: " + error::describe(e))
+        Ok(doc):
+            let root = node::root_of(doc)
+            let actual = node::text_of(root)
+            assert(actual == expected, label + ": expected `" + expected + "`, got `" + actual + "`")
+
+fn expect_error(input: String, offset: Int, label: String):
+    match parser::parse(input):
+        Ok(doc):
+            let text = render::render(doc)
+            panic(label + ": expected an error, parsed `" + text + "`")
+        Err(e):
+            let actual = "{e.offset}"
+            let wanted = "{offset}"
+            assert(actual == wanted, label + ": expected offset " + wanted + ", got " + actual + " (" + e.message + ")")
+
+fn main():
+    // Shapes that render back canonically.
+    expect_render("<a/>", "<a/>", "empty self-closing")
+    expect_render("<a></a>", "<a/>", "empty pair")
+    expect_render("<a>hi</a>", "<a>hi</a>", "text")
+    expect_render("<a><b>1</b><c/></a>", "<a><b>1</b><c/></a>", "nested")
+    expect_render("<a x=\"1\" y='2'>t</a>", "<a x=\"1\" y=\"2\">t</a>", "attributes")
+    expect_render("  <a/>  ", "<a/>", "surrounding whitespace")
+    expect_render("<!-- c --><a><!-- d -->t</a>", "<a>t</a>", "comments skipped")
+    expect_render("<?xml version=\"1.0\"?><a><? pi ?></a>", "<a/>", "processing instructions")
+    expect_render("<a>1<b>2</b>3</a>", "<a>13<b>2</b></a>", "mixed content flattens text first")
+    expect_render("<a><b><c/><d/></b></a>", "<a><b><c/><d/></b></a>", "deep nesting")
+
+    // Entities decode in text and attributes.
+    expect_text("<a>&amp;&lt;&gt;&quot;&apos;</a>", "&<>\"'", "named entities")
+    expect_text("<a>plain &amp; more</a>", "plain & more", "entity among text")
+    match parser::parse("<a x=\"&amp;&lt;\"/>"):
+        Err(e):
+            panic("attribute entity: unexpected error: " + error::describe(e))
+        Ok(doc):
+            let root = node::root_of(doc)
+            match node::attribute(root, "x"):
+                Some(found): assert(found == "&<", "attribute entity value")
+                None: panic("attribute entity missing")
+
+    // CDATA is literal text: no entity decoding inside.
+    expect_text("<a><![CDATA[<b>&amp;]]></a>", "<b>&amp;", "cdata is literal")
+
+    // Rejections carry offsets.
+    expect_error("", 0, "empty input")
+    expect_error("   ", 3, "whitespace only")
+    expect_error("text", 0, "text without a root")
+    expect_error("<a/>x", 4, "trailing content")
+    expect_error("<a>", 3, "unclosed element")
+    expect_error("<a><b></a>", 6, "mismatched tags")
+    expect_error("<a>&foo;</a>", 3, "unknown entity")
+    expect_error("<a>&#65;</a>", 3, "numeric entity")
+    expect_error("<a>&amp", 3, "unterminated entity")
+    expect_error("<a x=\"1/>", 9, "unterminated attribute value")
+    expect_error("<a x=\"1\" x=\"2\"/>", 9, "duplicate attribute")
+    expect_error("<a x=1/>", 5, "unquoted attribute")
+    expect_error("<a/ >", 2, "bad self-closing")
+    expect_error("<!DOCTYPE a><a/>", 0, "doctype rejected")
+    expect_error("<!-- open <a/>", 0, "unterminated comment")
+    expect_error("<a><!-- open</a>", 3, "unterminated comment inside")
+    expect_error("<a><![CDATA[x</a>", 3, "unterminated cdata")
+    expect_error("<?pi <a/>", 0, "unterminated instruction")
+
+    let failure = error::xml_error(3, "bad")
+    assert(error::describe(failure) == "XML error at offset 3: bad", "describe")
+    println("parse: ok")

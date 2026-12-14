@@ -1,0 +1,53 @@
+//! TSV renderer with the documented backslash escaping.
+//!
+//! Backslash, tab, CR and LF inside a field are written as `\\`, `\t`, `\r`
+//! and `\n`; everything else is literal. Records are joined by tabs and end
+//! with CRLF, so `parse(render(parse(text))) == parse(text)`.
+
+import table
+
+/// One field with tabs, line endings and backslashes escaped.
+export fn render_field(field: String) -> String:
+    var out = ""
+    for c in field:
+        if c == '\\':
+            out = out + "\\\\"
+        else:
+            if c == '\t':
+                out = out + "\\t"
+            else:
+                if c == '\r':
+                    out = out + "\\r"
+                else:
+                    if c == '\n':
+                        out = out + "\\n"
+                    else:
+                        out = out + "{c}"
+    out
+
+/// One record without a line ending: fields joined by tabs.
+export fn render_row(fields: [String]) -> String:
+    var out = ""
+    var position = 0
+    for field in fields:
+        if position > 0:
+            out = out + "\t"
+        out = out + render_field(field)
+        position = position + 1
+    out
+
+/// Records, each followed by CRLF.
+export fn render_rows(rows: [[String]]) -> String:
+    var out = ""
+    for row in rows:
+        out = out + render_row(row) + "\r\n"
+    out
+
+/// A table: the header record, then the data records, each followed by CRLF.
+///
+/// An entirely empty table renders as empty text.
+export fn render(value: table::Table) -> String:
+    if value.header.length == 0 && value.rows.length == 0:
+        ""
+    else:
+        render_row(value.header) + "\r\n" + render_rows(value.rows)

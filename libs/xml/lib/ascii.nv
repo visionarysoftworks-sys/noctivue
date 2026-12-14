@@ -1,0 +1,60 @@
+//! ASCII helpers for the XML parser.
+//!
+//! Noctivue has no `Char -> Int` conversion, so this module stays on the
+//! operations the parser actually needs: counting chars, classifying
+//! whitespace and name characters, and matching / searching ASCII literals.
+//!
+//! INTERNAL module: the parser uses it; application code should import the
+//! `xml` barrel.
+
+/// Number of `Char` values in `text`.
+///
+/// `String.length` counts UTF-8 bytes while `text[i]` indexes chars, so the
+/// walk spends a byte budget by each char's encoded width.
+export fn char_count(text: String) -> Int:
+    var index = 0
+    var bytes = 0
+    while bytes < text.length:
+        let c = text[index]
+        let width = "{c}".length
+        bytes = bytes + width
+        index = index + 1
+    index
+
+/// True for XML whitespace: space, tab, newline, carriage return.
+export fn is_space(c: Char) -> Bool:
+    c == ' ' || c == '\t' || c == '\n' || c == '\r'
+
+/// True for the chars accepted in an element or attribute name.
+///
+/// The parser is non-validating, so this is deliberately broader than the
+/// XML Name production: anything but whitespace and the structural chars.
+export fn name_char(c: Char) -> Bool:
+    if is_space(c):
+        false
+    else:
+        c != '/' && c != '>' && c != '<' && c != '=' && c != '"' && c != '\'' && c != '&'
+
+/// True when `literal` (ASCII) occurs in `text` exactly at `at`.
+export fn matches_at(text: String, at: Int, end: Int, literal: String) -> Bool:
+    if at + literal.length > end:
+        false
+    else:
+        var same = true
+        var k = 0
+        while k < literal.length && same:
+            if text[at + k] != literal[k]:
+                same = false
+            k = k + 1
+        same
+
+/// First char index at or after `start` where `literal` (ASCII) occurs, or
+/// -1 when it does not.
+export fn find_after(text: String, end: Int, start: Int, literal: String) -> Int:
+    var found = 0 - 1
+    var i = start
+    while i < end && found < 0:
+        if matches_at(text, i, end, literal):
+            found = i
+        i = i + 1
+    found

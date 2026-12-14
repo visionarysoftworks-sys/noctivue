@@ -1,0 +1,42 @@
+//! XML to the shared dynamic value tree.
+//!
+//! `data_model::Value` is the repository's generic value representation, so
+//! an XML element projects onto it instead of inventing another generic
+//! shape. The projection is:
+//!
+//! - `name`: text;
+//! - `attributes`: array of arrays of text - each inner array is one
+//!   `[name, value]` pair, in document order;
+//! - `children`: array of element objects, recursively;
+//! - `text`: text.
+//!
+//! The projection is one-way on purpose: `Value` is generic, and rebuilding
+//! an element from it would only re-derive what the parser already has.
+
+import data_model::value
+import node
+
+/// Attributes as an array of `[name, value]` text arrays.
+fn attributes_to_value(attributes: [[String]]) -> value::Value:
+    var items: [value::Value] = []
+    for pair in attributes:
+        var inner: [value::Value] = []
+        for part in pair:
+            inner = list_append_builtin(inner, value::text_value(part))
+        items = list_append_builtin(items, value::array_value(inner))
+    value::array_value(items)
+
+/// Child elements as an array of element objects.
+fn children_to_value(children: [node::Node]) -> value::Value:
+    var items: [value::Value] = []
+    for child in children:
+        items = list_append_builtin(items, to_value(child))
+    value::array_value(items)
+
+/// An element as an object with `name`, `attributes`, `children` and `text`.
+export fn to_value(entry: node::Node) -> value::Value:
+    let name_field = value::field("name", value::text_value(entry.name))
+    let attributes_field = value::field("attributes", attributes_to_value(entry.attributes))
+    let children_field = value::field("children", children_to_value(entry.children))
+    let text_field = value::field("text", value::text_value(entry.text))
+    value::object_value([name_field, attributes_field, children_field, text_field])

@@ -1,0 +1,94 @@
+//! Decoder: every supported family from MessagePack spec vectors, and
+//! every named rejection with its byte offset.
+
+import data_model::canonical
+import data_model::value
+import decode
+import decode_error
+
+fn expect_text(bytes: [Int], expected: String, label: String):
+    match decode::decode(bytes):
+        Ok(decoded):
+            let rendered = canonical::canonical(decoded)
+            assert(rendered == expected, label + ": expected " + expected + ", got " + rendered)
+        Err(e):
+            panic(label + ": unexpected error: " + decode_error::describe(e))
+
+fn expect_error(bytes: [Int], offset: Int, label: String):
+    match decode::decode(bytes):
+        Ok(decoded):
+            let rendered = canonical::canonical(decoded)
+            panic(label + ": expected an error, decoded " + rendered)
+        Err(e):
+            let actual = "{e.offset}"
+            let wanted = "{offset}"
+            assert(actual == wanted, label + ": expected offset " + wanted + ", got " + actual + " (" + e.message + ")")
+
+fn main():
+    // Integers: fixint, unsigned families, signed families.
+    expect_text([0x00], "0", "0")
+    expect_text([0x7f], "127", "127")
+    expect_text([0xff], "-1", "negative fixint -1")
+    expect_text([0xe0], "-32", "negative fixint -32")
+    expect_text([0xcc, 0x80], "128", "uint8")
+    expect_text([0xcd, 0x01, 0x00], "256", "uint16")
+    expect_text([0xce, 0x00, 0x01, 0x00, 0x00], "65536", "uint32")
+    expect_text([0xcf, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00], "4294967296", "uint64")
+    expect_text([0xcf, 0x7f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff], "9223372036854775807", "uint64 max")
+    expect_text([0xd0, 0x80], "-128", "int8")
+    expect_text([0xd1, 0x80, 0x00], "-32768", "int16")
+    expect_text([0xd2, 0x80, 0x00, 0x00, 0x00], "-2147483648", "int32")
+    expect_text([0xd3, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00], "-9223372036854775808", "int64 min")
+    expect_text([0xd3, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff], "-1", "int64 -1")
+
+    // Strings, arrays, maps, simple values.
+    expect_text([0xa0], "\"\"", "empty string")
+    expect_text([0xa4, 0x49, 0x45, 0x54, 0x46], "\"IETF\"", "fixstr")
+    expect_text([0xd9, 0x02, 0x68, 0x69], "\"hi\"", "str8")
+    expect_text([0xda, 0x00, 0x02, 0x68, 0x69], "\"hi\"", "str16")
+    expect_text([0xdb, 0x00, 0x00, 0x00, 0x02, 0x68, 0x69], "\"hi\"", "str32")
+    expect_text([0x90], "[]", "empty array")
+    expect_text([0x93, 0x01, 0x02, 0x03], "[1,2,3]", "fixarray")
+    expect_text([0xdc, 0x00, 0x01, 0x01], "[1]", "array16")
+    expect_text([0xdd, 0x00, 0x00, 0x00, 0x01, 0x01], "[1]", "array32")
+    expect_text([0x80], "\{\}", "empty map")
+    expect_text([0x81, 0xa1, 0x61, 0x01], "\{\"a\":1\}", "fixmap")
+    expect_text([0xde, 0x00, 0x01, 0xa1, 0x61, 0x01], "\{\"a\":1\}", "map16")
+    expect_text([0xdf, 0x00, 0x00, 0x00, 0x01, 0xa1, 0x61, 0x01], "\{\"a\":1\}", "map32")
+    expect_text([0xc0], "null", "nil")
+    expect_text([0xc2], "false", "false")
+    expect_text([0xc3], "true", "true")
+
+    // Truncation reports the first missing index.
+    expect_error([], 0, "empty input")
+    expect_error([0xcc], 1, "truncated uint8")
+    expect_error([0xcd, 0x01], 2, "truncated uint16")
+    expect_error([0xce, 0x00, 0x00], 3, "truncated uint32")
+    expect_error([0xcf, 0x00, 0x00, 0x00], 4, "truncated uint64")
+    expect_error([0xd3, 0x00, 0x00, 0x00], 4, "truncated int64")
+    expect_error([0xd9], 1, "truncated str8 head")
+    expect_error([0xa1], 1, "truncated fixstr")
+    expect_error([0x92, 0x01], 1, "array length exceeds input")
+    expect_error([0x81, 0xa1, 0x61], 3, "map with a missing value")
+
+    // Rejected families and markers, by name.
+    expect_error([0xc1], 0, "reserved marker")
+    expect_error([0xc4], 0, "bin8")
+    expect_error([0xc5], 0, "bin16")
+    expect_error([0xc6], 0, "bin32")
+    expect_error([0xc7], 0, "ext8")
+    expect_error([0xc8], 0, "ext16")
+    expect_error([0xc9], 0, "ext32")
+    expect_error([0xca], 0, "float32")
+    expect_error([0xcb], 0, "float64")
+    expect_error([0xd4], 0, "fixext1")
+    expect_error([0xd8], 0, "fixext16")
+
+    // Structural errors.
+    expect_error([0x01, 0x02], 1, "trailing bytes")
+    expect_error([0x100], 0, "byte outside 0..255")
+    expect_error([0xa1, 0xff], 1, "non-ASCII string")
+    expect_error([0x81, 0x01, 0x02], 1, "non-text map key")
+    expect_error([0xcf, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00], 0, "uint64 above Int")
+
+    println("decode: ok")

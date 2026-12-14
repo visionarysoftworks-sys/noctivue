@@ -1,0 +1,108 @@
+//! INTERNAL - text helpers for the data model: character counting, string
+//! quoting and byte/hex formatting.
+//!
+//! Noctivue has no `Char -> Int` conversion, so the ASCII code of a char is
+//! recovered by scanning [`ascii_table`], which holds exactly one char per
+//! ASCII code point in order. Other packages in this repository use the same
+//! table; it is the documented workaround for the missing conversion.
+//!
+//! This module is exported only because the linker drops private items of
+//! dependency files. Import the `data_model` barrel, not this module.
+
+/// The 128 ASCII chars in code point order.
+export fn ascii_table() -> String:
+    "\u{0}\u{1}\u{2}\u{3}\u{4}\u{5}\u{6}\u{7}\u{8}\u{9}\u{a}\u{b}\u{c}\u{d}\u{e}\u{f}\u{10}\u{11}\u{12}\u{13}\u{14}\u{15}\u{16}\u{17}\u{18}\u{19}\u{1a}\u{1b}\u{1c}\u{1d}\u{1e}\u{1f} !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz\{|\}~\u{7f}"
+
+/// The ASCII code of `c` (`0..=127`), or -1 when `c` is not ASCII.
+export fn ascii_code(c: Char) -> Int:
+    let table = ascii_table()
+    var code = 0 - 1
+    var i = 0
+    for t in table:
+        if t == c:
+            code = i
+        i = i + 1
+    code
+
+/// Number of `Char` values in `text`.
+///
+/// `String.length` counts UTF-8 bytes while `text[i]` indexes chars, so this
+/// walks the chars instead of trusting the byte count.
+export fn char_count(text: String) -> Int:
+    var count = 0
+    for c in text:
+        count = count + 1
+    count
+
+/// A quoted, escaped string literal for `text`.
+///
+/// Escapes `"`, `\`, newline, carriage return, tab and every ASCII control
+/// below 32 as `\u00XX`; all other chars (including non-ASCII text) pass
+/// through unchanged. This is the one string rendering the whole package
+/// uses, so canonical text and debug output agree.
+export fn quote(text: String) -> String:
+    var out = "\""
+    for c in text:
+        if c == '"':
+            out = out + "\\\""
+        else:
+            if c == '\\':
+                out = out + "\\\\"
+            else:
+                if c == '\n':
+                    out = out + "\\n"
+                else:
+                    if c == '\r':
+                        out = out + "\\r"
+                    else:
+                        if c == '\t':
+                            out = out + "\\t"
+                        else:
+                            let code = ascii_code(c)
+                            if code >= 0 && code < 32:
+                                let high = hex_digit(code / 16)
+                                let low = hex_digit(code % 16)
+                                out = out + "\\u00" + high + low
+                            else:
+                                out = out + "{c}"
+    out + "\""
+
+/// Lowercase hex digit for `n` in `0..=15`; `?` outside that range.
+export fn hex_digit(n: Int) -> String:
+    match n:
+        0: "0"
+        1: "1"
+        2: "2"
+        3: "3"
+        4: "4"
+        5: "5"
+        6: "6"
+        7: "7"
+        8: "8"
+        9: "9"
+        10: "a"
+        11: "b"
+        12: "c"
+        13: "d"
+        14: "e"
+        15: "f"
+        _: "?"
+
+/// Two lowercase hex digits for a byte in `0..=255`; `??` outside that
+/// range (a `Bytes` element that `validate` reports as invalid).
+export fn hex_byte(b: Int) -> String:
+    if b < 0 || b > 255:
+        "??"
+    else:
+        hex_digit(b / 16) + hex_digit(b % 16)
+
+/// Space-separated hex bytes, e.g. `0a ff`. Empty for an empty list.
+export fn bytes_body(items: [Int]) -> String:
+    var out = ""
+    var first = true
+    for b in items:
+        if !first:
+            out = out + " "
+        out = out + hex_byte(b)
+        first = false
+    out

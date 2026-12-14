@@ -1,6 +1,8 @@
 package:
     name: yaml
     version: 0.0.1
-    description: Encode, decode, validate or transform yaml data with streaming support, resource limits and compatibility tests.
+    description: A YAML-subset codec over the shared data_model value tree - indentation-based block parser with positioned errors, block renderer, and mapping/sequence access.
     license: MIT
     x-repository: https://github.com/visionarysoftworks-sys/noctivue
+dependencies:
+    data_model: =0.0.1

@@ -1,0 +1,377 @@
+//! The shared dynamic value tree and every operation that inspects it
+//! directly.
+//!
+//! ## Representation
+//!
+//! `Value` is a recursive enum with eight kinds:
+//!
+//! - `Null()`, `Bool(Bool)`, `Int(Int)`, `Float(Float)`, `Text(String)`;
+//! - `Bytes([Int])` - one `Int` per byte, valid in `0..=255`;
+//! - `Array([Value])`;
+//! - `Object([Field])`, where `Field { key: String, value: Value }`.
+//!
+//! The language has no map type, so an object is an ORDERED list of fields.
+//! Document order is preserved by every operation except `canonical`, which
+//! sorts keys for reproducible text. `validate` reports duplicate keys and
+//! out-of-range bytes; nothing silently rewrites them.
+//!
+//! ## Why the matches live here
+//!
+//! A foreign enum can only be matched through unqualified variant names, and
+//! the safest convention in this repository is to keep the fundamental
+//! matches next to the declaration. `canonical`, `merge`, `validate` and
+//! `inspect` each match `Value` too, but only on the variants they need.
+//!
+//! ## Moves
+//!
+//! Enums are move-only: every function here consumes the value it inspects.
+//! Build a fresh value when you need the same data twice.
+
+import text
+
+export enum Value:
+    Null()
+    Bool(Bool)
+    Int(Int)
+    Float(Float)
+    Text(String)
+    Bytes([Int])
+    Array([Value])
+    Object([Field])
+
+/// One object entry: an ordered `(key, value)` pair.
+export struct Field:
+    key: String
+    value: Value
+
+/// The null value.
+export fn null_value() -> Value:
+    Null
+
+/// A boolean.
+export fn bool_value(b: Bool) -> Value:
+    Bool(b)
+
+/// A signed 64-bit integer.
+export fn int_value(n: Int) -> Value:
+    Int(n)
+
+/// An IEEE 754 binary64 float.
+export fn float_value(x: Float) -> Value:
+    Float(x)
+
+/// A text string.
+export fn text_value(s: String) -> Value:
+    Text(s)
+
+/// A byte sequence, one `Int` per byte.
+export fn bytes_value(items: [Int]) -> Value:
+    Bytes(items)
+
+/// An array of values.
+export fn array_value(items: [Value]) -> Value:
+    Array(items)
+
+/// An object from ordered fields.
+export fn object_value(fields: [Field]) -> Value:
+    Object(fields)
+
+/// One object field.
+export fn field(key: String, value: Value) -> Field:
+    Field { key: key, value: value }
+
+/// Variant name: `null`, `bool`, `int`, `float`, `text`, `bytes`, `array` or
+/// `object`.
+export fn kind_name(value: Value) -> String:
+    match value:
+        Null: "null"
+        Bool(_): "bool"
+        Int(_): "int"
+        Float(_): "float"
+        Text(_): "text"
+        Bytes(_): "bytes"
+        Array(_): "array"
+        Object(_): "object"
+
+// ── type predicates ─────────────────────────────────────────────────────────
+
+/// True for the null value.
+export fn is_null(value: Value) -> Bool:
+    match value:
+        Null: true
+        _: false
+
+/// True for a boolean.
+export fn is_bool(value: Value) -> Bool:
+    match value:
+        Bool(_): true
+        _: false
+
+/// True for an integer.
+export fn is_int(value: Value) -> Bool:
+    match value:
+        Int(_): true
+        _: false
+
+/// True for a float.
+export fn is_float(value: Value) -> Bool:
+    match value:
+        Float(_): true
+        _: false
+
+/// True for text.
+export fn is_text(value: Value) -> Bool:
+    match value:
+        Text(_): true
+        _: false
+
+/// True for a byte sequence.
+export fn is_bytes(value: Value) -> Bool:
+    match value:
+        Bytes(_): true
+        _: false
+
+/// True for an array.
+export fn is_array(value: Value) -> Bool:
+    match value:
+        Array(_): true
+        _: false
+
+/// True for an object.
+export fn is_object(value: Value) -> Bool:
+    match value:
+        Object(_): true
+        _: false
+
+// ── typed accessors ────────────────────────────────────────────────────────
+//
+// Every error is named: `as_<target>: expected <target>, got <actual kind>`.
+// The actual kind is spelled out arm by arm because the value is consumed by
+// the match and cannot be inspected a second time.
+
+/// The `Int` inside an integer.
+export fn as_int(value: Value) -> Result<Int, String>:
+    match value:
+        Int(n): Ok(n)
+        Null: Err("as_int: expected int, got null")
+        Bool(_): Err("as_int: expected int, got bool")
+        Float(_): Err("as_int: expected int, got float")
+        Text(_): Err("as_int: expected int, got text")
+        Bytes(_): Err("as_int: expected int, got bytes")
+        Array(_): Err("as_int: expected int, got array")
+        Object(_): Err("as_int: expected int, got object")
+
+/// The `Float` inside a float.
+export fn as_float(value: Value) -> Result<Float, String>:
+    match value:
+        Float(x): Ok(x)
+        Null: Err("as_float: expected float, got null")
+        Bool(_): Err("as_float: expected float, got bool")
+        Int(_): Err("as_float: expected float, got int")
+        Text(_): Err("as_float: expected float, got text")
+        Bytes(_): Err("as_float: expected float, got bytes")
+        Array(_): Err("as_float: expected float, got array")
+        Object(_): Err("as_float: expected float, got object")
+
+/// The `String` inside text.
+export fn as_text(value: Value) -> Result<String, String>:
+    match value:
+        Text(s): Ok(s)
+        Null: Err("as_text: expected text, got null")
+        Bool(_): Err("as_text: expected text, got bool")
+        Int(_): Err("as_text: expected text, got int")
+        Float(_): Err("as_text: expected text, got float")
+        Bytes(_): Err("as_text: expected text, got bytes")
+        Array(_): Err("as_text: expected text, got array")
+        Object(_): Err("as_text: expected text, got object")
+
+/// The `[Int]` inside a byte sequence. The elements are returned as stored;
+/// `validate` is what checks the `0..=255` range.
+export fn as_bytes(value: Value) -> Result<[Int], String>:
+    match value:
+        Bytes(items): Ok(items)
+        Null: Err("as_bytes: expected bytes, got null")
+        Bool(_): Err("as_bytes: expected bytes, got bool")
+        Int(_): Err("as_bytes: expected bytes, got int")
+        Float(_): Err("as_bytes: expected bytes, got float")
+        Text(_): Err("as_bytes: expected bytes, got text")
+        Array(_): Err("as_bytes: expected bytes, got array")
+        Object(_): Err("as_bytes: expected bytes, got object")
+
+/// The `[Value]` inside an array.
+export fn as_array(value: Value) -> Result<[Value], String>:
+    match value:
+        Array(items): Ok(items)
+        Null: Err("as_array: expected array, got null")
+        Bool(_): Err("as_array: expected array, got bool")
+        Int(_): Err("as_array: expected array, got int")
+        Float(_): Err("as_array: expected array, got float")
+        Text(_): Err("as_array: expected array, got text")
+        Bytes(_): Err("as_array: expected array, got bytes")
+        Object(_): Err("as_array: expected array, got object")
+
+/// The `[Field]` inside an object.
+export fn as_object(value: Value) -> Result<[Field], String>:
+    match value:
+        Object(fields): Ok(fields)
+        Null: Err("as_object: expected object, got null")
+        Bool(_): Err("as_object: expected object, got bool")
+        Int(_): Err("as_object: expected object, got int")
+        Float(_): Err("as_object: expected object, got float")
+        Text(_): Err("as_object: expected object, got text")
+        Bytes(_): Err("as_object: expected object, got bytes")
+        Array(_): Err("as_object: expected object, got array")
+
+// ── navigation and views ──────────────────────────────────────────────────
+
+/// The value of object `key`, or `None` when `value` is not an object or the
+/// key is absent. The first occurrence wins; duplicate keys are possible in a
+/// hand-built object and are reported by `validate`.
+export fn get(value: Value, key: String) -> Option<Value>:
+    match value:
+        Object(fields):
+            var found: Option<Value> = None
+            var done = false
+            for entry in fields:
+                if !done:
+                    if entry.key == key:
+                        let inner = entry.value
+                        found = Some(inner)
+                        done = true
+            found
+        _: None
+
+/// Element `i` of an array, or `None` when `value` is not an array or `i` is
+/// out of range (negative included).
+export fn index(value: Value, i: Int) -> Option<Value>:
+    match value:
+        Array(items):
+            if i < 0 || i >= items.length:
+                None
+            else:
+                let item = items[i]
+                Some(item)
+        _: None
+
+/// Object fields in document order; empty for every other kind.
+export fn entries(value: Value) -> [Field]:
+    match value:
+        Object(fields): fields
+        _:
+            let empty: [Field] = []
+            empty
+
+/// Container size, or 0 for a scalar:
+///
+/// - array: number of items;
+/// - object: number of fields;
+/// - bytes: number of bytes;
+/// - text: number of `Char` values (not UTF-8 bytes);
+/// - null/bool/int/float: 0.
+export fn length(value: Value) -> Int:
+    match value:
+        Text(s): text::char_count(s)
+        Bytes(items): items.length
+        Array(items): items.length
+        Object(fields): fields.length
+        _: 0
+
+/// True when [`length`] is 0: an empty container or any scalar.
+export fn is_empty(value: Value) -> Bool:
+    length(value) == 0
+
+// ── structural equality ───────────────────────────────────────────────────
+
+/// Structural equality, kind by kind:
+///
+/// - scalars compare their payload (`Float` with IEEE `==`, so `-0.0`
+///   equals `0.0` and NaN equals nothing, itself included);
+/// - bytes and arrays compare element by element, in order;
+/// - objects compare field by field, ORDER INCLUDED: same keys in the same
+///   document order with equal values. `canonical` ignores order, so two
+///   objects can be canonical-equal but not `equals` - that distinction is
+///   deliberate and documented in the README;
+/// - different kinds are never equal, so `Int(1)` does not equal
+///   `Float(1.0)`.
+///
+/// Both inputs are consumed.
+export fn equals(a: Value, b: Value) -> Bool:
+    match a:
+        Null:
+            match b:
+                Null: true
+                _: false
+        Bool(a_value):
+            match b:
+                Bool(b_value): a_value == b_value
+                _: false
+        Int(a_value):
+            match b:
+                Int(b_value): a_value == b_value
+                _: false
+        Float(a_value):
+            match b:
+                Float(b_value): a_value == b_value
+                _: false
+        Text(a_value):
+            match b:
+                Text(b_value): a_value == b_value
+                _: false
+        Bytes(a_items):
+            match b:
+                Bytes(b_items): int_list_equals(a_items, b_items)
+                _: false
+        Array(a_items):
+            match b:
+                Array(b_items): value_list_equals(a_items, b_items)
+                _: false
+        Object(a_fields):
+            match b:
+                Object(b_fields): fields_equal(a_fields, b_fields)
+                _: false
+
+/// INTERNAL - element-wise [`equals`] for two `[Int]` sequences.
+export fn int_list_equals(xs: [Int], ys: [Int]) -> Bool:
+    if xs.length != ys.length:
+        false
+    else:
+        var same = true
+        var i = 0
+        while i < xs.length && same:
+            if xs[i] != ys[i]:
+                same = false
+            i = i + 1
+        same
+
+/// INTERNAL - element-wise [`equals`] for two value arrays.
+export fn value_list_equals(xs: [Value], ys: [Value]) -> Bool:
+    if xs.length != ys.length:
+        false
+    else:
+        var same = true
+        var i = 0
+        while i < xs.length && same:
+            let x = xs[i]
+            let y = ys[i]
+            if !equals(x, y):
+                same = false
+            i = i + 1
+        same
+
+/// INTERNAL - field-wise [`equals`] for two objects, order included.
+export fn fields_equal(xs: [Field], ys: [Field]) -> Bool:
+    if xs.length != ys.length:
+        false
+    else:
+        var same = true
+        var i = 0
+        while i < xs.length && same:
+            if xs[i].key != ys[i].key:
+                same = false
+            else:
+                let x = xs[i].value
+                let y = ys[i].value
+                if !equals(x, y):
+                    same = false
+            i = i + 1
+        same

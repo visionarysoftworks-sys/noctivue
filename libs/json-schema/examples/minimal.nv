@@ -1,0 +1,59 @@
+//! Minimal JSON Schema usage: compile a schema from JSON, validate documents,
+//! inspect every violation, and describe the schema.
+//!
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import json::parser
+import json::value
+import schema
+import validate
+
+fn parse_document(text: String) -> value::Value:
+    match parser::parse(text):
+        Ok(root): root
+        Err(error):
+            let detail = error.message
+            panic("bad example JSON: " + detail)
+
+fn compile_schema(text: String) -> schema::Schema:
+    let document = parse_document(text)
+    match schema::compile(document):
+        Ok(s): s
+        Err(message): panic("bad example schema: " + message)
+
+fn render_problems(problems: [validate::Violation]) -> String:
+    var out = ""
+    for problem in problems:
+        out = out + "\n  " + validate::describe_violation(problem)
+    out
+
+fn main():
+    let contract = "\{\"type\": \"object\", \"required\": [\"name\", \"age\"], \"properties\": \{\"name\": \{\"type\": \"string\", \"min_length\": 2\}, \"age\": \{\"type\": \"number\", \"minimum\": 0\}\}\}"
+
+    // A document that satisfies the schema.
+    let good_schema = compile_schema(contract)
+    let good_document = parse_document("\{\"name\": \"ada\", \"age\": 36\}")
+    let accepted = validate::is_valid(good_schema, good_document)
+    println("valid document: {accepted}")
+    let no_problems = validate::validate(good_schema, good_document)
+    println("violations: {no_problems.length}")
+
+    // A document that breaks two keywords at once.
+    let bad_schema = compile_schema(contract)
+    let bad_document = parse_document("\{\"name\": \"a\", \"age\": -3\}")
+    let problems = validate::validate(bad_schema, bad_document)
+    println("invalid document: {problems.length} violation(s)")
+    println(render_problems(problems))
+
+    // Schemas can also be described and queried.
+    let described = schema::describe(compile_schema("\{\"type\": \"array\", \"items\": \{\"type\": \"integer\"\}\}"))
+    println("schema: " + described)
+    let number = parse_document("42")
+    let is_integer = schema::type_matches(number, "integer")
+    println("42 is integer: {is_integer}")
+
+    // Malformed schemas are rejected with a message.
+    let broken = parse_document("\{\"wat\": 1\}")
+    match schema::compile(broken):
+        Ok(_): println("unexpected: broken schema compiled")
+        Err(message): println("compile error: " + message)

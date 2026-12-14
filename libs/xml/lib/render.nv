@@ -1,0 +1,75 @@
+//! XML renderer.
+//!
+//! Element text is escaped (`&`, `<`, `>`); attribute values additionally
+//! escape `"`. Attributes are written in their stored order with double
+//! quotes. An element with no text and no children renders self-closing
+//! (`<a/>`), attributes included.
+//!
+//! Mixed content was flattened by the parser (text is separate from
+//! children), so a rendered document puts the element text before its child
+//! elements.
+
+import node
+
+/// Escape character data.
+fn escape_text(text: String) -> String:
+    var out = ""
+    for c in text:
+        if c == '&':
+            out = out + "&amp;"
+        else:
+            if c == '<':
+                out = out + "&lt;"
+            else:
+                if c == '>':
+                    out = out + "&gt;"
+                else:
+                    out = out + "{c}"
+    out
+
+/// Escape an attribute value (double-quoted).
+fn escape_attribute(text: String) -> String:
+    var out = ""
+    for c in text:
+        if c == '&':
+            out = out + "&amp;"
+        else:
+            if c == '<':
+                out = out + "&lt;"
+            else:
+                if c == '>':
+                    out = out + "&gt;"
+                else:
+                    if c == '"':
+                        out = out + "&quot;"
+                    else:
+                        out = out + "{c}"
+    out
+
+/// ` name="value"` for every pair, in order.
+fn render_attributes(attributes: [[String]]) -> String:
+    var out = ""
+    for pair in attributes:
+        if pair.length == 2:
+            out = out + " " + pair[0] + "=\"" + escape_attribute(pair[1]) + "\""
+        else:
+            if pair.length == 1:
+                out = out + " " + pair[0] + "=\"\""
+    out
+
+/// One element, recursively.
+export fn render_node(value: node::Node) -> String:
+    let name = value.name
+    let attrs = render_attributes(value.attributes)
+    let body = escape_text(value.text)
+    var kids = ""
+    for child in value.children:
+        kids = kids + render_node(child)
+    if body == "" && kids == "":
+        "<" + name + attrs + "/>"
+    else:
+        "<" + name + attrs + ">" + body + kids + "</" + name + ">"
+
+/// A document: its root element.
+export fn render(document: node::Document) -> String:
+    render_node(document.root)

@@ -1,0 +1,19 @@
+//! The MessagePack decode error: where the decoder stopped and why.
+//!
+//! `offset` is a 0-based byte index into the input byte list. It is the
+//! start of the offending item for structural errors, the first missing
+//! index for truncation, and the offending byte itself for text errors.
+
+/// A failed decode: the 0-based byte offset and a human-readable reason.
+export struct DecodeError:
+    offset: Int
+    message: String
+
+/// Build an error. The offset is not validated: the decoder always reports
+/// the position it actually reached.
+export fn msgpack_error(offset: Int, message: String) -> DecodeError:
+    DecodeError { offset: offset, message: message }
+
+/// One-line rendering: `MessagePack decode error at offset 3: unexpected end of input`.
+export fn describe(error: DecodeError) -> String:
+    "MessagePack decode error at offset {error.offset}: {error.message}"

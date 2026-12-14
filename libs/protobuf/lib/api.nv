@@ -1,0 +1,30 @@
+//! protobuf - declared package identity and the implemented surface.
+//!
+//! The stable entry point is `main`; this module exists so tools and tests
+//! can read the package metadata without importing the whole barrel.
+
+export fn package_name() -> String:
+    "protobuf"
+
+export fn package_domain() -> String:
+    "Serialization, Schemas & Data Formats"
+
+export fn package_priority() -> String:
+    "P2"
+
+/// Implemented primitives, grouped by module.
+export fn capabilities() -> [String]:
+    [
+        "WireType (varint, I64, len, I32) / wire_type_from_code / wire_type_code / wire_type_name",
+        "WireField \{ number, wire, int_value, text_value \}",
+        "varint_field / string_field / i64_field / i32_field / field_int / field_text",
+        "encode_varint(n) / decode_varint(bytes, offset)",
+        "zigzag_encode(n) / zigzag_decode(encoded)",
+        "encode_field(field) / encode_message(fields)",
+        "encode_string_field(number, text) / decode_string_field(field)",
+        "decode_message(bytes) -> Result<[Field], Error>",
+        "Error \{ offset, message \} / describe(error)"
+    ]
+
+export fn capability_count() -> Int:
+    capabilities().length

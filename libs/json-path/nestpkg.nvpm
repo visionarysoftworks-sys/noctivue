@@ -1,0 +1,8 @@
+package:
+    name: json_path
+    version: 0.0.1
+    description: Friendly JSON paths (a.b[0].c) - parse to tokens, resolve, wildcard first match, render back.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue
+dependencies:
+    json: =0.0.1

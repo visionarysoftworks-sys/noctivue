@@ -1,0 +1,247 @@
+//! Validation of `json` values against a [`schema::Schema`].
+//!
+//! [`validate`] reports every violation instead of stopping at the first
+//! one. The walk is depth-first and the order is fixed, so two runs over the
+//! same input produce the same list:
+//!
+//! 1. at each node: `type`, `enum`, `minimum`, `maximum`, `min_length`,
+//!    `max_length`, `min_items`, `max_items`;
+//! 2. then object `required` keys in declaration order;
+//! 3. then object `properties` in declaration order (each recursing);
+//! 4. then array `items` in element order (each recursing).
+//!
+//! Paths are JSONPath-like: `$` is the root, `$.name` a property and
+//! `$[0]` an array element, so `$.users[1].age` names a nested failure.
+
+import json::codec
+import json::query
+import json::value
+import schema
+
+/// One failed keyword at one location.
+export struct Violation:
+    path: String
+    keyword: String
+    message: String
+
+/// Build a `Violation`.
+export fn violation(path: String, keyword: String, message: String) -> Violation:
+    Violation { path: path, keyword: keyword, message: message }
+
+/// Render a violation as `path: keyword: message`.
+export fn describe_violation(v: Violation) -> String:
+    v.path + ": " + v.keyword + ": " + v.message
+
+/// Every violation of `s` by `v`, in deterministic order.
+///
+/// An empty list means the value is valid. Both arguments are move-only
+/// values; the call site borrows them, but the walk itself never needs a
+/// second copy of either.
+export fn validate(s: schema::Schema, v: value::Value) -> [Violation]:
+    let problems: [Violation] = []
+    validate_node(s, v, "$", problems)
+
+/// True when `validate` reports nothing.
+export fn is_valid(s: schema::Schema, v: value::Value) -> Bool:
+    let problems = validate(s, v)
+    problems.length == 0
+
+/// INTERNAL - validate one node and everything below it.
+fn validate_node(s: schema::Schema, v: value::Value, path: String, problems: [Violation]) -> [Violation]:
+    var out = problems
+    let kind = value::kind_name(v)
+    out = validate_type(s.types, kind, path, out)
+    out = validate_enum(s.enum_values, v, path, out)
+    if kind == "number":
+        out = validate_number(s, v, path, out)
+    else:
+        if kind == "string":
+            out = validate_string(s, v, path, out)
+        else:
+            if kind == "array":
+                out = validate_array(s, v, path, out)
+            else:
+                if kind == "object":
+                    out = validate_object(s, v, path, out)
+    out
+
+/// INTERNAL - the `type` keyword: the value's kind must be in the list.
+fn validate_type(types: [String], kind: String, path: String, problems: [Violation]) -> [Violation]:
+    if types.length == 0:
+        problems
+    else:
+        if schema::kind_accepts_list(types, kind):
+            problems
+        else:
+            let expected = schema::describe_type_list(types)
+            let message = "expected " + expected + ", got " + kind
+            list_append_builtin(problems, violation(path, "type", message))
+
+/// INTERNAL - the `enum` keyword: the value must equal one candidate.
+fn validate_enum(candidates: [value::Value], v: value::Value, path: String, problems: [Violation]) -> [Violation]:
+    if candidates.length == 0:
+        problems
+    else:
+        if enum_contains(candidates, v):
+            problems
+        else:
+            let message = "value is not one of the allowed values"
+            list_append_builtin(problems, violation(path, "enum", message))
+
+/// INTERNAL - structural equality against every candidate.
+fn enum_contains(candidates: [value::Value], v: value::Value) -> Bool:
+    var found = false
+    var i = 0
+    while i < candidates.length && !found:
+        let candidate = candidates[i]
+        if value::equals(v, candidate):
+            found = true
+        i = i + 1
+    found
+
+/// INTERNAL - numeric bounds.
+fn validate_number(s: schema::Schema, v: value::Value, path: String, problems: [Violation]) -> [Violation]:
+    match codec::decode_int(v):
+        Ok(n):
+            var out = problems
+            out = validate_minimum(s.minimum, n, path, out)
+            out = validate_maximum(s.maximum, n, path, out)
+            out
+        Err(_):
+            problems
+
+/// INTERNAL - string lengths, in characters.
+fn validate_string(s: schema::Schema, v: value::Value, path: String, problems: [Violation]) -> [Violation]:
+    let count = query::length(v)
+    var out = problems
+    out = validate_min_length(s.min_length, count, path, out)
+    out = validate_max_length(s.max_length, count, path, out)
+    out
+
+/// INTERNAL - array size and element schemas.
+fn validate_array(s: schema::Schema, v: value::Value, path: String, problems: [Violation]) -> [Violation]:
+    let items = query::array_items(v)
+    var out = problems
+    out = validate_min_items(s.min_items, items.length, path, out)
+    out = validate_max_items(s.max_items, items.length, path, out)
+    if s.items.length > 0:
+        let item_schema = s.items[0]
+        var i = 0
+        while i < items.length:
+            let item = items[i]
+            let child_path = path + "[" + "{i}" + "]"
+            out = validate_node(item_schema, item, child_path, out)
+            i = i + 1
+    out
+
+/// INTERNAL - required keys and property schemas.
+fn validate_object(s: schema::Schema, v: value::Value, path: String, problems: [Violation]) -> [Violation]:
+    let fields = query::entries(v)
+    var out = validate_required(s.required, fields, path, problems)
+    validate_properties(s.properties, fields, path, out)
+
+/// INTERNAL - every required key must be present.
+fn validate_required(required: [String], fields: [value::Field], path: String, problems: [Violation]) -> [Violation]:
+    var out = problems
+    for key in required:
+        if !has_field(fields, key):
+            let message = "missing required property `" + key + "`"
+            out = list_append_builtin(out, violation(path, "required", message))
+    out
+
+/// INTERNAL - index of the first field named `key`, or -1.
+fn find_field(fields: [value::Field], key: String) -> Int:
+    var index = 0 - 1
+    var i = 0
+    while i < fields.length && index < 0:
+        if fields[i].key == key:
+            index = i
+        i = i + 1
+    index
+
+/// INTERNAL - true when a field named `key` exists.
+fn has_field(fields: [value::Field], key: String) -> Bool:
+    find_field(fields, key) >= 0
+
+/// INTERNAL - validate present properties in declaration order.
+fn validate_properties(props: [schema::Property], fields: [value::Field], path: String, problems: [Violation]) -> [Violation]:
+    var out = problems
+    for prop in props:
+        let index = find_field(fields, prop.key)
+        if index >= 0:
+            let child = fields[index].value
+            let child_path = path + "." + prop.key
+            out = validate_node(prop.schema, child, child_path, out)
+    out
+
+/// INTERNAL - `minimum`.
+fn validate_minimum(o: Option<Int>, n: Int, path: String, problems: [Violation]) -> [Violation]:
+    match o:
+        Some(minimum):
+            if n < minimum:
+                let message = "number " + "{n}" + " is below minimum " + "{minimum}"
+                list_append_builtin(problems, violation(path, "minimum", message))
+            else:
+                problems
+        None:
+            problems
+
+/// INTERNAL - `maximum`.
+fn validate_maximum(o: Option<Int>, n: Int, path: String, problems: [Violation]) -> [Violation]:
+    match o:
+        Some(maximum):
+            if n > maximum:
+                let message = "number " + "{n}" + " is above maximum " + "{maximum}"
+                list_append_builtin(problems, violation(path, "maximum", message))
+            else:
+                problems
+        None:
+            problems
+
+/// INTERNAL - `min_length`.
+fn validate_min_length(o: Option<Int>, n: Int, path: String, problems: [Violation]) -> [Violation]:
+    match o:
+        Some(minimum):
+            if n < minimum:
+                let message = "string length " + "{n}" + " is below min_length " + "{minimum}"
+                list_append_builtin(problems, violation(path, "min_length", message))
+            else:
+                problems
+        None:
+            problems
+
+/// INTERNAL - `max_length`.
+fn validate_max_length(o: Option<Int>, n: Int, path: String, problems: [Violation]) -> [Violation]:
+    match o:
+        Some(maximum):
+            if n > maximum:
+                let message = "string length " + "{n}" + " is above max_length " + "{maximum}"
+                list_append_builtin(problems, violation(path, "max_length", message))
+            else:
+                problems
+        None:
+            problems
+
+/// INTERNAL - `min_items`.
+fn validate_min_items(o: Option<Int>, n: Int, path: String, problems: [Violation]) -> [Violation]:
+    match o:
+        Some(minimum):
+            if n < minimum:
+                let message = "array has " + "{n}" + " items, below min_items " + "{minimum}"
+                list_append_builtin(problems, violation(path, "min_items", message))
+            else:
+                problems
+        None:
+            problems
+
+/// INTERNAL - `max_items`.
+fn validate_max_items(o: Option<Int>, n: Int, path: String, problems: [Violation]) -> [Violation]:
+    match o:
+        Some(maximum):
+            if n > maximum:
+                let message = "array has " + "{n}" + " items, above max_items " + "{maximum}"
+                list_append_builtin(problems, violation(path, "max_items", message))
+            else:
+                problems
+        None:
+            problems

@@ -1,0 +1,24 @@
+//! Barrel contract: `lib/main.nv` exposes the flat items and the module
+//! namespaces, so a consumer can use either spelling.
+
+import main
+
+fn main():
+    assert(main::api::package_name() == "protobuf", "package name")
+    assert(main::api::capability_count() == main::api::capabilities().length, "capability count")
+
+    let f = main::field::varint_field(1, 1)
+    match main::message::encode_field(f):
+        Ok(bytes):
+            match main::wire::wire_type_from_code(0):
+                Ok(w): assert(main::wire::wire_type_code(w) == 0, "wire code through the barrel")
+                Err(e): panic("wire type: " + e)
+            match main::message::decode_message(bytes):
+                Ok(fields):
+                    match main::field::field_int(fields[0]):
+                        Ok(n): assert(n == 1, "decoded int")
+                        Err(e): panic("field_int: " + e)
+                Err(e): panic("decode: " + main::error::describe(e))
+        Err(e): panic("encode: " + e)
+
+    println("barrel: ok")

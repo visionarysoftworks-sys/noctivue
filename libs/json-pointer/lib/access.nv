@@ -1,0 +1,63 @@
+//! Resolving a parsed JSON Pointer against a JSON value.
+//!
+//! `json::value::Value` is foreign to this package (an enum from the `json`
+//! dependency), so this module never matches on its variants directly. It
+//! branches with `json::query` predicates and descends with the accessors
+//! `json::value::get` (object field) and `json::value::index` (array
+//! element).
+//!
+//! A token addresses an object by key or an array by index - never the
+//! other way round: an array is only reachable through a token that
+//! [`pointer::array_index`] accepts (decimal, no leading zero, at most 18
+//! digits), so `/items/01` and `/items/-` miss.
+
+import json::query
+import json::value
+import pointer
+
+/// The value `tokens` selects in `value`, or `None` when any step misses.
+///
+/// The empty pointer selects the whole document. Each token is applied to
+/// the value reached so far: object tokens are field keys, array tokens
+/// must be valid indexes (see [`pointer::array_index`]). A scalar has no
+/// children, so any remaining token makes the result `None`.
+///
+/// `value` is consumed: `Value` is move-only.
+export fn get(value: value::Value, tokens: pointer::PointerTokens) -> Option<value::Value>:
+    access_from(value, tokens.tokens, 0)
+
+/// INTERNAL - resolve token `i` onwards, returning the value at the end.
+fn access_from(value: value::Value, items: [String], i: Int) -> Option<value::Value>:
+    if i >= items.length:
+        Some(value)
+    else:
+        let token = items[i]
+        match access_step(value, token):
+            Some(next): access_from(next, items, i + 1)
+            None: None
+
+/// Whether [`get`] would return `Some`.
+///
+/// `value` is consumed either way; this exists so callers that only need
+/// the yes/no answer say so.
+export fn exists(value: value::Value, tokens: pointer::PointerTokens) -> Bool:
+    match get(value, tokens):
+        Some(_): true
+        None: false
+
+/// INTERNAL - one token against one value.
+///
+/// Objects match by key first; only an array falls back to the index
+/// rules.
+fn access_step(value: value::Value, token: String) -> Option<value::Value>:
+    // One predicate, then one accessor: two consuming uses of a value is
+    // the pattern the language probes verified. The scalar case falls
+    // through to `get`, which returns None for a non-object.
+    if query::is_array(value):
+        // `position`, not `index`: a local named `index` shadows the
+        // `value::index` function and the call becomes an Int call.
+        match pointer::array_index(token):
+            Some(position): value::index(value, position)
+            None: None
+    else:
+        value::get(value, token)

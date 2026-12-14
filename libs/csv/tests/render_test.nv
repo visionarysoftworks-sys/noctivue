@@ -1,0 +1,56 @@
+//! Renderer: canonical CRLF output, minimal quoting, and round trips.
+
+import parser
+import render
+import table
+
+fn main():
+    // One field: quoted only when it must be.
+    assert(render::render_field("plain") == "plain", "plain field")
+    assert(render::render_field("") == "", "empty field")
+    assert(render::render_field("a,b") == "\"a,b\"", "comma quotes")
+    assert(render::render_field("a\"b") == "\"a\"\"b\"", "quote doubles")
+    assert(render::render_field("a\nb") == "\"a\nb\"", "newline quotes")
+    assert(render::render_field("a\rb") == "\"a\rb\"", "cr quotes")
+    assert(render::render_field(" a ") == " a ", "spaces stay unquoted")
+
+    // Rows and row lists end every record with CRLF.
+    assert(render::render_row(["a", "b"]) == "a,b", "row joins")
+    assert(render::render_row([]) == "", "empty row")
+    assert(render::render_rows([["a"], ["b", "c"]]) == "a\r\nb,c\r\n", "rows crlf")
+
+    // A table renders header first; an entirely empty table renders nothing.
+    let empty = table::make_table([], [])
+    assert(render::render(empty) == "", "empty table")
+    let one = table::make_table(["h"], [["v"]])
+    assert(render::render(one) == "h\r\nv\r\n", "one table")
+
+    // Round trip: render then parse gives the same cells back.
+    match parser::parse("a,b\n\"x,y\",\"\"\"z\"\"\"\n1,\n"):
+        Err(e):
+            panic("unexpected parse error: {e.line} {e.message}")
+        Ok(original):
+            let text = render::render(original)
+            match parser::parse(text):
+                Err(e):
+                    panic("round trip parse error: {e.line} {e.message}")
+                Ok(again):
+                    let second = render::render(again)
+                    assert(text == second, "round trip is stable")
+                    println("rendered: " + text)
+
+    // A one-field empty record survives the round trip as a blank line.
+    match parser::parse_without_header("\n"):
+        Err(e):
+            panic("unexpected parse error: {e.line} {e.message}")
+        Ok(rows):
+            let text = render::render_rows(rows)
+            assert(text == "\r\n", "blank line renders")
+            match parser::parse_without_header(text):
+                Err(e):
+                    panic("blank round trip error: {e.line} {e.message}")
+                Ok(again):
+                    assert(again.length == 1, "blank line is one row")
+                    assert(again[0].length == 1, "blank line is one field")
+                    assert(again[0][0] == "", "blank field is empty")
+    println("render: ok")

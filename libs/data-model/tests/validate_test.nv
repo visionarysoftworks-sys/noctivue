@@ -1,0 +1,78 @@
+//! Structural validation: clean trees, duplicate keys, bad bytes,
+//! non-finite floats, paths and deterministic order.
+
+import validate
+import value
+
+fn expect_problems(v: value::Value, wanted: [String], label: String):
+    let problems = validate::validate(v)
+    assert(problems.length == wanted.length, label + ": expected " + "{wanted.length}" + " problems, got " + "{problems.length}")
+    var i = 0
+    while i < wanted.length:
+        assert(problems[i] == wanted[i], label + ": problem " + "{i}" + ": expected `" + wanted[i] + "`, got `" + problems[i] + "`")
+        i = i + 1
+
+fn main():
+    // A clean tree has no problems.
+    let clean_entry = value::field("a", value::int_value(1))
+    let clean_bytes = value::field("b", value::bytes_value([0, 255]))
+    let clean_float = value::field("f", value::float_value(1.5))
+    let clean_items = [value::text_value("x"), value::bool_value(true)]
+    let clean_array = value::field("l", value::array_value(clean_items))
+    let clean = value::object_value([clean_entry, clean_bytes, clean_float, clean_array])
+    let none: [String] = []
+    expect_problems(clean, none, "clean tree")
+
+    // Scalars are always clean.
+    let no_problems: [String] = []
+    expect_problems(value::null_value(), no_problems, "null")
+
+    // Duplicate keys are reported with a bracket path.
+    let dup_a = value::field("a", value::null_value())
+    let dup_b = value::field("a", value::null_value())
+    let dup = value::object_value([dup_a, dup_b])
+    expect_problems(dup, ["$[\"a\"]: duplicate key"], "duplicate key")
+
+    // The same, nested through an array.
+    let inner_a = value::field("x", value::int_value(1))
+    let inner_b = value::field("x", value::int_value(2))
+    let inner = value::object_value([inner_a, inner_b])
+    let outer_entry = value::field("list", value::array_value([inner]))
+    let outer = value::object_value([outer_entry])
+    expect_problems(outer, ["$[\"list\"][0][\"x\"]: duplicate key"], "nested duplicate")
+
+    // A key with quotes and brackets stays unambiguous in the path.
+    let odd_a = value::field("a[\"b\"]", value::null_value())
+    let odd_b = value::field("a[\"b\"]", value::null_value())
+    let odd = value::object_value([odd_a, odd_b])
+    expect_problems(odd, ["$[\"a[\\\"b\\\"]\"]: duplicate key"], "odd key path")
+
+    // Bytes outside 0..255 are reported per element; 0 and 255 are fine.
+    let bad_bytes = value::field("b", value::bytes_value([0, 256, 0 - 1]))
+    let bad_bytes_obj = value::object_value([bad_bytes])
+    expect_problems(bad_bytes_obj, ["$[\"b\"][1]: byte 256 is outside 0..255", "$[\"b\"][2]: byte -1 is outside 0..255"], "bad bytes")
+
+    // Non-finite floats are representable and reported.
+    let infinity = 1.0 / 0.0
+    let inf_entry = value::field("f", value::float_value(infinity))
+    let inf_obj = value::object_value([inf_entry])
+    expect_problems(inf_obj, ["$[\"f\"]: non-finite float inf"], "infinity")
+
+    let zero = 0.0
+    let nan = zero / zero
+    let nan_entry = value::field("n", value::float_value(nan))
+    let nan_obj = value::object_value([nan_entry])
+    expect_problems(nan_obj, ["$[\"n\"]: non-finite float NaN"], "NaN")
+
+    let neg_inf_entry = value::field("m", value::float_value(0.0 - infinity))
+    let neg_inf_obj = value::object_value([neg_inf_entry])
+    expect_problems(neg_inf_obj, ["$[\"m\"]: non-finite float -inf"], "negative infinity")
+
+    // Order is depth-first, pre-order, left to right.
+    let first_dup = value::field("z", value::null_value())
+    let second_dup = value::field("z", value::null_value())
+    let bad = value::field("a", value::bytes_value([300]))
+    let mixed = value::object_value([first_dup, second_dup, bad])
+    expect_problems(mixed, ["$[\"z\"]: duplicate key", "$[\"a\"][0]: byte 300 is outside 0..255"], "document order")
+
+    println("validate: ok")

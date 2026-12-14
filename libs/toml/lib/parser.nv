@@ -1,0 +1,998 @@
+//! Recursive-descent parser for a documented TOML subset.
+//!
+//! ## Supported
+//!
+//! - comments (`#` to end of line, outside strings);
+//! - bare keys (`A-Z a-z 0-9 _ -`) and basic quoted keys, dotted keys;
+//! - `[table]` and `[[array-of-tables]]` headers, nested and repeated (a
+//!   repeated table header is idempotent in this subset);
+//! - `key = value` entries, with the table context of the last header;
+//! - basic strings with the TOML escapes (`\" \\ \b \t \n \f \r \uXXXX`);
+//! - decimal integers (optional `+`/`-`), booleans, arrays (single-line,
+//!   nested, trailing comma allowed).
+//!
+//! ## Rejected with a named error
+//!
+//! - floats: `unsupported_float: ...` (the model has a `Float` kind, but this
+//!   subset keeps to the JSON-family integer rule);
+//! - inline tables: `unsupported_inline_table: ...`;
+//! - literal and multi-line strings, `\U` escapes and date/time values.
+//!
+//! Duplicate keys are errors. Entries after a header belong to that table,
+//! exactly as in TOML.
+
+import ascii
+import data_model::value as dm
+import parse_error
+
+/// One step of a document path: an object key, or (when `last` is true) the
+/// last element of the array of tables stored under that key.
+export struct TomlSegment:
+    key: String
+    last: Bool
+
+/// A parsed value and the char index just past it.
+export struct Parsed:
+    value: dm::Value
+    next: Int
+
+/// A decoded string and the char index just past it.
+export struct StringStep:
+    text: String
+    next: Int
+
+/// A dotted key and the char index just past it.
+export struct KeyStep:
+    segments: [String]
+    next: Int
+
+/// The document being built: the root object and the current table context.
+export struct Document:
+    root: dm::Value
+    context: [TomlSegment]
+
+// ── entry point ───────────────────────────────────────────────────────────
+
+/// Parse one complete TOML document into a `data_model::Value` object.
+export fn parse(text: String) -> Result<dm::Value, ParseError>:
+    let lines = split_lines(text)
+    let root = dm::object_value([])
+    var context: [TomlSegment] = []
+    let start = Document { root: root, context: context }
+    match parse_lines(lines, 0, start):
+        Ok(doc): Ok(doc.root)
+        Err(e): Err(e)
+
+/// INTERNAL - fold every line into the document, stopping at the first error.
+export fn parse_lines(lines: [String], index: Int, doc: Document) -> Result<Document, ParseError>:
+    if index >= lines.length:
+        Ok(doc)
+    else:
+        let line = lines[index]
+        match process_line(doc, line, index + 1):
+            Err(e): Err(e)
+            Ok(next): parse_lines(lines, index + 1, next)
+
+/// INTERNAL - split the text on `\n`, dropping a final empty line and the
+/// `\r` of CRLF input.
+export fn split_lines(text: String) -> [String]:
+    let end = ascii::char_count(text)
+    var lines: [String] = []
+    var current = ""
+    var i = 0
+    while i < end:
+        let c = text[i]
+        if c == '\n':
+            lines = list_append_builtin(lines, strip_cr(current))
+            current = ""
+        else:
+            current = current + "{c}"
+        i = i + 1
+    if current != "":
+        lines = list_append_builtin(lines, strip_cr(current))
+    lines
+
+/// INTERNAL - drop one trailing carriage return.
+export fn strip_cr(line: String) -> String:
+    let end = ascii::char_count(line)
+    if end > 0 && line[end - 1] == '\r':
+        ascii::slice_chars(line, 0, end - 1)
+    else:
+        line
+
+/// INTERNAL - the line with a trailing comment removed. `#` inside a basic
+/// string does not start a comment; escapes are honored there.
+export fn strip_comment(line: String) -> String:
+    let end = ascii::char_count(line)
+    var i = 0
+    var out = ""
+    var in_string = false
+    var escaped = false
+    var done = false
+    while i < end && !done:
+        let c = line[i]
+        if in_string:
+            out = out + "{c}"
+            if escaped:
+                escaped = false
+            else:
+                if c == '\\':
+                    escaped = true
+                else:
+                    if c == '"':
+                        in_string = false
+        else:
+            if c == '#':
+                done = true
+            else:
+                out = out + "{c}"
+                if c == '"':
+                    in_string = true
+        i = i + 1
+    out
+
+// ── lines ────────────────────────────────────────────────────────────────
+
+/// INTERNAL - parse one line: blank, table header, or key/value entry.
+export fn process_line(doc: Document, line: String, line_number: Int) -> Result<Document, ParseError>:
+    let content = strip_comment(line)
+    let end = ascii::char_count(content)
+    let first = ascii::skip_blanks(content, end, 0)
+    if first >= end:
+        Ok(doc)
+    else:
+        let c = content[first]
+        if c == '[':
+            process_header(doc, content, end, first, line_number)
+        else:
+            process_entry(doc, content, end, first, line_number)
+
+/// INTERNAL - `[table]` / `[[array-of-tables]]`.
+export fn process_header(doc: Document, content: String, end: Int, start: Int, line_number: Int) -> Result<Document, ParseError>:
+    var double = false
+    if start + 1 < end && content[start + 1] == '[':
+        double = true
+    var key_start = start + 1
+    if double:
+        key_start = start + 2
+    match parse_key_path(content, key_start, end):
+        Err(e): Err(with_line(e, line_number))
+        Ok(step):
+            let i = ascii::skip_blanks(content, end, step.next)
+            if i >= end || content[i] != ']':
+                Err(parse_error::parse_error(line_number, i, "expected `]` after table name"))
+            else:
+                if double:
+                    if i + 1 >= end || content[i + 1] != ']':
+                        Err(parse_error::parse_error(line_number, i, "expected `]]` after array-of-tables name"))
+                    else:
+                        finish_header(doc, step.segments, i + 2, end, line_number, true, content)
+                else:
+                    finish_header(doc, step.segments, i + 1, end, line_number, false, content)
+
+/// INTERNAL - reject trailing text and apply the header to the document.
+export fn finish_header(doc: Document, keys: [String], after: Int, end: Int, line_number: Int, is_array: Bool, content: String) -> Result<Document, ParseError>:
+    let rest = ascii::skip_blanks(content, end, after)
+    if rest != end:
+        Err(parse_error::parse_error(line_number, rest, "unexpected characters after table header"))
+    else:
+        if keys.length == 0:
+            Err(parse_error::parse_error(line_number, 0, "empty table name"))
+        else:
+            let path = to_segments(keys, is_array)
+            if is_array:
+                match append_table(doc.root, path):
+                    Err(e): Err(parse_error::parse_error(line_number, 0, e))
+                    Ok(root): Ok(Document { root: root, context: path })
+            else:
+                match ensure_table(doc.root, path):
+                    Err(e): Err(parse_error::parse_error(line_number, 0, e))
+                    Ok(root): Ok(Document { root: root, context: path })
+
+/// INTERNAL - `key = value`.
+export fn process_entry(doc: Document, content: String, end: Int, start: Int, line_number: Int) -> Result<Document, ParseError>:
+    match parse_key_path(content, start, end):
+        Err(e): Err(with_line(e, line_number))
+        Ok(step):
+            let i = ascii::skip_blanks(content, end, step.next)
+            if i >= end || content[i] != '=':
+                Err(parse_error::parse_error(line_number, i, "expected `=` after key"))
+            else:
+                let value_start = ascii::skip_blanks(content, end, i + 1)
+                match parse_value(content, value_start, end):
+                    Err(e): Err(with_line(e, line_number))
+                    Ok(parsed):
+                        let after = ascii::skip_blanks(content, end, parsed.next)
+                        if after != end:
+                            Err(parse_error::parse_error(line_number, after, "unexpected characters after value"))
+                        else:
+                            let key_path = to_segments(step.segments, false)
+                            let full = concat_paths(doc.context, key_path)
+                            match insert_at(doc.root, full, parsed.value):
+                                Err(e): Err(parse_error::parse_error(line_number, start, e))
+                                Ok(root): Ok(Document { root: root, context: doc.context })
+
+/// INTERNAL - fill a placeholder line into an error raised by a sub-parser.
+export fn with_line(error: ParseError, line: Int) -> ParseError:
+    ParseError { line: line, offset: error.offset, message: error.message }
+
+// ── keys ────────────────────────────────────────────────────────────────
+
+/// INTERNAL - a dotted key at `start`: bare or quoted segments separated by
+/// `.`, with blanks allowed around dots.
+export fn parse_key_path(text: String, start: Int, end: Int) -> Result<KeyStep, ParseError>:
+    var i = ascii::skip_blanks(text, end, start)
+    var segments: [String] = []
+    var done = false
+    var failed = false
+    var failure = parse_error::parse_error(0, start, "")
+    while !done && !failed:
+        if i >= end:
+            failed = true
+            failure = parse_error::parse_error(0, i, "expected a key")
+        else:
+            let c = text[i]
+            if c == '"':
+                match parse_basic_string(text, i, end):
+                    Err(e):
+                        failed = true
+                        failure = e
+                    Ok(step):
+                        segments = list_append_builtin(segments, step.text)
+                        i = ascii::skip_blanks(text, end, step.next)
+            else:
+                var key = ""
+                while i < end && ascii::is_bare_key_char(text[i]):
+                    key = key + "{text[i]}"
+                    i = i + 1
+                if key == "":
+                    failed = true
+                    failure = parse_error::parse_error(0, i, "expected a key")
+                else:
+                    segments = list_append_builtin(segments, key)
+                    i = ascii::skip_blanks(text, end, i)
+        if !failed:
+            if i < end && text[i] == '.':
+                i = ascii::skip_blanks(text, end, i + 1)
+            else:
+                done = true
+    if failed:
+        Err(failure)
+    else:
+        let step = KeyStep { segments: segments, next: i }
+        Ok(step)
+
+/// INTERNAL - turn key strings into path segments; only the final segment is
+/// marked `last` when `final_last` is set.
+export fn to_segments(keys: [String], final_last: Bool) -> [TomlSegment]:
+    var out: [TomlSegment] = []
+    var i = 0
+    while i < keys.length:
+        var last = false
+        if final_last && i == keys.length - 1:
+            last = true
+        let segment = TomlSegment { key: keys[i], last: last }
+        out = list_append_builtin(out, segment)
+        i = i + 1
+    out
+
+/// INTERNAL - the path without its first segment.
+export fn tail(path: [TomlSegment]) -> [TomlSegment]:
+    var out: [TomlSegment] = []
+    var i = 1
+    while i < path.length:
+        let segment = path[i]
+        out = list_append_builtin(out, segment)
+        i = i + 1
+    out
+
+/// INTERNAL - the path without its last segment.
+export fn drop_last(path: [TomlSegment]) -> [TomlSegment]:
+    var out: [TomlSegment] = []
+    var i = 0
+    while i < path.length - 1:
+        let segment = path[i]
+        out = list_append_builtin(out, segment)
+        i = i + 1
+    out
+
+/// INTERNAL - `a` followed by `b`.
+export fn concat_paths(a: [TomlSegment], b: [TomlSegment]) -> [TomlSegment]:
+    var out: [TomlSegment] = []
+    for segment in a:
+        out = list_append_builtin(out, segment)
+    for segment in b:
+        out = list_append_builtin(out, segment)
+    out
+
+// ── values ──────────────────────────────────────────────────────────────
+
+/// INTERNAL - bind a value and the next index into a `Parsed`.
+export fn finish(v: dm::Value, next: Int) -> Result<Parsed, ParseError>:
+    let parsed = Parsed { value: v, next: next }
+    Ok(parsed)
+
+/// INTERNAL - one value at or after `start`.
+export fn parse_value(text: String, start: Int, end: Int) -> Result<Parsed, ParseError>:
+    let i = ascii::skip_blanks(text, end, start)
+    if i >= end:
+        Err(parse_error::parse_error(0, i, "expected a value"))
+    else:
+        let c = text[i]
+        if c == '"':
+            if i + 2 < end && text[i + 1] == '"' && text[i + 2] == '"':
+                Err(parse_error::parse_error(0, i, "unsupported_multiline_string: multi-line strings are not supported"))
+            else:
+                match parse_basic_string(text, i, end):
+                    Err(e): Err(e)
+                    Ok(step): finish(dm::text_value(step.text), step.next)
+        else:
+            if c == '[':
+                parse_array(text, i, end)
+            else:
+                if c == '{':
+                    Err(parse_error::parse_error(0, i, "unsupported_inline_table: inline tables are not supported"))
+                else:
+                    if c == '\'':
+                        Err(parse_error::parse_error(0, i, "unsupported_literal_string: literal strings are not supported"))
+                    else:
+                        if c == 't':
+                            parse_true(text, i, end)
+                        else:
+                            if c == 'f':
+                                parse_false(text, i, end)
+                            else:
+                                if c == '+' || c == '-' || ascii::digit_value(c) >= 0:
+                                    parse_integer(text, i, end)
+                                else:
+                                    Err(parse_error::parse_error(0, i, "unexpected character"))
+
+/// INTERNAL - `true` at `start`.
+export fn parse_true(text: String, start: Int, end: Int) -> Result<Parsed, ParseError>:
+    match parse_literal(text, end, start, "true"):
+        Err(e): Err(e)
+        Ok(next): finish(dm::bool_value(true), next)
+
+/// INTERNAL - `false` at `start`.
+export fn parse_false(text: String, start: Int, end: Int) -> Result<Parsed, ParseError>:
+    match parse_literal(text, end, start, "false"):
+        Err(e): Err(e)
+        Ok(next): finish(dm::bool_value(false), next)
+
+/// INTERNAL - consume the ASCII `literal` at `start`, returning the next
+/// char index.
+export fn parse_literal(text: String, end: Int, start: Int, literal: String) -> Result<Int, ParseError>:
+    var i = 0
+    var failure = 0 - 1
+    while i < literal.length:
+        let at = start + i
+        if at >= end:
+            if failure < 0:
+                failure = at
+        else:
+            if text[at] != literal[i]:
+                if failure < 0:
+                    failure = at
+        i = i + 1
+    if failure >= 0:
+        Err(parse_error::parse_error(0, failure, "expected `" + literal + "`"))
+    else:
+        Ok(start + literal.length)
+
+/// INTERNAL - a decimal integer. Floats are a named error, and so are
+/// date/time-looking tails.
+export fn parse_integer(text: String, start: Int, end: Int) -> Result<Parsed, ParseError>:
+    var i = start
+    var negative = false
+    if text[i] == '-':
+        negative = true
+        i = i + 1
+    else:
+        if text[i] == '+':
+            i = i + 1
+    let digits_start = i
+    var acc = 0
+    var overflow = false
+    let floor = 0 - 922337203685477580
+    var leading_zero = false
+    if i < end && text[i] == '0':
+        i = i + 1
+        if i < end && ascii::digit_value(text[i]) >= 0:
+            leading_zero = true
+    else:
+        while i < end && ascii::digit_value(text[i]) >= 0:
+            let d = ascii::digit_value(text[i])
+            if acc < floor || acc == floor && d > 8:
+                overflow = true
+            else:
+                acc = acc * 10 - d
+            i = i + 1
+    let digits = i - digits_start
+    let minimum = 0 - 9223372036854775807 - 1
+    var float_tail = false
+    var date_tail = false
+    if i < end:
+        if text[i] == '.' || text[i] == 'e' || text[i] == 'E':
+            float_tail = true
+        else:
+            if text[i] == '-' || text[i] == ':':
+                date_tail = true
+    if leading_zero:
+        Err(parse_error::parse_error(0, i, "leading zero in integer"))
+    else:
+        if digits == 0:
+            Err(parse_error::parse_error(0, digits_start, "expected a digit"))
+        else:
+            if overflow || negative == false && acc == minimum:
+                Err(parse_error::parse_error(0, digits_start, "number out of range for Int"))
+            else:
+                if float_tail:
+                    Err(parse_error::parse_error(0, i, "unsupported_float: floating point numbers are not supported"))
+                else:
+                    if date_tail:
+                        Err(parse_error::parse_error(0, i, "unsupported_date_time: date and time values are not supported"))
+                    else:
+                        var result = 0 - acc
+                        if negative:
+                            result = acc
+                        finish(dm::int_value(result), i)
+
+/// INTERNAL - a single-line array at `start`, trailing comma allowed.
+export fn parse_array(text: String, start: Int, end: Int) -> Result<Parsed, ParseError>:
+    var i = ascii::skip_blanks(text, end, start + 1)
+    var items: [dm::Value] = []
+    var done = false
+    var failed = false
+    var fail_offset = start
+    var fail_message = ""
+    if i < end && text[i] == ']':
+        i = i + 1
+        done = true
+    while !done && !failed:
+        match parse_value(text, i, end):
+            Err(e):
+                failed = true
+                fail_offset = e.offset
+                fail_message = e.message
+            Ok(parsed):
+                items = list_append_builtin(items, parsed.value)
+                i = ascii::skip_blanks(text, end, parsed.next)
+                if i >= end:
+                    failed = true
+                    fail_offset = i
+                    fail_message = "unterminated array"
+                else:
+                    let c = text[i]
+                    if c == ',':
+                        i = ascii::skip_blanks(text, end, i + 1)
+                        if i < end && text[i] == ']':
+                            i = i + 1
+                            done = true
+                    else:
+                        if c == ']':
+                            i = i + 1
+                            done = true
+                        else:
+                            failed = true
+                            fail_offset = i
+                            fail_message = "expected `,` or `]` in array"
+    if failed:
+        Err(parse_error::parse_error(0, fail_offset, fail_message))
+    else:
+        finish(dm::array_value(items), i)
+
+// ── strings ─────────────────────────────────────────────────────────────
+
+/// INTERNAL - decode a basic string at `start` (which holds the opening
+/// quote). `\u` escapes above U+007F are rejected: the language has no code
+/// point to char conversion.
+export fn parse_basic_string(text: String, start: Int, end: Int) -> Result<StringStep, ParseError>:
+    var i = start + 1
+    var out = ""
+    var done = false
+    var failed = false
+    var failure = parse_error::parse_error(0, start, "")
+    while i < end && !done && !failed:
+        let c = text[i]
+        if c == '"':
+            done = true
+            i = i + 1
+        else:
+            if c == '\\':
+                if i + 1 >= end:
+                    failed = true
+                    failure = parse_error::parse_error(0, i, "unterminated escape sequence")
+                else:
+                    let e = text[i + 1]
+                    if e == '"':
+                        out = out + "\""
+                        i = i + 2
+                    else:
+                        if e == '\\':
+                            out = out + "\\"
+                            i = i + 2
+                        else:
+                            if e == 'b':
+                                out = out + "\u{8}"
+                                i = i + 2
+                            else:
+                                if e == 't':
+                                    out = out + "\t"
+                                    i = i + 2
+                                else:
+                                    if e == 'n':
+                                        out = out + "\n"
+                                        i = i + 2
+                                    else:
+                                        if e == 'f':
+                                            out = out + "\u{c}"
+                                            i = i + 2
+                                        else:
+                                            if e == 'r':
+                                                out = out + "\r"
+                                                i = i + 2
+                                            else:
+                                                if e == 'u':
+                                                    match parse_hex_escape(text, i + 1, end):
+                                                        Err(err):
+                                                            failed = true
+                                                            failure = err
+                                                        Ok(step):
+                                                            out = out + step.text
+                                                            i = step.next
+                                                else:
+                                                    if e == 'U':
+                                                        failed = true
+                                                        failure = parse_error::parse_error(0, i, "unsupported_unicode_escape: \\U escapes are not supported")
+                                                    else:
+                                                        failed = true
+                                                        failure = parse_error::parse_error(0, i, "unknown escape sequence")
+            else:
+                out = out + "{c}"
+                i = i + 1
+    if failed:
+        Err(failure)
+    else:
+        if !done:
+            Err(parse_error::parse_error(0, i, "unterminated string"))
+        else:
+            let step = StringStep { text: out, next: i }
+            Ok(step)
+
+/// INTERNAL - decode the four hex digits of a `\u` escape; `u_index` points
+/// at the `u`.
+export fn parse_hex_escape(text: String, u_index: Int, end: Int) -> Result<StringStep, ParseError>:
+    let digits_start = u_index + 1
+    if digits_start + 4 > end:
+        Err(parse_error::parse_error(0, u_index, "truncated unicode escape"))
+    else:
+        var code = 0
+        var bad = false
+        var bad_at = digits_start
+        var k = 0
+        while k < 4:
+            let at = digits_start + k
+            let d = ascii::hex_value(text[at])
+            if d < 0:
+                if !bad:
+                    bad = true
+                    bad_at = at
+            else:
+                code = code * 16 + d
+            k = k + 1
+        if bad:
+            Err(parse_error::parse_error(0, bad_at, "invalid hex digit in unicode escape"))
+        else:
+            if code > 127:
+                Err(parse_error::parse_error(0, u_index, "unicode escape above U+007F is not supported"))
+            else:
+                let ch = ascii::ascii_char(code)
+                let step = StringStep { text: "{ch}", next: digits_start + 4 }
+                Ok(step)
+
+// ── document paths ──────────────────────────────────────────────────────
+
+/// INTERNAL - true when `v` is an object. The argument is borrowed, so the
+/// caller keeps its value.
+export fn is_object_value(v: dm::Value) -> Bool:
+    match v:
+        Object(_): true
+        _: false
+
+/// INTERNAL - true when `v` is an array. The argument is borrowed.
+export fn is_array_value(v: dm::Value) -> Bool:
+    match v:
+        Array(_): true
+        _: false
+
+/// INTERNAL - navigate to `path`, creating missing tables. A path that
+/// reaches an array of tables descends into its last element.
+export fn ensure_table(value: dm::Value, path: [TomlSegment]) -> Result<dm::Value, String>:
+    if path.length == 0:
+        Ok(value)
+    else:
+        match value:
+            Array(items):
+                if items.length == 0:
+                    Err("array of tables is empty")
+                else:
+                    var out: [dm::Value] = []
+                    var i = 0
+                    while i < items.length:
+                        let item = items[i]
+                        if i == items.length - 1:
+                            match ensure_table(item, path):
+                                Ok(updated):
+                                    out = list_append_builtin(out, updated)
+                                Err(e):
+                                    return Err(e)
+                        else:
+                            out = list_append_builtin(out, item)
+                        i = i + 1
+                    Ok(dm::array_value(out))
+            _:
+                let segment = path[0]
+                let rest = tail(path)
+                if segment.last:
+                    ensure_last(value, segment.key, rest)
+                else:
+                    ensure_key(value, segment.key, rest)
+
+/// INTERNAL - ensure `value.key` is a table, then continue with `rest`.
+export fn ensure_key(value: dm::Value, key: String, rest: [TomlSegment]) -> Result<dm::Value, String>:
+    match value:
+        Object(fields):
+            var out: [dm::Field] = []
+            var found = false
+            var failed = false
+            var failure = ""
+            for entry in fields:
+                if entry.key == key:
+                    found = true
+                    var bad = false
+                    if rest.length == 0:
+                        var table_like = is_object_value(entry.value)
+                        if is_array_value(entry.value):
+                            table_like = true
+                        if !table_like:
+                            bad = true
+                    if bad:
+                        failed = true
+                        failure = "`" + key + "` is not a table"
+                    else:
+                        match ensure_table(entry.value, rest):
+                            Ok(updated):
+                                let kept = dm::field(entry.key, updated)
+                                out = list_append_builtin(out, kept)
+                            Err(e):
+                                failed = true
+                                failure = e
+                else:
+                    let kept = dm::field(entry.key, entry.value)
+                    out = list_append_builtin(out, kept)
+            if failed:
+                Err(failure)
+            else:
+                if found:
+                    Ok(dm::object_value(out))
+                else:
+                    let empty = dm::object_value([])
+                    match ensure_table(empty, rest):
+                        Ok(created):
+                            let entry = dm::field(key, created)
+                            out = list_append_builtin(out, entry)
+                            Ok(dm::object_value(out))
+                        Err(e): Err(e)
+        _: Err("expected a table for `" + key + "`")
+
+/// INTERNAL - descend into the last element of the array of tables at
+/// `value.key`, then ensure `rest` inside it.
+export fn ensure_last(value: dm::Value, key: String, rest: [TomlSegment]) -> Result<dm::Value, String>:
+    match value:
+        Object(fields):
+            var out: [dm::Field] = []
+            var found = false
+            var failed = false
+            var failure = ""
+            for entry in fields:
+                if entry.key == key:
+                    found = true
+                    match entry.value:
+                        Array(items):
+                            match ensure_array_last(items, rest):
+                                Ok(updated):
+                                    let kept = dm::field(entry.key, dm::array_value(updated))
+                                    out = list_append_builtin(out, kept)
+                                Err(e):
+                                    failed = true
+                                    failure = e
+                        _:
+                            failed = true
+                            failure = "`" + key + "` is not an array of tables"
+                else:
+                    let kept = dm::field(entry.key, entry.value)
+                    out = list_append_builtin(out, kept)
+            if failed:
+                Err(failure)
+            else:
+                if found:
+                    Ok(dm::object_value(out))
+                else:
+                    Err("missing array of tables `" + key + "`")
+        _: Err("expected a table for `" + key + "`")
+
+/// INTERNAL - ensure `rest` inside the last element of an array of tables.
+export fn ensure_array_last(items: [dm::Value], rest: [TomlSegment]) -> Result<[dm::Value], String>:
+    if items.length == 0:
+        Err("array of tables is empty")
+    else:
+        var out: [dm::Value] = []
+        var i = 0
+        while i < items.length:
+            let item = items[i]
+            if i == items.length - 1:
+                match ensure_table(item, rest):
+                    Ok(updated):
+                        out = list_append_builtin(out, updated)
+                    Err(e):
+                        return Err(e)
+            else:
+                out = list_append_builtin(out, item)
+            i = i + 1
+        Ok(out)
+
+/// INTERNAL - append a fresh table to the array of tables named by the last
+/// path segment.
+export fn append_table(value: dm::Value, path: [TomlSegment]) -> Result<dm::Value, String>:
+    if path.length == 0:
+        Err("empty table path")
+    else:
+        append_at(value, path)
+
+/// INTERNAL - walk `path`, descending into the last element of every array of
+/// tables met on the way, and append a fresh table at the final key.
+export fn append_at(value: dm::Value, path: [TomlSegment]) -> Result<dm::Value, String>:
+    if path.length == 1:
+        append_at_key(value, path[0].key)
+    else:
+        let segment = path[0]
+        let rest = tail(path)
+        match value:
+            Array(items):
+                append_array_last(items, path)
+            Object(fields):
+                var out: [dm::Field] = []
+                var found = false
+                var failed = false
+                var failure = ""
+                for entry in fields:
+                    if entry.key == segment.key:
+                        found = true
+                        match entry.value:
+                            Array(items):
+                                match append_array_last(items, rest):
+                                    Ok(updated):
+                                        let kept = dm::field(entry.key, dm::array_value(updated))
+                                        out = list_append_builtin(out, kept)
+                                    Err(e):
+                                        failed = true
+                                        failure = e
+                            _:
+                                match append_at(entry.value, rest):
+                                    Ok(updated):
+                                        let kept = dm::field(entry.key, updated)
+                                        out = list_append_builtin(out, kept)
+                                    Err(e):
+                                        failed = true
+                                        failure = e
+                    else:
+                        let kept = dm::field(entry.key, entry.value)
+                        out = list_append_builtin(out, kept)
+                if failed:
+                    Err(failure)
+                else:
+                    if found:
+                        Ok(dm::object_value(out))
+                    else:
+                        let empty = dm::object_value([])
+                        match append_at(empty, rest):
+                            Ok(created):
+                                let entry = dm::field(segment.key, created)
+                                out = list_append_builtin(out, entry)
+                                Ok(dm::object_value(out))
+                            Err(e): Err(e)
+            _: Err("expected a table for `" + segment.key + "`")
+
+/// INTERNAL - append inside the last element of an array of tables.
+export fn append_array_last(items: [dm::Value], path: [TomlSegment]) -> Result<[dm::Value], String>:
+    if items.length == 0:
+        Err("array of tables is empty")
+    else:
+        var out: [dm::Value] = []
+        var i = 0
+        while i < items.length:
+            let item = items[i]
+            if i == items.length - 1:
+                match append_at(item, path):
+                    Ok(updated):
+                        out = list_append_builtin(out, updated)
+                    Err(e):
+                        return Err(e)
+            else:
+                out = list_append_builtin(out, item)
+            i = i + 1
+        Ok(out)
+
+/// INTERNAL - append an empty object to `container.key`, creating the array
+/// when the key is new.
+export fn append_at_key(container: dm::Value, key: String) -> Result<dm::Value, String>:
+    match container:
+        Object(fields):
+            var out: [dm::Field] = []
+            var found = false
+            var failed = false
+            var failure = ""
+            for entry in fields:
+                if entry.key == key:
+                    found = true
+                    match entry.value:
+                        Array(items):
+                            let empty = dm::object_value([])
+                            let grown = list_append_builtin(items, empty)
+                            let entry_out = dm::field(entry.key, dm::array_value(grown))
+                            out = list_append_builtin(out, entry_out)
+                        _:
+                            failed = true
+                            failure = "`" + key + "` is not an array of tables"
+                else:
+                    let kept = dm::field(entry.key, entry.value)
+                    out = list_append_builtin(out, kept)
+            if failed:
+                Err(failure)
+            else:
+                if found:
+                    Ok(dm::object_value(out))
+                else:
+                    var items: [dm::Value] = []
+                    let empty = dm::object_value([])
+                    items = list_append_builtin(items, empty)
+                    let entry = dm::field(key, dm::array_value(items))
+                    out = list_append_builtin(out, entry)
+                    Ok(dm::object_value(out))
+        _: Err("expected a table for `" + key + "`")
+
+/// INTERNAL - set a leaf value at `path`; an existing leaf is a duplicate.
+/// A path that reaches an array of tables descends into its last element.
+export fn insert_at(value: dm::Value, path: [TomlSegment], new_value: dm::Value) -> Result<dm::Value, String>:
+    if path.length == 0:
+        Ok(new_value)
+    else:
+        match value:
+            Array(items):
+                if items.length == 0:
+                    Err("array of tables is empty")
+                else:
+                    var out: [dm::Value] = []
+                    var i = 0
+                    while i < items.length:
+                        let item = items[i]
+                        if i == items.length - 1:
+                            match insert_at(item, path, new_value):
+                                Ok(updated):
+                                    out = list_append_builtin(out, updated)
+                                Err(e):
+                                    return Err(e)
+                        else:
+                            out = list_append_builtin(out, item)
+                        i = i + 1
+                    Ok(dm::array_value(out))
+            _:
+                let segment = path[0]
+                let rest = tail(path)
+                if segment.last:
+                    insert_last(value, segment.key, rest, new_value)
+                else:
+                    insert_key(value, segment.key, rest, new_value)
+
+/// INTERNAL - set `value.key` (or a path below it) to `new_value`.
+export fn insert_key(value: dm::Value, key: String, rest: [TomlSegment], new_value: dm::Value) -> Result<dm::Value, String>:
+    match value:
+        Object(fields):
+            var out: [dm::Field] = []
+            var found = false
+            var duplicate = false
+            var failed = false
+            var failure = ""
+            for entry in fields:
+                if entry.key == key:
+                    if found:
+                        duplicate = true
+                        out = list_append_builtin(out, entry)
+                    else:
+                        found = true
+                        if rest.length == 0:
+                            duplicate = true
+                            out = list_append_builtin(out, entry)
+                        else:
+                            match insert_at(entry.value, rest, new_value):
+                                Ok(updated):
+                                    let kept = dm::field(entry.key, updated)
+                                    out = list_append_builtin(out, kept)
+                                Err(e):
+                                    failed = true
+                                    failure = e
+                else:
+                    out = list_append_builtin(out, entry)
+            if failed:
+                Err(failure)
+            else:
+                if duplicate:
+                    Err("duplicate_key: `" + key + "` is defined twice")
+                else:
+                    if found:
+                        Ok(dm::object_value(out))
+                    else:
+                        let empty = dm::object_value([])
+                        match insert_at(empty, rest, new_value):
+                            Ok(created):
+                                let entry = dm::field(key, created)
+                                out = list_append_builtin(out, entry)
+                                Ok(dm::object_value(out))
+                            Err(e): Err(e)
+        _: Err("expected a table while setting `" + key + "`")
+
+/// INTERNAL - set a leaf inside the last element of the array of tables at
+/// `value.key`.
+export fn insert_last(value: dm::Value, key: String, rest: [TomlSegment], new_value: dm::Value) -> Result<dm::Value, String>:
+    match value:
+        Object(fields):
+            var out: [dm::Field] = []
+            var found = false
+            var failed = false
+            var failure = ""
+            for entry in fields:
+                if entry.key == key:
+                    found = true
+                    match entry.value:
+                        Array(items):
+                            match insert_array_last(items, rest, new_value):
+                                Ok(updated):
+                                    let kept = dm::field(entry.key, dm::array_value(updated))
+                                    out = list_append_builtin(out, kept)
+                                Err(e):
+                                    failed = true
+                                    failure = e
+                        _:
+                            failed = true
+                            failure = "`" + key + "` is not an array of tables"
+                else:
+                    let kept = dm::field(entry.key, entry.value)
+                    out = list_append_builtin(out, kept)
+            if failed:
+                Err(failure)
+            else:
+                if found:
+                    Ok(dm::object_value(out))
+                else:
+                    Err("missing array of tables `" + key + "`")
+        _: Err("expected a table for `" + key + "`")
+
+/// INTERNAL - set a leaf inside the last element of an array of tables.
+export fn insert_array_last(items: [dm::Value], rest: [TomlSegment], new_value: dm::Value) -> Result<[dm::Value], String>:
+    if items.length == 0:
+        Err("array of tables is empty")
+    else:
+        var out: [dm::Value] = []
+        var i = 0
+        while i < items.length:
+            let item = items[i]
+            if i == items.length - 1:
+                match insert_at(item, rest, new_value):
+                    Ok(updated):
+                        out = list_append_builtin(out, updated)
+                    Err(e):
+                        return Err(e)
+            else:
+                out = list_append_builtin(out, item)
+            i = i + 1
+        Ok(out)

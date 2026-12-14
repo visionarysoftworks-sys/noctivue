@@ -1,0 +1,70 @@
+//! Deep merge: object fields merge recursively, everything else replaces,
+//! and field order stays predictable.
+
+import inspect
+import merge
+import value
+
+fn expect_merge(base: value::Value, overrides: value::Value, wanted: String, label: String):
+    let merged = merge::merge(base, overrides)
+    let rendered = inspect::render_debug(merged)
+    assert(rendered == wanted, label + ": expected `" + wanted + "`, got `" + rendered + "`")
+
+fn main():
+    // A scalar override replaces an object.
+    let a1 = value::field("a", value::int_value(1))
+    let obj = value::object_value([a1])
+    expect_merge(obj, value::int_value(2), "int(2)", "scalar replaces object")
+
+    // An object override replaces a scalar.
+    let a2 = value::field("a", value::int_value(1))
+    let obj2 = value::object_value([a2])
+    expect_merge(value::int_value(2), obj2, "\{\"a\": int(1)\}", "object replaces scalar")
+
+    // Deep merge keeps base order, merges shared keys, appends new ones.
+    let bx = value::field("x", value::int_value(1))
+    let by = value::field("y", value::int_value(2))
+    let base_a = value::field("a", value::object_value([bx, by]))
+    let base_b = value::field("b", value::int_value(1))
+    let base = value::object_value([base_a, base_b])
+    let oy = value::field("y", value::int_value(3))
+    let oz = value::field("z", value::int_value(4))
+    let over_a = value::field("a", value::object_value([oy, oz]))
+    let over_c = value::field("c", value::int_value(5))
+    let over = value::object_value([over_a, over_c])
+    expect_merge(base, over, "\{\"a\": \{\"x\": int(1), \"y\": int(3), \"z\": int(4)\}, \"b\": int(1), \"c\": int(5)\}", "deep merge")
+
+    // Arrays are replaced whole, not merged element by element.
+    let arr_base_a = value::field("a", value::array_value([value::int_value(1), value::int_value(2)]))
+    let arr_base = value::object_value([arr_base_a])
+    let arr_over_a = value::field("a", value::array_value([value::int_value(3)]))
+    let arr_over = value::object_value([arr_over_a])
+    expect_merge(arr_base, arr_over, "\{\"a\": [int(3)]\}", "array replaced")
+
+    // Null is an ordinary override value: it replaces, it does not delete.
+    let n1 = value::field("a", value::int_value(1))
+    let null_base = value::object_value([n1])
+    expect_merge(null_base, value::null_value(), "null", "null replaces")
+
+    // An empty override object leaves the base unchanged.
+    let k1 = value::field("k", value::int_value(1))
+    let keep = value::object_value([k1])
+    let empty_fields: [value::Field] = []
+    expect_merge(keep, value::object_value(empty_fields), "\{\"k\": int(1)\}", "empty overrides")
+
+    // A new key whose value is an object is inserted whole.
+    let plain = value::field("a", value::int_value(1))
+    let plain_obj = value::object_value([plain])
+    let fresh_entry = value::field("n", value::int_value(9))
+    let fresh = value::object_value([fresh_entry])
+    expect_merge(plain_obj, fresh, "\{\"a\": int(1), \"n\": int(9)\}", "new key appended")
+
+    // Duplicate base keys: only the first occurrence is merged.
+    let d1 = value::field("a", value::int_value(1))
+    let d2 = value::field("a", value::int_value(2))
+    let dup_base = value::object_value([d1, d2])
+    let d_over = value::field("a", value::int_value(9))
+    let dup_over = value::object_value([d_over])
+    expect_merge(dup_base, dup_over, "\{\"a\": int(9), \"a\": int(2)\}", "first duplicate merged")
+
+    println("merge: ok")

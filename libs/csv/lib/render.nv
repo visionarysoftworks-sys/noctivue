@@ -1,0 +1,59 @@
+//! RFC 4180 CSV renderer.
+//!
+//! Records are emitted with CRLF line endings and every record ends with
+//! one, so `render(parse(text))` is canonical text: a field is quoted only
+//! when it must be (it contains a comma, a quote, CR or LF).
+//!
+//! A one-field record whose field is empty renders as an empty line, which
+//! the parser reads back as one empty field - the round trip is exact.
+
+import table
+
+/// True when `field` cannot be written unquoted.
+fn needs_quote(field: String) -> Bool:
+    var quote = false
+    for c in field:
+        if c == ',' || c == '"' || c == '\r' || c == '\n':
+            quote = true
+    quote
+
+/// One field, quoted and escaped when needed.
+export fn render_field(field: String) -> String:
+    if needs_quote(field):
+        var out = "\""
+        for c in field:
+            if c == '"':
+                out = out + "\"\""
+            else:
+                out = out + "{c}"
+        out + "\""
+    else:
+        field
+
+/// One record without a line ending: fields joined by commas.
+export fn render_row(fields: [String]) -> String:
+    var out = ""
+    var position = 0
+    for field in fields:
+        if position > 0:
+            out = out + ","
+        out = out + render_field(field)
+        position = position + 1
+    out
+
+/// Records, each followed by CRLF.
+export fn render_rows(rows: [[String]]) -> String:
+    var out = ""
+    for row in rows:
+        out = out + render_row(row) + "\r\n"
+    out
+
+/// A table: the header record, then the data records, each followed by CRLF.
+///
+/// An entirely empty table renders as empty text; a table with at least one
+/// record always ends with CRLF.
+export fn render(value: table::Table) -> String:
+    if value.header.length == 0 && value.rows.length == 0:
+        ""
+    else:
+        render_row(value.header) + "\r\n" + render_rows(value.rows)

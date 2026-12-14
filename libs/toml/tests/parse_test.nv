@@ -1,0 +1,109 @@
+//! Parser: documents that parse, and every rejected form with its code.
+
+import parse_error
+import parser
+import render
+
+fn expect_ok(input: String, expected: String, label: String):
+    match parser::parse(input):
+        Ok(doc):
+            match render::render(doc):
+                Ok(text):
+                    assert(text == expected, label + ": expected `" + expected + "`, got `" + text + "`")
+                Err(e):
+                    panic(label + ": render error: " + e)
+        Err(e):
+            panic(label + ": unexpected parse error: " + parse_error::describe(e))
+
+fn expect_error(input: String, code: String, label: String):
+    match parser::parse(input):
+        Ok(_):
+            panic(label + ": expected an error")
+        Err(e):
+            let actual = parse_error::error_code(e)
+            assert(actual == code, label + ": expected code `" + code + "`, got `" + actual + "` (" + e.message + ")")
+
+fn main():
+    // Scalars.
+    expect_ok("a = 1", "a = 1\n", "int")
+    expect_ok("a = +7", "a = 7\n", "plus int")
+    expect_ok("a = -7", "a = -7\n", "negative int")
+    expect_ok("a = 0", "a = 0\n", "zero")
+    expect_ok("a = 9223372036854775807", "a = 9223372036854775807\n", "max int")
+    expect_ok("a = -9223372036854775808", "a = -9223372036854775808\n", "min int")
+    expect_ok("a = true\nb = false", "a = true\nb = false\n", "booleans")
+
+    // Strings and escapes.
+    expect_ok("a = \"hello\"", "a = \"hello\"\n", "string")
+    expect_ok("a = \"tab\\there\"", "a = \"tab\\there\"\n", "tab escape")
+    expect_ok("a = \"line\\nbreak\"", "a = \"line\\nbreak\"\n", "newline escape")
+    expect_ok("a = \"quote\\\"inside\"", "a = \"quote\\\"inside\"\n", "quote escape")
+    expect_ok("a = \"back\\\\slash\"", "a = \"back\\\\slash\"\n", "backslash escape")
+    expect_ok("a = \"\\u0041\"", "a = \"A\"\n", "unicode escape")
+
+    // Comments and whitespace.
+    expect_ok("# leading\na = 1 # trailing", "a = 1\n", "comments")
+    expect_ok("  a  =  1  ", "a = 1\n", "blanks around tokens")
+    expect_ok("a = \"not # a comment\"", "a = \"not # a comment\"\n", "hash in string")
+
+    // Arrays.
+    expect_ok("a = []", "a = []\n", "empty array")
+    expect_ok("a = [1, 2, 3]", "a = [1, 2, 3]\n", "int array")
+    expect_ok("a = [1, 2, 3,]", "a = [1, 2, 3]\n", "trailing comma")
+    expect_ok("a = [[1], [2, [3]]]", "a = [[1], [2, [3]]]\n", "nested arrays")
+    expect_ok("a = [\"x\", true]", "a = [\"x\", true]\n", "mixed array")
+
+    // Dotted keys.
+    expect_ok("a.b.c = 1", "[a]\n[a.b]\nc = 1\n", "dotted key")
+    expect_ok("a.b = 1\na.c = 2", "[a]\nb = 1\nc = 2\n", "dotted siblings")
+
+    // Tables.
+    expect_ok("[server]", "[server]\n", "empty table")
+    expect_ok("[server]\nhost = \"localhost\"\nport = 8080", "[server]\nhost = \"localhost\"\nport = 8080\n", "table entries")
+    expect_ok("[a]\nx = 1\n[a.b]\ny = 2", "[a]\nx = 1\n[a.b]\ny = 2\n", "nested table")
+
+    // Arrays of tables.
+    expect_ok("[[p]]\nname = \"hammer\"\n[[p]]\nname = \"nail\"", "[[p]]\nname = \"hammer\"\n[[p]]\nname = \"nail\"\n", "array of tables")
+    expect_ok("[[f]]\nname = \"apple\"\n[f.physical]\ncolor = \"red\"", "[[f]]\nname = \"apple\"\n[f.physical]\ncolor = \"red\"\n", "table inside array element")
+
+    // Quoted keys.
+    expect_ok("\"a b\" = 1", "\"a b\" = 1\n", "quoted key")
+    expect_ok("\"a.b\" = 1", "\"a.b\" = 1\n", "quoted dot key")
+
+    // Rejections, by named code.
+    expect_error("a = 1.5", "unsupported_float", "float")
+    expect_error("a = 1e3", "unsupported_float", "exponent")
+    expect_error("a = 2024-01-01", "unsupported_date_time", "date")
+    expect_error("a = \{ b = 1 \}", "unsupported_inline_table", "inline table")
+    expect_error("a = 'x'", "unsupported_literal_string", "literal string")
+    expect_error("a = \"\"\"x\"\"\"", "unsupported_multiline_string", "multiline string")
+    expect_error("a = \"\\U00000041\"", "unsupported_unicode_escape", "uppercase U escape")
+    expect_error("a = 1\na = 2", "duplicate_key", "duplicate key")
+    expect_error("[a]\nb = 1\nb = 2", "duplicate_key", "duplicate table key")
+    expect_error("a = [1, 2", "unterminated array", "unterminated array")
+    expect_error("a = ", "expected a value", "missing value")
+    expect_error("a 1", "expected `=` after key", "missing equals")
+    expect_error("[]", "expected a key", "empty table name")
+    expect_error("[a", "expected `]` after table name", "unterminated header")
+    expect_error("[[a]", "expected `]]` after array-of-tables name", "unterminated array header")
+    expect_error("a = 1 b = 2", "unexpected characters after value", "trailing text")
+    expect_error("a = 9223372036854775808", "number out of range for Int", "positive overflow")
+    expect_error("a = -9223372036854775809", "number out of range for Int", "negative overflow")
+    expect_error("a = 01", "leading zero in integer", "leading zero")
+    expect_error("a = \"x\\q\"", "unknown escape sequence", "unknown escape")
+    expect_error("a = \"x", "unterminated string", "unterminated string")
+    expect_error("a = \"\\u12\"", "truncated unicode escape", "truncated escape")
+    expect_error("a = \"\\u0080\"", "unicode escape above U+007F is not supported", "non-ASCII escape")
+    expect_error("a = \"\\uZZZZ\"", "invalid hex digit in unicode escape", "bad hex")
+    expect_error("a = x", "unexpected character", "bare word value")
+    expect_error("[a.b]\nx = 1\n[a]\nb = 2", "duplicate_key", "table over a leaf")
+
+    // Error positions: line is 1-based, offset is 0-based in the line.
+    match parser::parse("a = 1\nb = ?\n"):
+        Ok(_): panic("position: expected an error")
+        Err(e):
+            assert(e.line == 2, "position: line 2")
+            assert(e.offset == 4, "position: offset 4")
+            assert(parse_error::describe(e).length > 0, "position: described")
+
+    println("parse: ok")

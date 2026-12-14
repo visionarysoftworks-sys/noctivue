@@ -1,0 +1,89 @@
+//! Schema constructors, builders, `describe` and `type_matches`.
+//!
+//! Schemas are move-only: every assertion builds the schema it needs.
+
+import json::value
+import schema
+
+fn unwrap(result: Result<schema::Schema, String>) -> schema::Schema:
+    match result:
+        Ok(s): s
+        Err(message): panic("unexpected schema error: " + message)
+
+fn main():
+    // The blank schema.
+    let blank = schema::empty()
+    assert(schema::describe(blank) == "\{\}", "blank describe")
+
+    // Type names: known and unknown.
+    assert(schema::is_type_name("string"), "string is a type")
+    assert(schema::is_type_name("integer"), "integer is a type")
+    assert(!schema::is_type_name("blob"), "blob is not a type")
+
+    let typed = unwrap(schema::of_type("string"))
+    assert(schema::describe(typed) == "\{type: string\}", "type describe")
+
+    match schema::with_type(schema::empty(), "bogus"):
+        Ok(_): panic("with_type accepted an unknown name")
+        Err(message): assert(message == "unknown type `bogus`", "with_type error")
+
+    let many = schema::with_types(schema::empty(), ["string", "null"])
+    assert(schema::describe(many) == "\{type: string|null\}", "type list describe")
+
+    // kind acceptance.
+    assert(schema::kind_accepts("bool", "boolean"), "bool is boolean")
+    assert(schema::kind_accepts("number", "integer"), "number is integer")
+    assert(!schema::kind_accepts("string", "number"), "string is not number")
+    assert(!schema::kind_accepts("bool", "bool"), "bool is not a schema type name")
+    let accepted = ["string", "null"]
+    assert(schema::kind_accepts_list(accepted, "null"), "list accepts null")
+    assert(!schema::kind_accepts_list(accepted, "number"), "list rejects number")
+
+    // type_matches over every JSON kind.
+    assert(schema::type_matches(value::null_value(), "null"), "null matches")
+    assert(schema::type_matches(value::bool_value(true), "boolean"), "bool matches")
+    assert(schema::type_matches(value::number_value(3), "number"), "number matches")
+    assert(schema::type_matches(value::number_value(3), "integer"), "integer matches")
+    assert(schema::type_matches(value::string_value("x"), "string"), "string matches")
+    let no_items: [value::Value] = []
+    assert(schema::type_matches(value::array(no_items), "array"), "array matches")
+    let no_fields: [value::Field] = []
+    assert(schema::type_matches(value::object(no_fields), "object"), "object matches")
+    assert(!schema::type_matches(value::number_value(3), "string"), "number is not string")
+    assert(!schema::type_matches(value::null_value(), "unknown"), "unknown name matches nothing")
+
+    // Builders compose and replace.
+    let required = schema::with_required(schema::empty(), "name")
+    assert(schema::describe(required) == "\{required: [name]\}", "required describe")
+    let twice = schema::with_required(required, "age")
+    assert(schema::describe(twice) == "\{required: [name, age]\}", "required appends")
+
+    let child = unwrap(schema::of_type("string"))
+    let parent = schema::with_property(schema::empty(), "name", child)
+    assert(schema::describe(parent) == "\{properties: [name: \{type: string\}]\}", "property describe")
+    let replacement = unwrap(schema::of_type("number"))
+    let replaced = schema::with_property(parent, "name", replacement)
+    assert(schema::describe(replaced) == "\{properties: [name: \{type: number\}]\}", "property replaces")
+
+    let item = unwrap(schema::of_type("number"))
+    let list = schema::with_items(schema::empty(), item)
+    assert(schema::describe(list) == "\{items: \{type: number\}\}", "items describe")
+
+    let bounded = schema::with_minimum(schema::empty(), 1)
+    let bounded2 = schema::with_maximum(bounded, 9)
+    let bounded3 = schema::with_min_length(bounded2, 2)
+    let bounded4 = schema::with_max_length(bounded3, 5)
+    let bounded5 = schema::with_min_items(bounded4, 1)
+    let bounded6 = schema::with_max_items(bounded5, 4)
+    assert(
+        schema::describe(bounded6) == "\{minimum: 1, maximum: 9, min_length: 2, max_length: 5, min_items: 1, max_items: 4\}",
+        "bounds describe"
+    )
+
+    let with_enum = schema::with_enum_value(schema::empty(), value::number_value(1))
+    assert(schema::describe(with_enum) == "\{enum: [1]\}", "enum describe")
+
+    let prop = schema::property("id", unwrap(schema::of_type("number")))
+    let from_props = schema::with_properties(schema::empty(), [prop])
+    assert(schema::describe(from_props) == "\{properties: [id: \{type: number\}]\}", "properties describe")
+    println("schema: ok")

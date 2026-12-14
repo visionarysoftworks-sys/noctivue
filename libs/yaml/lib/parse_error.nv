@@ -1,0 +1,58 @@
+//! The YAML parse error: where the parser stopped and why.
+//!
+//! `line` and `column` are both 1-based. Columns count CHARACTERS, because
+//! `text[i]` indexes chars.
+
+/// A failed parse: the 1-based line and column, and a human-readable reason.
+export struct ParseError:
+    line: Int
+    column: Int
+    message: String
+
+/// Build an error. Positions are not validated: the parser reports what it
+/// actually reached.
+export fn parse_error(line: Int, column: Int, message: String) -> ParseError:
+    ParseError { line: line, column: column, message: message }
+
+/// One-line rendering:
+/// `YAML parse error at line 2, column 5: expected a value`.
+export fn describe(error: ParseError) -> String:
+    "YAML parse error at line {error.line}, column {error.column}: {error.message}"
+
+/// The named code at the start of a message, before the first `:`
+/// (`unsupported_anchor: ...` -> `unsupported_anchor`). A message without a
+/// colon is returned whole, so every error has a code.
+export fn error_code(error: ParseError) -> String:
+    var out = ""
+    var done = false
+    for c in error.message:
+        if !done:
+            if c == ':':
+                done = true
+            else:
+                out = out + "{c}"
+    out
+
+/// The unsupported YAML feature an error names, if any: `anchor`, `alias`,
+/// `tag`, `flow_style`, `folded_scalar`, `multiline_plain` or `directive`.
+export fn unsupported_kind(error: ParseError) -> Option<String>:
+    let code = error_code(error)
+    if code == "unsupported_anchor":
+        Some("anchor")
+    else:
+        if code == "unsupported_alias":
+            Some("alias")
+        else:
+            if code == "unsupported_tag":
+                Some("tag")
+            else:
+                if code == "unsupported_flow_style":
+                    Some("flow_style")
+                else:
+                    if code == "unsupported_folded_scalar":
+                        Some("folded_scalar")
+                    else:
+                        if code == "unsupported_directive":
+                            Some("directive")
+                        else:
+                            None

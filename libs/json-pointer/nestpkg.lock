@@ -1,0 +1,8 @@
+lock_version: 1
+packages:
+    json:
+        version: 0.0.1
+        source: registry
+        content: sha256:4ad8008014ca5ef900828dad62a18cd2e5132bcedc531d6062363891b765ecf5
+        tier: native
+        signed_by: noctivue-publisher-2026

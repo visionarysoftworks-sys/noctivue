@@ -1,0 +1,17 @@
+//! TSV parse errors: which line failed and why.
+//!
+//! Lines are 1-based and count physical lines in the source text.
+
+/// A failed TSV operation: the 1-based line and a human-readable reason.
+export struct TsvError:
+    line: Int
+    message: String
+
+/// Build an error. The line is not validated: callers report where they
+/// actually stopped.
+export fn tsv_error(line: Int, message: String) -> TsvError:
+    TsvError { line: line, message: message }
+
+/// One-line rendering: `TSV error at line 3: unknown escape`.
+export fn describe(error: TsvError) -> String:
+    "TSV error at line {error.line}: {error.message}"

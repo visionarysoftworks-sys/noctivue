@@ -1,0 +1,38 @@
+//! ASCII helpers for text conversion.
+//!
+//! Noctivue has no `Char -> Int` conversion, so the code of a char is
+//! recovered by scanning [`ascii_table`], which holds exactly one char per
+//! ASCII code point in order. The table is written with `\u{...}` escapes,
+//! resolved by the lexer at compile time.
+//!
+//! CBOR text strings are UTF-8, but this language cannot construct a char
+//! above U+007F from a byte, so the codec accepts ASCII text only and names
+//! every non-ASCII byte with its offset. This module is exported only
+//! because the linker drops private items of dependency files; import the
+//! `cbor` barrel instead.
+
+/// The 128 ASCII chars in code point order.
+export fn ascii_table() -> String:
+    "\u{0}\u{1}\u{2}\u{3}\u{4}\u{5}\u{6}\u{7}\u{8}\u{9}\u{a}\u{b}\u{c}\u{d}\u{e}\u{f}\u{10}\u{11}\u{12}\u{13}\u{14}\u{15}\u{16}\u{17}\u{18}\u{19}\u{1a}\u{1b}\u{1c}\u{1d}\u{1e}\u{1f} !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz\{|\}~\u{7f}"
+
+/// The ASCII code of `c` (`0..=127`), or -1 when `c` is not ASCII.
+export fn ascii_code(c: Char) -> Int:
+    let table = ascii_table()
+    var code = 0 - 1
+    var i = 0
+    for t in table:
+        if t == c:
+            code = i
+        i = i + 1
+    code
+
+/// The char for an ASCII `code`.
+///
+/// The range is not validated here: callers that decode bytes check
+/// `0 <= code <= 127` first. An out-of-range code yields `'?'`.
+export fn ascii_char(code: Int) -> Char:
+    let table = ascii_table()
+    if code < 0 || code > 127:
+        '?'
+    else:
+        table[code]

@@ -1,0 +1,44 @@
+//! Renderer: escaping, attribute quoting, self-closing shapes, and round
+//! trips.
+
+import error
+import node
+import parser
+import render
+
+fn parsed(input: String) -> node::Document:
+    match parser::parse(input):
+        Err(e):
+            panic("unexpected parse error: " + error::describe(e))
+        Ok(doc):
+            doc
+
+fn main():
+    // Text escapes &, < and >.
+    let doc = parsed("<a>&amp;&lt;&gt;</a>")
+    let text = render::render(doc)
+    assert(text == "<a>&amp;&lt;&gt;</a>", "text escapes")
+
+    // Attribute values also escape the double quote.
+    let doc2 = parsed("<a x='&quot;' y=\"&amp;\"/>")
+    let text2 = render::render(doc2)
+    assert(text2 == "<a x=\"&quot;\" y=\"&amp;\"/>", "attribute escapes")
+
+    // A hand-built node renders with its stored order.
+    let pair = ["k", "v"]
+    let built = node::make_element("e", [pair], [], "body")
+    assert(render::render_node(built) == "<e k=\"v\">body</e>", "hand-built element")
+    let empty = node::make_node("e")
+    assert(render::render_node(empty) == "<e/>", "hand-built empty")
+
+    // Round trip: parse, render, parse again, render again.
+    let source = "<p id=\"1\">hello <b>bold</b> tail<!-- gone--></p>"
+    let first = render::render(parsed(source))
+    let second = render::render(parsed(first))
+    assert(first == second, "round trip is stable")
+    println("rendered: " + first)
+
+    // CDATA content is escaped on the way out, so it parses as ordinary text.
+    let cdata = render::render(parsed("<a><![CDATA[<raw>]]></a>"))
+    assert(cdata == "<a>&lt;raw&gt;</a>", "cdata renders escaped")
+    println("render: ok")

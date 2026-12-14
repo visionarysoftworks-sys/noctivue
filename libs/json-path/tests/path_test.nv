@@ -1,0 +1,81 @@
+//! Friendly path grammar: segments, indexes, wildcards, rendering and
+//! offset-bearing errors.
+
+import path
+
+fn expect_tokens(text: String, wanted: [String], label: String):
+    match path::parse_path(text):
+        Ok(parsed):
+            assert(path::tokens(parsed) == wanted, label + ": unexpected tokens for `" + text + "`")
+        Err(e):
+            panic(label + ": `" + text + "` failed to parse: " + e)
+
+fn expect_error(text: String, wanted: String, label: String):
+    match path::parse_path(text):
+        Ok(_):
+            panic(label + ": `" + text + "` should not parse")
+        Err(e):
+            assert(e == wanted, label + ": expected `" + wanted + "`, got `" + e + "`")
+
+fn expect_render(text: String, wanted: String, label: String):
+    match path::parse_path(text):
+        Ok(parsed):
+            assert(path::render(parsed) == wanted, label + ": expected `" + wanted + "` for `" + text + "`")
+        Err(e):
+            panic(label + ": `" + text + "` failed to parse: " + e)
+
+fn main():
+    // The root path.
+    let empty = path::root()
+    assert(path::tokens(empty) == [], "root has no tokens")
+    let empty_again = path::root()
+    assert(path::render(empty_again) == "", "root renders empty")
+
+    // Field segments, indexes, chains and wildcards.
+    expect_tokens("", [], "empty is root")
+    expect_tokens("a", ["a"], "one field")
+    expect_tokens("a.b", ["a", "b"], "two fields")
+    expect_tokens("a[0].c", ["a", "0", "c"], "field, index, field")
+    expect_tokens("[0]", ["0"], "index at the root")
+    expect_tokens("a[0][1]", ["a", "0", "1"], "chained indexes")
+    expect_tokens("a.*.b", ["a", "*", "b"], "star segment")
+    expect_tokens("a[*]", ["a", "*"], "star index")
+    expect_tokens("*", ["*"], "star at the root")
+    expect_tokens("a b", ["a b"], "spaces are part of a field")
+    expect_tokens("é.名", ["é", "名"], "non-ASCII fields")
+
+    // Errors name the offset.
+    expect_error(".a", "empty segment at offset 0", "leading dot")
+    expect_error("a.", "empty segment at offset 2", "trailing dot")
+    expect_error("a..b", "expected field name at offset 2", "double dot")
+    expect_error("a.[0]", "expected field name at offset 2", "bracket after dot")
+    expect_error("a[0", "unclosed '[' at offset 1", "unclosed bracket")
+    expect_error("a[x]", "invalid array index 'x' at offset 1", "non-digit index")
+    expect_error("a[]", "invalid array index '' at offset 1", "empty index")
+    expect_error("a[01]", "invalid array index '01' at offset 1", "leading zero")
+    expect_error("a[0]b", "expected '.' or '[' at offset 4", "glued field")
+    expect_error("a]", "unexpected ']' at offset 1", "closing bracket")
+    expect_error("]a", "unexpected ']' at offset 0", "leading closing bracket")
+    expect_error("a[é]", "invalid array index 'é' at offset 1", "non-ASCII index")
+
+    // Rendering: exact where the grammar is unambiguous, canonical otherwise.
+    expect_render("a.b[0].c", "a.b[0].c", "render field and index")
+    expect_render("a.0", "a[0]", "index-shaped field renders as an index")
+    expect_render("*", "*", "leading star")
+    expect_render("a.*.b", "a.*.b", "inner star")
+    expect_render("[0].a", "[0].a", "index first")
+    expect_render("a[*]", "a.*", "bracket star renders as a star segment")
+
+    // render then parse keeps tokens stable.
+    match path::parse_path("a.b[2]"):
+        Ok(parsed):
+            let text = path::render(parsed)
+            match path::parse_path(text):
+                Ok(again):
+                    assert(path::tokens(again) == ["a", "b", "2"], "render/parse round trip")
+                Err(e):
+                    panic("rendered text failed: " + e)
+        Err(e):
+            panic("round trip input failed: " + e)
+
+    println("path: ok")

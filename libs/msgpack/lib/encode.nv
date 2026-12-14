@@ -1,0 +1,237 @@
+//! MessagePack encoding over `data_model::Value`.
+//!
+//! ## Supported items
+//!
+//! - `Null` -> nil, `Bool` -> false/true;
+//! - `Int` -> positive fixint or uint8/16/32/64, negative fixint or
+//!   int8/16/32/64, always the shortest form;
+//! - `Text` -> fixstr/str8/str16/str32 (ASCII only - see the limitation);
+//! - `Array` -> fixarray/array16/array32;
+//! - `Object` -> fixmap/map16/map32 with text keys.
+//!
+//! `Float` and `Bytes` are outside the subset: they are named errors.
+//!
+//! ## Text limitation
+//!
+//! The language has no `Char -> Int` conversion and cannot construct a
+//! char above U+007F from a byte, so text is encoded as ASCII only. A
+//! non-ASCII char is a named error carrying its char index.
+
+import ascii
+import data_model::value
+
+/// Encode `v`.
+///
+/// Panics with the named message from [`try_encode`] when `v` is outside
+/// the supported subset. Use [`try_encode`] when the value may be outside
+/// it.
+export fn encode(v: value::Value) -> [Int]:
+    match try_encode(v):
+        Ok(bytes): bytes
+        Err(message):
+            panic(message)
+            let empty: [Int] = []
+            empty
+
+/// Encode `v`, or name the first reason it cannot be encoded.
+export fn try_encode(v: value::Value) -> Result<[Int], String>:
+    match v:
+        Null: Ok([0xc0])
+        Bool(b):
+            if b:
+                Ok([0xc3])
+            else:
+                Ok([0xc2])
+        Int(n): Ok(encode_int(n))
+        Float(_): Err("msgpack encode: float is not supported by this subset")
+        Text(s): encode_text(s)
+        Bytes(_): Err("msgpack encode: bytes is not supported by this subset (no bin family)")
+        Array(items): encode_array(items)
+        Object(fields): encode_map(fields)
+
+/// The shortest integer encoding, signed 64-bit.
+export fn encode_int(n: Int) -> [Int]:
+    if n >= 0:
+        encode_unsigned(n)
+    else:
+        encode_negative(n)
+
+/// INTERNAL - positive fixint / uint8 / uint16 / uint32 / uint64.
+export fn encode_unsigned(n: Int) -> [Int]:
+    if n <= 127:
+        [n]
+    else:
+        if n <= 255:
+            [0xcc, n]
+        else:
+            if n <= 65535:
+                [0xcd, n / 256, n % 256]
+            else:
+                if n <= 4294967295:
+                    [0xce, n / 16777216, (n / 65536) % 256, (n / 256) % 256, n % 256]
+                else:
+                    encode_8([0xcf], n)
+
+/// INTERNAL - append the 8 big-endian bytes of the non-negative `n`.
+export fn encode_8(head: [Int], n: Int) -> [Int]:
+    var out = head
+    var divisor = 72057594037927936
+    var rest = n
+    while divisor > 0:
+        out = list_append_builtin(out, rest / divisor)
+        rest = rest % divisor
+        divisor = divisor / 256
+    out
+
+/// INTERNAL - negative fixint / int8 / int16 / int32 / int64.
+export fn encode_negative(n: Int) -> [Int]:
+    if n >= -32:
+        [256 + n]
+    else:
+        if n >= -128:
+            [0xd0, 256 + n]
+        else:
+            if n >= -32768:
+                let u = 65536 + n
+                [0xd1, u / 256, u % 256]
+            else:
+                if n >= -2147483648:
+                    let u = 4294967296 + n
+                    [0xd2, u / 16777216, (u / 65536) % 256, (u / 256) % 256, u % 256]
+                else:
+                    encode_int64_negative(n)
+
+/// INTERNAL - int64 of a negative value as 64-bit two's complement.
+///
+/// `2^64 + n` does not fit in `Int`, so the bytes are produced from the
+/// magnitude with a borrow, least significant byte first, then reversed.
+export fn encode_int64_negative(n: Int) -> [Int]:
+    let minimum = 0 - 9223372036854775807 - 1
+    if n == minimum:
+        [0xd3, 128, 0, 0, 0, 0, 0, 0, 0]
+    else:
+        let magnitude = 0 - n
+        var rem = magnitude
+        var carry = 0
+        var reversed: [Int] = []
+        var i = 0
+        while i < 8:
+            let chunk = rem % 256
+            rem = rem / 256
+            let total = chunk + carry
+            if total > 0:
+                reversed = list_append_builtin(reversed, 256 - total)
+                carry = 1
+            else:
+                reversed = list_append_builtin(reversed, 0)
+                carry = 0
+            i = i + 1
+        var out = [0xd3]
+        var j = 7
+        while j >= 0:
+            out = list_append_builtin(out, reversed[j])
+            j = j - 1
+        out
+
+/// INTERNAL - append every element of `bytes` to `out`.
+export fn append_all(out: [Int], bytes: [Int]) -> [Int]:
+    var result = out
+    for b in bytes:
+        result = list_append_builtin(result, b)
+    result
+
+/// INTERNAL - str family head for `count` bytes.
+export fn encode_str_head(count: Int) -> [Int]:
+    if count <= 31:
+        [0xa0 + count]
+    else:
+        if count <= 255:
+            [0xd9, count]
+        else:
+            if count <= 65535:
+                [0xda, count / 256, count % 256]
+            else:
+                [0xdb, count / 16777216, (count / 65536) % 256, (count / 256) % 256, count % 256]
+
+/// INTERNAL - the str family: ASCII text only, length in bytes.
+export fn encode_text(s: String) -> Result<[Int], String>:
+    var bytes: [Int] = []
+    var i = 0
+    var failed = false
+    var message = ""
+    for c in s:
+        let code = ascii::ascii_code(c)
+        if code < 0:
+            failed = true
+            message = "msgpack encode: text contains a non-ASCII char at index {i}; the language cannot turn chars above U+007F into UTF-8 bytes"
+        else:
+            bytes = list_append_builtin(bytes, code)
+        i = i + 1
+    if failed:
+        Err(message)
+    else:
+        var out = encode_str_head(bytes.length)
+        out = append_all(out, bytes)
+        Ok(out)
+
+/// INTERNAL - the array family head for `count` items.
+export fn encode_array_head(count: Int) -> [Int]:
+    if count <= 15:
+        [0x90 + count]
+    else:
+        if count <= 65535:
+            [0xdc, count / 256, count % 256]
+        else:
+            [0xdd, count / 16777216, (count / 65536) % 256, (count / 256) % 256, count % 256]
+
+/// INTERNAL - the array family: head then every item.
+export fn encode_array(items: [value::Value]) -> Result<[Int], String>:
+    var out = encode_array_head(items.length)
+    var failed = false
+    var message = ""
+    for item in items:
+        if !failed:
+            match try_encode(item):
+                Err(e):
+                    failed = true
+                    message = e
+                Ok(bytes):
+                    out = append_all(out, bytes)
+    if failed:
+        Err(message)
+    else:
+        Ok(out)
+
+/// INTERNAL - the map family head for `count` entries.
+export fn encode_map_head(count: Int) -> [Int]:
+    if count <= 15:
+        [0x80 + count]
+    else:
+        if count <= 65535:
+            [0xde, count / 256, count % 256]
+        else:
+            [0xdf, count / 16777216, (count / 65536) % 256, (count / 256) % 256, count % 256]
+
+/// INTERNAL - the map family: head then each text key and value.
+export fn encode_map(fields: [value::Field]) -> Result<[Int], String>:
+    var out = encode_map_head(fields.length)
+    var failed = false
+    var message = ""
+    for entry in fields:
+        if !failed:
+            match encode_text(entry.key):
+                Err(e):
+                    failed = true
+                    message = e
+                Ok(key_bytes):
+                    out = append_all(out, key_bytes)
+                    match try_encode(entry.value):
+                        Err(e):
+                            failed = true
+                            message = e
+                        Ok(value_bytes):
+                            out = append_all(out, value_bytes)
+    if failed:
+        Err(message)
+    else:
+        Ok(out)

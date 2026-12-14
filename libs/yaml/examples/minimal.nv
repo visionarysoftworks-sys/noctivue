@@ -1,0 +1,64 @@
+//! Minimal YAML usage: parse a document, render it back, read a mapping key
+//! and a sequence element, and show an error with its line and column.
+//!
+//! Run from the package root: `noct run examples/minimal.nv`.
+//!
+//! Values are move-only, so each read starts from a fresh parse.
+
+import data_model::value as dm
+import parse_error
+import parser
+import query
+import render
+
+fn document() -> String:
+    "# service manifest\nname: gateway\nreplicas: 3\nenabled: true\ntags:\n  - http\n  - edge\nlimits:\n  cpu: 2\n  memory: |\n    512 MiB\n    soft"
+
+fn main():
+    match parser::parse(document()):
+        Err(e):
+            println("unexpected parse error: " + parse_error::describe(e))
+        Ok(root):
+            match render::render(root):
+                Ok(text):
+                    println("rendered:")
+                    println(text)
+                Err(e):
+                    println("render error: " + e)
+
+    // Mapping key lookup on a fresh parse.
+    match parser::parse(document()):
+        Err(e):
+            println("unexpected parse error: " + parse_error::describe(e))
+        Ok(root):
+            match query::get(root, "name"):
+                Some(v):
+                    match dm::as_text(v):
+                        Ok(text): println("name: " + text)
+                        Err(e): println("not text: " + e)
+                None:
+                    println("name: missing")
+
+    // Sequence index on a fresh parse.
+    match parser::parse(document()):
+        Err(e):
+            println("unexpected parse error: " + parse_error::describe(e))
+        Ok(root):
+            match query::get(root, "tags"):
+                Some(tags):
+                    match query::index(tags, 1):
+                        Some(v):
+                            match dm::as_text(v):
+                                Ok(text): println("second tag: " + text)
+                                Err(e): println("not text: " + e)
+                        None:
+                            println("second tag: missing")
+                None:
+                    println("tags: missing")
+
+    // Errors carry a line, a column, and a named code.
+    match parser::parse("name: ok\nvalue: &anchor 1\n"):
+        Ok(_): println("unexpected success")
+        Err(e):
+            println("error: " + parse_error::describe(e))
+            println("code: " + parse_error::error_code(e))

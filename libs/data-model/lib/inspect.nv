@@ -1,0 +1,101 @@
+//! Structural inspection: depth, node count and a typed debug rendering.
+//!
+//! ## Exact measures
+//!
+//! - `depth_of`: 0 for a scalar, otherwise 1 plus the deepest child. An empty
+//!   array or object is depth 1.
+//! - `size_of`: the number of `Value` nodes. Every value counts 1, so an
+//!   array adds its items and an object adds its field values. Object keys
+//!   are `String`, not `Value`, and are not counted.
+//!
+//! ## Debug rendering
+//!
+//! `render_debug` is unambiguous about the kind of every scalar:
+//!
+//! - `null`, `true`, `false`
+//! - `int(42)`, `float(2.0)` (floats use the package's one float rule)
+//! - `text("hi")` (the package's one string quoting)
+//! - `bytes(0a ff)`
+//! - `[a, b]` for arrays, `\{key: value, ...\}` for objects, in document
+//!   order with `, ` separators.
+//!
+//! Unlike `canonical`, object order is preserved: debug output shows the
+//! tree you actually built.
+
+import numeric
+import text
+import value
+
+/// Nesting depth: 0 for a scalar, 1 plus the deepest child for a container.
+export fn depth_of(v: value::Value) -> Int:
+    match v:
+        Array(items):
+            var deepest = 0
+            for item in items:
+                let d = depth_of(item)
+                if d > deepest:
+                    deepest = d
+            deepest + 1
+        Object(fields):
+            var deepest = 0
+            for entry in fields:
+                let d = depth_of(entry.value)
+                if d > deepest:
+                    deepest = d
+            deepest + 1
+        _: 0
+
+/// The number of `Value` nodes in the tree (object keys excluded).
+export fn size_of(v: value::Value) -> Int:
+    match v:
+        Array(items):
+            var total = 1
+            for item in items:
+                total = total + size_of(item)
+            total
+        Object(fields):
+            var total = 1
+            for entry in fields:
+                total = total + size_of(entry.value)
+            total
+        _: 1
+
+/// Typed debug rendering, document order preserved. Consumes the value.
+export fn render_debug(v: value::Value) -> String:
+    match v:
+        Null: "null"
+        Bool(b):
+            if b:
+                "true"
+            else:
+                "false"
+        Int(n): "int({n})"
+        Float(x): "float(" + numeric::float_text(x) + ")"
+        Text(s): "text(" + text::quote(s) + ")"
+        Bytes(items): "bytes(" + text::bytes_body(items) + ")"
+        Array(items): "[" + debug_items(items) + "]"
+        Object(fields): "\{" + debug_fields(fields) + "\}"
+
+/// INTERNAL - comma-separated [`render_debug`] of array items.
+export fn debug_items(items: [value::Value]) -> String:
+    var out = ""
+    var first = true
+    for item in items:
+        if !first:
+            out = out + ", "
+        out = out + render_debug(item)
+        first = false
+    out
+
+/// INTERNAL - comma-separated `key: value` pairs of an object, in order.
+export fn debug_fields(fields: [value::Field]) -> String:
+    var out = ""
+    var first = true
+    for entry in fields:
+        if !first:
+            out = out + ", "
+        let key = text::quote(entry.key)
+        let rendered = render_debug(entry.value)
+        out = out + key + ": " + rendered
+        first = false
+    out

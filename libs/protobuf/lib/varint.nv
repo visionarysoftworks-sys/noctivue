@@ -1,0 +1,86 @@
+//! Base-128 varints with offsets, signed 64-bit.
+//!
+//! ## Signed range
+//!
+//! `Int` is signed 64-bit, but a protobuf varint is an unsigned 64-bit
+//! quantity. [`decode_varint`] therefore accepts only values in
+//! `0..=9223372036854775807`: a group that would set the top bit is a named
+//! error, never a wrapped negative number.
+//!
+//! Negative numbers are carried with zigzag first (see `zigzag`), which maps
+//! the signed range into the non-negative range this codec can hold. That is
+//! why [`encode_varint`] refuses a negative input instead of guessing.
+
+import error
+
+/// A decoded varint and the byte index just past it.
+export struct VarintStep:
+    value: Int
+    next: Int
+
+/// Encode a non-negative integer as a base-128 varint.
+///
+/// A negative value panics: use `zigzag_encode` first. The panic is the
+/// only failure mode, because every non-negative `Int` is encodable.
+export fn encode_varint(n: Int) -> [Int]:
+    if n < 0:
+        panic("encode_varint: negative value; use zigzag_encode first")
+        let empty: [Int] = []
+        empty
+    else:
+        var out: [Int] = []
+        var rest = n
+        while rest >= 128:
+            out = list_append_builtin(out, rest % 128 + 128)
+            rest = rest / 128
+        list_append_builtin(out, rest)
+
+/// Decode one varint starting exactly at `offset`.
+///
+/// Every element of `bytes` must be in `0..=255`. Errors carry an offset:
+/// the first missing index for truncation, `offset` for a value that exceeds
+/// the signed range or runs longer than a signed 64-bit varint can.
+export fn decode_varint(bytes: [Int], offset: Int) -> Result<VarintStep, error::Error>:
+    var decoded = 0
+    var multiplier = 1
+    var i = offset
+    var count = 0
+    var done = false
+    var failed = false
+    var failure_offset = 0
+    var failure_message = ""
+    while !done && !failed:
+        if i >= bytes.length:
+            failed = true
+            failure_offset = i
+            failure_message = "unexpected end: varint needs another byte"
+        else:
+            let b = bytes[i]
+            if b < 0 || b > 255:
+                failed = true
+                failure_offset = i
+                failure_message = "byte {b} is outside 0..255"
+            else:
+                let payload = b % 128
+                if payload > (9223372036854775807 - decoded) / multiplier:
+                    failed = true
+                    failure_offset = offset
+                    failure_message = "varint exceeds the signed 64-bit range; encode negatives with zigzag"
+                else:
+                    decoded = decoded + payload * multiplier
+                    i = i + 1
+                    count = count + 1
+                    if b < 128:
+                        done = true
+                    else:
+                        if count >= 9:
+                            failed = true
+                            failure_offset = offset
+                            failure_message = "varint is longer than 9 bytes for a non-negative signed 64-bit value; encode negatives with zigzag"
+                        else:
+                            multiplier = multiplier * 128
+    if failed:
+        Err(error::wire_error(failure_offset, failure_message))
+    else:
+        let step = VarintStep { value: decoded, next: i }
+        Ok(step)

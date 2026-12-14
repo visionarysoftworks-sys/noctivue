@@ -1,7 +1,10 @@
-//! XML - declared package identity.
+//! XML - package metadata and implemented surface.
 //!
-//! Status: 0.0.1 scaffold. The primitive contract is defined as it is
-//! implemented; this module is the stable entry point until then.
+//! The contract is a non-validating XML parser and renderer over a typed
+//! element tree: `parser` (text to `Document`), `node` (the tree and its
+//! accessors), `render` (document to text), `error` (offset-bearing
+//! failures) and `value_bridge` (projection onto `data_model`), all
+//! re-exported by `main`.
 
 export fn package_name() -> String:
     "xml"
@@ -11,3 +14,20 @@ export fn package_domain() -> String:
 
 export fn package_priority() -> String:
     "P2"
+
+/// Implemented primitives, grouped by module.
+export fn capabilities() -> [String]:
+    [
+        "Node \{ name, attributes: [[String]], children, text \} / Document \{ root \}",
+        "parse(text) -> Result<Document, XmlError>",
+        "render(document) / render_node(node)",
+        "find(node, name) -> Option<Node> / children_named(node, name)",
+        "text_of(node) / attribute(node, name)",
+        "entities: &amp; &lt; &gt; &quot; &apos; (unknown entities rejected)",
+        "comments and processing instructions skipped; CDATA kept as literal text",
+        "XmlError \{ offset, message \} / describe(error)",
+        "to_value(node) -> data_model::Value"
+    ]
+
+export fn capability_count() -> Int:
+    capabilities().length

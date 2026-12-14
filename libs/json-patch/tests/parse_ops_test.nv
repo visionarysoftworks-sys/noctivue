@@ -1,0 +1,99 @@
+//! Patch document parsing: member validation, op-specific requirements,
+//! normalization and index-bearing errors.
+
+import json::value
+import patch
+
+fn expect_error(text: String, part: String, label: String):
+    match patch::parse_ops(text):
+        Ok(_):
+            panic(label + ": expected an error")
+        Err(e):
+            let message = label + ": expected `" + part + "` in `" + e + "`"
+            assert(mentions(e, part), message)
+
+fn mentions(text: String, part: String) -> Bool:
+    if part == "":
+        true
+    else:
+        var found = false
+        var i = 0
+        while i + part.length <= text.length && !found:
+            var j = 0
+            var same = true
+            while j < part.length && same:
+                if text[i + j] != part[j]:
+                    same = false
+                j = j + 1
+            if same:
+                found = true
+            i = i + 1
+        found
+
+fn main():
+    let all_ops = "[" + "\{\"op\":\"add\",\"path\":\"/a\",\"value\":1\}," + "\{\"op\":\"remove\",\"path\":\"/a\"\}," + "\{\"op\":\"replace\",\"path\":\"/b\",\"value\":[2]\}," + "\{\"op\":\"move\",\"from\":\"/a\",\"path\":\"/b\"\}," + "\{\"op\":\"copy\",\"from\":\"/b\",\"path\":\"/c\"\}," + "\{\"op\":\"test\",\"path\":\"/c\",\"value\":null\}" + "]"
+    match patch::parse_ops(all_ops):
+        Err(e):
+            panic("all ops: {e}")
+        Ok(ops):
+            assert(ops.length == 6, "six operations")
+            assert(ops[0].op == "add", "first op name")
+            assert(ops[0].path == "/a", "first op path")
+            match ops[0].value:
+                Some(v):
+                    assert(value::stringify(v) == "1", "add value")
+                None:
+                    panic("add value missing")
+            match ops[0].from:
+                Some(_): panic("add must not keep from")
+                None: assert(true, "add from normalized away")
+            match ops[1].value:
+                Some(_): panic("remove must not keep value")
+                None: assert(true, "remove value normalized away")
+            match ops[3].from:
+                Some(f):
+                    assert(f == "/a", "move from")
+                None:
+                    panic("move from missing")
+            match ops[4].from:
+                Some(f):
+                    assert(f == "/b", "copy from")
+                None:
+                    panic("copy from missing")
+            match ops[5].value:
+                Some(v):
+                    assert(value::stringify(v) == "null", "test null value is present")
+                None:
+                    panic("test value missing")
+
+    // Empty patch array is valid.
+    match patch::parse_ops("[]"):
+        Ok(ops):
+            assert(ops.length == 0, "empty patch")
+        Err(e):
+            panic("empty patch: {e}")
+
+    // Unknown members are ignored.
+    match patch::parse_ops("[\{\"op\":\"remove\",\"path\":\"/a\",\"xyz\":123\}]"):
+        Ok(ops):
+            assert(ops.length == 1, "unknown member ignored")
+        Err(e):
+            panic("unknown member: {e}")
+
+    expect_error("nope", "not valid JSON", "invalid JSON")
+    expect_error("\{\}", "must be a JSON array", "non-array document")
+    expect_error("[1]", "operation 0", "non-object operation")
+    expect_error("[\{\"path\":\"/a\"\}]", "missing required member `op`", "missing op")
+    expect_error("[\{\"op\":1,\"path\":\"/a\"\}]", "`op` must be a string", "op type")
+    expect_error("[\{\"op\":\"add\"\}]", "missing required member `path`", "missing path")
+    expect_error("[\{\"op\":\"add\",\"path\":1\}]", "`path` must be a string", "path type")
+    expect_error("[\{\"op\":\"frobnicate\",\"path\":\"/a\"\}]", "unknown op `frobnicate`", "unknown op")
+    expect_error("[\{\"op\":\"add\",\"path\":\"/a\"\}]", "requires a `value` member", "add needs value")
+    expect_error("[\{\"op\":\"replace\",\"path\":\"/a\"\}]", "requires a `value` member", "replace needs value")
+    expect_error("[\{\"op\":\"test\",\"path\":\"/a\"\}]", "requires a `value` member", "test needs value")
+    expect_error("[\{\"op\":\"move\",\"path\":\"/a\"\}]", "requires a `from` member", "move needs from")
+    expect_error("[\{\"op\":\"copy\",\"path\":\"/a\"\}]", "requires a `from` member", "copy needs from")
+    expect_error("[\{\"op\":\"move\",\"path\":\"/a\",\"from\":2\}]", "`from` must be a string", "from type")
+    expect_error("[\{\"op\":\"remove\",\"path\":\"/a\"\},\{\"op\":\"add\"\}]", "operation 1", "second op index")
+
+    println("parse_ops: ok")

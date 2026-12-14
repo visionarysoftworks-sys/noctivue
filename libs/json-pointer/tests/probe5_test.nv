@@ -1,0 +1,21 @@
+//! Probe 5: read a field of a struct that comes from the json package.
+
+import json::parser
+import json::query
+import json::value
+
+fn first_key(v: value::Value) -> String:
+    let fields = query::entries(v)
+    if fields.length == 0:
+        ""
+    else:
+        let entry = fields[0]
+        entry.key
+
+fn main():
+    match parser::parse("\{\"a\": 1\}"):
+        Ok(root):
+            assert(first_key(root) == "a", "probe 5 foreign struct field")
+        Err(e):
+            println("probe 5 parse error: {e.message}")
+    println("probe 5: ok")

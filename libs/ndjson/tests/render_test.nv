@@ -1,0 +1,41 @@
+//! Rendering: compact lines, pretty blocks, indentation and round trip.
+
+import documents
+import json::value
+
+fn main():
+    let empty: [value::Value] = []
+    let empty_text = documents::render(empty)
+    assert(empty_text == "", "empty render")
+
+    match documents::parse_lines("1\n2"):
+        Err(e): panic("render parse failed: {e.message}")
+        Ok(values):
+            let text = documents::render(values)
+            assert(text == "1\n2\n", "compact render: got `" + text + "`")
+
+    match documents::parse_lines("\{\"a\":1\}\n[2]"):
+        Err(e): panic("pretty parse failed: {e.message}")
+        Ok(values):
+            match documents::render_pretty(values, 2):
+                Err(e): panic("pretty error: " + e)
+                Ok(text):
+                    let expected = "\{\n  \"a\": 1\n\}\n[\n  2\n]\n"
+                    assert(text == expected, "pretty render: got\n" + text)
+
+    let pretty_empty: [value::Value] = []
+    match documents::render_pretty(pretty_empty, 9):
+        Ok(_): panic("indent 9 should fail")
+        Err(e): assert(e != "", "indent error has a message")
+
+    // parse -> render -> parse -> render
+    match documents::parse_lines("\{\"a\":1\}\n[true, null]\n\"x\""):
+        Err(e): panic("roundtrip parse failed: {e.message}")
+        Ok(first):
+            let text = documents::render(first)
+            match documents::parse_lines(text):
+                Err(e): panic("roundtrip re-parse failed: {e.message}")
+                Ok(second):
+                    let again = documents::render(second)
+                    assert(again == text, "roundtrip: expected `" + text + "`, got `" + again + "`")
+    println("render: ok")

@@ -1,4 +1,4 @@
-//! Scaffold contract: package identity is declared.
+//! Package contract: identity and the capability list.
 
 import api
 
@@ -6,3 +6,7 @@ fn main():
     assert(api::package_name() == "toml", "package name")
     assert(api::package_domain() != "", "domain is declared")
     assert(api::package_priority() != "", "priority is declared")
+    assert(api::capability_count() > 0, "capabilities are declared")
+    let capabilities = api::capabilities()
+    assert(capabilities.length == api::capability_count(), "count matches the list")
+    println("smoke: ok")

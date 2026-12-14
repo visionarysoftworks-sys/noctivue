@@ -1,0 +1,25 @@
+//! JSON Pointer - package metadata and implemented surface.
+
+export fn package_name() -> String:
+    "json-pointer"
+
+export fn package_domain() -> String:
+    "Serialization, Schemas & Data Formats"
+
+export fn package_priority() -> String:
+    "P1"
+
+/// Implemented primitives, grouped by module.
+export fn capabilities() -> [String]:
+    [
+        "PointerTokens \{ tokens: [String] \}",
+        "parse(text) / render(tokens)",
+        "root() / push(tokens, token)",
+        "token_at(tokens, i) / token_count(tokens)",
+        "array_index(token)",
+        "get(value, tokens)",
+        "exists(value, tokens)"
+    ]
+
+export fn capability_count() -> Int:
+    capabilities().length

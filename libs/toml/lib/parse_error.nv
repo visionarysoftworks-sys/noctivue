@@ -1,0 +1,36 @@
+//! The TOML parse error: where the parser stopped and why.
+//!
+//! `line` is 1-based; `offset` is a 0-based CHARACTER offset inside that line,
+//! because `text[i]` indexes chars. For ASCII lines char and byte offsets
+//! agree.
+
+/// A failed parse: the 1-based line, the 0-based char offset in it, and a
+/// human-readable reason.
+export struct ParseError:
+    line: Int
+    offset: Int
+    message: String
+
+/// Build an error. Positions are not validated: the parser reports what it
+/// actually reached.
+export fn parse_error(line: Int, offset: Int, message: String) -> ParseError:
+    ParseError { line: line, offset: offset, message: message }
+
+/// One-line rendering:
+/// `TOML parse error at line 2, offset 4: expected `=` after key`.
+export fn describe(error: ParseError) -> String:
+    "TOML parse error at line {error.line}, offset {error.offset}: {error.message}"
+
+/// The named code at the start of a message, before the first `:`
+/// (`unsupported_float: ...` -> `unsupported_float`). A message without a
+/// colon is returned whole, so every error has a code.
+export fn error_code(error: ParseError) -> String:
+    var out = ""
+    var done = false
+    for c in error.message:
+        if !done:
+            if c == ':':
+                done = true
+            else:
+                out = out + "{c}"
+    out

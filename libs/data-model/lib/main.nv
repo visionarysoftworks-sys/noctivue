@@ -1,0 +1,29 @@
+//! `data_model` public surface: the shared dynamic value tree.
+//!
+//! One import exposes the flat names and these namespaces:
+//!
+//! - `value` - `Value`, `Field`, the constructors (`null_value`,
+//!   `bool_value`, `int_value`, `float_value`, `text_value`, `bytes_value`,
+//!   `array_value`, `object_value`, `field`), the kind predicates, the typed
+//!   accessors, `get`, `index`, `entries`, `length`, `is_empty`, `equals`,
+//!   `kind_name`;
+//! - `canonical` - `canonical`, `canonical_equals`;
+//! - `merge` - `merge`;
+//! - `validate` - `validate`;
+//! - `inspect` - `depth_of`, `size_of`, `render_debug`;
+//! - `api` - package metadata and the capability list.
+//!
+//! `text` and `numeric` are internal helpers and are not re-exported here;
+//! they are separate modules only because the linker needs exported names.
+//!
+//! Every operation is a pure function of its arguments. Values are
+//! move-only, so each operation consumes what it inspects.
+
+import api
+import canonical
+import inspect
+import merge
+import validate
+import value
+
+export *

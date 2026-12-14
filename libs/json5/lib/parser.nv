@@ -1,0 +1,631 @@
+//! Recursive-descent JSON5 parser producing the `json` package's `Value`.
+//!
+//! ## Grammar
+//!
+//! JSON5 1.0, minus the number forms the `json` value model cannot store:
+//!
+//! - objects with quoted OR unquoted identifier keys, trailing commas,
+//!   duplicate keys rejected;
+//! - arrays with trailing commas;
+//! - single- or double-quoted strings with the JSON5 escape set;
+//! - `//` and `/* */` comments anywhere trivia is allowed;
+//! - `true`, `false`, `null`;
+//! - numbers with an optional `+`/`-`, hex (`0x1f`), leading/trailing
+//!   decimal points (`.5`, `5.`) and exponents.
+//!
+//! `Infinity` and `NaN` are recognized BY NAME and rejected with a message
+//! that says so. A decimal number must denote an integer that fits `Int`
+//! (see [`decimal_finish`]); `json::Value::Number` is an `Int`.
+//!
+//! ## Offsets
+//!
+//! Offsets are CHARACTER offsets (0-based): `text[i]` indexes chars while
+//! `String.length` counts UTF-8 bytes.
+
+import chars
+import json::value
+import parse_error
+
+/// A parsed value and the char index just past it.
+export struct Parsed:
+    value: value::Value
+    next: Int
+
+/// A decoded string fragment and the char index just past it.
+export struct TextStep:
+    text: String
+    next: Int
+
+/// Parse one complete JSON5 document.
+///
+/// Leading and trailing trivia is allowed; anything else after the value is
+/// an error.
+export fn parse(text: String) -> Result<value::Value, parse_error::ParseError>:
+    let end = chars::char_count(text)
+    let parsed = parse_value(text, end, 0)?
+    let after = skip_trivia(text, end, parsed.next)?
+    if after != end:
+        Err(parse_error::parse_error(after, "trailing characters after the JSON5 value"))
+    else:
+        Ok(parsed.value)
+
+/// INTERNAL - skip whitespace and comments from `start`.
+export fn skip_trivia(text: String, end: Int, start: Int) -> Result<Int, parse_error::ParseError>:
+    var i = start
+    var done = false
+    while i < end && !done:
+        let c = text[i]
+        if chars::is_json5_space(c):
+            i = i + 1
+        else:
+            if c == '/':
+                if i + 1 < end:
+                    let next_char = text[i + 1]
+                    if next_char == '/':
+                        i = skip_line_comment(text, end, i + 2)
+                    else:
+                        if next_char == '*':
+                            i = skip_block_comment(text, end, i + 2)?
+                        else:
+                            done = true
+                else:
+                    done = true
+            else:
+                done = true
+    Ok(i)
+
+/// INTERNAL - advance past a `//` comment body (the newline is left for
+/// whitespace handling).
+export fn skip_line_comment(text: String, end: Int, start: Int) -> Int:
+    var i = start
+    var done = false
+    while i < end && !done:
+        if chars::is_line_terminator(text[i]):
+            done = true
+        else:
+            i = i + 1
+    i
+
+/// INTERNAL - advance past a `/* */` comment body starting after `/*`.
+export fn skip_block_comment(text: String, end: Int, start: Int) -> Result<Int, parse_error::ParseError>:
+    var i = start
+    var done = false
+    while i < end && !done:
+        if text[i] == '*' && i + 1 < end && text[i + 1] == '/':
+            done = true
+            i = i + 2
+        else:
+            i = i + 1
+    if done:
+        Ok(i)
+    else:
+        Err(parse_error::parse_error(start - 2, "unterminated block comment"))
+
+/// INTERNAL - parse one value starting at or after `start`.
+export fn parse_value(text: String, end: Int, start: Int) -> Result<Parsed, parse_error::ParseError>:
+    let i = skip_trivia(text, end, start)?
+    if i >= end:
+        Err(parse_error::parse_error(i, "unexpected end of input"))
+    else:
+        let c = text[i]
+        if c == '{':
+            parse_object(text, end, i)
+        else:
+            if c == '[':
+                parse_array(text, end, i)
+            else:
+                if c == '"' || c == '\'':
+                    parse_string(text, end, i)
+                else:
+                    if c == 't':
+                        parse_true(text, end, i)
+                    else:
+                        if c == 'f':
+                            parse_false(text, end, i)
+                        else:
+                            if c == 'n':
+                                parse_null(text, end, i)
+                            else:
+                                if c == '+' || c == '-' || c == '.' || chars::digit_value(c) >= 0 || c == 'I' || c == 'N':
+                                    parse_number(text, end, i)
+                                else:
+                                    Err(parse_error::parse_error(i, "unexpected character"))
+
+/// INTERNAL - `true` at `start`.
+export fn parse_true(text: String, end: Int, start: Int) -> Result<Parsed, parse_error::ParseError>:
+    let next = parse_word(text, end, start, "true")?
+    let v = value::bool_value(true)
+    let parsed = Parsed { value: v, next: next }
+    Ok(parsed)
+
+/// INTERNAL - `false` at `start`.
+export fn parse_false(text: String, end: Int, start: Int) -> Result<Parsed, parse_error::ParseError>:
+    let next = parse_word(text, end, start, "false")?
+    let v = value::bool_value(false)
+    let parsed = Parsed { value: v, next: next }
+    Ok(parsed)
+
+/// INTERNAL - `null` at `start`.
+export fn parse_null(text: String, end: Int, start: Int) -> Result<Parsed, parse_error::ParseError>:
+    let next = parse_word(text, end, start, "null")?
+    let v = value::null_value()
+    let parsed = Parsed { value: v, next: next }
+    Ok(parsed)
+
+/// INTERNAL - consume the ASCII `word` at `start`, returning the next char
+/// index or the first mismatching offset.
+export fn parse_word(text: String, end: Int, start: Int, word: String) -> Result<Int, parse_error::ParseError>:
+    var i = 0
+    var failure = 0 - 1
+    while i < word.length:
+        let at = start + i
+        if at >= end:
+            if failure < 0:
+                failure = at
+        else:
+            if text[at] != word[i]:
+                if failure < 0:
+                    failure = at
+        i = i + 1
+    if failure >= 0:
+        Err(parse_error::parse_error(failure, "expected `" + word + "`"))
+    else:
+        Ok(start + word.length)
+
+/// INTERNAL - parse a quoted string at `start` and wrap it as a `Value`.
+export fn parse_string(text: String, end: Int, start: Int) -> Result<Parsed, parse_error::ParseError>:
+    let step = parse_string_text(text, end, start)?
+    let v = value::string_value(step.text)
+    let parsed = Parsed { value: v, next: step.next }
+    Ok(parsed)
+
+/// INTERNAL - decode a single- or double-quoted string at `start`.
+export fn parse_string_text(text: String, end: Int, start: Int) -> Result<TextStep, parse_error::ParseError>:
+    let quote = text[start]
+    var i = start + 1
+    var out = ""
+    var done = false
+    var failed = false
+    var fail_offset = start
+    var fail_message = ""
+    while i < end && !done && !failed:
+        let c = text[i]
+        if c == quote:
+            done = true
+            i = i + 1
+        else:
+            if c == '\\':
+                let step = parse_escape(text, end, i)?
+                out = out + step.text
+                i = step.next
+            else:
+                if chars::is_line_terminator(c):
+                    failed = true
+                    fail_offset = i
+                    fail_message = "line terminator in string"
+                else:
+                    out = out + "{c}"
+                    i = i + 1
+    if failed:
+        Err(parse_error::parse_error(fail_offset, fail_message))
+    else:
+        if !done:
+            Err(parse_error::parse_error(i, "unterminated string"))
+        else:
+            let step = TextStep { text: out, next: i }
+            Ok(step)
+
+/// INTERNAL - decode one escape sequence; `backslash` points at the `\`.
+export fn parse_escape(text: String, end: Int, backslash: Int) -> Result<TextStep, parse_error::ParseError>:
+    let at = backslash + 1
+    if at >= end:
+        Err(parse_error::parse_error(backslash, "unterminated escape sequence"))
+    else:
+        let e = text[at]
+        if e == 'x':
+            parse_hex_escape(text, end, at, 2)
+        else:
+            if e == 'u':
+                parse_hex_escape(text, end, at, 4)
+            else:
+                if e == '\n':
+                    let step = TextStep { text: "", next: at + 1 }
+                    Ok(step)
+                else:
+                    if e == '\r':
+                        var next = at + 1
+                        if next < end && text[next] == '\n':
+                            next = next + 1
+                        let step = TextStep { text: "", next: next }
+                        Ok(step)
+                    else:
+                        if e == '\u{2028}' || e == '\u{2029}':
+                            let step = TextStep { text: "", next: at + 1 }
+                            Ok(step)
+                        else:
+                            match simple_escape(e):
+                                Some(decoded):
+                                    let step = TextStep { text: decoded, next: at + 1 }
+                                    Ok(step)
+                                None:
+                                    // JSON5 (like ES5) lets a non-escape
+                                    // character stand for itself: `\/` is
+                                    // `/` and `\q` is `q`. Digits are not
+                                    // allowed here (no octal escapes).
+                                    if chars::digit_value(e) >= 0:
+                                        Err(parse_error::parse_error(at, "invalid digit escape sequence"))
+                                    else:
+                                        let step = TextStep { text: "{e}", next: at + 1 }
+                                        Ok(step)
+
+/// INTERNAL - the one-char escapes shared by JSON5 strings.
+export fn simple_escape(c: Char) -> Option<String>:
+    if c == '\'':
+        Some("'")
+    else:
+        if c == '"':
+            Some("\"")
+        else:
+            if c == '\\':
+                Some("\\")
+            else:
+                if c == 'b':
+                    Some("\u{8}")
+                else:
+                    if c == 'f':
+                        Some("\u{c}")
+                    else:
+                        if c == 'n':
+                            Some("\n")
+                        else:
+                            if c == 'r':
+                                Some("\r")
+                            else:
+                                if c == 't':
+                                    Some("\t")
+                                else:
+                                    if c == 'v':
+                                        Some("\u{b}")
+                                    else:
+                                        if c == '0':
+                                            Some("\u{0}")
+                                        else:
+                                            None
+
+/// INTERNAL - decode the `width` hex digits after the `x`/`u` at `marker`.
+///
+/// Only code points `0..=127` are supported: without a code point to char
+/// conversion the language cannot build the char for anything larger.
+export fn parse_hex_escape(text: String, end: Int, marker: Int, width: Int) -> Result<TextStep, parse_error::ParseError>:
+    let digits_start = marker + 1
+    if digits_start + width > end:
+        Err(parse_error::parse_error(marker, "truncated escape sequence"))
+    else:
+        var code = 0
+        var bad = false
+        var bad_at = digits_start
+        var k = 0
+        while k < width:
+            let at = digits_start + k
+            let d = chars::hex_value(text[at])
+            if d < 0:
+                if !bad:
+                    bad = true
+                    bad_at = at
+            else:
+                code = code * 16 + d
+            k = k + 1
+        if bad:
+            Err(parse_error::parse_error(bad_at, "invalid hex digit in escape"))
+        else:
+            if code > 127:
+                Err(parse_error::parse_error(marker, "non-ASCII unicode escape is not supported"))
+            else:
+                let ch = chars::ascii_char(code)
+                let step = TextStep { text: "{ch}", next: digits_start + width }
+                Ok(step)
+
+/// INTERNAL - parse a number at `start`.
+///
+/// Dispatches to [`parse_hex`] for `0x`/`0X` and [`parse_decimal`]
+/// otherwise. A leading sign is consumed first; `Infinity` and `NaN` (signed
+/// or not) are rejected by name.
+export fn parse_number(text: String, end: Int, start: Int) -> Result<Parsed, parse_error::ParseError>:
+    var i = start
+    var negative = false
+    if i < end && (text[i] == '+' || text[i] == '-'):
+        negative = text[i] == '-'
+        i = i + 1
+    if i < end && (text[i] == 'I' || text[i] == 'N'):
+        let word_end = scan_identifier(text, end, i)
+        let word = slice(text, i, word_end)
+        if word == "Infinity" || word == "NaN":
+            Err(parse_error::parse_error(start, word + " is not supported: json Value has no Infinity or NaN"))
+        else:
+            Err(parse_error::parse_error(i, "unexpected identifier `" + word + "`"))
+    else:
+        if i + 1 < end && text[i] == '0' && (text[i + 1] == 'x' || text[i + 1] == 'X'):
+            parse_hex(text, end, i + 2, start, negative)
+        else:
+            parse_decimal(text, end, i, start, negative)
+
+/// INTERNAL - a hexadecimal number whose `0x` prefix ends just before
+/// `digits_start`.
+export fn parse_hex(text: String, end: Int, digits_start: Int, literal_start: Int, negative: Bool) -> Result<Parsed, parse_error::ParseError>:
+    var i = digits_start
+    var acc = 0
+    var overflow = false
+    let floor = 0 - 576460752303423488
+    var digits = 0
+    while i < end && chars::hex_value(text[i]) >= 0:
+        let d = chars::hex_value(text[i])
+        if acc < floor || (acc == floor && d > 0):
+            overflow = true
+        else:
+            acc = acc * 16 - d
+        digits = digits + 1
+        i = i + 1
+    if digits == 0:
+        Err(parse_error::parse_error(i, "expected a hex digit"))
+    else:
+        if i < end && (text[i] == '.' || (chars::is_identifier_part(text[i]) && !chars::is_json5_space(text[i]))):
+            Err(parse_error::parse_error(i, "invalid character after number"))
+        else:
+            let minimum = 0 - 9223372036854775807 - 1
+            if overflow || (!negative && acc == minimum):
+                Err(parse_error::parse_error(literal_start, "number out of range for Int"))
+            else:
+                var result = 0 - acc
+                if negative:
+                    result = acc
+                let v = value::number_value(result)
+                let parsed = Parsed { value: v, next: i }
+                Ok(parsed)
+
+/// INTERNAL - a decimal number starting at `start` (after any sign).
+export fn parse_decimal(text: String, end: Int, start: Int, literal_start: Int, negative: Bool) -> Result<Parsed, parse_error::ParseError>:
+    var i = start
+    var int_digits = ""
+    while i < end && chars::digit_value(text[i]) >= 0:
+        let c = text[i]
+        int_digits = int_digits + "{c}"
+        i = i + 1
+    var frac_digits = ""
+    if i < end && text[i] == '.':
+        i = i + 1
+        while i < end && chars::digit_value(text[i]) >= 0:
+            let c = text[i]
+            frac_digits = frac_digits + "{c}"
+            i = i + 1
+    if int_digits == "" && frac_digits == "":
+        Err(parse_error::parse_error(i, "expected a digit"))
+    else:
+        var exponent = 0
+        if i < end && (text[i] == 'e' || text[i] == 'E'):
+            i = i + 1
+            var exp_negative = false
+            if i < end && (text[i] == '+' || text[i] == '-'):
+                exp_negative = text[i] == '-'
+                i = i + 1
+            let exp_start = i
+            var exp_value = 0
+            while i < end && chars::digit_value(text[i]) >= 0:
+                let d = chars::digit_value(text[i])
+                if exp_value < 100000:
+                    exp_value = exp_value * 10 + d
+                i = i + 1
+            if i == exp_start:
+                return Err(parse_error::parse_error(i, "expected an exponent digit"))
+            if exp_negative:
+                exponent = 0 - exp_value
+            else:
+                exponent = exp_value
+        if i < end && (text[i] == '.' || (chars::is_identifier_part(text[i]) && !chars::is_json5_space(text[i]))):
+            Err(parse_error::parse_error(i, "invalid character after number"))
+        else:
+            decimal_finish(int_digits, frac_digits, exponent, negative, literal_start, i)
+
+/// INTERNAL - turn the collected decimal pieces into an `Int` value.
+///
+/// The literal is read exactly: value = mantissa * 10^scale with
+/// `scale = exponent - fraction_length`. It is accepted only when that is an
+/// exact integer in `Int` range. `json::Value::Number` is an `Int`, so a
+/// fraction with a non-zero part (`1.5`, `.5`) is a named error rather than
+/// a rounded number; `5.`, `5.0`, `1e3` and `.5e1` are all accepted.
+export fn decimal_finish(int_digits: String, frac_digits: String, exponent: Int, negative: Bool, offset: Int, next: Int) -> Result<Parsed, parse_error::ParseError>:
+    let mantissa = int_digits + frac_digits
+    var first = 0
+    while first < mantissa.length && mantissa[first] == '0':
+        first = first + 1
+    if first == mantissa.length:
+        let v = value::number_value(0)
+        let parsed = Parsed { value: v, next: next }
+        Ok(parsed)
+    else:
+        var trimmed = ""
+        var j = first
+        while j < mantissa.length:
+            let c = mantissa[j]
+            trimmed = trimmed + "{c}"
+            j = j + 1
+        let scale = exponent - frac_digits.length
+        if scale >= 0:
+            if trimmed.length + scale > 19:
+                Err(parse_error::parse_error(offset, "number out of range for Int"))
+            else:
+                var expanded = trimmed
+                var z = 0
+                while z < scale:
+                    expanded = expanded + "0"
+                    z = z + 1
+                digits_to_value(expanded, negative, offset, next)
+        else:
+            let drop = 0 - scale
+            if drop >= trimmed.length:
+                Err(parse_error::parse_error(offset, "non-integer number is not representable (json Value is Int only)"))
+            else:
+                var all_zero = true
+                var q = trimmed.length - drop
+                while q < trimmed.length:
+                    if trimmed[q] != '0':
+                        all_zero = false
+                    q = q + 1
+                if !all_zero:
+                    Err(parse_error::parse_error(offset, "non-integer number is not representable (json Value is Int only)"))
+                else:
+                    var kept = ""
+                    var r = 0
+                    while r < trimmed.length - drop:
+                        let c = trimmed[r]
+                        kept = kept + "{c}"
+                        r = r + 1
+                    digits_to_value(kept, negative, offset, next)
+
+/// INTERNAL - convert a digit string with no leading zero to an `Int` value,
+/// checking the signed 64-bit range without ever overflowing.
+export fn digits_to_value(digits: String, negative: Bool, offset: Int, next: Int) -> Result<Parsed, parse_error::ParseError>:
+    let max_text = "9223372036854775807"
+    let min_text = "9223372036854775808"
+    var overflow = false
+    if digits.length > 19:
+        overflow = true
+    else:
+        if digits.length == 19:
+            if negative:
+                if digits > min_text:
+                    overflow = true
+            else:
+                if digits > max_text:
+                    overflow = true
+    if overflow:
+        Err(parse_error::parse_error(offset, "number out of range for Int"))
+    else:
+        var acc = 0
+        for c in digits:
+            let d = chars::digit_value(c)
+            acc = acc * 10 - d
+        var result = 0 - acc
+        if negative:
+            result = acc
+        let v = value::number_value(result)
+        let parsed = Parsed { value: v, next: next }
+        Ok(parsed)
+
+/// INTERNAL - parse an array at `start`; a trailing comma is allowed.
+export fn parse_array(text: String, end: Int, start: Int) -> Result<Parsed, parse_error::ParseError>:
+    var i = skip_trivia(text, end, start + 1)?
+    var items: [value::Value] = []
+    var done = false
+    if i < end && text[i] == ']':
+        i = i + 1
+        done = true
+    while !done:
+        let parsed = parse_value(text, end, i)?
+        items = list_append_builtin(items, parsed.value)
+        let after = skip_trivia(text, end, parsed.next)?
+        if after >= end:
+            return Err(parse_error::parse_error(after, "unterminated array"))
+        let c = text[after]
+        if c == ',':
+            let next = skip_trivia(text, end, after + 1)?
+            if next < end && text[next] == ']':
+                i = next + 1
+                done = true
+            else:
+                i = next
+        else:
+            if c == ']':
+                i = after + 1
+                done = true
+            else:
+                return Err(parse_error::parse_error(after, "expected `,` or `]` in array"))
+    let v = value::array(items)
+    let parsed = Parsed { value: v, next: i }
+    Ok(parsed)
+
+/// INTERNAL - parse an object at `start`; trailing commas are allowed and
+/// duplicate keys are rejected.
+export fn parse_object(text: String, end: Int, start: Int) -> Result<Parsed, parse_error::ParseError>:
+    var i = skip_trivia(text, end, start + 1)?
+    var fields: [value::Field] = []
+    var keys: [String] = []
+    var done = false
+    if i < end && text[i] == '}':
+        i = i + 1
+        done = true
+    while !done:
+        let key_step = parse_key(text, end, i)?
+        let key = key_step.text
+        let key_offset = i
+        var j = skip_trivia(text, end, key_step.next)?
+        if j >= end || text[j] != ':':
+            return Err(parse_error::parse_error(j, "expected `:` after object key"))
+        j = skip_trivia(text, end, j + 1)?
+        let parsed = parse_value(text, end, j)?
+        if contains_key(keys, key):
+            return Err(parse_error::parse_error(key_offset, "duplicate object key `" + key + "`"))
+        keys = list_append_builtin(keys, key)
+        let entry = value::field(key, parsed.value)
+        fields = list_append_builtin(fields, entry)
+        let after = skip_trivia(text, end, parsed.next)?
+        if after >= end:
+            return Err(parse_error::parse_error(after, "unterminated object"))
+        let c = text[after]
+        if c == ',':
+            let next = skip_trivia(text, end, after + 1)?
+            if next < end && text[next] == '}':
+                i = next + 1
+                done = true
+            else:
+                i = next
+        else:
+            if c == '}':
+                i = after + 1
+                done = true
+            else:
+                return Err(parse_error::parse_error(after, "expected `,` or `}` in object"))
+    let v = value::object(fields)
+    let parsed = Parsed { value: v, next: i }
+    Ok(parsed)
+
+/// INTERNAL - a quoted string or unquoted identifier object key.
+export fn parse_key(text: String, end: Int, start: Int) -> Result<TextStep, parse_error::ParseError>:
+    if start < end && (text[start] == '"' || text[start] == '\''):
+        parse_string_text(text, end, start)
+    else:
+        let next = scan_identifier(text, end, start)
+        if next == start:
+            Err(parse_error::parse_error(start, "expected a string or identifier object key"))
+        else:
+            let key = slice(text, start, next)
+            let step = TextStep { text: key, next: next }
+            Ok(step)
+
+/// INTERNAL - true when `keys` already holds `key`.
+export fn contains_key(keys: [String], key: String) -> Bool:
+    var found = false
+    var i = 0
+    while i < keys.length && !found:
+        if keys[i] == key:
+            found = true
+        i = i + 1
+    found
+
+/// INTERNAL - end index of the identifier at `start` (or `start`).
+export fn scan_identifier(text: String, end: Int, start: Int) -> Int:
+    var i = start
+    if i < end && chars::is_identifier_start(text[i]):
+        i = i + 1
+        while i < end && chars::is_identifier_part(text[i]):
+            i = i + 1
+    i
+
+/// INTERNAL - chars `start..end` as one string.
+export fn slice(text: String, start: Int, end: Int) -> String:
+    var out = ""
+    var i = start
+    while i < end:
+        let c = text[i]
+        out = out + "{c}"
+        i = i + 1
+    out

@@ -1,0 +1,64 @@
+//! INTERNAL - the float rules of the data model: finiteness and rendering.
+//!
+//! ## One exact rendering rule
+//!
+//! [`float_text`] is the only float renderer in the package, used by
+//! `canonical` and `render_debug` alike:
+//!
+//! 1. A float equal to zero (either sign) renders `0.0`; `-0.0` is
+//!    normalized because IEEE equality already says `-0.0 == 0.0`.
+//! 2. Every other float renders through `"{x}"`, the runtime's shortest
+//!    round-trip decimal form (it may use an exponent for extreme
+//!    magnitudes).
+//! 3. A finite float whose text has no `.`, `e` or `E` gets `.0` appended,
+//!    so `Float(2.0)` is `2.0` and never confused with `Int(2)`.
+//! 4. Non-finite floats keep the runtime text: `inf`, `-inf`, `NaN`.
+//!
+//! ## One exact equality rule
+//!
+//! `Float` equality is IEEE 754 `==`: `-0.0 == 0.0` is true and a NaN is
+//! unequal to everything, itself included. The package's `equals` delegates
+//! to the language's `==` and does not special-case either.
+//!
+//! This module is exported only because the linker drops private items of
+//! dependency files. Import the `data_model` barrel, not this module.
+
+/// The largest finite `Float` (IEEE 754 binary64 maximum).
+export fn max_float() -> Float:
+    1.7976931348623157e308
+
+/// True for every `Float` except NaN and the two infinities.
+///
+/// NaN is detected by `x == x` being false; infinities by magnitude
+/// exceeding [`max_float`].
+export fn float_is_finite(x: Float) -> Bool:
+    var finite = x == x
+    if finite:
+        let upper = max_float()
+        let lower = 0.0 - upper
+        if x > upper || x < lower:
+            finite = false
+    finite
+
+/// The documented float rendering: see the module note for the exact rule.
+export fn float_text(x: Float) -> String:
+    if x == 0.0:
+        "0.0"
+    else:
+        let rendered = "{x}"
+        if float_is_finite(x):
+            if has_plain_digits(rendered):
+                rendered + ".0"
+            else:
+                rendered
+        else:
+            rendered
+
+/// INTERNAL - true when `rendered` has no `.`, `e` or `E`, i.e. it is a
+/// plain integer-looking decimal that needs a `.0` suffix.
+export fn has_plain_digits(rendered: String) -> Bool:
+    var plain = true
+    for c in rendered:
+        if c == '.' || c == 'e' || c == 'E':
+            plain = false
+    plain

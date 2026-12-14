@@ -1,0 +1,6 @@
+package:
+    name: data_model
+    version: 0.0.1
+    description: Shared dynamic value tree for serialization formats - constructors, kind predicates and typed accessors, structural equality, canonical text, deep merge, and validation.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

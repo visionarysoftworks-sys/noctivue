@@ -1,7 +1,8 @@
-//! JSON Schema - declared package identity.
+//! JSON Schema - package identity and implemented surface.
 //!
-//! Status: 0.0.1 scaffold. The primitive contract is defined as it is
-//! implemented; this module is the stable entry point until then.
+//! The primitives live in `schema` (the `Schema` record, its constructors,
+//! `compile`, `describe` and `type_matches`) and `validate` (`Violation`,
+//! `validate` and `is_valid`), all re-exported by `main`.
 
 export fn package_name() -> String:
     "json-schema"
@@ -11,3 +12,24 @@ export fn package_domain() -> String:
 
 export fn package_priority() -> String:
     "P2"
+
+/// Implemented primitives, grouped by module.
+export fn capabilities() -> [String]:
+    [
+        "Schema \{ types, required, properties, items, minimum, maximum, min_length, max_length, enum_values, min_items, max_items \}",
+        "empty() / property(key, schema)",
+        "with_type / with_types / of_type / is_type_name",
+        "with_required / with_required_list / with_property / with_properties",
+        "with_items / with_minimum / with_maximum",
+        "with_min_length / with_max_length",
+        "with_min_items / with_max_items",
+        "with_enum_value / with_enum_values",
+        "type_matches(value, name) / kind_accepts(kind, name) / kind_accepts_list(types, kind)",
+        "describe(schema)",
+        "compile(schema_value)",
+        "Violation \{ path, keyword, message \} / violation(path, keyword, message) / describe_violation(v)",
+        "validate(schema, value) / is_valid(schema, value)"
+    ]
+
+export fn capability_count() -> Int:
+    capabilities().length

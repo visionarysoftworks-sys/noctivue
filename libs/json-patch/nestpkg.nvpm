@@ -1,0 +1,8 @@
+package:
+    name: json_patch
+    version: 0.0.1
+    description: RFC 6902 JSON Patch - parse, apply and describe add/remove/replace/move/copy/test operations over a JSON value.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue
+dependencies:
+    json: =0.0.1

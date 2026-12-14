@@ -1,0 +1,22 @@
+//! Barrel contract: `lib/main.nv` exposes both the flat items and the
+//! module namespaces, so a consumer can use either spelling.
+
+import main
+
+fn main():
+    let n = main::int_value(1)
+    match main::value::as_int(n):
+        Ok(found): assert(found == 1, "as_int through the barrel")
+        Err(e): assert(false, "as_int: " + e)
+    let entry = main::field("a", main::int_value(1))
+    let obj = main::object_value([entry])
+    let rendered = main::canonical::canonical(obj)
+    assert(rendered == "\{\"a\":1\}", "canonical through the barrel")
+    let problems = main::validate::validate(main::null_value())
+    assert(problems.length == 0, "validate through the barrel")
+    assert(main::inspect::depth_of(main::int_value(1)) == 0, "inspect through the barrel")
+    assert(main::api::package_name() == "data_model", "api through the barrel")
+    let caps = main::api::capabilities()
+    let count = main::api::capability_count()
+    assert(caps.length == count, "capability count through the barrel")
+    println("barrel: ok")

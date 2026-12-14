@@ -1,0 +1,95 @@
+//! Structural validation: every invariant a `Value` can violate, at any
+//! depth, with a precise path.
+//!
+//! What is checked:
+//!
+//! 1. duplicate keys inside one object;
+//! 2. `Bytes` elements outside `0..=255`;
+//! 3. non-finite floats (NaN and the infinities), when the runtime can
+//!    produce them - `0.0 / 0.0` is NaN and `1.0 / 0.0` is infinity, so they
+//!    are representable and checked.
+//!
+//! What is NOT checked: anything the type system already guarantees. A
+//! `Value` cannot hold a wrong-shaped payload, only a semantically odd one.
+//!
+//! ## Path grammar
+//!
+//! The root is `$`. An object field adds `[` quoted key `]`, an array
+//! element or byte adds `[i]`:
+//!
+//! - `$["a"][0]["b"]: duplicate key`
+//! - `$["payload"][2]: byte 300 is outside 0..255`
+//! - `$["ratio"]: non-finite float NaN`
+//!
+//! Object keys are quoted with the package's one string renderer, so a key
+//! containing dots, quotes or brackets cannot make two paths ambiguous.
+//!
+//! ## Order
+//!
+//! Depth-first, pre-order, left to right: at an object, field `i` is checked
+//! for duplicates against fields `0..i` and reported before descending into
+//! its value; arrays and byte sequences walk their elements in order. The
+//! output is therefore deterministic.
+
+import numeric
+import text
+import value
+
+/// Every problem in `v`, as human-readable messages with paths. An empty
+/// list means the value is valid. Consumes the value.
+export fn validate(v: value::Value) -> [String]:
+    let empty: [String] = []
+    validate_at(v, "$", empty)
+
+/// INTERNAL - [`validate`] with an accumulated path and problem list.
+export fn validate_at(v: value::Value, path: String, problems: [String]) -> [String]:
+    match v:
+        Null: problems
+        Bool(_): problems
+        Int(_): problems
+        Float(x):
+            if numeric::float_is_finite(x):
+                problems
+            else:
+                let rendered = numeric::float_text(x)
+                let problem = path + ": non-finite float " + rendered
+                list_append_builtin(problems, problem)
+        Text(_): problems
+        Bytes(items):
+            var out = problems
+            var i = 0
+            while i < items.length:
+                let b = items[i]
+                if b < 0 || b > 255:
+                    let child_path = path + "[" + "{i}" + "]"
+                    let problem = child_path + ": byte " + "{b}" + " is outside 0..255"
+                    out = list_append_builtin(out, problem)
+                i = i + 1
+            out
+        Array(items):
+            var out = problems
+            var i = 0
+            while i < items.length:
+                let item = items[i]
+                let child_path = path + "[" + "{i}" + "]"
+                out = validate_at(item, child_path, out)
+                i = i + 1
+            out
+        Object(fields):
+            var out = problems
+            var i = 0
+            while i < fields.length:
+                let key = fields[i].key
+                var j = 0
+                var duplicate = false
+                while j < i:
+                    if fields[j].key == key:
+                        duplicate = true
+                    j = j + 1
+                let child_path = path + "[" + text::quote(key) + "]"
+                if duplicate:
+                    out = list_append_builtin(out, child_path + ": duplicate key")
+                let child = fields[i].value
+                out = validate_at(child, child_path, out)
+                i = i + 1
+            out

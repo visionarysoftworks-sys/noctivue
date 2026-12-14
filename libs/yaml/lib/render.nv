@@ -1,0 +1,251 @@
+//! YAML renderer for the supported subset.
+//!
+//! Mappings and sequences render as indented blocks (two spaces per level);
+//! sequence items that are mappings put their first key on the dash line.
+//! Scalars render plain when that is unambiguous, double-quoted otherwise.
+//!
+//! `Null`, `Bool`, `Int` and `Text` are supported. `Float` and `Bytes` are
+//! named errors (`unsupported_float`, `unsupported_bytes`) because this
+//! subset neither parses nor renders them.
+
+import ascii
+import data_model::value as dm
+
+/// Render a `Value` as a YAML document (with a trailing newline).
+export fn render(value: dm::Value) -> Result<String, String>:
+    match value:
+        Object(fields):
+            if fields.length == 0:
+                Ok("\{}\n")
+            else:
+                render_mapping(fields, 0)
+        Array(items):
+            if items.length == 0:
+                Ok("[]\n")
+            else:
+                render_sequence(items, 0)
+        Null:
+            Ok("null\n")
+        Bool(b):
+            if b:
+                Ok("true\n")
+            else:
+                Ok("false\n")
+        Int(n):
+            Ok("{n}\n")
+        Float(x):
+            Err("unsupported_float: floating point numbers are not supported")
+        Text(s):
+            Ok(render_text(s) + "\n")
+        Bytes(_):
+            Err("unsupported_bytes: YAML byte strings are not supported")
+
+/// INTERNAL - render a mapping block at `indent`.
+export fn render_mapping(fields: [dm::Field], indent: Int) -> Result<String, String>:
+    var out = ""
+    for entry in fields:
+        let prefix = indent_spaces(indent) + render_key(entry.key) + ":"
+        match entry.value:
+            Object(child):
+                if child.length == 0:
+                    out = out + prefix + " \{}" + "\n"
+                else:
+                    match render_mapping(child, indent + 2):
+                        Ok(body):
+                            out = out + prefix + "\n" + body
+                        Err(e):
+                            return Err(e)
+            Array(items):
+                if items.length == 0:
+                    out = out + prefix + " []\n"
+                else:
+                    match render_sequence(items, indent + 2):
+                        Ok(body):
+                            out = out + prefix + "\n" + body
+                        Err(e):
+                            return Err(e)
+            Null:
+                out = out + prefix + " null\n"
+            Bool(b):
+                if b:
+                    out = out + prefix + " true\n"
+                else:
+                    out = out + prefix + " false\n"
+            Int(n):
+                out = out + prefix + " {n}\n"
+            Float(x):
+                return Err("unsupported_float: floating point numbers are not supported")
+            Text(s):
+                out = out + prefix + " " + render_text(s) + "\n"
+            Bytes(_):
+                return Err("unsupported_bytes: YAML byte strings are not supported")
+    Ok(out)
+
+/// INTERNAL - render a sequence block at `indent`.
+export fn render_sequence(items: [dm::Value], indent: Int) -> Result<String, String>:
+    var out = ""
+    for item in items:
+        let prefix = indent_spaces(indent) + "-"
+        match item:
+            Object(fields):
+                if fields.length == 0:
+                    out = out + prefix + " \{}" + "\n"
+                else:
+                    match render_mapping(fields, indent + 2):
+                        Ok(body):
+                            let shifted = ascii::slice_chars(body, indent + 2, ascii::char_count(body))
+                            out = out + prefix + " " + shifted
+                        Err(e):
+                            return Err(e)
+            Array(children):
+                if children.length == 0:
+                    out = out + prefix + " []\n"
+                else:
+                    match render_sequence(children, indent + 2):
+                        Ok(body):
+                            out = out + prefix + "\n" + body
+                        Err(e):
+                            return Err(e)
+            Null:
+                out = out + prefix + " null\n"
+            Bool(b):
+                if b:
+                    out = out + prefix + " true\n"
+                else:
+                    out = out + prefix + " false\n"
+            Int(n):
+                out = out + prefix + " {n}\n"
+            Float(x):
+                return Err("unsupported_float: floating point numbers are not supported")
+            Text(s):
+                out = out + prefix + " " + render_text(s) + "\n"
+            Bytes(_):
+                return Err("unsupported_bytes: YAML byte strings are not supported")
+    Ok(out)
+
+/// INTERNAL - `count` spaces.
+export fn indent_spaces(count: Int) -> String:
+    var out = ""
+    var i = 0
+    while i < count:
+        out = out + " "
+        i = i + 1
+    out
+
+/// INTERNAL - plain text when it is unambiguous, double-quoted otherwise.
+export fn render_text(s: String) -> String:
+    if plain_safe(s):
+        s
+    else:
+        quote_double(s)
+
+/// INTERNAL - mapping keys follow the same rule as text scalars.
+export fn render_key(k: String) -> String:
+    if plain_safe(k):
+        k
+    else:
+        quote_double(k)
+
+/// INTERNAL - true when `text` can be written plain and read back as the
+/// same `Text` value.
+export fn plain_safe(text: String) -> Bool:
+    let end = ascii::char_count(text)
+    var ok = end > 0
+    if ok:
+        let first = text[0]
+        if is_indicator(first) || first == ' ' || first == '\t':
+            ok = false
+        let last = text[end - 1]
+        if last == ' ' || last == '\t':
+            ok = false
+    var i = 0
+    while i < end && ok:
+        let c = text[i]
+        if c == '\n' || c == '\t' || c == '\r':
+            ok = false
+        if c == ':':
+            if i + 1 >= end:
+                ok = false
+            else:
+                if text[i + 1] == ' ':
+                    ok = false
+        if c == '#':
+            if i == 0:
+                ok = false
+            else:
+                if text[i - 1] == ' ':
+                    ok = false
+        i = i + 1
+    if ok:
+        if plain_int_like(text):
+            ok = false
+        if plain_null_word(text):
+            ok = false
+        if plain_bool_word(text):
+            ok = false
+    ok
+
+/// INTERNAL - chars that start a YAML indicator if written first.
+export fn is_indicator(c: Char) -> Bool:
+    var found = false
+    for t in indicator_chars():
+        if t == c:
+            found = true
+    found
+
+/// INTERNAL - the indicator chars, in one string to keep the test a scan.
+export fn indicator_chars() -> String:
+    "-?:,[]\{}#&*!|>'\"%@`"
+
+/// INTERNAL - sign plus digits, which the parser reads as an integer.
+export fn plain_int_like(text: String) -> Bool:
+    let end = ascii::char_count(text)
+    var i = 0
+    if end > 0 && (text[0] == '-' || text[0] == '+'):
+        i = 1
+    if i >= end:
+        false
+    else:
+        var all_digits = true
+        while i < end && all_digits:
+            if ascii::digit_value(text[i]) < 0:
+                all_digits = false
+            i = i + 1
+        all_digits
+
+/// INTERNAL - the words the parser reads as null.
+export fn plain_null_word(text: String) -> Bool:
+    text == "null" || text == "Null" || text == "NULL" || text == "~"
+
+/// INTERNAL - the words the parser reads as booleans.
+export fn plain_bool_word(text: String) -> Bool:
+    text == "true" || text == "True" || text == "TRUE" || text == "false" || text == "False" || text == "FALSE"
+
+/// INTERNAL - a double-quoted string with YAML escapes.
+export fn quote_double(s: String) -> String:
+    var out = "\""
+    for c in s:
+        let code = ascii::ascii_code(c)
+        if c == '"':
+            out = out + "\\\""
+        else:
+            if c == '\\':
+                out = out + "\\\\"
+            else:
+                if c == '\n':
+                    out = out + "\\n"
+                else:
+                    if c == '\t':
+                        out = out + "\\t"
+                    else:
+                        if c == '\r':
+                            out = out + "\\r"
+                        else:
+                            if code == 0:
+                                out = out + "\\0"
+                            else:
+                                if code > 0 && code < 32:
+                                    out = out + "\\u00" + ascii::hex_digit(code / 16) + ascii::hex_digit(code % 16)
+                                else:
+                                    out = out + "{c}"
+    out + "\""

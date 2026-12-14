@@ -1,0 +1,73 @@
+//! JSON5 documents that must be accepted, each rendered back as compact
+//! JSON so the parsed Value is observable.
+
+import json::value
+import parser
+
+fn expect_text(input: String, expected: String, label: String):
+    match parser::parse(input):
+        Ok(parsed):
+            let rendered = value::stringify(parsed)
+            assert(rendered == expected, label + ": expected `" + expected + "`, got `" + rendered + "`")
+        Err(e):
+            let offset = e.offset
+            let message = e.message
+            panic(label + ": unexpected error at " + "{offset}" + ": " + message)
+
+fn main():
+    // Scalars and keywords.
+    expect_text("null", "null", "null")
+    expect_text(" true ", "true", "true")
+    expect_text("false", "false", "false")
+
+    // Numbers: signs, hex, decimal edge forms, exponents.
+    expect_text("0", "0", "zero")
+    expect_text("-1", "-1", "negative")
+    expect_text("+42", "42", "explicit plus")
+    expect_text("-0", "0", "negative zero normalizes")
+    expect_text("0x1f", "31", "hex")
+    expect_text("0X2A", "42", "uppercase hex")
+    expect_text("-0x10", "-16", "negative hex")
+    expect_text("+0xA", "10", "plus hex")
+    expect_text("5.", "5", "trailing decimal point")
+    expect_text("5.0", "5", "zero fraction")
+    expect_text(".0", "0", "leading decimal point with zero fraction")
+    expect_text("1e3", "1000", "exponent")
+    expect_text("1.2e3", "1200", "fraction and exponent that cancel")
+    expect_text(".5e1", "5", "leading decimal point with exponent")
+    expect_text("0123", "123", "leading zeros read as decimal")
+    expect_text("9223372036854775807", "9223372036854775807", "Int max")
+    expect_text("-9223372036854775808", "-9223372036854775808", "Int min")
+    expect_text("-0x8000000000000000", "-9223372036854775808", "hex Int min")
+
+    // Comments and whitespace.
+    expect_text("// leading\n1", "1", "line comment")
+    expect_text("1 /* between */ ", "1", "block comment")
+    expect_text("/* a\nb */ [1, // tail\n 2]", "[1,2]", "comments in containers")
+    expect_text("\u{b} 1 \u{c}", "1", "vertical tab and form feed")
+    expect_text("\u{a0}1\u{feff}", "1", "no-break space and BOM")
+
+    // Unquoted keys, single quotes, trailing commas.
+    expect_text("\{a:1, $b:2, _c:3, d9:4, null:5\}", "\{\"a\":1,\"$b\":2,\"_c\":3,\"d9\":4,\"null\":5\}", "identifier keys")
+    expect_text("'abc'", "\"abc\"", "single-quoted string")
+    expect_text("\"a'b\"", "\"a'b\"", "apostrophe in double quotes")
+    expect_text("'a\"b'", "\"a\\\"b\"", "double quote in single quotes")
+    expect_text("[1, 2, ]", "[1,2]", "array trailing comma")
+    expect_text("\{a: 1, \}", "\{\"a\":1\}", "object trailing comma")
+
+    // String escapes.
+    expect_text("'a\\'b'", "\"a'b\"", "escaped single quote")
+    expect_text("'\\x41'", "\"A\"", "hex escape")
+    expect_text("'\\u0041'", "\"A\"", "unicode escape")
+    expect_text("'\\n'", "\"\\n\"", "newline escape")
+    expect_text("'\\t'", "\"\\t\"", "tab escape")
+    expect_text("'\\v'", "\"\\u000b\"", "vertical tab escape")
+    expect_text("'\\0'", "\"\\u0000\"", "NUL escape")
+    expect_text("'a\\\nb'", "\"ab\"", "line continuation")
+    expect_text("'\\q'", "\"q\"", "non-escape character")
+    expect_text("'\\/'", "\"/\"", "escaped solidus")
+    expect_text("'h\u{e9}llo'", "\"h\u{e9}llo\"", "raw non-ASCII text")
+
+    // Nesting.
+    expect_text("\{ a: [ \{ b: 'c' \}, ], \}", "\{\"a\":[\{\"b\":\"c\"\}]\}", "nested containers")
+    println("parse: ok")

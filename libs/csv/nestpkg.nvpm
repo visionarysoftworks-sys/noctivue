@@ -1,6 +1,6 @@
 package:
     name: csv
     version: 0.0.1
-    description: Encode, decode, validate or transform csv data with streaming support, resource limits and compatibility tests.
+    description: RFC 4180 CSV codec - table model, parser with line-bearing errors, canonical renderer and named-column access.
     license: MIT
     x-repository: https://github.com/visionarysoftworks-sys/noctivue

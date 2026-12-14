@@ -1,0 +1,8 @@
+package:
+    name: ndjson
+    version: 0.0.1
+    description: Newline-delimited JSON over the json value model - line and document-limited parsing with offset-bearing errors, compact and pretty rendering, and document counting.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue
+dependencies:
+    json: =0.0.1

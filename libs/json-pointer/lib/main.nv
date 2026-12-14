@@ -1,0 +1,17 @@
+//! `json-pointer` public surface: RFC 6901 pointers over a JSON value.
+//!
+//! One import exposes the flat names and these namespaces:
+//!
+//! - `pointer` - `PointerTokens`, `parse`, `render`, `root`, `push`,
+//!   `token_at`, `token_count`, `array_index`;
+//! - `access` - `get`, `exists`;
+//! - `api` - package metadata and the capability list.
+//!
+//! Pointers are plain data: parsing, rendering and resolution are pure
+//! functions with no global state.
+
+import access
+import api
+import pointer
+
+export *

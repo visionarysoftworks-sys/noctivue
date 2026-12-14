@@ -1,0 +1,53 @@
+//! Table accessors: counts, named columns, duplicate names and bad shapes.
+
+import error
+import parser
+import table
+
+fn parsed(input: String) -> table::Table:
+    match parser::parse(input):
+        Err(e):
+            panic("unexpected parse error: " + error::describe(e))
+        Ok(value):
+            value
+
+fn expect_column(input: String, name: String, wanted: [String], label: String):
+    let value = parsed(input)
+    match table::column(value, name):
+        Err(e):
+            panic(label + ": unexpected error: " + e)
+        Ok(actual):
+            assert(actual.length == wanted.length, label + ": column length")
+            var i = 0
+            while i < wanted.length:
+                assert(actual[i] == wanted[i], label + ": field {i}")
+                i = i + 1
+
+fn main():
+    let value = parsed("name,age\nalice,30\nbob,25\n")
+    assert(table::row_count(value) == 2, "row count")
+    assert(table::column_count(value) == 2, "column count")
+
+    expect_column("name,age\nalice,30\nbob,25\n", "name", ["alice", "bob"], "name")
+    expect_column("name,age\nalice,30\nbob,25\n", "age", ["30", "25"], "age")
+    expect_column("x,x\n1,2\n", "x", ["1"], "first duplicate wins")
+
+    // Missing name is an error naming the column.
+    match table::column(parsed("a\n1\n"), "nope"):
+        Err(e):
+            assert(e == "no such column: nope", "missing column message")
+        Ok(_):
+            panic("missing column should fail")
+
+    // A hand-built ragged table reports the short row.
+    let ragged = table::make_table(["a", "b"], [["1", "2"], ["3"]])
+    match table::column(ragged, "b"):
+        Err(e):
+            assert(e != "", "ragged row message")
+        Ok(_):
+            panic("ragged column should fail")
+
+    // Empty table: no columns at all.
+    let empty = table::make_table([], [])
+    assert(table::row_count(empty) == 0, "empty rows")
+    println("column: ok")

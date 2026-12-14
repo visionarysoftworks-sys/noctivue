@@ -1,0 +1,42 @@
+//! Minimal MessagePack usage: encode a document, decode it back, read a
+//! field, and show a named decode error with its offset.
+//!
+//! Run from the package root: `noct run examples/minimal.nv`.
+//!
+//! Values are move-only, so every read rebuilds the document.
+
+import data_model::value
+import decode
+import decode_error
+import encode
+
+fn document() -> value::Value:
+    let name = value::field("name", value::text_value("noctivue"))
+    let version = value::field("version", value::int_value(1))
+    let tags = value::field("tags", value::array_value([value::text_value("lang"), value::text_value("msgpack")]))
+    value::object_value([name, version, tags])
+
+fn main():
+    let bytes = encode::encode(document())
+    println("encoded {bytes.length} bytes")
+    println("first byte: {bytes[0]}")
+
+    match decode::decode(bytes):
+        Ok(root):
+            match value::get(root, "name"):
+                Some(found):
+                    match value::as_text(found):
+                        Ok(text): println("name: " + text)
+                        Err(e): println("name error: " + e)
+                None: println("name: missing")
+        Err(e): println("decode error: " + decode_error::describe(e))
+
+    // A truncated array reports the offset where decoding stopped.
+    match decode::decode([0x92, 0x01]):
+        Ok(_): println("unexpected success")
+        Err(e): println("error: " + decode_error::describe(e))
+
+    // try_encode names what the subset cannot represent.
+    match encode::try_encode(value::bytes_value([1, 2])):
+        Ok(_): println("unexpected bytes encoding")
+        Err(e): println("encode error: " + e)

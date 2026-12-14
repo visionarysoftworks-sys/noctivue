@@ -1,0 +1,106 @@
+//! Resolving a friendly path against a JSON value, with wildcard support.
+//!
+//! `json::value::Value` is foreign here, so this module branches with the
+//! `json::query` predicates and descends with `json::value::get` and
+//! `json::value::index` instead of matching variants directly.
+//!
+//! When `json-pointer` is published, `get` should delegate to
+//! `json_pointer::access::get`: the token language is identical.
+
+import json::query
+import json::value
+import path
+
+/// The value `selected` selects in `value`, or `None` when a step misses.
+///
+/// Tokens are literal: `*` is an ordinary object key here (and never an
+/// array index). Use [`first_match`] for wildcards. `value` is consumed -
+/// `Value` is move-only.
+export fn get(value: value::Value, selected: path::PathTokens) -> Option<value::Value>:
+    path_from(value, selected.tokens, 0)
+
+/// The first value matching `selected` in document order, wildcards
+/// included.
+///
+/// A `*` token matches every child of the value it meets: object fields in
+/// document order, then array items in order, depth first. Without a `*`
+/// this is exactly [`get`]. `value` is consumed.
+export fn first_match(value: value::Value, selected: path::PathTokens) -> Option<value::Value>:
+    first_from(value, selected.tokens, 0)
+
+/// INTERNAL - resolve tokens `i` onwards literally.
+fn path_from(value: value::Value, items: [String], i: Int) -> Option<value::Value>:
+    if i >= items.length:
+        Some(value)
+    else:
+        let token = items[i]
+        match path_step(value, token):
+            Some(next): path_from(next, items, i + 1)
+            None: None
+
+/// INTERNAL - one token against one value.
+fn path_step(value: value::Value, token: String) -> Option<value::Value>:
+    if query::is_array(value):
+        // `position`, not `index`: a local named `index` shadows the
+        // `value::index` function.
+        match path::path_array_index(token):
+            Some(position): value::index(value, position)
+            None: None
+    else:
+        value::get(value, token)
+
+/// INTERNAL - resolve tokens `i` onwards, honouring `*`.
+fn first_from(value: value::Value, items: [String], i: Int) -> Option<value::Value>:
+    if i >= items.length:
+        Some(value)
+    else:
+        let token = items[i]
+        if token == "*":
+            first_wildcard(value, items, i + 1)
+        else:
+            match path_step(value, token):
+                Some(next): first_from(next, items, i + 1)
+                None: None
+
+/// INTERNAL - try every child of `value` for a wildcard at `i`.
+fn first_wildcard(value: value::Value, items: [String], i: Int) -> Option<value::Value>:
+    // One predicate, then one view: two consuming uses of a value is the
+    // pattern the language probes verified.
+    if query::is_object(value):
+        let fields = query::entries(value)
+        first_in_fields(fields, items, i)
+    else:
+        let elements = query::array_items(value)
+        first_in_items(elements, items, i)
+
+/// INTERNAL - object children in document order.
+fn first_in_fields(fields: [value::Field], items: [String], i: Int) -> Option<value::Value>:
+    var found: Option<value::Value> = None
+    var position = 0
+    var searching = true
+    while position < fields.length && searching:
+        let entry = fields[position]
+        match first_from(entry.value, items, i):
+            Some(hit):
+                found = Some(hit)
+                searching = false
+            None:
+                searching = true
+        position = position + 1
+    found
+
+/// INTERNAL - array children in order.
+fn first_in_items(elements: [value::Value], items: [String], i: Int) -> Option<value::Value>:
+    var found: Option<value::Value> = None
+    var position = 0
+    var searching = true
+    while position < elements.length && searching:
+        let element = elements[position]
+        match first_from(element, items, i):
+            Some(hit):
+                found = Some(hit)
+                searching = false
+            None:
+                searching = true
+        position = position + 1
+    found

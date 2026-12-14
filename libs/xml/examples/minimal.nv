@@ -1,0 +1,67 @@
+//! Minimal XML usage: parse a document, walk elements, read attributes and
+//! text, render it back, project it onto the generic value tree, and show an
+//! error with its offset.
+//!
+//! Run from the package root: `noct run examples/minimal.nv`.
+//!
+//! Nodes are move-only, so each access re-parses the source.
+
+import data_model::value
+import error
+import node
+import parser
+import render
+import value_bridge
+
+fn source() -> String:
+    "<catalog><book id=\"1\"><title>First</title></book><book id=\"2\"><title>Second</title></book></catalog>"
+
+fn main():
+    match parser::parse(source()):
+        Err(e):
+            println("unexpected parse error: " + error::describe(e))
+        Ok(doc):
+            let root = node::root_of(doc)
+            println("root: " + root.name)
+            let books = node::children_named(root, "book")
+            println("books: {books.length}")
+            var i = 0
+            while i < books.length:
+                let book = books[i]
+                match node::attribute(book, "id"):
+                    Some(id): println("book id: " + id)
+                    None: println("book without id")
+                i = i + 1
+
+    match parser::parse(source()):
+        Err(e):
+            println("unexpected parse error: " + error::describe(e))
+        Ok(doc):
+            let root = node::root_of(doc)
+            match node::find(root, "title"):
+                Some(title):
+                    println("first title: " + node::text_of(title))
+                None:
+                    println("no title")
+
+    match parser::parse(source()):
+        Err(e):
+            println("unexpected parse error: " + error::describe(e))
+        Ok(doc):
+            println("rendered: " + render::render(doc))
+
+    // The generic projection reuses the shared value tree.
+    match parser::parse("<p id=\"7\">hi</p>"):
+        Err(e):
+            println("unexpected parse error: " + error::describe(e))
+        Ok(doc):
+            let root = node::root_of(doc)
+            let projected = value_bridge::to_value(root)
+            println("generic kind: " + value::kind_name(projected))
+
+    // Errors point at the offset where parsing stopped.
+    match parser::parse("<a><b></a>"):
+        Ok(_):
+            println("unexpected success")
+        Err(e):
+            println("error: " + error::describe(e))

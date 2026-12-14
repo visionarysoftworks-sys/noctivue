@@ -1,0 +1,122 @@
+//! Parser: documents that parse, and every rejected form with its code.
+
+import data_model::value as dm
+import parse_error
+import parser
+import render
+
+fn expect_ok(input: String, expected: String, label: String):
+    match parser::parse(input):
+        Ok(doc):
+            match render::render(doc):
+                Ok(text):
+                    assert(text == expected, label + ": expected `" + expected + "`, got `" + text + "`")
+                Err(e):
+                    panic(label + ": render error: " + e)
+        Err(e):
+            panic(label + ": unexpected parse error: " + parse_error::describe(e))
+
+fn expect_error(input: String, code: String, label: String):
+    match parser::parse(input):
+        Ok(_):
+            panic(label + ": expected an error")
+        Err(e):
+            let actual = parse_error::error_code(e)
+            assert(actual == code, label + ": expected code `" + code + "`, got `" + actual + "` (" + e.message + ")")
+
+fn main():
+    // Scalars.
+    expect_ok("a: 1", "a: 1\n", "int")
+    expect_ok("a: -7", "a: -7\n", "negative int")
+    expect_ok("a: +7", "a: 7\n", "plus int")
+    expect_ok("a: 9223372036854775807", "a: 9223372036854775807\n", "max int")
+    expect_ok("a: -9223372036854775808", "a: -9223372036854775808\n", "min int")
+    expect_ok("a: true\nb: False", "a: true\nb: false\n", "booleans")
+    expect_ok("a: null", "a: null\n", "null")
+    expect_ok("a: ~", "a: null\n", "tilde null")
+    expect_ok("a: hello world", "a: hello world\n", "plain text")
+
+    // Quoted strings.
+    expect_ok("a: \"hello\"", "a: hello\n", "double quoted")
+    expect_ok("a: 'it''s'", "a: it's\n", "single quoted with doubled quote")
+    expect_ok("a: \"true\"", "a: \"true\"\n", "quoted bool stays text")
+    expect_ok("a: \"123\"", "a: \"123\"\n", "quoted int stays text")
+    expect_ok("a: \"line\\nbreak\"", "a: \"line\\nbreak\"\n", "escaped newline")
+    expect_ok("a: \"tab\\there\"", "a: \"tab\\there\"\n", "escaped tab")
+
+    // Comments and empty documents.
+    expect_ok("# leading\na: 1 # trailing", "a: 1\n", "comments")
+    expect_ok("", "null\n", "empty document")
+    expect_ok("   \n# only a comment", "null\n", "comment-only document")
+
+    // Nested mappings and sequences.
+    expect_ok("a:\n  b: 1\n  c: 2", "a:\n  b: 1\n  c: 2\n", "nested mapping")
+    expect_ok("- 1\n- 2", "- 1\n- 2\n", "sequence")
+    expect_ok("items:\n  - a\n  - b", "items:\n  - a\n  - b\n", "mapping with sequence")
+    expect_ok("items:\n- a\n- b\nnext: 1", "items:\n  - a\n  - b\nnext: 1\n", "same-indent sequence")
+    expect_ok("- name: a\n  value: 1\n- name: b", "- name: a\n  value: 1\n- name: b\n", "sequence of mappings")
+    expect_ok("- - a\n  - b", "-\n  - a\n  - b\n", "nested sequence")
+    expect_ok("-\n  a: 1", "- a: 1\n", "bare dash then mapping")
+    expect_ok("root:\n  child:\n    - one\n    - two", "root:\n  child:\n    - one\n    - two\n", "deep nesting")
+    expect_ok("a: \{}", "a: \{\}\n", "empty mapping")
+    expect_ok("a: []", "a: []\n", "empty sequence")
+
+    // Quoted and odd keys.
+    expect_ok("\"a: b\": 1", "\"a: b\": 1\n", "quoted key with colon")
+    expect_ok("\"true\": 1", "\"true\": 1\n", "quoted bool key")
+    expect_ok("a#b: 1", "a#b: 1\n", "hash without space in key")
+
+    // Literal block scalars.
+    expect_ok("text: |\n  line one\n  line two", "text: \"line one\\nline two\\n\"\n", "literal block")
+    expect_ok("text: |-\n  a\n  b", "text: \"a\\nb\"\n", "literal strip")
+    expect_ok("text: |+\n  a\n\nnext: 1", "text: \"a\\n\\n\"\nnext: 1\n", "literal keep")
+    expect_ok("text: |\n  a\n\n  b", "text: \"a\\n\\nb\\n\"\n", "literal blank line")
+
+    // Document markers.
+    expect_ok("---\na: 1\n...\n", "a: 1\n", "document markers")
+
+    // Rejections, by named code.
+    expect_error("a: &anchor 1", "unsupported_anchor", "anchor")
+    expect_error("a: *alias", "unsupported_alias", "alias")
+    expect_error("a: !!str 1", "unsupported_tag", "tag")
+    expect_error("a: [1, 2]", "unsupported_flow_style", "flow sequence")
+    expect_error("a: \{b: 1\}", "unsupported_flow_style", "flow mapping")
+    expect_error("a: >\n  folded", "unsupported_folded_scalar", "folded scalar")
+    expect_error("a: 1.5", "unsupported_float", "float")
+    expect_error("a: 1e3", "unsupported_float", "exponent")
+    expect_error("a: \"x", "unterminated string", "unterminated string")
+    expect_error("a: 'x", "unterminated string", "unterminated single quote")
+    expect_error("a:\n\tb: 1", "bad_indent", "tab indentation")
+    expect_error(": 1", "empty mapping key", "empty key")
+    expect_error("a: 1\n---\nb: 2", "unexpected content after the document", "second document")
+
+    // Positions are 1-based line and column.
+    match parser::parse("a: 1\nb: \"x"):
+        Ok(_): panic("position: expected an error")
+        Err(e):
+            assert(e.line == 2, "position: line 2")
+            assert(e.column == 4, "position: column 4")
+            assert(parse_error::describe(e).length > 0, "position: described")
+
+    // The unsupported-feature helper names what was rejected.
+    match parser::parse("a: &x 1"):
+        Ok(_): panic("kind: expected an error")
+        Err(e):
+            match parse_error::unsupported_kind(e):
+                Some(kind): assert(kind == "anchor", "kind: anchor")
+                None: panic("kind: missing")
+
+    // Round trip: parse -> render -> parse keeps the value.
+    let source = "name: example\ncount: 3\nitems:\n  - one\n  - two\nnested:\n  flag: true\n  text: |\n    a\n    b"
+    match parser::parse(source):
+        Ok(first):
+            match render::render(first):
+                Ok(text):
+                    match parser::parse(text):
+                        Ok(second):
+                            assert(dm::equals(first, second), "round trip must agree")
+                        Err(e): panic("round trip reparse: " + e.message)
+                Err(e): panic("round trip render: " + e)
+        Err(e): panic("round trip parse: " + e.message)
+
+    println("parse: ok")

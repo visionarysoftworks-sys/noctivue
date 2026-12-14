@@ -1,0 +1,28 @@
+//! JSON Patch - package metadata and implemented surface.
+//!
+//! The contract is frozen in `docs/JSON_FAMILY_PLAN.md`; the implementation
+//! lives in `patch` (operations, parsing and application) and `pointer`
+//! (the local RFC 6901 slice), all re-exported by `main`.
+
+export fn package_name() -> String:
+    "json_patch"
+
+export fn package_domain() -> String:
+    "Serialization, Schemas & Data Formats"
+
+export fn package_priority() -> String:
+    "P2"
+
+/// Implemented primitives, grouped by module.
+export fn capabilities() -> [String]:
+    [
+        "PatchOp (op, path, from, value)",
+        "parse_ops(text)",
+        "apply(value, ops)",
+        "apply_one(value, op)",
+        "describe(op)",
+        "pointer: Pointer, parse(text), render(pointer), token_count(pointer), array_index(token)"
+    ]
+
+export fn capability_count() -> Int:
+    capabilities().length

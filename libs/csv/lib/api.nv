@@ -1,7 +1,8 @@
-//! CSV - declared package identity.
+//! CSV - package metadata and implemented surface.
 //!
-//! Status: 0.0.1 scaffold. The primitive contract is defined as it is
-//! implemented; this module is the stable entry point until then.
+//! The contract is an RFC 4180 codec: `parser` (text to `Table`), `table`
+//! (the model and column access), `render` (table to text) and `error`
+//! (line-bearing failures), all re-exported by `main`.
 
 export fn package_name() -> String:
     "csv"
@@ -11,3 +12,18 @@ export fn package_domain() -> String:
 
 export fn package_priority() -> String:
     "P2"
+
+/// Implemented primitives, grouped by module.
+export fn capabilities() -> [String]:
+    [
+        "Table \{ header: [String], rows: [[String]] \}",
+        "parse(text) -> Result<Table, CsvError>",
+        "parse_without_header(text) -> Result<[[String]], CsvError>",
+        "render(table) / render_rows(rows) / render_row(fields) / render_field(field)",
+        "column(table, name) -> Result<[String], String>",
+        "row_count(table) / column_count(table)",
+        "CsvError \{ line, message \} / describe(error)"
+    ]
+
+export fn capability_count() -> Int:
+    capabilities().length

@@ -1,0 +1,22 @@
+//! `msgpack` public surface: encode and decode a MessagePack subset over
+//! the shared `data_model` value tree.
+//!
+//! One import exposes the flat names and these namespaces:
+//!
+//! - `encode` - `encode`, `try_encode`, the integer and container
+//!   encoders;
+//! - `decode` - `decode`, `decode_item`, the marker decoders;
+//! - `decode_error` - `DecodeError`, `msgpack_error`, `describe`;
+//! - `ascii` - INTERNAL ASCII table helpers;
+//! - `api` - package metadata and the capability list.
+//!
+//! Every operation is a pure function of its arguments: no I/O, no global
+//! state.
+
+import api
+import ascii
+import decode
+import decode_error
+import encode
+
+export *

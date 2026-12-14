@@ -1,0 +1,23 @@
+//! JSON5 - package metadata and implemented surface.
+
+export fn package_name() -> String:
+    "json5"
+
+export fn package_domain() -> String:
+    "Serialization, Schemas & Data Formats"
+
+export fn package_priority() -> String:
+    "P1"
+
+/// Implemented primitives, grouped by module.
+export fn capabilities() -> [String]:
+    [
+        "parse(text) -> Result<Value, ParseError>",
+        "render(value) -> String",
+        "pretty(value, indent) -> Result<String, String>",
+        "ParseError \{ offset, message \} / describe(error)",
+        "JSON5 superset: // and /* */ comments, unquoted keys, single-quoted strings, trailing commas, hex numbers, leading +, and decimal/exponent forms that denote an integer"
+    ]
+
+export fn capability_count() -> Int:
+    capabilities().length

@@ -1,0 +1,49 @@
+//! Minimal protobuf usage: encode a two-field message, decode it back, read
+//! each payload, send a negative number through zigzag, and show a named
+//! decode error with its offset.
+//!
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import error
+import field
+import message
+import varint
+import zigzag
+
+fn main():
+    // Field 1: varint 150; field 2: string "testing".
+    let version = field::varint_field(1, 150)
+    let name = field::string_field(2, "testing")
+    match message::encode_message([version, name]):
+        Err(e): println("encode error: " + e)
+        Ok(bytes):
+            println("encoded {bytes.length} bytes")
+            match message::decode_message(bytes):
+                Err(e): println("decode error: " + error::describe(e))
+                Ok(fields):
+                    println("fields: {fields.length}")
+                    let first = fields[0]
+                    match field::field_int(first):
+                        Ok(n): println("field 1: {n}")
+                        Err(e): println("field 1 error: " + e)
+                    let second = fields[1]
+                    match field::field_text(second):
+                        Ok(t): println("field 2: " + t)
+                        Err(e): println("field 2 error: " + e)
+
+    // Negative numbers travel as zigzag varints.
+    match zigzag::zigzag_encode(-150):
+        Ok(encoded):
+            let bytes = varint::encode_varint(encoded)
+            match varint::decode_varint(bytes, 0):
+                Ok(step):
+                    match zigzag::zigzag_decode(step.value):
+                        Ok(n): println("zigzag: -150 -> {encoded} -> {n}")
+                        Err(e): println("zigzag decode error: " + e)
+                Err(e): println("varint error: " + error::describe(e))
+        Err(e): println("zigzag encode error: " + e)
+
+    // A group wire type is rejected by name with its offset.
+    match message::decode_message([0x0b]):
+        Ok(_): println("unexpected success")
+        Err(e): println("error: " + error::describe(e))

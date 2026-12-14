@@ -1,4 +1,4 @@
-//! Scaffold contract: package identity is declared.
+//! Scaffold contract: package identity and capabilities are declared.
 
 import api
 
@@ -6,3 +6,5 @@ fn main():
     assert(api::package_name() == "tsv", "package name")
     assert(api::package_domain() != "", "domain is declared")
     assert(api::package_priority() != "", "priority is declared")
+    assert(api::capability_count() > 0, "capabilities are listed")
+    println("smoke: ok")

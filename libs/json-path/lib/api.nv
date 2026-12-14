@@ -1,0 +1,23 @@
+//! JSON Path - package metadata and implemented surface.
+
+export fn package_name() -> String:
+    "json-path"
+
+export fn package_domain() -> String:
+    "Serialization, Schemas & Data Formats"
+
+export fn package_priority() -> String:
+    "P1"
+
+/// Implemented primitives, grouped by module.
+export fn capabilities() -> [String]:
+    [
+        "PathTokens \{ tokens: [String] \}",
+        "parse_path(text) / render(path) / tokens(path)",
+        "get(value, path)",
+        "first_match(value, path) with `*` wildcards",
+        "path_array_index(token)"
+    ]
+
+export fn capability_count() -> Int:
+    capabilities().length

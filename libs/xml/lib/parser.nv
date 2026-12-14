@@ -1,0 +1,426 @@
+//! Non-validating XML parser.
+//!
+//! ## Scope
+//!
+//! This reads well-formed documents into [`node`] trees; it does not check a
+//! DTD or schema. Supported:
+//!
+//! - elements, nested to any depth, with attributes quoted by `"` or `'`;
+//! - self-closing elements (`<a/>`);
+//! - comments (`<!-- ... -->`) and processing instructions (`<? ... ?>`),
+//!   skipped wherever they appear between markup;
+//! - CDATA sections (`<![CDATA[ ... ]]>`): their content is literal text,
+//!   appended to the element's text with NO entity decoding;
+//! - the five predefined entities in text and attribute values: `&amp;`
+//!   `&lt;` `&gt;` `&quot;` `&apos;`. Any other entity is an error, and so is
+//!   a numeric character reference (`&#...;`): the language cannot build a
+//!   `Char` from a code point above ASCII, so partial support would lie.
+//!
+//! `<!DOCTYPE ...>` is rejected: a non-validating parser has nothing to do
+//! with a DTD, and skipping an internal subset correctly is more than this
+//! package promises.
+//!
+//! ## Positions
+//!
+//! Offsets are 0-based CHARACTER offsets into the input (`text[i]` indexes
+//! chars). A mismatched closing tag names both tags and points at the
+//! closing tag.
+
+import ascii
+import error
+import node
+
+/// A parsed name and the char index just past it.
+struct NameStep:
+    name: String
+    next: Int
+
+/// Attributes and the tag terminator.
+struct AttrStep:
+    attributes: [[String]]
+    next: Int
+    self_closing: Bool
+
+/// A decoded quoted value and the char index just past the closing quote.
+struct ValueStep:
+    text: String
+    next: Int
+
+/// A decoded entity and the char index just past its `;`.
+struct EntityStep:
+    text: String
+    next: Int
+
+/// An element and the char index just past its end tag.
+struct ParsedNode:
+    node: node::Node
+    next: Int
+
+/// First non-whitespace char index at or after `start`.
+fn skip_ws(text: String, end: Int, start: Int) -> Int:
+    var i = start
+    while i < end && ascii::is_space(text[i]):
+        i = i + 1
+    i
+
+/// Parse a name at `start`.
+fn parse_name(text: String, end: Int, start: Int) -> Result<NameStep, error::XmlError>:
+    var i = start
+    var name = ""
+    while i < end && ascii::name_char(text[i]):
+        name = name + "{text[i]}"
+        i = i + 1
+    if i == start:
+        Err(error::xml_error(start, "expected a tag or attribute name"))
+    else:
+        let step = NameStep { name: name, next: i }
+        Ok(step)
+
+/// Decode one entity at `amp` (which points at `&`).
+fn decode_entity(text: String, end: Int, amp: Int) -> Result<EntityStep, error::XmlError>:
+    var i = amp + 1
+    var name = ""
+    while i < end && text[i] != ';':
+        name = name + "{text[i]}"
+        i = i + 1
+    if i >= end:
+        Err(error::xml_error(amp, "unterminated entity reference"))
+    else:
+        var decoded = ""
+        var known = true
+        if name == "amp":
+            decoded = "&"
+        else:
+            if name == "lt":
+                decoded = "<"
+            else:
+                if name == "gt":
+                    decoded = ">"
+                else:
+                    if name == "quot":
+                        decoded = "\""
+                    else:
+                        if name == "apos":
+                            decoded = "'"
+                        else:
+                            known = false
+        if !known:
+            if name.length > 0 && name[0] == '#':
+                Err(error::xml_error(amp, "numeric character references are not supported"))
+            else:
+                Err(error::xml_error(amp, "unknown entity `&" + name + ";`"))
+        else:
+            let step = EntityStep { text: decoded, next: i + 1 }
+            Ok(step)
+
+/// Decode a quoted attribute value starting after the opening quote.
+fn parse_attr_value(text: String, end: Int, start: Int, quote: Char) -> Result<ValueStep, error::XmlError>:
+    var i = start
+    var out = ""
+    var done = false
+    var failed = false
+    var fail_offset = start
+    var fail_message = ""
+    while i < end && !done && !failed:
+        let c = text[i]
+        if c == quote:
+            done = true
+            i = i + 1
+        else:
+            if c == '&':
+                match decode_entity(text, end, i):
+                    Err(e):
+                        failed = true
+                        fail_offset = e.offset
+                        fail_message = e.message
+                    Ok(step):
+                        out = out + step.text
+                        i = step.next
+            else:
+                out = out + "{c}"
+                i = i + 1
+    if failed:
+        Err(error::xml_error(fail_offset, fail_message))
+    else:
+        if !done:
+            Err(error::xml_error(i, "unterminated attribute value"))
+        else:
+            let step = ValueStep { text: out, next: i }
+            Ok(step)
+
+/// Parse attributes until `>` or `/>`.
+fn parse_attributes(text: String, end: Int, start: Int) -> Result<AttrStep, error::XmlError>:
+    var i = start
+    var attrs: [[String]] = []
+    var seen: [String] = []
+    var done = false
+    var failed = false
+    var fail_offset = start
+    var fail_message = ""
+    var self_closing = false
+    while !done && !failed:
+        i = skip_ws(text, end, i)
+        if i >= end:
+            failed = true
+            fail_offset = i
+            fail_message = "unterminated start tag"
+        else:
+            let c = text[i]
+            if c == '>':
+                done = true
+                i = i + 1
+            else:
+                if c == '/':
+                    if i + 1 < end && text[i + 1] == '>':
+                        self_closing = true
+                        done = true
+                        i = i + 2
+                    else:
+                        failed = true
+                        fail_offset = i
+                        fail_message = "expected `/>`"
+                else:
+                    match parse_name(text, end, i):
+                        Err(e):
+                            failed = true
+                            fail_offset = e.offset
+                            fail_message = e.message
+                        Ok(attr_name):
+                            let name = attr_name.name
+                            let name_offset = i
+                            var j = skip_ws(text, end, attr_name.next)
+                            if j >= end || text[j] != '=':
+                                failed = true
+                                fail_offset = j
+                                fail_message = "expected `=` after attribute name"
+                            else:
+                                j = skip_ws(text, end, j + 1)
+                                if j >= end:
+                                    failed = true
+                                    fail_offset = j
+                                    fail_message = "expected a quoted attribute value"
+                                else:
+                                    let quote = text[j]
+                                    if quote != '"' && quote != '\'':
+                                        failed = true
+                                        fail_offset = j
+                                        fail_message = "expected a quoted attribute value"
+                                    else:
+                                        match parse_attr_value(text, end, j + 1, quote):
+                                            Err(e):
+                                                failed = true
+                                                fail_offset = e.offset
+                                                fail_message = e.message
+                                            Ok(val_step):
+                                                var duplicate = false
+                                                var k = 0
+                                                while k < seen.length:
+                                                    if seen[k] == name:
+                                                        duplicate = true
+                                                    k = k + 1
+                                                if duplicate:
+                                                    failed = true
+                                                    fail_offset = name_offset
+                                                    fail_message = "duplicate attribute `" + name + "`"
+                                                else:
+                                                    seen = list_append_builtin(seen, name)
+                                                    let pair = [name, val_step.text]
+                                                    attrs = list_append_builtin(attrs, pair)
+                                                    i = val_step.next
+    if failed:
+        Err(error::xml_error(fail_offset, fail_message))
+    else:
+        let step = AttrStep { attributes: attrs, next: i, self_closing: self_closing }
+        Ok(step)
+
+/// Parse one element starting at `<`.
+fn parse_element(text: String, end: Int, start: Int) -> Result<ParsedNode, error::XmlError>:
+    match parse_name(text, end, start + 1):
+        Err(e): Err(e)
+        Ok(name_step):
+            match parse_attributes(text, end, name_step.next):
+                Err(e): Err(e)
+                Ok(attr_step):
+                    if attr_step.self_closing:
+                        let element = node::make_element(name_step.name, attr_step.attributes, [], "")
+                        let parsed = ParsedNode { node: element, next: attr_step.next }
+                        Ok(parsed)
+                    else:
+                        parse_content(text, end, attr_step.next, name_step.name, attr_step.attributes)
+
+/// Parse element content up to and including the matching end tag.
+fn parse_content(text: String, end: Int, start: Int, name: String, attributes: [[String]]) -> Result<ParsedNode, error::XmlError>:
+    var i = start
+    var out = ""
+    var kids: [node::Node] = []
+    var done = false
+    var failed = false
+    var fail_offset = start
+    var fail_message = ""
+    while i < end && !done && !failed:
+        let c = text[i]
+        if c == '<':
+            if i + 1 >= end:
+                failed = true
+                fail_offset = i
+                fail_message = "unexpected end of input after `<`"
+            else:
+                let marker = text[i + 1]
+                if marker == '/':
+                    match parse_name(text, end, i + 2):
+                        Err(e):
+                            failed = true
+                            fail_offset = e.offset
+                            fail_message = e.message
+                        Ok(close_step):
+                            let after = skip_ws(text, end, close_step.next)
+                            if after >= end || text[after] != '>':
+                                failed = true
+                                fail_offset = after
+                                fail_message = "expected `>` after the closing tag name"
+                            else:
+                                if close_step.name != name:
+                                    failed = true
+                                    fail_offset = i
+                                    fail_message = "mismatched closing tag: expected `</" + name + ">`, found `</" + close_step.name + ">`"
+                                else:
+                                    done = true
+                                    i = after + 1
+                else:
+                    if marker == '!':
+                        if ascii::matches_at(text, i, end, "<!--"):
+                            let close = ascii::find_after(text, end, i + 4, "-->")
+                            if close < 0:
+                                failed = true
+                                fail_offset = i
+                                fail_message = "unterminated comment"
+                            else:
+                                i = close + 3
+                        else:
+                            if ascii::matches_at(text, i, end, "<![CDATA["):
+                                let close = ascii::find_after(text, end, i + 9, "]]>")
+                                if close < 0:
+                                    failed = true
+                                    fail_offset = i
+                                    fail_message = "unterminated CDATA section"
+                                else:
+                                    var k = i + 9
+                                    while k < close:
+                                        out = out + "{text[k]}"
+                                        k = k + 1
+                                    i = close + 3
+                            else:
+                                failed = true
+                                fail_offset = i
+                                fail_message = "unsupported markup declaration"
+                    else:
+                        if marker == '?':
+                            let close = ascii::find_after(text, end, i + 2, "?>")
+                            if close < 0:
+                                failed = true
+                                fail_offset = i
+                                fail_message = "unterminated processing instruction"
+                            else:
+                                i = close + 2
+                        else:
+                            match parse_element(text, end, i):
+                                Err(e):
+                                    failed = true
+                                    fail_offset = e.offset
+                                    fail_message = e.message
+                                Ok(child):
+                                    kids = list_append_builtin(kids, child.node)
+                                    i = child.next
+        else:
+            if c == '&':
+                match decode_entity(text, end, i):
+                    Err(e):
+                        failed = true
+                        fail_offset = e.offset
+                        fail_message = e.message
+                    Ok(step):
+                        out = out + step.text
+                        i = step.next
+            else:
+                out = out + "{c}"
+                i = i + 1
+    if failed:
+        Err(error::xml_error(fail_offset, fail_message))
+    else:
+        if !done:
+            Err(error::xml_error(i, "unclosed element `<" + name + ">`"))
+        else:
+            let element = node::make_element(name, attributes, kids, out)
+            let parsed = ParsedNode { node: element, next: i }
+            Ok(parsed)
+
+/// Skip whitespace, comments and processing instructions before the root.
+fn skip_misc(text: String, end: Int, start: Int) -> Result<Int, error::XmlError>:
+    var i = start
+    var done = false
+    var failed = false
+    var fail_offset = start
+    var fail_message = ""
+    while !done && !failed:
+        i = skip_ws(text, end, i)
+        if i >= end:
+            done = true
+        else:
+            if text[i] != '<':
+                done = true
+            else:
+                if ascii::matches_at(text, i, end, "<!--"):
+                    let close = ascii::find_after(text, end, i + 4, "-->")
+                    if close < 0:
+                        failed = true
+                        fail_offset = i
+                        fail_message = "unterminated comment"
+                    else:
+                        i = close + 3
+                else:
+                    if i + 1 < end && text[i + 1] == '?':
+                        let close = ascii::find_after(text, end, i + 2, "?>")
+                        if close < 0:
+                            failed = true
+                            fail_offset = i
+                            fail_message = "unterminated processing instruction"
+                        else:
+                            i = close + 2
+                    else:
+                        if i + 1 < end && text[i + 1] == '!':
+                            failed = true
+                            fail_offset = i
+                            fail_message = "unsupported markup declaration (DOCTYPE is not supported)"
+                        else:
+                            done = true
+    if failed:
+        Err(error::xml_error(fail_offset, fail_message))
+    else:
+        Ok(i)
+
+/// Parse a complete XML document.
+///
+/// The input must hold exactly one root element, optionally preceded and
+/// followed by whitespace, comments or processing instructions.
+export fn parse(text: String) -> Result<node::Document, error::XmlError>:
+    let end = ascii::char_count(text)
+    match skip_misc(text, end, 0):
+        Err(e): Err(e)
+        Ok(start):
+            if start >= end:
+                Err(error::xml_error(start, "expected a root element"))
+            else:
+                if text[start] != '<':
+                    Err(error::xml_error(start, "expected a root element"))
+                else:
+                    match parse_element(text, end, start):
+                        Err(e): Err(e)
+                        Ok(parsed):
+                            match skip_misc(text, end, parsed.next):
+                                Err(e): Err(e)
+                                Ok(after):
+                                    if after != end:
+                                        Err(error::xml_error(after, "trailing content after the root element"))
+                                    else:
+                                        let doc = node::make_document(parsed.node)
+                                        Ok(doc)

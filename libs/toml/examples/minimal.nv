@@ -1,0 +1,47 @@
+//! Minimal TOML usage: parse a document, render it back, read a dotted key,
+//! and show an error with its line and offset.
+//!
+//! Run from the package root: `noct run examples/minimal.nv`.
+//!
+//! Values are move-only, so each read starts from a fresh parse.
+
+import data_model::value as dm
+import parse_error
+import parser
+import query
+import render
+
+fn document() -> String:
+    "# server configuration\n[server]\nhost = \"localhost\"\nport = 8080\n\n[server.limits]\nmax_connections = 100\ntimeout = 30\n\n[[plugins]]\nname = \"tracing\"\n[[plugins]]\nname = \"metrics\""
+
+fn main():
+    match parser::parse(document()):
+        Err(e):
+            println("unexpected parse error: " + parse_error::describe(e))
+        Ok(root):
+            match render::render(root):
+                Ok(text):
+                    println("rendered:")
+                    println(text)
+                Err(e):
+                    println("render error: " + e)
+
+    // Dotted-key lookup on a fresh parse.
+    match parser::parse(document()):
+        Err(e):
+            println("unexpected parse error: " + parse_error::describe(e))
+        Ok(root):
+            match query::get(root, "server.limits.max_connections"):
+                Some(v):
+                    match dm::as_int(v):
+                        Ok(n): println("max_connections: {n}")
+                        Err(e): println("not an int: " + e)
+                None:
+                    println("max_connections: missing")
+
+    // Errors carry a line, an offset in that line, and a named code.
+    match parser::parse("[server]\nport = oops\n"):
+        Ok(_): println("unexpected success")
+        Err(e):
+            println("error: " + parse_error::describe(e))
+            println("code: " + parse_error::error_code(e))

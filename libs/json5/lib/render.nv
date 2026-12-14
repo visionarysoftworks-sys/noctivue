@@ -1,0 +1,18 @@
+//! JSON5 renderers over the `json` value model.
+//!
+//! `render` emits compact JSON text, which is a strict subset of JSON5, so it
+//! round-trips through `parser::parse`. `pretty` reuses the `json` pretty
+//! printer: one element per line, `indent` spaces per level.
+
+import json::pretty
+import json::value
+
+/// Compact JSON text for `v` (valid JSON5 too).
+export fn render(v: value::Value) -> String:
+    value::stringify(v)
+
+/// Multi-line JSON text for `v`, `indent` spaces per nesting level.
+///
+/// `indent` must be `0..=8`; anything else is an `Err` naming the range.
+export fn pretty(v: value::Value, indent: Int) -> Result<String, String>:
+    pretty::pretty(v, indent)

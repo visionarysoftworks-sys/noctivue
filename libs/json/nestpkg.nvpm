@@ -1,0 +1,6 @@
+package:
+    name: json
+    version: 0.0.1
+    description: A standalone JSON codec - value model, parser with offset errors, compact and pretty renderers, queries, canonical output, merge, validation and typed codecs.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue

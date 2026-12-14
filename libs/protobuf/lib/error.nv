@@ -1,0 +1,19 @@
+//! The protobuf decode error: where the decoder stopped and why.
+//!
+//! `offset` is a 0-based byte index into the input byte list. It is the
+//! start of the offending field for structural errors, the first missing
+//! index for truncation, and the offending byte for string errors.
+
+/// A failed decode: the 0-based byte offset and a human-readable reason.
+export struct Error:
+    offset: Int
+    message: String
+
+/// Build an error. The offset is not validated: the decoder always reports
+/// the position it actually reached.
+export fn wire_error(offset: Int, message: String) -> Error:
+    Error { offset: offset, message: message }
+
+/// One-line rendering: `protobuf error at offset 3: unexpected end of input`.
+export fn describe(error: Error) -> String:
+    "protobuf error at offset {error.offset}: {error.message}"

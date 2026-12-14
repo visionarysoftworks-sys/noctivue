@@ -1,0 +1,57 @@
+//! Renderer: escaping, CRLF output, and round trips.
+
+import parser
+import render
+import table
+
+fn main():
+    // Fields escape backslash, tab, CR and LF; everything else is literal.
+    assert(render::render_field("plain") == "plain", "plain field")
+    assert(render::render_field("") == "", "empty field")
+    assert(render::render_field("a\tb") == "a\\tb", "tab escapes")
+    assert(render::render_field("a\nb") == "a\\nb", "newline escapes")
+    assert(render::render_field("a\rb") == "a\\rb", "cr escapes")
+    assert(render::render_field("a\\b") == "a\\\\b", "backslash escapes")
+    assert(render::render_field("a,b") == "a,b", "comma is literal")
+    assert(render::render_field("a\"b") == "a\"b", "quote is literal")
+
+    // Rows and row lists end every record with CRLF.
+    assert(render::render_row(["a", "b"]) == "a\tb", "row joins")
+    assert(render::render_row([]) == "", "empty row")
+    assert(render::render_rows([["a"], ["b", "c"]]) == "a\r\nb\tc\r\n", "rows crlf")
+
+    // A table renders header first; an entirely empty table renders nothing.
+    let empty = table::make_table([], [])
+    assert(render::render(empty) == "", "empty table")
+    let one = table::make_table(["h"], [["v"]])
+    assert(render::render(one) == "h\r\nv\r\n", "one table")
+
+    // Round trip: escapes survive render then parse.
+    match parser::parse("a\tb\nx\\ty\tv\\nw\n"):
+        Err(e):
+            panic("unexpected parse error: {e.line} {e.message}")
+        Ok(original):
+            let text = render::render(original)
+            match parser::parse(text):
+                Err(e):
+                    panic("round trip parse error: {e.line} {e.message}")
+                Ok(again):
+                    let second = render::render(again)
+                    assert(text == second, "round trip is stable")
+                    println("rendered: " + text)
+
+    // A one-field empty record survives the round trip as a blank line.
+    match parser::parse_without_header("\n"):
+        Err(e):
+            panic("unexpected parse error: {e.line} {e.message}")
+        Ok(rows):
+            let text = render::render_rows(rows)
+            assert(text == "\r\n", "blank line renders")
+            match parser::parse_without_header(text):
+                Err(e):
+                    panic("blank round trip error: {e.line} {e.message}")
+                Ok(again):
+                    assert(again.length == 1, "blank line is one row")
+                    assert(again[0].length == 1, "blank line is one field")
+                    assert(again[0][0] == "", "blank field is empty")
+    println("render: ok")

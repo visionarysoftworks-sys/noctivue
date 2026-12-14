@@ -1,0 +1,50 @@
+//! Minimal JSON Patch usage: parse a document, describe every operation,
+//! apply them in order and render the result. The second half shows a
+//! failing `test` operation and the error it produces.
+//!
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import json::parser
+import json::value
+import patch
+
+fn document() -> String:
+    "\{ \"name\": \"noctivue\", \"tags\": [\"lang\"], \"version\": 1 \}"
+
+fn operations() -> String:
+    "[" + "\{\"op\":\"add\",\"path\":\"/tags/-\",\"value\":\"json\"\}," + "\{\"op\":\"replace\",\"path\":\"/version\",\"value\":2\}," + "\{\"op\":\"test\",\"path\":\"/name\",\"value\":\"noctivue\"\}" + "]"
+
+fn main():
+    match parser::parse(document()):
+        Err(e):
+            println("unexpected parse error: " + e.message)
+        Ok(root):
+            match patch::parse_ops(operations()):
+                Err(e):
+                    println("bad patch: " + e)
+                Ok(ops):
+                    var i = 0
+                    while i < ops.length:
+                        let op = ops[i]
+                        println("op " + "{i}" + ": " + patch::describe(op))
+                        i = i + 1
+                    match patch::apply(root, ops):
+                        Err(e):
+                            println("patch failed: " + e)
+                        Ok(result):
+                            println("result: " + value::stringify(result))
+
+    // A failing test operation stops the run and names op, path and reason.
+    match parser::parse("\{\"a\":1\}"):
+        Err(e):
+            println("unexpected parse error: " + e.message)
+        Ok(root):
+            match patch::parse_ops("[\{\"op\":\"test\",\"path\":\"/a\",\"value\":2\}]"):
+                Err(e):
+                    println("bad patch: " + e)
+                Ok(ops):
+                    match patch::apply(root, ops):
+                        Err(e):
+                            println("expected failure: " + e)
+                        Ok(result):
+                            println("unexpected success: " + value::stringify(result))

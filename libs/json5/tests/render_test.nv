@@ -1,0 +1,58 @@
+//! Renderers: compact and pretty output, indentation validation, and the
+//! parse/render/parse round trip.
+
+import json::value
+import parser
+import render
+
+fn expect_roundtrip(input: String, label: String):
+    match parser::parse(input):
+        Err(e):
+            let offset = e.offset
+            let message = e.message
+            panic(label + ": parse failed at " + "{offset}" + ": " + message)
+        Ok(first):
+            let text = render::render(first)
+            match parser::parse(text):
+                Err(e):
+                    let offset = e.offset
+                    let message = e.message
+                    panic(label + ": re-parse failed at " + "{offset}" + ": " + message + " in `" + text + "`")
+                Ok(second):
+                    let again = render::render(second)
+                    assert(again == text, label + ": expected `" + text + "`, got `" + again + "`")
+
+fn main():
+    match parser::parse("\{a:[1,2], b:'x'\}"):
+        Err(e):
+            let message = e.message
+            panic("render: parse failed: " + message)
+        Ok(root):
+            let compact = render::render(root)
+            assert(compact == "\{\"a\":[1,2],\"b\":\"x\"\}", "compact render: got `" + compact + "`")
+
+    match parser::parse("\{a:[1,2]\}"):
+        Err(e):
+            let message = e.message
+            panic("pretty: parse failed: " + message)
+        Ok(root):
+            match render::pretty(root, 2):
+                Err(e):
+                    panic("pretty error: " + e)
+                Ok(text):
+                    let expected = "\{\n  \"a\": [\n    1,\n    2\n  ]\n\}"
+                    assert(text == expected, "pretty render: got\n" + text)
+
+    match parser::parse("1"):
+        Ok(root):
+            match render::pretty(root, 9):
+                Ok(_): panic("indent 9 should fail")
+                Err(e): assert(e != "", "indent error has a message")
+        Err(e):
+            let message = e.message
+            panic("indent: parse failed: " + message)
+
+    expect_roundtrip("\{a:1, b:[true, null, 'x'], c:0x10\}", "object roundtrip")
+    expect_roundtrip("[1, 2, 3]", "array roundtrip")
+    expect_roundtrip("'text'", "string roundtrip")
+    println("render: ok")

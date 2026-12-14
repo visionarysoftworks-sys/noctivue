@@ -1,0 +1,18 @@
+//! The barrel (`lib/main.nv`) exposes `documents`, `parse_error` and `api`.
+
+import main as barrel
+
+fn main():
+    assert(barrel::api::package_name() == "ndjson", "api through the barrel")
+    assert(barrel::api::capability_count() == 5, "capabilities are the implemented set")
+    match barrel::documents::parse_lines("1\n2"):
+        Ok(values):
+            assert(values.length == 2, "documents through the barrel")
+        Err(e):
+            panic("barrel parse failed: {e.message}")
+    match barrel::documents::parse_lines("bad"):
+        Ok(_): panic("barrel should surface errors")
+        Err(e):
+            let text = barrel::parse_error::describe(e)
+            assert(text != "", "parse_error through the barrel")
+    println("barrel: ok")

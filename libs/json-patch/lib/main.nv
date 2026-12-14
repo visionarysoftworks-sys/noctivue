@@ -1,0 +1,19 @@
+//! `json_patch` public surface: RFC 6902 operations as data, a patch
+//! document parser, ordered application and a human description, plus the
+//! local RFC 6901 pointer slice.
+//!
+//! One import exposes the flat names and these namespaces:
+//!
+//! - `patch` - `PatchOp`, `parse_ops`, `apply`, `apply_one`, `describe`;
+//! - `pointer` - `Pointer`, `parse`, `render`, `token_count`,
+//!   `array_index`;
+//! - `api` - package metadata and the capability list.
+//!
+//! Nothing here touches the filesystem or keeps global state: a patch is a
+//! pure function from a `json::Value` and an operation list to a new tree.
+
+import api
+import patch
+import pointer
+
+export *

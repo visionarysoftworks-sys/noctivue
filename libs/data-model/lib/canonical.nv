@@ -1,0 +1,92 @@
+//! Canonical text: one deterministic rendering per value.
+//!
+//! Two values that differ only in object field order render identically,
+//! because object keys are sorted. Arrays keep their order (it is
+//! significant). The text is meant for comparison, hashing and cache keys -
+//! it is NOT JSON: kinds JSON has no syntax for (`Float`, `Bytes`) use their
+//! own tagged spellings.
+//!
+//! ## Grammar (informal, exact)
+//!
+//! - `null`, `true`, `false`;
+//! - `Int`: decimal, e.g. `42`, `-7`;
+//! - `Float`: the one documented rule in `numeric::float_text` (`2.0` keeps
+//!   its `.0`, `-0.0` normalizes to `0.0`, non-finite floats render `inf`,
+//!   `-inf`, `NaN`);
+//! - `Text`: quoted and escaped by `text::quote` (`"a\nb"`);
+//! - `Bytes`: `bytes(0a ff)` - lowercase two-digit hex, space separated;
+//! - `Array`: `[` elements separated by `,` `]`, order kept;
+//! - `Object`: `\{` `"key":value` separated by `,` `\}`, keys sorted with
+//!   stable String order (UTF-8 byte order, which is code point order);
+//!   equal keys keep their document order.
+//!
+//! Sorting is a stable insertion sort, so even a hand-built object with
+//! duplicate keys has one fixed rendering.
+
+import numeric
+import text
+import value
+
+/// Canonical text for `v`. Consumes the value.
+export fn canonical(v: value::Value) -> String:
+    match v:
+        Null: "null"
+        Bool(b):
+            if b:
+                "true"
+            else:
+                "false"
+        Int(n): "{n}"
+        Float(x): numeric::float_text(x)
+        Text(s): text::quote(s)
+        Bytes(items): "bytes(" + text::bytes_body(items) + ")"
+        Array(items):
+            var out = "["
+            var first = true
+            for item in items:
+                if !first:
+                    out = out + ","
+                out = out + canonical(item)
+                first = false
+            out + "]"
+        Object(fields):
+            let sorted = canon_sort_fields(fields)
+            var out = "\{"
+            var first = true
+            for entry in sorted:
+                if !first:
+                    out = out + ","
+                let key = text::quote(entry.key)
+                let rendered = canonical(entry.value)
+                out = out + key + ":" + rendered
+                first = false
+            out + "\}"
+
+/// True when two values render to the same canonical text.
+///
+/// This ignores object field order but also equates `NaN` with `NaN` and
+/// `-0.0` with `0.0`, because it compares renderings, not values. Use
+/// `equals` for IEEE float equality and order-sensitive object equality.
+export fn canonical_equals(a: value::Value, b: value::Value) -> Bool:
+    canonical(a) == canonical(b)
+
+/// INTERNAL - stable insertion sort of `fields` by key.
+export fn canon_sort_fields(fields: [value::Field]) -> [value::Field]:
+    var out: [value::Field] = []
+    for entry in fields:
+        out = canon_insert(out, entry)
+    out
+
+/// INTERNAL - insert `entry` into an already sorted list, after every entry
+/// with an equal key (stability).
+export fn canon_insert(sorted: [value::Field], entry: value::Field) -> [value::Field]:
+    var out: [value::Field] = []
+    var placed = false
+    for existing in sorted:
+        if !placed && entry.key < existing.key:
+            out = list_append_builtin(out, entry)
+            placed = true
+        out = list_append_builtin(out, existing)
+    if !placed:
+        out = list_append_builtin(out, entry)
+    out

@@ -1,0 +1,91 @@
+//! Decoder: every supported major from RFC 8949 vectors, and every named
+//! rejection with its byte offset.
+
+import data_model::canonical
+import data_model::value
+import decode
+import decode_error
+
+fn expect_text(bytes: [Int], expected: String, label: String):
+    match decode::decode(bytes):
+        Ok(decoded):
+            let rendered = canonical::canonical(decoded)
+            assert(rendered == expected, label + ": expected " + expected + ", got " + rendered)
+        Err(e):
+            panic(label + ": unexpected error: " + decode_error::describe(e))
+
+fn expect_error(bytes: [Int], offset: Int, label: String):
+    match decode::decode(bytes):
+        Ok(decoded):
+            let rendered = canonical::canonical(decoded)
+            panic(label + ": expected an error, decoded " + rendered)
+        Err(e):
+            let actual = "{e.offset}"
+            let wanted = "{offset}"
+            assert(actual == wanted, label + ": expected offset " + wanted + ", got " + actual + " (" + e.message + ")")
+
+fn main():
+    // Integers.
+    expect_text([0x00], "0", "0")
+    expect_text([0x17], "23", "23")
+    expect_text([0x18, 0x18], "24", "24")
+    expect_text([0x19, 0x01, 0x00], "256", "256")
+    expect_text([0x1a, 0xff, 0xff, 0xff, 0xff], "4294967295", "4294967295")
+    expect_text([0x1b, 0x7f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff], "9223372036854775807", "max int")
+    expect_text([0x20], "-1", "-1")
+    expect_text([0x38, 0x18], "-25", "-25")
+    expect_text([0x3b, 0x7f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff], "-9223372036854775808", "min int")
+
+    // Text, byte strings, arrays, maps, simple values.
+    expect_text([0x60], "\"\"", "empty text")
+    expect_text([0x64, 0x49, 0x45, 0x54, 0x46], "\"IETF\"", "IETF")
+    expect_text([0x41, 0xff], "bytes(ff)", "bytes")
+    expect_text([0x80], "[]", "empty array")
+    expect_text([0x83, 0x01, 0x02, 0x03], "[1,2,3]", "array")
+    expect_text([0x82, 0x81, 0x01, 0x82, 0x02, 0x03], "[[1],[2,3]]", "nested array")
+    expect_text([0xa0], "\{\}", "empty map")
+    expect_text([0xa2, 0x61, 0x61, 0x01, 0x61, 0x62, 0x82, 0x02, 0x03], "\{\"a\":1,\"b\":[2,3]\}", "map")
+    expect_text([0xf4], "false", "false")
+    expect_text([0xf5], "true", "true")
+    expect_text([0xf6], "null", "null")
+
+    // Truncation reports the first missing index.
+    expect_error([], 0, "empty input")
+    expect_error([0x18], 1, "truncated 1-byte argument")
+    expect_error([0x19, 0x01], 2, "truncated 2-byte argument")
+    expect_error([0x1a, 0x00, 0x00], 3, "truncated 4-byte argument")
+    expect_error([0x1b, 0x00, 0x00, 0x00], 4, "truncated 8-byte argument")
+    expect_error([0x63, 0x61], 2, "truncated text")
+    expect_error([0x44, 0x01], 2, "truncated bytes")
+    expect_error([0xa1, 0x61, 0x61], 3, "map with a missing value")
+
+    // Rejected item kinds, by name.
+    expect_error([0x1f], 0, "reserved additional 31")
+    expect_error([0x1c], 0, "reserved additional 28")
+    expect_error([0x1d], 0, "reserved additional 29")
+    expect_error([0x1e], 0, "reserved additional 30")
+    expect_error([0x5f], 0, "indefinite map")
+    expect_error([0x7f], 0, "indefinite text")
+    expect_error([0x9f], 0, "indefinite array")
+    expect_error([0xbf], 0, "indefinite map keys")
+    expect_error([0xc0], 0, "tag 0")
+    expect_error([0xc1, 0x00], 0, "tag 1")
+    expect_error([0xf9, 0x00, 0x00], 0, "float16")
+    expect_error([0xfa, 0x00, 0x00, 0x00, 0x00], 0, "float32")
+    expect_error([0xfb, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00], 0, "float64")
+    expect_error([0xf7], 0, "undefined")
+    expect_error([0xe0], 0, "simple value 0")
+    expect_error([0xf0], 0, "simple value 16")
+    expect_error([0xff], 0, "break")
+
+    // Structural errors.
+    expect_error([0x81, 0x01, 0x02], 2, "trailing bytes")
+    expect_error([0x00, 0x00], 1, "trailing byte after int")
+    expect_error([0x62, 0xff, 0xfe], 1, "non-ASCII text")
+    expect_error([0xa1, 0x01, 0x02], 1, "non-text map key")
+    expect_error([0x1b, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00], 0, "unsigned argument above Int")
+    expect_error([0x3b, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00], 0, "negative argument above Int")
+    expect_error([0x100], 0, "byte outside 0..255")
+    expect_error([0x82, 0x01], 1, "array length exceeds input")
+
+    println("decode: ok")

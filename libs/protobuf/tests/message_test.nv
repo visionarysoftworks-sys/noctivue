@@ -1,0 +1,134 @@
+//! Messages: exact field bytes, the number/wire validation, decoding of
+//! every wire family, and every named decode error with its offset.
+
+import error
+import field
+import message
+import wire
+
+fn expect_bytes(actual: [Int], expected: [Int], label: String):
+    assert(actual == expected, label + ": expected " + render(expected) + ", got " + render(actual))
+
+fn render(items: [Int]) -> String:
+    var out = "["
+    var first = true
+    for b in items:
+        if !first:
+            out = out + ", "
+        out = out + "{b}"
+        first = false
+    out + "]"
+
+fn expect_field_error(f: field::WireField, label: String):
+    match message::encode_field(f):
+        Ok(bytes):
+            let rendered = render(bytes)
+            panic(label + ": expected an error, encoded " + rendered)
+        Err(_): assert(true, label)
+
+fn expect_message_error(bytes: [Int], offset: Int, label: String):
+    match message::decode_message(bytes):
+        Ok(fields):
+            panic(label + ": expected an error, decoded {fields.length} field(s)")
+        Err(e):
+            let actual = "{e.offset}"
+            let wanted = "{offset}"
+            assert(actual == wanted, label + ": expected offset " + wanted + ", got " + actual + " (" + e.message + ")")
+
+fn main():
+    // The protobuf documentation vectors.
+    let vf = field::varint_field(1, 150)
+    match message::encode_field(vf):
+        Ok(bytes): expect_bytes(bytes, [0x08, 0x96, 0x01], "field 1 varint 150")
+        Err(e): panic("encode varint field: " + e)
+
+    let se = field::string_field(2, "testing")
+    match message::encode_field(se):
+        Ok(bytes): expect_bytes(bytes, [0x12, 0x07, 0x74, 0x65, 0x73, 0x74, 0x69, 0x6e, 0x67], "field 2 string testing")
+        Err(e): panic("encode string field: " + e)
+
+    // Message bodies concatenate fields in order.
+    let a = field::varint_field(1, 150)
+    let b = field::string_field(2, "testing")
+    match message::encode_message([a, b]):
+        Ok(bytes):
+            expect_bytes(bytes, [0x08, 0x96, 0x01, 0x12, 0x07, 0x74, 0x65, 0x73, 0x74, 0x69, 0x6e, 0x67], "two-field message")
+        Err(e): panic("encode message: " + e)
+
+    // String field helpers.
+    match message::encode_string_field(3, "abc"):
+        Ok(bytes): expect_bytes(bytes, [0x1a, 0x03, 0x61, 0x62, 0x63], "string field 3")
+        Err(e): panic("encode_string_field: " + e)
+
+    // Field-number and wire validation on encode.
+    expect_field_error(field::varint_field(0, 1), "field number 0")
+    expect_field_error(field::varint_field(536870912, 1), "field number above 2^29 - 1")
+    expect_field_error(field::i64_field(1, 1), "I64 cannot encode")
+    expect_field_error(field::i32_field(1, 1), "I32 cannot encode")
+    expect_field_error(field::varint_field(1, -1), "negative varint")
+    expect_field_error(field::string_field(1, "h\u{e9}llo"), "non-ASCII string")
+    match message::encode_field(field::varint_field(536870911, 1)):
+        Ok(bytes): assert(bytes.length == 6, "largest field number encodes")
+        Err(e): panic("largest field number: " + e)
+
+    // Decode: varint and len fields.
+    match message::decode_message([0x08, 0x96, 0x01]):
+        Ok(fields):
+            assert(fields.length == 1, "one varint field")
+            assert(fields[0].number == 1, "varint field number")
+            match field::field_int(fields[0]):
+                Ok(n): assert(n == 150, "varint field value")
+                Err(e): panic("field_int: " + e)
+        Err(e): panic("decode varint: " + error::describe(e))
+
+    match message::decode_message([0x12, 0x07, 0x74, 0x65, 0x73, 0x74, 0x69, 0x6e, 0x67]):
+        Ok(fields):
+            assert(fields.length == 1, "one len field")
+            let f = fields[0]
+            match message::decode_string_field(f):
+                Ok(t):
+                    assert(t == "testing", "len field text")
+                Err(e): panic("decode_string_field: " + e)
+        Err(e): panic("decode string: " + error::describe(e))
+
+    // An empty message body is an empty field list.
+    match message::decode_message([]):
+        Ok(fields): assert(fields.length == 0, "empty message")
+        Err(e): panic("empty message: " + error::describe(e))
+
+    // I32 and I64 payloads decode into int_value (little-endian signed).
+    match message::decode_message([0x0d, 0x01, 0x02, 0x03, 0x04]):
+        Ok(fields):
+            match field::field_int(fields[0]):
+                Ok(n): assert(n == 67305985, "I32 value")
+                Err(e): panic("I32 field_int: " + e)
+        Err(e): panic("decode I32: " + error::describe(e))
+
+    match message::decode_message([0x09, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08]):
+        Ok(fields):
+            match field::field_int(fields[0]):
+                Ok(n): assert(n == 578437695752307201, "I64 value")
+                Err(e): panic("I64 field_int: " + e)
+        Err(e): panic("decode I64: " + error::describe(e))
+
+    // Negative I32 two's complement.
+    match message::decode_message([0x0d, 0xff, 0xff, 0xff, 0xff]):
+        Ok(fields):
+            match field::field_int(fields[0]):
+                Ok(n): assert(n == -1, "I32 -1")
+                Err(e): panic("I32 field_int: " + e)
+        Err(e): panic("decode I32 -1: " + error::describe(e))
+
+    // Decode errors carry offsets.
+    expect_message_error([0x00], 0, "field number 0")
+    expect_message_error([0x0b], 0, "wire type 3 group start")
+    expect_message_error([0x0f], 0, "wire type 7 unknown")
+    expect_message_error([0x80], 1, "truncated key")
+    expect_message_error([0x08], 1, "missing varint payload")
+    expect_message_error([0x08, 0x80], 2, "truncated varint payload")
+    expect_message_error([0x0a, 0x05, 0x61], 3, "len declares more than available")
+    expect_message_error([0x0a, 0x01, 0xff], 2, "non-ASCII string payload")
+    expect_message_error([0x09, 0x01], 2, "truncated I64")
+    expect_message_error([0x0d, 0x01], 2, "truncated I32")
+
+    println("message: ok")

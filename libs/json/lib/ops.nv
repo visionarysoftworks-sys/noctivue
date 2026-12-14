@@ -1,0 +1,60 @@
+//! Immutable tree operations: deep merge.
+//!
+//! `Value` is a move-only enum, so merge consumes both inputs and returns a
+//! freshly built tree. Nothing is mutated in place.
+
+import value
+
+/// Deep merge: object fields are merged recursively, everything else is
+/// replaced by the override.
+///
+/// Field order is the base order, then new override keys in their order.
+/// When a key appears more than once in the base (possible only in a
+/// hand-built tree), only the first occurrence is merged.
+export fn merge(base: value::Value, overrides: value::Value) -> value::Value:
+    match overrides:
+        Object(over_fields):
+            match base:
+                Object(base_fields):
+                    var fields = base_fields
+                    for entry in over_fields:
+                        fields = ops_merge_field(fields, entry.key, entry.value)
+                    Object(fields)
+                _: Object(over_fields)
+        Null: Null
+        Bool(b): Bool(b)
+        Number(n): Number(n)
+        String(s): String(s)
+        Array(items): Array(items)
+
+/// INTERNAL - first field index named `key`, or -1.
+export fn ops_field_index(fields: [value::Field], key: String) -> Int:
+    var found = 0 - 1
+    var i = 0
+    while i < fields.length && found < 0:
+        if fields[i].key == key:
+            found = i
+        i = i + 1
+    found
+
+/// INTERNAL - merge one override field into `fields`.
+export fn ops_merge_field(fields: [value::Field], key: String, over: value::Value) -> [value::Field]:
+    let at = ops_field_index(fields, key)
+    if at < 0:
+        let entry = value::field(key, over)
+        list_append_builtin(fields, entry)
+    else:
+        var out: [value::Field] = []
+        var i = 0
+        while i < at:
+            out = list_append_builtin(out, fields[i])
+            i = i + 1
+        let base_value = fields[at].value
+        let merged = merge(base_value, over)
+        let merged_entry = value::field(key, merged)
+        out = list_append_builtin(out, merged_entry)
+        i = at + 1
+        while i < fields.length:
+            out = list_append_builtin(out, fields[i])
+            i = i + 1
+        out

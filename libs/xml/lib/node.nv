@@ -1,0 +1,95 @@
+//! The XML tree: an element node and the read accessors over it.
+//!
+//! ## Model
+//!
+//! `Node` is one element: its name, its attributes as ordered
+//! `[name, value]` pairs, its child elements, and the character data found
+//! directly inside it. The language has no map type, so attributes are a
+//! list of two-element string lists and lookup is a linear scan.
+//!
+//! `Document` wraps the root element. Mixed content (text interleaved with
+//! child elements) is flattened: all direct character data lands in
+//! `text`, and children keep their order among themselves.
+//!
+//! ## Moves
+//!
+//! A `Node` contains lists, so it is move-only: every accessor consumes the
+//! node it reads. Parse again (or rebuild) when you need the same tree
+//! twice.
+
+/// One XML element.
+export struct Node:
+    name: String
+    attributes: [[String]]
+    children: [Node]
+    text: String
+
+/// A parsed document: the root element.
+export struct Document:
+    root: Node
+
+/// An empty element with the given name.
+export fn make_node(name: String) -> Node:
+    Node { name: name, attributes: [], children: [], text: "" }
+
+/// An element from its parts.
+export fn make_element(name: String, attributes: [[String]], children: [Node], text: String) -> Node:
+    Node { name: name, attributes: attributes, children: children, text: text }
+
+/// A document from its root.
+export fn make_document(root: Node) -> Document:
+    Document { root: root }
+
+/// The root element of a document.
+export fn root_of(value: Document) -> Node:
+    value.root
+
+/// The value of attribute `name`, or `None` when absent.
+///
+/// The first matching pair wins. Pairs that are not two elements long are
+/// ignored (the parser never produces them; hand-built nodes may).
+export fn attribute(value: Node, name: String) -> Option<String>:
+    var done = false
+    var found: Option<String> = None
+    for pair in value.attributes:
+        if !done && pair.length == 2:
+            let key = pair[0]
+            let val = pair[1]
+            if key == name:
+                found = Some(val)
+                done = true
+    found
+
+/// Direct child elements called `name`, in document order.
+export fn children_named(value: Node, name: String) -> [Node]:
+    var out: [Node] = []
+    for child in value.children:
+        if child.name == name:
+            out = list_append_builtin(out, child)
+    out
+
+/// First element called `name` in pre-order (the node itself included).
+export fn find(value: Node, name: String) -> Option<Node>:
+    if value.name == name:
+        Some(value)
+    else:
+        find_in(value.children, name, 0)
+
+/// INTERNAL - pre-order search of `nodes` from index `i`.
+fn find_in(nodes: [Node], name: String, i: Int) -> Option<Node>:
+    if i >= nodes.length:
+        None
+    else:
+        let child = nodes[i]
+        match find(child, name):
+            Some(hit): Some(hit)
+            None: find_in(nodes, name, i + 1)
+
+/// All character data in the subtree, in document order.
+///
+/// This is the element's own text followed by each child's, recursively.
+export fn text_of(value: Node) -> String:
+    var out = value.text
+    for child in value.children:
+        out = out + text_of(child)
+    out

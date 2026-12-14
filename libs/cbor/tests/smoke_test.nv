@@ -1,8 +1,15 @@
 //! Scaffold contract: package identity is declared.
 
 import api
+import data_model::value
 
 fn main():
     assert(api::package_name() == "cbor", "package name")
     assert(api::package_domain() != "", "domain is declared")
     assert(api::package_priority() != "", "priority is declared")
+
+    let n = value::int_value(7)
+    match value::as_int(n):
+        Ok(found): assert(found == 7, "data_model int round trip")
+        Err(e): assert(false, "as_int failed: " + e)
+    println("smoke: ok")

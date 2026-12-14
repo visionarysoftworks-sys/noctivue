@@ -1,5 +1,24 @@
-//! `xml` public surface. Import this barrel, not `api` directly.
+//! `xml` public surface: a non-validating XML parser and renderer.
+//!
+//! One import exposes the flat names and these namespaces:
+//!
+//! - `node` - `Node`, `Document`, `make_node`, `make_element`,
+//!   `make_document`, `root_of`, `attribute`, `children_named`, `find`,
+//!   `text_of`;
+//! - `parser` - `parse`;
+//! - `render` - `render`, `render_node`;
+//! - `error` - `XmlError`, `xml_error`, `describe`;
+//! - `value_bridge` - `to_value`, the projection onto `data_model::Value`;
+//! - `api` - package metadata and the capability list.
+//!
+//! Positions in errors are 0-based character offsets. A `Node` contains
+//! lists, so it is move-only: accessors consume what they read.
 
 import api
+import error
+import node
+import parser
+import render
+import value_bridge
 
 export *

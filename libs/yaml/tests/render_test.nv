@@ -1,0 +1,80 @@
+//! Renderer: supported values render and round-trip, unsupported kinds are
+//! named errors.
+
+import ascii
+import data_model::value as dm
+import parser
+import render
+
+fn expect_render_error(value: dm::Value, prefix: String, label: String):
+    match render::render(value):
+        Ok(text):
+            panic(label + ": expected an error, rendered `" + text + "`")
+        Err(e):
+            assert(ascii::starts_with(e, prefix), label + ": expected `" + prefix + "`, got `" + e + "`")
+
+fn expect_ok(value: dm::Value, expected: String, label: String):
+    match render::render(value):
+        Ok(text):
+            assert(text == expected, label + ": expected `" + expected + "`, got `" + text + "`")
+        Err(e):
+            panic(label + ": unexpected error: " + e)
+
+fn main():
+    // Scalars at the document root.
+    expect_ok(dm::int_value(1), "1\n", "root int")
+    expect_ok(dm::bool_value(false), "false\n", "root bool")
+    expect_ok(dm::null_value(), "null\n", "root null")
+    expect_ok(dm::text_value("plain"), "plain\n", "root text")
+    expect_ok(dm::text_value("true"), "\"true\"\n", "ambiguous text is quoted")
+    expect_ok(dm::text_value("8080"), "\"8080\"\n", "numeric text is quoted")
+    expect_ok(dm::text_value("a: b"), "\"a: b\"\n", "colon text is quoted")
+    expect_ok(dm::text_value("line\nbreak"), "\"line\\nbreak\"\n", "newline text is quoted")
+
+    // Empty containers.
+    expect_ok(dm::object_value([]), "\{}\n", "root empty mapping")
+    expect_ok(dm::array_value([]), "[]\n", "root empty sequence")
+
+    // A mapping with one field per kind.
+    let doc = dm::object_value([
+        dm::field("name", dm::text_value("noct")),
+        dm::field("count", dm::int_value(2)),
+        dm::field("ok", dm::bool_value(true)),
+        dm::field("nothing", dm::null_value()),
+        dm::field("items", dm::array_value([dm::int_value(1), dm::int_value(2)])),
+        dm::field("empty_map", dm::object_value([])),
+        dm::field("empty_list", dm::array_value([]))
+    ])
+    let expected = "name: noct\ncount: 2\nok: true\nnothing: null\nitems:\n  - 1\n  - 2\nempty_map: \{\}\nempty_list: []\n"
+    expect_ok(doc, expected, "mapping")
+
+    // A sequence of mappings keeps the first key on the dash line.
+    let row = dm::object_value([dm::field("a", dm::int_value(1)), dm::field("b", dm::int_value(2))])
+    let rows = dm::object_value([dm::field("rows", dm::array_value([row]))])
+    expect_ok(rows, "rows:\n  - a: 1\n    b: 2\n", "sequence of mappings")
+
+    // Nested sequences.
+    let inner = dm::array_value([dm::int_value(1)])
+    let outer = dm::array_value([inner])
+    expect_ok(outer, "-\n  - 1\n", "nested sequence")
+
+    // Unsupported kinds are named.
+    expect_render_error(dm::float_value(1.5), "unsupported_float", "root float")
+    expect_render_error(dm::bytes_value([1, 2]), "unsupported_bytes", "root bytes")
+    expect_render_error(dm::object_value([dm::field("a", dm::float_value(1.5))]), "unsupported_float", "field float")
+    expect_render_error(dm::object_value([dm::field("a", dm::bytes_value([9]))]), "unsupported_bytes", "field bytes")
+
+    // Rendered output parses back to an equal value.
+    let source = "a: 1\nb:\n  - x\n  - y: 2\nc: |\n  block\n"
+    match parser::parse(source):
+        Ok(first):
+            match render::render(first):
+                Ok(text):
+                    match parser::parse(text):
+                        Ok(second):
+                            assert(dm::equals(first, second), "render round trip")
+                        Err(e): panic("reparse: " + e.message)
+                Err(e): panic("render: " + e)
+        Err(e): panic("parse: " + e.message)
+
+    println("render: ok")

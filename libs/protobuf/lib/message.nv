@@ -1,0 +1,270 @@
+//! Wire-format messages: field and message encoding, and decoding back into
+//! tagged fields.
+//!
+//! ## Encoding
+//!
+//! [`encode_field`] accepts field numbers `1..=536870911` (2^29 - 1) and the
+//! wire types `varint` (0) and `len` (2) only:
+//!
+//! - varint: key, then the varint of a NON-NEGATIVE value. Negative values
+//!   travel through zigzag (see `zigzag`).
+//! - len: key, then the varint byte length, then ASCII text.
+//!
+//! [`encode_message`] concatenates the encoded fields in order.
+//!
+//! ## Decoding
+//!
+//! [`decode_message`] walks the whole byte list: key varint, validated
+//! field number and wire code, then the payload. Varint and len payloads
+//! land in their tagged slot; I64 and I32 payloads decode into `int_value`
+//! as little-endian two's complement (re-encoding them is not supported).
+//! Deprecated group wire types and unknown codes are rejected by name, and
+//! every error carries its offset.
+
+import ascii
+import error
+import field
+import varint
+import wire
+
+/// The largest field number: `2^29 - 1`.
+export fn max_field_number() -> Int:
+    536870911
+
+/// Validate a field number: `1..=536870911`.
+export fn check_field_number(number: Int) -> Result<Int, String>:
+    if number < 1 || number > max_field_number():
+        Err("field number {number} is outside 1..=536870911")
+    else:
+        Ok(number)
+
+/// INTERNAL - append every element of `bytes` to `out`.
+export fn append_all(out: [Int], bytes: [Int]) -> [Int]:
+    var result = out
+    for b in bytes:
+        result = list_append_builtin(result, b)
+    result
+
+/// ASCII bytes of `s`, or a named error with the char index.
+export fn encode_ascii(s: String) -> Result<[Int], String>:
+    var bytes: [Int] = []
+    var i = 0
+    var failed = false
+    var message = ""
+    for c in s:
+        let code = ascii::ascii_code(c)
+        if code < 0:
+            failed = true
+            message = "text contains a non-ASCII char at index {i}; the language cannot turn chars above U+007F into UTF-8 bytes"
+        else:
+            bytes = list_append_builtin(bytes, code)
+        i = i + 1
+    if failed:
+        Err(message)
+    else:
+        Ok(bytes)
+
+/// Decode `count` ASCII bytes at `start` into text.
+export fn decode_ascii(bytes: [Int], start: Int, count: Int) -> Result<String, error::Error>:
+    var text = ""
+    var i = start
+    var failed = false
+    var failure_offset = 0
+    var failure_message = ""
+    while i < start + count && !failed:
+        let b = bytes[i]
+        if b < 0 || b > 255:
+            failed = true
+            failure_offset = i
+            failure_message = "byte {b} is outside 0..255"
+        else:
+            if b > 127:
+                failed = true
+                failure_offset = i
+                failure_message = "string byte {b} is outside ASCII 0..127; the language cannot construct chars above U+007F"
+            else:
+                let ch = ascii::ascii_char(b)
+                text = text + "{ch}"
+        i = i + 1
+    if failed:
+        Err(error::wire_error(failure_offset, failure_message))
+    else:
+        Ok(text)
+
+/// Encode one field: number `1..=536870911`, wire `varint` or `len`.
+export fn encode_field(f: field::WireField) -> Result<[Int], String>:
+    match check_field_number(f.number):
+        Err(e): Err(e)
+        Ok(number):
+            let w = f.wire
+            match w:
+                Varint:
+                    let n = f.int_value
+                    if n < 0:
+                        Err("encode_field: negative varint value {n}; encode it with zigzag_encode first")
+                    else:
+                        var out = varint::encode_varint(number * 8)
+                        let payload = varint::encode_varint(n)
+                        out = append_all(out, payload)
+                        Ok(out)
+                Len:
+                    match encode_ascii(f.text_value):
+                        Err(e): Err("encode_field: " + e)
+                        Ok(text_bytes):
+                            var out = varint::encode_varint(number * 8 + 2)
+                            let head = varint::encode_varint(text_bytes.length)
+                            out = append_all(out, head)
+                            out = append_all(out, text_bytes)
+                            Ok(out)
+                I64: Err("encode_field: wire type I64 is not supported; use varint or len")
+                I32: Err("encode_field: wire type I32 is not supported; use varint or len")
+
+/// Encode a sequence of fields into one message body.
+export fn encode_message(fields: [field::WireField]) -> Result<[Int], String>:
+    var out: [Int] = []
+    var failed = false
+    var message = ""
+    for f in fields:
+        if !failed:
+            match encode_field(f):
+                Err(e):
+                    failed = true
+                    message = e
+                Ok(bytes):
+                    out = append_all(out, bytes)
+    if failed:
+        Err(message)
+    else:
+        Ok(out)
+
+/// A string field's wire bytes: `encode_field` of a len field.
+export fn encode_string_field(number: Int, text: String) -> Result<[Int], String>:
+    let f = field::string_field(number, text)
+    encode_field(f)
+
+/// A string field's text payload: `field_text` of a len field.
+export fn decode_string_field(f: field::WireField) -> Result<String, String>:
+    field::field_text(f)
+
+/// INTERNAL - signed 64-bit little-endian value at `position`.
+export fn read_i64_le(bytes: [Int], position: Int) -> Result<Int, error::Error>:
+    if position + 8 > bytes.length:
+        Err(error::wire_error(bytes.length, "unexpected end: I64 field needs 8 byte(s) at offset {position}"))
+    else:
+        let first = bytes[position + 7]
+        var signed_first = first
+        if first >= 128:
+            signed_first = first - 256
+        var rest = 0
+        var i = 1
+        while i < 8:
+            rest = rest * 256 + bytes[position + 7 - i]
+            i = i + 1
+        Ok(signed_first * 72057594037927936 + rest)
+
+/// INTERNAL - signed 32-bit little-endian value at `position`.
+export fn read_i32_le(bytes: [Int], position: Int) -> Result<Int, error::Error>:
+    if position + 4 > bytes.length:
+        Err(error::wire_error(bytes.length, "unexpected end: I32 field needs 4 byte(s) at offset {position}"))
+    else:
+        let first = bytes[position + 3]
+        var signed_first = first
+        if first >= 128:
+            signed_first = first - 256
+        var rest = 0
+        var i = 1
+        while i < 4:
+            rest = rest * 256 + bytes[position + 3 - i]
+            i = i + 1
+        Ok(signed_first * 16777216 + rest)
+
+/// Decode a whole message body into tagged fields, in wire order.
+export fn decode_message(bytes: [Int]) -> Result<[field::WireField], error::Error>:
+    var fields: [field::WireField] = []
+    var position = 0
+    var failed = false
+    var failure_offset = 0
+    var failure_message = ""
+    while position < bytes.length && !failed:
+        let key_offset = position
+        match varint::decode_varint(bytes, position):
+            Err(e):
+                failed = true
+                failure_offset = e.offset
+                failure_message = e.message
+            Ok(key_step):
+                position = key_step.next
+                let key = key_step.value
+                let number = key / 8
+                let code = key % 8
+                match check_field_number(number):
+                    Err(e):
+                        failed = true
+                        failure_offset = key_offset
+                        failure_message = e
+                    Ok(field_number):
+                        match wire::wire_type_from_code(code):
+                            Err(e):
+                                failed = true
+                                failure_offset = key_offset
+                                failure_message = e
+                            Ok(w):
+                                match w:
+                                    Varint:
+                                        match varint::decode_varint(bytes, position):
+                                            Err(e):
+                                                failed = true
+                                                failure_offset = e.offset
+                                                failure_message = e.message
+                                            Ok(value_step):
+                                                let entry = field::WireField { number: field_number, wire: wire::Varint, int_value: value_step.value, text_value: "" }
+                                                fields = list_append_builtin(fields, entry)
+                                                position = value_step.next
+                                    Len:
+                                        match varint::decode_varint(bytes, position):
+                                            Err(e):
+                                                failed = true
+                                                failure_offset = e.offset
+                                                failure_message = e.message
+                                            Ok(len_step):
+                                                let count = len_step.value
+                                                let start = len_step.next
+                                                let available = bytes.length - start
+                                                if count > available:
+                                                    failed = true
+                                                    failure_offset = bytes.length
+                                                    failure_message = "unexpected end: len field {field_number} declares {count} byte(s), found {available}"
+                                                else:
+                                                    match decode_ascii(bytes, start, count):
+                                                        Err(e):
+                                                            failed = true
+                                                            failure_offset = e.offset
+                                                            failure_message = e.message
+                                                        Ok(text):
+                                                            let entry = field::WireField { number: field_number, wire: wire::Len, int_value: count, text_value: text }
+                                                            fields = list_append_builtin(fields, entry)
+                                                            position = start + count
+                                    I64:
+                                        match read_i64_le(bytes, position):
+                                            Err(e):
+                                                failed = true
+                                                failure_offset = e.offset
+                                                failure_message = e.message
+                                            Ok(n):
+                                                let entry = field::WireField { number: field_number, wire: wire::I64, int_value: n, text_value: "" }
+                                                fields = list_append_builtin(fields, entry)
+                                                position = position + 8
+                                    I32:
+                                        match read_i32_le(bytes, position):
+                                            Err(e):
+                                                failed = true
+                                                failure_offset = e.offset
+                                                failure_message = e.message
+                                            Ok(n):
+                                                let entry = field::WireField { number: field_number, wire: wire::I32, int_value: n, text_value: "" }
+                                                fields = list_append_builtin(fields, entry)
+                                                position = position + 4
+    if failed:
+        Err(error::wire_error(failure_offset, failure_message))
+    else:
+        Ok(fields)

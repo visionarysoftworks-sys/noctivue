@@ -1,0 +1,47 @@
+//! Query: dotted-key lookup over parsed documents.
+
+import data_model::value as dm
+import parser
+import query
+
+fn main():
+    let input = "a.b.c = 1\nname = \"noct\"\nlist = [10, 20]"
+    match parser::parse(input):
+        Ok(doc):
+            // Nested lookup returns the leaf.
+            match query::get(doc, "a.b.c"):
+                Some(v):
+                    match dm::as_int(v):
+                        Ok(n): assert(n == 1, "nested int")
+                        Err(e): panic(e)
+                None: panic("missing a.b.c")
+
+            // Intermediate tables are values too.
+            match query::get(doc, "a.b"):
+                Some(v): assert(dm::is_object(v), "intermediate object")
+                None: panic("missing a.b")
+
+            // Missing and empty keys are None.
+            match query::get(doc, "a.missing"):
+                Some(_): panic("missing key must be None")
+                None: assert(true, "missing")
+            match query::get(doc, ""):
+                Some(_): panic("empty key must be None")
+                None: assert(true, "empty")
+
+            // Arrays are not addressed by dotted keys, but index() is.
+            match query::get(doc, "list.0"):
+                Some(_): panic("segment 0 must not index an array")
+                None: assert(true, "no array index")
+            match query::get(doc, "list"):
+                Some(v):
+                    match dm::index(v, 1):
+                        Some(item):
+                            match dm::as_int(item):
+                                Ok(n): assert(n == 20, "array index")
+                                Err(e): panic(e)
+                        None: panic("missing index 1")
+                None: panic("missing list")
+        Err(e):
+            panic(e.message)
+    println("query: ok")

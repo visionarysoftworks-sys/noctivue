@@ -1,0 +1,42 @@
+//! Wire types: the 3-bit tag of a protobuf field key, validated.
+//!
+//! The four assignable codes are `0` (varint), `1` (I64), `2` (len) and `5`
+//! (I32). Codes `3` and `4` are the deprecated group markers and everything
+//! else is unknown; both are rejected with a message that names the code.
+
+/// The wire type of one field.
+export enum WireType:
+    Varint()
+    I64()
+    Len()
+    I32()
+
+/// The 3-bit code of `w`: 0, 1, 2 or 5.
+export fn wire_type_code(w: WireType) -> Int:
+    match w:
+        Varint: 0
+        I64: 1
+        Len: 2
+        I32: 5
+
+/// The canonical name of `w`: `varint`, `I64`, `len` or `I32`.
+export fn wire_type_name(w: WireType) -> String:
+    match w:
+        Varint: "varint"
+        I64: "I64"
+        Len: "len"
+        I32: "I32"
+
+/// Validate a 3-bit wire code.
+///
+/// `0`, `1`, `2` and `5` are accepted; `3`/`4` (deprecated groups) and any
+/// other code are named errors.
+export fn wire_type_from_code(code: Int) -> Result<WireType, String>:
+    match code:
+        0: Ok(Varint)
+        1: Ok(I64)
+        2: Ok(Len)
+        5: Ok(I32)
+        3: Err("wire type 3 (start group) is deprecated and not supported")
+        4: Err("wire type 4 (end group) is deprecated and not supported")
+        _: Err("unknown wire type {code}: expected 0 (varint), 1 (I64), 2 (len) or 5 (I32)")

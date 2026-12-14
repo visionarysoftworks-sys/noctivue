@@ -1,0 +1,109 @@
+//! RFC 6901: parsing (including offset errors), rendering, token access
+//! and the array index rules.
+
+import pointer
+
+fn expect_parse(text: String, wanted: [String], label: String):
+    match pointer::parse(text):
+        Ok(tokens):
+            assert(tokens.tokens == wanted, label + ": unexpected tokens for `" + text + "`")
+        Err(e):
+            panic(label + ": `" + text + "` failed to parse: " + e)
+
+fn expect_parse_error(text: String, wanted: String, label: String):
+    match pointer::parse(text):
+        Ok(_):
+            panic(label + ": `" + text + "` should not parse")
+        Err(e):
+            assert(e == wanted, label + ": expected `" + wanted + "`, got `" + e + "`")
+
+fn main():
+    // The root pointer and its rendering. PointerTokens holds a list, so it
+    // is move-only: each call gets a fresh root.
+    let counted = pointer::root()
+    assert(pointer::token_count(counted) == 0, "root has no tokens")
+    let rendered = pointer::root()
+    assert(pointer::render(rendered) == "", "root renders empty")
+
+    // Splitting and unescaping.
+    expect_parse("", [], "empty is root")
+    expect_parse("/", [""], "one empty token")
+    expect_parse("/foo", ["foo"], "one token")
+    expect_parse("/foo/0", ["foo", "0"], "two tokens")
+    expect_parse("/a//b", ["a", "", "b"], "empty token in the middle")
+    expect_parse("/a~1b", ["a/b"], "~1 is a slash")
+    expect_parse("/m~0n", ["m~n"], "~0 is a tilde")
+    expect_parse("/~01", ["~1"], "left-to-right decoding")
+    expect_parse("/é", ["é"], "non-ASCII token (char offsets)")
+
+    // Offset-bearing errors.
+    expect_parse_error("foo", "pointer must be empty or start with '/' at offset 0", "missing leading slash")
+    expect_parse_error("/~", "invalid pointer: dangling '~' at offset 1", "dangling tilde")
+    expect_parse_error("/~2", "invalid pointer: unknown escape '~2' at offset 1", "unknown escape")
+    expect_parse_error("/a~x", "invalid pointer: unknown escape '~x' at offset 2", "escape offset")
+    expect_parse_error("/é/~", "invalid pointer: dangling '~' at offset 3", "char offset after non-ASCII")
+
+    // Rendering is the token-level inverse of parsing.
+    match pointer::parse("/a~1b/~0x"):
+        Ok(tokens):
+            assert(pointer::render(tokens) == "/a~1b/~0x", "render round trip")
+        Err(e):
+            panic("round trip input failed: " + e)
+
+    // The local token builder.
+    let built = pointer::push(pointer::push(pointer::root(), "a/b"), "~x")
+    assert(pointer::render(built) == "/a~1b/~0x", "push then render")
+
+    // token_at is 0-based and bounds-checked.
+    match pointer::parse("/a/b"):
+        Ok(tokens):
+            match pointer::token_at(tokens, 0):
+                Some(first): assert(first == "a", "token_at 0")
+                None: panic("token_at 0 missing")
+        Err(e):
+            panic("token_at input failed: " + e)
+    match pointer::parse("/a/b"):
+        Ok(tokens):
+            match pointer::token_at(tokens, 2):
+                Some(_): panic("token_at past end should be None")
+                None: assert(true, "token_at past end")
+        Err(e):
+            panic("token_at input failed: " + e)
+    match pointer::parse("/a/b"):
+        Ok(tokens):
+            match pointer::token_at(tokens, 0 - 1):
+                Some(_): panic("token_at negative should be None")
+                None: assert(true, "token_at negative")
+        Err(e):
+            panic("token_at input failed: " + e)
+
+    // Array index rules: decimal, no leading zero, no `-`, bounded length.
+    match pointer::array_index("0"):
+        Some(i): assert(i == 0, "index 0")
+        None: panic("index 0 rejected")
+    match pointer::array_index("12"):
+        Some(i): assert(i == 12, "index 12")
+        None: panic("index 12 rejected")
+    match pointer::array_index("999999999999999999"):
+        Some(_): assert(true, "18 digits accepted")
+        None: panic("18 digits rejected")
+    match pointer::array_index("1234567890123456789"):
+        Some(_): panic("19 digits should be rejected")
+        None: assert(true, "19 digits rejected")
+    match pointer::array_index("01"):
+        Some(_): panic("leading zero should be rejected")
+        None: assert(true, "leading zero rejected")
+    match pointer::array_index(""):
+        Some(_): panic("empty token should be rejected")
+        None: assert(true, "empty token rejected")
+    match pointer::array_index("-"):
+        Some(_): panic("dash should be rejected")
+        None: assert(true, "dash rejected")
+    match pointer::array_index("1a"):
+        Some(_): panic("non-digit should be rejected")
+        None: assert(true, "non-digit rejected")
+    match pointer::array_index("-1"):
+        Some(_): panic("negative should be rejected")
+        None: assert(true, "negative rejected")
+
+    println("pointer: ok")

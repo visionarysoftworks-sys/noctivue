@@ -1,0 +1,127 @@
+//! Newline-delimited JSON: one complete JSON document per line.
+//!
+//! Blank lines (only spaces, tabs or carriage returns) are skipped. Every
+//! other line is parsed with the `json` package's strict JSON parser, so a
+//! line is a whole document - no multi-line documents, no comments.
+//!
+//! Errors carry a GLOBAL character offset into the input text: the offset of
+//! the line's first char plus the local offset reported by the JSON parser.
+//! `ParseError` is `json::parse_error::ParseError` (`offset`, `message`),
+//! re-exported by the package barrel.
+
+import json::parse_error
+import json::parser
+import json::pretty
+import json::value
+
+/// Parse every non-blank line of `text`.
+///
+/// A CRLF line ending is fine: the trailing `\r` is JSON whitespace. The
+/// final line does not need a newline.
+export fn parse_lines(text: String) -> Result<[value::Value], parse_error::ParseError>:
+    nd_collect(text, 0 - 1)
+
+/// Parse at most `max_documents` non-blank lines.
+///
+/// The `(max_documents + 1)`-th document fails at its line offset with
+/// `document limit exceeded: max_documents = N`. `max_documents` must be
+/// `>= 0`; 0 accepts only blank input. `parse_lines` is this without a
+/// limit.
+export fn parse_limited(text: String, max_documents: Int) -> Result<[value::Value], parse_error::ParseError>:
+    if max_documents < 0:
+        Err(parse_error::parse_error(0, "max_documents must be >= 0, got " + "{max_documents}"))
+    else:
+        nd_collect(text, max_documents)
+
+/// Number of documents in `text`; parsing failures propagate.
+export fn count(text: String) -> Result<Int, parse_error::ParseError>:
+    match parse_lines(text):
+        Err(e): Err(e)
+        Ok(values):
+            let total = values.length
+            Ok(total)
+
+/// Render `values` as NDJSON: one compact JSON document per line, each
+/// line terminated by `\n`. Empty input yields `""`.
+export fn render(values: [value::Value]) -> String:
+    var out = ""
+    for v in values:
+        out = out + value::stringify(v) + "\n"
+    out
+
+/// Render `values` as pretty JSON blocks, one document after another, each
+/// followed by `\n`.
+///
+/// `indent` must be `0..=8`; anything else is an `Err` naming the range.
+/// This is a debugging form: the output is no longer one document per line.
+export fn render_pretty(values: [value::Value], indent: Int) -> Result<String, String>:
+    if indent < 0 || indent > pretty::max_indent():
+        Err("indent out of range: expected 0..8, got " + "{indent}")
+    else:
+        var out = ""
+        for v in values:
+            let text = pretty::pretty(v, indent)?
+            out = out + text + "\n"
+        Ok(out)
+
+/// INTERNAL - shared scanner for [`parse_lines`] and [`parse_limited`].
+/// `limit < 0` means unlimited.
+export fn nd_collect(text: String, limit: Int) -> Result<[value::Value], parse_error::ParseError>:
+    let end = nd_char_count(text)
+    var values: [value::Value] = []
+    var line_start = 0
+    var i = 0
+    while i < end:
+        if text[i] == '\n':
+            let line = nd_slice(text, line_start, i)
+            let next_values = nd_append_line(line, line_start, limit, values)?
+            values = next_values
+            line_start = i + 1
+        i = i + 1
+    let last = nd_slice(text, line_start, end)
+    let final_values = nd_append_line(last, line_start, limit, values)?
+    Ok(final_values)
+
+/// INTERNAL - parse one line (if not blank) and append it to `values`.
+export fn nd_append_line(line: String, offset: Int, limit: Int, values: [value::Value]) -> Result<[value::Value], parse_error::ParseError>:
+    if nd_is_blank(line):
+        Ok(values)
+    else:
+        if limit >= 0 && values.length >= limit:
+            Err(parse_error::parse_error(offset, "document limit exceeded: max_documents = " + "{limit}"))
+        else:
+            match parser::parse(line):
+                Err(e):
+                    let adjusted = parse_error::parse_error(offset + e.offset, e.message)
+                    Err(adjusted)
+                Ok(parsed):
+                    Ok(list_append_builtin(values, parsed))
+
+/// INTERNAL - true when a line holds only spaces, tabs or carriage returns.
+export fn nd_is_blank(line: String) -> Bool:
+    var blank = true
+    for c in line:
+        if c != ' ' && c != '\t' && c != '\r':
+            blank = false
+    blank
+
+/// INTERNAL - number of `Char` values in `text`.
+export fn nd_char_count(text: String) -> Int:
+    var index = 0
+    var bytes = 0
+    while bytes < text.length:
+        let c = text[index]
+        let width = "{c}".length
+        bytes = bytes + width
+        index = index + 1
+    index
+
+/// INTERNAL - chars `start..end` as one string.
+export fn nd_slice(text: String, start: Int, end: Int) -> String:
+    var out = ""
+    var i = start
+    while i < end:
+        let c = text[i]
+        out = out + "{c}"
+        i = i + 1
+    out

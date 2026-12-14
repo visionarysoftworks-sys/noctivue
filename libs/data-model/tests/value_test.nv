@@ -1,0 +1,196 @@
+//! Constructors, kind names, predicates, typed accessors, container views
+//! and structural equality.
+//!
+//! Values are move-only: every inspected value is built fresh.
+
+import value
+
+fn expect_int(result: Result<Int, String>, wanted: Int, label: String):
+    match result:
+        Ok(found): assert(found == wanted, label)
+        Err(e): assert(false, label + ": " + e)
+
+fn expect_int_err(result: Result<Int, String>, wanted: String, label: String):
+    match result:
+        Ok(_): assert(false, label + ": expected an error")
+        Err(e): assert(e == wanted, label + ": expected `" + wanted + "`, got `" + e + "`")
+
+fn expect_text_err(result: Result<String, String>, wanted: String, label: String):
+    match result:
+        Ok(_): assert(false, label + ": expected an error")
+        Err(e): assert(e == wanted, label + ": expected `" + wanted + "`, got `" + e + "`")
+
+fn expect_some_int(result: Option<value::Value>, wanted: Int, label: String):
+    match result:
+        Some(found):
+            match value::as_int(found):
+                Ok(n): assert(n == wanted, label)
+                Err(e): assert(false, label + ": " + e)
+        None: assert(false, label + ": expected Some, got None")
+
+fn expect_some_text(result: Option<value::Value>, wanted: String, label: String):
+    match result:
+        Some(found):
+            match value::as_text(found):
+                Ok(s): assert(s == wanted, label)
+                Err(e): assert(false, label + ": " + e)
+        None: assert(false, label + ": expected Some, got None")
+
+fn expect_none(result: Option<value::Value>, label: String):
+    match result:
+        Some(_): assert(false, label + ": expected None")
+        None: assert(true, label)
+
+fn main():
+    // Kind names for every constructor.
+    assert(value::kind_name(value::null_value()) == "null", "null kind")
+    assert(value::kind_name(value::bool_value(true)) == "bool", "bool kind")
+    assert(value::kind_name(value::int_value(7)) == "int", "int kind")
+    assert(value::kind_name(value::float_value(2.5)) == "float", "float kind")
+    assert(value::kind_name(value::text_value("x")) == "text", "text kind")
+    assert(value::kind_name(value::bytes_value([1])) == "bytes", "bytes kind")
+    let no_items: [value::Value] = []
+    assert(value::kind_name(value::array_value(no_items)) == "array", "array kind")
+    let no_fields: [value::Field] = []
+    assert(value::kind_name(value::object_value(no_fields)) == "object", "object kind")
+
+    // Predicates are exact: one true per kind.
+    assert(value::is_null(value::null_value()), "is_null")
+    assert(!value::is_null(value::int_value(1)), "is_null on int")
+    assert(value::is_bool(value::bool_value(false)), "is_bool")
+    assert(value::is_int(value::int_value(1)), "is_int")
+    assert(value::is_float(value::float_value(1.0)), "is_float")
+    assert(value::is_text(value::text_value("t")), "is_text")
+    assert(value::is_bytes(value::bytes_value([0])), "is_bytes")
+    let one_item = [value::int_value(1)]
+    assert(value::is_array(value::array_value(one_item)), "is_array")
+    let one_field = [value::field("k", value::null_value())]
+    assert(value::is_object(value::object_value(one_field)), "is_object")
+
+    // as_int: payload on success, named kind on failure.
+    expect_int(value::as_int(value::int_value(7)), 7, "as_int ok")
+    expect_int_err(value::as_int(value::text_value("x")), "as_int: expected int, got text", "as_int on text")
+    expect_int_err(value::as_int(value::null_value()), "as_int: expected int, got null", "as_int on null")
+
+    // as_float: int is NOT coerced.
+    match value::as_float(value::float_value(2.5)):
+        Ok(found): assert(found == 2.5, "as_float ok")
+        Err(e): assert(false, "as_float: " + e)
+    match value::as_float(value::int_value(1)):
+        Ok(_): assert(false, "as_float on int should fail")
+        Err(e): assert(e == "as_float: expected float, got int", "as_float error names int")
+
+    // as_text.
+    match value::as_text(value::text_value("hi")):
+        Ok(found): assert(found == "hi", "as_text ok")
+        Err(e): assert(false, "as_text: " + e)
+    expect_text_err(value::as_text(value::bool_value(true)), "as_text: expected text, got bool", "as_text on bool")
+
+    // as_bytes: the stored ints come back unchanged (validate checks range).
+    match value::as_bytes(value::bytes_value([0, 255])):
+        Ok(found):
+            assert(found.length == 2, "as_bytes length")
+            assert(found[0] == 0, "as_bytes first")
+            assert(found[1] == 255, "as_bytes second")
+        Err(e): assert(false, "as_bytes: " + e)
+
+    // as_array / as_object move the payload out.
+    match value::as_array(value::array_value([value::int_value(3)])):
+        Ok(found): assert(found.length == 1, "as_array length")
+        Err(e): assert(false, "as_array: " + e)
+    let pair = value::field("a", value::int_value(1))
+    match value::as_object(value::object_value([pair])):
+        Ok(found): assert(found.length == 1, "as_object length")
+        Err(e): assert(false, "as_object: " + e)
+
+    // get: hit, miss, wrong kind.
+    let name_entry = value::field("name", value::text_value("noct"))
+    let named = value::object_value([name_entry])
+    expect_some_text(value::get(named, "name"), "noct", "get hit")
+    let other_entry = value::field("other", value::int_value(1))
+    let other = value::object_value([other_entry])
+    expect_none(value::get(other, "name"), "get miss")
+    expect_none(value::get(value::int_value(1), "name"), "get on int")
+
+    // index: hit, past end, negative, wrong kind.
+    let items = [value::int_value(3), value::int_value(4)]
+    let list = value::array_value(items)
+    expect_some_int(value::index(list, 1), 4, "index hit")
+    let one = [value::int_value(3)]
+    expect_none(value::index(value::array_value(one), 1), "index past end")
+    let one_again = [value::int_value(3)]
+    expect_none(value::index(value::array_value(one_again), 0 - 1), "index negative")
+    expect_none(value::index(value::int_value(1), 0), "index on int")
+
+    // entries: object fields in order, empty elsewhere.
+    let ea = value::field("a", value::int_value(1))
+    let eb = value::field("b", value::int_value(2))
+    let obj = value::object_value([ea, eb])
+    let fields = value::entries(obj)
+    assert(fields.length == 2, "entries length")
+    assert(fields[0].key == "a", "entries first key")
+    assert(fields[1].key == "b", "entries second key")
+    let empty_fields = value::entries(value::int_value(1))
+    assert(empty_fields.length == 0, "entries on int")
+
+    // length: containers count, text counts chars, scalars are 0.
+    assert(value::length(value::text_value("h\u{e9}llo")) == 5, "text length is chars, not bytes")
+    assert(value::length(value::bytes_value([1, 2, 3])) == 3, "bytes length")
+    let three = [value::int_value(1), value::int_value(2), value::int_value(3)]
+    assert(value::length(value::array_value(three)) == 3, "array length")
+    assert(value::length(value::int_value(1)) == 0, "int length")
+    assert(value::length(value::null_value()) == 0, "null length")
+
+    // is_empty.
+    let none_at_all: [value::Value] = []
+    assert(value::is_empty(value::array_value(none_at_all)), "empty array")
+    assert(value::is_empty(value::null_value()), "null is empty")
+    assert(!value::is_empty(value::text_value("x")), "text is not empty")
+
+    // equals: same shapes.
+    let a1 = value::array_value([value::int_value(1), value::text_value("x")])
+    let b1 = value::array_value([value::int_value(1), value::text_value("x")])
+    assert(value::equals(a1, b1), "equal arrays")
+    let a2 = value::array_value([value::int_value(1)])
+    let b2 = value::array_value([value::int_value(2)])
+    assert(!value::equals(a2, b2), "different array payloads")
+    let a3 = value::array_value([value::int_value(1)])
+    let b3 = value::array_value([value::int_value(1), value::int_value(1)])
+    assert(!value::equals(a3, b3), "different array lengths")
+
+    // equals: kinds matter; Int(1) is not Float(1.0).
+    assert(!value::equals(value::int_value(1), value::float_value(1.0)), "int never equals float")
+
+    // equals: Float follows IEEE ==, so both zeros match ...
+    let zero = 0.0
+    let negative_zero = zero * (0.0 - 1.0)
+    let same_zero = value::equals(value::float_value(negative_zero), value::float_value(zero))
+    assert(same_zero, "-0.0 equals 0.0")
+
+    // ... and NaN matches nothing, itself included.
+    let nan = zero / zero
+    let nan_a = value::float_value(nan)
+    let nan_b = value::float_value(nan)
+    assert(!value::equals(nan_a, nan_b), "NaN is not equal to itself")
+
+    // equals: object order is significant.
+    let ka = value::field("a", value::int_value(1))
+    let kb = value::field("b", value::int_value(2))
+    let o1 = value::object_value([ka, kb])
+    let ka2 = value::field("a", value::int_value(1))
+    let kb2 = value::field("b", value::int_value(2))
+    let o2 = value::object_value([ka2, kb2])
+    assert(value::equals(o1, o2), "equal objects in the same order")
+    let kb3 = value::field("b", value::int_value(2))
+    let ka3 = value::field("a", value::int_value(1))
+    let o3 = value::object_value([kb3, ka3])
+    let ka4 = value::field("a", value::int_value(1))
+    let kb4 = value::field("b", value::int_value(2))
+    let o4 = value::object_value([ka4, kb4])
+    assert(!value::equals(o3, o4), "object order is significant")
+
+    // equals: bytes compare element-wise.
+    assert(value::equals(value::bytes_value([1, 2]), value::bytes_value([1, 2])), "equal bytes")
+    assert(!value::equals(value::bytes_value([1, 2]), value::bytes_value([1, 3])), "different bytes")
+
+    println("value: ok")

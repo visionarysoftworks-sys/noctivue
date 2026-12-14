@@ -1,5 +1,23 @@
-//! `yaml` public surface. Import this barrel, not `api` directly.
+//! `yaml` public surface: a subset parser into `data_model::Value`, a
+//! renderer for the same subset, and mapping/sequence access.
+//!
+//! One import exposes the flat names and these namespaces:
+//!
+//! - `parse_error` - `ParseError`, `parse_error`, `describe`, `error_code`,
+//!   `unsupported_kind`;
+//! - `parser` - `parse` and the step records;
+//! - `render` - `render`;
+//! - `query` - `get`, `index`;
+//! - `api` - package metadata and the capability list.
+//!
+//! The `ascii` module is an internal helper and is not part of the
+//! documented surface even though its names are exported for the linker.
 
 import api
+import ascii
+import parse_error
+import parser
+import query
+import render
 
 export *

@@ -1,0 +1,87 @@
+//! Every rejected JSON5 form, with its character offset and (where the
+//! contract names it) the message.
+
+import json::value
+import parser
+
+fn contains_text(text: String, needle: String) -> Bool:
+    var found = false
+    if needle.length > text.length:
+        false
+    else:
+        var i = 0
+        while i + needle.length <= text.length && !found:
+            var same = true
+            var j = 0
+            while j < needle.length && same:
+                if text[i + j] != needle[j]:
+                    same = false
+                j = j + 1
+            if same:
+                found = true
+            i = i + 1
+        found
+
+fn expect_error(input: String, offset: Int, label: String):
+    match parser::parse(input):
+        Ok(parsed):
+            let rendered = value::stringify(parsed)
+            panic(label + ": expected an error, parsed `" + rendered + "`")
+        Err(e):
+            let actual = e.offset
+            let message = e.message
+            assert(actual == offset, label + ": expected offset " + "{offset}" + ", got " + "{actual}" + " (" + message + ")")
+
+fn expect_named_error(input: String, offset: Int, fragment: String, label: String):
+    match parser::parse(input):
+        Ok(parsed):
+            let rendered = value::stringify(parsed)
+            panic(label + ": expected an error, parsed `" + rendered + "`")
+        Err(e):
+            let actual = e.offset
+            let message = e.message
+            assert(actual == offset, label + ": expected offset " + "{offset}" + ", got " + "{actual}" + " (" + message + ")")
+            assert(contains_text(message, fragment), label + ": expected message containing `" + fragment + "`, got `" + message + "`")
+
+fn main():
+    // Empty and truncated input.
+    expect_error("", 0, "empty input")
+    expect_error("   ", 3, "trivia only")
+    expect_error("nul", 3, "truncated null")
+    expect_error("tru", 3, "truncated true")
+    expect_error("truex", 4, "extra character after literal")
+    expect_error("/* x", 0, "unterminated block comment")
+
+    // Containers.
+    expect_error("[1 2]", 3, "missing comma in array")
+    expect_error("[1", 2, "unterminated array")
+    expect_error("[,]", 1, "comma before value")
+    expect_error("\{a 1\}", 3, "missing colon")
+    expect_error("\{a:1 b:2\}", 5, "missing comma in object")
+    expect_error("\{a:1", 4, "unterminated object")
+    expect_error("\{a:1,a:2\}", 5, "duplicate key")
+    expect_error("\{1:2\}", 1, "non-identifier bare key")
+    expect_error("\{a-b:1\}", 2, "hyphen in bare key")
+
+    // Strings.
+    expect_error("'abc", 4, "unterminated string")
+    expect_error("'a\\8'", 3, "digit escape")
+    expect_error("'a\nb'", 2, "raw newline in string")
+    expect_error("'\\uZZZZ'", 3, "bad hex digit")
+    expect_error("'\\u12'", 2, "truncated unicode escape")
+    expect_error("'\\u00e9'", 2, "non-ASCII unicode escape")
+
+    // Numbers the Value model cannot hold.
+    expect_named_error("Infinity", 0, "Infinity", "Infinity by name")
+    expect_named_error("-Infinity", 0, "Infinity", "negative Infinity by name")
+    expect_named_error("NaN", 0, "NaN", "NaN by name")
+    expect_named_error("+NaN", 0, "NaN", "positive NaN by name")
+    expect_error(".5", 0, "leading decimal point with a fraction")
+    expect_error("1.5", 0, "fraction")
+    expect_error("1e", 2, "exponent without digits")
+    expect_error("0x", 2, "hex without digits")
+    expect_error("1abc", 1, "identifier after number")
+    expect_error("9223372036854775808", 0, "positive overflow")
+    expect_error("-9223372036854775809", 0, "negative overflow")
+    expect_error("0x8000000000000000", 0, "positive hex overflow")
+    println("reject: ok")

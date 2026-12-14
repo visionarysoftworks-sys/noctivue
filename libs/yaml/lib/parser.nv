@@ -1,0 +1,834 @@
+//! Recursive-descent parser for a documented YAML subset.
+//!
+//! ## Supported
+//!
+//! - indentation-based block mappings and sequences (including `- key: value`
+//!   items and sequences at the same indent as their key);
+//! - scalars: plain strings, integers, booleans (`true`/`false`, any case)
+//!   and null (`null`, `~`, any case);
+//! - single- and double-quoted strings;
+//! - comments (`#` at line start or after whitespace, outside strings);
+//! - literal block scalars (`|`, `|-`, `|+`);
+//! - empty flow collections `{}` and `[]`;
+//! - an optional leading `---` and a closing `...`.
+//!
+//! ## Rejected with a named error
+//!
+//! Anchors (`unsupported_anchor`), aliases (`unsupported_alias`), tags
+//! (`unsupported_tag`), non-empty flow collections
+//! (`unsupported_flow_style`), folded scalars (`unsupported_folded_scalar`)
+//! and directives (`unsupported_directive`). Floats are
+//! `unsupported_float`.
+
+import ascii
+import data_model::value as dm
+import parse_error
+
+/// A parsed node and the index of the next line to inspect.
+export struct Node:
+    value: dm::Value
+    next: Int
+
+/// A mapping entry and the index of the next line to inspect.
+export struct EntryStep:
+    entry: dm::Field
+    next: Int
+
+/// A sequence item and the index of the next line to inspect.
+export struct ItemStep:
+    item: dm::Value
+    next: Int
+
+/// A decoded literal block scalar and the index of the next line.
+export struct BlockStep:
+    text: String
+    next: Int
+
+// ── entry point ───────────────────────────────────────────────────────────
+
+/// Parse one YAML document.
+///
+/// An empty document is `null`. A leading `---` is accepted, and a trailing
+/// `...` ends the document; anything else after the root value is an error.
+export fn parse(text: String) -> Result<dm::Value, ParseError>:
+    let lines = split_lines(text)
+    var start = skip_skippable(lines, 0)
+    if start < lines.length && is_document_start(lines[start]):
+        start = skip_skippable(lines, start + 1)
+    if start >= lines.length:
+        Ok(dm::null_value())
+    else:
+        let indent = leading_spaces(lines[start])
+        match parse_node(lines, start, indent):
+            Err(e): Err(e)
+            Ok(node):
+                let after = skip_skippable(lines, node.next)
+                if after < lines.length && is_document_end(lines[after]):
+                    Ok(node.value)
+                else:
+                    if after < lines.length:
+                        Err(parse_error::parse_error(after + 1, 1, "unexpected content after the document"))
+                    else:
+                        Ok(node.value)
+
+/// INTERNAL - split the text on `\n`, dropping a final empty line and the
+/// `\r` of CRLF input.
+export fn split_lines(text: String) -> [String]:
+    let end = ascii::char_count(text)
+    var lines: [String] = []
+    var current = ""
+    var i = 0
+    while i < end:
+        let c = text[i]
+        if c == '\n':
+            lines = list_append_builtin(lines, strip_cr(current))
+            current = ""
+        else:
+            current = current + "{c}"
+        i = i + 1
+    if current != "":
+        lines = list_append_builtin(lines, strip_cr(current))
+    lines
+
+/// INTERNAL - drop one trailing carriage return.
+export fn strip_cr(line: String) -> String:
+    let end = ascii::char_count(line)
+    if end > 0 && line[end - 1] == '\r':
+        ascii::slice_chars(line, 0, end - 1)
+    else:
+        line
+
+// ── line helpers ────────────────────────────────────────────────────────
+
+/// INTERNAL - number of leading spaces (tabs are not indentation).
+export fn leading_spaces(line: String) -> Int:
+    let end = ascii::char_count(line)
+    var i = 0
+    while i < end && line[i] == ' ':
+        i = i + 1
+    i
+
+/// INTERNAL - the text of `line` from `indent` on.
+export fn line_content(line: String, indent: Int) -> String:
+    ascii::slice_chars(line, indent, ascii::char_count(line))
+
+/// INTERNAL - true for an empty or whitespace-only line.
+export fn is_blank_line(line: String) -> Bool:
+    let end = ascii::char_count(line)
+    var blank = true
+    var i = 0
+    while i < end && blank:
+        if !ascii::is_blank(line[i]):
+            blank = false
+        i = i + 1
+    blank
+
+/// INTERNAL - true when the first non-blank char is `#`.
+export fn is_comment_line(line: String) -> Bool:
+    let end = ascii::char_count(line)
+    let first = ascii::trim(line)
+    if first == "":
+        false
+    else:
+        first[0] == '#'
+
+/// INTERNAL - blank or comment-only.
+export fn is_skippable(line: String) -> Bool:
+    is_blank_line(line) || is_comment_line(line)
+
+/// INTERNAL - first line index at or after `start` that is not skippable.
+export fn skip_skippable(lines: [String], start: Int) -> Int:
+    var i = start
+    while i < lines.length && is_skippable(lines[i]):
+        i = i + 1
+    i
+
+/// INTERNAL - `count` spaces.
+export fn spaces(count: Int) -> String:
+    var out = ""
+    var i = 0
+    while i < count:
+        out = out + " "
+        i = i + 1
+    out
+
+/// INTERNAL - a copy of `lines` with entry `index` replaced by `text`.
+export fn replace_line(lines: [String], index: Int, text: String) -> [String]:
+    var out: [String] = []
+    var i = 0
+    while i < lines.length:
+        if i == index:
+            out = list_append_builtin(out, text)
+        else:
+            out = list_append_builtin(out, lines[i])
+        i = i + 1
+    out
+
+/// INTERNAL - true for `---`.
+export fn is_document_start(line: String) -> Bool:
+    ascii::trim(line) == "---"
+
+/// INTERNAL - true for `...`.
+export fn is_document_end(line: String) -> Bool:
+    ascii::trim(line) == "..."
+
+/// INTERNAL - true when the content is a block sequence entry.
+export fn starts_with_dash(content: String) -> Bool:
+    if content == "-":
+        true
+    else:
+        ascii::starts_with(content, "- ")
+
+// ── structure ────────────────────────────────────────────────────────────
+
+/// INTERNAL - parse the block starting at `start` with the given indent.
+export fn parse_node(lines: [String], start: Int, indent: Int) -> Result<Node, ParseError>:
+    let line = lines[start]
+    if indent < ascii::char_count(line):
+        if line[indent] == '\t':
+            return Err(parse_error::parse_error(start + 1, indent + 1, "bad_indent: tabs are not allowed in indentation"))
+    let content = line_content(line, indent)
+    if starts_with_dash(content):
+        parse_sequence(lines, start, indent)
+    else:
+        if is_mapping_line(content):
+            parse_mapping(lines, start, indent)
+        else:
+            let trimmed = ascii::trim(content)
+            match parse_inline_value(trimmed, start + 1, indent + 1):
+                Err(e): Err(e)
+                Ok(v):
+                    let node = Node { value: v, next: start + 1 }
+                    Ok(node)
+
+/// INTERNAL - parse a block mapping.
+export fn parse_mapping(lines: [String], start: Int, indent: Int) -> Result<Node, ParseError>:
+    var fields: [dm::Field] = []
+    var i = start
+    var done = false
+    var failed = false
+    var failure = parse_error::parse_error(0, 0, "")
+    while !done && !failed:
+        let j = skip_skippable(lines, i)
+        if j >= lines.length:
+            done = true
+            i = j
+        else:
+            let line = lines[j]
+            let current = leading_spaces(line)
+            if current < indent:
+                done = true
+                i = j
+            else:
+                if current > indent:
+                    failed = true
+                    failure = parse_error::parse_error(j + 1, current + 1, "unexpected indentation")
+                else:
+                    if line[current] == '\t':
+                        failed = true
+                        failure = parse_error::parse_error(j + 1, current + 1, "bad_indent: tabs are not allowed in indentation")
+                    else:
+                        let content = line_content(line, indent)
+                        if starts_with_dash(content):
+                            done = true
+                            i = j
+                        else:
+                            if !is_mapping_line(content):
+                                done = true
+                                i = j
+                            else:
+                                match parse_mapping_entry(lines, j, indent):
+                                    Err(e):
+                                        failed = true
+                                        failure = e
+                                    Ok(step):
+                                        fields = list_append_builtin(fields, step.entry)
+                                        i = step.next
+    if failed:
+        Err(failure)
+    else:
+        let node = Node { value: dm::object_value(fields), next: i }
+        Ok(node)
+
+/// INTERNAL - one `key: value` entry, with its nested block if the value is
+/// empty on the line.
+export fn parse_mapping_entry(lines: [String], index: Int, indent: Int) -> Result<EntryStep, ParseError>:
+    let line = lines[index]
+    let content = line_content(line, indent)
+    let end = ascii::char_count(content)
+    let colon = find_colon(content)
+    if colon < 0:
+        Err(parse_error::parse_error(index + 1, indent + 1, "expected `:` after a mapping key"))
+    else:
+        let key_raw = ascii::trim(ascii::slice_chars(content, 0, colon))
+        match parse_key_text(key_raw, index + 1, indent + 1):
+            Err(e): Err(e)
+            Ok(key):
+                var value_start = colon + 1
+                while value_start < end && ascii::is_blank(content[value_start]):
+                    value_start = value_start + 1
+                let rest = ascii::slice_chars(content, value_start, end)
+                let column = indent + value_start + 1
+                if rest == "":
+                    parse_block_value(lines, index, indent, key)
+                else:
+                    if rest[0] == '|':
+                        let chomp = chomp_mode(rest)
+                        let step = parse_literal_block(lines, index + 1, indent, chomp)
+                        let entry = dm::field(key, dm::text_value(step.text))
+                        Ok(EntryStep { entry: entry, next: step.next })
+                    else:
+                        if rest[0] == '>':
+                            Err(parse_error::parse_error(index + 1, column, "unsupported_folded_scalar: `>` block scalars are not supported"))
+                        else:
+                            match parse_inline_value(rest, index + 1, column):
+                                Err(e): Err(e)
+                                Ok(v):
+                                    let entry = dm::field(key, v)
+                                    Ok(EntryStep { entry: entry, next: index + 1 })
+
+/// INTERNAL - the value after `key:` with nothing on the line: a nested
+/// block, a same-indent sequence, or null.
+export fn parse_block_value(lines: [String], index: Int, indent: Int, key: String) -> Result<EntryStep, ParseError>:
+    let k = skip_skippable(lines, index + 1)
+    if k >= lines.length:
+        let entry = dm::field(key, dm::null_value())
+        Ok(EntryStep { entry: entry, next: k })
+    else:
+        let child_line = lines[k]
+        let child_indent = leading_spaces(child_line)
+        let child_content = line_content(child_line, child_indent)
+        var take = false
+        if child_indent > indent:
+            take = true
+        else:
+            if child_indent == indent && starts_with_dash(child_content):
+                take = true
+        if take:
+            match parse_node(lines, k, child_indent):
+                Err(e): Err(e)
+                Ok(node):
+                    let entry = dm::field(key, node.value)
+                    Ok(EntryStep { entry: entry, next: node.next })
+        else:
+            let entry = dm::field(key, dm::null_value())
+            Ok(EntryStep { entry: entry, next: index + 1 })
+
+/// INTERNAL - parse a block sequence.
+export fn parse_sequence(lines: [String], start: Int, indent: Int) -> Result<Node, ParseError>:
+    var items: [dm::Value] = []
+    var i = start
+    var done = false
+    var failed = false
+    var failure = parse_error::parse_error(0, 0, "")
+    while !done && !failed:
+        let j = skip_skippable(lines, i)
+        if j >= lines.length:
+            done = true
+            i = j
+        else:
+            let line = lines[j]
+            let current = leading_spaces(line)
+            if current < indent:
+                done = true
+                i = j
+            else:
+                if current > indent:
+                    failed = true
+                    failure = parse_error::parse_error(j + 1, current + 1, "unexpected indentation")
+                else:
+                    if line[current] == '\t':
+                        failed = true
+                        failure = parse_error::parse_error(j + 1, current + 1, "bad_indent: tabs are not allowed in indentation")
+                    else:
+                        let content = line_content(line, indent)
+                        if !starts_with_dash(content):
+                            done = true
+                            i = j
+                        else:
+                            match parse_sequence_item(lines, j, indent):
+                                Err(e):
+                                    failed = true
+                                    failure = e
+                                Ok(step):
+                                    items = list_append_builtin(items, step.item)
+                                    i = step.next
+    if failed:
+        Err(failure)
+    else:
+        let node = Node { value: dm::array_value(items), next: i }
+        Ok(node)
+
+/// INTERNAL - one `- ...` item: a scalar, a nested block, or a mapping /
+/// sequence that starts on the dash line.
+export fn parse_sequence_item(lines: [String], index: Int, indent: Int) -> Result<ItemStep, ParseError>:
+    let line = lines[index]
+    let content = line_content(line, indent)
+    let end = ascii::char_count(content)
+    var rest = ""
+    if end > 1:
+        rest = ascii::trim(ascii::slice_chars(content, 1, end))
+    if rest == "":
+        let k = skip_skippable(lines, index + 1)
+        if k < lines.length && leading_spaces(lines[k]) > indent:
+            match parse_node(lines, k, leading_spaces(lines[k])):
+                Err(e): Err(e)
+                Ok(node):
+                    Ok(ItemStep { item: node.value, next: node.next })
+        else:
+            Ok(ItemStep { item: dm::null_value(), next: index + 1 })
+    else:
+        let column = indent + 3
+        if rest[0] == '|':
+            let chomp = chomp_mode(rest)
+            let step = parse_literal_block(lines, index + 1, indent, chomp)
+            Ok(ItemStep { item: dm::text_value(step.text), next: step.next })
+        else:
+            if rest[0] == '>':
+                Err(parse_error::parse_error(index + 1, column, "unsupported_folded_scalar: `>` block scalars are not supported"))
+            else:
+                if is_mapping_line(rest):
+                    let virtual = replace_line(lines, index, spaces(indent + 2) + rest)
+                    match parse_mapping(virtual, index, indent + 2):
+                        Err(e): Err(e)
+                        Ok(node):
+                            Ok(ItemStep { item: node.value, next: node.next })
+                else:
+                    if starts_with_dash(rest):
+                        let virtual = replace_line(lines, index, spaces(indent + 2) + rest)
+                        match parse_sequence(virtual, index, indent + 2):
+                            Err(e): Err(e)
+                            Ok(node):
+                                Ok(ItemStep { item: node.value, next: node.next })
+                    else:
+                        match parse_inline_value(rest, index + 1, column):
+                            Err(e): Err(e)
+                            Ok(v):
+                                Ok(ItemStep { item: v, next: index + 1 })
+
+// ── scalars ─────────────────────────────────────────────────────────────
+
+/// INTERNAL - true when `content` is `key: ...` (a colon outside quotes,
+/// followed by a blank or the end of the line).
+export fn is_mapping_line(content: String) -> Bool:
+    let colon = find_colon(content)
+    if colon < 0:
+        false
+    else:
+        let end = ascii::char_count(content)
+        if colon + 1 >= end:
+            true
+        else:
+            ascii::is_blank(content[colon + 1])
+
+/// INTERNAL - index of the first `:` outside quotes, or -1.
+export fn find_colon(content: String) -> Int:
+    let end = ascii::char_count(content)
+    var i = 0
+    var quote: Char = ' '
+    var escaped = false
+    var found = 0 - 1
+    while i < end && found < 0:
+        let c = content[i]
+        if quote == '"':
+            if escaped:
+                escaped = false
+            else:
+                if c == '\\':
+                    escaped = true
+                else:
+                    if c == '"':
+                        quote = ' '
+        else:
+            if quote == '\'':
+                if c == '\'':
+                    quote = ' '
+            else:
+                if c == '"' || c == '\'':
+                    quote = c
+                else:
+                    if c == ':':
+                        found = i
+        i = i + 1
+    found
+
+/// INTERNAL - decode a mapping key into text.
+export fn parse_key_text(raw: String, line: Int, column: Int) -> Result<String, ParseError>:
+    if raw == "":
+        Err(parse_error::parse_error(line, column, "empty mapping key"))
+    else:
+        match parse_inline_value(raw, line, column):
+            Err(e): Err(e)
+            Ok(v):
+                match dm::as_text(v):
+                    Ok(text):
+                        if text == "":
+                            Err(parse_error::parse_error(line, column, "empty mapping key"))
+                        else:
+                            Ok(text)
+                    Err(_):
+                        Err(parse_error::parse_error(line, column, "mapping keys must be text"))
+
+/// INTERNAL - one inline scalar: quoted or plain, with named errors for
+/// unsupported YAML constructs.
+export fn parse_inline_value(text: String, line: Int, column: Int) -> Result<dm::Value, ParseError>:
+    let trimmed = ascii::trim(strip_inline_comment(text))
+    if trimmed == "":
+        Err(parse_error::parse_error(line, column, "expected a value"))
+    else:
+        let c = trimmed[0]
+        if c == '&':
+            Err(parse_error::parse_error(line, column, "unsupported_anchor: anchors are not supported"))
+        else:
+            if c == '*':
+                Err(parse_error::parse_error(line, column, "unsupported_alias: aliases are not supported"))
+            else:
+                if c == '!':
+                    Err(parse_error::parse_error(line, column, "unsupported_tag: tags are not supported"))
+                else:
+                    if c == '%':
+                        Err(parse_error::parse_error(line, column, "unsupported_directive: directives are not supported"))
+                    else:
+                        if c == '"':
+                            parse_double_quoted(trimmed, line, column)
+                        else:
+                            if c == '\'':
+                                parse_single_quoted(trimmed, line, column)
+                            else:
+                                if trimmed == "\{}":
+                                    Ok(dm::object_value([]))
+                                else:
+                                    if trimmed == "[]":
+                                        Ok(dm::array_value([]))
+                                    else:
+                                        if c == '[' || c == '{':
+                                            Err(parse_error::parse_error(line, column, "unsupported_flow_style: flow collections are not supported"))
+                                        else:
+                                            if is_null_word(trimmed):
+                                                Ok(dm::null_value())
+                                            else:
+                                                if is_bool_word(trimmed):
+                                                    Ok(dm::bool_value(trimmed == "true" || trimmed == "True" || trimmed == "TRUE"))
+                                                else:
+                                                    if looks_like_int(trimmed):
+                                                        parse_integer_text(trimmed, line, column)
+                                                    else:
+                                                        if looks_like_float(trimmed):
+                                                            Err(parse_error::parse_error(line, column, "unsupported_float: floating point numbers are not supported"))
+                                                        else:
+                                                            Ok(dm::text_value(trimmed))
+
+/// INTERNAL - optional sign, digits, then a `.` or an exponent: the shapes the
+/// parser refuses rather than reading as text.
+export fn looks_like_float(text: String) -> Bool:
+    let end = ascii::char_count(text)
+    var i = 0
+    if end > 0 && (text[0] == '-' || text[0] == '+'):
+        i = 1
+    var digits = 0
+    var dots = 0
+    var exponent = false
+    var ok = true
+    while i < end && ok:
+        let c = text[i]
+        if ascii::digit_value(c) >= 0:
+            digits = digits + 1
+        else:
+            if c == '.':
+                dots = dots + 1
+                if exponent || dots > 1:
+                    ok = false
+            else:
+                if c == 'e' || c == 'E':
+                    if exponent || digits == 0:
+                        ok = false
+                    else:
+                        exponent = true
+                        if i + 1 < end && (text[i + 1] == '-' || text[i + 1] == '+'):
+                            i = i + 1
+                else:
+                    ok = false
+        i = i + 1
+    ok && digits > 0 && (dots > 0 || exponent)
+
+/// INTERNAL - the text before a `#` comment marker (outside quotes; `#` only
+/// starts a comment at line start or after a blank).
+export fn strip_inline_comment(text: String) -> String:
+    let end = ascii::char_count(text)
+    var i = 0
+    var out = ""
+    var quote: Char = ' '
+    var escaped = false
+    var done = false
+    while i < end && !done:
+        let c = text[i]
+        if quote == '"':
+            out = out + "{c}"
+            if escaped:
+                escaped = false
+            else:
+                if c == '\\':
+                    escaped = true
+                else:
+                    if c == '"':
+                        quote = ' '
+        else:
+            if quote == '\'':
+                out = out + "{c}"
+                if c == '\'':
+                    quote = ' '
+            else:
+                if c == '#' && (i == 0 || ascii::is_blank(text[i - 1])):
+                    done = true
+                else:
+                    out = out + "{c}"
+                    if c == '"' || c == '\'':
+                        quote = c
+        i = i + 1
+    out
+
+/// INTERNAL - `null`/`Null`/`NULL`/`~`.
+export fn is_null_word(text: String) -> Bool:
+    text == "null" || text == "Null" || text == "NULL" || text == "~"
+
+/// INTERNAL - the YAML 1.2 boolean spellings plus their capitalized forms.
+export fn is_bool_word(text: String) -> Bool:
+    text == "true" || text == "True" || text == "TRUE" || text == "false" || text == "False" || text == "FALSE"
+
+/// INTERNAL - optional sign followed by at least one digit and nothing else.
+export fn looks_like_int(text: String) -> Bool:
+    let end = ascii::char_count(text)
+    var i = 0
+    if end > 0 && (text[0] == '-' || text[0] == '+'):
+        i = 1
+    if i >= end:
+        false
+    else:
+        var all_digits = true
+        while i < end && all_digits:
+            if ascii::digit_value(text[i]) < 0:
+                all_digits = false
+            i = i + 1
+        all_digits
+
+/// INTERNAL - decode a decimal integer with overflow checking.
+export fn parse_integer_text(text: String, line: Int, column: Int) -> Result<dm::Value, ParseError>:
+    let end = ascii::char_count(text)
+    var i = 0
+    var negative = false
+    if text[0] == '-':
+        negative = true
+        i = 1
+    else:
+        if text[0] == '+':
+            i = 1
+    var acc = 0
+    var overflow = false
+    let floor = 0 - 922337203685477580
+    while i < end:
+        let d = ascii::digit_value(text[i])
+        if acc < floor || acc == floor && d > 8:
+            overflow = true
+        else:
+            acc = acc * 10 - d
+        i = i + 1
+    let minimum = 0 - 9223372036854775807 - 1
+    if overflow || negative == false && acc == minimum:
+        Err(parse_error::parse_error(line, column, "number out of range for Int"))
+    else:
+        var result = 0 - acc
+        if negative:
+            result = acc
+        Ok(dm::int_value(result))
+
+/// INTERNAL - a double-quoted string with the YAML escapes.
+export fn parse_double_quoted(text: String, line: Int, column: Int) -> Result<dm::Value, ParseError>:
+    let end = ascii::char_count(text)
+    var i = 1
+    var out = ""
+    var done = false
+    var failed = false
+    var failure = parse_error::parse_error(line, column, "")
+    while i < end && !done && !failed:
+        let c = text[i]
+        if c == '"':
+            done = true
+            i = i + 1
+        else:
+            if c == '\\':
+                if i + 1 >= end:
+                    failed = true
+                    failure = parse_error::parse_error(line, column + i, "unterminated escape sequence")
+                else:
+                    let e = text[i + 1]
+                    if e == '"':
+                        out = out + "\""
+                        i = i + 2
+                    else:
+                        if e == '\\':
+                            out = out + "\\"
+                            i = i + 2
+                        else:
+                            if e == 'n':
+                                out = out + "\n"
+                                i = i + 2
+                            else:
+                                if e == 't':
+                                    out = out + "\t"
+                                    i = i + 2
+                                else:
+                                    if e == 'r':
+                                        out = out + "\r"
+                                        i = i + 2
+                                    else:
+                                        if e == '0':
+                                            out = out + "\u{0}"
+                                            i = i + 2
+                                        else:
+                                            if e == 'u':
+                                                match parse_hex_escape(text, i + 1, end, line, column):
+                                                    Err(err):
+                                                        failed = true
+                                                        failure = err
+                                                    Ok(step):
+                                                        out = out + step.text
+                                                        i = step.next
+                                            else:
+                                                failed = true
+                                                failure = parse_error::parse_error(line, column + i, "unknown escape sequence")
+            else:
+                out = out + "{c}"
+                i = i + 1
+    if failed:
+        Err(failure)
+    else:
+        if !done:
+            Err(parse_error::parse_error(line, column, "unterminated string"))
+        else:
+            if ascii::trim(ascii::slice_chars(text, i, end)) != "":
+                Err(parse_error::parse_error(line, column + i, "unexpected characters after string"))
+            else:
+                Ok(dm::text_value(out))
+
+/// INTERNAL - decode the four hex digits of a `\u` escape; `u_index` points
+/// at the `u`.
+export fn parse_hex_escape(text: String, u_index: Int, end: Int, line: Int, column: Int) -> Result<BlockStep, ParseError>:
+    let digits_start = u_index + 1
+    if digits_start + 4 > end:
+        Err(parse_error::parse_error(line, column + u_index, "truncated unicode escape"))
+    else:
+        var code = 0
+        var bad = false
+        var bad_at = digits_start
+        var k = 0
+        while k < 4:
+            let at = digits_start + k
+            let d = ascii::hex_value(text[at])
+            if d < 0:
+                if !bad:
+                    bad = true
+                    bad_at = at
+            else:
+                code = code * 16 + d
+            k = k + 1
+        if bad:
+            Err(parse_error::parse_error(line, column + bad_at, "invalid hex digit in unicode escape"))
+        else:
+            if code > 127:
+                Err(parse_error::parse_error(line, column + u_index, "unicode escape above U+007F is not supported"))
+            else:
+                let ch = ascii::ascii_char(code)
+                Ok(BlockStep { text: "{ch}", next: digits_start + 4 })
+
+/// INTERNAL - a single-quoted string, where `''` is one quote.
+export fn parse_single_quoted(text: String, line: Int, column: Int) -> Result<dm::Value, ParseError>:
+    let end = ascii::char_count(text)
+    var i = 1
+    var out = ""
+    var done = false
+    while i < end && !done:
+        let c = text[i]
+        if c == '\'':
+            if i + 1 < end && text[i + 1] == '\'':
+                out = out + "'"
+                i = i + 2
+            else:
+                done = true
+                i = i + 1
+        else:
+            out = out + "{c}"
+            i = i + 1
+    if !done:
+        Err(parse_error::parse_error(line, column, "unterminated string"))
+    else:
+        if ascii::trim(ascii::slice_chars(text, i, end)) != "":
+            Err(parse_error::parse_error(line, column + i, "unexpected characters after string"))
+        else:
+            Ok(dm::text_value(out))
+
+// ── literal blocks ─────────────────────────────────────────────────────
+
+/// INTERNAL - chomping for a `|` header: 0 clip, 1 strip (`|-`), 2 keep
+/// (`|+`).
+export fn chomp_mode(header: String) -> Int:
+    var mode = 0
+    for c in header:
+        if c == '-':
+            mode = 1
+        if c == '+':
+            mode = 2
+    mode
+
+/// INTERNAL - literal block scalar content starting at `start`; content
+/// lines are indented more than `parent_indent`.
+export fn parse_literal_block(lines: [String], start: Int, parent_indent: Int, chomp: Int) -> BlockStep:
+    // The block indentation is the first non-blank content line's indent.
+    var block_indent = 0 - 1
+    var scan = start
+    var scanning = true
+    while scan < lines.length && scanning:
+        let line = lines[scan]
+        if is_blank_line(line):
+            scan = scan + 1
+        else:
+            let ind = leading_spaces(line)
+            if ind > parent_indent:
+                block_indent = ind
+            scanning = false
+    if block_indent < 0:
+        BlockStep { text: "", next: start }
+    else:
+        var out = ""
+        var pending = ""
+        var i = start
+        var done = false
+        while i < lines.length && !done:
+            let line = lines[i]
+            if is_blank_line(line):
+                pending = pending + "\n"
+                i = i + 1
+            else:
+                let ind = leading_spaces(line)
+                if ind >= block_indent:
+                    out = out + pending
+                    pending = ""
+                    out = out + line_content(line, block_indent) + "\n"
+                    i = i + 1
+                else:
+                    done = true
+        if chomp == 1:
+            let text = chomp_strip(out)
+            BlockStep { text: text, next: i }
+        else:
+            if chomp == 2:
+                BlockStep { text: out + pending, next: i }
+            else:
+                BlockStep { text: out, next: i }
+
+/// INTERNAL - remove every trailing newline.
+export fn chomp_strip(text: String) -> String:
+    let end = ascii::char_count(text)
+    var stop = end
+    while stop > 0 && text[stop - 1] == '\n':
+        stop = stop - 1
+    ascii::slice_chars(text, 0, stop)

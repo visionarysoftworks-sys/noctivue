@@ -1,0 +1,75 @@
+//! Resolution: get and first_match over parsed JSON documents.
+//!
+//! Values are move-only, so every check parses a fresh document.
+
+import access
+import json::parser
+import json::value
+import path
+
+fn document() -> String:
+    "\{\"user\":\{\"name\":\"ada\",\"roles\":[\"admin\",\"dev\"]\},\"items\":[\{\"id\":1\},\{\"id\":2\}],\"*\":\"star\"\}"
+
+fn parse_doc(text: String) -> value::Value:
+    match parser::parse(text):
+        Ok(root): root
+        Err(e): panic("test document failed to parse: " + e.message)
+
+fn path_of(text: String) -> path::PathTokens:
+    match path::parse_path(text):
+        Ok(parsed): parsed
+        Err(e): panic("test path failed to parse: " + e)
+
+fn expect_text(result: Option<value::Value>, wanted: String, label: String):
+    match result:
+        Some(found):
+            let rendered = value::stringify(found)
+            assert(rendered == wanted, label + ": expected `" + wanted + "`, got `" + rendered + "`")
+        None:
+            panic(label + ": expected Some, got None")
+
+fn expect_none(result: Option<value::Value>, label: String):
+    match result:
+        Some(found):
+            let rendered = value::stringify(found)
+            panic(label + ": expected None, got `" + rendered + "`")
+        None:
+            assert(true, label)
+
+fn main():
+    // get: the root, object fields, array indexes and chained segments.
+    expect_text(access::get(parse_doc(document()), path_of("")), document(), "root")
+    expect_text(access::get(parse_doc(document()), path_of("user.name")), "\"ada\"", "field")
+    expect_text(access::get(parse_doc(document()), path_of("user.roles[1]")), "\"dev\"", "index")
+    expect_text(access::get(parse_doc(document()), path_of("items[0].id")), "1", "index then field")
+    expect_text(access::get(parse_doc(document()), path_of("*")), "\"star\"", "star is a literal key")
+
+    // get misses.
+    expect_none(access::get(parse_doc(document()), path_of("user.roles[2]")), "index past end")
+    expect_none(access::get(parse_doc(document()), path_of("user.roles.01")), "leading zero index")
+    expect_none(access::get(parse_doc(document()), path_of("items.*")), "star is no array index")
+    expect_none(access::get(parse_doc(document()), path_of("missing")), "absent field")
+    expect_none(access::get(parse_doc(document()), path_of("user.name.more")), "field past a scalar")
+
+    // first_match: wildcards try children in document order.
+    expect_text(access::first_match(parse_doc(document()), path_of("items[*].id")), "1", "first array match")
+    expect_text(access::first_match(parse_doc(document()), path_of("items.*.id")), "1", "star segment")
+    expect_text(access::first_match(parse_doc(document()), path_of("*.name")), "\"ada\"", "first field match")
+    expect_text(access::first_match(parse_doc(document()), path_of("user.roles[*]")), "\"admin\"", "first item")
+    expect_text(access::first_match(parse_doc(document()), path_of("items[1].id")), "2", "literal index")
+
+    // Without a wildcard first_match is get.
+    expect_text(access::first_match(parse_doc(document()), path_of("user.name")), "\"ada\"", "no wildcard")
+    expect_none(access::first_match(parse_doc(document()), path_of("missing[*]")), "no match")
+    expect_none(access::first_match(parse_doc(document()), path_of("user.name[*]")), "wildcard past a scalar")
+
+    // A bare wildcard matches the first child: the first object field.
+    match access::first_match(parse_doc(document()), path_of("*")):
+        Some(found):
+            match value::get(found, "name"):
+                Some(name): assert(value::stringify(name) == "\"ada\"", "bare star picked the first field")
+                None: panic("bare star picked a field without a name")
+        None:
+            panic("bare star found nothing")
+
+    println("access: ok")

@@ -1,0 +1,14 @@
+//! `json-path` public surface: friendly paths over a JSON value.
+//!
+//! One import exposes the flat names and these namespaces:
+//!
+//! - `path` - `PathTokens`, `parse_path`, `render`, `tokens`, `root`,
+//!   `path_array_index`;
+//! - `access` - `get`, `first_match`;
+//! - `api` - package metadata and the capability list.
+
+import access
+import api
+import path
+
+export *

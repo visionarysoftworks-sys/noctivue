@@ -1,0 +1,8 @@
+package:
+    name: protobuf
+    version: 0.0.1
+    description: A protobuf wire-format subset without a schema compiler - validated wire types, tagged fields, varint and zigzag codecs, string fields, and offset-bearing decode errors.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue
+dependencies:
+    data_model: =0.0.1

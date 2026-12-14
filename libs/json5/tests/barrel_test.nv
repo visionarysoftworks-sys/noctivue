@@ -1,0 +1,20 @@
+//! The barrel (`lib/main.nv`) exposes `parser`, `parse_error`, `render` and
+//! `api` together.
+
+import main as barrel
+
+fn main():
+    assert(barrel::api::package_name() == "json5", "api through the barrel")
+    assert(barrel::api::capability_count() == 5, "capabilities are the implemented set")
+    match barrel::parser::parse("\{a:1\}"):
+        Ok(root):
+            let text = barrel::render::render(root)
+            assert(text == "\{\"a\":1\}", "parser and render through the barrel")
+        Err(e):
+            panic("barrel parse failed: {e.message}")
+    match barrel::parser::parse("bad"):
+        Ok(_): panic("barrel should surface errors")
+        Err(e):
+            let text = barrel::parse_error::describe(e)
+            assert(text != "", "parse_error through the barrel")
+    println("barrel: ok")

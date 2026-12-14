@@ -1,0 +1,23 @@
+//! NDJSON - package metadata and implemented surface.
+
+export fn package_name() -> String:
+    "ndjson"
+
+export fn package_domain() -> String:
+    "Serialization, Schemas & Data Formats"
+
+export fn package_priority() -> String:
+    "P1"
+
+/// Implemented primitives, grouped by module.
+export fn capabilities() -> [String]:
+    [
+        "parse_lines(text) -> Result<[Value], ParseError>",
+        "parse_limited(text, max_documents) -> Result<[Value], ParseError>",
+        "render(values) -> String",
+        "render_pretty(values, indent) -> Result<String, String>",
+        "count(text) -> Result<Int, ParseError>"
+    ]
+
+export fn capability_count() -> Int:
+    capabilities().length

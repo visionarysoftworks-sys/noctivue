@@ -1,0 +1,38 @@
+//! Dotted-key lookup over a `data_model::Value`.
+
+import data_model::value as dm
+
+/// Look up a dotted key (`a.b.c`) in nested objects.
+///
+/// Each segment is an object key; array indices are not addressed. An empty
+/// key, a missing segment, or a non-object on the way yields `None`.
+/// Segments are split on `.` with no quoting or escaping, so a key that
+/// contains a dot cannot be addressed.
+export fn get(value: dm::Value, dotted_key: String) -> Option<dm::Value>:
+    if dotted_key == "":
+        None
+    else:
+        let segments = split_key(dotted_key)
+        var current: Option<dm::Value> = Some(value)
+        for segment in segments:
+            var next: Option<dm::Value> = None
+            match current:
+                Some(v):
+                    next = dm::get(v, segment)
+                None:
+                    next = None
+            current = next
+        current
+
+/// INTERNAL - split on `.`, keeping empty segments.
+export fn split_key(text: String) -> [String]:
+    var parts: [String] = []
+    var current = ""
+    for c in text:
+        if c == '.':
+            parts = list_append_builtin(parts, current)
+            current = ""
+        else:
+            current = current + "{c}"
+    parts = list_append_builtin(parts, current)
+    parts

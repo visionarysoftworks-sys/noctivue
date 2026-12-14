@@ -1,0 +1,81 @@
+//! Renderer: supported shapes round-trip, unsupported kinds are named.
+
+import data_model::value as dm
+import parser
+import render
+
+fn expect_render_error(value: dm::Value, prefix: String, label: String):
+    match render::render(value):
+        Ok(text):
+            panic(label + ": expected an error, rendered `" + text + "`")
+        Err(e):
+            assert(starts_with_text(e, prefix), label + ": expected `" + prefix + "`, got `" + e + "`")
+
+fn starts_with_text(text: String, prefix: String) -> Bool:
+    if prefix.length > text.length:
+        false
+    else:
+        var ok = true
+        var i = 0
+        while i < prefix.length && ok:
+            if text[i] != prefix[i]:
+                ok = false
+            i = i + 1
+        ok
+
+fn round_trip(input: String, label: String):
+    match parser::parse(input):
+        Ok(first):
+            match render::render(first):
+                Ok(text):
+                    match parser::parse(text):
+                        Ok(second):
+                            assert(dm::equals(first, second), label + ": parse/render/parse must agree")
+                        Err(e):
+                            panic(label + ": reparse failed: " + e.message)
+                Err(e):
+                    panic(label + ": render failed: " + e)
+        Err(e):
+            panic(label + ": parse failed: " + e.message)
+
+fn main():
+    // Hand-built values render.
+    let simple = dm::object_value([dm::field("a", dm::int_value(1))])
+    match render::render(simple):
+        Ok(text): assert(text == "a = 1\n", "simple render")
+        Err(e): panic("simple: " + e)
+
+    let quoted = dm::object_value([dm::field("a b", dm::text_value("x"))])
+    match render::render(quoted):
+        Ok(text): assert(text == "\"a b\" = \"x\"\n", "quoted key")
+
+        Err(e): panic("quoted: " + e)
+
+    // Unsupported kinds are named.
+    expect_render_error(dm::null_value(), "toml render: the root value must be an object", "root null")
+    expect_render_error(dm::int_value(1), "toml render: the root value must be an object", "root int")
+    expect_render_error(dm::object_value([dm::field("a", dm::null_value())]), "unsupported_null", "null")
+    expect_render_error(dm::object_value([dm::field("a", dm::float_value(1.5))]), "unsupported_float", "float")
+    expect_render_error(dm::object_value([dm::field("a", dm::bytes_value([1, 2]))]), "unsupported_bytes", "bytes")
+    let nested_object = dm::object_value([dm::field("b", dm::int_value(1))])
+    let mixed_array = dm::array_value([nested_object, dm::int_value(1)])
+    expect_render_error(dm::object_value([dm::field("a", mixed_array)]), "unsupported_inline_table", "object in inline array")
+
+    // Unrepresentable table order is an error, not a silent reorder.
+    let table = dm::object_value([dm::field("x", dm::int_value(1))])
+    let root_scalar_after = dm::object_value([dm::field("a", table), dm::field("b", dm::int_value(2))])
+    expect_render_error(root_scalar_after, "toml render: root scalar entries must precede tables", "root order")
+    let sub = dm::object_value([dm::field("y", dm::int_value(2))])
+    let element = dm::object_value([dm::field("sub", sub), dm::field("z", dm::int_value(3))])
+    let array_element_order = dm::object_value([dm::field("a", dm::array_value([element]))])
+    expect_render_error(array_element_order, "toml render: cannot return to entries", "array element order")
+
+    // Round trips through parse -> render -> parse.
+    round_trip("title = \"example\"\ncount = 3\nlist = [1, [2], []]\nflag = true", "scalars")
+    round_trip("[server]\nhost = \"localhost\"\nport = 8080", "table")
+    round_trip("[[p]]\nname = \"hammer\"\n[[p]]\nname = \"nail\"\n[[p]]\nname = \"screw\"", "array of tables")
+    round_trip("[[f]]\nname = \"apple\"\n[f.physical]\ncolor = \"red\"\n[[f.varieties]]\nname = \"gala\"", "nested arrays")
+    round_trip("a.b.c = 1\nd.e = [true, false]", "dotted keys")
+    round_trip("[empty]\n[also.empty]", "empty tables")
+
+    println("render: ok")

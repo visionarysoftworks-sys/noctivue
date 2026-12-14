@@ -1,0 +1,41 @@
+//! Deep merge: recursive objects, replaced arrays and scalars, field order.
+
+import ops
+import parse_error
+import parser
+import value
+
+fn json_of(text: String) -> value::Value:
+    match parser::parse(text):
+        Err(e): panic("bad json `" + text + "`: " + parse_error::describe(e))
+        Ok(parsed): parsed
+
+fn expect_merge(base_text: String, over_text: String, wanted: String, label: String):
+    let base = json_of(base_text)
+    let over = json_of(over_text)
+    let result = ops::merge(base, over)
+    let rendered = value::stringify(result)
+    assert(rendered == wanted, label + ": expected `" + wanted + "`, got `" + rendered + "`")
+
+fn main():
+    // Recursive objects: shared keys merge, new keys append in override order.
+    expect_merge(
+        "\{\"a\":1,\"b\":\{\"x\":1,\"y\":2\},\"c\":[1,2]\}",
+        "\{\"b\":\{\"y\":20,\"z\":30\},\"c\":[9],\"d\":4\}",
+        "\{\"a\":1,\"b\":\{\"x\":1,\"y\":20,\"z\":30\},\"c\":[9],\"d\":4\}",
+        "deep merge")
+
+    // Non-objects are replaced wholesale.
+    expect_merge("1", "\{\"a\":1\}", "\{\"a\":1\}", "object over scalar")
+    expect_merge("\{\"a\":1\}", "2", "2", "scalar over object")
+    expect_merge("[1]", "[2,3]", "[2,3]", "arrays are replaced, not concatenated")
+    expect_merge("\{\"a\":[1]\}", "\{\"a\":[2]\}", "\{\"a\":[2]\}", "nested array replaced")
+
+    // Empty sides.
+    expect_merge("\{\"a\":1\}", "\{\}", "\{\"a\":1\}", "empty override keeps base")
+    expect_merge("\{\}", "\{\"a\":1\}", "\{\"a\":1\}", "empty base takes override")
+
+    // Nested merges keep the base field order, then new keys.
+    expect_merge("\{\"a\":\{\"b\":1\}\}", "\{\"a\":\{\"c\":2\}\}", "\{\"a\":\{\"b\":1,\"c\":2\}\}", "nested merge")
+    expect_merge("\{\"z\":1,\"a\":1\}", "\{\"a\":2,\"m\":3\}", "\{\"z\":1,\"a\":2,\"m\":3\}", "order is base then new")
+    println("merge: ok")

@@ -1,0 +1,60 @@
+//! One decoded or to-be-encoded protobuf field: a tagged record.
+//!
+//! `wire` is the tag. A `varint` field carries its value in `int_value`; a
+//! `len` field carries its text in `text_value` and the byte count in
+//! `int_value`; `I64` and `I32` fields (decode only) carry their signed
+//! value in `int_value`. The unused payload slot is a zero/empty default,
+//! so a `WireField` is always fully initialized.
+//!
+//! ## Why `WireField`, not `Field`
+//!
+//! `data_model::value` already declares a `Field` (an object entry), and
+//! this compiler conflates distinct structs that share a simple name in one
+//! compilation. `WireField` keeps protobuf usable next to `data_model`.
+
+import wire
+
+/// A field keyed by number and tagged by wire type.
+export struct WireField:
+    number: Int
+    wire: wire::WireType
+    int_value: Int
+    text_value: String
+
+/// A varint field.
+export fn varint_field(number: Int, n: Int) -> WireField:
+    WireField { number: number, wire: wire::Varint, int_value: n, text_value: "" }
+
+/// A length-delimited text field.
+export fn string_field(number: Int, text: String) -> WireField:
+    WireField { number: number, wire: wire::Len, int_value: 0, text_value: text }
+
+/// An I64 field (decode only: `encode_field` rejects it).
+export fn i64_field(number: Int, n: Int) -> WireField:
+    WireField { number: number, wire: wire::I64, int_value: n, text_value: "" }
+
+/// An I32 field (decode only: `encode_field` rejects it).
+export fn i32_field(number: Int, n: Int) -> WireField:
+    WireField { number: number, wire: wire::I32, int_value: n, text_value: "" }
+
+/// The integer payload of a varint, I64 or I32 field; `len` fields are an error.
+export fn field_int(f: WireField) -> Result<Int, String>:
+    let number = f.number
+    let n = f.int_value
+    let w = f.wire
+    match w:
+        Varint: Ok(n)
+        I64: Ok(n)
+        I32: Ok(n)
+        Len: Err("field {number}: wire type len carries text, not an int")
+
+/// The text payload of a len field; every other wire type is an error.
+export fn field_text(f: WireField) -> Result<String, String>:
+    let number = f.number
+    let text = f.text_value
+    let w = f.wire
+    match w:
+        Len: Ok(text)
+        Varint: Err("field {number}: wire type varint carries an int, not text")
+        I64: Err("field {number}: wire type I64 carries an int, not text")
+        I32: Err("field {number}: wire type I32 carries an int, not text")

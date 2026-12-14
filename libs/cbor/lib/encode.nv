@@ -1,0 +1,179 @@
+//! CBOR encoding (RFC 8949 subset) over `data_model::Value`.
+//!
+//! ## Supported items
+//!
+//! - integers: major 0 for `n >= 0`, major 1 for `n < 0`, always in the
+//!   shortest form (canonical minimal integer encoding);
+//! - byte strings: major 2, one `Int` per byte in `0..=255`;
+//! - text strings: major 3 (ASCII only - see the module limitation below);
+//! - arrays: major 4, definite length;
+//! - maps: major 5, definite length, text keys;
+//! - `false`, `true`, `null`: major 7, simple values 20/21/22.
+//!
+//! Floats are rejected with a named error: the subset does not include
+//! them.
+//!
+//! ## Text limitation
+//!
+//! The language has no `Char -> Int` conversion and cannot construct a
+//! char above U+007F from a byte, so text is encoded as ASCII only. A
+//! non-ASCII char is a named error carrying its char index, never a
+//! truncated byte.
+
+import ascii
+import data_model::value
+
+/// Encode `v`.
+///
+/// Panics with the named message from [`try_encode`] when `v` is outside
+/// the supported subset. Use [`try_encode`] when the value may be outside
+/// it.
+export fn encode(v: value::Value) -> [Int]:
+    match try_encode(v):
+        Ok(bytes): bytes
+        Err(message):
+            panic(message)
+            let empty: [Int] = []
+            empty
+
+/// Encode `v`, or name the first reason it cannot be encoded.
+export fn try_encode(v: value::Value) -> Result<[Int], String>:
+    match v:
+        Null: Ok([246])
+        Bool(b):
+            if b:
+                Ok([245])
+            else:
+                Ok([244])
+        Int(n): Ok(encode_int(n))
+        Float(_): Err("cbor encode: float is not supported by this subset")
+        Text(s): encode_text(s)
+        Bytes(items): encode_bytes(items)
+        Array(items): encode_array(items)
+        Object(fields): encode_map(fields)
+
+/// The CBOR item head: `major` in `0..=7` and a non-negative `argument`,
+/// using the shortest additional-information form.
+export fn encode_head(major: Int, argument: Int) -> [Int]:
+    let base = major * 32
+    if argument < 24:
+        [base + argument]
+    else:
+        if argument <= 255:
+            [base + 24, argument]
+        else:
+            if argument <= 65535:
+                [base + 25, argument / 256, argument % 256]
+            else:
+                if argument <= 4294967295:
+                    [base + 26, argument / 16777216, (argument / 65536) % 256, (argument / 256) % 256, argument % 256]
+                else:
+                    encode_head64(base + 27, argument)
+
+/// INTERNAL - a 64-bit big-endian argument after `first`.
+export fn encode_head64(first: Int, argument: Int) -> [Int]:
+    var out = [first]
+    var divisor = 72057594037927936
+    var rest = argument
+    while divisor > 0:
+        out = list_append_builtin(out, rest / divisor)
+        rest = rest % divisor
+        divisor = divisor / 256
+    out
+
+/// The CBOR integer encoding of `n`: major 0 when non-negative, major 1
+/// otherwise, each in its shortest form.
+export fn encode_int(n: Int) -> [Int]:
+    if n < 0:
+        encode_head(1, 0 - 1 - n)
+    else:
+        encode_head(0, n)
+
+/// INTERNAL - append every element of `bytes` to `out`.
+export fn append_all(out: [Int], bytes: [Int]) -> [Int]:
+    var result = out
+    for b in bytes:
+        result = list_append_builtin(result, b)
+    result
+
+/// INTERNAL - major 2: length head then one byte per element.
+export fn encode_bytes(items: [Int]) -> Result<[Int], String>:
+    var out = encode_head(2, items.length)
+    var i = 0
+    var failed = false
+    var message = ""
+    while i < items.length && !failed:
+        let b = items[i]
+        if b < 0 || b > 255:
+            failed = true
+            message = "cbor encode: byte at index {i} is {b}, expected 0..255"
+        else:
+            out = list_append_builtin(out, b)
+        i = i + 1
+    if failed:
+        Err(message)
+    else:
+        Ok(out)
+
+/// INTERNAL - major 3: ASCII text only, length in bytes.
+export fn encode_text(s: String) -> Result<[Int], String>:
+    var bytes: [Int] = []
+    var i = 0
+    var failed = false
+    var message = ""
+    for c in s:
+        let code = ascii::ascii_code(c)
+        if code < 0:
+            failed = true
+            message = "cbor encode: text contains a non-ASCII char at index {i}; the language cannot turn chars above U+007F into UTF-8 bytes"
+        else:
+            bytes = list_append_builtin(bytes, code)
+        i = i + 1
+    if failed:
+        Err(message)
+    else:
+        var out = encode_head(3, bytes.length)
+        out = append_all(out, bytes)
+        Ok(out)
+
+/// INTERNAL - major 4: length head then every item.
+export fn encode_array(items: [value::Value]) -> Result<[Int], String>:
+    var out = encode_head(4, items.length)
+    var failed = false
+    var message = ""
+    for item in items:
+        if !failed:
+            match try_encode(item):
+                Err(e):
+                    failed = true
+                    message = e
+                Ok(bytes):
+                    out = append_all(out, bytes)
+    if failed:
+        Err(message)
+    else:
+        Ok(out)
+
+/// INTERNAL - major 5: length head then each text key and value.
+export fn encode_map(fields: [value::Field]) -> Result<[Int], String>:
+    var out = encode_head(5, fields.length)
+    var failed = false
+    var message = ""
+    for entry in fields:
+        if !failed:
+            match encode_text(entry.key):
+                Err(e):
+                    failed = true
+                    message = e
+                Ok(key_bytes):
+                    out = append_all(out, key_bytes)
+                    match try_encode(entry.value):
+                        Err(e):
+                            failed = true
+                            message = e
+                        Ok(value_bytes):
+                            out = append_all(out, value_bytes)
+    if failed:
+        Err(message)
+    else:
+        Ok(out)

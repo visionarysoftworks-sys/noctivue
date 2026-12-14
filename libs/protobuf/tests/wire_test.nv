@@ -1,0 +1,51 @@
+//! Wire types: codes, names, and the named rejection of group/unknown codes.
+
+import wire
+
+fn expect_code(w: wire::WireType, expected: Int, label: String):
+    assert(wire::wire_type_code(w) == expected, label + ": wire code")
+
+fn expect_name(w: wire::WireType, expected: String, label: String):
+    assert(wire::wire_type_name(w) == expected, label + ": wire name")
+
+fn expect_ok(code: Int, expected: Int, label: String):
+    match wire::wire_type_from_code(code):
+        Ok(w): assert(wire::wire_type_code(w) == expected, label + ": validated code")
+        Err(e): panic(label + ": unexpected error: " + e)
+
+fn expect_error(code: Int, label: String):
+    match wire::wire_type_from_code(code):
+        Ok(w):
+            let name = wire::wire_type_name(w)
+            panic(label + ": expected an error, got " + name)
+        Err(e): assert(e != "", label + ": error message is not empty")
+
+fn main():
+    expect_code(wire::Varint, 0, "varint")
+    expect_code(wire::I64, 1, "I64")
+    expect_code(wire::Len, 2, "len")
+    expect_code(wire::I32, 5, "I32")
+
+    expect_name(wire::Varint, "varint", "varint")
+    expect_name(wire::I64, "I64", "I64")
+    expect_name(wire::Len, "len", "len")
+    expect_name(wire::I32, "I32", "I32")
+
+    expect_ok(0, 0, "code 0")
+    expect_ok(1, 1, "code 1")
+    expect_ok(2, 2, "code 2")
+    expect_ok(5, 5, "code 5")
+
+    expect_error(3, "code 3 is a deprecated group")
+    expect_error(4, "code 4 is a deprecated group")
+    expect_error(6, "code 6 is unknown")
+    expect_error(7, "code 7 is unknown")
+    expect_error(-1, "negative code")
+    expect_error(8, "code 8 is out of the 3-bit range")
+
+    // The exact group message names the code.
+    match wire::wire_type_from_code(3):
+        Ok(_): panic("code 3 should fail")
+        Err(e): assert(e == "wire type 3 (start group) is deprecated and not supported", "group message")
+
+    println("wire: ok")

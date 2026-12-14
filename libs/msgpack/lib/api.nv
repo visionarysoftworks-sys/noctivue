@@ -1,0 +1,27 @@
+//! msgpack - declared package identity and the implemented surface.
+//!
+//! The stable entry point is `main`; this module exists so tools and tests
+//! can read the package metadata without importing the whole barrel.
+
+export fn package_name() -> String:
+    "msgpack"
+
+export fn package_domain() -> String:
+    "Serialization, Schemas & Data Formats"
+
+export fn package_priority() -> String:
+    "P2"
+
+/// Implemented primitives, grouped by module.
+export fn capabilities() -> [String]:
+    [
+        "encode(value) -> [Int] / try_encode(value) -> Result<[Int], String>",
+        "decode(bytes) -> Result<Value, DecodeError>",
+        "DecodeError \{ offset, message \} / describe(error)",
+        "nil, bool, fixint/int8-64, fixstr/str8-32, fixarray/array16-32, fixmap/map16-32",
+        "shortest integer, string, array and map encodings",
+        "bin, ext, float and reserved markers rejected by name"
+    ]
+
+export fn capability_count() -> Int:
+    capabilities().length

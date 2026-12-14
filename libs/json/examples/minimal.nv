@@ -1,0 +1,109 @@
+//! Minimal JSON usage: parse a document, render it back, read fields, and
+//! show an error with its offset. The second half tours the codec modules:
+//! pretty printing, queries, canonical form, deep merge, typed codecs and
+//! resource limits.
+//!
+//! Run from the package root: `noct run examples/minimal.nv`.
+//!
+//! Values are move-only, so each access re-parses the document.
+
+import canonical
+import codec
+import limits
+import ops
+import parse_error
+import parser
+import pretty
+import query
+import value
+
+fn document() -> String:
+    "\{ \"name\": \"noctivue\", \"version\": 1, \"tags\": [\"lang\", \"json\"], \"stable\": true \}"
+
+fn main():
+    match parser::parse(document()):
+        Err(e):
+            println("unexpected parse error: " + parse_error::describe(e))
+        Ok(root):
+            println("compact: " + value::stringify(root))
+
+    // One field per fresh parse: get consumes the tree.
+    match parser::parse(document()):
+        Err(e):
+            println("unexpected parse error: " + parse_error::describe(e))
+        Ok(root):
+            match value::get(root, "name"):
+                Some(name): println("name: " + value::stringify(name))
+                None: println("name: missing")
+
+    match parser::parse(document()):
+        Err(e):
+            println("unexpected parse error: " + parse_error::describe(e))
+        Ok(root):
+            match value::get(root, "tags"):
+                Some(tags):
+                    match value::index(tags, 0):
+                        Some(first): println("first tag: " + value::stringify(first))
+                        None: println("first tag: missing")
+                None: println("tags: missing")
+
+    // A hand-built value renders and validates.
+    let entry = value::field("ok", value::bool_value(true))
+    let built = value::object([entry])
+    println("built: " + value::stringify(built))
+    let built_again = value::object([value::field("ok", value::bool_value(true))])
+    let problems = value::validate(built_again)
+    println("problems: {problems.length}")
+
+    // Errors carry the offset where parsing stopped.
+    match parser::parse("\{ \"a\": 1, \}"):
+        Ok(_): println("unexpected success")
+        Err(e):
+            println("error: " + parse_error::describe(e))
+
+    // Pretty printing: same escapes, one element per line.
+    match parser::parse(document()):
+        Err(e):
+            println("unexpected parse error: " + parse_error::describe(e))
+        Ok(root):
+            match pretty::pretty(root, 2):
+                Ok(text): println("pretty:\n" + text)
+                Err(e): println("pretty error: " + e)
+
+    // Queries: object entries and their count.
+    match parser::parse(document()):
+        Err(e):
+            println("unexpected parse error: " + parse_error::describe(e))
+        Ok(root):
+            let fields = query::entries(root)
+            println("fields: {fields.length}")
+            let first = fields[0]
+            println("first key: " + first.key)
+
+    // Deep merge, then canonical output (keys sorted).
+    match parser::parse(document()):
+        Err(e):
+            println("unexpected parse error: " + parse_error::describe(e))
+        Ok(root):
+            match parser::parse("\{\"version\":2,\"extra\":[1]\}"):
+                Err(e):
+                    println("unexpected parse error: " + parse_error::describe(e))
+                Ok(over):
+                    let merged = ops::merge(root, over)
+                    println("merged: " + canonical::canonical(merged))
+
+    // Typed codec: JSON array in, [Int] out.
+    match parser::parse("[1,2,3]"):
+        Err(e):
+            println("unexpected parse error: " + parse_error::describe(e))
+        Ok(root):
+            match codec::decode_int_list(root):
+                Ok(items): println("int list: {items.length} items")
+                Err(e): println("codec error: " + e)
+
+    // Resource limits: byte budget first, then nesting depth.
+    match limits::parse_limited("[1,[2]]", 64, 2):
+        Ok(_): println("limited parse: ok")
+        Err(e): println("limited parse: " + e)
+    let config = limits::defaults()
+    println("default limits: {config.max_bytes} bytes, {config.max_depth} depth")

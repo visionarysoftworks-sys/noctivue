@@ -1,0 +1,63 @@
+//! Resolution: get and exists over parsed JSON documents.
+//!
+//! Values are move-only, so every check parses a fresh document.
+
+import access
+import json::parser
+import json::value
+import pointer
+
+fn document() -> String:
+    "\{\"a\":\{\"b\":[10,20]\},\"\":\"empty-key\",\"a/b\":1,\"m~n\":2\}"
+
+fn parse_doc(text: String) -> value::Value:
+    match parser::parse(text):
+        Ok(root): root
+        Err(e): panic("test document failed to parse: " + e.message)
+
+fn pointer_of(text: String) -> pointer::PointerTokens:
+    match pointer::parse(text):
+        Ok(tokens): tokens
+        Err(e): panic("test pointer failed to parse: " + e)
+
+fn expect_text(result: Option<value::Value>, wanted: String, label: String):
+    match result:
+        Some(found):
+            let rendered = value::stringify(found)
+            assert(rendered == wanted, label + ": expected `" + wanted + "`, got `" + rendered + "`")
+        None:
+            panic(label + ": expected Some, got None")
+
+fn expect_none(result: Option<value::Value>, label: String):
+    match result:
+        Some(found):
+            let rendered = value::stringify(found)
+            panic(label + ": expected None, got `" + rendered + "`")
+        None:
+            assert(true, label)
+
+fn main():
+    // The empty pointer is the whole document.
+    expect_text(access::get(parse_doc(document()), pointer_of("")), document(), "root")
+
+    // Object fields, nested arrays, escaped tokens.
+    expect_text(access::get(parse_doc(document()), pointer_of("/a/b/1")), "20", "array element")
+    expect_text(access::get(parse_doc(document()), pointer_of("/a/b/0")), "10", "first element")
+    expect_text(access::get(parse_doc(document()), pointer_of("/")), "\"empty-key\"", "empty token key")
+    expect_text(access::get(parse_doc(document()), pointer_of("/a~1b")), "1", "escaped slash key")
+    expect_text(access::get(parse_doc(document()), pointer_of("/m~0n")), "2", "escaped tilde key")
+
+    // Misses: absent key, index rules, scalar with remaining tokens.
+    expect_none(access::get(parse_doc(document()), pointer_of("/missing")), "absent key")
+    expect_none(access::get(parse_doc(document()), pointer_of("/a/b/01")), "leading zero index")
+    expect_none(access::get(parse_doc(document()), pointer_of("/a/b/-")), "dash index")
+    expect_none(access::get(parse_doc(document()), pointer_of("/a/b/2")), "index past end")
+    expect_none(access::get(parse_doc(document()), pointer_of("/a/b/0/x")), "token past a scalar")
+
+    // exists mirrors get.
+    assert(access::exists(parse_doc(document()), pointer_of("")), "exists root")
+    assert(access::exists(parse_doc(document()), pointer_of("/a/b/0")), "exists hit")
+    assert(!access::exists(parse_doc(document()), pointer_of("/a/b/9")), "exists miss")
+    assert(!access::exists(parse_doc(document()), pointer_of("/nope")), "exists absent key")
+
+    println("access: ok")

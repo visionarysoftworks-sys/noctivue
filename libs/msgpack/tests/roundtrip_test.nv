@@ -1,0 +1,57 @@
+//! Round trip: encode then decode preserves the value structurally,
+//! including map order and duplicate keys.
+
+import data_model::value
+import decode
+import decode_error
+import encode
+
+fn sample() -> value::Value:
+    let nested_items = [value::int_value(1), value::text_value("two")]
+    let nested = value::field("nested", value::array_value(nested_items))
+    let flag = value::field("flag", value::bool_value(true))
+    let nothing = value::field("nothing", value::null_value())
+    value::object_value([nested, flag, nothing])
+
+fn check(v: value::Value, label: String):
+    match decode::decode(encode::encode(v)):
+        Err(e):
+            panic(label + ": " + decode_error::describe(e))
+        Ok(decoded):
+            assert(value::equals(v, decoded), label + ": round trip changed the value")
+
+fn main():
+    check(value::null_value(), "nil")
+    check(value::bool_value(false), "false")
+    check(value::bool_value(true), "true")
+    check(value::int_value(0), "0")
+    check(value::int_value(127), "127")
+    check(value::int_value(128), "128")
+    check(value::int_value(255), "255")
+    check(value::int_value(256), "256")
+    check(value::int_value(65535), "65535")
+    check(value::int_value(65536), "65536")
+    check(value::int_value(4294967295), "4294967295")
+    check(value::int_value(4294967296), "4294967296")
+    check(value::int_value(9223372036854775807), "max int")
+    check(value::int_value(-1), "-1")
+    check(value::int_value(-32), "-32")
+    check(value::int_value(-33), "-33")
+    check(value::int_value(-128), "-128")
+    check(value::int_value(-129), "-129")
+    check(value::int_value(-32768), "-32768")
+    check(value::int_value(-32769), "-32769")
+    check(value::int_value(-2147483648), "-2147483648")
+    check(value::int_value(-2147483649), "-2147483649")
+    check(value::int_value(-9223372036854775808), "min int")
+    check(value::text_value(""), "empty string")
+    check(value::text_value("hello, msgpack"), "string")
+    check(value::array_value([]), "empty array")
+    check(sample(), "nested document")
+
+    // Duplicate map keys survive as ordered duplicate fields.
+    let first = value::field("a", value::int_value(1))
+    let second = value::field("a", value::int_value(2))
+    check(value::object_value([first, second]), "duplicate map keys")
+
+    println("roundtrip: ok")

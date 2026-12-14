@@ -1,0 +1,249 @@
+//! Friendly JSON paths: `a.b[0].c` compiled to the same token language a
+//! JSON Pointer uses.
+//!
+//! ## Grammar
+//!
+//! - `""` is the document root and yields no tokens.
+//! - A **field** segment is one or more chars other than `.`, `[` and `]`.
+//!   `*` is a field segment and marks a wildcard for [`first_match`].
+//! - An **index** segment is `[digits]`: decimal, no leading zero, at most
+//!   18 digits. `[*]` is a wildcard too.
+//! - Segments chain: `a.b`, `a[0]`, `a[0].b`, `[0]`, `a[0][1]`.
+//! - After a `]` the next segment needs a `.` or another `[`.
+//!
+//! Tokens are stored decoded and untyped: a field token is its text, an
+//! index token is its decimal digits, a wildcard is `*`. Resolution decides
+//! whether a token is a key or an index from the value it meets.
+//!
+//! ## Why the token helpers are local
+//!
+//! `json-pointer` (RFC 6901) is not published in this wave, so this package
+//! cannot depend on it. [`path_array_index`] and the step in `access`
+//! duplicate its small rules; when `json-pointer` is published they should
+//! be replaced by `json_pointer::pointer::array_index` and
+//! `json_pointer::access::get`.
+
+/// A parsed friendly path: its ordered list of tokens.
+export struct PathTokens:
+    tokens: [String]
+
+/// The root path: no tokens, rendered as `""`.
+export fn root() -> PathTokens:
+    let empty: [String] = []
+    PathTokens { tokens: empty }
+
+/// The tokens of `path` - field text, decimal indexes and `*`.
+export fn tokens(path: PathTokens) -> [String]:
+    path.tokens
+
+/// Parse `text` into tokens.
+///
+/// Errors name the character offset of the problem:
+///
+/// - `empty segment at offset N` - a trailing `.` or a leading/double `.`;
+/// - `expected field name at offset N` - `[` or `]` right after a `.`;
+/// - `unclosed '[' at offset N` - a bracket with no `]`;
+/// - `invalid array index 'X' at offset N` - empty, non-digit, leading
+///   zero or more than 18 digits;
+/// - `unexpected ']' at offset N` - a bracket that opens nothing;
+/// - `expected '.' or '[' at offset N` - text glued after a `]`.
+export fn parse_path(text: String) -> Result<PathTokens, String>:
+    let end = path_char_count(text)
+    if end == 0:
+        Ok(root())
+    else:
+        path_scan(text, end)
+
+/// INTERNAL - number of chars in `text`.
+///
+/// `String.length` counts UTF-8 bytes while `text[i]` indexes chars, so an
+/// index loop has to spend the byte length one char at a time.
+fn path_char_count(text: String) -> Int:
+    var index = 0
+    var bytes = 0
+    while bytes < text.length:
+        let c = text[index]
+        let width = "{c}".length
+        bytes = bytes + width
+        index = index + 1
+    index
+
+/// INTERNAL - the scanner behind [`parse_path`] for non-empty text.
+fn path_scan(text: String, end: Int) -> Result<PathTokens, String>:
+    var out: [String] = []
+    var offset = 0
+    var failed = false
+    var message = ""
+    while offset < end && !failed:
+        if text[offset] == '[':
+            let open = offset
+            offset = offset + 1
+            var digits = ""
+            var closed = false
+            while offset < end && !closed:
+                let c = text[offset]
+                if c == ']':
+                    closed = true
+                else:
+                    digits = digits + "{c}"
+                    offset = offset + 1
+            if !closed:
+                failed = true
+                message = "unclosed '[' at offset " + "{open}"
+            else:
+                if digits == "*":
+                    out = list_append_builtin(out, "*")
+                else:
+                    match path_array_index(digits):
+                        Some(_):
+                            out = list_append_builtin(out, digits)
+                        None:
+                            failed = true
+                            message = "invalid array index '" + digits + "' at offset " + "{open}"
+                offset = offset + 1
+                if !failed && offset < end:
+                    let next = text[offset]
+                    if next == '.':
+                        offset = offset + 1
+                        failed = path_after_dot(text, offset, end)
+                        if failed:
+                            message = path_after_dot_message(text, offset, end)
+                    else:
+                        if next != '[':
+                            failed = true
+                            message = "expected '.' or '[' at offset " + "{offset}"
+        else:
+            let start = offset
+            var name = ""
+            var stop = false
+            while offset < end && !stop:
+                let c = text[offset]
+                if c == '.' || c == '[' || c == ']':
+                    stop = true
+                else:
+                    name = name + "{c}"
+                    offset = offset + 1
+            if name == "":
+                failed = true
+                if text[offset] == ']':
+                    message = "unexpected ']' at offset " + "{offset}"
+                else:
+                    message = "empty segment at offset " + "{offset}"
+            else:
+                out = list_append_builtin(out, name)
+                if offset < end && text[offset] == '.':
+                    offset = offset + 1
+                    failed = path_after_dot(text, offset, end)
+                    if failed:
+                        message = path_after_dot_message(text, offset, end)
+    if failed:
+        Err(message)
+    else:
+        let built = PathTokens { tokens: out }
+        Ok(built)
+
+/// INTERNAL - true when the text after a `.` cannot start a field.
+fn path_after_dot(text: String, offset: Int, end: Int) -> Bool:
+    if offset >= end:
+        true
+    else:
+        if text[offset] == '.' || text[offset] == '[' || text[offset] == ']':
+            true
+        else:
+            false
+
+/// INTERNAL - the message for a bad segment after a `.`.
+fn path_after_dot_message(text: String, offset: Int, end: Int) -> String:
+    if offset >= end:
+        "empty segment at offset " + "{offset}"
+    else:
+        "expected field name at offset " + "{offset}"
+
+/// The array index a token denotes, or `None` when it denotes none.
+///
+/// Same rules as RFC 6901: decimal digits, no leading zero, at most 18
+/// digits. INTERNAL until `json-pointer` is published - then this becomes
+/// `json_pointer::pointer::array_index`.
+export fn path_array_index(token: String) -> Option<Int>:
+    var count = 0
+    for c in token:
+        count = count + 1
+    if count == 0 || count > 18:
+        None
+    else:
+        var value = 0
+        var valid = true
+        for c in token:
+            let digit = path_digit(c)
+            if digit < 0:
+                valid = false
+            else:
+                value = value * 10 + digit
+        if !valid:
+            None
+        else:
+            if count > 1 && token[0] == '0':
+                None
+            else:
+                Some(value)
+
+/// INTERNAL - the value of an ASCII digit char, or -1 when `c` is no digit.
+fn path_digit(c: Char) -> Int:
+    if c == '0':
+        0
+    else:
+        if c == '1':
+            1
+        else:
+            if c == '2':
+                2
+            else:
+                if c == '3':
+                    3
+                else:
+                    if c == '4':
+                        4
+                    else:
+                        if c == '5':
+                            5
+                        else:
+                            if c == '6':
+                                6
+                            else:
+                                if c == '7':
+                                    7
+                                else:
+                                    if c == '8':
+                                        8
+                                    else:
+                                        if c == '9':
+                                            9
+                                        else:
+                                            0 - 1
+
+/// Render `path` back to text.
+///
+/// Index-shaped tokens render as `[n]`, `*` as a wildcard (`*` first, `.*`
+/// later) and everything else as `.name` (or bare at the front). Tokens
+/// containing `.`, `[` or `]` cannot round-trip: the grammar has no escaping
+/// for them.
+export fn render(path: PathTokens) -> String:
+    var out = ""
+    var first = true
+    for token in path.tokens:
+        if token == "*":
+            if first:
+                out = out + "*"
+            else:
+                out = out + ".*"
+        else:
+            match path_array_index(token):
+                Some(_):
+                    out = out + "[" + token + "]"
+                None:
+                    if first:
+                        out = out + token
+                    else:
+                        out = out + "." + token
+        first = false
+    out

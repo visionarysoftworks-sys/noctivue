@@ -1,0 +1,37 @@
+//! Zigzag: the signed-to-unsigned map that lets negative numbers travel as
+//! varints.
+//!
+//! `zigzag_encode(n)` is `2n` for `n >= 0` and `-2n - 1` for `n < 0`, so
+//! small magnitudes stay small: `0 -> 0`, `-1 -> 1`, `1 -> 2`, `-2 -> 3`.
+//!
+//! ## Range
+//!
+//! The encoded value must fit in a signed 64-bit `Int`, so `zigzag_encode`
+//! covers `-4611686018427387904..=4611686018427387903` only (about
+//! `+-2^62`); outside it the doubled value would overflow and the error says
+//! so. `zigzag_decode` is total over non-negative `Int` and never overflows.
+
+/// Map a signed value into the non-negative range, or name the overflow.
+export fn zigzag_encode(n: Int) -> Result<Int, String>:
+    if n >= 0:
+        if n > 4611686018427387903:
+            Err("zigzag_encode: {n} is above 4611686018427387903; the doubled value would overflow Int")
+        else:
+            Ok(n * 2)
+    else:
+        if n < -4611686018427387904:
+            Err("zigzag_encode: {n} is below -4611686018427387904; the doubled magnitude would overflow Int")
+        else:
+            Ok((0 - n) * 2 - 1)
+
+/// Invert the zigzag map.
+///
+/// `encoded` must be non-negative; a negative input is an error.
+export fn zigzag_decode(encoded: Int) -> Result<Int, String>:
+    if encoded < 0:
+        Err("zigzag_decode: {encoded} is negative; an encoded value is non-negative")
+    else:
+        if encoded % 2 == 0:
+            Ok(encoded / 2)
+        else:
+            Ok(0 - (encoded / 2) - 1)

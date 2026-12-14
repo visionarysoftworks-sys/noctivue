@@ -1,0 +1,77 @@
+//! Round trip: encode a message, decode it, and re-encode the decoded fields
+//! to the same bytes; zigzag makes negative ints travel as varints.
+
+import data_model::value
+import error
+import field
+import message
+import varint
+import zigzag
+
+fn sample() -> [field::WireField]:
+    let a = field::varint_field(1, 150)
+    let b = field::string_field(2, "testing")
+    let c = field::varint_field(3, 0)
+    let d = field::string_field(4, "")
+    let e = field::varint_field(15, 9223372036854775807)
+    [a, b, c, d, e]
+
+fn check(label: String):
+    match message::encode_message(sample()):
+        Err(e): panic(label + ": encode: " + e)
+        Ok(bytes):
+            let expected = bytes.length
+            match message::decode_message(bytes):
+                Err(e): panic(label + ": decode: " + error::describe(e))
+                Ok(decoded):
+                    assert(decoded.length == 5, label + ": field count")
+                    match message::encode_message(decoded):
+                        Err(e): panic(label + ": re-encode: " + e)
+                        Ok(reencoded):
+                            match message::encode_message(sample()):
+                                Err(e): panic(label + ": second encode: " + e)
+                                Ok(reference):
+                                    assert(reencoded == reference, label + ": re-encoded bytes differ")
+                                    assert(expected == reference.length, label + ": byte count")
+
+/// A zigzagged negative int survives varint + zigzag.
+fn zigzag_round_trip(n: Int):
+    match zigzag::zigzag_encode(n):
+        Err(e): panic("zigzag encode: " + e)
+        Ok(encoded):
+            let bytes = varint::encode_varint(encoded)
+            match varint::decode_varint(bytes, 0):
+                Err(e): panic("varint decode: " + error::describe(e))
+                Ok(step):
+                    match zigzag::zigzag_decode(step.value):
+                        Ok(decoded): assert(decoded == n, "zigzag round trip {n}")
+                        Err(e): panic("zigzag decode: " + e)
+
+fn main():
+    check("sample message")
+    zigzag_round_trip(-1)
+    zigzag_round_trip(-150)
+    zigzag_round_trip(150)
+    zigzag_round_trip(4611686018427387903)
+    zigzag_round_trip(-4611686018427387904)
+
+    // A value tree survives a string field too.
+    let tree = value::object_value([value::field("name", value::text_value("noctivue"))])
+    match value::get(tree, "name"):
+        Some(found):
+            match value::as_text(found):
+                Ok(text):
+                    let f = field::string_field(1, text)
+                    match message::encode_field(f):
+                        Ok(bytes):
+                            match message::decode_message(bytes):
+                                Ok(fields):
+                                    match message::decode_string_field(fields[0]):
+                                        Ok(decoded): assert(decoded == "noctivue", "text tree round trip")
+                                        Err(e): panic("decode_string_field: " + e)
+                                Err(e): panic("decode: " + error::describe(e))
+                        Err(e): panic("encode_field: " + e)
+                Err(e): panic("as_text: " + e)
+        None: panic("name missing")
+
+    println("roundtrip: ok")

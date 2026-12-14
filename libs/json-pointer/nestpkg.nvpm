@@ -1,0 +1,8 @@
+package:
+    name: json_pointer
+    version: 0.0.1
+    description: RFC 6901 JSON Pointer - parse, render, resolve and existence checks over a JSON value.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue
+dependencies:
+    json: =0.0.1

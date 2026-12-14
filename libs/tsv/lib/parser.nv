@@ -1,0 +1,190 @@
+//! Tab-separated-values parser with backslash escaping.
+//!
+//! ## Escaping rule
+//!
+//! A field is written literally except for these sequences:
+//!
+//! | Source | Value |
+//! | --- | --- |
+//! | `\t` | tab |
+//! | `\n` | newline |
+//! | `\r` | carriage return |
+//! | `\\` | backslash |
+//!
+//! A raw tab separates fields and a raw line ending ends a record, so tabs
+//! and line endings inside a field are always escaped. Any other backslash
+//! sequence - including a trailing lone `\` - is an error naming its line.
+//! There is no quoting: `"` is an ordinary character.
+//!
+//! ## Records
+//!
+//! Records are separated by CRLF, LF or a lone CR; the final line ending is
+//! optional and does not create an extra empty record. An empty LINE is one
+//! record with one empty field. Empty text has no records.
+//!
+//! ## Header and width
+//!
+//! `parse` treats the first record as the header; `parse_without_header`
+//! keeps every record as a row. Every record must have the first record's
+//! field count: a ragged record is rejected with its line number.
+//!
+//! ## Offsets
+//!
+//! The scanner walks CHARACTER indices (`text[i]` indexes chars). Error
+//! lines are computed from that offset.
+
+import error
+import table
+
+/// One parsed record and the char index just past it.
+struct Record:
+    fields: [String]
+    next: Int
+
+/// Number of `Char` values in `text`.
+///
+/// `String.length` counts UTF-8 bytes while `text[i]` indexes chars, so the
+/// walk spends a byte budget by each char's encoded width.
+fn char_count(text: String) -> Int:
+    var index = 0
+    var bytes = 0
+    while bytes < text.length:
+        let c = text[index]
+        let width = "{c}".length
+        bytes = bytes + width
+        index = index + 1
+    index
+
+/// 1-based physical line containing the char at `offset`.
+fn line_at(text: String, offset: Int) -> Int:
+    var line = 1
+    var i = 0
+    while i < offset:
+        let c = text[i]
+        if c == '\n':
+            line = line + 1
+        else:
+            if c == '\r':
+                if i + 1 >= offset || text[i + 1] != '\n':
+                    line = line + 1
+        i = i + 1
+    line
+
+/// Parse one record at `start`; `end` is the char count of `text`.
+fn parse_record(text: String, end: Int, start: Int) -> Result<Record, error::TsvError>:
+    var i = start
+    var fields: [String] = []
+    var done = false
+    var failed = false
+    var fail_offset = start
+    var fail_message = ""
+    while !done && !failed:
+        var field = ""
+        var field_done = false
+        while i < end && !field_done && !failed:
+            let c = text[i]
+            if c == '\t' || c == '\n' || c == '\r':
+                field_done = true
+            else:
+                if c == '\\':
+                    if i + 1 >= end:
+                        failed = true
+                        fail_offset = i
+                        fail_message = "trailing backslash in field"
+                    else:
+                        let escaped = text[i + 1]
+                        if escaped == 't':
+                            field = field + "\t"
+                            i = i + 2
+                        else:
+                            if escaped == 'n':
+                                field = field + "\n"
+                                i = i + 2
+                            else:
+                                if escaped == 'r':
+                                    field = field + "\r"
+                                    i = i + 2
+                                else:
+                                    if escaped == '\\':
+                                        field = field + "\\"
+                                        i = i + 2
+                                    else:
+                                        failed = true
+                                        fail_offset = i
+                                        fail_message = "unknown escape `\\{escaped}`"
+                else:
+                    field = field + "{c}"
+                    i = i + 1
+        if !failed:
+            fields = list_append_builtin(fields, field)
+            if i >= end:
+                done = true
+            else:
+                let c = text[i]
+                if c == '\t':
+                    i = i + 1
+                else:
+                    if c == '\n':
+                        i = i + 1
+                        done = true
+                    else:
+                        i = i + 1
+                        if i < end && text[i] == '\n':
+                            i = i + 1
+                        done = true
+    if failed:
+        Err(error::tsv_error(line_at(text, fail_offset), fail_message))
+    else:
+        let record = Record { fields: fields, next: i }
+        Ok(record)
+
+/// Every record, width-checked against the first record.
+fn parse_records(text: String) -> Result<[[String]], error::TsvError>:
+    let end = char_count(text)
+    var records: [[String]] = []
+    var i = 0
+    var width = 0 - 1
+    var failed = false
+    var failure = error::tsv_error(1, "")
+    while i < end && !failed:
+        let line = line_at(text, i)
+        match parse_record(text, end, i):
+            Err(e):
+                failed = true
+                failure = e
+            Ok(record):
+                if width < 0:
+                    width = record.fields.length
+                else:
+                    if record.fields.length != width:
+                        failed = true
+                        failure = error::tsv_error(line, "ragged row: expected {width} fields, found {record.fields.length}")
+                records = list_append_builtin(records, record.fields)
+                i = record.next
+    if failed:
+        Err(failure)
+    else:
+        Ok(records)
+
+/// Parse a TSV document; the first record is the header.
+///
+/// Empty text yields an empty table (`header == []`, `rows == []`).
+export fn parse(text: String) -> Result<table::Table, error::TsvError>:
+    match parse_records(text):
+        Err(e): Err(e)
+        Ok(records):
+            var header: [String] = []
+            var rows: [[String]] = []
+            var position = 0
+            for record in records:
+                if position == 0:
+                    header = record
+                else:
+                    rows = list_append_builtin(rows, record)
+                position = position + 1
+            let value = table::make_table(header, rows)
+            Ok(value)
+
+/// Parse a TSV document without interpreting a header: every record is a row.
+export fn parse_without_header(text: String) -> Result<[[String]], error::TsvError>:
+    parse_records(text)

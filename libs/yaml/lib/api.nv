@@ -1,7 +1,8 @@
-//! YAML - declared package identity.
+//! YAML - package metadata and implemented surface.
 //!
-//! Status: 0.0.1 scaffold. The primitive contract is defined as it is
-//! implemented; this module is the stable entry point until then.
+//! The implementation lives in `ascii` (text helpers), `parse_error` (the
+//! error record), `parser` (text to `data_model::Value`), `render` (value to
+//! text) and `query` (mapping/sequence access), all re-exported by `main`.
 
 export fn package_name() -> String:
     "yaml"
@@ -11,3 +12,17 @@ export fn package_domain() -> String:
 
 export fn package_priority() -> String:
     "P2"
+
+/// Implemented primitives, grouped by module.
+export fn capabilities() -> [String]:
+    [
+        "parse(text) -> Result<Value, ParseError>",
+        "ParseError \{ line, column, message \} / describe / error_code / unsupported_kind",
+        "render(value) -> Result<String, String>",
+        "get(value, key) / index(value, i)",
+        "block mappings and sequences, comments, quoted strings",
+        "scalars: string, int, bool, null; literal block scalars `|`"
+    ]
+
+export fn capability_count() -> Int:
+    capabilities().length

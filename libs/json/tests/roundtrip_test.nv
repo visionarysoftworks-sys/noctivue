@@ -1,0 +1,36 @@
+//! Round trip: parse -> stringify -> parse -> stringify is stable, and the
+//! result validates.
+
+import parse_error
+import parser
+import value
+
+fn check(document: String, label: String):
+    match parser::parse(document):
+        Err(e):
+            panic(label + ": first parse failed: " + parse_error::describe(e))
+        Ok(first):
+            let rendered = value::stringify(first)
+            match parser::parse(rendered):
+                Err(e):
+                    panic(label + ": reparse failed for `" + rendered + "`: " + parse_error::describe(e))
+                Ok(second):
+                    let again = value::stringify(second)
+                    assert(again == rendered, label + ": round trip changed `" + rendered + "` to `" + again + "`")
+                    let problems = value::validate(second)
+                    assert(problems.length == 0, label + ": round-tripped value is invalid")
+
+fn main():
+    check("null", "null")
+    check("42", "number")
+    check("-9223372036854775808", "min Int")
+    check("9223372036854775807", "max Int")
+    check("\"plain\"", "string")
+    check("\"esc \\\" \\\\ \\n \\t \\u0000\"", "escaped string")
+    check("[1,2,[3,[4]]]", "array")
+    check("\{\}", "empty object")
+    check("\{\"a\":1,\"b\":[true,false,null],\"c\":\{\"d\":\"e\"\}\}", "object")
+    check("  \{ \"spaced\" : [ 1 , 2 ] \}  ", "whitespace")
+    check("\"caf\u{e9}\"", "non-ASCII")
+    check("\{\"dup-free\":\{\"nested\":[[\{\"x\":\"y\"}]]\}\}", "deep mixed")
+    println("roundtrip: ok")

@@ -4,3 +4,5 @@ package:
     description: Encode, decode, validate or transform toml data with streaming support, resource limits and compatibility tests.
     license: MIT
     x-repository: https://github.com/visionarysoftworks-sys/noctivue
+dependencies:
+    data_model: =0.0.1

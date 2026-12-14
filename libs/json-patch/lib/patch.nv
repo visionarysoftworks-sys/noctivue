@@ -1,0 +1,642 @@
+//! RFC 6902 JSON Patch: operations as data, parsing and application.
+//!
+//! A patch document is a JSON array of operation objects. [`parse_ops`]
+//! turns the text into `[PatchOp]`, validating each operation's required
+//! members, and [`apply`] runs them in order against a `json::Value`,
+//! stopping at the first failure. [`apply_one`] runs a single operation and
+//! [`describe`] renders one for humans.
+//!
+//! Every update is immutable: the input tree is consumed and a fresh tree
+//! is returned, never mutated in place. Objects are ordered field lists
+//! (the language has no map type), so replacing a member keeps its
+//! position and adding a new one appends it.
+//!
+//! Paths are RFC 6901 pointers, parsed by the local `pointer` module (see
+//! its header for the planned adoption of `json_pointer`).
+
+import json::canonical
+import json::parse_error
+import json::parser
+import json::value
+import pointer
+
+/// One patch operation (RFC 6902 section 4).
+///
+/// `op` is one of `add`, `remove`, `replace`, `move`, `copy`, `test`.
+/// `path` is the target pointer. `from` is present for `move` and `copy`
+/// only, `value` for `add`, `replace` and `test` only. [`parse_ops`]
+/// guarantees that shape; a hand-built operation may not have it, and
+/// [`apply_one`] reports the missing member.
+export struct PatchOp:
+    op: String
+    path: String
+    from: Option<String>
+    value: Option<value::Value>
+
+/// Parse a patch document: a JSON array of operation objects.
+///
+/// Each object needs a string `op` and `path`; `add`, `replace` and
+/// `test` also need a `value` (any JSON value, `null` included), and
+/// `move`/`copy` a string `from`. `remove` needs neither. Unknown members
+/// are ignored. An unknown `op` name, a wrong member type, a missing
+/// required member or a non-array document is an error naming the
+/// operation index.
+export fn parse_ops(text: String) -> Result<[PatchOp], String>:
+    match parser::parse(text):
+        Err(e):
+            Err("patch document is not valid JSON: " + parse_error::describe(e))
+        Ok(root):
+            match root:
+                Array(items):
+                    patch_parse_list(items)
+                _:
+                    Err("patch document must be a JSON array of operation objects")
+
+/// INTERNAL - parse every operation of the array, stopping at the first bad one.
+fn patch_parse_list(items: [value::Value]) -> Result<[PatchOp], String>:
+    var out: [PatchOp] = []
+    var failed = ""
+    var i = 0
+    while i < items.length && failed == "":
+        let item = items[i]
+        match patch_parse_op(item, i):
+            Ok(parsed):
+                out = list_append_builtin(out, parsed)
+            Err(e):
+                failed = e
+        i = i + 1
+    if failed != "":
+        Err(failed)
+    else:
+        Ok(out)
+
+/// INTERNAL - one operation object.
+fn patch_parse_op(item: value::Value, index: Int) -> Result<PatchOp, String>:
+    match item:
+        Object(fields):
+            var name = ""
+            var has_name = false
+            var path = ""
+            var has_path = false
+            var from: Option<String> = None
+            var has_from = false
+            var payload: Option<value::Value> = None
+            var has_payload = false
+            var bad = ""
+            for entry in fields:
+                if entry.key == "op":
+                    match entry.value:
+                        String(s):
+                            name = s
+                            has_name = true
+                        _:
+                            bad = "`op` must be a string"
+                else:
+                    if entry.key == "path":
+                        match entry.value:
+                            String(s):
+                                path = s
+                                has_path = true
+                            _:
+                                bad = "`path` must be a string"
+                    else:
+                        if entry.key == "from":
+                            match entry.value:
+                                String(s):
+                                    from = Some(s)
+                                    has_from = true
+                                _:
+                                    bad = "`from` must be a string"
+                        else:
+                            if entry.key == "value":
+                                payload = Some(entry.value)
+                                has_payload = true
+            if bad != "":
+                Err(patch_op_index(index) + bad)
+            else:
+                if !has_name:
+                    Err(patch_op_index(index) + "missing required member `op`")
+                else:
+                    if !has_path:
+                        Err(patch_op_index(index) + "missing required member `path`")
+                    else:
+                        patch_check_op(name, path, from, payload, has_from, has_payload, index)
+        _:
+            Err(patch_op_index(index) + "operation must be a JSON object")
+
+/// INTERNAL - op-specific member requirements, then the record.
+fn patch_check_op(name: String, path: String, from: Option<String>, payload: Option<value::Value>, has_from: Bool, has_payload: Bool, index: Int) -> Result<PatchOp, String>:
+    if !patch_known(name):
+        Err(patch_op_index(index) + "unknown op `" + name + "` (expected add, remove, replace, move, copy or test)")
+    else:
+        if patch_needs_value(name) && !has_payload:
+            Err(patch_op_index(index) + "`" + name + "` requires a `value` member")
+        else:
+            if patch_needs_from(name) && !has_from:
+                Err(patch_op_index(index) + "`" + name + "` requires a `from` member")
+            else:
+                var kept_from = from
+                var kept_value = payload
+                if !patch_needs_from(name):
+                    kept_from = None
+                if !patch_needs_value(name):
+                    kept_value = None
+                let built = PatchOp { op: name, path: path, from: kept_from, value: kept_value }
+                Ok(built)
+
+/// INTERNAL - is `name` one of the six RFC 6902 operations?
+fn patch_known(name: String) -> Bool:
+    name == "add" || name == "remove" || name == "replace" || name == "move" || name == "copy" || name == "test"
+
+/// INTERNAL - does `name` require the `value` member?
+fn patch_needs_value(name: String) -> Bool:
+    name == "add" || name == "replace" || name == "test"
+
+/// INTERNAL - does `name` require the `from` member?
+fn patch_needs_from(name: String) -> Bool:
+    name == "move" || name == "copy"
+
+/// INTERNAL - error prefix naming an operation index.
+fn patch_op_index(index: Int) -> String:
+    "operation " + "{index}" + ": "
+
+/// One-line human description of `op`.
+///
+/// `add /a value 1`, `move /b from /a`, `remove /a`. The value keeps its
+/// compact JSON form.
+export fn describe(op: PatchOp) -> String:
+    let name = op.op
+    let path = op.path
+    let from = op.from
+    let payload = op.value
+    match payload:
+        Some(v):
+            let rendered = value::stringify(v)
+            match from:
+                Some(f):
+                    name + " " + path + " from " + f + " value " + rendered
+                None:
+                    name + " " + path + " value " + rendered
+        None:
+            match from:
+                Some(f):
+                    name + " " + path + " from " + f
+                None:
+                    name + " " + path
+
+/// Apply `ops` to `document` in order.
+///
+/// Stops at the first failing operation: the error is prefixed
+/// `op <index>: ` and carries the operation name and path, e.g.
+/// `op 1: add at "/a/b": member "b" does not exist`. On success the
+/// document with every operation applied is returned.
+export fn apply(document: value::Value, ops: [PatchOp]) -> Result<value::Value, String>:
+    var current = document
+    var failed = ""
+    var i = 0
+    while i < ops.length && failed == "":
+        let op = ops[i]
+        match apply_one(current, op):
+            Ok(next):
+                current = next
+            Err(e):
+                failed = "op " + "{i}" + ": " + e
+        i = i + 1
+    if failed != "":
+        Err(failed)
+    else:
+        Ok(current)
+
+/// Apply one operation and return the updated document.
+///
+/// Errors are `<op> at "<path>": <detail>`; [`apply`] adds the index.
+/// `add` creates or replaces, `remove` and `replace` require the target,
+/// `move` is remove-then-add (and may not move into its own child),
+/// `copy` duplicates the `from` subtree and `test` compares structurally
+/// (object member order does not matter).
+export fn apply_one(document: value::Value, op: PatchOp) -> Result<value::Value, String>:
+    let name = op.op
+    let path_text = op.path
+    let from = op.from
+    let payload = op.value
+    match pointer::parse(path_text):
+        Err(e):
+            Err(patch_label(name, path_text) + e)
+        Ok(target):
+            if name == "add":
+                patch_do_value(document, target, payload, name, path_text, true)
+            else:
+                if name == "remove":
+                    match patch_remove_at(document, target.tokens, 0):
+                        Err(e):
+                            Err(patch_label(name, path_text) + e)
+                        Ok(updated):
+                            Ok(updated)
+                else:
+                    if name == "replace":
+                        patch_do_value(document, target, payload, name, path_text, false)
+                    else:
+                        if name == "test":
+                            patch_do_test(document, target, payload, name, path_text)
+                        else:
+                            if name == "move":
+                                patch_do_move(document, target, from, name, path_text)
+                            else:
+                                if name == "copy":
+                                    patch_do_copy(document, target, from, name, path_text)
+                                else:
+                                    Err(patch_label(name, path_text) + "unknown op")
+
+/// INTERNAL - `add` (may create) and `replace` (must exist) share a walker.
+fn patch_do_value(document: value::Value, target: pointer::Pointer, payload: Option<value::Value>, name: String, path_text: String, may_create: Bool) -> Result<value::Value, String>:
+    match payload:
+        Some(v):
+            if may_create:
+                match patch_add_at(document, target.tokens, 0, v):
+                    Err(e):
+                        Err(patch_label(name, path_text) + e)
+                    Ok(updated):
+                        Ok(updated)
+            else:
+                match patch_replace_at(document, target.tokens, 0, v):
+                    Err(e):
+                        Err(patch_label(name, path_text) + e)
+                    Ok(updated):
+                        Ok(updated)
+        None:
+            Err(patch_label(name, path_text) + "missing `value`")
+
+/// INTERNAL - `test`: compare the target with the expected value.
+fn patch_do_test(document: value::Value, target: pointer::Pointer, payload: Option<value::Value>, name: String, path_text: String) -> Result<value::Value, String>:
+    match payload:
+        None:
+            Err(patch_label(name, path_text) + "missing `value`")
+        Some(expected):
+            match patch_get_at(document, target.tokens, 0):
+                Err(e):
+                    Err(patch_label(name, path_text) + e)
+                Ok(found):
+                    let actual_text = canonical::canonical(found)
+                    let expected_text = canonical::canonical(expected)
+                    if actual_text == expected_text:
+                        Ok(document)
+                    else:
+                        Err(patch_label(name, path_text) + "test failed: expected " + expected_text + ", found " + actual_text)
+
+/// INTERNAL - `move`: remove `from`, then add at the target.
+fn patch_do_move(document: value::Value, target: pointer::Pointer, from: Option<String>, name: String, path_text: String) -> Result<value::Value, String>:
+    match from:
+        None:
+            Err(patch_label(name, path_text) + "missing `from`")
+        Some(from_text):
+            match pointer::parse(from_text):
+                Err(e):
+                    Err(patch_label(name, path_text) + "from: " + e)
+                Ok(source):
+                    if patch_same_tokens(source.tokens, target.tokens):
+                        Ok(document)
+                    else:
+                        if patch_proper_prefix(source.tokens, target.tokens):
+                            Err(patch_label(name, path_text) + "cannot move a location into its own child")
+                        else:
+                            match patch_get_at(document, source.tokens, 0):
+                                Err(e):
+                                    Err(patch_label(name, path_text) + "from \"" + from_text + "\": " + e)
+                                Ok(moved):
+                                    match patch_remove_at(document, source.tokens, 0):
+                                        Err(e):
+                                            Err(patch_label(name, path_text) + "from \"" + from_text + "\": " + e)
+                                        Ok(trimmed):
+                                            match patch_add_at(trimmed, target.tokens, 0, moved):
+                                                Err(e):
+                                                    Err(patch_label(name, path_text) + e)
+                                                Ok(updated):
+                                                    Ok(updated)
+
+/// INTERNAL - `copy`: duplicate the `from` subtree at the target.
+fn patch_do_copy(document: value::Value, target: pointer::Pointer, from: Option<String>, name: String, path_text: String) -> Result<value::Value, String>:
+    match from:
+        None:
+            Err(patch_label(name, path_text) + "missing `from`")
+        Some(from_text):
+            match pointer::parse(from_text):
+                Err(e):
+                    Err(patch_label(name, path_text) + "from: " + e)
+                Ok(source):
+                    match patch_get_at(document, source.tokens, 0):
+                        Err(e):
+                            Err(patch_label(name, path_text) + "from \"" + from_text + "\": " + e)
+                        Ok(copied):
+                            match patch_add_at(document, target.tokens, 0, copied):
+                                Err(e):
+                                    Err(patch_label(name, path_text) + e)
+                                Ok(updated):
+                                    Ok(updated)
+
+/// INTERNAL - `<op> at "<path>": ` error prefix.
+fn patch_label(name: String, path: String) -> String:
+    name + " at \"" + path + "\": "
+
+// ---------------------------------------------------------------------------
+// Navigation and immutable updates
+// ---------------------------------------------------------------------------
+
+/// INTERNAL - index of the first field named `key`, or -1.
+fn patch_field_index(fields: [value::Field], key: String) -> Int:
+    var found = 0 - 1
+    var i = 0
+    while i < fields.length && found < 0:
+        if fields[i].key == key:
+            found = i
+        i = i + 1
+    found
+
+/// INTERNAL - object with `key` set to `new_value`; with `must_exist` an
+/// absent key is an error, otherwise it is appended.
+fn patch_object_set(fields: [value::Field], key: String, new_value: value::Value, must_exist: Bool) -> Result<value::Value, String>:
+    let at = patch_field_index(fields, key)
+    if at < 0 && must_exist:
+        Err("member \"" + key + "\" does not exist")
+    else:
+        var out: [value::Field] = []
+        var i = 0
+        while i < fields.length:
+            if i == at:
+                out = list_append_builtin(out, value::field(key, new_value))
+            else:
+                let entry = fields[i]
+                out = list_append_builtin(out, entry)
+            i = i + 1
+        if at < 0:
+            out = list_append_builtin(out, value::field(key, new_value))
+        let built = value::object(out)
+        Ok(built)
+
+/// INTERNAL - object without field `key`; an absent key is an error.
+fn patch_object_remove(fields: [value::Field], key: String) -> Result<value::Value, String>:
+    let at = patch_field_index(fields, key)
+    if at < 0:
+        Err("member \"" + key + "\" does not exist")
+    else:
+        var out: [value::Field] = []
+        var i = 0
+        while i < fields.length:
+            if i != at:
+                let entry = fields[i]
+                out = list_append_builtin(out, entry)
+            i = i + 1
+        let built = value::object(out)
+        Ok(built)
+
+/// INTERNAL - array with `item` inserted before index `at` (`at` may be
+/// the length, which appends).
+fn patch_array_insert(items: [value::Value], at: Int, item: value::Value) -> [value::Value]:
+    var out: [value::Value] = []
+    var i = 0
+    while i < items.length:
+        if i == at:
+            out = list_append_builtin(out, item)
+        let existing = items[i]
+        out = list_append_builtin(out, existing)
+        i = i + 1
+    if at >= items.length:
+        out = list_append_builtin(out, item)
+    out
+
+/// INTERNAL - array without the element at `at`.
+fn patch_array_remove(items: [value::Value], at: Int) -> [value::Value]:
+    var out: [value::Value] = []
+    var i = 0
+    while i < items.length:
+        if i != at:
+            let existing = items[i]
+            out = list_append_builtin(out, existing)
+        i = i + 1
+    out
+
+/// INTERNAL - array with element `at` replaced by `item`.
+fn patch_array_replace(items: [value::Value], at: Int, item: value::Value) -> [value::Value]:
+    var out: [value::Value] = []
+    var i = 0
+    while i < items.length:
+        if i == at:
+            out = list_append_builtin(out, item)
+        else:
+            let existing = items[i]
+            out = list_append_builtin(out, existing)
+        i = i + 1
+    out
+
+/// INTERNAL - resolve `tokens[i..]` in `current`.
+fn patch_get_at(current: value::Value, tokens: [String], i: Int) -> Result<value::Value, String>:
+    if i >= tokens.length:
+        Ok(current)
+    else:
+        let token = tokens[i]
+        match current:
+            Object(fields):
+                let at = patch_field_index(fields, token)
+                if at < 0:
+                    Err("member \"" + token + "\" does not exist")
+                else:
+                    patch_get_at(fields[at].value, tokens, i + 1)
+            Array(items):
+                match pointer::array_index(token):
+                    Some(at):
+                        if at >= items.length:
+                            Err(patch_array_range(at, items.length))
+                        else:
+                            patch_get_at(items[at], tokens, i + 1)
+                    None:
+                        Err(patch_bad_index(token))
+            _:
+                Err("cannot walk into a non-container with token \"" + token + "\"")
+
+/// INTERNAL - insert or replace `new_value` at `tokens[i..]`.
+///
+/// At the target: an existing member is replaced, a missing object member
+/// or an array index equal to the length is created, anything deeper
+/// must exist. `-` appends to an array.
+fn patch_add_at(current: value::Value, tokens: [String], i: Int, new_value: value::Value) -> Result<value::Value, String>:
+    if i >= tokens.length:
+        Ok(new_value)
+    else:
+        let token = tokens[i]
+        let last = i + 1 >= tokens.length
+        match current:
+            Object(fields):
+                let at = patch_field_index(fields, token)
+                if at >= 0:
+                    let child = fields[at].value
+                    match patch_add_at(child, tokens, i + 1, new_value):
+                        Err(e):
+                            Err(e)
+                        Ok(updated):
+                            patch_object_set(fields, token, updated, true)
+                else:
+                    if last:
+                        patch_object_set(fields, token, new_value, false)
+                    else:
+                        Err("member \"" + token + "\" does not exist")
+            Array(items):
+                if last:
+                    if token == "-":
+                        let out = patch_array_insert(items, items.length, new_value)
+                        let built = value::array(out)
+                        Ok(built)
+                    else:
+                        match pointer::array_index(token):
+                            Some(at):
+                                if at > items.length:
+                                    Err(patch_array_range(at, items.length))
+                                else:
+                                    let out = patch_array_insert(items, at, new_value)
+                                    let built = value::array(out)
+                                    Ok(built)
+                            None:
+                                Err(patch_bad_index(token))
+                else:
+                    match pointer::array_index(token):
+                        Some(at):
+                            if at >= items.length:
+                                Err(patch_array_range(at, items.length))
+                            else:
+                                let child = items[at]
+                                match patch_add_at(child, tokens, i + 1, new_value):
+                                    Err(e):
+                                        Err(e)
+                                    Ok(updated):
+                                        let out = patch_array_replace(items, at, updated)
+                                        let built = value::array(out)
+                                        Ok(built)
+                        None:
+                            Err(patch_bad_index(token))
+            _:
+                Err("cannot add under a non-container")
+
+/// INTERNAL - replace the existing value at `tokens[i..]`.
+fn patch_replace_at(current: value::Value, tokens: [String], i: Int, new_value: value::Value) -> Result<value::Value, String>:
+    if i >= tokens.length:
+        Ok(new_value)
+    else:
+        let token = tokens[i]
+        let last = i + 1 >= tokens.length
+        match current:
+            Object(fields):
+                let at = patch_field_index(fields, token)
+                if at < 0:
+                    Err("member \"" + token + "\" does not exist")
+                else:
+                    if last:
+                        patch_object_set(fields, token, new_value, true)
+                    else:
+                        let child = fields[at].value
+                        match patch_replace_at(child, tokens, i + 1, new_value):
+                            Err(e):
+                                Err(e)
+                            Ok(updated):
+                                patch_object_set(fields, token, updated, true)
+            Array(items):
+                match pointer::array_index(token):
+                    Some(at):
+                        if at >= items.length:
+                            Err(patch_array_range(at, items.length))
+                        else:
+                            if last:
+                                let out = patch_array_replace(items, at, new_value)
+                                let built = value::array(out)
+                                Ok(built)
+                            else:
+                                let child = items[at]
+                                match patch_replace_at(child, tokens, i + 1, new_value):
+                                    Err(e):
+                                        Err(e)
+                                    Ok(updated):
+                                        let out = patch_array_replace(items, at, updated)
+                                        let built = value::array(out)
+                                        Ok(built)
+                    None:
+                        Err(patch_bad_index(token))
+            _:
+                Err("cannot replace inside a non-container")
+
+/// INTERNAL - remove the value at `tokens[i..]`; the root cannot be removed.
+fn patch_remove_at(current: value::Value, tokens: [String], i: Int) -> Result<value::Value, String>:
+    if i >= tokens.length:
+        Err("cannot remove the document root")
+    else:
+        let token = tokens[i]
+        let last = i + 1 >= tokens.length
+        match current:
+            Object(fields):
+                if last:
+                    patch_object_remove(fields, token)
+                else:
+                    let at = patch_field_index(fields, token)
+                    if at < 0:
+                        Err("member \"" + token + "\" does not exist")
+                    else:
+                        let child = fields[at].value
+                        match patch_remove_at(child, tokens, i + 1):
+                            Err(e):
+                                Err(e)
+                            Ok(updated):
+                                patch_object_set(fields, token, updated, true)
+            Array(items):
+                match pointer::array_index(token):
+                    Some(at):
+                        if at >= items.length:
+                            Err(patch_array_range(at, items.length))
+                        else:
+                            if last:
+                                let out = patch_array_remove(items, at)
+                                let built = value::array(out)
+                                Ok(built)
+                            else:
+                                let child = items[at]
+                                match patch_remove_at(child, tokens, i + 1):
+                                    Err(e):
+                                        Err(e)
+                                    Ok(updated):
+                                        let out = patch_array_replace(items, at, updated)
+                                        let built = value::array(out)
+                                        Ok(built)
+                    None:
+                        Err(patch_bad_index(token))
+            _:
+                Err("cannot remove from a non-container")
+
+/// INTERNAL - error text for an out-of-range array index.
+fn patch_array_range(at: Int, length: Int) -> String:
+    "array index " + "{at}" + " is out of range (length " + "{length}" + ")"
+
+/// INTERNAL - error text for a token that is not an array index.
+fn patch_bad_index(token: String) -> String:
+    "invalid array index \"" + token + "\""
+
+/// INTERNAL - token lists equal?
+fn patch_same_tokens(a: [String], b: [String]) -> Bool:
+    if a.length != b.length:
+        false
+    else:
+        patch_tokens_prefix(a, b)
+
+/// INTERNAL - is `a` a proper prefix of `b`?
+fn patch_proper_prefix(a: [String], b: [String]) -> Bool:
+    if a.length >= b.length:
+        false
+    else:
+        patch_tokens_prefix(a, b)
+
+/// INTERNAL - are the first `a.length` tokens of `b` equal to `a`?
+fn patch_tokens_prefix(a: [String], b: [String]) -> Bool:
+    if a.length > b.length:
+        false
+    else:
+        var same = true
+        var i = 0
+        while i < a.length && same:
+            if a[i] != b[i]:
+                same = false
+            i = i + 1
+        same

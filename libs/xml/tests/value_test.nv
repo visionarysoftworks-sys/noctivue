@@ -1,0 +1,76 @@
+//! The projection onto the shared `data_model::Value` tree.
+
+import data_model::value
+import error
+import node
+import parser
+import value_bridge
+
+fn parsed(input: String) -> node::Document:
+    match parser::parse(input):
+        Err(e):
+            panic("unexpected parse error: " + error::describe(e))
+        Ok(doc):
+            doc
+
+/// Text field `key` of the projection of `source`'s root.
+fn text_field(source: String, key: String) -> String:
+    let doc = parsed(source)
+    let root = node::root_of(doc)
+    let projected = value_bridge::to_value(root)
+    match value::get(projected, key):
+        None:
+            panic("missing field " + key)
+        Some(inner):
+            match value::as_text(inner):
+                Ok(found): found
+                Err(e): panic(e)
+
+fn main():
+    assert(text_field("<p id=\"7\">hi</p>", "name") == "p", "name field")
+    assert(text_field("<p id=\"7\">hi</p>", "text") == "hi", "text field")
+
+    // attributes: one [name, value] pair.
+    let doc = parsed("<p id=\"7\"/>")
+    let root = node::root_of(doc)
+    let projected = value_bridge::to_value(root)
+    match value::get(projected, "attributes"):
+        None: panic("attributes missing")
+        Some(attributes):
+            match value::as_array(attributes):
+                Err(e): panic("attributes: " + e)
+                Ok(pairs):
+                    assert(pairs.length == 1, "one attribute")
+                    let pair_value = pairs[0]
+                    match value::as_array(pair_value):
+                        Err(e): panic("pair: " + e)
+                        Ok(parts):
+                            assert(parts.length == 2, "pair has two parts")
+                            let key = parts[0]
+                            let val = parts[1]
+                            match value::as_text(key):
+                                Ok(found): assert(found == "id", "attribute name")
+                                Err(e): panic(e)
+                            match value::as_text(val):
+                                Ok(found): assert(found == "7", "attribute value")
+                                Err(e): panic(e)
+
+    // children: one element object, recursively shaped the same way.
+    let doc2 = parsed("<p><q/></p>")
+    let root2 = node::root_of(doc2)
+    let projected2 = value_bridge::to_value(root2)
+    match value::get(projected2, "children"):
+        None: panic("children missing")
+        Some(children):
+            match value::as_array(children):
+                Err(e): panic("children: " + e)
+                Ok(items):
+                    assert(items.length == 1, "one child")
+                    let only = items[0]
+                    match value::get(only, "name"):
+                        None: panic("child name missing")
+                        Some(inner):
+                            match value::as_text(inner):
+                                Ok(found): assert(found == "q", "child name")
+                                Err(e): panic(e)
+    println("value: ok")

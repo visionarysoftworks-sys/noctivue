@@ -1,0 +1,304 @@
+//! CBOR decoding (RFC 8949 subset) into `data_model::Value`.
+//!
+//! ## Accepted items
+//!
+//! - integers: major 0 and 1, any definite width; a 64-bit argument with
+//!   the top bit set is rejected because `Int` is signed 64-bit;
+//! - byte strings: major 2 into `Bytes`;
+//! - text strings: major 3 into `Text` (ASCII only - see the limitation);
+//! - arrays: major 4 into `Array`;
+//! - maps: major 5 into `Object`, text keys only (a `Field` key is a
+//!   `String`), duplicate keys preserved in document order;
+//! - major 7 simple values 20/21/22 into `false`/`true`/`Null`.
+//!
+//! ## Rejected items, by name
+//!
+//! Indefinite lengths, tags, floats, `undefined`, other simple values, the
+//! break marker, reserved additional information and trailing bytes after
+//! the top-level item. Every error is a [`decode_error::DecodeError`] with
+//! its byte offset.
+//!
+//! ## Text limitation
+//!
+//! The language cannot construct a char above U+007F from a byte, so only
+//! ASCII text decodes; a non-ASCII byte is a named error with its offset,
+//! never a replacement char.
+
+import ascii
+import data_model::value
+import decode_error
+
+/// A decoded item and the byte index just past it.
+export struct Step:
+    value: value::Value
+    next: Int
+
+/// A decoded argument (integer magnitude or length) and the next index.
+export struct ArgStep:
+    argument: Int
+    next: Int
+
+/// Decode exactly one CBOR item from `bytes`.
+///
+/// Every element of `bytes` must be in `0..=255`, and the whole list must be
+/// consumed by the item: trailing bytes are an error.
+export fn decode(bytes: [Int]) -> Result<value::Value, decode_error::DecodeError>:
+    match check_bytes(bytes):
+        Some(e): Err(e)
+        None:
+            match decode_item(bytes, 0):
+                Err(e): Err(e)
+                Ok(step):
+                    if step.next != bytes.length:
+                        let failure = decode_error::cbor_error(step.next, "trailing bytes after the top-level item")
+                        Err(failure)
+                    else:
+                        Ok(step.value)
+
+/// INTERNAL - every element must be a byte in `0..=255`.
+export fn check_bytes(bytes: [Int]) -> Option<decode_error::DecodeError>:
+    var found: Option<decode_error::DecodeError> = None
+    var i = 0
+    var done = false
+    while i < bytes.length && !done:
+        let b = bytes[i]
+        if b < 0 || b > 255:
+            let failure = decode_error::cbor_error(i, "byte {b} is outside 0..255")
+            found = Some(failure)
+            done = true
+        i = i + 1
+    found
+
+/// INTERNAL - decode one item starting exactly at `offset`.
+export fn decode_item(bytes: [Int], offset: Int) -> Result<Step, decode_error::DecodeError>:
+    if offset >= bytes.length:
+        Err(decode_error::cbor_error(offset, "unexpected end of input"))
+    else:
+        let initial = bytes[offset]
+        let major = initial / 32
+        let additional = initial % 32
+        if major == 7:
+            decode_simple(offset, additional)
+        else:
+            if additional >= 28:
+                Err(decode_error::cbor_error(offset, reserved_message(major, additional)))
+            else:
+                match read_argument(bytes, offset, additional):
+                    Err(e): Err(e)
+                    Ok(arg): decode_major(bytes, offset, major, arg)
+
+/// INTERNAL - why additional information 28..31 is rejected for `major`.
+export fn reserved_message(major: Int, additional: Int) -> String:
+    if additional == 31 && major >= 2 && major <= 5:
+        "indefinite length is not supported"
+    else:
+        "reserved additional information {additional}"
+
+/// INTERNAL - the argument encoded by `additional`, reading following bytes.
+export fn read_argument(bytes: [Int], offset: Int, additional: Int) -> Result<ArgStep, decode_error::DecodeError>:
+    if additional < 24:
+        let step = ArgStep { argument: additional, next: offset + 1 }
+        Ok(step)
+    else:
+        if additional == 24:
+            read_arg_bytes(bytes, offset, 1)
+        else:
+            if additional == 25:
+                read_arg_bytes(bytes, offset, 2)
+            else:
+                if additional == 26:
+                    read_arg_bytes(bytes, offset, 4)
+                else:
+                    read_arg_64(bytes, offset)
+
+/// INTERNAL - a big-endian unsigned argument of `count` bytes.
+export fn read_arg_bytes(bytes: [Int], offset: Int, count: Int) -> Result<ArgStep, decode_error::DecodeError>:
+    let start = offset + 1
+    if start + count > bytes.length:
+        let available = bytes.length - start
+        Err(decode_error::cbor_error(bytes.length, "unexpected end: need {count} argument byte(s), found {available}"))
+    else:
+        var argument = 0
+        var i = start
+        while i < start + count:
+            argument = argument * 256 + bytes[i]
+            i = i + 1
+        let step = ArgStep { argument: argument, next: start + count }
+        Ok(step)
+
+/// INTERNAL - an 8-byte argument, rejected when it exceeds the signed range.
+export fn read_arg_64(bytes: [Int], offset: Int) -> Result<ArgStep, decode_error::DecodeError>:
+    let start = offset + 1
+    if start + 8 > bytes.length:
+        let available = bytes.length - start
+        Err(decode_error::cbor_error(bytes.length, "unexpected end: need 8 argument byte(s), found {available}"))
+    else:
+        let first = bytes[start]
+        if first > 127:
+            Err(decode_error::cbor_error(offset, "64-bit argument exceeds the signed Int range 9223372036854775807"))
+        else:
+            var argument = 0
+            var i = start
+            while i < start + 8:
+                argument = argument * 256 + bytes[i]
+                i = i + 1
+            let step = ArgStep { argument: argument, next: start + 8 }
+            Ok(step)
+
+/// INTERNAL - dispatch a non-simple major with its decoded argument.
+export fn decode_major(bytes: [Int], offset: Int, major: Int, arg: ArgStep) -> Result<Step, decode_error::DecodeError>:
+    match major:
+        0:
+            let step = Step { value: value::int_value(arg.argument), next: arg.next }
+            Ok(step)
+        1:
+            let step = Step { value: value::int_value(0 - 1 - arg.argument), next: arg.next }
+            Ok(step)
+        2: decode_byte_string(bytes, offset, arg)
+        3: decode_text_string(bytes, offset, arg)
+        4: decode_array(bytes, offset, arg)
+        5: decode_map(bytes, offset, arg)
+        _: Err(decode_error::cbor_error(offset, "tag is not supported"))
+
+/// INTERNAL - major 2 into `Bytes`.
+export fn decode_byte_string(bytes: [Int], offset: Int, arg: ArgStep) -> Result<Step, decode_error::DecodeError>:
+    let count = arg.argument
+    let start = arg.next
+    let available = bytes.length - start
+    if count > available:
+        Err(decode_error::cbor_error(bytes.length, "unexpected end: byte string of {count} bytes at offset {offset} needs {count}, found {available}"))
+    else:
+        var items: [Int] = []
+        var i = start
+        while i < start + count:
+            items = list_append_builtin(items, bytes[i])
+            i = i + 1
+        let step = Step { value: value::bytes_value(items), next: start + count }
+        Ok(step)
+
+/// INTERNAL - major 3 into `Text`, ASCII only.
+export fn decode_text_string(bytes: [Int], offset: Int, arg: ArgStep) -> Result<Step, decode_error::DecodeError>:
+    let count = arg.argument
+    let start = arg.next
+    let available = bytes.length - start
+    if count > available:
+        Err(decode_error::cbor_error(bytes.length, "unexpected end: text string of {count} bytes at offset {offset} needs {count}, found {available}"))
+    else:
+        var text = ""
+        var failed = false
+        var failure_offset = 0
+        var failure_message = ""
+        var i = start
+        while i < start + count && !failed:
+            let b = bytes[i]
+            if b > 127:
+                failed = true
+                failure_offset = i
+                failure_message = "text byte {b} is outside ASCII 0..127; the language cannot construct chars above U+007F"
+            else:
+                let ch = ascii::ascii_char(b)
+                text = text + "{ch}"
+            i = i + 1
+        if failed:
+            Err(decode_error::cbor_error(failure_offset, failure_message))
+        else:
+            let step = Step { value: value::text_value(text), next: start + count }
+            Ok(step)
+
+/// INTERNAL - major 4 into `Array`.
+export fn decode_array(bytes: [Int], offset: Int, arg: ArgStep) -> Result<Step, decode_error::DecodeError>:
+    let count = arg.argument
+    let start = arg.next
+    let available = bytes.length - start
+    if count > available:
+        Err(decode_error::cbor_error(start, "array length {count} at offset {offset} exceeds the {available} remaining byte(s)"))
+    else:
+        var items: [value::Value] = []
+        var position = start
+        var i = 0
+        var failed = false
+        var failure_offset = 0
+        var failure_message = ""
+        while i < count && !failed:
+            match decode_item(bytes, position):
+                Err(e):
+                    failed = true
+                    failure_offset = e.offset
+                    failure_message = e.message
+                Ok(step):
+                    items = list_append_builtin(items, step.value)
+                    position = step.next
+            i = i + 1
+        if failed:
+            Err(decode_error::cbor_error(failure_offset, failure_message))
+        else:
+            let step = Step { value: value::array_value(items), next: position }
+            Ok(step)
+
+/// INTERNAL - major 5 into `Object`; keys must be text.
+export fn decode_map(bytes: [Int], offset: Int, arg: ArgStep) -> Result<Step, decode_error::DecodeError>:
+    let count = arg.argument
+    let start = arg.next
+    let available = bytes.length - start
+    if count > available:
+        Err(decode_error::cbor_error(start, "map length {count} at offset {offset} exceeds the {available} remaining byte(s)"))
+    else:
+        var fields: [value::Field] = []
+        var position = start
+        var i = 0
+        var failed = false
+        var failure_offset = 0
+        var failure_message = ""
+        while i < count && !failed:
+            let key_start = position
+            match decode_item(bytes, position):
+                Err(e):
+                    failed = true
+                    failure_offset = e.offset
+                    failure_message = e.message
+                Ok(key_step):
+                    position = key_step.next
+                    match key_step.value:
+                        Text(s):
+                            match decode_item(bytes, position):
+                                Err(e):
+                                    failed = true
+                                    failure_offset = e.offset
+                                    failure_message = e.message
+                                Ok(value_step):
+                                    let entry = value::field(s, value_step.value)
+                                    fields = list_append_builtin(fields, entry)
+                                    position = value_step.next
+                        _:
+                            failed = true
+                            failure_offset = key_start
+                            failure_message = "map key at offset {key_start} is not text; this subset requires text keys"
+            i = i + 1
+        if failed:
+            Err(decode_error::cbor_error(failure_offset, failure_message))
+        else:
+            let step = Step { value: value::object_value(fields), next: position }
+            Ok(step)
+
+/// INTERNAL - major 7: booleans, null and the named rejections.
+export fn decode_simple(offset: Int, additional: Int) -> Result<Step, decode_error::DecodeError>:
+    match additional:
+        20:
+            let step = Step { value: value::bool_value(false), next: offset + 1 }
+            Ok(step)
+        21:
+            let step = Step { value: value::bool_value(true), next: offset + 1 }
+            Ok(step)
+        22:
+            let step = Step { value: value::null_value(), next: offset + 1 }
+            Ok(step)
+        23: Err(decode_error::cbor_error(offset, "undefined is not supported"))
+        24: Err(decode_error::cbor_error(offset, "simple values are not supported"))
+        25: Err(decode_error::cbor_error(offset, "float is not supported by this subset"))
+        26: Err(decode_error::cbor_error(offset, "float is not supported by this subset"))
+        27: Err(decode_error::cbor_error(offset, "float is not supported by this subset"))
+        28: Err(decode_error::cbor_error(offset, "reserved additional information 28"))
+        29: Err(decode_error::cbor_error(offset, "reserved additional information 29"))
+        30: Err(decode_error::cbor_error(offset, "reserved additional information 30"))
+        31: Err(decode_error::cbor_error(offset, "unexpected break"))
+        _: Err(decode_error::cbor_error(offset, "simple value {additional} is not supported"))

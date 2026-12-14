@@ -1,0 +1,59 @@
+//! Minimal JSON Pointer usage: parse a pointer, resolve it, check
+//! existence, render it back and show an offset-bearing error.
+//!
+//! Run from the package root: `noct run examples/minimal.nv`.
+//!
+//! Values are move-only, so every access re-parses the document.
+
+import access
+import json::parser
+import json::value
+import pointer
+
+fn document() -> String:
+    "\{\"name\":\"noctivue\",\"tags\":[\"lang\",\"json\"],\"meta\":\{\"stable\":true\}\}"
+
+fn main():
+    // Resolve /tags/1 against a parsed document.
+    match pointer::parse("/tags/1"):
+        Err(e):
+            println("bad pointer: " + e)
+        Ok(tokens):
+            match parser::parse(document()):
+                Err(e):
+                    println("bad json: " + e.message)
+                Ok(root):
+                    match access::get(root, tokens):
+                        Some(found): println("tags[1] = " + value::stringify(found))
+                        None: println("tags[1] missing")
+
+    // Existence checks answer yes/no without keeping the value.
+    match pointer::parse("/meta/stable"):
+        Err(e):
+            println("bad pointer: " + e)
+        Ok(tokens):
+            match parser::parse(document()):
+                Err(e):
+                    println("bad json: " + e.message)
+                Ok(root):
+                    if access::exists(root, tokens):
+                        println("meta.stable exists")
+                    else:
+                        println("meta.stable missing")
+
+    // render is the inverse of parse.
+    match pointer::parse("/a~1b/~0x"):
+        Err(e):
+            println("bad pointer: " + e)
+        Ok(tokens):
+            println("rendered: " + pointer::render(tokens))
+
+    // Array indexes are decimal and have no leading zeros.
+    match pointer::array_index("01"):
+        Some(i): println("01 = {i}")
+        None: println("01 is not an array index")
+
+    // Errors name the character offset of the offending escape.
+    match pointer::parse("/ok/~2bad"):
+        Err(e): println("error: " + e)
+        Ok(_): println("unexpected success")

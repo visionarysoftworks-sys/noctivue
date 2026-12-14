@@ -1,0 +1,53 @@
+//! Minimal JSON Path usage: compile a friendly path, resolve it, take the
+//! first wildcard match, render it back and show an offset-bearing error.
+//!
+//! Run from the package root: `noct run examples/minimal.nv`.
+//!
+//! Values are move-only, so every access re-parses the document.
+
+import access
+import json::parser
+import json::value
+import path
+
+fn document() -> String:
+    "\{\"user\":\{\"name\":\"ada\",\"roles\":[\"admin\",\"dev\"]\},\"items\":[\{\"id\":1\},\{\"id\":2\}]\}"
+
+fn main():
+    // A literal path resolves like a pointer.
+    match path::parse_path("user.roles[1]"):
+        Err(e):
+            println("bad path: " + e)
+        Ok(selected):
+            match parser::parse(document()):
+                Err(e):
+                    println("bad json: " + e.message)
+                Ok(root):
+                    match access::get(root, selected):
+                        Some(found): println("roles[1] = " + value::stringify(found))
+                        None: println("roles[1] missing")
+
+    // A wildcard takes the first match in document order.
+    match path::parse_path("items[*].id"):
+        Err(e):
+            println("bad path: " + e)
+        Ok(selected):
+            match parser::parse(document()):
+                Err(e):
+                    println("bad json: " + e.message)
+                Ok(root):
+                    match access::first_match(root, selected):
+                        Some(found): println("first item id = " + value::stringify(found))
+                        None: println("no item")
+
+    // render is the canonical text for the tokens.
+    match path::parse_path("user.0"):
+        Err(e):
+            println("bad path: " + e)
+        Ok(selected):
+            println("rendered: " + path::render(selected))
+
+    // Errors name the character offset.
+    match path::parse_path("user..name"):
+        Err(e): println("error: " + e)
+        Ok(_): println("unexpected success")

@@ -1,0 +1,19 @@
+//! XML parse errors: where the parser stopped and why.
+//!
+//! `offset` is a CHARACTER offset into the input text (0-based), because
+//! `text[i]` indexes chars. For an ASCII document char offsets and byte
+//! offsets agree.
+
+/// A failed parse: the 0-based char offset and a human-readable reason.
+export struct XmlError:
+    offset: Int
+    message: String
+
+/// Build an error. The offset is not validated: the parser reports the
+/// position it actually reached.
+export fn xml_error(offset: Int, message: String) -> XmlError:
+    XmlError { offset: offset, message: message }
+
+/// One-line rendering: `XML error at offset 3: expected a root element`.
+export fn describe(error: XmlError) -> String:
+    "XML error at offset {error.offset}: {error.message}"

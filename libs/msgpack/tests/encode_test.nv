@@ -1,0 +1,85 @@
+//! Encoder: exact MessagePack bytes for every supported family, including
+//! the width boundaries and shortest-form integers.
+
+import data_model::value
+import encode
+
+fn expect_bytes(v: value::Value, expected: [Int], label: String):
+    let actual = encode::encode(v)
+    assert(actual == expected, label + ": expected " + render(expected) + ", got " + render(actual))
+
+fn render(items: [Int]) -> String:
+    var out = "["
+    var first = true
+    for b in items:
+        if !first:
+            out = out + ", "
+        out = out + "{b}"
+        first = false
+    out + "]"
+
+fn expect_error(v: value::Value, label: String):
+    match encode::try_encode(v):
+        Ok(bytes):
+            let rendered = render(bytes)
+            panic(label + ": expected an error, encoded " + rendered)
+        Err(_): assert(true, label)
+
+fn main():
+    // Integers: one row per family boundary.
+    expect_bytes(value::int_value(0), [0x00], "0")
+    expect_bytes(value::int_value(127), [0x7f], "127")
+    expect_bytes(value::int_value(128), [0xcc, 0x80], "128")
+    expect_bytes(value::int_value(255), [0xcc, 0xff], "255")
+    expect_bytes(value::int_value(256), [0xcd, 0x01, 0x00], "256")
+    expect_bytes(value::int_value(65535), [0xcd, 0xff, 0xff], "65535")
+    expect_bytes(value::int_value(65536), [0xce, 0x00, 0x01, 0x00, 0x00], "65536")
+    expect_bytes(value::int_value(4294967295), [0xce, 0xff, 0xff, 0xff, 0xff], "4294967295")
+    expect_bytes(value::int_value(4294967296), [0xcf, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00], "4294967296")
+    expect_bytes(value::int_value(9223372036854775807), [0xcf, 0x7f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff], "max int")
+
+    expect_bytes(value::int_value(-1), [0xff], "-1")
+    expect_bytes(value::int_value(-32), [0xe0], "-32")
+    expect_bytes(value::int_value(-33), [0xd0, 0xdf], "-33")
+    expect_bytes(value::int_value(-128), [0xd0, 0x80], "-128")
+    expect_bytes(value::int_value(-129), [0xd1, 0xff, 0x7f], "-129")
+    expect_bytes(value::int_value(-32768), [0xd1, 0x80, 0x00], "-32768")
+    expect_bytes(value::int_value(-32769), [0xd2, 0xff, 0xff, 0x7f, 0xff], "-32769")
+    expect_bytes(value::int_value(-2147483648), [0xd2, 0x80, 0x00, 0x00, 0x00], "-2147483648")
+    expect_bytes(value::int_value(-2147483649), [0xd3, 0xff, 0xff, 0xff, 0xff, 0x7f, 0xff, 0xff, 0xff], "-2147483649")
+    expect_bytes(value::int_value(-9223372036854775808), [0xd3, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00], "min int")
+
+    // Strings: fixstr, then str8, str16 and str32 heads.
+    expect_bytes(value::text_value(""), [0xa0], "empty string")
+    expect_bytes(value::text_value("a"), [0xa1, 0x61], "one char")
+    expect_bytes(value::text_value("IETF"), [0xa4, 0x49, 0x45, 0x54, 0x46], "IETF")
+    let len31 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    let encoded31 = encode::encode(value::text_value(len31))
+    assert(encoded31.length == 32, "31-char string is fixstr + 31 bytes")
+    assert(encoded31[0] == 0xbf, "31-char string is fixstr")
+    let len32 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    let encoded32 = encode::encode(value::text_value(len32))
+    assert(encoded32.length == 34, "32-char string is str8 + 32 bytes")
+    assert(encoded32[0] == 0xd9, "32-char string switches to str8")
+    assert(encoded32[1] == 32, "str8 length byte")
+
+    // Arrays: fixarray then array16.
+    expect_bytes(value::array_value([]), [0x90], "empty array")
+    let three = [value::int_value(1), value::int_value(2), value::int_value(3)]
+    expect_bytes(value::array_value(three), [0x93, 0x01, 0x02, 0x03], "array")
+
+    // Maps: fixmap.
+    let a = value::field("a", value::int_value(1))
+    expect_bytes(value::object_value([a]), [0x81, 0xa1, 0x61, 0x01], "map")
+
+    // Simple values.
+    expect_bytes(value::null_value(), [0xc0], "nil")
+    expect_bytes(value::bool_value(false), [0xc2], "false")
+    expect_bytes(value::bool_value(true), [0xc3], "true")
+
+    // Named rejections outside the subset.
+    expect_error(value::float_value(1.5), "float")
+    expect_error(value::bytes_value([1]), "bytes")
+    expect_error(value::text_value("h\u{e9}llo"), "non-ASCII text")
+
+    println("encode: ok")

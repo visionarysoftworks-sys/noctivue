@@ -1,0 +1,41 @@
+//! Minimal NDJSON usage: parse a stream, count it, render it back, print it
+//! pretty, and show an offset-bearing error plus a document limit.
+//!
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import documents
+
+fn stream() -> String:
+    "\{\"id\":1,\"name\":\"first\"}\n\{\"id\":2,\"name\":\"second\"}\n\n\{\"id\":3,\"name\":\"third\"}"
+
+fn main():
+    match documents::count(stream()):
+        Ok(total): println("count: {total}")
+        Err(e): println("unexpected error at {e.offset}: {e.message}")
+
+    match documents::parse_lines(stream()):
+        Err(e):
+            println("unexpected parse error at {e.offset}: {e.message}")
+        Ok(values):
+            println("compact:")
+            print(documents::render(values))
+
+    match documents::parse_lines(stream()):
+        Err(e):
+            println("unexpected parse error at {e.offset}: {e.message}")
+        Ok(values):
+            match documents::render_pretty(values, 2):
+                Ok(text):
+                    println("pretty:")
+                    print(text)
+                Err(e): println("pretty error: " + e)
+
+    match documents::parse_lines("1\n\{broken"):
+        Ok(_): println("unexpected success")
+        Err(e):
+            println("error at {e.offset}: {e.message}")
+
+    match documents::parse_limited(stream(), 2):
+        Ok(_): println("unexpected success")
+        Err(e):
+            println("limit error at {e.offset}: {e.message}")

@@ -1,0 +1,145 @@
+//! Character helpers for the JSON5 scanner.
+//!
+//! Noctivue has no `Char -> Int` conversion, so ASCII codes are recovered by
+//! scanning [`ascii_table`], exactly one char per ASCII code point. `text[i]`
+//! indexes chars while `String.length` counts UTF-8 bytes, so
+//! [`char_count`] walks the text once to report a character length.
+
+/// The 128 ASCII chars in code point order.
+export fn ascii_table() -> String:
+    "\u{0}\u{1}\u{2}\u{3}\u{4}\u{5}\u{6}\u{7}\u{8}\u{9}\u{a}\u{b}\u{c}\u{d}\u{e}\u{f}\u{10}\u{11}\u{12}\u{13}\u{14}\u{15}\u{16}\u{17}\u{18}\u{19}\u{1a}\u{1b}\u{1c}\u{1d}\u{1e}\u{1f} !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz\{|\}~\u{7f}"
+
+/// The ASCII code of `c` (`0..=127`), or -1 when `c` is not ASCII.
+export fn ascii_code(c: Char) -> Int:
+    let table = ascii_table()
+    var code = 0 - 1
+    var i = 0
+    for t in table:
+        if t == c:
+            code = i
+        i = i + 1
+    code
+
+/// The char for an ASCII `code`; `?` outside `0..=127`.
+export fn ascii_char(code: Int) -> Char:
+    let table = ascii_table()
+    if code < 0 || code > 127:
+        '?'
+    else:
+        table[code]
+
+/// Number of `Char` values in `text`.
+export fn char_count(text: String) -> Int:
+    var index = 0
+    var bytes = 0
+    while bytes < text.length:
+        let c = text[index]
+        let width = "{c}".length
+        bytes = bytes + width
+        index = index + 1
+    index
+
+/// True for whitespace JSON5 accepts: space, tab, newline, carriage return,
+/// vertical tab, form feed, no-break space, the two Unicode line
+/// separators and the byte-order mark.
+export fn is_json5_space(c: Char) -> Bool:
+    c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\u{b}' || c == '\u{c}' || c == '\u{a0}' || c == '\u{2028}' || c == '\u{2029}' || c == '\u{feff}'
+
+/// True for a JSON5 line terminator.
+export fn is_line_terminator(c: Char) -> Bool:
+    c == '\n' || c == '\r' || c == '\u{2028}' || c == '\u{2029}'
+
+/// Value of an ASCII digit char, or -1.
+export fn digit_value(c: Char) -> Int:
+    if c == '0':
+        0
+    else:
+        if c == '1':
+            1
+        else:
+            if c == '2':
+                2
+            else:
+                if c == '3':
+                    3
+                else:
+                    if c == '4':
+                        4
+                    else:
+                        if c == '5':
+                            5
+                        else:
+                            if c == '6':
+                                6
+                            else:
+                                if c == '7':
+                                    7
+                                else:
+                                    if c == '8':
+                                        8
+                                    else:
+                                        if c == '9':
+                                            9
+                                        else:
+                                            0 - 1
+
+/// Value of a hex digit char (`0-9`, `a-f`, `A-F`), or -1.
+export fn hex_value(c: Char) -> Int:
+    let digit = digit_value(c)
+    if digit >= 0:
+        digit
+    else:
+        if c == 'a':
+            10
+        else:
+            if c == 'b':
+                11
+            else:
+                if c == 'c':
+                    12
+                else:
+                    if c == 'd':
+                        13
+                    else:
+                        if c == 'e':
+                            14
+                        else:
+                            if c == 'f':
+                                15
+                            else:
+                                if c == 'A':
+                                    10
+                                else:
+                                    if c == 'B':
+                                        11
+                                    else:
+                                        if c == 'C':
+                                            12
+                                        else:
+                                            if c == 'D':
+                                                13
+                                            else:
+                                                if c == 'E':
+                                                    14
+                                                else:
+                                                    if c == 'F':
+                                                        15
+                                                    else:
+                                                        0 - 1
+
+/// True for an ASCII letter.
+export fn is_letter(c: Char) -> Bool:
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+
+/// True for a char that may start a JSON5 identifier name. Non-ASCII chars
+/// are accepted as letters: the language has no Unicode category query, so
+/// the scanner stays permissive instead of rejecting valid names.
+export fn is_identifier_start(c: Char) -> Bool:
+    if ascii_code(c) < 0:
+        true
+    else:
+        is_letter(c) || c == '_' || c == '$'
+
+/// True for a char that may continue a JSON5 identifier name.
+export fn is_identifier_part(c: Char) -> Bool:
+    is_identifier_start(c) || digit_value(c) >= 0

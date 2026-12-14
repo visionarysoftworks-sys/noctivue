@@ -1,0 +1,68 @@
+//! Deep merge of two value trees.
+//!
+//! `merge(base, overrides)` is the config-file layering operation:
+//!
+//! - when both sides are objects, fields merge recursively: an existing key
+//!   keeps its position in the base order and its value becomes
+//!   `merge(base_value, override_value)`; a key only in `overrides` is
+//!   appended in override order;
+//! - every other override replaces the base wholesale - arrays are NOT
+//!   merged element by element, and a scalar override replaces an object;
+//! - `Null` is an ordinary value here: it replaces, it does not delete.
+//!
+//! When the base has a duplicate key (only possible in a hand-built object)
+//! only its first occurrence is merged; the rest are left untouched.
+
+import value
+
+/// Deep merge `overrides` onto `base`. Consumes both values.
+export fn merge(base: value::Value, overrides: value::Value) -> value::Value:
+    match overrides:
+        Object(over_fields):
+            match base:
+                Object(base_fields):
+                    var fields = base_fields
+                    for entry in over_fields:
+                        fields = merge_field(fields, entry.key, entry.value)
+                    Object(fields)
+                _: Object(over_fields)
+        Null: Null
+        Bool(b): Bool(b)
+        Int(n): Int(n)
+        Float(x): Float(x)
+        Text(s): Text(s)
+        Bytes(items): Bytes(items)
+        Array(items): Array(items)
+
+/// INTERNAL - merge one override field into `fields`: recursively at the
+/// first field with `key`, or appended when the key is new.
+export fn merge_field(fields: [value::Field], key: String, over: value::Value) -> [value::Field]:
+    let at = merge_field_index(fields, key)
+    if at < 0:
+        let entry = Field { key: key, value: over }
+        list_append_builtin(fields, entry)
+    else:
+        var out: [value::Field] = []
+        var i = 0
+        while i < at:
+            out = list_append_builtin(out, fields[i])
+            i = i + 1
+        let base_value = fields[at].value
+        let merged = merge(base_value, over)
+        let merged_entry = Field { key: key, value: merged }
+        out = list_append_builtin(out, merged_entry)
+        i = at + 1
+        while i < fields.length:
+            out = list_append_builtin(out, fields[i])
+            i = i + 1
+        out
+
+/// INTERNAL - first field index named `key`, or -1.
+export fn merge_field_index(fields: [value::Field], key: String) -> Int:
+    var found = 0 - 1
+    var i = 0
+    while i < fields.length && found < 0:
+        if fields[i].key == key:
+            found = i
+        i = i + 1
+    found

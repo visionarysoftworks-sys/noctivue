@@ -1,0 +1,33 @@
+//! Minimal JSON5 usage: parse a document with comments, unquoted keys,
+//! single quotes, a trailing comma and a hex number, then render it back
+//! compactly and pretty.
+//!
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import json::value
+import parse_error
+import parser
+import render
+
+fn document() -> String:
+    "// a JSON5 object\n\{\n  unquoted: 'single quoted',\n  hex: 0x2a,\n  trailing: [1, 2,],\n\}"
+
+fn main():
+    match parser::parse(document()):
+        Err(e):
+            println("unexpected parse error: " + parse_error::describe(e))
+        Ok(root):
+            println("compact: " + render::render(root))
+
+    match parser::parse("\{ leading: .5e1, trailing_point: 5., exponent: 1e3 \}"):
+        Err(e):
+            println("unexpected parse error: " + parse_error::describe(e))
+        Ok(root):
+            match render::pretty(root, 2):
+                Ok(text): println("pretty:\n" + text)
+                Err(e): println("pretty error: " + e)
+
+    match parser::parse("\{ bad: Infinity \}"):
+        Ok(_): println("unexpected success")
+        Err(e):
+            println("error: " + parse_error::describe(e))

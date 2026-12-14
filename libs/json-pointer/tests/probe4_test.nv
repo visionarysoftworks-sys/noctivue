@@ -1,0 +1,36 @@
+//! Probe 4: list_append_builtin, struct literal bound before Ok, and
+//! recursion that passes a [String] into itself.
+
+struct Bag:
+    items: [String]
+
+fn build(text: String) -> Result<Bag, String>:
+    var out: [String] = []
+    out = list_append_builtin(out, text)
+    out = list_append_builtin(out, text + "2")
+    let built = Bag { items: out }
+    Ok(built)
+
+fn walk(tokens: [String], i: Int) -> Int:
+    if i >= tokens.length:
+        0
+    else:
+        let token = tokens[i]
+        if token == "":
+            walk(tokens, i + 1)
+        else:
+            walk(tokens, i + 1) + 1
+
+fn reuse(tokens: [String]) -> Int:
+    let counted = walk(tokens, 0)
+    counted + tokens.length
+
+fn main():
+    match build("a"):
+        Ok(bag):
+            assert(bag.items.length == 2, "probe 4 append")
+            let probe_list: [String] = ["x", "", "y"]
+            assert(reuse(probe_list) == 5, "probe 4 reuse after move")
+        Err(e):
+            println("probe 4 failed: {e}")
+    println("probe 4: ok")

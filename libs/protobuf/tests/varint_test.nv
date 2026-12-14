@@ -1,0 +1,64 @@
+//! Varints: exact bytes at every width boundary, signed-range decoding,
+//! truncation and over-long rejection with offsets.
+
+import error
+import varint
+
+fn expect_bytes(n: Int, expected: [Int], label: String):
+    let actual = varint::encode_varint(n)
+    assert(actual == expected, label + ": expected " + render(expected) + ", got " + render(actual))
+
+fn render(items: [Int]) -> String:
+    var out = "["
+    var first = true
+    for b in items:
+        if !first:
+            out = out + ", "
+        out = out + "{b}"
+        first = false
+    out + "]"
+
+fn expect_value(bytes: [Int], expected: Int, label: String):
+    match varint::decode_varint(bytes, 0):
+        Ok(step):
+            assert(step.value == expected, label + ": value")
+            assert(step.next == bytes.length, label + ": next")
+        Err(e):
+            panic(label + ": unexpected error: " + error::describe(e))
+
+fn expect_error(bytes: [Int], offset: Int, label: String):
+    match varint::decode_varint(bytes, 0):
+        Ok(step):
+            panic(label + ": expected an error, decoded " + "{step.value}")
+        Err(e):
+            let actual = "{e.offset}"
+            let wanted = "{offset}"
+            assert(actual == wanted, label + ": expected offset " + wanted + ", got " + actual + " (" + e.message + ")")
+
+fn main():
+    // Exact encodings.
+    expect_bytes(0, [0], "0")
+    expect_bytes(1, [1], "1")
+    expect_bytes(127, [127], "127")
+    expect_bytes(128, [0x80, 0x01], "128")
+    expect_bytes(150, [0x96, 0x01], "150")
+    expect_bytes(300, [0xac, 0x02], "300")
+    expect_bytes(16384, [0x80, 0x80, 0x01], "16384")
+    expect_bytes(9223372036854775807, [255, 255, 255, 255, 255, 255, 255, 255, 127], "max int")
+
+    // Decoding, including the 9-byte maximum.
+    expect_value([0], 0, "decode 0")
+    expect_value([0x96, 0x01], 150, "decode 150")
+    expect_value([0xac, 0x02], 300, "decode 300")
+    expect_value([0x80, 0x80, 0x01], 16384, "decode 16384")
+    expect_value([255, 255, 255, 255, 255, 255, 255, 255, 127], 9223372036854775807, "decode max int")
+    expect_value([0x80, 0x00], 0, "non-minimal zero is accepted")
+
+    // Errors carry offsets.
+    expect_error([], 0, "empty")
+    expect_error([0x80], 1, "truncated")
+    expect_error([0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x01], 0, "over-long 10-byte value")
+    expect_error([0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01], 0, "negative two's complement is rejected")
+    expect_error([0x80, 0x100], 1, "byte outside 0..255")
+
+    println("varint: ok")

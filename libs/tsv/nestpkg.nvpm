@@ -1,6 +1,6 @@
 package:
     name: tsv
     version: 0.0.1
-    description: Encode, decode, validate or transform tsv data with streaming support, resource limits and compatibility tests.
+    description: Tab-separated-values codec with backslash escaping - table model, parser, renderer and named-column access.
     license: MIT
     x-repository: https://github.com/visionarysoftworks-sys/noctivue

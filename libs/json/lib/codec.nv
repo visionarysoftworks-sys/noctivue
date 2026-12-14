@@ -1,0 +1,83 @@
+//! Typed codecs: JSON values in, typed values out, with named errors.
+//!
+//! Every decoder returns `Result<T, String>` and rejects the wrong JSON kind
+//! with a message that names what was expected. Nothing here panics on
+//! malformed input.
+
+import value
+
+/// A JSON number from an `Int`.
+export fn encode_int(n: Int) -> value::Value:
+    Number(n)
+
+/// The `Int` inside a JSON number.
+export fn decode_int(v: value::Value) -> Result<Int, String>:
+    match v:
+        Number(n): Ok(n)
+        Null: Err("expected number, got null")
+        Bool(_): Err("expected number, got bool")
+        String(_): Err("expected number, got string")
+        Array(_): Err("expected number, got array")
+        Object(_): Err("expected number, got object")
+
+/// A JSON boolean.
+export fn encode_bool(b: Bool) -> value::Value:
+    Bool(b)
+
+/// The `Bool` inside a JSON boolean.
+export fn decode_bool(v: value::Value) -> Result<Bool, String>:
+    match v:
+        Bool(b): Ok(b)
+        Null: Err("expected bool, got null")
+        Number(_): Err("expected bool, got number")
+        String(_): Err("expected bool, got string")
+        Array(_): Err("expected bool, got array")
+        Object(_): Err("expected bool, got object")
+
+/// A JSON string.
+export fn encode_string(s: String) -> value::Value:
+    String(s)
+
+/// The `String` inside a JSON string.
+export fn decode_string(v: value::Value) -> Result<String, String>:
+    match v:
+        String(s): Ok(s)
+        Null: Err("expected string, got null")
+        Bool(_): Err("expected string, got bool")
+        Number(_): Err("expected string, got number")
+        Array(_): Err("expected string, got array")
+        Object(_): Err("expected string, got object")
+
+/// A JSON array of numbers, one per `Int`.
+export fn encode_int_list(items: [Int]) -> value::Value:
+    var out: [value::Value] = []
+    for item in items:
+        out = list_append_builtin(out, Number(item))
+    Array(out)
+
+/// The `[Int]` inside a JSON array whose elements are all numbers.
+export fn decode_int_list(v: value::Value) -> Result<[Int], String>:
+    match v:
+        Array(items):
+            var out: [Int] = []
+            var failed = false
+            var failure = ""
+            var i = 0
+            while i < items.length && !failed:
+                let item = items[i]
+                match item:
+                    Number(n):
+                        out = list_append_builtin(out, n)
+                    _:
+                        failed = true
+                        failure = "expected int list element at index " + "{i}" + ", got a different kind"
+                i = i + 1
+            if failed:
+                Err(failure)
+            else:
+                Ok(out)
+        Null: Err("expected array of ints, got null")
+        Bool(_): Err("expected array of ints, got bool")
+        Number(_): Err("expected array of ints, got number")
+        String(_): Err("expected array of ints, got string")
+        Object(_): Err("expected array of ints, got object")

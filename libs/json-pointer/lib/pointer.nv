@@ -1,0 +1,213 @@
+//! RFC 6901 JSON Pointer: tokens, parsing, rendering and array index
+//! rules.
+//!
+//! A pointer is text. `""` is the document root, `/a` selects field `a`,
+//! `/a/0` selects the first element of field `a`. Inside a token `~1`
+//! stands for `/` and `~0` for `~`; nothing else may follow a `~`.
+//!
+//! [`parse`] splits and decodes, [`render`] is the inverse, and
+//! [`array_index`] holds the rules a token must satisfy before it may
+//! address an array element. Resolution against a tree lives in `access`.
+
+/// A parsed JSON Pointer: its ordered list of reference tokens.
+export struct PointerTokens:
+    tokens: [String]
+
+/// The root pointer: no tokens, rendered as `""`.
+export fn root() -> PointerTokens:
+    let empty: [String] = []
+    PointerTokens { tokens: empty }
+
+/// Parse `text` into tokens (RFC 6901 section 3).
+///
+/// `""` is the root and yields no tokens. Any other text must start with
+/// `/`; each following segment becomes one token, with `~1` decoded to
+/// `/` and `~0` to `~`. Empty tokens are legal: `/` is one empty token
+/// and `/a//b` has an empty token in the middle.
+///
+/// Errors name the offset of the offending character:
+///
+/// - text that is neither empty nor `/`-prefixed:
+///   `pointer must be empty or start with '/' at offset 0`;
+/// - a `~` with nothing behind it:
+///   `invalid pointer: dangling '~' at offset N`;
+/// - any other escape:
+///   `invalid pointer: unknown escape '~X' at offset N`.
+export fn parse(text: String) -> Result<PointerTokens, String>:
+    if text == "":
+        Ok(root())
+    else:
+        if text[0] != '/':
+            Err("pointer must be empty or start with '/' at offset 0")
+        else:
+            pointer_scan(text)
+
+/// INTERNAL - decode every token of `text` after its leading `/`.
+///
+/// Iterates chars, not bytes: `String.length` counts UTF-8 bytes while
+/// indexing counts chars, so an index loop would desynchronise on
+/// non-ASCII text. `offset` is therefore a character offset.
+fn pointer_scan(text: String) -> Result<PointerTokens, String>:
+    var out: [String] = []
+    var current = ""
+    var message = ""
+    var failed = false
+    var escaped = false
+    var tilde_offset = 0
+    var offset = 0
+    var first = true
+    for c in text:
+        if first:
+            first = false
+        else:
+            if escaped:
+                if c == '0':
+                    current = current + "~"
+                else:
+                    if c == '1':
+                        current = current + "/"
+                    else:
+                        failed = true
+                        message = pointer_escape(tilde_offset, c)
+                escaped = false
+            else:
+                if c == '/':
+                    out = list_append_builtin(out, current)
+                    current = ""
+                else:
+                    if c == '~':
+                        escaped = true
+                        tilde_offset = offset
+                    else:
+                        current = current + "{c}"
+        offset = offset + 1
+    if failed:
+        Err(message)
+    else:
+        if escaped:
+            Err(pointer_dangling(tilde_offset))
+        else:
+            out = list_append_builtin(out, current)
+            let built = PointerTokens { tokens: out }
+            Ok(built)
+
+/// INTERNAL - error text for a `~` at the end of the pointer.
+fn pointer_dangling(offset: Int) -> String:
+    "invalid pointer: dangling '~' at offset " + "{offset}"
+
+/// INTERNAL - error text for `~` followed by something unexpected.
+fn pointer_escape(offset: Int, escaped: Char) -> String:
+    "invalid pointer: unknown escape '~{escaped}' at offset " + "{offset}"
+
+/// The pointer text for `tokens`: one `/` per token, `~` re-encoded as
+/// `~0` and `/` as `~1`.
+///
+/// Rendering is the inverse of [`parse`] at the token level:
+/// `parse(render(p))` yields the same tokens as `p`, and a pointer built
+/// by [`push`] renders back to a pointer that parses to those tokens.
+export fn render(tokens: PointerTokens) -> String:
+    var out = ""
+    for token in tokens.tokens:
+        out = out + "/" + pointer_encode(token)
+    out
+
+/// INTERNAL - one token, escaped for [`render`].
+fn pointer_encode(token: String) -> String:
+    var out = ""
+    for c in token:
+        if c == '~':
+            out = out + "~0"
+        else:
+            if c == '/':
+                out = out + "~1"
+            else:
+                out = out + "{c}"
+    out
+
+/// Token `i` (0-based), or `None` when `i` is outside the pointer.
+export fn token_at(tokens: PointerTokens, i: Int) -> Option<String>:
+    if i < 0 || i >= tokens.tokens.length:
+        None
+    else:
+        let found = tokens.tokens[i]
+        Some(found)
+
+/// Number of tokens: 0 for the root pointer.
+export fn token_count(tokens: PointerTokens) -> Int:
+    tokens.tokens.length
+
+/// `tokens` with `token` appended - the local token builder.
+///
+/// Tokens are stored decoded (no `~`/`/` escaping); [`render`] applies
+/// the escaping when the pointer becomes text.
+export fn push(tokens: PointerTokens, token: String) -> PointerTokens:
+    let extended = list_append_builtin(tokens.tokens, token)
+    PointerTokens { tokens: extended }
+
+/// The array index a token denotes, or `None` when it denotes none.
+///
+/// An index is decimal digits with no leading zero (`0` is an index,
+/// `01` is not), at most 18 digits so the value cannot overflow `Int`.
+/// The empty token and `-` (the past-the-end marker of RFC 6901, which
+/// never addresses an element) also yield `None`, as does anything with
+/// a non-digit character. `get` and `exists` treat `None` as a failed
+/// step: an array is only reachable through a valid index.
+export fn array_index(token: String) -> Option<Int>:
+    var count = 0
+    for c in token:
+        count = count + 1
+    if count == 0 || token == "-":
+        None
+    else:
+        if count > 18:
+            None
+        else:
+            var value = 0
+            var valid = true
+            for c in token:
+                let digit = pointer_digit(c)
+                if digit < 0:
+                    valid = false
+                else:
+                    value = value * 10 + digit
+            if !valid:
+                None
+            else:
+                if count > 1 && token[0] == '0':
+                    None
+                else:
+                    Some(value)
+
+/// INTERNAL - the value of an ASCII digit char, or -1 when `c` is no digit.
+fn pointer_digit(c: Char) -> Int:
+    if c == '0':
+        0
+    else:
+        if c == '1':
+            1
+        else:
+            if c == '2':
+                2
+            else:
+                if c == '3':
+                    3
+                else:
+                    if c == '4':
+                        4
+                    else:
+                        if c == '5':
+                            5
+                        else:
+                            if c == '6':
+                                6
+                            else:
+                                if c == '7':
+                                    7
+                                else:
+                                    if c == '8':
+                                        8
+                                    else:
+                                        if c == '9':
+                                            9
+                                        else:
+                                            0 - 1

@@ -1,0 +1,66 @@
+//! Minimal data-model usage: build a config tree, read it, merge an
+//! override, render it canonically and validate it.
+//!
+//! Run from the package root: `noct run examples/minimal.nv`.
+//!
+//! Values are move-only, so every read builds a fresh document (the
+//! `document()` helper exists for exactly that reason).
+
+import canonical
+import inspect
+import merge
+import validate
+import value
+
+fn document() -> value::Value:
+    let name = value::field("name", value::text_value("noctivue"))
+    let version = value::field("version", value::int_value(1))
+    let ratio = value::field("ratio", value::float_value(0.5))
+    let payload = value::field("payload", value::bytes_value([0, 127, 255]))
+    let tag_items = [value::text_value("lang"), value::text_value("data")]
+    let tags = value::field("tags", value::array_value(tag_items))
+    value::object_value([name, version, ratio, payload, tags])
+
+fn main():
+    let rendered = canonical::canonical(document())
+    println("canonical: " + rendered)
+    let debugged = inspect::render_debug(document())
+    println("debug: " + debugged)
+    let problems = validate::validate(document())
+    println("problems: {problems.length}")
+
+    // Read one field: get consumes the tree, so ask a fresh document.
+    match value::get(document(), "name"):
+        Some(found):
+            match value::as_text(found):
+                Ok(name): println("name: " + name)
+                Err(e): println("name error: " + e)
+        None: println("name: missing")
+
+    // Read one array element by index.
+    match value::get(document(), "tags"):
+        Some(found):
+            match value::index(found, 1):
+                Some(item):
+                    match value::as_text(item):
+                        Ok(tag): println("second tag: " + tag)
+                        Err(e): println("tag error: " + e)
+                None: println("second tag: missing")
+        None: println("tags: missing")
+
+    // Override a nested value and keep the base shape.
+    let ratio = value::field("ratio", value::float_value(0.75))
+    let extra = value::field("extra", value::bool_value(true))
+    let overrides = value::object_value([ratio, extra])
+    let merged = merge::merge(document(), overrides)
+    println("merged: " + canonical::canonical(merged))
+
+    // A wrong-kind accessor names both kinds instead of guessing.
+    match value::as_int(value::text_value("oops")):
+        Ok(n): println("unexpected int: {n}")
+        Err(e): println("error: " + e)
+
+    // Shape measures.
+    let depth = inspect::depth_of(document())
+    let size = inspect::size_of(document())
+    println("depth: {depth}, size: {size}")

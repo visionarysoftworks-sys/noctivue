@@ -1,7 +1,7 @@
-//! CBOR - declared package identity.
+//! CBOR - declared package identity and the implemented surface.
 //!
-//! Status: 0.0.1 scaffold. The primitive contract is defined as it is
-//! implemented; this module is the stable entry point until then.
+//! The stable entry point is `main`; this module exists so tools and tests
+//! can read the package metadata without importing the whole barrel.
 
 export fn package_name() -> String:
     "cbor"
@@ -11,3 +11,17 @@ export fn package_domain() -> String:
 
 export fn package_priority() -> String:
     "P2"
+
+/// Implemented primitives, grouped by module.
+export fn capabilities() -> [String]:
+    [
+        "encode(value) -> [Int] / try_encode(value) -> Result<[Int], String>",
+        "decode(bytes) -> Result<Value, DecodeError>",
+        "DecodeError \{ offset, message \} / describe(error)",
+        "majors 0/1 int, 2 bytes, 3 text, 4 array, 5 map, 7 false/true/null",
+        "canonical minimal integer and length heads",
+        "definite lengths only; tags, floats and indefinite lengths rejected by name"
+    ]
+
+export fn capability_count() -> Int:
+    capabilities().length

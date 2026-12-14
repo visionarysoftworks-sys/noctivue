@@ -1,0 +1,195 @@
+//! RFC 6902 application: the Appendix A examples plus root operations,
+//! escapes, ordering, move rules, structural test and error reporting.
+
+import json::parser
+import json::value
+import patch
+
+fn json_of(text: String) -> value::Value:
+    match parser::parse(text):
+        Err(e): panic("bad json `" + text + "`: " + e.message)
+        Ok(parsed): parsed
+
+fn expect_patch(document_text: String, patch_text: String, wanted: String, label: String):
+    let document = json_of(document_text)
+    match patch::parse_ops(patch_text):
+        Err(e):
+            panic(label + ": bad patch: " + e)
+        Ok(ops):
+            match patch::apply(document, ops):
+                Err(e):
+                    panic(label + ": apply failed: " + e)
+                Ok(result):
+                    let rendered = value::stringify(result)
+                    assert(rendered == wanted, label + ": expected `" + wanted + "`, got `" + rendered + "`")
+
+fn expect_apply_error(document_text: String, patch_text: String, part: String, label: String):
+    let document = json_of(document_text)
+    match patch::parse_ops(patch_text):
+        Err(e):
+            panic(label + ": bad patch: " + e)
+        Ok(ops):
+            match patch::apply(document, ops):
+                Ok(result):
+                    let rendered = value::stringify(result)
+                    panic(label + ": expected an error, got `" + rendered + "`")
+                Err(e):
+                    let message = label + ": expected `" + part + "` in `" + e + "`"
+                    assert(mentions(e, part), message)
+
+fn mentions(text: String, part: String) -> Bool:
+    if part == "":
+        true
+    else:
+        var found = false
+        var i = 0
+        while i + part.length <= text.length && !found:
+            var j = 0
+            var same = true
+            while j < part.length && same:
+                if text[i + j] != part[j]:
+                    same = false
+                j = j + 1
+            if same:
+                found = true
+            i = i + 1
+        found
+
+fn main():
+    // A.1 adding an object member.
+    expect_patch("\{\"foo\":\"bar\"\}", "[\{\"op\":\"add\",\"path\":\"/baz\",\"value\":\"qux\"\}]", "\{\"foo\":\"bar\",\"baz\":\"qux\"\}", "A.1")
+
+    // A.2 adding an array element.
+    expect_patch("\{\"foo\":[\"bar\",\"baz\"]\}", "[\{\"op\":\"add\",\"path\":\"/foo/1\",\"value\":\"qux\"\}]", "\{\"foo\":[\"bar\",\"qux\",\"baz\"]\}", "A.2")
+
+    // A.3 removing an object member.
+    expect_patch("\{\"baz\":\"qux\",\"foo\":\"bar\"\}", "[\{\"op\":\"remove\",\"path\":\"/baz\"\}]", "\{\"foo\":\"bar\"\}", "A.3")
+
+    // A.4 removing an array element.
+    expect_patch("\{\"foo\":[\"bar\",\"qux\",\"baz\"]\}", "[\{\"op\":\"remove\",\"path\":\"/foo/1\"\}]", "\{\"foo\":[\"bar\",\"baz\"]\}", "A.4")
+
+    // A.5 replacing a value (position preserved).
+    expect_patch("\{\"baz\":\"qux\",\"foo\":\"bar\"\}", "[\{\"op\":\"replace\",\"path\":\"/baz\",\"value\":\"boo\"\}]", "\{\"baz\":\"boo\",\"foo\":\"bar\"\}", "A.5")
+
+    // A.6 moving a value.
+    expect_patch("\{\"foo\":\{\"bar\":\"baz\",\"waldo\":\"fred\"\},\"qux\":\{\"corge\":\"grault\"\}\}", "[\{\"op\":\"move\",\"from\":\"/foo/waldo\",\"path\":\"/qux/thud\"\}]", "\{\"foo\":\{\"bar\":\"baz\"\},\"qux\":\{\"corge\":\"grault\",\"thud\":\"fred\"\}\}", "A.6")
+
+    // A.7 moving an array element.
+    expect_patch("\{\"foo\":[\"all\",\"grass\",\"cows\",\"eat\"]\}", "[\{\"op\":\"move\",\"from\":\"/foo/1\",\"path\":\"/foo/3\"\}]", "\{\"foo\":[\"all\",\"cows\",\"eat\",\"grass\"]\}", "A.7")
+
+    // A.8 testing a value: success.
+    expect_patch("\{\"baz\":\"qux\",\"foo\":[\"a\",2,\"c\"]\}", "[\{\"op\":\"test\",\"path\":\"/baz\",\"value\":\"qux\"\},\{\"op\":\"test\",\"path\":\"/foo/1\",\"value\":2\}]", "\{\"baz\":\"qux\",\"foo\":[\"a\",2,\"c\"]\}", "A.8")
+
+    // A.9 testing a value: error.
+    expect_apply_error("\{\"baz\":\"qux\"\}", "[\{\"op\":\"test\",\"path\":\"/baz\",\"value\":\"bar\"\}]", "test failed", "A.9")
+
+    // A.10 adding a nested member object.
+    expect_patch("\{\"foo\":\"bar\"\}", "[\{\"op\":\"add\",\"path\":\"/child\",\"value\":\{\"grandchild\":\{\}\}\}]", "\{\"foo\":\"bar\",\"child\":\{\"grandchild\":\{\}\}\}", "A.10")
+
+    // A.11 ignoring unrecognized elements.
+    expect_patch("\{\"foo\":\"bar\"\}", "[\{\"op\":\"add\",\"path\":\"/baz\",\"value\":\"qux\",\"xyz\":123\}]", "\{\"foo\":\"bar\",\"baz\":\"qux\"\}", "A.11")
+
+    // A.12 adding to a nonexistent target.
+    expect_apply_error("\{\"foo\":\"bar\"\}", "[\{\"op\":\"add\",\"path\":\"/baz/bat\",\"value\":\"qux\"\}]", "/baz/bat", "A.12")
+
+    // A.14 escape ordering: ~01 is `~1`, not `/1`.
+    expect_patch("\{\"~1\":10,\"/\":9\}", "[\{\"op\":\"test\",\"path\":\"/~01\",\"value\":10\}]", "\{\"~1\":10,\"/\":9\}", "A.14")
+
+    // A.15 comparing strings and numbers.
+    expect_patch("\{\"/\":9,\"~1\":10\}", "[\{\"op\":\"test\",\"path\":\"/~01\",\"value\":10\}]", "\{\"/\":9,\"~1\":10\}", "A.15 number")
+    expect_apply_error("\{\"/\":9,\"~1\":10\}", "[\{\"op\":\"test\",\"path\":\"/~01\",\"value\":\"10\"\}]", "test failed", "A.15 string")
+
+    // A.16 adding an array value.
+    expect_patch("\{\"foo\":[\"bar\"]\}", "[\{\"op\":\"add\",\"path\":\"/foo/-\",\"value\":[\"abc\",\"def\"]\}]", "\{\"foo\":[\"bar\",[\"abc\",\"def\"]]\}", "A.16")
+
+    // Root operations.
+    expect_patch("\{\"a\":1\}", "[\{\"op\":\"add\",\"path\":\"\",\"value\":[1]\}]", "[1]", "add root")
+    expect_patch("[1]", "[\{\"op\":\"replace\",\"path\":\"\",\"value\":2\}]", "2", "replace root")
+    expect_patch("[1,2]", "[\{\"op\":\"test\",\"path\":\"\",\"value\":[1,2]\}]", "[1,2]", "test root")
+    expect_apply_error("\{\"a\":1\}", "[\{\"op\":\"remove\",\"path\":\"\"\}]", "cannot remove the document root", "remove root")
+
+    // Array bounds and the `-` marker.
+    expect_patch("[1,2]", "[\{\"op\":\"add\",\"path\":\"/2\",\"value\":3\}]", "[1,2,3]", "add at length")
+    expect_patch("[]", "[\{\"op\":\"add\",\"path\":\"/-\",\"value\":7\}]", "[7]", "add dash to empty")
+    expect_apply_error("[1,2]", "[\{\"op\":\"add\",\"path\":\"/5\",\"value\":3\}]", "out of range", "add past length")
+    expect_apply_error("[1,2]", "[\{\"op\":\"remove\",\"path\":\"/01\"\}]", "invalid array index", "leading zero index")
+    expect_apply_error("[1,2]", "[\{\"op\":\"remove\",\"path\":\"/-\"\}]", "invalid array index", "dash is not an index")
+
+    // Missing targets.
+    expect_apply_error("\{\"a\":1\}", "[\{\"op\":\"remove\",\"path\":\"/b\"\}]", "member \"b\" does not exist", "remove missing")
+    expect_apply_error("\{\"a\":1\}", "[\{\"op\":\"replace\",\"path\":\"/b\",\"value\":2\}]", "member \"b\" does not exist", "replace missing")
+    expect_apply_error("\{\"a\":1\}", "[\{\"op\":\"test\",\"path\":\"/b\",\"value\":2\}]", "member \"b\" does not exist", "test missing")
+
+    // Move rules.
+    expect_apply_error("\{\"a\":\{\"b\":1\}\}", "[\{\"op\":\"move\",\"from\":\"/a\",\"path\":\"/a/c\"\}]", "cannot move a location into its own child", "move into child")
+    expect_patch("\{\"a\":\{\"b\":1,\"c\":2\}\}", "[\{\"op\":\"move\",\"from\":\"/a/b\",\"path\":\"/a\"\}]", "\{\"a\":1\}", "move to ancestor")
+    expect_patch("\{\"a\":1\}", "[\{\"op\":\"move\",\"from\":\"/a\",\"path\":\"/a\"\}]", "\{\"a\":1\}", "move to itself")
+    expect_apply_error("\{\"a\":1\}", "[\{\"op\":\"move\",\"from\":\"/b\",\"path\":\"/c\"\}]", "from \"/b\"", "move from missing")
+
+    // Copy duplicates a subtree.
+    expect_patch("\{\"a\":\{\"b\":1\}\}", "[\{\"op\":\"copy\",\"from\":\"/a\",\"path\":\"/c\"\}]", "\{\"a\":\{\"b\":1\},\"c\":\{\"b\":1\}\}", "copy subtree")
+    expect_apply_error("\{\"a\":1\}", "[\{\"op\":\"copy\",\"from\":\"/b\",\"path\":\"/c\"\}]", "from \"/b\"", "copy from missing")
+
+    // Structural test: object member order does not matter, array order does.
+    expect_patch("\{\"a\":1,\"b\":2\}", "[\{\"op\":\"test\",\"path\":\"\",\"value\":\{\"b\":2,\"a\":1\}\}]", "\{\"a\":1,\"b\":2\}", "test object order")
+    expect_apply_error("[1,2]", "[\{\"op\":\"test\",\"path\":\"\",\"value\":[2,1]\}]", "test failed", "test array order")
+
+    // Operations run in order against the previous result.
+    expect_patch("\{\"a\":1\}", "[\{\"op\":\"add\",\"path\":\"/b\",\"value\":2\},\{\"op\":\"replace\",\"path\":\"/a\",\"value\":3\}]", "\{\"a\":3,\"b\":2\}", "sequential")
+
+    // Empty operation list leaves the document alone.
+    expect_patch("\{\"a\":1\}", "[]", "\{\"a\":1\}", "empty patch")
+
+    // Copy from the root duplicates the whole document.
+    expect_patch("\{\"a\":1\}", "[\{\"op\":\"copy\",\"from\":\"\",\"path\":\"/b\"\}]", "\{\"a\":1,\"b\":\{\"a\":1\}\}", "copy root")
+
+    // null is a value like any other.
+    expect_patch("\{\}", "[\{\"op\":\"add\",\"path\":\"/a\",\"value\":null\}]", "\{\"a\":null\}", "add null")
+    expect_patch("\{\"a\":null\}", "[\{\"op\":\"test\",\"path\":\"/a\",\"value\":null\}]", "\{\"a\":null\}", "test null")
+
+    // Nested add through an object inside an array.
+    expect_patch("\{\"rows\":[\{\"a\":1\}]\}", "[\{\"op\":\"add\",\"path\":\"/rows/0/b\",\"value\":2\}]", "\{\"rows\":[\{\"a\":1,\"b\":2\}]\}", "nested add")
+
+    // Move an array element backwards (index after removal).
+    expect_patch("[1,2,3,4]", "[\{\"op\":\"move\",\"from\":\"/3\",\"path\":\"/1\"\}]", "[1,4,2,3]", "move backwards")
+
+    // Escaped tokens work for updates, not just tests.
+    expect_patch("\{\"a/b\":1,\"c\":2\}", "[\{\"op\":\"remove\",\"path\":\"/a~1b\"\}]", "\{\"c\":2\}", "remove escaped")
+    expect_apply_error("\{\"a\":1\}", "[\{\"op\":\"add\",\"path\":\"/a/b\",\"value\":2\}]", "cannot add under a non-container", "add into scalar")
+
+    // The first failure stops the run and names its index.
+    expect_apply_error("\{\"a\":1\}", "[\{\"op\":\"test\",\"path\":\"/a\",\"value\":2\},\{\"op\":\"add\",\"path\":\"/b\",\"value\":2\}]", "op 0:", "error names index")
+
+    // Pointer escapes in paths.
+    expect_patch("\{\"a/b\":1\}", "[\{\"op\":\"test\",\"path\":\"/a~1b\",\"value\":1\}]", "\{\"a/b\":1\}", "escaped slash")
+    expect_patch("\{\"~\":2\}", "[\{\"op\":\"test\",\"path\":\"/~0\",\"value\":2\}]", "\{\"~\":2\}", "escaped tilde")
+    expect_patch("\{\"\":3\}", "[\{\"op\":\"test\",\"path\":\"/\",\"value\":3\}]", "\{\"\":3\}", "empty token")
+    expect_patch("\{\}", "[\{\"op\":\"add\",\"path\":\"/\",\"value\":4\}]", "\{\"\":4\}", "add empty key")
+
+    // A malformed pointer is reported before any change.
+    expect_apply_error("\{\"a\":1\}", "[\{\"op\":\"remove\",\"path\":\"/a~\"\}]", "dangling '~'", "bad pointer")
+
+    // describe renders the operation.
+    match patch::parse_ops("[\{\"op\":\"move\",\"from\":\"/a\",\"path\":\"/b\"\},\{\"op\":\"add\",\"path\":\"/c\",\"value\":[1,2]\}]"):
+        Err(e):
+            panic("describe parse: {e}")
+        Ok(ops):
+            let first = ops[0]
+            assert(patch::describe(first) == "move /b from /a", "describe move")
+            let second = ops[1]
+            assert(patch::describe(second) == "add /c value [1,2]", "describe add")
+
+    // apply_one runs a single operation.
+    let one = json_of("\{\"a\":1\}")
+    match patch::parse_ops("[\{\"op\":\"add\",\"path\":\"/b\",\"value\":2\}]"):
+        Err(e):
+            panic("apply_one parse: {e}")
+        Ok(ops):
+            let single = ops[0]
+            match patch::apply_one(one, single):
+                Ok(result):
+                    assert(value::stringify(result) == "\{\"a\":1,\"b\":2\}", "apply_one")
+                Err(e):
+                    panic("apply_one: {e}")
+
+    println("apply: ok")

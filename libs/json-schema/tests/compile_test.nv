@@ -1,0 +1,105 @@
+//! Compiling a JSON schema document: valid shapes and rejected keywords.
+
+import json::parser
+import json::value
+import schema
+
+fn parse_json(text: String) -> value::Value:
+    match parser::parse(text):
+        Ok(root): root
+        Err(_): panic("test JSON failed to parse: " + text)
+
+/// INTERNAL - true when `needle` occurs in `text` (ASCII messages).
+fn contains(text: String, needle: String) -> Bool:
+    if needle.length == 0:
+        true
+    else:
+        var found = false
+        var i = 0
+        while i + needle.length <= text.length && !found:
+            var same = true
+            var j = 0
+            while j < needle.length && same:
+                if text[i + j] != needle[j]:
+                    same = false
+                j = j + 1
+            if same:
+                found = true
+            i = i + 1
+        found
+
+fn expect_error(text: String, needle: String, label: String):
+    let document = parse_json(text)
+    match schema::compile(document):
+        Ok(_): panic(label + ": expected an error")
+        Err(message):
+            assert(contains(message, needle), label + ": `" + message + "` does not contain `" + needle + "`")
+
+fn main():
+    // An empty object is the empty schema.
+    match schema::compile(parse_json("\{\}")):
+        Ok(s):
+            assert(schema::describe(s) == "\{\}", "empty compiles")
+        Err(message): panic("empty schema failed: " + message)
+
+    // Every keyword round-trips through describe in its fixed order.
+    let full = "\{\"type\": [\"string\", \"null\"], \"required\": [\"a\"], \"properties\": \{\"p\": \{\"type\": \"number\"\}\}, \"items\": \{\"type\": \"string\"\}, \"minimum\": 0, \"maximum\": 10, \"min_length\": 1, \"max_length\": 5, \"enum\": [1, \"x\"], \"min_items\": 0, \"max_items\": 3\}"
+    match schema::compile(parse_json(full)):
+        Ok(s):
+            assert(s.types.length == 2, "types")
+            assert(s.required.length == 1, "required")
+            assert(s.properties.length == 1, "properties")
+            assert(s.items.length == 1, "items")
+            assert(s.minimum == Some(0), "minimum")
+            assert(s.maximum == Some(10), "maximum")
+            assert(s.min_length == Some(1), "min_length")
+            assert(s.max_length == Some(5), "max_length")
+            assert(s.enum_values.length == 2, "enum")
+            assert(s.min_items == Some(0), "min_items")
+            assert(s.max_items == Some(3), "max_items")
+            let text = schema::describe(s)
+            let wanted = "\{type: string|null, required: [a], properties: [p: \{type: number\}], items: \{type: string\}, minimum: 0, maximum: 10, min_length: 1, max_length: 5, enum: [1, \"x\"], min_items: 0, max_items: 3\}"
+            assert(text == wanted, "full describe: " + text)
+        Err(message): panic("full schema failed: " + message)
+
+    // Nested properties compile recursively.
+    match schema::compile(parse_json("\{\"properties\": \{\"user\": \{\"required\": [\"id\"]\}\}\}")):
+        Ok(s):
+            assert(s.properties.length == 1, "nested properties")
+            let prop = s.properties[0]
+            assert(prop.key == "user", "nested property key")
+            assert(prop.schema.required.length == 1, "nested property schema")
+        Err(message): panic("nested schema failed: " + message)
+
+    // Unknown and duplicate keywords.
+    expect_error("\{\"wat\": 1\}", "unknown keyword `wat`", "unknown keyword")
+    let first = value::field("type", value::string_value("string"))
+    let second = value::field("type", value::string_value("number"))
+    let duplicate = value::object([first, second])
+    match schema::compile(duplicate):
+        Ok(_): panic("duplicate keyword accepted")
+        Err(message): assert(contains(message, "duplicate keyword `type`"), "duplicate keyword: " + message)
+
+    // Wrong root kind.
+    match schema::compile(value::number_value(1)):
+        Ok(_): panic("non-object schema accepted")
+        Err(message): assert(message == "schema must be a JSON object", "root kind: " + message)
+
+    // Malformed keyword values.
+    expect_error("\{\"type\": 1\}", "type: must be a string or an array of strings", "type kind")
+    expect_error("\{\"type\": \"blob\"\}", "type: unknown type `blob`", "type name")
+    expect_error("\{\"type\": [\"string\", 1]\}", "must be a string", "type list element")
+    expect_error("\{\"required\": \"x\"\}", "required: must be an array of strings", "required kind")
+    expect_error("\{\"properties\": []\}", "properties: must be an object", "properties kind")
+    expect_error("\{\"properties\": \{\"p\": \{\"wat\": 1\}\}\}", "p: unknown keyword `wat`", "properties child")
+    expect_error("\{\"items\": 1\}", "items: schema must be a JSON object", "items kind")
+    expect_error("\{\"enum\": 1\}", "enum: must be an array of values", "enum kind")
+    expect_error("\{\"minimum\": \"x\"\}", "minimum must be an integer", "minimum kind")
+
+    // Impossible ranges and negative sizes are rejected at the end.
+    expect_error("\{\"minimum\": 5, \"maximum\": 2\}", "minimum is greater than maximum", "minimum range")
+    expect_error("\{\"min_length\": 5, \"max_length\": 2\}", "min_length is greater than max_length", "length range")
+    expect_error("\{\"min_items\": 5, \"max_items\": 2\}", "min_items is greater than max_items", "items range")
+    expect_error("\{\"min_length\": -1\}", "min_length must not be negative", "negative length")
+    expect_error("\{\"max_items\": -1\}", "max_items must not be negative", "negative items")
+    println("compile: ok")

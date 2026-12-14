@@ -1,0 +1,36 @@
+//! Renderer: scalars, escaping, containers, and the empty forms.
+
+import value
+
+fn main():
+    assert(value::stringify(value::null_value()) == "null", "null")
+    assert(value::stringify(value::bool_value(true)) == "true", "true")
+    assert(value::stringify(value::bool_value(false)) == "false", "false")
+    assert(value::stringify(value::number_value(0)) == "0", "zero")
+    assert(value::stringify(value::number_value(0 - 5)) == "-5", "negative")
+    assert(value::stringify(value::string_value("")) == "\"\"", "empty string")
+    assert(value::stringify(value::string_value("plain")) == "\"plain\"", "plain string")
+
+    // Every escape the renderer emits.
+    let tricky = "a\"b\\c\nd\te\rf\u{1}g"
+    let rendered = value::stringify(value::string_value(tricky))
+    assert(rendered == "\"a\\\"b\\\\c\\nd\\te\\rf\\u0001g\"", "escape set")
+
+    // Non-ASCII passes through unchanged.
+    let accent = "caf\u{e9}"
+    assert(value::stringify(value::string_value(accent)) == "\"caf\u{e9}\"", "non-ASCII passthrough")
+
+    // Containers.
+    let empty_items: [value::Value] = []
+    assert(value::stringify(value::array(empty_items)) == "[]", "empty array")
+    let empty_fields: [value::Field] = []
+    assert(value::stringify(value::object(empty_fields)) == "\{\}", "empty object")
+    let item_a = value::number_value(1)
+    let item_b = value::string_value("two")
+    let items = [item_a, item_b]
+    assert(value::stringify(value::array(items)) == "[1,\"two\"]", "array items")
+    let field_a = value::field("a", value::number_value(1))
+    let field_b = value::field("b", value::array([value::bool_value(true)]))
+    let fields = [field_a, field_b]
+    assert(value::stringify(value::object(fields)) == "\{\"a\":1,\"b\":[true]\}", "object fields keep order")
+    println("stringify: ok")

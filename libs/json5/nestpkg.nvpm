@@ -1,0 +1,8 @@
+package:
+    name: json5
+    version: 0.0.1
+    description: A JSON5 parser and renderer over the json value model - unquoted keys, single-quoted strings, trailing commas, comments, hex numbers and decimal edge forms, with offset-bearing errors.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue
+dependencies:
+    json: =0.0.1

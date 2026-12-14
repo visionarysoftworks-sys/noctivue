@@ -1,0 +1,8 @@
+package:
+    name: msgpack
+    version: 0.0.1
+    description: A MessagePack codec subset over the shared value tree - minimal integer and string encodings, arrays, maps, and offset-bearing decode errors.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue
+dependencies:
+    data_model: =0.0.1

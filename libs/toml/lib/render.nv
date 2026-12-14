@@ -1,0 +1,255 @@
+//! TOML renderer for the supported subset.
+//!
+//! ## Shape rules
+//!
+//! The root must be an object. Object entries render as `key = value` lines;
+//! object values open a `[table]` section and arrays whose elements are all
+//! objects open one `[[array-of-tables]]` section per element.
+//!
+//! Round-trips are guaranteed for values whose tables are written in a
+//! representable order:
+//!
+//! - at the root, scalar entries must come before table entries (TOML has no
+//!   way to return to the root table);
+//! - inside an `[[array-of-tables]]` element, scalar entries must come
+//!   before sub-table entries (a new `[[name]]` header would append a new
+//!   element instead of reopening the last one).
+//!
+//! Elsewhere a table is reopened by writing its header again, which the
+//! parser accepts. Unrepresentable orders return a named error instead of
+//! silently reordering.
+//!
+//! ## Unsupported kinds
+//!
+//! `Null`, `Float` and `Bytes` have no TOML spelling in this subset and are
+//! named errors (`unsupported_null`, `unsupported_float`,
+//! `unsupported_bytes`); an object nested inside an inline array is
+//! `unsupported_inline_table`.
+
+import ascii
+import data_model::value as dm
+
+/// Accumulated render draft for one table.
+export struct RenderState:
+    text: String
+    need_header: Bool
+    failed: Bool
+    failure: String
+
+/// Render a `Value` as TOML text.
+export fn render(value: dm::Value) -> Result<String, String>:
+    match value:
+        Object(fields): render_object(fields, [], false, true)
+        _: Err("toml render: the root value must be an object")
+
+/// INTERNAL - render the entries of one table, without its own header.
+export fn render_object(fields: [dm::Field], path: [String], is_array_element: Bool, is_root: Bool) -> Result<String, String>:
+    var draft = RenderState { text: "", need_header: false, failed: false, failure: "" }
+    for entry in fields:
+        if !draft.failed:
+            let key = entry.key
+            match entry.value:
+                Object(child):
+                    match render_section(child, path, key):
+                        Ok(text):
+                            draft = RenderState { text: draft.text + text, need_header: true, failed: false, failure: "" }
+                        Err(e):
+                            draft = RenderState { text: draft.text, need_header: draft.need_header, failed: true, failure: e }
+                Array(items):
+                    if items.length > 0 && is_object_array(items):
+                        match render_array_tables(items, path, key):
+                            Ok(text):
+                                draft = RenderState { text: draft.text + text, need_header: true, failed: false, failure: "" }
+                            Err(e):
+                                draft = RenderState { text: draft.text, need_header: draft.need_header, failed: true, failure: e }
+                    else:
+                        draft = emit_entry(draft, path, is_array_element, is_root, key, dm::array_value(items))
+                Null:
+                    draft = emit_entry(draft, path, is_array_element, is_root, key, dm::null_value())
+                Bool(b):
+                    draft = emit_entry(draft, path, is_array_element, is_root, key, dm::bool_value(b))
+                Int(n):
+                    draft = emit_entry(draft, path, is_array_element, is_root, key, dm::int_value(n))
+                Float(x):
+                    draft = emit_entry(draft, path, is_array_element, is_root, key, dm::float_value(x))
+                Text(s):
+                    draft = emit_entry(draft, path, is_array_element, is_root, key, dm::text_value(s))
+                Bytes(items):
+                    draft = emit_entry(draft, path, is_array_element, is_root, key, dm::bytes_value(items))
+    if draft.failed:
+        Err(draft.failure)
+    else:
+        Ok(draft.text)
+
+/// INTERNAL - reopen the current table when needed, then render one
+/// `key = value` line.
+export fn emit_entry(draft: RenderState, path: [String], is_array_element: Bool, is_root: Bool, key: String, value: dm::Value) -> RenderState:
+    if draft.failed:
+        draft
+    else:
+        match reopen(path, is_array_element, is_root, draft.need_header):
+            Err(e):
+                RenderState { text: draft.text, need_header: draft.need_header, failed: true, failure: e }
+            Ok(header):
+                match render_inline(value):
+                    Ok(text):
+                        let line = render_key(key) + " = " + text + "\n"
+                        RenderState { text: draft.text + header + line, need_header: false, failed: false, failure: "" }
+                    Err(e):
+                        RenderState { text: draft.text, need_header: draft.need_header, failed: true, failure: e }
+
+/// INTERNAL - the header needed to keep writing in `path`, or a named error
+/// when the current position cannot be reopened.
+export fn reopen(path: [String], is_array_element: Bool, is_root: Bool, need_header: Bool) -> Result<String, String>:
+    if !need_header:
+        Ok("")
+    else:
+        if is_root:
+            Err("toml render: root scalar entries must precede tables")
+        else:
+            if is_array_element:
+                Err("toml render: cannot return to entries of an array-of-tables element")
+            else:
+                Ok("[" + join_path(path) + "]\n")
+
+/// INTERNAL - one `[table]` section and its body.
+export fn render_section(fields: [dm::Field], parent: [String], key: String) -> Result<String, String>:
+    let path = append_string(parent, key)
+    let header = "[" + join_path(path) + "]\n"
+    match render_object(fields, path, false, false):
+        Ok(body): Ok(header + body)
+        Err(e): Err(e)
+
+/// INTERNAL - one `[[array-of-tables]]` section per element.
+export fn render_array_tables(items: [dm::Value], parent: [String], key: String) -> Result<String, String>:
+    let path = append_string(parent, key)
+    var out = ""
+    for item in items:
+        match item:
+            Object(fields):
+                out = out + "[[" + join_path(path) + "]]\n"
+                match render_object(fields, path, true, false):
+                    Ok(body):
+                        out = out + body
+                    Err(e):
+                        return Err(e)
+            _:
+                return Err("toml render: an array of tables contains a non-object")
+    Ok(out)
+
+/// INTERNAL - inline TOML for a scalar or an array of inlines.
+export fn render_inline(value: dm::Value) -> Result<String, String>:
+    match value:
+        Null:
+            Err("unsupported_null: TOML has no null value")
+        Bool(b):
+            if b:
+                Ok("true")
+            else:
+                Ok("false")
+        Int(n):
+            Ok("{n}")
+        Float(x):
+            Err("unsupported_float: floating point numbers are not supported")
+        Text(s):
+            Ok(quote_string(s))
+        Bytes(_):
+            Err("unsupported_bytes: TOML has no byte-string value")
+        Array(items):
+            render_inline_array(items)
+        Object(_):
+            Err("unsupported_inline_table: inline tables are not supported")
+
+/// INTERNAL - `[a, b, [c]]`.
+export fn render_inline_array(items: [dm::Value]) -> Result<String, String>:
+    var out = "["
+    var i = 0
+    for item in items:
+        if i > 0:
+            out = out + ", "
+        match render_inline(item):
+            Ok(text):
+                out = out + text
+            Err(e):
+                return Err(e)
+        i = i + 1
+    Ok(out + "]")
+
+/// INTERNAL - true when every element is an object (and the array is not
+/// empty).
+export fn is_object_array(items: [dm::Value]) -> Bool:
+    var all = true
+    for item in items:
+        if all:
+            match item:
+                Object(_):
+                    all = true
+                _:
+                    all = false
+    all
+
+/// INTERNAL - a basic string with TOML escapes.
+export fn quote_string(s: String) -> String:
+    var out = "\""
+    for c in s:
+        let code = ascii::ascii_code(c)
+        if c == '"':
+            out = out + "\\\""
+        else:
+            if c == '\\':
+                out = out + "\\\\"
+            else:
+                if c == '\n':
+                    out = out + "\\n"
+                else:
+                    if c == '\t':
+                        out = out + "\\t"
+                    else:
+                        if c == '\r':
+                            out = out + "\\r"
+                        else:
+                            if code == 8:
+                                out = out + "\\b"
+                            else:
+                                if code == 12:
+                                    out = out + "\\f"
+                                else:
+                                    if code >= 0 && code < 32:
+                                        out = out + "\\u00" + ascii::hex_digit(code / 16) + ascii::hex_digit(code % 16)
+                                    else:
+                                        out = out + "{c}"
+    out + "\""
+
+/// INTERNAL - bare key when possible, quoted basic string otherwise.
+export fn render_key(key: String) -> String:
+    let end = ascii::char_count(key)
+    var bare = end > 0
+    var i = 0
+    while i < end && bare:
+        if !ascii::is_bare_key_char(key[i]):
+            bare = false
+        i = i + 1
+    if bare:
+        key
+    else:
+        quote_string(key)
+
+/// INTERNAL - `a.b."c d"`.
+export fn join_path(path: [String]) -> String:
+    var out = ""
+    var i = 0
+    while i < path.length:
+        if i > 0:
+            out = out + "."
+        let key = path[i]
+        out = out + render_key(key)
+        i = i + 1
+    out
+
+/// INTERNAL - a copy of `path` with `key` appended.
+export fn append_string(path: [String], key: String) -> [String]:
+    var out: [String] = []
+    for segment in path:
+        out = list_append_builtin(out, segment)
+    out = list_append_builtin(out, key)
+    out

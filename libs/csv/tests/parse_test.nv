@@ -1,0 +1,78 @@
+//! Parser: records, quoting, line endings, empty fields and every rejected
+//! shape with its line number.
+
+import error
+import parser
+import render
+import table
+
+fn expect_table(input: String, header: [String], rows: [[String]], label: String):
+    match parser::parse(input):
+        Err(e):
+            panic(label + ": unexpected error: " + error::describe(e))
+        Ok(actual):
+            let got = render::render(actual)
+            let wanted_table = table::make_table(header, rows)
+            let wanted = render::render(wanted_table)
+            assert(got == wanted, label + ": expected `" + wanted + "`, got `" + got + "`")
+
+fn expect_rows(input: String, rows: [[String]], label: String):
+    match parser::parse_without_header(input):
+        Err(e):
+            panic(label + ": unexpected error: " + error::describe(e))
+        Ok(actual):
+            let got = render::render_rows(actual)
+            let wanted = render::render_rows(rows)
+            assert(got == wanted, label + ": expected `" + wanted + "`, got `" + got + "`")
+
+fn expect_error(input: String, line: Int, label: String):
+    match parser::parse(input):
+        Ok(actual):
+            let text = render::render(actual)
+            panic(label + ": expected an error, parsed `" + text + "`")
+        Err(e):
+            let actual = "{e.line}"
+            let wanted = "{line}"
+            assert(actual == wanted, label + ": expected line " + wanted + ", got " + actual + " (" + e.message + ")")
+
+fn main():
+    // Plain records, both line endings, optional trailing newline.
+    expect_table("a,b\n1,2\n", ["a", "b"], [["1", "2"]], "lf")
+    expect_table("a,b\r\n1,2\r\n", ["a", "b"], [["1", "2"]], "crlf")
+    expect_table("a,b\r1,2", ["a", "b"], [["1", "2"]], "cr")
+    expect_table("a,b\n1,2", ["a", "b"], [["1", "2"]], "no trailing newline")
+
+    // Empty fields and spaces.
+    expect_table("a,,c\n,,\n", ["a", "", "c"], [["", "", ""]], "empty fields")
+    expect_table(" a , b \n", [" a ", " b "], [], "spaces are data")
+
+    // Empty input has no records; a blank line is one empty field.
+    expect_table("", [], [], "empty text")
+    expect_table("\n", [""], [], "blank line is one empty field")
+    expect_table("a\n", ["a"], [], "header only")
+    expect_table("a\n\n", ["a"], [[""]], "blank line after a record")
+
+    // Quoting: commas, doubled quotes, embedded line endings.
+    expect_table("\"a,b\",c\n\"x\"\"y\",z\n", ["a,b", "c"], [["x\"y", "z"]], "quoted")
+    expect_table("a\n\"line1\nline2\"\n", ["a"], [["line1\nline2"]], "multiline field")
+    expect_table("\"\"\n", [""], [], "quoted empty")
+    expect_table("a,\n", ["a", ""], [], "comma at end of line")
+
+    // More rows.
+    expect_table("h1,h2\na,1\nb,2\n", ["h1", "h2"], [["a", "1"], ["b", "2"]], "two rows")
+
+    // Without a header every record is a row.
+    expect_rows("1,2\n3,4\n", [["1", "2"], ["3", "4"]], "no header")
+    expect_rows("", [], "no header, empty")
+
+    // Rejections carry the physical line.
+    expect_error("a,b\n1\n", 2, "short row")
+    expect_error("a,b\n1,2,3\n", 2, "long row")
+    expect_error("a,b\r\n1\r\n", 2, "short row crlf")
+    expect_error("a\"b\n", 1, "bare quote")
+    expect_error("\"a\"x\n", 1, "junk after quoted field")
+    expect_error("\"abc\n", 2, "unterminated quoted field")
+
+    let failure = error::csv_error(3, "bad")
+    assert(error::describe(failure) == "CSV error at line 3: bad", "describe")
+    println("parse: ok")

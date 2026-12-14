@@ -1,0 +1,21 @@
+//! Barrel contract: `lib/main.nv` exposes the flat items and the module
+//! namespaces, so a consumer can use either spelling.
+
+import data_model::value
+import main
+
+fn main():
+    assert(main::api::package_name() == "msgpack", "package name")
+    assert(main::api::capability_count() == main::api::capabilities().length, "capability count")
+
+    let encoded = main::encode::encode(value::int_value(200))
+    assert(encoded == [0xcc, 0xc8], "encode through the barrel")
+    match main::decode::decode(encoded):
+        Ok(decoded):
+            match value::as_int(decoded):
+                Ok(n): assert(n == 200, "decoded int")
+                Err(e): panic("as_int: " + e)
+        Err(e):
+            panic("decode: " + main::decode_error::describe(e))
+
+    println("barrel: ok")

@@ -1,0 +1,73 @@
+//! Line parsing: documents, blank lines, CRLF, offsets and limits.
+
+import documents
+
+fn expect_render(input: String, expected: String, label: String):
+    match documents::parse_lines(input):
+        Err(e):
+            let offset = e.offset
+            let message = e.message
+            panic(label + ": unexpected error at " + "{offset}" + ": " + message)
+        Ok(values):
+            let rendered = documents::render(values)
+            assert(rendered == expected, label + ": expected `" + expected + "`, got `" + rendered + "`")
+
+fn expect_error(input: String, offset: Int, label: String):
+    match documents::parse_lines(input):
+        Ok(values):
+            let rendered = documents::render(values)
+            panic(label + ": expected an error, parsed `" + rendered + "`")
+        Err(e):
+            let actual = e.offset
+            let message = e.message
+            assert(actual == offset, label + ": expected offset " + "{offset}" + ", got " + "{actual}" + " (" + message + ")")
+
+fn main():
+    // Documents and blank lines.
+    expect_render("", "", "empty input")
+    expect_render("\n\n", "", "blank lines only")
+    expect_render("1\n2\n3", "1\n2\n3\n", "one per line, no final newline")
+    expect_render("1\n2\n3\n", "1\n2\n3\n", "final newline")
+    expect_render("1\n\n  \n2", "1\n2\n", "blank lines skipped")
+    expect_render("1\r\n2\r\n", "1\n2\n", "CRLF")
+    expect_render("  1  \n", "1\n", "line whitespace")
+    expect_render("\{\"a\": [1, 2]\}\n[true, null]", "\{\"a\":[1,2]\}\n[true,null]\n", "objects and arrays")
+    expect_render("\"h\u{e9}llo\"\n", "\"h\u{e9}llo\"\n", "raw non-ASCII in a line")
+
+    // Counting.
+    match documents::count("1\n2\n\n"):
+        Ok(total): assert(total == 2, "count two documents")
+        Err(e): panic("count failed: {e.message}")
+    match documents::count(""):
+        Ok(total): assert(total == 0, "count empty input")
+        Err(e): panic("count failed: {e.message}")
+
+    // Errors carry global offsets.
+    expect_error("1\nnul", 5, "second line offset")
+    expect_error("1\n02", 3, "leading zero on second line")
+    expect_error("\{\n\}", 1, "multi-line document is not one document")
+    expect_error("\{\"a\":1,\"a\":2\}", 7, "duplicate key")
+
+    // Document limits.
+    match documents::parse_limited("1\n2", 2):
+        Ok(values): assert(values.length == 2, "limit equal to document count")
+        Err(e): panic("unexpected limit error: {e.message}")
+    match documents::parse_limited("", 0):
+        Ok(values): assert(values.length == 0, "zero limit on blank input")
+        Err(e): panic("unexpected limit error: {e.message}")
+    match documents::parse_limited("1\n2\n3", 2):
+        Ok(_): panic("limit should have failed")
+        Err(e):
+            let offset = e.offset
+            assert(offset == 4, "limit error offset: got " + "{offset}")
+    match documents::parse_limited("1", 0):
+        Ok(_): panic("zero limit should have failed")
+        Err(e):
+            let offset = e.offset
+            assert(offset == 0, "zero limit offset")
+    match documents::parse_limited("1", 0 - 1):
+        Ok(_): panic("negative limit should have failed")
+        Err(e):
+            let offset = e.offset
+            assert(offset == 0, "negative limit offset")
+    println("parse: ok")

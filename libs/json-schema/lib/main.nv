@@ -1,5 +1,17 @@
-//! `json-schema` public surface. Import this barrel, not `api` directly.
+//! `json-schema` public surface: schemas, compilation and validation over
+//! `json`'s `Value`.
+//!
+//! One import exposes the flat names and these namespaces:
+//!
+//! - `schema` - `Schema`, `Property`, the constructors and `with_*`
+//!   builders, `type_matches`, `kind_accepts`, `kind_accepts_list`,
+//!   `is_type_name`, `describe` and `compile`;
+//! - `validate` - `Violation`, `violation`, `describe_violation`,
+//!   `validate` and `is_valid`;
+//! - `api` - package metadata and the capability list.
 
 import api
+import schema
+import validate
 
 export *

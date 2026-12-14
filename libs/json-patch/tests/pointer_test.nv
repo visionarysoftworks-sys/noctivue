@@ -1,0 +1,95 @@
+//! RFC 6901 pointer slice: tokenizing, escaping, rendering and the array
+//! index rules.
+
+import pointer
+
+fn expect_root():
+    match pointer::parse(""):
+        Ok(p):
+            assert(pointer::token_count(p) == 0, "root has no tokens")
+            assert(pointer::render(p) == "", "root renders empty")
+        Err(e):
+            panic("root: {e}")
+
+fn expect_tokens(text: String, wanted: [String], label: String):
+    match pointer::parse(text):
+        Ok(p):
+            assert(pointer::token_count(p) == wanted.length, label + ": token count")
+            var i = 0
+            while i < wanted.length:
+                assert(p.tokens[i] == wanted[i], label + ": token " + "{i}")
+                i = i + 1
+            assert(pointer::render(p) == text, label + ": render round trip")
+        Err(e):
+            panic(label + ": {e}")
+
+fn expect_parse_error(text: String, part: String, label: String):
+    match pointer::parse(text):
+        Ok(_):
+            panic(label + ": expected an error")
+        Err(e):
+            assert(e != "", label + ": error is non-empty")
+            let message = label + ": expected `" + part + "` in `" + e + "`"
+            assert(mentions(e, part), message)
+
+fn mentions(text: String, part: String) -> Bool:
+    if part == "":
+        true
+    else:
+        var found = false
+        var i = 0
+        while i + part.length <= text.length && !found:
+            var j = 0
+            var same = true
+            while j < part.length && same:
+                if text[i + j] != part[j]:
+                    same = false
+                j = j + 1
+            if same:
+                found = true
+            i = i + 1
+        found
+
+fn main():
+    expect_root()
+
+    let single: [String] = ["a"]
+    expect_tokens("/a", single, "single token")
+    let pair: [String] = ["a", "b"]
+    expect_tokens("/a/b", pair, "two tokens")
+    let empty_one: [String] = [""]
+    expect_tokens("/", empty_one, "one empty token")
+    let empty_middle: [String] = ["a", "", "b"]
+    expect_tokens("/a//b", empty_middle, "empty middle token")
+    let escaped: [String] = ["a/b", "c~d"]
+    expect_tokens("/a~1b/c~0d", escaped, "~1 and ~0 decode")
+    let ordering: [String] = ["~1"]
+    expect_tokens("/~01", ordering, "~0 first, then literal 1")
+
+    expect_parse_error("a", "must be empty or start with '/'", "missing slash")
+    expect_parse_error("/a~", "dangling '~' at offset 2", "dangling escape")
+    expect_parse_error("/a~2", "unknown escape '~2' at offset 2", "unknown escape")
+
+    match pointer::array_index("0"):
+        Some(i): assert(i == 0, "index zero")
+        None: panic("0 is an index")
+    match pointer::array_index("12"):
+        Some(i): assert(i == 12, "index twelve")
+        None: panic("12 is an index")
+    match pointer::array_index("007"):
+        Some(_): panic("leading zero is not an index")
+        None: assert(true, "leading zero rejected")
+    match pointer::array_index(""):
+        Some(_): panic("empty is not an index")
+        None: assert(true, "empty rejected")
+    match pointer::array_index("-"):
+        Some(_): panic("dash is not an index")
+        None: assert(true, "dash rejected")
+    match pointer::array_index("1x"):
+        Some(_): panic("letters are not an index")
+        None: assert(true, "letters rejected")
+    match pointer::array_index("1234567890123456789"):
+        Some(_): panic("19 digits overflow")
+        None: assert(true, "19 digits rejected")
+
+    println("pointer: ok")

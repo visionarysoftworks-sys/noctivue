@@ -1,5 +1,20 @@
-//! `csv` public surface. Import this barrel, not `api` directly.
+//! `csv` public surface: an RFC 4180 codec.
+//!
+//! One import exposes the flat names and these namespaces:
+//!
+//! - `table` - `Table`, `make_table`, `row_count`, `column_count`, `column`;
+//! - `parser` - `parse`, `parse_without_header`;
+//! - `render` - `render`, `render_rows`, `render_row`, `render_field`;
+//! - `error` - `CsvError`, `csv_error`, `describe`;
+//! - `api` - package metadata and the capability list.
+//!
+//! Every operation is a pure function of its arguments. A `Table` contains
+//! lists, so it is move-only: operations consume what they inspect.
 
 import api
+import error
+import parser
+import render
+import table
 
 export *

@@ -1,0 +1,15 @@
+//! Probe 3: multi-line match arm whose body is an assignment.
+
+fn probe(o: Option<Int>) -> Int:
+    var out = 0
+    match o:
+        Some(x):
+            out = x
+        None:
+            out = 0 - 1
+    out
+
+fn main():
+    assert(probe(Some(7)) == 7, "probe 3 some")
+    assert(probe(None) == 0 - 1, "probe 3 none")
+    println("probe 3: ok")

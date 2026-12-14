@@ -1,0 +1,24 @@
+//! Probe 2: branch on a foreign Value's kind in an `if` condition and
+//! reuse it inside the branch.
+
+import json::parser
+import json::query
+import json::value
+
+fn step(v: value::Value, key: String) -> Option<value::Value>:
+    if query::is_object(v):
+        value::get(v, key)
+    else:
+        None
+
+fn main():
+    match parser::parse("\{\"a\": 1\}"):
+        Ok(root):
+            match step(root, "a"):
+                Some(found):
+                    assert(value::stringify(found) == "1", "probe 2 value")
+                None:
+                    println("probe 2: missing")
+        Err(e):
+            println("probe 2 failed to parse: {e.message}")
+    println("probe 2: ok")

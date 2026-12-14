@@ -1,0 +1,119 @@
+//! Query helpers: type predicates and container views over `Value`.
+//!
+//! Every function consumes its value - enums are move-only - and returns
+//! fresh data. Patterns use the unqualified variant names that
+//! `import value` introduces, because this compiler cannot match a foreign
+//! enum through a qualified path (`value::Null` is a parse error).
+
+import ascii
+import value
+
+/// True for the JSON null value.
+export fn is_null(v: value::Value) -> Bool:
+    match v:
+        Null: true
+        _: false
+
+/// True for a JSON boolean.
+export fn is_bool(v: value::Value) -> Bool:
+    match v:
+        Bool(_): true
+        _: false
+
+/// True for a JSON number (an `Int`).
+export fn is_number(v: value::Value) -> Bool:
+    match v:
+        Number(_): true
+        _: false
+
+/// True for a JSON string.
+export fn is_string(v: value::Value) -> Bool:
+    match v:
+        String(_): true
+        _: false
+
+/// True for a JSON array.
+export fn is_array(v: value::Value) -> Bool:
+    match v:
+        Array(_): true
+        _: false
+
+/// True for a JSON object.
+export fn is_object(v: value::Value) -> Bool:
+    match v:
+        Object(_): true
+        _: false
+
+/// Size of the value: array elements, object fields, or the character
+/// count of a string. `null`, booleans and numbers are scalars with
+/// length 0.
+export fn length(v: value::Value) -> Int:
+    match v:
+        Array(items): items.length
+        Object(fields): fields.length
+        String(text): ascii::char_count(text)
+        _: 0
+
+/// True when [`length`] is 0: an empty array, object or string, or any
+/// scalar (`null`, bool, number).
+export fn is_empty(v: value::Value) -> Bool:
+    length(v) == 0
+
+/// Object keys in document order; empty for any other kind.
+export fn keys(v: value::Value) -> [String]:
+    match v:
+        Object(fields):
+            var out: [String] = []
+            for entry in fields:
+                out = list_append_builtin(out, entry.key)
+            out
+        _:
+            let empty: [String] = []
+            empty
+
+/// Object field values in document order; empty for any other kind.
+export fn values(v: value::Value) -> [value::Value]:
+    match v:
+        Object(fields):
+            var out: [value::Value] = []
+            for entry in fields:
+                out = list_append_builtin(out, entry.value)
+            out
+        _:
+            let empty: [value::Value] = []
+            empty
+
+/// Object fields in document order; empty for any other kind.
+export fn entries(v: value::Value) -> [value::Field]:
+    match v:
+        Object(fields): fields
+        _:
+            let empty: [value::Field] = []
+            empty
+
+/// Array items; empty for any other kind.
+export fn array_items(v: value::Value) -> [value::Value]:
+    match v:
+        Array(items): items
+        _:
+            let empty: [value::Value] = []
+            empty
+
+/// Number of object fields; 0 for any other kind.
+export fn field_count(v: value::Value) -> Int:
+    match v:
+        Object(fields): fields.length
+        _: 0
+
+/// True when `v` is an object with a field named `key` (first match).
+export fn has_key(v: value::Value, key: String) -> Bool:
+    match v:
+        Object(fields):
+            var found = false
+            var i = 0
+            while i < fields.length && !found:
+                if fields[i].key == key:
+                    found = true
+                i = i + 1
+            found
+        _: false

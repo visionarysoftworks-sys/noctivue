@@ -1,0 +1,34 @@
+//! data-model - declared package identity and the implemented surface.
+//!
+//! The stable entry point is `main`; this module exists so tools and tests
+//! can read the package metadata without importing the whole barrel.
+
+export fn package_name() -> String:
+    "data_model"
+
+export fn package_domain() -> String:
+    "Serialization, Schemas & Data Formats"
+
+export fn package_priority() -> String:
+    "P2"
+
+/// Implemented primitives, grouped by module.
+export fn capabilities() -> [String]:
+    [
+        "Value (null, bool, int, float, text, bytes, array, object)",
+        "Field \{ key, value \}",
+        "null_value/bool_value/int_value/float_value/text_value/bytes_value/array_value/object_value/field",
+        "is_null/is_bool/is_int/is_float/is_text/is_bytes/is_array/is_object",
+        "as_int/as_float/as_text/as_bytes/as_array/as_object",
+        "get(value, key) / index(value, i) / entries(value)",
+        "length(value) / is_empty(value) / kind_name(value)",
+        "equals(a, b) with IEEE Float equality",
+        "canonical(value) / canonical_equals(a, b)",
+        "merge(base, overrides)",
+        "validate(value) -> [String]",
+        "depth_of(value) / size_of(value)",
+        "render_debug(value)"
+    ]
+
+export fn capability_count() -> Int:
+    capabilities().length
