@@ -1,0 +1,131 @@
+//! JSON Pointer: parsing, escaping, rendering and resolution.
+
+import parse_error
+import parser
+import pointer
+import value
+
+fn expect_pointer_error(input: String, label: String):
+    match pointer::parse_pointer(input):
+        Ok(_):
+            panic(label + ": expected an error for `" + input + "`")
+        Err(e):
+            assert(e.length > 0, label + ": empty error message")
+
+fn expect_render(input: String, expected: String, label: String):
+    match pointer::parse_pointer(input):
+        Err(e):
+            panic(label + ": unexpected error: " + e)
+        Ok(parsed):
+            let rendered = pointer::render_pointer(parsed)
+            assert(rendered == expected, label + ": expected `" + expected + "`, got `" + rendered + "`")
+
+fn expect_count(input: String, wanted: Int, label: String):
+    match pointer::parse_pointer(input):
+        Err(e):
+            panic(label + ": unexpected error: " + e)
+        Ok(parsed):
+            let parts = pointer::segments(parsed)
+            assert(parts.length == wanted, label + ": expected " + "{wanted}" + " tokens, got " + "{parts.length}")
+
+fn expect_first(input: String, wanted: String, label: String):
+    match pointer::parse_pointer(input):
+        Err(e):
+            panic(label + ": unexpected error: " + e)
+        Ok(parsed):
+            let parts = pointer::segments(parsed)
+            assert(parts.length > 0, label + ": no tokens")
+            assert(parts[0] == wanted, label + ": expected `" + wanted + "`, got `" + parts[0] + "`")
+
+fn expect_at(document: String, path: String, wanted: String, label: String):
+    match parser::parse(document):
+        Err(e):
+            panic(label + ": bad document: " + parse_error::describe(e))
+        Ok(root):
+            match pointer::parse_pointer(path):
+                Err(e):
+                    panic(label + ": bad pointer: " + e)
+                Ok(tokens):
+                    match pointer::get_pointer(root, tokens):
+                        Some(found):
+                            let rendered = value::stringify(found)
+                            assert(rendered == wanted, label + ": expected `" + wanted + "`, got `" + rendered + "`")
+                        None:
+                            panic(label + ": expected Some for `" + path + "`")
+
+fn expect_missing(document: String, path: String, label: String):
+    match parser::parse(document):
+        Err(e):
+            panic(label + ": bad document: " + parse_error::describe(e))
+        Ok(root):
+            match pointer::parse_pointer(path):
+                Err(e):
+                    panic(label + ": bad pointer: " + e)
+                Ok(tokens):
+                    match pointer::get_pointer(root, tokens):
+                        Some(found):
+                            let rendered = value::stringify(found)
+                            panic(label + ": expected None, got `" + rendered + "`")
+                        None:
+                            assert(true, label)
+
+fn main():
+    // Parsing and rendering: round trips through escaping.
+    expect_count("", 0, "empty pointer is the root")
+    expect_render("", "", "empty renders empty")
+    expect_count("/", 1, "lone slash has one empty token")
+    expect_render("/", "/", "lone slash renders")
+    expect_count("/a/b", 2, "two tokens")
+    expect_render("/a/b", "/a/b", "plain tokens")
+    expect_count("/a//b", 3, "empty middle token")
+    expect_render("/a//b", "/a//b", "empty middle token renders")
+    expect_first("/a~1b", "a/b", "~1 decodes to slash")
+    expect_first("/c~0d", "c~d", "~0 decodes to tilde")
+    expect_first("/~01", "~1", "escapes decode left to right")
+    expect_render("/~01", "/~01", "~01 re-escapes to ~01")
+
+    // Rejections.
+    expect_pointer_error("a", "missing leading slash")
+    expect_pointer_error("a/b", "missing leading slash with tokens")
+    expect_pointer_error("/a~", "dangling tilde")
+    expect_pointer_error("/a~2b", "bad escape digit")
+    expect_pointer_error("/~x", "bad escape char")
+
+    // Resolution through objects, arrays and nested containers.
+    let document = "\{ \"a\": \{ \"b\": [10, 20] \}, \"0\": \"zero\", \"a/b\": 1, \"c~d\": 2 \}"
+    expect_at(document, "", "\{\"a\":\{\"b\":[10,20]\},\"0\":\"zero\",\"a/b\":1,\"c~d\":2\}", "root")
+    expect_at(document, "/a/b/0", "10", "array index zero")
+    expect_at(document, "/a/b/1", "20", "array index one")
+    expect_at(document, "/0", "\"zero\"", "numeric key on an object is a key")
+    expect_at(document, "/a~1b", "1", "escaped slash key")
+    expect_at(document, "/c~0d", "2", "escaped tilde key")
+    expect_missing(document, "/a/b/01", "leading zero index")
+    expect_missing(document, "/a/b/2", "index out of range")
+    expect_missing(document, "/a/b/-", "dash is not a readable index")
+    expect_missing(document, "/a/x", "missing object key")
+    expect_missing(document, "/a/b/0/x", "child of a number")
+    expect_missing(document, "/nope", "missing top-level key")
+
+    // Arrays at the root.
+    expect_at("[5,6]", "/0", "5", "root array first")
+    expect_at("[5,6]", "/1", "6", "root array second")
+    expect_missing("[5,6]", "/2", "root array past end")
+    expect_missing("[5,6]", "/x", "root array non-index")
+    expect_missing("[5,6]", "/-1", "root array negative")
+
+    // has_pointer.
+    match parser::parse(document):
+        Err(e): panic("has_pointer document: " + parse_error::describe(e))
+        Ok(root):
+            match pointer::parse_pointer("/a/b/1"):
+                Err(e): panic("has_pointer pointer: " + e)
+                Ok(tokens):
+                    assert(pointer::has_pointer(root, tokens), "has_pointer hit")
+    match parser::parse(document):
+        Err(e): panic("has_pointer document: " + parse_error::describe(e))
+        Ok(root):
+            match pointer::parse_pointer("/a/b/9"):
+                Err(e): panic("has_pointer pointer: " + e)
+                Ok(tokens):
+                    assert(!pointer::has_pointer(root, tokens), "has_pointer miss")
+    println("pointer: ok")

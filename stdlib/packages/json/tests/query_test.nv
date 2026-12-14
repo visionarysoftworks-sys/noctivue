@@ -1,0 +1,94 @@
+//! Query helpers: predicates, lengths and container views.
+
+import query
+import value
+
+fn main():
+    // Predicates: one hit and one miss each.
+    assert(query::is_null(value::null_value()), "is_null hit")
+    assert(!query::is_null(value::bool_value(true)), "is_null miss")
+    assert(query::is_bool(value::bool_value(false)), "is_bool hit")
+    assert(!query::is_bool(value::number_value(1)), "is_bool miss")
+    assert(query::is_number(value::number_value(0 - 3)), "is_number hit")
+    assert(!query::is_number(value::string_value("1")), "is_number miss")
+    assert(query::is_string(value::string_value("x")), "is_string hit")
+    assert(!query::is_string(value::null_value()), "is_string miss")
+    let two = [value::number_value(1), value::number_value(2)]
+    assert(query::is_array(value::array(two)), "is_array hit")
+    assert(!query::is_array(value::null_value()), "is_array miss")
+    let one_entry = value::field("a", value::number_value(1))
+    assert(query::is_object(value::object([one_entry])), "is_object hit")
+    assert(!query::is_object(value::null_value()), "is_object miss")
+
+    // length: containers, string chars, scalars.
+    let three = [value::number_value(1), value::number_value(2), value::number_value(3)]
+    assert(query::length(value::array(three)) == 3, "array length")
+    let field_a = value::field("a", value::null_value())
+    let field_b = value::field("b", value::null_value())
+    assert(query::length(value::object([field_a, field_b])) == 2, "object length")
+    assert(query::length(value::string_value("caf\u{e9}")) == 4, "string chars, not bytes")
+    assert(query::length(value::null_value()) == 0, "null length")
+    assert(query::length(value::number_value(5)) == 0, "number length")
+
+    // is_empty.
+    let none: [value::Value] = []
+    assert(query::is_empty(value::array(none)), "empty array")
+    let one = [value::number_value(1)]
+    assert(!query::is_empty(value::array(one)), "non-empty array")
+    let no_fields: [value::Field] = []
+    assert(query::is_empty(value::object(no_fields)), "empty object")
+    assert(query::is_empty(value::string_value("")), "empty string")
+    assert(!query::is_empty(value::string_value("a")), "non-empty string")
+    assert(query::is_empty(value::null_value()), "scalar is empty")
+
+    // keys / values / entries.
+    let ka = value::field("a", value::number_value(1))
+    let kb = value::field("b", value::string_value("two"))
+    let obj = value::object([ka, kb])
+    let object_keys = query::keys(obj)
+    assert(object_keys.length == 2, "two keys")
+    assert(object_keys[0] == "a", "first key")
+    assert(object_keys[1] == "b", "second key")
+
+    let ka2 = value::field("a", value::number_value(1))
+    let kb2 = value::field("b", value::string_value("two"))
+    let object2 = value::object([ka2, kb2])
+    let object_values = query::values(object2)
+    assert(object_values.length == 2, "two values")
+    let first = object_values[0]
+    assert(value::stringify(first) == "1", "first value")
+    let second = object_values[1]
+    assert(value::stringify(second) == "\"two\"", "second value")
+
+    let ka3 = value::field("a", value::number_value(1))
+    let object3 = value::object([ka3])
+    let object_entries = query::entries(object3)
+    assert(object_entries.length == 1, "one entry")
+    assert(object_entries[0].key == "a", "entry key")
+
+    // array_items and field_count.
+    let items = [value::bool_value(true), value::null_value()]
+    let item_view = query::array_items(value::array(items))
+    assert(item_view.length == 2, "two items")
+    let ka4 = value::field("a", value::null_value())
+    assert(query::field_count(value::object([ka4])) == 1, "field count")
+    assert(query::field_count(value::array([])) == 0, "field count on array")
+
+    // Wrong-kind views are empty, never an error.
+    let wrong_keys = query::keys(value::number_value(1))
+    assert(wrong_keys.length == 0, "keys on a number")
+    let wrong_values = query::values(value::null_value())
+    assert(wrong_values.length == 0, "values on null")
+    let wrong_entries = query::entries(value::string_value("x"))
+    assert(wrong_entries.length == 0, "entries on string")
+    let wrong_items = query::array_items(value::object([]))
+    assert(wrong_items.length == 0, "array_items on object")
+
+    // has_key: hit, miss, wrong kind.
+    let ha = value::field("name", value::string_value("noct"))
+    assert(query::has_key(value::object([ha]), "name"), "has_key hit")
+    let hb = value::field("other", value::null_value())
+    assert(!query::has_key(value::object([hb]), "name"), "has_key miss")
+    assert(!query::has_key(value::array([]), "name"), "has_key on array")
+    println("query: ok")
+

@@ -1,0 +1,68 @@
+//! Streams: many whitespace-separated documents, caps and errors.
+
+import stream
+import value
+
+fn expect_many(document: String, max_docs: Int, wanted: [String], label: String):
+    match stream::parse_many(document, max_docs):
+        Err(e):
+            panic(label + ": unexpected error: " + e)
+        Ok(items):
+            assert(items.length == wanted.length, label + ": expected " + "{wanted.length}" + " documents, got " + "{items.length}")
+            var i = 0
+            while i < wanted.length:
+                let rendered = value::stringify(items[i])
+                assert(rendered == wanted[i], label + ": document " + "{i}" + " expected `" + wanted[i] + "`, got `" + rendered + "`")
+                i = i + 1
+
+fn expect_many_error(document: String, max_docs: Int, label: String):
+    match stream::parse_many(document, max_docs):
+        Ok(items):
+            panic(label + ": expected an error, got " + "{items.length}" + " documents")
+        Err(e):
+            assert(e.length > 0, label + ": error has a message")
+
+fn expect_count(document: String, wanted: Int, label: String):
+    match stream::count_documents(document):
+        Err(e):
+            panic(label + ": unexpected error: " + e)
+        Ok(n):
+            assert(n == wanted, label + ": expected " + "{wanted}" + ", got " + "{n}")
+
+fn expect_count_error(document: String, label: String):
+    match stream::count_documents(document):
+        Ok(n): panic(label + ": expected an error, counted " + "{n}")
+        Err(e): assert(e.length > 0, label + ": error has a message")
+
+fn main():
+    // Empty and whitespace-only streams hold no documents.
+    let no_docs: [String] = []
+    expect_many("", 10, no_docs, "empty text")
+    expect_many("   \n\t ", 10, no_docs, "whitespace only")
+
+    // Several documents, mixed kinds.
+    expect_many("1 2 3", 10, ["1", "2", "3"], "three numbers")
+    expect_many("1\n\t2\r\n3", 10, ["1", "2", "3"], "all whitespace separators")
+    expect_many("\{\"a\":1\} [true] \"x\" null", 10, ["\{\"a\":1\}", "[true]", "\"x\"", "null"], "mixed documents")
+    expect_many("[1] [2]", 10, ["[1]", "[2]"], "adjacent arrays")
+
+    // The cap stops the walk.
+    expect_many("1 2 3", 2, ["1", "2"], "cap of two")
+    expect_many("1 2 3", 0, no_docs, "cap of zero")
+    expect_many("1 2 3", 0 - 1, no_docs, "negative cap")
+    expect_many("1 2 trailing", 2, ["1", "2"], "text after the cap is not inspected")
+
+    // Malformed streams report an offset-bearing error.
+    expect_many_error("nul", 10, "truncated literal")
+    expect_many_error("1 x", 10, "garbage between documents")
+    expect_many_error("[1", 10, "unterminated array")
+    expect_many_error("1 2 [", 10, "failure after good documents")
+
+    // Counting agrees with parsing.
+    expect_count("", 0, "count empty")
+    expect_count("   ", 0, "count whitespace")
+    expect_count("1 2 3", 3, "count three")
+    expect_count("[1,2] \{\"a\":1\} true", 3, "count compound documents")
+    expect_count_error("nul", "count malformed")
+    expect_count_error("1 x", "count garbage")
+    println("stream: ok")

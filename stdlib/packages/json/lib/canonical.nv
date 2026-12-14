@@ -1,0 +1,71 @@
+//! Canonical JSON: compact output with object fields sorted by key.
+//!
+//! Two structurally equal documents that differ only in object field order
+//! render identically, so the text is usable as a reproducible hash input
+//! or cache key. Arrays keep their order (it is significant); scalars use
+//! the compact form, including its string escaping.
+//!
+//! Sorting is a stable insertion sort on the key, compared with the
+//! language's `String` ordering: UTF-8 byte order, which is also code point
+//! order. Equal keys keep their document order, so a hand-built object with
+//! duplicate keys still renders deterministically.
+
+import value
+
+/// Canonical compact JSON for `v`.
+export fn canonical(v: value::Value) -> String:
+    match v:
+        Null: "null"
+        Bool(b):
+            if b:
+                "true"
+            else:
+                "false"
+        Number(n): "{n}"
+        String(s): value::quote(s)
+        Array(items):
+            var out = "["
+            var first = true
+            for item in items:
+                if !first:
+                    out = out + ","
+                out = out + canonical(item)
+                first = false
+            out + "]"
+        Object(fields):
+            let sorted = canon_sort_fields(fields)
+            var out = "\{"
+            var first = true
+            for entry in sorted:
+                if !first:
+                    out = out + ","
+                let rendered = canonical(entry.value)
+                out = out + value::quote(entry.key) + ":" + rendered
+                first = false
+            out + "\}"
+
+/// True when two values have the same canonical text - structural equality
+/// that ignores object field order. Consumes both values.
+export fn canonical_equals(a: value::Value, b: value::Value) -> Bool:
+    canonical(a) == canonical(b)
+
+/// INTERNAL - stable insertion sort of `fields` by key.
+export fn canon_sort_fields(fields: [value::Field]) -> [value::Field]:
+    var out: [value::Field] = []
+    for entry in fields:
+        out = canon_insert(out, entry)
+    out
+
+/// INTERNAL - insert `entry` into an already sorted list, after every
+/// entry with an equal key (stability).
+export fn canon_insert(sorted: [value::Field], entry: value::Field) -> [value::Field]:
+    var out: [value::Field] = []
+    var placed = false
+    for existing in sorted:
+        if !placed && entry.key < existing.key:
+            out = list_append_builtin(out, entry)
+            placed = true
+        out = list_append_builtin(out, existing)
+    if !placed:
+        out = list_append_builtin(out, entry)
+    out

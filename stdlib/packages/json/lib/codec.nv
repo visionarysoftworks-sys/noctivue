@@ -1,0 +1,201 @@
+//! Typed codecs: JSON values in, typed values out, with named errors.
+//!
+//! Every decoder returns `Result<T, String>` and rejects the wrong JSON kind
+//! with a message that names what was expected. Nothing here panics on
+//! malformed input.
+
+import value
+
+/// What a scanned result object carried. Plain scalar fields, so the
+/// scanner can fill it without move-out-of-struct games.
+export struct ResultParts:
+    ok_seen: Bool
+    ok_value: Bool
+    ok_bad: Bool
+    value_seen: Bool
+    value_bad: Bool
+    number: Int
+    error_seen: Bool
+    error_bad: Bool
+    message: String
+
+/// A JSON number from an `Int`.
+export fn encode_int(n: Int) -> value::Value:
+    Number(n)
+
+/// The `Int` inside a JSON number.
+export fn decode_int(v: value::Value) -> Result<Int, String>:
+    match v:
+        Number(n): Ok(n)
+        Null: Err("expected number, got null")
+        Bool(_): Err("expected number, got bool")
+        String(_): Err("expected number, got string")
+        Array(_): Err("expected number, got array")
+        Object(_): Err("expected number, got object")
+
+/// A JSON boolean.
+export fn encode_bool(b: Bool) -> value::Value:
+    Bool(b)
+
+/// The `Bool` inside a JSON boolean.
+export fn decode_bool(v: value::Value) -> Result<Bool, String>:
+    match v:
+        Bool(b): Ok(b)
+        Null: Err("expected bool, got null")
+        Number(_): Err("expected bool, got number")
+        String(_): Err("expected bool, got string")
+        Array(_): Err("expected bool, got array")
+        Object(_): Err("expected bool, got object")
+
+/// A JSON string.
+export fn encode_string(s: String) -> value::Value:
+    String(s)
+
+/// The `String` inside a JSON string.
+export fn decode_string(v: value::Value) -> Result<String, String>:
+    match v:
+        String(s): Ok(s)
+        Null: Err("expected string, got null")
+        Bool(_): Err("expected string, got bool")
+        Number(_): Err("expected string, got number")
+        Array(_): Err("expected string, got array")
+        Object(_): Err("expected string, got object")
+
+/// A JSON array of numbers, one per `Int`.
+export fn encode_int_list(items: [Int]) -> value::Value:
+    var out: [value::Value] = []
+    for item in items:
+        out = list_append_builtin(out, Number(item))
+    Array(out)
+
+/// The `[Int]` inside a JSON array whose elements are all numbers.
+export fn decode_int_list(v: value::Value) -> Result<[Int], String>:
+    match v:
+        Array(items):
+            var out: [Int] = []
+            var failed = false
+            var failure = ""
+            var i = 0
+            while i < items.length && !failed:
+                let item = items[i]
+                match item:
+                    Number(n):
+                        out = list_append_builtin(out, n)
+                    _:
+                        failed = true
+                        failure = "expected int list element at index " + "{i}" + ", got a different kind"
+                i = i + 1
+            if failed:
+                Err(failure)
+            else:
+                Ok(out)
+        Null: Err("expected array of ints, got null")
+        Bool(_): Err("expected array of ints, got bool")
+        Number(_): Err("expected array of ints, got number")
+        String(_): Err("expected array of ints, got string")
+        Object(_): Err("expected array of ints, got object")
+
+/// A tagged object for a `Result`: `{"ok":true,"value":n}` or
+/// `{"ok":false,"error":message}`.
+export fn encode_result(r: Result<Int, String>) -> value::Value:
+    match r:
+        Ok(n):
+            let flag = Field { key: "ok", value: Bool(true) }
+            let payload = Field { key: "value", value: Number(n) }
+            Object([flag, payload])
+        Err(message):
+            let flag = Field { key: "ok", value: Bool(false) }
+            let payload = Field { key: "error", value: String(message) }
+            Object([flag, payload])
+
+/// Decode a tagged result object.
+///
+/// `Ok(n)` for an ok object, and the tagged `error` message as the `Err`
+/// for a failure object - so `decode_result(encode_result(r))` reproduces
+/// `r`. A malformed object (missing or wrongly typed tag fields) returns
+/// an `Err` prefixed `malformed result object:`.
+export fn decode_result(v: value::Value) -> Result<Int, String>:
+    match v:
+        Object(fields):
+            let parts = codec_scan_result(fields)
+            codec_decode_parts(parts)
+        Null: Err("malformed result object: expected object, got null")
+        Bool(_): Err("malformed result object: expected object, got bool")
+        Number(_): Err("malformed result object: expected object, got number")
+        String(_): Err("malformed result object: expected object, got string")
+        Array(_): Err("malformed result object: expected object, got array")
+
+/// INTERNAL - collect the `ok`, `value` and `error` fields in one pass.
+export fn codec_scan_result(fields: [value::Field]) -> ResultParts:
+    var ok_seen = false
+    var ok_value = false
+    var ok_bad = false
+    var value_seen = false
+    var value_bad = false
+    var number = 0
+    var error_seen = false
+    var error_bad = false
+    var message = ""
+    for entry in fields:
+        let key = entry.key
+        let payload = entry.value
+        if key == "ok":
+            match payload:
+                Bool(b):
+                    ok_seen = true
+                    ok_value = b
+                _:
+                    ok_bad = true
+        else:
+            if key == "value":
+                match payload:
+                    Number(n):
+                        value_seen = true
+                        number = n
+                    _:
+                        value_bad = true
+            else:
+                if key == "error":
+                    match payload:
+                        String(text):
+                            error_seen = true
+                            message = text
+                        _:
+                            error_bad = true
+    let parts = ResultParts {
+        ok_seen: ok_seen,
+        ok_value: ok_value,
+        ok_bad: ok_bad,
+        value_seen: value_seen,
+        value_bad: value_bad,
+        number: number,
+        error_seen: error_seen,
+        error_bad: error_bad,
+        message: message
+    }
+    parts
+
+/// INTERNAL - decide a scanned result object.
+export fn codec_decode_parts(parts: ResultParts) -> Result<Int, String>:
+    if !parts.ok_seen:
+        if parts.ok_bad:
+            Err("malformed result object: `ok` must be a bool")
+        else:
+            Err("malformed result object: missing `ok`")
+    else:
+        if parts.ok_value:
+            if parts.value_bad:
+                Err("malformed result object: `value` must be a number")
+            else:
+                if parts.value_seen:
+                    Ok(parts.number)
+                else:
+                    Err("malformed result object: ok result is missing `value`")
+        else:
+            if parts.error_bad:
+                Err("malformed result object: `error` must be a string")
+            else:
+                if parts.error_seen:
+                    Err(parts.message)
+                else:
+                    Err("malformed result object: failure result is missing `error`")

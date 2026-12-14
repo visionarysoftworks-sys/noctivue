@@ -1,12 +1,22 @@
 //! Minimal JSON usage: parse a document, render it back, read one field and
-//! show an error with its offset.
+//! show an error with its offset. The second half tours the foundation
+//! modules: pretty printing, queries, pointers, immutable edits, canonical
+//! form, typed codecs, limits and document streams.
 //!
 //! Run from the package root: `noct run examples/minimal.nv`.
 //!
 //! Values are move-only, so each access re-parses the document.
 
+import canonical
+import codec
+import limits
+import ops
 import parse_error
 import parser
+import pointer
+import pretty
+import query
+import stream
 import value
 
 fn document() -> String:
@@ -52,3 +62,78 @@ fn main():
         Ok(_): println("unexpected success")
         Err(e):
             println("error: " + parse_error::describe(e))
+
+    // Pretty printing: same escapes, one element per line.
+    match parser::parse(document()):
+        Err(e):
+            println("unexpected parse error: " + parse_error::describe(e))
+        Ok(root):
+            match pretty::stringify_pretty(root, 2):
+                Ok(text): println("pretty:\n" + text)
+                Err(e): println("pretty error: " + e)
+
+    // Queries: object entries and their count.
+    match parser::parse(document()):
+        Err(e):
+            println("unexpected parse error: " + parse_error::describe(e))
+        Ok(root):
+            let fields = query::entries(root)
+            println("fields: {fields.length}")
+            let first = fields[0]
+            println("first key: " + first.key)
+
+    // JSON Pointer into a nested value.
+    match parser::parse(document()):
+        Err(e):
+            println("unexpected parse error: " + parse_error::describe(e))
+        Ok(root):
+            match pointer::parse_pointer("/tags/1"):
+                Err(e): println("bad pointer: " + e)
+                Ok(parts):
+                    match pointer::get_pointer(root, parts):
+                        Some(found): println("pointer /tags/1: " + value::stringify(found))
+                        None: println("pointer /tags/1: missing")
+
+    // Immutable edit: set a field, then merge and render canonically.
+    match parser::parse("\{\"a\":1\}"):
+        Err(e):
+            println("unexpected parse error: " + parse_error::describe(e))
+        Ok(root):
+            match pointer::parse_pointer("/b"):
+                Err(e): println("bad pointer: " + e)
+                Ok(parts):
+                    match ops::set_pointer(root, parts, value::number_value(2)):
+                        Ok(updated): println("set /b: " + value::stringify(updated))
+                        Err(e): println("set error: " + e)
+
+    match parser::parse(document()):
+        Err(e):
+            println("unexpected parse error: " + parse_error::describe(e))
+        Ok(root):
+            match parser::parse("\{\"version\":2,\"extra\":[1]\}"):
+                Err(e):
+                    println("unexpected parse error: " + parse_error::describe(e))
+                Ok(over):
+                    let merged = ops::merge(root, over)
+                    println("merged: " + canonical::canonical(merged))
+
+    // Typed codec: JSON array in, [Int] out.
+    match parser::parse("[1,2,3]"):
+        Err(e):
+            println("unexpected parse error: " + parse_error::describe(e))
+        Ok(root):
+            match codec::decode_int_list(root):
+                Ok(items): println("int list: {items.length} items")
+                Err(e): println("codec error: " + e)
+
+    // Resource limits: byte budget first, then nesting depth.
+    match limits::parse_limited("[1,[2]]", 64, 2):
+        Ok(_): println("limited parse: ok")
+        Err(e): println("limited parse: " + e)
+    let config = limits::defaults()
+    println("default limits: {config.max_bytes} bytes, {config.max_depth} depth")
+
+    // Document streams: whitespace-separated JSON, capped.
+    match stream::parse_many("1 2 3", 2):
+        Ok(docs): println("stream docs: {docs.length}")
+        Err(e): println("stream error: " + e)

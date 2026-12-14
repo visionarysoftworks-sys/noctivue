@@ -1,0 +1,134 @@
+//! Resource limits for parsing and inspecting JSON documents.
+//!
+//! The byte limit is checked once, up front, against the UTF-8 length of
+//! the whole input. The depth limit is enforced by a bracket scan that runs
+//! BEFORE the recursive parser, so an over-deep document is rejected
+//! without ever recursing into it. Brackets inside strings do not count.
+
+import parse_error
+import parser
+import value
+
+/// A byte budget and a nesting budget.
+export struct Limits:
+    max_bytes: Int
+    max_depth: Int
+
+/// Documented defaults: 1 MiB of input and 128 levels of nesting.
+///
+/// `max_bytes` is 1048576 (1 MiB of UTF-8 input) and `max_depth` is 128
+/// (the deepest container chain the recursive parser is trusted with).
+export fn defaults() -> Limits:
+    let result = Limits { max_bytes: 1048576, max_depth: 128 }
+    result
+
+/// Parse `text` under `max_bytes` and `max_depth`.
+///
+/// - The size limit is checked first: more bytes than `max_bytes` fails
+///   with the measured and allowed sizes at offset 0.
+/// - A negative `max_depth` is rejected as a bad limit.
+/// - Then a scan checks nesting depth, failing at the character offset of
+///   the bracket that went one level too deep.
+/// - Finally the text is parsed; a syntax error is reported with its
+///   offset, like `parser::parse`.
+export fn parse_limited(text: String, max_bytes: Int, max_depth: Int) -> Result<value::Value, String>:
+    if text.length > max_bytes:
+        Err("input exceeds max_bytes limit: " + "{text.length}" + " > " + "{max_bytes}" + " at offset 0")
+    else:
+        if max_depth < 0:
+            Err("max_depth limit must be >= 0, got " + "{max_depth}")
+        else:
+            match lim_depth_check(text, max_depth):
+                Err(e): Err(e)
+                Ok(_):
+                    match parser::parse(text):
+                        Err(e):
+                            let detail = parse_error::describe(e)
+                            Err(detail)
+                        Ok(parsed): Ok(parsed)
+
+/// INTERNAL - scan `text` for nesting deeper than `max_depth`.
+///
+/// Returns the deepest level seen (0 for a scalar) or an error naming the
+/// limit and the character offset where it was exceeded. Strings are
+/// skipped, escapes included; unbalanced closers are ignored here and left
+/// to the parser.
+export fn lim_depth_check(text: String, max_depth: Int) -> Result<Int, String>:
+    var in_string = false
+    var escaped = false
+    var depth = 0
+    var deepest = 0
+    var index = 0
+    var position = 0
+    var failed = false
+    var failure = ""
+    while position < text.length && !failed:
+        let c = text[index]
+        let width = "{c}".length
+        if in_string:
+            if escaped:
+                escaped = false
+            else:
+                if c == '\\':
+                    escaped = true
+                else:
+                    if c == '"':
+                        in_string = false
+        else:
+            if c == '"':
+                in_string = true
+            else:
+                if c == '[' || c == '{':
+                    depth = depth + 1
+                    if depth > deepest:
+                        deepest = depth
+                    if depth > max_depth:
+                        failed = true
+                        failure = "nesting depth exceeds max_depth limit: " + "{depth}" + " > " + "{max_depth}" + " at offset " + "{index}"
+                else:
+                    if c == ']' || c == '}':
+                        if depth > 0:
+                            depth = depth - 1
+        index = index + 1
+        position = position + width
+    if failed:
+        Err(failure)
+    else:
+        Ok(deepest)
+
+/// Nesting depth of a value: 0 for a scalar, 1 plus the deepest child for
+/// an array or object.
+export fn depth_of(v: value::Value) -> Int:
+    match v:
+        Array(items):
+            var deepest = 0
+            for item in items:
+                let d = depth_of(item)
+                if d > deepest:
+                    deepest = d
+            deepest + 1
+        Object(fields):
+            var deepest = 0
+            for entry in fields:
+                let d = depth_of(entry.value)
+                if d > deepest:
+                    deepest = d
+            deepest + 1
+        _: 0
+
+/// Estimated node count: every `Value` counts 1, so an array adds its
+/// items and an object adds its field values. Object keys are not `Value`
+/// nodes and are not counted.
+export fn size_of(v: value::Value) -> Int:
+    match v:
+        Array(items):
+            var total = 1
+            for item in items:
+                total = total + size_of(item)
+            total
+        Object(fields):
+            var total = 1
+            for entry in fields:
+                total = total + size_of(entry.value)
+            total
+        _: 1

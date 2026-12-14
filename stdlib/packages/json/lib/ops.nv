@@ -1,0 +1,297 @@
+//! Immutable path operations over JSON Pointer tokens: set, remove, deep
+//! merge and a small patch list.
+//!
+//! Every operation consumes its input tree - `Value` is a move-only enum -
+//! and returns a freshly built tree. Nothing is mutated in place.
+//!
+//! ## Path rules
+//!
+//! - Tokens follow RFC 6901 (see `pointer`), so an array is addressed by a
+//!   decimal index and an object by member key.
+//! - [`set_pointer`] replaces an existing member. It creates a new object
+//!   field only when the parent object already exists; a missing
+//!   intermediate parent is an error, never silently created.
+//! - Arrays are replaced by index only; a bad or out-of-range index is an
+//!   error.
+//! - [`remove_pointer`] requires the target to exist, and cannot remove
+//!   the root (a `Result<Value, String>` must still hold a value).
+
+import pointer
+import value
+
+/// One edit for [`patch`].
+///
+/// - `PatchAdd`: set the path, creating a field or appending an array
+///   element at `index == length`;
+/// - `PatchReplace`: set the path, requiring the target to exist;
+/// - `PatchRemove`: remove the path, requiring it to exist.
+export enum PatchOp:
+    PatchAdd(pointer::PointerTokens, value::Value)
+    PatchReplace(pointer::PointerTokens, value::Value)
+    PatchRemove(pointer::PointerTokens)
+
+/// Replace the value at `tokens` with `next`.
+///
+/// An empty token list replaces the whole document. Object fields are
+/// replaced in place (order kept) or appended; array elements are replaced
+/// by index. Errors name the segment that failed.
+export fn set_pointer(v: value::Value, tokens: pointer::PointerTokens, next: value::Value) -> Result<value::Value, String>:
+    let parts = pointer::segments(tokens)
+    if parts.length == 0:
+        Ok(next)
+    else:
+        ops_set_at(v, parts, 0, next, false, false)
+
+/// Remove the value at `tokens`.
+///
+/// An empty token list is an error: there is no document wrapper to remove.
+export fn remove_pointer(v: value::Value, tokens: pointer::PointerTokens) -> Result<value::Value, String>:
+    let parts = pointer::segments(tokens)
+    if parts.length == 0:
+        Err("cannot remove the root value")
+    else:
+        ops_remove_at(v, parts, 0)
+
+/// Deep merge: object fields are merged recursively, everything else is
+/// replaced by the override.
+///
+/// Field order is the base order, then new override keys in their order.
+/// When a key appears more than once in the base (possible only in a
+/// hand-built tree), only the first occurrence is merged.
+export fn merge(base: value::Value, overrides: value::Value) -> value::Value:
+    match overrides:
+        Object(over_fields):
+            match base:
+                Object(base_fields):
+                    var fields = base_fields
+                    for entry in over_fields:
+                        fields = ops_merge_field(fields, entry.key, entry.value)
+                    Object(fields)
+                _: Object(over_fields)
+        Null: Null
+        Bool(b): Bool(b)
+        Number(n): Number(n)
+        String(s): String(s)
+        Array(items): Array(items)
+
+/// Apply `ops` left to right, stopping at the first failure.
+export fn patch(v: value::Value, ops: [PatchOp]) -> Result<value::Value, String>:
+    ops_patch_from(v, ops, 0)
+
+/// INTERNAL - [`patch`] from operation `i`.
+export fn ops_patch_from(current: value::Value, ops: [PatchOp], i: Int) -> Result<value::Value, String>:
+    if i >= ops.length:
+        Ok(current)
+    else:
+        let op = ops[i]
+        match ops_apply(current, op):
+            Err(e): Err(e)
+            Ok(next): ops_patch_from(next, ops, i + 1)
+
+/// INTERNAL - run one patch operation.
+export fn ops_apply(current: value::Value, op: PatchOp) -> Result<value::Value, String>:
+    match op:
+        PatchAdd(tokens, next):
+            let parts = pointer::segments(tokens)
+            if parts.length == 0:
+                Ok(next)
+            else:
+                ops_set_at(current, parts, 0, next, false, true)
+        PatchReplace(tokens, next):
+            let parts = pointer::segments(tokens)
+            if parts.length == 0:
+                Ok(next)
+            else:
+                ops_set_at(current, parts, 0, next, true, false)
+        PatchRemove(tokens):
+            let parts = pointer::segments(tokens)
+            if parts.length == 0:
+                Err("cannot remove the root value")
+            else:
+                ops_remove_at(current, parts, 0)
+
+/// INTERNAL - set at segment `i` of `parts`.
+///
+/// `require` makes a missing final member an error; `append` lets an array
+/// index equal to the length add an element.
+export fn ops_set_at(v: value::Value, parts: [String], i: Int, next: value::Value, require: Bool, append: Bool) -> Result<value::Value, String>:
+    let token = parts[i]
+    let last = i + 1 == parts.length
+    match v:
+        Object(fields):
+            let at = ops_field_index(fields, token)
+            if last:
+                if at >= 0:
+                    let replaced = ops_replace_field(fields, at, next)
+                    Ok(Object(replaced))
+                else:
+                    if require:
+                        Err("replace target missing: object has no field `" + token + "` at segment " + "{i}")
+                    else:
+                        let entry = Field { key: token, value: next }
+                        let grown = list_append_builtin(fields, entry)
+                        Ok(Object(grown))
+            else:
+                if at < 0:
+                    Err("missing parent: object has no field `" + token + "` at segment " + "{i}")
+                else:
+                    let child = fields[at].value
+                    match ops_set_at(child, parts, i + 1, next, require, append):
+                        Err(e): Err(e)
+                        Ok(updated):
+                            let rebuilt = ops_replace_field(fields, at, updated)
+                            Ok(Object(rebuilt))
+        Array(items):
+            let index = pointer::ptr_parse_index(token)
+            if index < 0:
+                Err("bad array index `" + token + "` at segment " + "{i}")
+            else:
+                if index >= items.length:
+                    if last && append && index == items.length:
+                        let grown = list_append_builtin(items, next)
+                        Ok(Array(grown))
+                    else:
+                        Err("array index out of range: " + "{index}" + " for length " + "{items.length}" + " at segment " + "{i}")
+                else:
+                    if last:
+                        let replaced = ops_replace_item(items, index, next)
+                        Ok(Array(replaced))
+                    else:
+                        let child = items[index]
+                        match ops_set_at(child, parts, i + 1, next, require, append):
+                            Err(e): Err(e)
+                            Ok(updated):
+                                let rebuilt = ops_replace_item(items, index, updated)
+                                Ok(Array(rebuilt))
+        Null: ops_scalar_error(token, i)
+        Bool(_): ops_scalar_error(token, i)
+        Number(_): ops_scalar_error(token, i)
+        String(_): ops_scalar_error(token, i)
+
+/// INTERNAL - remove at segment `i` of `parts`.
+export fn ops_remove_at(v: value::Value, parts: [String], i: Int) -> Result<value::Value, String>:
+    let token = parts[i]
+    let last = i + 1 == parts.length
+    match v:
+        Object(fields):
+            let at = ops_field_index(fields, token)
+            if at < 0:
+                if last:
+                    Err("remove target missing: object has no field `" + token + "`")
+                else:
+                    Err("missing parent: object has no field `" + token + "` at segment " + "{i}")
+            else:
+                if last:
+                    let removed = ops_drop_field(fields, at)
+                    Ok(Object(removed))
+                else:
+                    let child = fields[at].value
+                    match ops_remove_at(child, parts, i + 1):
+                        Err(e): Err(e)
+                        Ok(updated):
+                            let rebuilt = ops_replace_field(fields, at, updated)
+                            Ok(Object(rebuilt))
+        Array(items):
+            let index = pointer::ptr_parse_index(token)
+            if index < 0:
+                Err("bad array index `" + token + "` at segment " + "{i}")
+            else:
+                if index >= items.length:
+                    Err("array index out of range: " + "{index}" + " for length " + "{items.length}" + " at segment " + "{i}")
+                else:
+                    if last:
+                        let removed = ops_drop_item(items, index)
+                        Ok(Array(removed))
+                    else:
+                        let child = items[index]
+                        match ops_remove_at(child, parts, i + 1):
+                            Err(e): Err(e)
+                            Ok(updated):
+                                let rebuilt = ops_replace_item(items, index, updated)
+                                Ok(Array(rebuilt))
+        Null: ops_scalar_error(token, i)
+        Bool(_): ops_scalar_error(token, i)
+        Number(_): ops_scalar_error(token, i)
+        String(_): ops_scalar_error(token, i)
+
+/// INTERNAL - a scalar has no children.
+export fn ops_scalar_error(token: String, i: Int) -> Result<value::Value, String>:
+    Err("cannot descend into a scalar: segment " + "{i}" + " (`" + token + "`) has no children")
+
+/// INTERNAL - first field index named `key`, or -1.
+export fn ops_field_index(fields: [value::Field], key: String) -> Int:
+    var found = 0 - 1
+    var i = 0
+    while i < fields.length && found < 0:
+        if fields[i].key == key:
+            found = i
+        i = i + 1
+    found
+
+/// INTERNAL - rebuild `fields` with element `at` replaced by `next`.
+export fn ops_replace_field(fields: [value::Field], at: Int, next: value::Value) -> [value::Field]:
+    var out: [value::Field] = []
+    var i = 0
+    while i < fields.length:
+        if i == at:
+            let key = fields[i].key
+            let entry = Field { key: key, value: next }
+            out = list_append_builtin(out, entry)
+        else:
+            out = list_append_builtin(out, fields[i])
+        i = i + 1
+    out
+
+/// INTERNAL - rebuild `fields` without element `at`.
+export fn ops_drop_field(fields: [value::Field], at: Int) -> [value::Field]:
+    var out: [value::Field] = []
+    var i = 0
+    while i < fields.length:
+        if i != at:
+            out = list_append_builtin(out, fields[i])
+        i = i + 1
+    out
+
+/// INTERNAL - rebuild `items` with element `at` replaced by `next`.
+export fn ops_replace_item(items: [value::Value], at: Int, next: value::Value) -> [value::Value]:
+    var out: [value::Value] = []
+    var i = 0
+    while i < items.length:
+        if i == at:
+            out = list_append_builtin(out, next)
+        else:
+            out = list_append_builtin(out, items[i])
+        i = i + 1
+    out
+
+/// INTERNAL - rebuild `items` without element `at`.
+export fn ops_drop_item(items: [value::Value], at: Int) -> [value::Value]:
+    var out: [value::Value] = []
+    var i = 0
+    while i < items.length:
+        if i != at:
+            out = list_append_builtin(out, items[i])
+        i = i + 1
+    out
+
+/// INTERNAL - merge one override field into `fields`.
+export fn ops_merge_field(fields: [value::Field], key: String, over: value::Value) -> [value::Field]:
+    let at = ops_field_index(fields, key)
+    if at < 0:
+        let entry = Field { key: key, value: over }
+        list_append_builtin(fields, entry)
+    else:
+        var out: [value::Field] = []
+        var i = 0
+        while i < at:
+            out = list_append_builtin(out, fields[i])
+            i = i + 1
+        let base_value = fields[at].value
+        let merged = merge(base_value, over)
+        let merged_entry = Field { key: key, value: merged }
+        out = list_append_builtin(out, merged_entry)
+        i = at + 1
+        while i < fields.length:
+            out = list_append_builtin(out, fields[i])
+            i = i + 1
+        out

@@ -2,7 +2,9 @@
 //!
 //! The contract is frozen in `docs/STDLIB_FOUNDATION.md`; the implementation
 //! lives in `value` (the tree and its operations), `parser` (text to tree)
-//! and `parse_error` (the error record), re-exported by `main`.
+//! and `parse_error` (the error record), with the foundation modules
+//! `pretty`, `query`, `pointer`, `ops`, `canonical`, `codec`, `limits` and
+//! `stream` re-exported by `main`.
 
 export fn package_name() -> String:
     "json"
@@ -10,7 +12,7 @@ export fn package_name() -> String:
 export fn package_priority() -> String:
     "P0 - Launch critical"
 
-/// Implemented primitives, in contract order.
+/// Implemented primitives, grouped by module.
 export fn capabilities() -> [String]:
     [
         "Value (null, bool, number, string, array, object)",
@@ -20,7 +22,18 @@ export fn capabilities() -> [String]:
         "get(value, key)",
         "index(value, i)",
         "ParseError \{ offset, message \}",
-        "validate(value)"
+        "validate(value)",
+        "stringify_pretty(value, indent) / roundtrip(value, indent)",
+        "query: is_null/is_bool/is_number/is_string/is_array/is_object, length, is_empty, keys, values, entries, array_items, field_count, has_key",
+        "PointerTokens / parse_pointer(text) / render_pointer(tokens)",
+        "get_pointer(value, tokens) / has_pointer(value, tokens)",
+        "set_pointer(value, tokens, next) / remove_pointer(value, tokens)",
+        "merge(base, overrides) / patch(value, ops)",
+        "canonical(value) / canonical_equals(a, b)",
+        "encode_int/decode_int, encode_bool/decode_bool, encode_string/decode_string",
+        "encode_int_list/decode_int_list, encode_result/decode_result",
+        "parse_limited(text, max_bytes, max_depth) / depth_of(value) / size_of(value) / defaults()",
+        "parse_many(text, max_documents) / count_documents(text)"
     ]
 
 export fn capability_count() -> Int:

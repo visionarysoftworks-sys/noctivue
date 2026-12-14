@@ -351,8 +351,9 @@ export fn parse_array(text: String, end: Int, start: Int) -> Result<Parsed, pars
     else:
         finish(value::array(items), i)
 
-/// INTERNAL - true when `fields` already holds `key`.
-export fn has_key(fields: [value::Field], key: String) -> Bool:
+/// INTERNAL - true when `fields` already holds `key`. Named with a prefix
+/// so it cannot collide with `query::has_key` in the flat package namespace.
+export fn object_has_key(fields: [value::Field], key: String) -> Bool:
     var found = false
     var i = 0
     while i < fields.length:
@@ -399,7 +400,7 @@ export fn parse_object(text: String, end: Int, start: Int) -> Result<Parsed, par
                                 fail_offset = e.offset
                                 fail_message = e.message
                             Ok(parsed):
-                                if has_key(fields, key):
+                                if object_has_key(fields, key):
                                     failed = true
                                     fail_offset = key_offset
                                     fail_message = "duplicate object key `" + key + "`"

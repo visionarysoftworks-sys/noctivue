@@ -1,6 +1,8 @@
-//! `json` public surface: a JSON tree, parser, renderer and accessors.
+//! `json` public surface: a JSON tree, parser, renderer and accessors,
+//! plus the stdlib JSON foundation (pretty printing, queries, pointers,
+//! path operations, canonical form, typed codecs, limits and streams).
 //!
-//! One import exposes the flat names and three namespaces:
+//! One import exposes the flat names and these namespaces:
 //!
 //! - `value` - `Value`, `Field`, the constructors (`null_value`,
 //!   `bool_value`, `number_value`, `string_value`, `array`, `object`,
@@ -8,14 +10,35 @@
 //!   `kind_name`;
 //! - `parser` - `parse`;
 //! - `parse_error` - `ParseError`, `parse_error`, `describe`;
+//! - `pretty` - `stringify_pretty`, `roundtrip`;
+//! - `query` - `is_null`/`is_bool`/`is_number`/`is_string`/`is_array`/
+//!   `is_object`, `length`, `is_empty`, `keys`, `values`, `entries`,
+//!   `array_items`, `field_count`, `has_key`;
+//! - `pointer` - `PointerTokens`, `parse_pointer`, `render_pointer`,
+//!   `get_pointer`, `has_pointer`;
+//! - `ops` - `PatchOp`, `set_pointer`, `remove_pointer`, `merge`, `patch`;
+//! - `canonical` - `canonical`, `canonical_equals`;
+//! - `codec` - the `encode_*`/`decode_*` pairs for int, bool, string,
+//!   int list and result;
+//! - `limits` - `Limits`, `parse_limited`, `depth_of`, `size_of`,
+//!   `defaults`;
+//! - `stream` - `parse_many`, `count_documents`;
 //! - `api` - package metadata and the capability list.
 //!
 //! No renderer, platform adapter, or global state lives here: every
 //! operation is a pure function of its arguments.
 
 import api
+import canonical
+import codec
+import limits
+import ops
 import parse_error
 import parser
+import pointer
+import pretty
+import query
+import stream
 import value
 
 export *

@@ -1,0 +1,145 @@
+//! Typed codecs: encode/decode pairs, wrong kinds and result tagging.
+
+import codec
+import parse_error
+import parser
+import value
+
+fn json_of(text: String) -> value::Value:
+    match parser::parse(text):
+        Err(e): panic("bad json `" + text + "`: " + parse_error::describe(e))
+        Ok(parsed): parsed
+
+fn expect_int(document: String, wanted: Int, label: String):
+    match codec::decode_int(json_of(document)):
+        Ok(n):
+            assert(n == wanted, label + ": expected " + "{wanted}" + ", got " + "{n}")
+        Err(e):
+            panic(label + ": unexpected error: " + e)
+
+fn expect_int_error(document: String, label: String):
+    match codec::decode_int(json_of(document)):
+        Ok(n): panic(label + ": expected an error, got " + "{n}")
+        Err(e): assert(e.length > 0, label + ": error has a message")
+
+fn expect_bool(document: String, wanted: Bool, label: String):
+    match codec::decode_bool(json_of(document)):
+        Ok(b):
+            assert(b == wanted, label + ": wrong bool")
+        Err(e):
+            panic(label + ": unexpected error: " + e)
+
+fn expect_bool_error(document: String, label: String):
+    match codec::decode_bool(json_of(document)):
+        Ok(b): panic(label + ": expected an error")
+        Err(e): assert(e.length > 0, label + ": error has a message")
+
+fn expect_string(document: String, wanted: String, label: String):
+    match codec::decode_string(json_of(document)):
+        Ok(s):
+            assert(s == wanted, label + ": expected `" + wanted + "`, got `" + s + "`")
+        Err(e):
+            panic(label + ": unexpected error: " + e)
+
+fn expect_string_error(document: String, label: String):
+    match codec::decode_string(json_of(document)):
+        Ok(s): panic(label + ": expected an error, got `" + s + "`")
+        Err(e): assert(e.length > 0, label + ": error has a message")
+
+fn expect_int_list(document: String, wanted: [Int], label: String):
+    match codec::decode_int_list(json_of(document)):
+        Ok(items):
+            assert(items.length == wanted.length, label + ": wrong length")
+            var i = 0
+            while i < wanted.length:
+                assert(items[i] == wanted[i], label + ": wrong element")
+                i = i + 1
+        Err(e):
+            panic(label + ": unexpected error: " + e)
+
+fn expect_int_list_error(document: String, label: String):
+    match codec::decode_int_list(json_of(document)):
+        Ok(_): panic(label + ": expected an error")
+        Err(e): assert(e.length > 0, label + ": error has a message")
+
+fn expect_result_ok(document: String, wanted: Int, label: String):
+    match codec::decode_result(json_of(document)):
+        Ok(n):
+            assert(n == wanted, label + ": expected " + "{wanted}" + ", got " + "{n}")
+        Err(e):
+            panic(label + ": unexpected error: " + e)
+
+fn expect_result_err(document: String, wanted: String, label: String):
+    match codec::decode_result(json_of(document)):
+        Ok(n): panic(label + ": expected the tagged error, got " + "{n}")
+        Err(e): assert(e == wanted, label + ": expected `" + wanted + "`, got `" + e + "`")
+
+fn expect_result_malformed(document: String, label: String):
+    match codec::decode_result(json_of(document)):
+        Ok(n): panic(label + ": expected a malformed error, got " + "{n}")
+        Err(e):
+            assert(e.length > 0, label + ": error has a message")
+
+fn main():
+    // Int.
+    let encoded_int = codec::encode_int(0 - 5)
+    assert(value::stringify(encoded_int) == "-5", "encode_int text")
+    expect_int("5", 5, "decode_int")
+    expect_int("-9223372036854775808", 0 - 9223372036854775807 - 1, "decode_int min")
+    expect_int_error("\"5\"", "decode_int on a string")
+    expect_int_error("null", "decode_int on null")
+    expect_int_error("[1]", "decode_int on an array")
+
+    // Bool.
+    let encoded_bool = codec::encode_bool(false)
+    assert(value::stringify(encoded_bool) == "false", "encode_bool text")
+    expect_bool("true", true, "decode_bool")
+    expect_bool_error("1", "decode_bool on a number")
+
+    // String.
+    let encoded_string = codec::encode_string("a\nb")
+    assert(value::stringify(encoded_string) == "\"a\\nb\"", "encode_string escapes")
+    expect_string("\"x\"", "x", "decode_string")
+    expect_string_error("1", "decode_string on a number")
+
+    // Int list.
+    let encoded_list = codec::encode_int_list([1, 2, 3])
+    assert(value::stringify(encoded_list) == "[1,2,3]", "encode_int_list text")
+    let empty_list: [Int] = []
+    let encoded_empty = codec::encode_int_list(empty_list)
+    assert(value::stringify(encoded_empty) == "[]", "encode_int_list empty")
+    expect_int_list("[1,2,3]", [1, 2, 3], "decode_int_list")
+    expect_int_list("[]", [], "decode_int_list empty")
+    expect_int_list_error("[1,\"x\"]", "decode_int_list with a string element")
+    expect_int_list_error("[true]", "decode_int_list with a bool element")
+    expect_int_list_error("1", "decode_int_list on a number")
+
+    // Result tagging.
+    let ok_value = Ok(3)
+    let encoded_ok = codec::encode_result(ok_value)
+    assert(value::stringify(encoded_ok) == "\{\"ok\":true,\"value\":3\}", "encode ok")
+    let err_value: Result<Int, String> = Err("bad")
+    let encoded_err = codec::encode_result(err_value)
+    assert(value::stringify(encoded_err) == "\{\"ok\":false,\"error\":\"bad\"\}", "encode err")
+    expect_result_ok("\{\"ok\":true,\"value\":7\}", 7, "decode ok")
+    expect_result_err("\{\"ok\":false,\"error\":\"nope\"\}", "nope", "decode err")
+
+    // Round trips reproduce the original Result.
+    let original_ok = Ok(42)
+    match codec::decode_result(codec::encode_result(original_ok)):
+        Ok(n): assert(n == 42, "round trip ok")
+        Err(e): panic("round trip ok failed: " + e)
+    let original_err: Result<Int, String> = Err("kept")
+    match codec::decode_result(codec::encode_result(original_err)):
+        Ok(n): panic("round trip err produced a number")
+        Err(e): assert(e == "kept", "round trip err keeps the message")
+
+    // Malformed tagged objects.
+    expect_result_malformed("\{\}", "missing ok")
+    expect_result_malformed("\{\"ok\":1\}", "ok is not a bool")
+    expect_result_malformed("\{\"ok\":true\}", "ok without value")
+    expect_result_malformed("\{\"ok\":true,\"value\":\"x\"\}", "ok with a string value")
+    expect_result_malformed("\{\"ok\":false\}", "failure without error")
+    expect_result_malformed("\{\"ok\":false,\"error\":1\}", "failure with a number error")
+    expect_result_malformed("[]", "result object is an array")
+    println("codec: ok")

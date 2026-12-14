@@ -1,0 +1,185 @@
+//! RFC 6901 JSON Pointer: parse, render and resolve reference tokens.
+//!
+//! A pointer is the empty string (the whole document) or a sequence of
+//! `/`-prefixed reference tokens. Inside a token, `~1` means `/` and `~0`
+//! means `~`; the escapes are decoded left to right, so `~01` is the token
+//! `~1`, not `/`.
+//!
+//! Resolution follows the RFC: an array is indexed by a decimal token with
+//! no leading zero (except `0` itself), an object is looked up by key, and
+//! any other kind has no children. A token that names a member that does
+//! not exist simply fails.
+
+import ascii
+import value
+
+/// A parsed JSON Pointer: the decoded reference tokens, in order.
+///
+/// The empty list is the whole-document pointer. The struct holds a list,
+/// so it is move-only like every value that contains one.
+export struct PointerTokens:
+    tokens: [String]
+
+/// The decoded tokens of a parsed pointer.
+export fn segments(tokens: PointerTokens) -> [String]:
+    tokens.tokens
+
+/// Parse a JSON Pointer.
+///
+/// Accepts the empty string (whole document) or text starting with `/`.
+/// Every token is decoded; a dangling `~` or a `~` followed by anything
+/// but `0`/`1` is an error naming the character offset.
+export fn parse_pointer(text: String) -> Result<PointerTokens, String>:
+    if text.length == 0:
+        let empty: [String] = []
+        let root = PointerTokens { tokens: empty }
+        Ok(root)
+    else:
+        if text[0] != '/':
+            Err("pointer must be empty or start with `/`")
+        else:
+            ptr_scan(text)
+
+/// INTERNAL - the token scanner behind [`parse_pointer`], starting after
+/// the leading `/`.
+export fn ptr_scan(text: String) -> Result<PointerTokens, String>:
+    var tokens: [String] = []
+    var current = ""
+    var index = 1
+    var position = 1
+    var failed = false
+    var failure = ""
+    while position < text.length && !failed:
+        let c = text[index]
+        let width = "{c}".length
+        if c == '/':
+            tokens = list_append_builtin(tokens, current)
+            current = ""
+            index = index + 1
+            position = position + width
+        else:
+            if c == '~':
+                if position + width >= text.length:
+                    failed = true
+                    failure = "truncated `~` escape at offset " + "{index}"
+                else:
+                    let e = text[index + 1]
+                    if e == '0':
+                        current = current + "~"
+                        index = index + 2
+                        position = position + width + "{e}".length
+                    else:
+                        if e == '1':
+                            current = current + "/"
+                            index = index + 2
+                            position = position + width + "{e}".length
+                        else:
+                            failed = true
+                            failure = "invalid `~` escape at offset " + "{index}" + ": expected `~0` or `~1`"
+            else:
+                current = current + "{c}"
+                index = index + 1
+                position = position + width
+    if failed:
+        Err(failure)
+    else:
+        let all = list_append_builtin(tokens, current)
+        let result = PointerTokens { tokens: all }
+        Ok(result)
+
+/// Render tokens back as a pointer: `/` plus each token escaped (`~` to
+/// `~0` first, then `/` to `~1`). The empty list renders as the empty
+/// string.
+export fn render_pointer(tokens: PointerTokens) -> String:
+    let parts = segments(tokens)
+    var out = ""
+    for part in parts:
+        out = out + "/" + ptr_escape_token(part)
+    out
+
+/// INTERNAL - escape one reference token.
+export fn ptr_escape_token(text: String) -> String:
+    var out = ""
+    for c in text:
+        if c == '~':
+            out = out + "~0"
+        else:
+            if c == '/':
+                out = out + "~1"
+            else:
+                out = out + "{c}"
+    out
+
+/// Value at `tokens`, or `None` when a token names a missing member or a
+/// child of a scalar. The empty token list returns the value itself.
+export fn get_pointer(value: value::Value, tokens: PointerTokens) -> Option<value::Value>:
+    let parts = segments(tokens)
+    ptr_get_at(value, parts, 0)
+
+/// INTERNAL - [`get_pointer`] from segment `i`.
+export fn ptr_get_at(value: value::Value, parts: [String], i: Int) -> Option<value::Value>:
+    if i >= parts.length:
+        Some(value)
+    else:
+        let token = parts[i]
+        match ptr_step(value, token):
+            None: None
+            Some(next): ptr_get_at(next, parts, i + 1)
+
+/// INTERNAL - one pointer step into an array (decimal index) or an object
+/// (member key). Any other kind has no children.
+export fn ptr_step(value: value::Value, token: String) -> Option<value::Value>:
+    match value:
+        Array(items):
+            let i = ptr_parse_index(token)
+            if i < 0 || i >= items.length:
+                None
+            else:
+                let item = items[i]
+                Some(item)
+        Object(fields):
+            var found: Option<value::Value> = None
+            var done = false
+            var i = 0
+            while i < fields.length && !done:
+                if fields[i].key == token:
+                    let inner = fields[i].value
+                    found = Some(inner)
+                    done = true
+                i = i + 1
+            found
+        _: None
+
+/// INTERNAL - a decimal array index, or -1 when `token` is not one.
+///
+/// Valid: digits only, no leading zero unless the token is exactly `0`,
+/// and a magnitude that fits a signed 64-bit `Int`. `-` is the RFC's
+/// append marker and is not a readable index, so it maps to -1.
+export fn ptr_parse_index(token: String) -> Int:
+    if token.length == 0:
+        0 - 1
+    else:
+        if token[0] == '0' && token.length > 1:
+            0 - 1
+        else:
+            var acc = 0
+            var bad = false
+            for c in token:
+                let d = ascii::digit_value(c)
+                if d < 0:
+                    bad = true
+                else:
+                    if acc > 922337203685477580 || acc == 922337203685477580 && d > 7:
+                        bad = true
+                    else:
+                        acc = acc * 10 + d
+            if bad:
+                0 - 1
+            else:
+                acc
+
+/// True when [`get_pointer`] resolves. Consumes the value.
+export fn has_pointer(value: value::Value, tokens: PointerTokens) -> Bool:
+    match get_pointer(value, tokens):
+        Some(_): true
+        None: false

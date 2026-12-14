@@ -1,0 +1,161 @@
+//! Path operations: set, remove, deep merge and patch lists.
+
+import ops
+import parse_error
+import parser
+import pointer
+import value
+
+fn json_of(text: String) -> value::Value:
+    match parser::parse(text):
+        Err(e): panic("bad json `" + text + "`: " + parse_error::describe(e))
+        Ok(parsed): parsed
+
+fn tokens_of(path: String) -> pointer::PointerTokens:
+    match pointer::parse_pointer(path):
+        Err(e): panic("bad pointer `" + path + "`: " + e)
+        Ok(parsed): parsed
+
+fn expect_set(document: String, path: String, next_text: String, wanted: String, label: String):
+    let root = json_of(document)
+    let next = json_of(next_text)
+    let tokens = tokens_of(path)
+    match ops::set_pointer(root, tokens, next):
+        Err(e):
+            panic(label + ": unexpected error: " + e)
+        Ok(result):
+            let rendered = value::stringify(result)
+            assert(rendered == wanted, label + ": expected `" + wanted + "`, got `" + rendered + "`")
+
+fn expect_set_error(document: String, path: String, next_text: String, label: String):
+    let root = json_of(document)
+    let next = json_of(next_text)
+    let tokens = tokens_of(path)
+    match ops::set_pointer(root, tokens, next):
+        Ok(result):
+            let rendered = value::stringify(result)
+            panic(label + ": expected an error, got `" + rendered + "`")
+        Err(e):
+            assert(e.length > 0, label + ": error has a message")
+
+fn expect_remove(document: String, path: String, wanted: String, label: String):
+    let root = json_of(document)
+    let tokens = tokens_of(path)
+    match ops::remove_pointer(root, tokens):
+        Err(e):
+            panic(label + ": unexpected error: " + e)
+        Ok(result):
+            let rendered = value::stringify(result)
+            assert(rendered == wanted, label + ": expected `" + wanted + "`, got `" + rendered + "`")
+
+fn expect_remove_error(document: String, path: String, label: String):
+    let root = json_of(document)
+    let tokens = tokens_of(path)
+    match ops::remove_pointer(root, tokens):
+        Ok(result):
+            let rendered = value::stringify(result)
+            panic(label + ": expected an error, got `" + rendered + "`")
+        Err(e):
+            assert(e.length > 0, label + ": error has a message")
+
+fn expect_merge(base_text: String, over_text: String, wanted: String, label: String):
+    let base = json_of(base_text)
+    let over = json_of(over_text)
+    let result = ops::merge(base, over)
+    let rendered = value::stringify(result)
+    assert(rendered == wanted, label + ": expected `" + wanted + "`, got `" + rendered + "`")
+
+fn expect_patch(document: String, op_list: [ops::PatchOp], wanted: String, label: String):
+    let root = json_of(document)
+    match ops::patch(root, op_list):
+        Err(e):
+            panic(label + ": unexpected error: " + e)
+        Ok(result):
+            let rendered = value::stringify(result)
+            assert(rendered == wanted, label + ": expected `" + wanted + "`, got `" + rendered + "`")
+
+fn expect_patch_error(document: String, op_list: [ops::PatchOp], label: String):
+    let root = json_of(document)
+    match ops::patch(root, op_list):
+        Ok(result):
+            let rendered = value::stringify(result)
+            panic(label + ": expected an error, got `" + rendered + "`")
+        Err(e):
+            assert(e.length > 0, label + ": error has a message")
+
+fn main():
+    let document = "\{\"a\":\{\"b\":1,\"c\":2\},\"list\":[10,20],\"s\":\"x\"\}"
+
+    // set: replace, create, array index, append field, root.
+    expect_set(document, "/a/b", "9", "\{\"a\":\{\"b\":9,\"c\":2\},\"list\":[10,20],\"s\":\"x\"\}", "set existing field")
+    expect_set(document, "/a/d", "3", "\{\"a\":\{\"b\":1,\"c\":2,\"d\":3\},\"list\":[10,20],\"s\":\"x\"\}", "set new field")
+    expect_set(document, "/list/1", "99", "\{\"a\":\{\"b\":1,\"c\":2\},\"list\":[10,99],\"s\":\"x\"\}", "set array element")
+    expect_set(document, "/new", "true", "\{\"a\":\{\"b\":1,\"c\":2\},\"list\":[10,20],\"s\":\"x\",\"new\":true\}", "append field at end")
+    expect_set(document, "", "\{\"z\":1\}", "\{\"z\":1\}", "set root replaces document")
+    expect_set("\{\}", "/a", "1", "\{\"a\":1\}", "create in empty object")
+
+    // set errors: missing parent, array range, bad index, scalar descent.
+    expect_set_error(document, "/missing/x", "1", "missing parent")
+    expect_set_error(document, "/list/5", "1", "array index out of range")
+    expect_set_error(document, "/list/x", "1", "non-numeric array index")
+    expect_set_error(document, "/list/-", "1", "dash index is not readable")
+    expect_set_error(document, "/s/0", "1", "descend into a string")
+    expect_set_error(document, "/a/b/c", "1", "descend into a number")
+
+    // remove: field, array element, nested container.
+    expect_remove(document, "/a/b", "\{\"a\":\{\"c\":2\},\"list\":[10,20],\"s\":\"x\"\}", "remove field")
+    expect_remove(document, "/list/0", "\{\"a\":\{\"b\":1,\"c\":2\},\"list\":[20],\"s\":\"x\"\}", "remove array element")
+    expect_remove(document, "/a", "\{\"list\":[10,20],\"s\":\"x\"\}", "remove nested object")
+
+    // remove errors.
+    expect_remove_error(document, "", "remove root")
+    expect_remove_error(document, "/nope", "remove missing")
+    expect_remove_error(document, "/list/9", "remove past end")
+    expect_remove_error(document, "/a/b/c", "remove under a scalar")
+
+    // merge: recursive objects, arrays replaced, scalars replaced.
+    expect_merge(
+        "\{\"a\":1,\"b\":\{\"x\":1,\"y\":2\},\"c\":[1,2]\}",
+        "\{\"b\":\{\"y\":20,\"z\":30\},\"c\":[9],\"d\":4\}",
+        "\{\"a\":1,\"b\":\{\"x\":1,\"y\":20,\"z\":30\},\"c\":[9],\"d\":4\}",
+        "deep merge")
+    expect_merge("1", "\{\"a\":1\}", "\{\"a\":1\}", "object over scalar")
+    expect_merge("\{\"a\":1\}", "2", "2", "scalar over object")
+    expect_merge("\{\"a\":1\}", "\{\}", "\{\"a\":1\}", "empty override keeps base")
+    expect_merge("\{\}", "\{\"a\":1\}", "\{\"a\":1\}", "empty base takes override")
+    expect_merge("[1]", "\{\"a\":1\}", "\{\"a\":1\}", "object over array")
+    expect_merge("\{\"a\":\{\"b\":1\}\}", "\{\"a\":\{\"c\":2\}\}", "\{\"a\":\{\"b\":1,\"c\":2\}\}", "nested merge")
+
+    // patch: a sequence applies left to right.
+    let add_e = PatchAdd(tokens_of("/a/e"), Number(5))
+    let replace_b = PatchReplace(tokens_of("/a/b"), Number(7))
+    let remove_first = PatchRemove(tokens_of("/list/0"))
+    let sequence = [add_e, replace_b, remove_first]
+    expect_patch(document, sequence, "\{\"a\":\{\"b\":7,\"c\":2,\"e\":5\},\"list\":[20],\"s\":\"x\"\}", "patch sequence")
+
+    // add replaces an existing field, and appends an array element.
+    let add_existing = PatchAdd(tokens_of("/a/b"), Number(8))
+    expect_patch(document, [add_existing], "\{\"a\":\{\"b\":8,\"c\":2\},\"list\":[10,20],\"s\":\"x\"\}", "add replaces field")
+    let add_tail = PatchAdd(tokens_of("/list/2"), Number(30))
+    expect_patch(document, [add_tail], "\{\"a\":\{\"b\":1,\"c\":2\},\"list\":[10,20,30],\"s\":\"x\"\}", "add appends array element")
+
+    // add creates a field when the parent exists.
+    let add_new = PatchAdd(tokens_of("/a/new"), Bool(true))
+    expect_patch(document, [add_new], "\{\"a\":\{\"b\":1,\"c\":2,\"new\":true\},\"list\":[10,20],\"s\":\"x\"\}", "add new field")
+
+    // replace requires the target; remove requires the target.
+    let replace_missing = PatchReplace(tokens_of("/a/missing"), Number(1))
+    expect_patch_error(document, [replace_missing], "replace missing target")
+    let remove_missing = PatchRemove(tokens_of("/a/missing"))
+    expect_patch_error(document, [remove_missing], "remove missing target")
+
+    // A failure stops the sequence.
+    let first_ok = PatchAdd(tokens_of("/a/e"), Number(5))
+    let failing = PatchRemove(tokens_of("/nope"))
+    let after_fail = PatchAdd(tokens_of("/a/f"), Number(6))
+    expect_patch_error(document, [first_ok, failing, after_fail], "patch stops at failure")
+
+    // Empty op list is the identity.
+    let no_ops: [ops::PatchOp] = []
+    expect_patch(document, no_ops, document, "empty patch")
+    println("ops: ok")

@@ -1,0 +1,61 @@
+//! Document streams: whitespace-separated JSON documents in one text.
+//!
+//! The walk reuses the parser's exported step (`parse_value` + `skip_space`),
+//! so each document follows exactly the same grammar and offset rules as a
+//! single [`parser::parse`](parser::parse) call.
+
+import ascii
+import parse_error
+import parser
+import value
+
+/// Parse up to `max_documents` documents from `text`.
+///
+/// Documents are separated by JSON whitespace only; any other text between
+/// them is a parse error with its character offset. A non-positive
+/// `max_documents` yields an empty list, and once the cap is reached the
+/// remaining text is not inspected.
+export fn parse_many(text: String, max_documents: Int) -> Result<[value::Value], String>:
+    let end = ascii::char_count(text)
+    var out: [value::Value] = []
+    var start = parser::skip_space(text, end, 0)
+    var count = 0
+    var failed = false
+    var failure = ""
+    while start < end && count < max_documents && !failed:
+        match parser::parse_value(text, end, start):
+            Err(e):
+                failed = true
+                failure = parse_error::describe(e)
+            Ok(parsed):
+                let next = parsed.next
+                out = list_append_builtin(out, parsed.value)
+                count = count + 1
+                start = parser::skip_space(text, end, next)
+    if failed:
+        Err(failure)
+    else:
+        Ok(out)
+
+/// Count the documents in `text` without keeping them.
+///
+/// Same grammar and errors as [`parse_many`], with no document cap.
+export fn count_documents(text: String) -> Result<Int, String>:
+    let end = ascii::char_count(text)
+    var start = parser::skip_space(text, end, 0)
+    var count = 0
+    var failed = false
+    var failure = ""
+    while start < end && !failed:
+        match parser::parse_value(text, end, start):
+            Err(e):
+                failed = true
+                failure = parse_error::describe(e)
+            Ok(parsed):
+                let next = parsed.next
+                count = count + 1
+                start = parser::skip_space(text, end, next)
+    if failed:
+        Err(failure)
+    else:
+        Ok(count)
