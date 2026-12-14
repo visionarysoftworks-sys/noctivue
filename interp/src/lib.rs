@@ -244,8 +244,20 @@ fn serve_one_connection(worker: Interpreter, mut conn: std::net::TcpStream, rout
     };
     for d in worker_sink.take() {
         if matches!(d.severity, Severity::Error) {
-            let code = d.code.as_deref().unwrap_or("E????");
-            eprintln!("http handler: [{code}] {}", d.message);
+            // Render through the shared docket so worker errors carry the
+            // same code/evidence/remedy information as compiler errors.
+            use compiler::diagnostics::render::{render_docket, RenderOptions, SourceView};
+            let mut one = compiler::diagnostics::DiagnosticSink::new();
+            one.emit(d);
+            eprintln!("http handler:");
+            eprint!(
+                "{}\n",
+                render_docket(
+                    one.diagnostics().first().unwrap(),
+                    &SourceView::empty(),
+                    &RenderOptions::current(),
+                )
+            );
         }
     }
     http_wire::write_bytes(&mut conn, &response_bytes);

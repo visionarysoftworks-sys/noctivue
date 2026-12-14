@@ -169,10 +169,22 @@ exactly TOOLCHAIN.md §5's "things the grammar can't" brief.
 AND the arm is not the last arm of the match. Message names the trap
 and the fix:
 
+Human output uses the shared inspection docket (the JSON schema below is
+unchanged):
+
 ```text
-warning[L-001]: `Red` here is a binding that matches everything, not a test for the `Red` variant
-  = note: arms below this one are unreachable
-  = help: match the variant with `Red():` (or `Red(x):` for payloads)
+┌─ NOCTIVUE INSPECTION DOCKET L-001 ───────────────────┐
+│ ITEM      color.nv:12:13                            │
+│ FAULT     `Red` here is a binding that matches      │
+│           everything, not a test for the `Red`      │
+│           variant                                   │
+│ EVIDENCE      Red: "north"                          │
+│               ^^^  here                             │
+│ NOTE      arms below this one are unreachable       │
+│ REMEDY    match the variant with `Red():` (or       │
+│           `Red(x):` for payloads)                   │
+│ STATUS    [ REVIEW ADVISED ]                        │
+└──────────────────────────────────────────────────────┘
 ```
 
 **Deliberately NOT warned (documented, not overlooked):**
