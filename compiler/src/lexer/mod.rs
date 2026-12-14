@@ -436,7 +436,25 @@ impl<'src, 'sink> Lexer<'src, 'sink> {
             ',' => self.push(Token::Comma, start, self.pos),
             ';' => self.push(Token::Semi, start, self.pos),
             '#' => self.push(Token::Hash, start, self.pos),
-            '@' => self.push(Token::At, start, self.pos),
+            '@' => {
+                self.push(Token::At, start, self.pos);
+                // A built-in package name is one raw word: letters, digits,
+                // `_` and `-`. Consuming it here (rather than re-entering the
+                // normal identifier rules) lets names like `async-core` or
+                // `type-names` keep their keyword words and hyphens.
+                let name_start = self.pos;
+                while let Some(c) = self.peek() {
+                    if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                        self.advance();
+                    } else {
+                        break;
+                    }
+                }
+                if self.pos > name_start {
+                    let name = self.source[name_start..self.pos].to_string();
+                    self.push(Token::Ident(name), name_start, self.pos);
+                }
+            }
             '(' => {
                 self.paren_depth += 1;
                 self.push(Token::LParen, start, self.pos);

@@ -70,6 +70,30 @@ fn builtin_import_marker() {
 }
 
 #[test]
+fn builtin_package_names_keep_hyphens_and_keyword_words() {
+    // Package names are one raw word after `@`: `async` and `type` are
+    // keywords in expression position, but not inside a built-in name.
+    assert_eq!(
+        meaningful("import @error-context"),
+        vec![Token::Import, Token::At, Token::Ident("error-context".into())]
+    );
+    assert_eq!(
+        meaningful("import @async-core"),
+        vec![Token::Import, Token::At, Token::Ident("async-core".into())]
+    );
+    assert_eq!(
+        meaningful("import @type-names::kind"),
+        vec![
+            Token::Import,
+            Token::At,
+            Token::Ident("type-names".into()),
+            Token::ColonColon,
+            Token::Ident("kind".into())
+        ]
+    );
+}
+
+#[test]
 fn all_core_keywords() {
     use Token::*;
     let pairs: &[(&str, Token)] = &[
