@@ -1,0 +1,62 @@
+//! IME composition: anchoring, preedit preview, commit, and stale rejection.
+
+import document
+import ime
+import gui_input_methods::composition as composition
+
+fn expect_session(result: Result<composition::CompositionSession, String>) -> composition::CompositionSession:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected session: {e}")
+
+fn expect_document(result: Result<document::CodeDocument, String>) -> document::CodeDocument:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected document: {e}")
+
+fn expect_preview(result: Result<String, String>) -> String:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected preview: {e}")
+
+fn main():
+    let doc = document::from_text("ab")
+    var session = expect_session(ime::ime_session(doc))
+    // The preedit is an overlay for preview.
+    session = composition::set_session_preedit(session, "にほ")
+    assert(expect_preview(ime::ime_preview(doc, session)) == "abにほ", "preview overlays the preedit")
+    assert(document::to_text(doc) == "ab", "preview does not mutate the document")
+    // Applying commits the preedit at the caret.
+    let applied = expect_document(ime::apply_ime(doc, session))
+    assert(document::to_text(applied) == "abにほ", "apply commits the preedit")
+    assert(document::caret_offset(applied) == 4, "caret follows the committed preedit")
+    // An empty preedit is a no-op.
+    let fresh = expect_session(ime::ime_session(doc))
+    let unchanged = expect_document(ime::apply_ime(doc, fresh))
+    assert(document::to_text(unchanged) == "ab", "empty preedit does not edit")
+    // A session from another text is stale.
+    let other = document::from_text("xy")
+    match ime::apply_ime(other, session):
+        Ok(_): panic("expected a stale session error")
+        Err(e): assert(e == "IME session text does not match the document", "stale text message")
+    match ime::ime_preview(other, session):
+        Ok(_): panic("expected a stale preview error")
+        Err(e): assert(e == "IME session text does not match the document", "stale preview message")
+    // A session from another caret is stale.
+    var moved_doc = document::from_text("ab")
+    match document::set_caret(moved_doc, 0, 1):
+        Ok(next):
+            moved_doc = next
+        Err(e): panic("expected caret: {e}")
+    match ime::apply_ime(moved_doc, session):
+        Ok(_): panic("expected a caret error")
+        Err(e): assert(e == "IME session caret does not match the document caret", "stale caret message")
+    // Composing over a selection is rejected.
+    var selected_doc = document::from_text("ab")
+    match document::set_selection(selected_doc, 0, 2):
+        Ok(next):
+            selected_doc = next
+        Err(e): panic("expected selection: {e}")
+    match ime::apply_ime(selected_doc, session):
+        Ok(_): panic("expected a selection error")
+        Err(e): assert(e == "IME composition requires a collapsed selection", "selection message")

@@ -1,0 +1,114 @@
+//! Plot geometry contract: area validation, extreme mapping, clamping,
+//! y inversion, and overflow safety.
+
+import axes
+import model
+import plot
+import gui_layout_constraints::arithmetic
+
+fn expect_area(value: Result<plot::PlotArea, String>) -> plot::PlotArea:
+    match value:
+        Ok(found): found
+        Err(e): panic("area: {e}")
+
+fn expect_axis(value: Result<axes::Axis, String>) -> axes::Axis:
+    match value:
+        Ok(found): found
+        Err(e): panic("axis: {e}")
+
+fn expect_int(value: Result<Int, String>, label: String) -> Int:
+    match value:
+        Ok(found): found
+        Err(e): panic("{label}: {e}")
+
+fn expect_pixel(value: Result<plot::Pixel, String>, label: String) -> plot::Pixel:
+    match value:
+        Ok(found): found
+        Err(e): panic("{label}: {e}")
+
+main():
+    // Area validation.
+    let area = expect_area(plot::plot_area(10, 20, 101, 51))
+    assert(plot::valid_plot_area(area), "valid area")
+    match plot::plot_area(0, 0, 0, 10):
+        Ok(_): panic("zero width must be rejected")
+        Err(e): assert(e == "plot area width must be positive", "zero width message")
+    match plot::plot_area(0, 0, 10, -1):
+        Ok(_): panic("negative height must be rejected")
+        Err(e): assert(e == "plot area height must be positive", "negative height message")
+    let overflowing = plot::PlotArea {
+        x: arithmetic::max_int(),
+        y: 0,
+        width: 2,
+        height: 2,
+    }
+    assert(!plot::valid_plot_area(overflowing), "overflowing area is invalid")
+    match plot::require_plot_area(overflowing):
+        Ok(_): panic("overflowing area must be rejected")
+        Err(e): assert(e.length > 0, "overflowing area message")
+
+    // Exact mapping and extremes.
+    let horizontal = expect_axis(axes::axis(0, 100, 4))
+    let vertical = expect_axis(axes::axis(0, 100, 4))
+    assert(expect_int(plot::plot_x(area, horizontal, 0), "x min") == 10, "x minimum is left")
+    assert(expect_int(plot::plot_x(area, horizontal, 50), "x mid") == 60, "x middle")
+    assert(expect_int(plot::plot_x(area, horizontal, 100), "x max") == 110, "x maximum is right")
+    assert(expect_int(plot::plot_y(area, vertical, 0), "y min") == 70, "y minimum is bottom")
+    assert(expect_int(plot::plot_y(area, vertical, 100), "y max") == 20, "y maximum is top")
+    assert(expect_int(plot::plot_y(area, vertical, 50), "y mid") == 45, "y middle")
+
+    // Clamping keeps outliers on the edge.
+    assert(expect_int(plot::plot_x(area, horizontal, -500), "x low clamp") == 10, "x clamps left")
+    assert(expect_int(plot::plot_x(area, horizontal, 500), "x high clamp") == 110, "x clamps right")
+    assert(expect_int(plot::plot_y(area, vertical, -500), "y low clamp") == 70, "y clamps bottom")
+    assert(expect_int(plot::plot_y(area, vertical, 500), "y high clamp") == 20, "y clamps top")
+
+    // A one-pixel area has exactly one coordinate pair.
+    let dot = expect_area(plot::plot_area(3, 4, 1, 1))
+    assert(expect_int(plot::plot_x(dot, horizontal, -10), "dot x") == 3, "dot x")
+    assert(expect_int(plot::plot_y(dot, vertical, 999), "dot y") == 4, "dot y")
+
+    // Negative axis values.
+    let signed = expect_axis(axes::axis(-10, 10, 4))
+    let left = expect_int(plot::plot_x(area, signed, -10), "signed min")
+    let right = expect_int(plot::plot_x(area, signed, 10), "signed max")
+    assert(left == 10, "signed minimum")
+    assert(right == 110, "signed maximum")
+
+    // Extreme but representable axis: no overflow, exact edge.
+    let floor_value = 0 - arithmetic::max_int() - 1
+    let near_min = arithmetic::checked_add(floor_value, 1000)
+    let near_top = arithmetic::checked_add(floor_value, 1100)
+    match near_min:
+        Err(e): panic("near min: {e}")
+        Ok(low):
+            match near_top:
+                Err(e): panic("near top: {e}")
+                Ok(high):
+                    let extreme = expect_axis(axes::axis(low, high, 5))
+                    assert(expect_int(plot::plot_x(area, extreme, high), "extreme max") == 110, "extreme maps right")
+                    assert(expect_int(plot::plot_x(area, extreme, low), "extreme min") == 10, "extreme maps left")
+                    let middle = low + 50
+                    let mapped = expect_int(plot::plot_x(area, extreme, middle), "extreme mid")
+                    assert(mapped > 10 && mapped < 110, "extreme middle is inside")
+
+    // Overflowing axis span is an explicit error, never a wrap.
+    let wide = axes::Axis { minimum: -100, maximum: arithmetic::max_int(), ticks: 4 }
+    match plot::plot_x(area, wide, 0):
+        Ok(_): panic("overflowing axis span must be rejected")
+        Err(e): assert(e.length > 0, "overflowing span message")
+
+    // plot_point composes both axes.
+    let corner = model::point(0, 100)
+    let pixel = expect_pixel(plot::plot_point(area, horizontal, vertical, corner), "corner")
+    assert(pixel.px == 10 && pixel.py == 20, "top-left corner")
+
+    // scale is exact and overflow-free.
+    assert(plot::scale(0, 10, 5) == 0, "scale zero")
+    assert(plot::scale(5, 10, 5) == 10, "scale full")
+    assert(plot::scale(2, 10, 4) == 5, "scale exact")
+    assert(plot::scale(3, 10, 4) == 7, "scale floors")
+    let huge = arithmetic::max_int()
+    assert(plot::scale(huge - 1, 1000, huge) == 999, "scale survives a huge span")
+    assert(plot::scale(4, -1, 10) == 0, "negative extent is empty")
+    assert(plot::scale(4, 10, 0) == 0, "zero span is empty")

@@ -1,0 +1,153 @@
+//! Adapter conformance: which capabilities a GUI adapter claims, and which
+//! required ones it is missing.
+//!
+//! A profile is plain data, so a conforming adapter (real or fake) declares its
+//! support once and a test checks it against a required list. `adapter_hooks`
+//! is the canonical vocabulary; unknown names are reported, never ignored.
+
+export struct AdapterProfile:
+    name: String
+    supports_pointer: Bool
+    supports_keyboard: Bool
+    supports_touch: Bool
+    supports_a11y: Bool
+
+/// A profile with every capability declared explicitly.
+export fn adapter_profile(
+    name: String,
+    supports_pointer: Bool,
+    supports_keyboard: Bool,
+    supports_touch: Bool,
+    supports_a11y: Bool,
+) -> AdapterProfile:
+    AdapterProfile {
+        name: name,
+        supports_pointer: supports_pointer,
+        supports_keyboard: supports_keyboard,
+        supports_touch: supports_touch,
+        supports_a11y: supports_a11y,
+    }
+
+/// A profile with nothing supported yet (add capabilities with
+/// [`with_capability`]).
+export fn empty_adapter_profile(name: String) -> AdapterProfile:
+    AdapterProfile { name: name, supports_pointer: false, supports_keyboard: false, supports_touch: false, supports_a11y: false }
+
+/// A profile that supports every capability.
+export fn full_adapter_profile(name: String) -> AdapterProfile:
+    AdapterProfile { name: name, supports_pointer: true, supports_keyboard: true, supports_touch: true, supports_a11y: true }
+
+/// The canonical capability names, in declaration order.
+export fn adapter_hooks() -> [String]:
+    ["pointer", "keyboard", "touch", "a11y"]
+
+fn known_capability(capability: String) -> Bool:
+    if capability == "pointer":
+        true
+    else:
+        if capability == "keyboard":
+            true
+        else:
+            if capability == "touch":
+                true
+            else:
+                if capability == "a11y":
+                    true
+                else:
+                    false
+
+/// Whether `profile` supports `capability`. Unknown names are errors.
+export fn capability_supported(profile: AdapterProfile, capability: String) -> Result<Bool, String>:
+    if capability == "pointer":
+        Ok(profile.supports_pointer)
+    else:
+        if capability == "keyboard":
+            Ok(profile.supports_keyboard)
+        else:
+            if capability == "touch":
+                Ok(profile.supports_touch)
+            else:
+                if capability == "a11y":
+                    Ok(profile.supports_a11y)
+                else:
+                    Err("unknown adapter capability `{capability}` (known: pointer, keyboard, touch, a11y)")
+
+/// Return a copy of `profile` with one capability set.
+export fn with_capability(profile: AdapterProfile, capability: String, supported: Bool) -> Result<AdapterProfile, String>:
+    if !known_capability(capability):
+        Err("unknown adapter capability `{capability}` (known: pointer, keyboard, touch, a11y)")
+    else:
+        var pointer = profile.supports_pointer
+        var keyboard = profile.supports_keyboard
+        var touch = profile.supports_touch
+        var a11y = profile.supports_a11y
+        if capability == "pointer":
+            pointer = supported
+        else:
+            if capability == "keyboard":
+                keyboard = supported
+            else:
+                if capability == "touch":
+                    touch = supported
+                else:
+                    a11y = supported
+        let next = AdapterProfile {
+            name: profile.name,
+            supports_pointer: pointer,
+            supports_keyboard: keyboard,
+            supports_touch: touch,
+            supports_a11y: a11y,
+        }
+        Ok(next)
+
+fn supported_at(profile: AdapterProfile, capability: String) -> Bool:
+    if capability == "pointer":
+        profile.supports_pointer
+    else:
+        if capability == "keyboard":
+            profile.supports_keyboard
+        else:
+            if capability == "touch":
+                profile.supports_touch
+            else:
+                profile.supports_a11y
+
+/// Every problem with `profile` against the `required` capabilities.
+///
+/// A missing capability is reported as one message naming the adapter and the
+/// capability; an unknown requirement is reported as its own message. An
+/// empty result means the adapter conforms to the requirement list.
+export fn conformance_check(profile: AdapterProfile, required: [String]) -> [String]:
+    var problems: [String] = []
+    for capability in required:
+        if !known_capability(capability):
+            let message = "unknown required capability `" + capability + "` (known: pointer, keyboard, touch, a11y)"
+            problems = list_append_builtin(problems, message)
+        else:
+            let supported = supported_at(profile, capability)
+            if !supported:
+                let message = "adapter `" + profile.name + "` is missing required capability `" + capability + "`"
+                problems = list_append_builtin(problems, message)
+    problems
+
+/// True when [`conformance_check`] reports nothing.
+export fn conformance_ok(profile: AdapterProfile, required: [String]) -> Bool:
+    let problems = conformance_check(profile, required)
+    problems.length == 0
+
+/// Stable description of the declared capabilities:
+/// `adapter `headless` [pointer,keyboard]`.
+export fn adapter_profile_describe(profile: AdapterProfile) -> String:
+    var supported: [String] = []
+    for capability in adapter_hooks():
+        if supported_at(profile, capability):
+            supported = list_append_builtin(supported, capability)
+    var list = ""
+    for capability in supported:
+        if list == "":
+            list = capability
+        else:
+            list = list + "," + capability
+    if list == "":
+        list = "none"
+    "adapter `" + profile.name + "` [" + list + "]"

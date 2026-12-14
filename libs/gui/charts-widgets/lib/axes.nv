@@ -1,0 +1,192 @@
+//! Chart axes: a validated integer range with a tick count, evenly spaced
+//! tick values, and a deterministic "nice" auto range.
+//!
+//! An `Axis` is pure data: `maximum` is strictly greater than `minimum` and
+//! `ticks` is a positive number of intervals, so [`axis_ticks`] returns
+//! `ticks + 1` values with both endpoints included. All arithmetic goes
+//! through the overflow-checked helpers of `gui_layout_constraints`; nothing
+//! wraps around silently.
+
+import model
+import gui_layout_constraints::arithmetic
+
+export struct Axis:
+    minimum: Int
+    maximum: Int
+    ticks: Int
+
+/// Validate a range: `maximum > minimum` and `ticks > 0`.
+export fn axis(minimum: Int, maximum: Int, ticks: Int) -> Result<Axis, String>:
+    if maximum <= minimum:
+        Err("axis maximum must be greater than minimum")
+    else:
+        if ticks <= 0:
+            Err("axis tick count must be positive")
+        else:
+            let value = Axis { minimum: minimum, maximum: maximum, ticks: ticks }
+            Ok(value)
+
+/// True for a hand-built axis that satisfies the contract.
+export fn valid_axis(value: Axis) -> Bool:
+    value.maximum > value.minimum && value.ticks > 0
+
+/// Re-validate a hand-built axis with a specific error.
+export fn require_axis(value: Axis) -> Result<Axis, String>:
+    axis(value.minimum, value.maximum, value.ticks)
+
+/// The axis width, overflow-checked.
+export fn axis_span(value: Axis) -> Result<Int, String>:
+    let checked = require_axis(value)?
+    arithmetic::checked_subtract(checked.maximum, checked.minimum)
+
+/// True when `number` lies inside the closed range.
+export fn axis_contains(value: Axis, number: Int) -> Bool:
+    number >= value.minimum && number <= value.maximum
+
+/// Clamp `number` into the closed range.
+export fn axis_clamp(value: Axis, number: Int) -> Int:
+    if number < value.minimum:
+        value.minimum
+    else:
+        if number > value.maximum:
+            value.maximum
+        else:
+            number
+
+/// Evenly spaced tick values: `ticks + 1` entries from `minimum` to
+/// `maximum`, both included. An invalid axis yields `[]`; an axis whose span
+/// overflows an `Int` (only possible when hand-built) yields the two
+/// endpoints.
+export fn axis_ticks(value: Axis) -> [Int]:
+    if !valid_axis(value):
+        []
+    else:
+        var out: [Int] = []
+        match axis_span(value):
+            Err(_): [value.minimum, value.maximum]
+            Ok(span):
+                let step = span / value.ticks
+                let remainder = span % value.ticks
+                var current = value.minimum
+                var carried = 0
+                var i = 0
+                while i < value.ticks:
+                    out = list_append_builtin(out, current)
+                    current = current + step
+                    if remainder > 0:
+                        if carried >= value.ticks - remainder:
+                            current = current + 1
+                            carried = carried - (value.ticks - remainder)
+                        else:
+                            carried = carried + remainder
+                    i = i + 1
+                out = list_append_builtin(out, value.maximum)
+                out
+
+fn min_of(values: [Int]) -> Int:
+    var low = values[0]
+    for value in values:
+        if value < low:
+            low = value
+    low
+
+fn max_of(values: [Int]) -> Int:
+    var high = values[0]
+    for value in values:
+        if value > high:
+            high = value
+    high
+
+/// Largest power of ten that is `<= value` (value > 0).
+fn magnitude(value: Int) -> Int:
+    var power = 1
+    while power <= value / 10:
+        power = power * 10
+    power
+
+/// Round `value` up to the next 1/2/5 x 10^k step.
+fn nice_step(value: Int) -> Result<Int, String>:
+    if value <= 0:
+        Ok(1)
+    else:
+        let unit = magnitude(value)
+        let double = arithmetic::checked_multiply(unit, 2)?
+        let quintuple = arithmetic::checked_multiply(unit, 5)?
+        if value <= unit:
+            Ok(unit)
+        else:
+            if value <= double:
+                Ok(double)
+            else:
+                if value <= quintuple:
+                    Ok(quintuple)
+                else:
+                    arithmetic::checked_multiply(unit, 10)
+
+fn ceil_div(value: Int, divisor: Int) -> Int:
+    let quotient = value / divisor
+    if value % divisor == 0:
+        quotient
+    else:
+        quotient + 1
+
+/// Round `value` down to a multiple of `step` (toward negative infinity).
+fn floor_to(value: Int, step: Int) -> Result<Int, String>:
+    var quotient = value / step
+    if value % step != 0 && value < 0:
+        quotient = quotient - 1
+    arithmetic::checked_multiply(quotient, step)
+
+/// A "nice" axis covering every value: the range is rounded outward to a
+/// 1/2/5 x 10^k step and spans exactly `ticks` steps (with one interval the
+/// range is the data range itself).
+///
+/// A single distinct value is padded by one on each side first, so one point
+/// still gets a readable range. Rejects an empty value list, a non-positive
+/// tick count, and ranges whose arithmetic would overflow an `Int`.
+export fn auto_axis(values: [Int], ticks: Int) -> Result<Axis, String>:
+    if values.length == 0:
+        Err("auto axis needs at least one value")
+    else:
+        if ticks <= 0:
+            Err("axis tick count must be positive")
+        else:
+            let lowest = min_of(values)
+            let highest = max_of(values)
+            var low = lowest
+            var high = highest
+            if lowest == highest:
+                low = arithmetic::checked_subtract(lowest, 1)?
+                high = arithmetic::checked_add(highest, 1)?
+            let span = arithmetic::checked_subtract(high, low)?
+            if ticks == 1:
+                let single = Axis { minimum: low, maximum: high, ticks: 1 }
+                Ok(single)
+            else:
+                let rough = ceil_div(span, ticks)
+                var step = nice_step(rough)?
+                var base = floor_to(low, step)?
+                var scaled = arithmetic::checked_multiply(step, ticks)?
+                var maximum = arithmetic::checked_add(base, scaled)?
+                // Rounding `base` down can leave the top just short of the
+                // data; a larger nice step always fixes it for ticks >= 2.
+                while maximum < high:
+                    let next = arithmetic::checked_add(step, 1)?
+                    step = nice_step(next)?
+                    base = floor_to(low, step)?
+                    scaled = arithmetic::checked_multiply(step, ticks)?
+                    maximum = arithmetic::checked_add(base, scaled)?
+                let value = Axis { minimum: base, maximum: maximum, ticks: ticks }
+                Ok(value)
+
+/// Auto range across every y value of a series set.
+export fn axis_from_series(values: model::SeriesSet, ticks: Int) -> Result<Axis, String>:
+    auto_axis(model::all_y_values(values), ticks)
+
+/// Auto range across every y value of one series.
+export fn axis_from_series_values(value: model::DataSeries, ticks: Int) -> Result<Axis, String>:
+    auto_axis(model::y_values(value), ticks)
+
+/// One-line description: `[minimum, maximum] with ticks ticks`.
+export fn describe_axis(value: Axis) -> String:
+    "[{value.minimum}, {value.maximum}] with {value.ticks} ticks"

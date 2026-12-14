@@ -1,0 +1,38 @@
+//! Package entry point: one import of `main` exposes every namespace through
+//! `export *`, so a consumer can reach modules without more head imports.
+
+import main as entry
+
+fn main():
+    let doc = entry::document::from_text("a\nb")
+    assert(entry::document::line_count(doc) == 2, "entry point exposes the document model")
+    let edited = entry::editing::insert_text(doc, "c")
+    assert(entry::document::to_text(edited) == "a\nbc", "entry point exposes editing")
+    let indented = entry::commands::indent(entry::document::from_text("x"))
+    assert(entry::document::to_text(indented) == "    x", "entry point exposes commands")
+    let commented = entry::commands::toggle_comment(entry::document::from_text("x"), "#")
+    match commented:
+        Ok(value):
+            assert(entry::document::to_text(value) == "#x", "entry point exposes comment toggling")
+        Err(e): panic("expected a comment: {e}")
+    let span = entry::syntax::syntax_span(0, 1, "text")
+    match span:
+        Ok(value):
+            assert(entry::syntax::span_length(value) == 1, "entry point exposes syntax spans")
+        Err(e): panic("expected a span: {e}")
+    let frame = entry::viewport::viewport(0, 2, 16)
+    match frame:
+        Ok(value):
+            let rows = entry::viewport::visible_window(doc, value)
+            assert(entry::viewport::visible_rows_count(rows) == 2, "entry point exposes the viewport")
+        Err(e): panic("expected a viewport: {e}")
+    let payload = entry::clipboard::copy(entry::document::select_all(doc))
+    assert(payload == "a\nb", "entry point exposes clipboard")
+    let session = entry::ime::ime_session(doc)
+    match session:
+        Ok(value):
+            let preview = entry::ime::ime_preview(doc, value)
+            match preview:
+                Ok(text): assert(text == "a\nb", "entry point exposes IME")
+                Err(e): panic("expected a preview: {e}")
+        Err(e): panic("expected a session: {e}")

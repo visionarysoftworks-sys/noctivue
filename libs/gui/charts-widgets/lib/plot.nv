@@ -1,0 +1,137 @@
+//! Deterministic plot geometry: a validated pixel area, overflow-safe data to
+//! pixel mapping, and the scale helper shared with bar marks.
+//!
+//! The y axis is inverted for screen space: the data minimum maps to the
+//! bottom row and the maximum to the top row. Values outside an axis clamp to
+//! the nearest edge instead of failing, so an outlier never disappears. Every
+//! intermediate is overflow-checked or computed without forming a product.
+
+import axes
+import model
+import gui_layout_constraints::arithmetic
+
+/// A positive rectangle in the integer pixel plane.
+export struct PlotArea:
+    x: Int
+    y: Int
+    width: Int
+    height: Int
+
+fn fits(origin: Int, extent: Int) -> Bool:
+    match arithmetic::checked_add(origin, extent):
+        Err(_): false
+        Ok(_): true
+
+/// True when the extents are positive and the far edges fit in an `Int`.
+export fn valid_plot_area(area: PlotArea) -> Bool:
+    var ok = area.width > 0
+    ok = ok && area.height > 0
+    ok = ok && fits(area.x, area.width)
+    ok = ok && fits(area.y, area.height)
+    ok
+
+/// Validate a hand-built area with a specific error.
+export fn require_plot_area(area: PlotArea) -> Result<PlotArea, String>:
+    if area.width <= 0:
+        Err("plot area width must be positive")
+    else:
+        if area.height <= 0:
+            Err("plot area height must be positive")
+        else:
+            match arithmetic::checked_add(area.x, area.width):
+                Err(e): Err(e)
+                Ok(_):
+                    match arithmetic::checked_add(area.y, area.height):
+                        Err(e): Err(e)
+                        Ok(_): Ok(area)
+
+/// Build a validated plot area.
+export fn plot_area(x: Int, y: Int, width: Int, height: Int) -> Result<PlotArea, String>:
+    let value = PlotArea { x: x, y: y, width: width, height: height }
+    require_plot_area(value)
+
+/// A pixel coordinate inside a plot area.
+export struct Pixel:
+    px: Int
+    py: Int
+
+/// One pixel coordinate.
+export fn pixel(px: Int, py: Int) -> Pixel:
+    Pixel { px: px, py: py }
+
+/// `floor(value * extent / span)` for `0 <= value <= span`, positive `extent`,
+/// computed without overflow.
+///
+/// It walks the bits of `extent` from most significant to least, keeping the
+/// running result as a quotient and a remainder modulo `span`. No intermediate
+/// product or sum exceeds the final quotient or `span`, so extreme axes still
+/// map exactly. `span <= 0`, `extent <= 0`, or `value <= 0` yield `0`, and
+/// `value >= span` yields `extent`.
+export fn scale(value: Int, extent: Int, span: Int) -> Int:
+    if span <= 0 || extent <= 0 || value <= 0:
+        0
+    else:
+        if value >= span:
+            extent
+        else:
+            var quotient = 0
+            var remainder = 0
+            var bit = 1
+            while bit <= extent / 2:
+                bit = bit * 2
+            while bit > 0:
+                var carry = 0
+                if remainder >= span - remainder:
+                    remainder = remainder - (span - remainder)
+                    carry = 1
+                else:
+                    remainder = remainder + remainder
+                quotient = quotient * 2 + carry
+                if (extent / bit) % 2 == 1:
+                    if remainder >= span - value:
+                        remainder = remainder - (span - value)
+                        quotient = quotient + 1
+                    else:
+                        remainder = remainder + value
+                bit = bit / 2
+            quotient
+
+/// Horizontal pixel for a data x value: the axis minimum maps to the left
+/// edge and the maximum to the right edge; out-of-range values clamp.
+export fn plot_x(area: PlotArea, value_axis: axes::Axis, value: Int) -> Result<Int, String>:
+    let checked = require_plot_area(area)?
+    let span = axes::axis_span(value_axis)?
+    let clamped = axes::axis_clamp(value_axis, value)
+    let offset = arithmetic::checked_subtract(clamped, value_axis.minimum)?
+    let scaled = scale(offset, checked.width, span)
+    var pixel_offset = scaled
+    if pixel_offset >= checked.width:
+        pixel_offset = checked.width - 1
+    arithmetic::checked_add(checked.x, pixel_offset)
+
+/// Vertical pixel for a data y value: the axis minimum maps to the bottom row
+/// and the maximum to the top row (screen y grows downward); out-of-range
+/// values clamp.
+export fn plot_y(area: PlotArea, value_axis: axes::Axis, value: Int) -> Result<Int, String>:
+    let checked = require_plot_area(area)?
+    let span = axes::axis_span(value_axis)?
+    let clamped = axes::axis_clamp(value_axis, value)
+    let offset = arithmetic::checked_subtract(clamped, value_axis.minimum)?
+    let scaled = scale(offset, checked.height, span)
+    var pixel_offset = scaled
+    if pixel_offset >= checked.height:
+        pixel_offset = checked.height - 1
+    let from_bottom = checked.height - 1 - pixel_offset
+    arithmetic::checked_add(checked.y, from_bottom)
+
+/// Both coordinates for one data point, clamped to the area.
+export fn plot_point(
+    area: PlotArea,
+    axis_x: axes::Axis,
+    axis_y: axes::Axis,
+    point: model::DataPoint,
+) -> Result<Pixel, String>:
+    let px = plot_x(area, axis_x, point.x)?
+    let py = plot_y(area, axis_y, point.y)?
+    let value = Pixel { px: px, py: py }
+    Ok(value)

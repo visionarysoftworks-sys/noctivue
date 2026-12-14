@@ -1,0 +1,41 @@
+//! Reactive publication of list state.
+//!
+//! The list itself stays plain data; this bridge publishes its offset and
+//! selection summary into `gui_reactive_state` observables so a surrounding app
+//! can subscribe without the list depending on a scheduler. Nothing here is
+//! global: the caller owns the observable id and the returned value.
+
+import gui_reactive_state::observable
+import gui_reactive_state::value as reactive_value
+import scrollable
+import selection
+
+/// An observable holding the current scroll offset as a number.
+export fn offset_observable(id: Int, scrollable_value: scrollable::ScrollableState) -> Result<observable::Observable, String>:
+    let initial = reactive_value::number_value(scrollable_value.offset)
+    observable::create(id, initial)
+
+/// An observable holding the selection description as text.
+export fn selection_observable(id: Int, selection_value: selection::Selection) -> Result<observable::Observable, String>:
+    let summary = selection::selection_describe(selection_value)
+    let initial = reactive_value::text_value(summary)
+    observable::create(id, initial)
+
+/// Push the current offset into an existing observable.
+export fn publish_offset(observable_value: observable::Observable, scrollable_value: scrollable::ScrollableState) -> Result<observable::Update, String>:
+    let next = reactive_value::number_value(scrollable_value.offset)
+    observable::set(observable_value, next)
+
+/// Push the current selection description into an existing observable.
+export fn publish_selection(observable_value: observable::Observable, selection_value: selection::Selection) -> Result<observable::Update, String>:
+    let summary = selection::selection_describe(selection_value)
+    let next = reactive_value::text_value(summary)
+    observable::set(observable_value, next)
+
+/// The offset carried by an update, when it holds a number.
+export fn updated_offset(update: observable::Update) -> Option<Int>:
+    observable::value_number(update.observable)
+
+/// The selection description carried by an update, when it holds text.
+export fn updated_selection(update: observable::Update) -> Option<String>:
+    observable::value_text(update.observable)

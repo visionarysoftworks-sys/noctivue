@@ -1,0 +1,79 @@
+//! Viewport virtualization: validation, bounded row windows, caret scrolling,
+//! and pixel sizing.
+
+import document
+import viewport
+import gui_typography::font
+
+fn expect_viewport(result: Result<viewport::Viewport, String>) -> viewport::Viewport:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected viewport: {e}")
+
+fn viewport_error(result: Result<viewport::Viewport, String>) -> String:
+    match result:
+        Ok(_): panic("expected a viewport error")
+        Err(e): e
+
+fn main():
+    let doc = document::from_text("a\nb\nc")
+    // Validation fails closed.
+    let good = expect_viewport(viewport::viewport(0, 10, 16))
+    assert(good.first_line == 0, "first line")
+    assert(good.visible_lines == 10, "visible lines")
+    assert(good.line_height == 16, "line height")
+    assert(viewport_error(viewport::viewport(-1, 10, 16)) == "viewport first line must not be negative: -1", "negative first line")
+    assert(viewport_error(viewport::viewport(0, -1, 16)) == "viewport visible lines must not be negative: -1", "negative capacity")
+    assert(viewport_error(viewport::viewport(0, 10, 0)) == "viewport line height must be positive: 0", "zero line height")
+    let hand_built = viewport::Viewport { first_line: 0, visible_lines: 1, line_height: 1 }
+    match viewport::validate_viewport(hand_built):
+        Ok(_): assert(true, "valid hand-built viewport")
+        Err(e): panic("expected a valid viewport: {e}")
+    // Row windows are bounded by the document.
+    let all_rows = viewport::visible_window(doc, good)
+    assert(all_rows.start == 0 && all_rows.end == 3, "all rows")
+    let mid = expect_viewport(viewport::viewport(1, 2, 16))
+    let mid_rows = viewport::visible_window(doc, mid)
+    assert(mid_rows.start == 1 && mid_rows.end == 3, "middle rows")
+    let past = expect_viewport(viewport::viewport(9, 2, 16))
+    let past_rows = viewport::visible_window(doc, past)
+    assert(past_rows.start == 2 && past_rows.end == 3, "past the end keeps the last line")
+    let empty_rows = viewport::visible_window(doc, expect_viewport(viewport::viewport(0, 0, 16)))
+    assert(empty_rows.start == 0 && empty_rows.end == 0, "zero capacity")
+    let huge_rows = viewport::visible_window(doc, expect_viewport(viewport::viewport(0, 100, 16)))
+    assert(huge_rows.end == 3, "capacity bounded by the line count")
+    assert(viewport::visible_rows_count(mid_rows) == 2, "row count")
+    assert(viewport::visible_rows_contains(mid_rows, 1), "contains first")
+    assert(!viewport::visible_rows_contains(mid_rows, 3), "end is exclusive")
+    assert(viewport::describe_rows(mid_rows) == "rows=1..3", "rows description")
+    assert(viewport::describe_viewport(good) == "first_line=0 visible=10 line_height=16", "viewport description")
+    // Scrolling moves the window just enough to include the caret.
+    let tall = document::from_text("a\nb\nc\nd\ne")
+    let small = expect_viewport(viewport::viewport(0, 2, 16))
+    let scrolled = expect_viewport(viewport::scroll_to_caret(tall, small))
+    assert(scrolled.first_line == 3, "scrolls down to the caret")
+    let scrolled_rows = viewport::visible_window(tall, scrolled)
+    assert(viewport::visible_rows_contains(scrolled_rows, 4), "caret row is visible")
+    let already = expect_viewport(viewport::scroll_to_caret(tall, expect_viewport(viewport::viewport(4, 2, 16))))
+    assert(already.first_line == 4, "a visible caret does not scroll")
+    let above = expect_viewport(viewport::scroll_to_caret(tall, expect_viewport(viewport::viewport(9, 2, 16))))
+    assert(above.first_line == 4, "an out-of-range window clamps to the caret")
+    let pinned = expect_viewport(viewport::scroll_to_caret(tall, expect_viewport(viewport::viewport(0, 0, 16))))
+    assert(pinned.first_line == 4, "zero capacity pins the caret")
+    let bad = viewport::Viewport { first_line: -1, visible_lines: 2, line_height: 16 }
+    assert(viewport_error(viewport::scroll_to_caret(tall, bad)) == "viewport first line must not be negative: -1", "scroll validates")
+    // Pixel sizing reuses the text area's whole-line math.
+    let sized = expect_viewport(viewport::viewport_for_height(0, 64, 16))
+    assert(sized.visible_lines == 4, "whole lines fit")
+    assert(viewport_error(viewport::viewport_for_height(0, -1, 16)) == "viewport height must not be negative", "negative height")
+    assert(viewport_error(viewport::viewport_for_height(0, 64, 0)) == "line height must be positive", "zero height")
+    // Typography derives the line height from a font request.
+    let request = font::default_request()
+    let typed = expect_viewport(viewport::viewport_for_font(0, 5, request))
+    assert(typed.line_height == 18, "typography line height for size 14")
+    // Pixel height saturates instead of overflowing.
+    assert(viewport::visible_height(good) == 160, "visible height")
+    let tall_frame = viewport::Viewport { first_line: 0, visible_lines: 9223372036854775807, line_height: 2 }
+    assert(viewport::visible_height(tall_frame) == 9223372036854775807, "visible height saturates")
+    let flat_frame = viewport::Viewport { first_line: 0, visible_lines: 4, line_height: 0 }
+    assert(viewport::visible_height(flat_frame) == 0, "zero line height")

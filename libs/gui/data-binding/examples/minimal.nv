@@ -1,0 +1,62 @@
+//! Minimal data-binding usage: a small form model with one-way, two-way, and
+//! one-time bindings, validation state, widget property application, an
+//! observable snapshot, and disposal.
+//!
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import binding
+import bindings
+import properties
+import sources
+import gui_reactive_state::observable
+import gui_widget_core::properties as widget_properties
+
+fn expect_bind(table: bindings::Bindings, source: String, target: String, mode: binding::BindingMode) -> bindings::Bindings:
+    match bindings::bind(table, source, target, mode):
+        Ok(next): next
+        Err(e): panic("expected bind: {e}")
+
+fn expect_set_source(table: bindings::Bindings, source: String, value: String) -> bindings::Bindings:
+    match bindings::set_source(table, source, value):
+        Ok(next): next
+        Err(e): panic("expected source update: {e}")
+
+fn main():
+    var form = bindings::empty_bindings()
+    form = expect_bind(form, "user.name", "label", binding::OneWay)
+    form = expect_bind(form, "user.age", "selected-index", binding::TwoWay)
+    form = expect_bind(form, "user.plan", "placeholder", binding::OneTime)
+
+    form = expect_set_source(form, "user.name", "Ada")
+    form = expect_set_source(form, "user.age", "36")
+    form = expect_set_source(form, "user.plan", "pro")
+    form = expect_set_source(form, "user.plan", "ignored after freeze")
+
+    let props = properties::apply_to_properties(form, widget_properties::empty_properties())
+    match widget_properties::property_text(props, widget_properties::Label):
+        Some(text): println("label: {text}")
+        None: println("label: <missing>")
+    match widget_properties::property_number(props, widget_properties::SelectedIndex):
+        Some(number): println("selected index: {number}")
+        None: println("selected index: <missing>")
+    match widget_properties::property_text(props, widget_properties::Placeholder):
+        Some(text): println("placeholder: {text}")
+        None: println("placeholder: <missing>")
+
+    println(bindings::describe(form))
+
+    // An empty model value is recorded as an error; the last good value stays.
+    form = expect_set_source(form, "user.name", "")
+    println(bindings::describe(form))
+
+    // Snapshot the two-way binding as a typed observable.
+    match sources::observable_source(form, 2, 7):
+        Ok(o):
+            let summary = observable::value_summary(o)
+            println("observable 7: {summary}")
+        Err(e):
+            println("observable failed: {e}")
+
+    // Disposal clears entries but keeps the id allocator.
+    let disposed = bindings::dispose_all(form)
+    println(bindings::describe(disposed))

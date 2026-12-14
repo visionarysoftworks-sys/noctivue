@@ -1,0 +1,72 @@
+//! Row definitions for tables and grids.
+//!
+//! A row is a non-empty id plus one cell per table column, in column order.
+//! A cell is a list of text lines (`[String]`) so a renderer can show
+//! multi-line content; [`join_lines`] flattens one to a single string with
+//! newline separators. A row cannot know the column count on its own, so shape
+//! validation takes it as a parameter ([`validate_row`]); a table validates
+//! every row against its own columns.
+
+export struct Row:
+    id: String
+    cells: [[String]]
+
+/// Build a row. The id must be non-empty; the cell count is checked against a
+/// table's columns by [`validate_row`].
+export fn row(id: String, cells: [[String]]) -> Result<Row, String>:
+    if id == "":
+        Err("row id must not be empty")
+    else:
+        Ok(Row { id: id, cells: cells })
+
+/// Number of cells (one per column).
+export fn row_cell_count(value: Row) -> Int:
+    value.cells.length
+
+/// True when the id is non-empty and the cell count matches `column_count`.
+export fn valid_row(value: Row, column_count: Int) -> Bool:
+    value.id != "" && value.cells.length == column_count
+
+/// Validate a row against a column count.
+export fn validate_row(value: Row, column_count: Int) -> Result<Row, String>:
+    let actual = value.cells.length
+    if value.id == "":
+        return Err("row id must not be empty")
+    if actual != column_count:
+        return Err("row `{value.id}` has {actual} cells but the table has {column_count} columns")
+    Ok(value)
+
+/// The text lines of the cell at `index`, with a specific error when out of
+/// bounds.
+export fn cell_lines(value: Row, index: Int) -> Result<[String], String>:
+    if index < 0 || index >= value.cells.length:
+        Err("row `{value.id}` has no cell at index {index}")
+    else:
+        Ok(value.cells[index])
+
+/// Join cell lines with a newline. An empty list is the empty string; one line
+/// is returned unchanged.
+export fn join_lines(lines: [String]) -> String:
+    var out = ""
+    var first = true
+    for line in lines:
+        if first:
+            out = line
+            first = false
+        else:
+            out = out + "\n" + line
+    out
+
+/// The joined text of the cell at `index`.
+export fn cell_text(value: Row, index: Int) -> Result<String, String>:
+    match cell_lines(value, index):
+        Err(e): Err(e)
+        Ok(lines): Ok(join_lines(lines))
+
+/// One-line preview: `id: a | b | c`.
+export fn describe_row(value: Row) -> String:
+    var out = value.id + ":"
+    for cell in value.cells:
+        let text = join_lines(cell)
+        out = out + " | " + text
+    out

@@ -1,0 +1,47 @@
+//! Projection from a widget arena to the accessibility tree.
+//!
+//! The arena stays the source of truth: this is a read-only view used by role
+//! expectations. A projection is only possible for a structurally valid arena
+//! (parents exist, ids are unique, depth is bounded), so it doubles as a
+//! structural check with a specific error message instead of a silent skip.
+
+import gui_accessibility_tree::bridge as a11y_bridge
+import gui_accessibility_tree::role as a11y_role
+import gui_accessibility_tree::tree as a11y_tree
+import gui_widget_core::composition as widget_composition
+import gui_widget_core::identity as identity
+import gui_widget_core::properties as properties
+
+/// The accessible role name for one arena record (`button`, `static-text`, ...).
+export fn accessible_role_name_of(entry: widget_composition::WidgetRecord) -> String:
+    let accessible = a11y_bridge::from_semantic(entry.role)
+    a11y_role::role_name(accessible)
+
+/// Project every widget into an accessibility node, in pre-order.
+///
+/// `Name` and `Value` properties become the accessible name and value; widget
+/// flags become the exposed states. The root must be inserted first, which
+/// pre-order guarantees. Returns the first structural problem with the arena.
+export fn project_arena(arena: widget_composition::WidgetArena) -> Result<a11y_tree::AccessibilityTree, String>:
+    var current = a11y_tree::empty_tree()
+    for id in widget_composition::preorder(arena):
+        match widget_composition::record(arena, id):
+            None:
+                let key = identity::id_key(id)
+                return Err("widget `{key}` disappeared during projection")
+            Some(entry):
+                let key = identity::id_key(entry.id)
+                let name = text_of(entry.properties, properties::Name)
+                let value = text_of(entry.properties, properties::Value)
+                let projected = a11y_bridge::project_node(entry.id, entry.role, name, value, entry.flags)
+                match a11y_tree::insert(current, projected):
+                    Err(message):
+                        return Err("cannot project widget `{key}`: " + message)
+                    Ok(next):
+                        current = next
+    Ok(current)
+
+fn text_of(props: [properties::Property], key: properties::PropertyKey) -> String:
+    match properties::property_text(props, key):
+        Some(text): text
+        None: ""

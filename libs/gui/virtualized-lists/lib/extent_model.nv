@@ -1,0 +1,281 @@
+//! Item extents: how tall each item is and where it starts.
+//!
+//! One value covers both common shapes:
+//!
+//! - **uniform**: `extents` is empty; every item is `item_extent` tall.
+//! - **variable**: `extents` holds one non-negative extent per item and
+//!   `item_extent` is zero. The item count is `extents.length`.
+//!
+//! `gap` is the space between adjacent items. Offsets are computed on the
+//! stride grid (extent plus gap) with overflow-checked arithmetic from
+//! `gui_layout_constraints`, so a huge model returns an error instead of
+//! wrapping. A uniform model is count-agnostic: it can describe any number of
+//! items, and callers clamp it against a source count when they need to.
+
+import gui_layout_constraints::arithmetic
+
+/// How item extents are measured along the scroll axis. See the module notes
+/// for the uniform/variable invariant.
+export struct ExtentModel:
+    item_extent: Int
+    gap: Int
+    extents: [Int]
+
+/// A uniform model: every item is `item_extent` tall, separated by `gap`.
+export fn extent_model(item_extent: Int, gap: Int) -> Result<ExtentModel, String>:
+    let model = ExtentModel { item_extent: item_extent, gap: gap, extents: [] }
+    validate_extent_model(model)
+
+/// A variable model: one extent per item, separated by `gap`.
+export fn variable_extent_model(extents: [Int], gap: Int) -> Result<ExtentModel, String>:
+    let model = ExtentModel { item_extent: 0, gap: gap, extents: extents }
+    validate_extent_model(model)
+
+/// Re-check a hand-built model: non-negative extents and gap, and no ambiguous
+/// mix of a per-item list with a non-zero uniform extent.
+export fn validate_extent_model(model: ExtentModel) -> Result<ExtentModel, String>:
+    if model.item_extent < 0:
+        Err("item extent must be non-negative")
+    else:
+        if model.gap < 0:
+            Err("extent gap must be non-negative")
+        else:
+            var negative = false
+            for extent in model.extents:
+                if extent < 0:
+                    negative = true
+            if negative:
+                Err("item extents must be non-negative")
+            else:
+                if model.extents.length > 0 && model.item_extent != 0:
+                    Err("a variable extent model must use item extent 0")
+                else:
+                    Ok(model)
+
+/// Whether the model describes every item with one extent.
+export fn model_is_uniform(model: ExtentModel) -> Bool:
+    model.extents.length == 0
+
+/// Distance between the leading edge of one item and the next, for a uniform
+/// model. Fails when extent plus gap overflows.
+fn uniform_stride(model: ExtentModel) -> Result<Int, String>:
+    arithmetic::checked_add(model.item_extent, model.gap)
+
+/// Prefix offsets on the stride grid: entry `i` is the offset of item `i`, so
+/// the list has `extents.length + 1` entries and the last one is the offset
+/// just past the final item's trailing gap.
+fn prefix_offsets(extents: [Int], gap: Int) -> Result<[Int], String>:
+    var offsets: [Int] = [0]
+    var total = 0
+    var failed = false
+    var message = ""
+    for extent in extents:
+        if failed:
+            offsets = list_append_builtin(offsets, 0)
+        else:
+            match arithmetic::checked_add(extent, gap):
+                Err(problem):
+                    failed = true
+                    message = problem
+                    offsets = list_append_builtin(offsets, 0)
+                Ok(stride):
+                    match arithmetic::checked_add(total, stride):
+                        Err(problem):
+                            failed = true
+                            message = problem
+                            offsets = list_append_builtin(offsets, 0)
+                        Ok(next):
+                            total = next
+                            offsets = list_append_builtin(offsets, total)
+    if failed:
+        Err(message)
+    else:
+        Ok(offsets)
+
+/// Extent of one item. A uniform model accepts any non-negative index; a
+/// variable model requires an index inside its list.
+export fn extent_at(model: ExtentModel, index: Int) -> Result<Int, String>:
+    match validate_extent_model(model):
+        Err(problem): Err(problem)
+        Ok(valid):
+            if index < 0:
+                Err("item index must be non-negative")
+            else:
+                if valid.extents.length == 0:
+                    Ok(valid.item_extent)
+                else:
+                    if index >= valid.extents.length:
+                        Err("item index is outside the extent model")
+                    else:
+                        Ok(valid.extents[index])
+
+fn prefix_sum(extents: [Int], limit: Int) -> Result<Int, String>:
+    var total = 0
+    var i = 0
+    var failed = false
+    var message = ""
+    while i < limit && !failed:
+        match arithmetic::checked_add(total, extents[i]):
+            Err(problem):
+                failed = true
+                message = problem
+            Ok(next):
+                total = next
+        i = i + 1
+    if failed:
+        Err(message)
+    else:
+        Ok(total)
+
+/// Offset from the content origin to the leading edge of item `index`, on the
+/// stride grid. For a variable model `index` may equal the item count to ask
+/// for the end offset; the real content extent subtracts the trailing gap (see
+/// `content_extent`). Uniform models accept any non-negative index.
+export fn offset_of(model: ExtentModel, index: Int) -> Result<Int, String>:
+    match validate_extent_model(model):
+        Err(problem): Err(problem)
+        Ok(valid):
+            if index < 0:
+                Err("item index must be non-negative")
+            else:
+                if valid.extents.length == 0:
+                    match uniform_stride(valid):
+                        Err(problem): Err(problem)
+                        Ok(stride): arithmetic::checked_multiply(index, stride)
+                else:
+                    if index > valid.extents.length:
+                        Err("item index is outside the extent model")
+                    else:
+                        let gaps = valid.gap
+                        let extents = valid.extents
+                        match prefix_sum(extents, index):
+                            Err(problem): Err(problem)
+                            Ok(items):
+                                match arithmetic::checked_multiply(index, gaps):
+                                    Err(problem): Err(problem)
+                                    Ok(spacing):
+                                        arithmetic::checked_add(items, spacing)
+
+/// Total content extent for `count` items. A variable model requires the count
+/// to match its extent list; a uniform model accepts any non-negative count.
+/// The trailing gap after the last item is not part of the content.
+export fn content_extent(model: ExtentModel, count: Int) -> Result<Int, String>:
+    match validate_extent_model(model):
+        Err(problem): Err(problem)
+        Ok(valid):
+            if count < 0:
+                Err("item count must be non-negative")
+            else:
+                if valid.extents.length > 0 && count != valid.extents.length:
+                    Err("item count must match the variable extent count")
+                else:
+                    if count == 0:
+                        Ok(0)
+                    else:
+                        match offset_of(valid, count):
+                            Err(problem): Err(problem)
+                            Ok(grid_end):
+                                arithmetic::checked_subtract(grid_end, valid.gap)
+
+/// First item that is not entirely before `position`: the item containing the
+/// position, or the next item when the position falls in a gap. Returns the
+/// item count when the position is past the end of a variable model; a uniform
+/// model is unbounded.
+export fn index_at_offset(model: ExtentModel, position: Int) -> Result<Int, String>:
+    if position < 0:
+        Err("offset must be non-negative")
+    else:
+        match validate_extent_model(model):
+            Err(problem): Err(problem)
+            Ok(valid):
+                if valid.extents.length == 0:
+                    match uniform_stride(valid):
+                        Err(problem): Err(problem)
+                        Ok(stride):
+                            if stride <= 0:
+                                Ok(0)
+                            else:
+                                if position < valid.item_extent:
+                                    Ok(0)
+                                else:
+                                    Ok((position - valid.item_extent) / stride + 1)
+                else:
+                    let gap = valid.gap
+                    let extents = valid.extents
+                    match prefix_offsets(extents, gap):
+                        Err(problem): Err(problem)
+                        Ok(offsets):
+                            let count = extents.length
+                            var low = 0
+                            var high = count
+                            while low < high:
+                                let mid = (low + high) / 2
+                                let end = offsets[mid + 1] - gap
+                                if end > position:
+                                    high = mid
+                                else:
+                                    low = mid + 1
+                            Ok(low)
+
+/// First item whose leading edge is at or after `position`. This is the
+/// half-open end of a visible range: an item starting exactly at the viewport
+/// end is not visible. Clamped to the item count for a variable model; a
+/// uniform model is unbounded.
+export fn first_index_at_or_after(model: ExtentModel, position: Int) -> Result<Int, String>:
+    if position < 0:
+        Err("offset must be non-negative")
+    else:
+        match validate_extent_model(model):
+            Err(problem): Err(problem)
+            Ok(valid):
+                if valid.extents.length == 0:
+                    match uniform_stride(valid):
+                        Err(problem): Err(problem)
+                        Ok(stride):
+                            if stride <= 0:
+                                Ok(0)
+                            else:
+                                let quotient = position / stride
+                                let remainder = position % stride
+                                if remainder == 0:
+                                    Ok(quotient)
+                                else:
+                                    Ok(quotient + 1)
+                else:
+                    let gap = valid.gap
+                    let extents = valid.extents
+                    match prefix_offsets(extents, gap):
+                        Err(problem): Err(problem)
+                        Ok(offsets):
+                            let count = extents.length
+                            var low = 0
+                            var high = count + 1
+                            while low < high:
+                                let mid = (low + high) / 2
+                                if offsets[mid] >= position:
+                                    high = mid
+                                else:
+                                    low = mid + 1
+                            if low > count:
+                                Ok(count)
+                            else:
+                                Ok(low)
+
+fn join_extents(extents: [Int]) -> String:
+    var text = ""
+    var first = true
+    for extent in extents:
+        if first:
+            text = "{extent}"
+            first = false
+        else:
+            text = text + "," + "{extent}"
+    text
+
+/// Stable, field-complete description for logs and exact test assertions.
+export fn extent_describe(model: ExtentModel) -> String:
+    if model.extents.length == 0:
+        "uniform(extent={model.item_extent},gap={model.gap})"
+    else:
+        let joined = join_extents(model.extents)
+        "variable(count={model.extents.length},gap={model.gap},extents=[{joined}])"

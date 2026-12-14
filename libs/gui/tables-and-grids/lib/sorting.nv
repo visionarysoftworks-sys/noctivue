@@ -1,0 +1,97 @@
+//! Sorting a table by one column.
+//!
+//! Rows compare by their cell text with the language's `String` order:
+//! case-sensitive lexicographic UTF-8 code unit order, where a proper prefix
+//! sorts before the longer string. The sort is stable: rows with equal cell
+//! text keep their previous relative order.
+//!
+//! [`sort_by`] toggles direction when the key is already sorted and starts
+//! ascending for a new key. [`sort_rows_with`] is the non-toggling primitive
+//! used by editing operations that must preserve the current direction.
+
+import table
+import row
+
+/// Three-way comparison of two cell strings: -1, 0, or 1.
+export fn compare_cell_values(a: String, b: String) -> Int:
+    if a == b:
+        0
+    else:
+        if a < b:
+            0 - 1
+        else:
+            1
+
+// Stable insertion sort. Equal cells keep their input order because a new row
+// is only placed before an existing one on a strict comparison.
+fn sorted_rows(entries: [row::Row], column_index: Int, ascending: Bool) -> [row::Row]:
+    var out: [row::Row] = []
+    for entry in entries:
+        let entry_value = row::join_lines(entry.cells[column_index])
+        var placed: [row::Row] = []
+        var inserted = false
+        for existing in out:
+            if !inserted:
+                let existing_value = row::join_lines(existing.cells[column_index])
+                let order = compare_cell_values(entry_value, existing_value)
+                var goes_before = false
+                if ascending:
+                    goes_before = order < 0
+                else:
+                    goes_before = order > 0
+                if goes_before:
+                    placed = list_append_builtin(placed, entry)
+                    inserted = true
+            placed = list_append_builtin(placed, existing)
+        if !inserted:
+            placed = list_append_builtin(placed, entry)
+        out = placed
+    out
+
+/// Stable-sort the rows by `key` with exactly `ascending`, keeping the
+/// selection and active row. The key must name a sortable column.
+export fn sort_rows_with(value: Table, key: String, ascending: Bool) -> Result<Table, String>:
+    match table::validate_table(value):
+        Err(e): Err(e)
+        Ok(checked): sort_valid(checked, key, ascending)
+
+fn sort_valid(value: Table, key: String, ascending: Bool) -> Result<Table, String>:
+    let index = table::column_index(value, key)
+    if index < 0:
+        return Err("unknown sort column `{key}`")
+    let sort_column = value.columns[index]
+    if !sort_column.sortable:
+        return Err("column `{key}` is not sortable")
+    let entries = sorted_rows(value.rows, index, ascending)
+    let sorted = Table {
+        columns: value.columns,
+        rows: entries,
+        sort_key: key,
+        sort_ascending: ascending,
+        selection: value.selection,
+        active: value.active,
+    }
+    table::validate_table(sorted)
+
+/// Sort by `key`, toggling direction when it is already the sort key and
+/// starting ascending otherwise. Unknown and non-sortable keys are rejected.
+export fn sort_by(value: Table, key: String) -> Result<Table, String>:
+    var ascending = true
+    if value.sort_key == key:
+        ascending = !value.sort_ascending
+    sort_rows_with(value, key, ascending)
+
+/// Drop the sort key and direction. The current row order is kept.
+export fn clear_sort(value: Table) -> Table:
+    Table {
+        columns: value.columns,
+        rows: value.rows,
+        sort_key: "",
+        sort_ascending: true,
+        selection: value.selection,
+        active: value.active,
+    }
+
+/// True when the table is sorted by `key` in the requested direction.
+export fn is_sorted_by(value: Table, key: String, ascending: Bool) -> Bool:
+    value.sort_key == key && value.sort_ascending == ascending

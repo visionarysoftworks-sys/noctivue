@@ -1,0 +1,89 @@
+//! Accessibility contract: table, column header, and row nodes.
+
+import accessible
+import align
+import column
+import gui_accessibility_tree::node
+import gui_accessibility_tree::role
+import gui_widget_core::identity
+import row
+import selection
+import table
+
+fn col(key: String) -> column::Column:
+    match column::column(key, key, 10, true, align::Left):
+        Ok(value): value
+        Err(e): panic("column: {e}")
+
+fn entry(id: String, values: [String]) -> row::Row:
+    var cells: [[String]] = []
+    for text in values:
+        let lines: [String] = [text]
+        cells = list_append_builtin(cells, lines)
+    match row::row(id, cells):
+        Ok(value): value
+        Err(e): panic("row: {e}")
+
+fn expect_table(result: Result<table::Table, String>) -> table::Table:
+    match result:
+        Ok(value): value
+        Err(e): panic("table: {e}")
+
+fn expect_node(result: Result<node::AccessibleNode, String>) -> node::AccessibleNode:
+    match result:
+        Ok(value): value
+        Err(e): panic("node: {e}")
+
+fn sample() -> table::Table:
+    let columns: [column::Column] = [col("name"), col("size")]
+    let rows: [row::Row] = [entry("a", ["apple", "3"]), entry("b", ["pear", "5"]), entry("c", ["plum", "7"])]
+    expect_table(table::table_with_rows(columns, rows))
+
+fn main():
+    let value = sample()
+    let id = identity::root_id()
+    let selected = expect_table(selection::select(value, "b"))
+
+    // The table node carries the table role, a stable name, and the shape.
+    let entry_node = expect_node(accessible::to_accessible_node(selected, id, "b"))
+    assert(entry_node.role == role::RoleTable, "table role")
+    assert(node::accessible_name(entry_node) == "Table", "table name")
+    assert(entry_node.value == "2 columns x 3 rows", "table shape value")
+    assert(entry_node.states.enabled, "table enabled")
+    assert(entry_node.states.focusable, "table focusable")
+    assert(entry_node.states.focused, "active row focuses the table")
+    assert(entry_node.states.selected, "selected row marks the table")
+    assert(!entry_node.states.expanded, "unsorted table is not expanded")
+    let plain = expect_node(accessible::to_accessible_node(value, id, ""))
+    assert(!plain.states.focused, "no active row means not focused")
+    assert(!plain.states.selected, "no selection")
+
+    match accessible::to_accessible_node(value, id, "ghost"):
+        Ok(_): panic("unknown row must fail")
+        Err(e): assert(e == "unknown row `ghost`", "unknown row message: {e}")
+
+    // A column header is named by its title.
+    let header = expect_node(accessible::column_accessible_node(value, id, "size"))
+    assert(header.role == role::RoleColumnHeader, "column header role")
+    assert(node::accessible_name(header) == "size", "column header name")
+    assert(header.states.focusable, "column header focusable")
+    match accessible::column_accessible_node(value, id, "ghost"):
+        Ok(_): panic("unknown column must fail")
+        Err(e): assert(e.length > 0, "unknown column message")
+
+    // A row node is named by its first non-empty cell and exposes the id.
+    let row_node = expect_node(accessible::row_accessible_node(selected, id, "b"))
+    assert(row_node.role == role::RoleListItem, "row role")
+    assert(node::accessible_name(row_node) == "pear", "row name from first cell")
+    assert(row_node.value == "b", "row value is the id")
+    assert(row_node.states.selected, "row selected")
+    assert(row_node.states.focused, "row active")
+
+    // An all-blank row falls back to `row <id>`.
+    let blank = entry("blank", ["", ""])
+    let with_blank = expect_table(table::table_with_rows([col("name"), col("size")], [blank]))
+    let blank_node = expect_node(accessible::row_accessible_node(with_blank, id, "blank"))
+    assert(node::accessible_name(blank_node) == "row blank", "blank row fallback")
+    match accessible::row_accessible_node(value, id, "ghost"):
+        Ok(_): panic("unknown row node must fail")
+        Err(e): assert(e.length > 0, "unknown row node message")

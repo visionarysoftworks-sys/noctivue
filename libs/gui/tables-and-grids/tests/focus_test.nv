@@ -1,0 +1,81 @@
+//! Focus integration contract: rows as ring candidates.
+
+import align
+import column
+import focus
+import gui_focus_management::ring
+import gui_widget_core::identity
+import row
+import table
+
+fn col(key: String) -> column::Column:
+    match column::column(key, key, 10, true, align::Left):
+        Ok(value): value
+        Err(e): panic("column: {e}")
+
+fn entry(id: String, values: [String]) -> row::Row:
+    var cells: [[String]] = []
+    for text in values:
+        let lines: [String] = [text]
+        cells = list_append_builtin(cells, lines)
+    match row::row(id, cells):
+        Ok(value): value
+        Err(e): panic("row: {e}")
+
+fn expect_table(result: Result<table::Table, String>) -> table::Table:
+    match result:
+        Ok(value): value
+        Err(e): panic("table: {e}")
+
+fn expect_id(result: Result<identity::WidgetId, String>) -> identity::WidgetId:
+    match result:
+        Ok(value): value
+        Err(e): panic("id: {e}")
+
+fn expect_ring(result: Result<ring::FocusRing, String>) -> ring::FocusRing:
+    match result:
+        Ok(value): value
+        Err(e): panic("ring: {e}")
+
+fn sample() -> table::Table:
+    let columns: [column::Column] = [col("name")]
+    let rows: [row::Row] = [entry("a", ["apple"]), entry("b", ["pear"]), entry("c", ["plum"])]
+    expect_table(table::table_with_rows(columns, rows))
+
+fn main():
+    let value = sample()
+    let table_id = identity::root_id()
+
+    let second = expect_id(focus::row_widget_id(table_id, 1))
+    assert(identity::id_key(second) == "/1", "row widget id is a child slot")
+    match focus::row_widget_id(table_id, 0 - 1):
+        Ok(_): panic("negative slot must fail")
+        Err(e): assert(e.length > 0, "negative slot message")
+
+    // The ring covers every row in order and starts with nothing focused.
+    let ring_value = expect_ring(focus::table_focus_ring(table_id, value))
+    assert(ring::ring_count(ring_value) == 3, "ring count")
+    match ring::ring_current(ring_value):
+        Some(_): panic("fresh ring has no current row")
+        None: assert(true, "fresh ring is empty")
+    match focus::focused_row_id(value, ring_value):
+        Ok(_): panic("empty ring must fail")
+        Err(e): assert(e.length > 0, "empty ring message")
+
+    // A ring index maps back to the row at that position.
+    let ids = ring::ring_order(ring_value)
+    let moved = ring::FocusRing { order: ids, index: 1 }
+    match focus::focused_row_id(value, moved):
+        Ok(row_id): assert(row_id == "b", "focused row id")
+        Err(e): panic("focused row: {e}")
+
+    // An index past the table is rejected, not clamped.
+    let out_of_range = ring::FocusRing { order: ring::ring_order(moved), index: 99 }
+    match focus::focused_row_id(value, out_of_range):
+        Ok(_): panic("out-of-range ring must fail")
+        Err(e): assert(e.length > 0, "out-of-range message")
+
+    // An empty table has an empty (but valid) ring.
+    let no_rows = expect_table(table::empty_table([col("name")]))
+    let empty_ring = expect_ring(focus::table_focus_ring(table_id, no_rows))
+    assert(ring::ring_count(empty_ring) == 0, "empty ring count")

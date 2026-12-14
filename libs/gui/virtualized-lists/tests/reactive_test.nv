@@ -1,0 +1,65 @@
+//! Reactive publication: offset and selection observables.
+
+import gui_reactive_state::observable
+import item_source
+import reactive
+import scrollable
+import selection
+
+fn expect_observable(result: Result<observable::Observable, String>) -> observable::Observable:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected observable: {e}")
+
+fn expect_update(result: Result<observable::Update, String>) -> observable::Update:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected update: {e}")
+
+fn expect_source(result: Result<item_source::ItemSource, String>) -> item_source::ItemSource:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected source: {e}")
+
+fn expect_selection(result: Result<selection::Selection, String>) -> selection::Selection:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected selection: {e}")
+
+fn expect_scroll(result: Result<scrollable::ScrollableState, String>) -> scrollable::ScrollableState:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected scroll state: {e}")
+
+main():
+    let state = expect_scroll(scrollable::scrollable_state(100, 30))
+
+    let published = expect_observable(reactive::offset_observable(1, state))
+    assert(observable::version(published) == 0, "new observable at version 0")
+    assert(observable::value_kind(published) == "number", "offset holds a number")
+    assert(observable::value_summary(published) == "number:0", "initial offset summary")
+
+    let moved = scrollable::scroll_by(state, 25)
+    let update = expect_update(reactive::publish_offset(published, moved))
+    match reactive::updated_offset(update):
+        Some(offset): assert(offset == 25, "updated offset")
+        None: panic("offset update must carry a number")
+    match update.change:
+        Some(change): assert(change.version == 1, "offset change version")
+        None: panic("a real move must produce a change")
+
+    let unchanged = expect_update(reactive::publish_offset(update.observable, moved))
+    match unchanged.change:
+        Some(_): panic("an equal offset must not produce a change")
+        None: assert(true, "equal offset is quiet")
+
+    // Selection publication.
+    let empty = selection::empty_selection()
+    let watching = expect_observable(reactive::selection_observable(2, empty))
+    assert(observable::value_kind(watching) == "text", "selection holds text")
+    let source = expect_source(item_source::source_from_keys(["a", "b"]))
+    let one = expect_selection(selection::select(source, empty, 1))
+    let changed = expect_update(reactive::publish_selection(watching, one))
+    match reactive::updated_selection(changed):
+        Some(text): assert(text == "selected=[1] anchor=1 active=1 keys=[b]", "updated selection text")
+        None: panic("selection update must carry text")

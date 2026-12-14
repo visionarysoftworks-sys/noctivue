@@ -1,0 +1,168 @@
+//! Document model: construction, offset round-trips, validation, and repair.
+
+import document
+
+fn sample() -> document::CodeDocument:
+    document::from_text("alpha\nbeta\ngamma")
+
+fn expect_document(result: Result<document::CodeDocument, String>) -> document::CodeDocument:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected document: {e}")
+
+fn expect_position(result: Result<document::Position, String>) -> document::Position:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected position: {e}")
+
+fn expect_offset(result: Result<Int, String>) -> Int:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected offset: {e}")
+
+fn offset_error(result: Result<Int, String>) -> String:
+    match result:
+        Ok(_): panic("expected an offset error")
+        Err(e): e
+
+fn position_error(result: Result<document::Position, String>) -> String:
+    match result:
+        Ok(_): panic("expected a position error")
+        Err(e): e
+
+fn main():
+    // The empty document is one empty line at the origin.
+    let empty = document::empty_document()
+    assert(document::line_count(empty) == 1, "empty document has one line")
+    assert(document::to_text(empty) == "", "empty document text")
+    assert(document::total_length(empty) == 0, "empty document length")
+    assert(document::caret_offset(empty) == 0, "empty document caret")
+    assert(!document::has_selection(empty), "empty document has no selection")
+    // Construction and rendering round-trip.
+    let value = "alpha\nbeta\ngamma"
+    let doc = sample()
+    assert(document::to_text(doc) == value, "text round trip")
+    assert(document::line_count(doc) == 3, "line count")
+    assert(document::line_length(doc, 0) == 5, "line length")
+    assert(document::line_length(doc, 9) == 0, "out of range line length")
+    assert(document::line_text(doc, 1) == "beta", "line text")
+    assert(document::line_text(doc, -1) == "", "negative line text")
+    assert(document::line_start(doc, 2) == 11, "line start")
+    assert(document::line_end(doc, 1) == 10, "line end")
+    assert(document::total_length(doc) == 16, "total length")
+    // from_text normalizes platform line endings.
+    let crlf = document::from_text("a\r\nb\rc")
+    assert(document::to_text(crlf) == "a\nb\nc", "normalizes line endings")
+    // The caret starts at the end of the seeded value.
+    assert(document::caret_offset(doc) == 16, "caret at the end")
+    let caret = document::caret_position(doc)
+    assert(caret.line == 2 && caret.column == 5, "caret position")
+    // Every offset round-trips through position_of and offset_of.
+    var offset = 0
+    let total = document::total_length(doc)
+    while offset <= total:
+        let position = expect_position(document::position_of(doc, offset))
+        let back = expect_offset(document::offset_of(doc, position.line, position.column))
+        assert(back == offset, "offset round trip")
+        offset = offset + 1
+    // Named lines.
+    let second = document::line_at(doc, 1)
+    match second:
+        Ok(entry):
+            assert(entry.number == 1, "line number")
+            assert(entry.text == "beta", "line entry text")
+        Err(e): panic("expected line: {e}")
+    match document::line_at(doc, -1):
+        Ok(_): panic("expected a line error")
+        Err(e): assert(e == "line index must not be negative: -1", "line error")
+    // Invalid positions fail closed with a named message.
+    assert(offset_error(document::offset_of(doc, -1, 0)) == "line must not be negative: -1", "negative line")
+    assert(offset_error(document::offset_of(doc, 3, 0)) == "line 3 is outside 0..3", "line out of range")
+    assert(offset_error(document::offset_of(doc, 0, -1)) == "column must not be negative: -1", "negative column")
+    assert(offset_error(document::offset_of(doc, 0, 6)) == "column 6 exceeds the length 5 of line 0", "column out of range")
+    assert(position_error(document::position_of(doc, -1)) == "offset must not be negative: -1", "negative offset")
+    assert(position_error(document::position_of(doc, 17)) == "offset 17 exceeds the document length 16", "offset out of range")
+    // A hand-built document is re-checked, then explicitly repaired.
+    let broken = broken_document()
+    match document::validate(broken):
+        Ok(_): panic("expected an invalid document")
+        Err(e): assert(e == "caret line must lie on a line of the document", "validation message")
+    let repaired = document::normalized(broken)
+    assert(repaired.caret_line == 0, "repaired caret line")
+    assert(repaired.caret_column == 1, "repaired caret column")
+    assert(repaired.selection_start == 1, "repaired selection start")
+    assert(repaired.selection_end == 1, "repaired selection end")
+    // Embedded line breaks are split by the repair, not accepted by validate.
+    let embedded = embedded_break()
+    match document::validate(embedded):
+        Ok(_): panic("expected an invalid line")
+        Err(e): assert(e == "document lines must not contain line breaks or carriage returns", "embedded break message")
+    let split = document::normalized(embedded)
+    assert(document::line_count(split) == 2, "repair splits embedded breaks")
+    assert(document::line_text(split, 1) == "b", "repair keeps the second part")
+    // A valid document validates to itself.
+    match document::validate(doc):
+        Ok(checked): assert(document::to_text(checked) == value, "valid document")
+        Err(e): panic("expected a valid document: {e}")
+    // Caret and selection setters validate their arguments.
+    let origin = expect_document(document::set_caret(doc, 0, 0))
+    assert(document::caret_offset(origin) == 0, "set caret")
+    assert(!document::has_selection(origin), "set caret collapses")
+    match document::set_caret(doc, 3, 0):
+        Ok(_): panic("expected a caret error")
+        Err(_): assert(true, "caret line rejected")
+    let selected = expect_document(document::set_selection(doc, 0, 5))
+    assert(document::selection_text(selected) == "alpha", "selection text")
+    assert(document::caret_offset(selected) == 5, "selection caret at end")
+    match document::set_selection(doc, 5, 2):
+        Ok(_): panic("expected an inverted selection error")
+        Err(_): assert(true, "inverted selection rejected")
+    match document::set_selection(doc, 0, 17):
+        Ok(_): panic("expected a selection bound error")
+        Err(_): assert(true, "past-end selection rejected")
+    // Select all covers the whole text.
+    let all = document::select_all(doc)
+    assert(document::has_selection(all), "select all selects")
+    assert(document::selection_text(all) == value, "select all text")
+    // Whole-line ranges: an end at column zero excludes its line.
+    let range = document::selection_line_range(expect_document(document::set_selection(doc, 0, 11)))
+    assert(range.first == 0, "range first")
+    assert(range.last == 1, "range last excludes the line at column zero")
+    assert(document::line_range_count(range) == 2, "range count")
+    let line_zero_range = document::selection_line_range(expect_document(document::set_selection(doc, 0, 6)))
+    assert(line_zero_range.last == 0, "a selection ending after one newline covers one line")
+    let caret_line = document::selection_line_range(origin)
+    assert(caret_line.first == 0 && caret_line.last == 0, "collapsed range is the caret line")
+    // Replacing the text clamps the caret and selection into it.
+    let replaced = document::set_document_text(doc, "x")
+    assert(document::to_text(replaced) == "x", "replaced text")
+    assert(document::caret_offset(replaced) == 1, "caret clamped to the new text")
+    assert(replaced.selection_end == 1, "selection clamped to the new text")
+    // Stable descriptions.
+    let short = document::from_text("a\nb")
+    assert(document::describe(short) == "lines=2 caret=1:1 selection=3..3 text(\"a\\nb\")", "describe")
+    assert(document::to_accessible_text(short) == "a\nb\n[caret 2:2 of 2 lines, no selection]", "accessible text")
+    let accessible_selected = document::to_accessible_text(document::select_all(short))
+    assert(accessible_selected == "a\nb\n[caret 2:2 of 2 lines, selection 3 characters]", "accessible selection")
+    let accessible_one = document::to_accessible_text(expect_document(document::set_selection(short, 0, 1)))
+    assert(accessible_one == "a\nb\n[caret 1:2 of 2 lines, selection 1 character]", "accessible singular selection")
+
+fn broken_document() -> document::CodeDocument:
+    let lines: [String] = ["a"]
+    document::CodeDocument {
+        lines: lines,
+        caret_line: 4,
+        caret_column: 9,
+        selection_start: 5,
+        selection_end: 2,
+    }
+
+fn embedded_break() -> document::CodeDocument:
+    let lines: [String] = ["a\nb"]
+    document::CodeDocument {
+        lines: lines,
+        caret_line: 0,
+        caret_column: 0,
+        selection_start: 0,
+        selection_end: 0,
+    }

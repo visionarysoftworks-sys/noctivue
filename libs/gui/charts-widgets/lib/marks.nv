@@ -1,0 +1,110 @@
+//! Bar and line marks: deterministic rectangles in a category band and
+//! polyline segments through plotted points.
+//!
+//! Marks are pure geometry. They never draw; a renderer takes the returned
+//! cells and segments and decides how to paint them.
+
+import axes
+import model
+import plot
+import gui_layout_constraints::arithmetic
+
+/// An axis-aligned rectangle for one mark.
+export struct Cell:
+    x: Int
+    y: Int
+    width: Int
+    height: Int
+
+/// One mark rectangle.
+export fn cell(x: Int, y: Int, width: Int, height: Int) -> Cell:
+    Cell { x: x, y: y, width: width, height: height }
+
+/// The rectangle for bar `index` of `total` in a category band.
+///
+/// Bands tile the area exactly:
+/// `[area.x + scale(index, width, total), area.x + scale(index + 1, width, total))`,
+/// so integer remainders go to the earlier bands and the sum of widths equals
+/// the area width. Vertically the bar spans from the zero baseline (clamped
+/// into the axis) to the value (clamped too): a negative value grows downward
+/// and the result always has a non-negative height. A zero value is a flat
+/// cell on the baseline.
+export fn bar_rect(
+    area: plot::PlotArea,
+    value_axis: axes::Axis,
+    index: Int,
+    total: Int,
+    value: Int,
+) -> Result<Cell, String>:
+    if total <= 0:
+        Err("bar total must be positive")
+    else:
+        if index < 0:
+            Err("bar index must be non-negative")
+        else:
+            if index >= total:
+                Err("bar index must be less than the bar total")
+            else:
+                let checked = plot::require_plot_area(area)?
+                let checked_axis = axes::require_axis(value_axis)?
+                let left_offset = plot::scale(index, checked.width, total)
+                let right_offset = plot::scale(index + 1, checked.width, total)
+                let left = arithmetic::checked_add(checked.x, left_offset)?
+                let band_width = right_offset - left_offset
+                let baseline = axes::axis_clamp(checked_axis, 0)
+                let value_y = plot::plot_y(checked, checked_axis, value)?
+                let baseline_y = plot::plot_y(checked, checked_axis, baseline)?
+                var mark_y = value_y
+                var mark_height = baseline_y - value_y
+                if baseline_y < value_y:
+                    mark_y = baseline_y
+                    mark_height = value_y - baseline_y
+                let result = Cell {
+                    x: left,
+                    y: mark_y,
+                    width: band_width,
+                    height: mark_height,
+                }
+                Ok(result)
+
+/// One line segment between consecutive plotted points.
+export struct Segment:
+    x1: Int
+    y1: Int
+    x2: Int
+    y2: Int
+
+/// One line segment.
+export fn segment(x1: Int, y1: Int, x2: Int, y2: Int) -> Segment:
+    Segment { x1: x1, y1: y1, x2: x2, y2: y2 }
+
+/// Consecutive-point segments of a line series, in point order.
+///
+/// A single point yields no segments (nothing to connect); every endpoint is
+/// plotted and clamped, and the area and both axes are validated even when the
+/// series has one point.
+export fn line_segments(
+    area: plot::PlotArea,
+    axis_x: axes::Axis,
+    axis_y: axes::Axis,
+    series: model::DataSeries,
+) -> Result<[Segment], String>:
+    let checked = plot::require_plot_area(area)?
+    let checked_x = axes::require_axis(axis_x)?
+    let checked_y = axes::require_axis(axis_y)?
+    var out: [Segment] = []
+    var i = 1
+    while i < series.points.length:
+        let previous = series.points[i - 1]
+        let current = series.points[i]
+        let first = plot::plot_point(checked, checked_x, checked_y, previous)?
+        let second = plot::plot_point(checked, checked_x, checked_y, current)?
+        let mark = Segment {
+            x1: first.px,
+            y1: first.py,
+            x2: second.px,
+            y2: second.py,
+        }
+        out = list_append_builtin(out, mark)
+        i = i + 1
+    Ok(out)

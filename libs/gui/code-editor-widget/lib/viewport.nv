@@ -1,0 +1,150 @@
+//! Viewport virtualization over a code document.
+//!
+//! `Viewport` is a renderer's window: the first visible line, how many whole
+//! lines fit, and the line height in logical units. [`visible_window`] turns it
+//! into a bounded half-open row range so a renderer realizes only those lines,
+//! and [`scroll_to_caret`] moves the window just enough to keep the caret
+//! visible.
+//!
+//! `gui_virtualized_lists` is the future home of this window math. It is not a
+//! dependency of this package yet, so the bounded window is implemented here;
+//! [`visible_window`] and [`scroll_to_caret`] are the seam that package can
+//! replace later without changing this package's contract.
+
+import document
+import gui_text_area::scrolling as area_scrolling
+import gui_typography::font as font
+import gui_typography::metrics as metrics
+
+/// A validated editor viewport.
+export struct Viewport:
+    first_line: Int
+    visible_lines: Int
+    line_height: Int
+
+/// A bounded half-open range of visible line numbers: `[start, end)`.
+export struct VisibleRows:
+    start: Int
+    end: Int
+
+/// A validated viewport: a non-negative first line, a non-negative line
+/// capacity, and a positive line height.
+export fn viewport(first_line: Int, visible_lines: Int, line_height: Int) -> Result<Viewport, String>:
+    if first_line < 0:
+        Err("viewport first line must not be negative: {first_line}")
+    else:
+        if visible_lines < 0:
+            Err("viewport visible lines must not be negative: {visible_lines}")
+        else:
+            if line_height <= 0:
+                Err("viewport line height must be positive: {line_height}")
+            else:
+                let frame = Viewport { first_line: first_line, visible_lines: visible_lines, line_height: line_height }
+                Ok(frame)
+
+/// Re-check a hand-built viewport.
+export fn validate_viewport(frame: Viewport) -> Result<Viewport, String>:
+    viewport(frame.first_line, frame.visible_lines, frame.line_height)
+
+/// A viewport sized from a pixel height using the text area's whole-line math,
+/// so both widgets agree on how many lines fit.
+export fn viewport_for_height(first_line: Int, viewport_height: Int, line_height: Int) -> Result<Viewport, String>:
+    match area_scrolling::visible_lines(viewport_height, line_height):
+        Err(error): Err(error)
+        Ok(capacity): viewport(first_line, capacity, line_height)
+
+/// A viewport whose line height is the typography estimate for `request`.
+export fn viewport_for_font(first_line: Int, visible_lines: Int, request: font::FontRequest) -> Result<Viewport, String>:
+    let height = metrics::line_height(request)
+    viewport(first_line, visible_lines, height)
+
+/// The bounded row window a viewport realizes. `first_line` is clamped onto a
+/// real line, a negative capacity is treated as zero, and `end` never exceeds
+/// the line count. A viewport past the end keeps the last line visible.
+export fn visible_window(current: document::CodeDocument, frame: Viewport) -> VisibleRows:
+    let count = current.lines.length
+    if count <= 0:
+        VisibleRows { start: 0, end: 0 }
+    else:
+        var start = frame.first_line
+        if start < 0:
+            start = 0
+        if start > count - 1:
+            start = count - 1
+        var capacity = frame.visible_lines
+        if capacity < 0:
+            capacity = 0
+        var end = count
+        if capacity < count - start:
+            end = start + capacity
+        let rows = VisibleRows { start: start, end: end }
+        rows
+
+/// Number of rows in a window (`end - start`).
+export fn visible_rows_count(rows: VisibleRows) -> Int:
+    if rows.end < rows.start:
+        0
+    else:
+        rows.end - rows.start
+
+/// Whether `line` is inside the window.
+export fn visible_rows_contains(rows: VisibleRows, line: Int) -> Bool:
+    line >= rows.start && line < rows.end
+
+/// Stable one-line description: `rows=0..40`.
+export fn describe_rows(rows: VisibleRows) -> String:
+    "rows={rows.start}..{rows.end}"
+
+/// Stable one-line description:
+/// `first_line=0 visible=40 line_height=16`.
+export fn describe_viewport(frame: Viewport) -> String:
+    "first_line={frame.first_line} visible={frame.visible_lines} line_height={frame.line_height}"
+
+/// Move the window just enough that the caret line is visible, keeping the
+/// capacity and line height. The viewport must be valid; the first line is
+/// clamped into the document afterwards. A zero capacity pins the window to the
+/// caret line.
+export fn scroll_to_caret(current: document::CodeDocument, frame: Viewport) -> Result<Viewport, String>:
+    let validated = validate_viewport(frame)?
+    let count = current.lines.length
+    if count <= 0:
+        Ok(validated)
+    else:
+        var caret_line = current.caret_line
+        if caret_line < 0:
+            caret_line = 0
+        if caret_line > count - 1:
+            caret_line = count - 1
+        var first = validated.first_line
+        if first > count - 1:
+            first = count - 1
+        let capacity = validated.visible_lines
+        if capacity <= 0:
+            first = caret_line
+        else:
+            if caret_line < first:
+                first = caret_line
+            else:
+                let distance = caret_line - first
+                if distance >= capacity:
+                    first = caret_line - capacity + 1
+        if first < 0:
+            first = 0
+        if first > count - 1:
+            first = count - 1
+        let next = Viewport { first_line: first, visible_lines: capacity, line_height: validated.line_height }
+        Ok(next)
+
+/// Pixel height of the window (`visible_lines * line_height`), saturated at the
+/// largest `Int` instead of overflowing.
+export fn visible_height(frame: Viewport) -> Int:
+    let lines = frame.visible_lines
+    let height = frame.line_height
+    if lines <= 0 || height <= 0:
+        0
+    else:
+        let limit = 9223372036854775807
+        if lines > limit / height:
+            limit
+        else:
+            lines * height

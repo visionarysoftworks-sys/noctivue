@@ -1,0 +1,82 @@
+//! Grid integration contract: column tracks, grid specs, and placement.
+
+import align
+import column
+import grid
+import gui_layout_grid::spec
+import gui_layout_grid::tracks
+import row
+import table
+
+fn col(key: String, width: Int) -> column::Column:
+    match column::column(key, key, width, true, align::Left):
+        Ok(value): value
+        Err(e): panic("column: {e}")
+
+fn entry(id: String, values: [String]) -> row::Row:
+    var cells: [[String]] = []
+    for text in values:
+        let lines: [String] = [text]
+        cells = list_append_builtin(cells, lines)
+    match row::row(id, cells):
+        Ok(value): value
+        Err(e): panic("row: {e}")
+
+fn expect_table(result: Result<table::Table, String>) -> table::Table:
+    match result:
+        Ok(value): value
+        Err(e): panic("table: {e}")
+
+fn expect_tracks(result: Result<[tracks::Track], String>) -> [tracks::Track]:
+    match result:
+        Ok(value): value
+        Err(e): panic("tracks: {e}")
+
+fn expect_spec(result: Result<spec::GridSpec, String>) -> spec::GridSpec:
+    match result:
+        Ok(value): value
+        Err(e): panic("spec: {e}")
+
+fn expect_placement(result: Result<spec::Placement, String>) -> spec::Placement:
+    match result:
+        Ok(value): value
+        Err(e): panic("placement: {e}")
+
+fn sample() -> table::Table:
+    let columns: [column::Column] = [col("name", 10), col("size", 6)]
+    let rows: [row::Row] = [entry("a", ["apple", "3"]), entry("b", ["pear", "5"])]
+    expect_table(table::table_with_rows(columns, rows))
+
+fn main():
+    let value = sample()
+
+    // One fixed track per column, in column order.
+    let track_list = expect_tracks(grid::column_tracks(value))
+    assert(track_list.length == 2, "two tracks")
+    assert(tracks::track_kind_name(track_list[0]) == "fixed", "fixed track")
+    assert(tracks::fixed_extents(track_list)[0] == 10, "first track width")
+    assert(tracks::fixed_extents(track_list)[1] == 6, "second track width")
+
+    // The grid spec mirrors the columns and one auto row per table row.
+    let spec_value = expect_spec(grid::table_grid_spec(value))
+    assert(spec::valid_spec(spec_value), "valid spec")
+    assert(spec_value.columns.length == 2, "spec columns")
+    assert(spec_value.rows.length == 2, "spec rows")
+    assert(spec_value.column_gap == 0, "no column gap")
+    assert(spec_value.row_gap == 0, "no row gap")
+
+    // A table with no rows cannot become a grid.
+    let no_rows = expect_table(table::empty_table([col("name", 10)]))
+    match grid::table_grid_spec(no_rows):
+        Ok(_): panic("empty table grid must fail")
+        Err(e): assert(e.length > 0, "empty table message")
+
+    // Placement is a plain 1x1 address.
+    let placement = expect_placement(grid::cell_placement(1, 0))
+    assert(placement.row == 1, "placement row")
+    assert(placement.column == 0, "placement column")
+    assert(placement.row_span == 1, "placement row span")
+    assert(placement.column_span == 1, "placement column span")
+    match grid::cell_placement(0 - 1, 0):
+        Ok(_): panic("negative placement must fail")
+        Err(e): assert(e.length > 0, "negative placement message")

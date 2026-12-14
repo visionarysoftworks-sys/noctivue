@@ -1,0 +1,49 @@
+//! Summary contract: exact accessible text, plural wording, and developer
+//! descriptions.
+
+import model
+import summary
+
+fn expect_series(value: Result<model::DataSeries, String>, label: String) -> model::DataSeries:
+    match value:
+        Ok(found): found
+        Err(e): panic("{label}: {e}")
+
+fn expect_set(value: Result<model::SeriesSet, String>) -> model::SeriesSet:
+    match value:
+        Ok(found): found
+        Err(e): panic("set: {e}")
+
+main():
+    // One series with negative and positive values.
+    let p1 = model::point(0, -2)
+    let p2 = model::point(1, 10)
+    let p3 = model::point(2, 4)
+    let revenue = expect_series(model::series("revenue", [p1, p2, p3]), "revenue")
+    let revenue_text = summary::series_summary(revenue)
+    assert(revenue_text == "revenue: 3 points, min -2, max 10, last 4", "series summary text")
+
+    // Single point uses singular wording.
+    let one = expect_series(model::series("one", [model::point(7, 5)]), "one")
+    let one_text = summary::series_summary(one)
+    assert(one_text == "one: 1 point, min 5, max 5, last 5", "single point summary")
+
+    // Whole-set summary joins clauses in series order.
+    let set = expect_set(model::series_set([revenue, one]))
+    let set_text = summary::data_summary(set)
+    let expected = "Chart with 2 series: revenue: 3 points, min -2, max 10, last 4; one: 1 point, min 5, max 5, last 5"
+    assert(set_text == expected, "data summary text")
+
+    // Singular series count.
+    let solo = expect_set(model::series_set([one]))
+    let solo_text = summary::data_summary(solo)
+    assert(solo_text == "Chart with 1 series: one: 1 point, min 5, max 5, last 5", "singular series summary")
+
+    // Developer description.
+    let described = summary::describe(set)
+    assert(described == "2 series, 4 points: revenue [3], one [1]", "describe text")
+    assert(summary::describe_point(p1) == "(0, -2)", "point description")
+
+    // A hand-built empty series is described, not crashed on.
+    let empty = model::DataSeries { name: "empty", points: [] }
+    assert(summary::series_summary(empty) == "empty: no points", "empty series summary")

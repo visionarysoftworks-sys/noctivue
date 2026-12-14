@@ -1,0 +1,77 @@
+//! Formatting marks for rich text.
+//!
+//! A mark is a named character style that a [`Run`](run::Run) carries. Marks are
+//! stored in runs as their canonical lowercase names so a document value is
+//! plain data that survives serialization; [`Mark`] is the typed view used by
+//! commands such as [`toggle_mark`](editing::toggle_mark).
+//!
+//! The canonical order is `bold`, `italic`, `underline`, `code`. Produced mark
+//! lists always follow it, which makes document values and descriptions
+//! deterministic.
+//!
+//! Unit variants are declared `Name()` and used bare, per the language rules.
+
+/// One formatting mark.
+export enum Mark:
+    Bold()
+    Italic()
+    Underline()
+    Code()
+
+/// Canonical lowercase name: `bold`, `italic`, `underline`, or `code`.
+export fn mark_name(value: Mark) -> String:
+    match value:
+        Bold: "bold"
+        Italic: "italic"
+        Underline: "underline"
+        Code: "code"
+
+/// Parse a canonical mark name. Unknown names are rejected with the list of
+/// valid ones.
+export fn mark_from_name(name: String) -> Result<Mark, String>:
+    if name == "bold":
+        Ok(Bold)
+    else:
+        if name == "italic":
+            Ok(Italic)
+        else:
+            if name == "underline":
+                Ok(Underline)
+            else:
+                if name == "code":
+                    Ok(Code)
+                else:
+                    Err("unknown mark `{name}`; expected bold, italic, underline, or code")
+
+/// Whether `name` is one of the four known mark names.
+export fn mark_known(name: String) -> Bool:
+    if name == "bold":
+        true
+    else:
+        if name == "italic":
+            true
+        else:
+            if name == "underline":
+                true
+            else:
+                name == "code"
+
+/// Position of a mark name in canonical order (unknown names sort last).
+export fn mark_order(name: String) -> Int:
+    if name == "bold":
+        0
+    else:
+        if name == "italic":
+            1
+        else:
+            if name == "underline":
+                2
+            else:
+                if name == "code":
+                    3
+                else:
+                    99
+
+/// Whether two marks are the same variant.
+export fn mark_eq(a: Mark, b: Mark) -> Bool:
+    mark_name(a) == mark_name(b)

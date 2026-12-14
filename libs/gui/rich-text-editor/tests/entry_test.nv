@@ -1,0 +1,28 @@
+//! Package entry point: one import of `main` exposes every namespace through
+//! `export *`, so a consumer can reach modules without more head imports.
+
+import main as entry
+
+fn main():
+    let doc = entry::document::document_from_text("ab")
+    assert(entry::document::plain_text(doc) == "ab", "document namespace")
+    match entry::selection::select_all(doc):
+        Ok(selected):
+            assert(entry::clipboard::copy_selection(selected) == "ab", "clipboard namespace")
+            assert(entry::selection::has_selection(selected), "selection namespace")
+        Err(e): panic("expected a selection: {e}")
+    match entry::editing::insert_text(doc, "X"):
+        Ok(next):
+            assert(entry::style::styled_runs_text(entry::style::style_runs(next)) == "abX", "style namespace")
+            assert(entry::access::accessible_value(next) == "abX", "access namespace")
+        Err(e): panic("expected an insert: {e}")
+    match entry::editing::marks_at(doc, 1):
+        Ok(marks): assert(entry::run::marks_key(marks) == "", "run namespace")
+        Err(e): panic("expected marks: {e}")
+    assert(entry::paragraph::paragraph_text(entry::paragraph::empty_paragraph()) == "", "paragraph namespace")
+    match entry::mark::mark_from_name("code"):
+        Ok(code): assert(entry::mark::mark_name(code) == "code", "mark namespace")
+        Err(e): panic("expected a mark: {e}")
+    match entry::ime::document_ime_session(doc):
+        Ok(session): assert(session.text == "ab", "ime namespace")
+        Err(e): panic("expected a session: {e}")

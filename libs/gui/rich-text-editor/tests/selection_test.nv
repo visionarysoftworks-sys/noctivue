@@ -1,0 +1,71 @@
+//! Selection: caret movement, selection setting, ranges, and line queries.
+
+import document
+import selection
+import run
+import paragraph
+
+fn text(value: String) -> document::Document:
+    document::document_from_text(value)
+
+fn expect_document(result: Result<document::Document, String>) -> document::Document:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected a document: {e}")
+
+fn expect_document_error(result: Result<document::Document, String>) -> String:
+    match result:
+        Ok(_): panic("expected an error")
+        Err(e): e
+
+fn expect_text(result: Result<String, String>) -> String:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected text: {e}")
+
+fn expect_text_error(result: Result<String, String>) -> String:
+    match result:
+        Ok(_): panic("expected an error")
+        Err(e): e
+
+fn main():
+    let base = text("ab\ncd")
+    assert(!selection::has_selection(base), "no selection initially")
+    let selected = expect_document(selection::set_selection(base, 1, 4))
+    assert(selection::has_selection(selected), "selection active")
+    assert(selected.caret == 4, "caret at the end edge")
+    let moved = expect_document(selection::move_caret(selected, 2))
+    assert(!selection::has_selection(moved), "move collapses")
+    assert(moved.caret == 2, "caret moved")
+    let all = expect_document(selection::select_all(base))
+    assert(all.selection_start == 0, "select all start")
+    assert(all.selection_end == 5, "select all end")
+    assert(all.caret == 5, "select all caret")
+    // Ranges cross the paragraph break.
+    assert(expect_text(selection::plain_text_range(base, 1, 4)) == "b\nc", "range text")
+    assert(expect_text(selection::plain_text_range(base, 0, 0)) == "", "empty range")
+    assert(expect_text_error(selection::plain_text_range(base, -1, 2)) == "range start must not be negative", "negative range")
+    assert(expect_text_error(selection::plain_text_range(base, 3, 2)) == "range end must not precede its start", "inverted range")
+    assert(expect_text_error(selection::plain_text_range(base, 0, 6)) == "range end must not exceed the document text", "range past end")
+    // Selection errors are specific.
+    assert(expect_document_error(selection::set_selection(base, -1, 2)) == "selection start must not be negative", "negative selection")
+    assert(expect_document_error(selection::set_selection(base, 3, 2)) == "selection end must not precede its start", "inverted selection")
+    assert(expect_document_error(selection::set_selection(base, 0, 6)) == "selection end must not exceed the document text", "selection past end")
+    assert(expect_document_error(selection::move_caret(base, 6)) == "caret offset 6 is outside 0..5", "caret past end")
+    // Line queries clamp.
+    assert(selection::line_of_offset(base, 0) == 0, "line at start")
+    assert(selection::line_of_offset(base, 2) == 0, "newline belongs to the line before")
+    assert(selection::line_of_offset(base, 3) == 1, "line after the break")
+    assert(selection::line_of_offset(base, 999) == 1, "line clamps")
+    assert(selection::document_line_count(base) == 2, "line count")
+    let at_four = expect_document(selection::move_caret(base, 4))
+    assert(selection::caret_line(at_four) == 1, "caret line")
+    assert(selection::caret_column(at_four) == 1, "caret column")
+    // Setting a selection drops pending marks.
+    match run::make_run("", ["bold"]):
+        Ok(carrier):
+            let line = paragraph::Paragraph { runs: [carrier] }
+            let with_carrier = document::document_from_paragraphs([line])
+            let cleared = expect_document(selection::set_selection(with_carrier, 0, 0))
+            assert(!document::has_carrier(cleared), "set_selection drops pending marks")
+        Err(e): panic("expected a carrier: {e}")

@@ -1,0 +1,55 @@
+//! Clipboard: copy/cut of the selection and the `gui_clipboard` provider
+//! adapters.
+
+import document
+import clipboard
+import gui_clipboard::provider as clipboard_provider
+
+fn text(value: String) -> document::Document:
+    document::document_from_text(value)
+
+fn selected(value: document::Document, start: Int, end: Int) -> document::Document:
+    document::Document { paragraphs: value.paragraphs, caret: end, selection_start: start, selection_end: end }
+
+fn main():
+    let base = text("hello")
+    let active = selected(base, 1, 4)
+    assert(clipboard::copy_selection(active) == "ell", "copy selection")
+    assert(clipboard::copy_selection(base) == "", "collapsed copy is empty")
+    let cut = clipboard::cut_selection(active)
+    assert(document::plain_text(cut) == "ho", "cut removes")
+    assert(cut.caret == 1, "cut caret")
+    // A provider round trip: copy, read, paste.
+    match clipboard::copy_to_provider(active, clipboard_provider::test_provider()):
+        Ok(filled):
+            let target = selected(text("ab"), 1, 1)
+            match clipboard::paste_from_provider(target, filled):
+                Ok(pasted): assert(document::plain_text(pasted) == "aellb", "provider paste")
+                Err(e): panic("expected a paste: {e}")
+        Err(e): panic("expected a provider: {e}")
+    match clipboard_provider::write(clipboard_provider::test_provider(), "ell"):
+        Ok(written):
+            match clipboard_provider::read(written):
+                Ok(contents): assert(contents == "ell", "provider contents")
+                Err(e): panic("expected clipboard text: {e}")
+        Err(e): panic("expected a write: {e}")
+    // Cut updates both the document and the provider.
+    match clipboard::cut_to_provider(active, clipboard_provider::test_provider()):
+        Ok(result):
+            assert(document::plain_text(result.document) == "ho", "cut document")
+            match clipboard_provider::read(result.provider):
+                Ok(contents): assert(contents == "ell", "cut provider")
+                Err(e): panic("expected clipboard text: {e}")
+        Err(e): panic("expected a cut: {e}")
+    // An empty selection is refused.
+    match clipboard::copy_to_provider(base, clipboard_provider::test_provider()):
+        Ok(_): panic("expected an error")
+        Err(e): assert(e == "nothing is selected", "empty copy message")
+    // An unavailable provider reports its reason.
+    match clipboard::copy_to_provider(active, clipboard_provider::unavailable_provider("headless")):
+        Ok(_): panic("expected an error")
+        Err(e): assert(e == "clipboard write is not permitted: headless", "permission message")
+    // Pasting an empty provider is refused by the provider.
+    match clipboard::paste_from_provider(base, clipboard_provider::test_provider()):
+        Ok(_): panic("expected an error")
+        Err(e): assert(e == "clipboard is empty", "empty paste message")

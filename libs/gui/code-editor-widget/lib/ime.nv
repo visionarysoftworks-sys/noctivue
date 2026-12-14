@@ -1,0 +1,52 @@
+//! IME composition over a code document.
+//!
+//! A composition is a `gui_input_methods::composition::CompositionSession`
+//! anchored at the document's caret. The preedit is an overlay until it is
+//! applied: [`apply_ime`] commits the current preedit, while [`ime_preview`]
+//! only renders it on top of the text. A session that no longer describes the
+//! document is rejected instead of editing the wrong place.
+
+import document
+import editing
+import gui_input_methods::composition as composition
+
+/// A fresh composition session anchored at the document's caret.
+export fn ime_session(current: document::CodeDocument) -> Result<composition::CompositionSession, String>:
+    let value = document::to_text(current)
+    let offset = document::caret_offset(current)
+    composition::start(value, offset)
+
+/// The document text with the session's preedit overlaid at the caret, for
+/// display only. The session must describe the document text.
+export fn ime_preview(current: document::CodeDocument, session: composition::CompositionSession) -> Result<String, String>:
+    match composition::validate(session):
+        Err(error): Err(error)
+        Ok(valid):
+            if valid.text != document::to_text(current):
+                Err("IME session text does not match the document")
+            else:
+                composition::preview(valid)
+
+/// Commit the session's current preedit into the document at the caret and
+/// leave the caret after it. This is the inline composition path for adapters
+/// that draw the preedit in the text; [`ime_preview`] is the overlay path.
+/// The session must describe the document exactly (same text and caret) and
+/// the selection must be collapsed. An empty preedit is a no-op.
+export fn apply_ime(current: document::CodeDocument, session: composition::CompositionSession) -> Result<document::CodeDocument, String>:
+    match composition::validate(session):
+        Err(error): Err(error)
+        Ok(valid):
+            if valid.text != document::to_text(current):
+                Err("IME session text does not match the document")
+            else:
+                if valid.caret != document::caret_offset(current):
+                    Err("IME session caret does not match the document caret")
+                else:
+                    if current.selection_start != current.selection_end:
+                        Err("IME composition requires a collapsed selection")
+                    else:
+                        let preedit = valid.state.preedit
+                        if preedit == "":
+                            Ok(current)
+                        else:
+                            Ok(editing::insert_text(current, preedit))

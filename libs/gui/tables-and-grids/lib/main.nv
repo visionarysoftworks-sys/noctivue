@@ -1,0 +1,24 @@
+//! `gui_tables_and_grids` 0.0.1 public surface.
+//!
+//! One import exposes the table model and its adapters: `align`, `column`,
+//! `row`, `table`, `sorting`, `selection`, `cells`, `editing`, `virtualize`,
+//! `accessible`, `focus`, and `grid`.
+//!
+//! Nothing here assumes a renderer: a table is plain data and every fallible
+//! operation returns an explicit `Result`. Integration with `gui_data_binding`
+//! is a documented follow-up, not a dependency.
+
+import align
+import column
+import row
+import table
+import sorting
+import selection
+import cells
+import editing
+import virtualize
+import accessible
+import focus
+import grid
+
+export *

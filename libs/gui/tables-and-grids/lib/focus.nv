@@ -1,0 +1,38 @@
+//! Focus integration: rows as focus-ring candidates.
+//!
+//! A table's rows are child slots of the table's widget id: row `i` is
+//! `child_id(table_id, i)`. [`table_focus_ring`] builds a ring over them in
+//! current row order; [`focused_row_id`] maps the ring's current id back to a
+//! row id.
+
+import gui_focus_management::ring
+import gui_widget_core::identity
+import table
+
+/// Widget id of the row at `index`: a child slot of `table_id`.
+export fn row_widget_id(table_id: identity::WidgetId, index: Int) -> Result<identity::WidgetId, String>:
+    identity::child_id(table_id, index)
+
+/// A focus ring over every row of `value`, in current order, with nothing
+/// focused.
+export fn table_focus_ring(table_id: identity::WidgetId, value: Table) -> Result<ring::FocusRing, String>:
+    var ids: [identity::WidgetId] = []
+    var index = 0
+    for entry in value.rows:
+        match identity::child_id(table_id, index):
+            Err(e):
+                return Err(e)
+            Ok(id):
+                ids = list_append_builtin(ids, id)
+        index = index + 1
+    ring::ring_from_ids(ids)
+
+/// The row id the ring currently points at. Fails when nothing is focused or
+/// the ring points past the table (for example a ring from another table).
+export fn focused_row_id(value: Table, ring_value: ring::FocusRing) -> Result<String, String>:
+    let index = ring::ring_index(ring_value)
+    if index < 0:
+        return Err("focus ring has no focused row")
+    if index >= value.rows.length:
+        return Err("focus ring points past the table")
+    Ok(value.rows[index].id)

@@ -1,0 +1,28 @@
+//! Accessibility projection for chart data.
+//!
+//! A chart is exposed as one image node: role `RoleImage`, the accessible
+//! data summary as its name, and no interactive states. A renderer or an
+//! assistive adapter reads the node; nothing here assumes a platform.
+
+import model
+import summary
+import gui_accessibility_tree::node
+import gui_accessibility_tree::role
+import gui_widget_core::identity
+
+/// Project a series set into an accessible image node.
+export fn to_accessible_node(
+    series_values: model::SeriesSet,
+    id: identity::WidgetId,
+) -> node::AccessibleNode:
+    let text = summary::data_summary(series_values)
+    node::node(id, role::RoleImage, text, "", node::default_states())
+
+/// The same projection for a caller that has a widget key such as `/0/1`.
+export fn to_accessible_node_at(
+    series_values: model::SeriesSet,
+    key: String,
+) -> Result<node::AccessibleNode, String>:
+    let id = identity::parse_key(key)?
+    let value = to_accessible_node(series_values, id)
+    Ok(value)

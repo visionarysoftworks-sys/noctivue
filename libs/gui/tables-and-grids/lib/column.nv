@@ -1,0 +1,49 @@
+//! Column definitions for tables and grids.
+//!
+//! A column is a stable `key` (used by cells, sorting, and resizing), a
+//! user-facing `title`, a positive display `width`, whether it can be sorted,
+//! and an [`align::Align`]. Validation fails closed on an empty key, an empty
+//! title, or a non-positive width.
+
+import align
+
+export struct Column:
+    key: String
+    title: String
+    width: Int
+    sortable: Bool
+    align: align::Align
+
+/// Build and validate a column.
+export fn column(key: String, title: String, width: Int, sortable: Bool, alignment: align::Align) -> Result<Column, String>:
+    let created = Column { key: key, title: title, width: width, sortable: sortable, align: alignment }
+    validate_column(created)
+
+/// True when the key and title are non-empty and the width is positive.
+export fn valid_column(value: Column) -> Bool:
+    value.key != "" && value.title != "" && value.width > 0
+
+/// Validate one column, returning it unchanged or the first specific error.
+export fn validate_column(value: Column) -> Result<Column, String>:
+    if value.key == "":
+        return Err("column key must not be empty")
+    if value.title == "":
+        return Err("column `{value.key}` title must not be empty")
+    if value.width <= 0:
+        return Err("column `{value.key}` width must be positive")
+    Ok(value)
+
+/// A copy with a replaced, validated width.
+export fn with_width(value: Column, width: Int) -> Result<Column, String>:
+    if width <= 0:
+        Err("column `{value.key}` width must be positive")
+    else:
+        Ok(Column { key: value.key, title: value.title, width: width, sortable: value.sortable, align: value.align })
+
+/// Stable one-line form: `key:title[width,align,sortable|fixed]`.
+export fn describe_column(value: Column) -> String:
+    let alignment = align::align_name(value.align)
+    var sort_mode = "fixed"
+    if value.sortable:
+        sort_mode = "sortable"
+    "{value.key}:{value.title}[{value.width},{alignment},{sort_mode}]"

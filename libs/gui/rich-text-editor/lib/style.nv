@@ -1,0 +1,126 @@
+//! Style projection: marks to styled runs and typography roles.
+//!
+//! `style_runs` flattens a document into consecutive runs that share marks.
+//! Paragraph separators carry no marks, so concatenating the styled run texts
+//! reproduces the document's plain text exactly. `style_role` names the visual
+//! role of a mark set and `style_font_request` turns it into a validated
+//! `gui_typography` font request; nothing here loads or shapes a font.
+
+import document
+import run
+import chars
+import gui_typography::font as font
+
+/// A run of text with its marks and the named style role they imply.
+export struct StyledRun:
+    text: String
+    marks: [String]
+    style_role: String
+
+/// The style role of a mark set: `body` when unmarked, otherwise the role
+/// tokens `strong`, `emphasis`, `underline`, and `code` joined with `-` in that
+/// order (for example `strong-emphasis`).
+export fn style_role(marks: [String]) -> String:
+    var parts: [String] = []
+    if run::marks_contains(marks, "bold"):
+        parts = list_append_builtin(parts, "strong")
+    if run::marks_contains(marks, "italic"):
+        parts = list_append_builtin(parts, "emphasis")
+    if run::marks_contains(marks, "underline"):
+        parts = list_append_builtin(parts, "underline")
+    if run::marks_contains(marks, "code"):
+        parts = list_append_builtin(parts, "code")
+    if parts.length == 0:
+        "body"
+    else:
+        chars::chars_join(parts, "-")
+
+struct Piece:
+    text: String
+    marks: [String]
+
+fn group_pieces(pieces: [Piece]) -> [StyledRun]:
+    var grouped: [StyledRun] = []
+    var index = 0
+    while index < pieces.length:
+        let piece = pieces[index]
+        if grouped.length == 0:
+            let role = style_role(piece.marks)
+            let first = StyledRun { text: piece.text, marks: piece.marks, style_role: role }
+            grouped = list_append_builtin(grouped, first)
+        else:
+            let last = grouped[grouped.length - 1]
+            if run::marks_key(last.marks) == run::marks_key(piece.marks):
+                var rebuilt: [StyledRun] = []
+                var k = 0
+                while k < grouped.length - 1:
+                    rebuilt = list_append_builtin(rebuilt, grouped[k])
+                    k = k + 1
+                let combined = StyledRun {
+                    text: last.text + piece.text,
+                    marks: last.marks,
+                    style_role: last.style_role,
+                }
+                rebuilt = list_append_builtin(rebuilt, combined)
+                grouped = rebuilt
+            else:
+                let role = style_role(piece.marks)
+                let next = StyledRun { text: piece.text, marks: piece.marks, style_role: role }
+                grouped = list_append_builtin(grouped, next)
+        index = index + 1
+    grouped
+
+/// Consecutive styled runs over the whole document. Their texts concatenate to
+/// [`document::plain_text`], and adjacent pieces never share marks.
+export fn style_runs(value: document::Document) -> [StyledRun]:
+    var pieces: [Piece] = []
+    var i = 0
+    while i < value.paragraphs.length:
+        let current = value.paragraphs[i]
+        var j = 0
+        while j < current.runs.length:
+            let entry = current.runs[j]
+            if entry.text != "":
+                let piece = Piece { text: entry.text, marks: entry.marks }
+                pieces = list_append_builtin(pieces, piece)
+            j = j + 1
+        if i < value.paragraphs.length - 1:
+            let separator = Piece { text: "\n", marks: [] }
+            pieces = list_append_builtin(pieces, separator)
+        i = i + 1
+    group_pieces(pieces)
+
+/// The concatenated text of styled runs; equal to the document's plain text.
+export fn styled_runs_text(values: [StyledRun]) -> String:
+    var out = ""
+    var i = 0
+    while i < values.length:
+        out = out + values[i].text
+        i = i + 1
+    out
+
+/// A validated typography request for a mark set: `monospace` for code,
+/// italic for emphasis, bold weight for strong, 14 logical units.
+export fn style_font_request(marks: [String]) -> Result<font::FontRequest, String>:
+    var family = "system-ui"
+    if run::marks_contains(marks, "code"):
+        family = "monospace"
+    var style_name = "upright"
+    if run::marks_contains(marks, "italic"):
+        style_name = "italic"
+    var weight = font::normal_weight()
+    if run::marks_contains(marks, "bold"):
+        weight = font::bold_weight()
+    match font::style_from_name(style_name):
+        Err(error): Err(error)
+        Ok(style): font::font_request(family, style, weight, 14)
+
+/// One-line description: `styled("abc", bold, strong)`; line breaks are
+/// escaped.
+export fn describe_styled_run(value: StyledRun) -> String:
+    let marks = chars::chars_join(value.marks, ",")
+    let text = document::escape_text(value.text)
+    if marks == "":
+        "styled(\"" + text + "\", none, " + value.style_role + ")"
+    else:
+        "styled(\"" + text + "\", " + marks + ", " + value.style_role + ")"

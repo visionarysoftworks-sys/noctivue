@@ -1,0 +1,83 @@
+//! Binding contract: modes, path validation, fresh state, and typed values.
+
+import binding
+
+fn expect_binding(id: Int, source: String, target: String, mode: binding::BindingMode) -> binding::Binding:
+    match binding::binding(id, source, target, mode):
+        Ok(entry): entry
+        Err(e): panic("expected binding: {e}")
+
+main():
+    assert(binding::mode_name(binding::OneWay) == "one-way", "one-way name")
+    assert(binding::mode_name(binding::TwoWay) == "two-way", "two-way name")
+    assert(binding::mode_name(binding::OneTime) == "one-time", "one-time name")
+
+    let entry = expect_binding(1, "model.name", "label", binding::OneWay)
+    assert(entry.id == 1, "id")
+    assert(entry.source == "model.name", "source")
+    assert(entry.target == "label", "target")
+    assert(!entry.valid, "a fresh binding has no value")
+    assert(entry.error != "", "a fresh binding explains itself")
+
+    // Paths are required.
+    match binding::binding(2, "", "label", binding::OneWay):
+        Ok(_): panic("empty source must fail")
+        Err(e): assert(e != "", "empty source message")
+    match binding::binding(2, "model.name", "", binding::OneWay):
+        Ok(_): panic("empty target must fail")
+        Err(e): assert(e != "", "empty target message")
+    match binding::binding(-1, "model.name", "label", binding::OneWay):
+        Ok(_): panic("negative id must fail")
+        Err(e): assert(e != "", "negative id message")
+
+    // Text values validate by emptiness.
+    match binding::validate_value(entry, "Ada"):
+        Ok(checked):
+            assert(checked.value == "Ada", "value kept")
+            assert(checked.valid, "checked binding is valid")
+            assert(checked.error == "", "checked binding has no error")
+        Err(e): panic("text value must validate: {e}")
+    match binding::validate_value(entry, ""):
+        Ok(_): panic("empty value must fail")
+        Err(e): assert(e != "", "empty value message")
+
+    // Flag targets only accept true/false.
+    let flag_entry = expect_binding(3, "model.enabled", "enabled", binding::OneWay)
+    match binding::validate_value(flag_entry, "true"):
+        Ok(checked): assert(checked.valid, "flag parses")
+        Err(e): panic("flag value must validate: {e}")
+    match binding::validate_value(flag_entry, "yes"):
+        Ok(_): panic("non-flag must fail")
+        Err(e): assert(e != "", "flag message")
+
+    // Number targets only accept integers.
+    let number_entry = expect_binding(4, "model.count", "selected-index", binding::OneWay)
+    match binding::validate_value(number_entry, "42"):
+        Ok(checked): assert(checked.valid, "number parses")
+        Err(e): panic("number value must validate: {e}")
+    match binding::validate_value(number_entry, "4x"):
+        Ok(_): panic("non-number must fail")
+        Err(e): assert(e != "", "number message")
+
+    // Parsers are explicit and total.
+    match binding::parse_flag("false"):
+        Some(flag): assert(!flag, "false parses")
+        None: panic("false must parse")
+    match binding::parse_flag("no"):
+        Some(_): panic("no is not a flag")
+        None: assert(true, "no is refused")
+    match binding::parse_int("-17"):
+        Some(number): assert(number == -17, "negative integer")
+        None: panic("-17 must parse")
+    match binding::parse_int("1-2"):
+        Some(_): panic("1-2 is not an integer")
+        None: assert(true, "bad integer refused")
+    match binding::parse_int(""):
+        Some(_): panic("empty is not an integer")
+        None: assert(true, "empty integer refused")
+
+    // Target names classify into kinds; unknown names are text.
+    assert(binding::target_kind("checked") == "flag", "checked is a flag")
+    assert(binding::target_kind("range-value") == "number", "range-value is a number")
+    assert(binding::target_kind("label") == "text", "label is text")
+    assert(binding::target_kind("nickname") == "text", "unknown is text")

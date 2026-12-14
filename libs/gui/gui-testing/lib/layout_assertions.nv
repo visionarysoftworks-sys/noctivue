@@ -1,0 +1,80 @@
+//! Geometry assertions for headless drivers.
+//!
+//! A driver that places pointer events needs a viewport and overflow-safe
+//! point math. These helpers build and check rectangles, points, and sizes on
+//! top of `gui_layout_constraints`, returning `Result<(), String>` so a test
+//! reports the exact invalid value instead of panicking.
+
+import gui_layout_constraints::bounds as bounds
+import gui_layout_constraints::geometry as geometry
+
+/// The unit value for `Result<(), String>` success paths.
+fn unit_value() -> ():
+    let nothing = 0
+
+/// A viewport rectangle at the origin with a strictly positive extent.
+export fn viewport(width: Int, height: Int) -> Result<geometry::Rect, String>:
+    let area = geometry::rect(0, 0, width, height)
+    match geometry::require_rect(area):
+        Err(message): Err(message)
+        Ok(valid):
+            let extent = geometry::rect_size(valid)
+            if geometry::positive_size(extent):
+                Ok(valid)
+            else:
+                Err("viewport width and height must be positive")
+
+/// Exact box constraints for one size (minimum equals maximum).
+export fn tight_limits(width: Int, height: Int) -> bounds::BoxConstraints:
+    let extent = geometry::size(width, height)
+    bounds::tight(extent)
+
+/// Stable rectangle description: `rect(0,0,800,600)`.
+export fn describe_rect(area: geometry::Rect) -> String:
+    let x = area.origin.x
+    let y = area.origin.y
+    let width = area.width
+    let height = area.height
+    "rect({x},{y},{width},{height})"
+
+/// Assert that the rectangle has non-negative extents and no overflowing far
+/// edge.
+export fn assert_rect_valid(area: geometry::Rect) -> Result<(), String>:
+    match geometry::require_rect(area):
+        Err(message): Err(message)
+        Ok(_): Ok(unit_value())
+
+/// Assert that `(x, y)` lies inside the half-open rectangle
+/// (`origin <= point < origin + extent`).
+export fn assert_point_inside(area: geometry::Rect, x: Int, y: Int) -> Result<(), String>:
+    match geometry::require_rect(area):
+        Err(message): Err(message)
+        Ok(valid):
+            match geometry::rect_right(valid):
+                Err(message): Err(message)
+                Ok(right):
+                    match geometry::rect_bottom(valid):
+                        Err(message): Err(message)
+                        Ok(bottom):
+                            let inside_x = x >= valid.origin.x && x < right
+                            let inside_y = y >= valid.origin.y && y < bottom
+                            if inside_x && inside_y:
+                                Ok(unit_value())
+                            else:
+                                let point_text = "{x},{y}"
+                                let area_text = describe_rect(valid)
+                                Err("point (" + point_text + ") is outside " + area_text)
+
+/// Assert that a size survives the box constraints unchanged (it is inside
+/// every minimum/maximum).
+export fn assert_size_within(limits: bounds::BoxConstraints, width: Int, height: Int) -> Result<(), String>:
+    let requested = geometry::size(width, height)
+    match bounds::constrain_size(limits, requested):
+        Err(message): Err(message)
+        Ok(clamped):
+            if clamped.width == width && clamped.height == height:
+                Ok(unit_value())
+            else:
+                let requested_text = "{width}x{height}"
+                let nearest_text = "{clamped.width}x{clamped.height}"
+                Err("size " + requested_text + " is outside the box constraints (nearest allowed: " + nearest_text + ")")

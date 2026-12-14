@@ -1,0 +1,89 @@
+//! Minimal gui-testing usage: drive an arena, record events, advance the fake
+//! clock, snapshot, and assert.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import clock
+import conformance
+import expectations
+import harness
+import layout_assertions
+import projection
+import a11y_assertions
+import snapshot
+import gui_event_routing::event as event
+import gui_widget_core::properties as properties
+import gui_widget_core::semantics as semantics
+import gui_widget_core::state as state
+
+fn expect_step(value: Result<harness::Harness, String>) -> harness::Harness:
+    match value:
+        Ok(next): next
+        Err(message): panic("expected harness step: {message}")
+
+fn expect_ok(value: Result<String, String>) -> String:
+    match value:
+        Ok(message): message
+        Err(message): panic("expected success: {message}")
+
+fn main():
+    var driver = harness::empty_harness()
+    driver = expect_step(harness::attach_root(driver, semantics::Generic, [], state::default_flags()))
+    let label = properties::text_property(properties::Label, "Refresh")
+    driver = expect_step(harness::attach_child(driver, "/", 0, semantics::Button, [label], state::interactive_flags()))
+
+    driver = harness::send_event(driver, event::pointer_moved(10, 20))
+    driver = harness::send_event(driver, event::pointer_pressed(10, 20, event::Primary))
+    driver = harness::advance_clock(driver, 16)
+    driver = harness::advance_clock(driver, -1)
+
+    let time = clock::now(driver.clock)
+    println("clock: {time}ms")
+    let recorded = harness::event_count(driver)
+    println("recorded events: {recorded}")
+
+    println(snapshot::snapshot(driver))
+
+    let present = expect_ok(expectations::expect_widget(driver, "/0"))
+    println(present)
+    let labelled = expect_ok(expectations::expect_property(driver, "/0", "label", "Refresh"))
+    println(labelled)
+    let role = expect_ok(expectations::expect_role(driver, "/0", "button"))
+    println(role)
+
+    match expectations::expect_widget(driver, "/9"):
+        Ok(_): panic("a missing widget must not pass")
+        Err(message):
+            println("expected failure:")
+            println(message)
+
+    match projection::project_arena(driver.arena):
+        Err(message): panic("projection failed: {message}")
+        Ok(tree):
+            match a11y_assertions::assert_tree_valid(tree):
+                Ok(_): println("accessibility tree: valid")
+                Err(message): panic("tree: {message}")
+            match a11y_assertions::assert_node_count(tree, 2):
+                Ok(_): println("accessibility nodes: 2")
+                Err(message): panic("count: {message}")
+            match a11y_assertions::assert_contains_role(tree, "button"):
+                Ok(_): println("accessibility role: button present")
+                Err(message): panic("role: {message}")
+
+    let partial = conformance::empty_adapter_profile("headless")
+    let problems = conformance::conformance_check(partial, conformance::adapter_hooks())
+    let missing = problems.length
+    println("conformance gaps: {missing}")
+    let full = conformance::full_adapter_profile("headless")
+    let clean = conformance::conformance_check(full, conformance::adapter_hooks())
+    let clean_count = clean.length
+    println("full adapter gaps: {clean_count}")
+
+    match layout_assertions::viewport(800, 600):
+        Err(message): panic("viewport: {message}")
+        Ok(area):
+            match layout_assertions::assert_point_inside(area, 10, 20):
+                Ok(_): println("point (10,20): inside")
+                Err(message): panic("point: {message}")
+            match layout_assertions::assert_point_inside(area, 900, 20):
+                Ok(_): panic("an outside point must not pass")
+                Err(message): println(message)

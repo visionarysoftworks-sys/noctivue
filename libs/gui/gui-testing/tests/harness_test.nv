@@ -1,0 +1,101 @@
+//! Harness accumulation: arena edits, recorded events, log history, clock.
+
+import clock
+import harness
+import gui_event_routing::event as event
+import gui_widget_core::composition as widget_composition
+import gui_widget_core::properties as properties
+import gui_widget_core::semantics as semantics
+import gui_widget_core::state as state
+
+fn expect_step(value: Result<harness::Harness, String>) -> harness::Harness:
+    match value:
+        Ok(next): next
+        Err(message): panic("expected harness step: {message}")
+
+fn last_log(driver: harness::Harness) -> String:
+    driver.log[driver.log.length - 1]
+
+fn main():
+    var driver = harness::empty_harness()
+    assert(driver.arena.records.length == 0, "empty arena")
+    assert(driver.events.length == 0, "no events")
+    assert(driver.log.length == 0, "empty log")
+    assert(clock::now(driver.clock) == 0, "clock at zero")
+
+    // Arena edits accumulate and are logged.
+    driver = expect_step(harness::attach_root(driver, semantics::Generic, [], state::default_flags()))
+    assert(driver.arena.records.length == 1, "root inserted")
+    assert(last_log(driver) == "inserted root", "root logged")
+
+    driver = expect_step(harness::attach_child(driver, "/", 0, semantics::Button, [], state::interactive_flags()))
+    assert(driver.arena.records.length == 2, "child inserted")
+    assert(last_log(driver) == "inserted /0", "child logged")
+
+    // Valid events accumulate in order.
+    driver = harness::send_event(driver, event::pointer_moved(10, 20))
+    assert(driver.events.length == 1, "event recorded")
+    assert(last_log(driver) == "event 1: pointer.moved(10,20)", "event logged")
+
+    driver = harness::send_event(driver, event::pointer_pressed(10, 20, event::Primary))
+    assert(driver.events.length == 2, "second event recorded")
+    assert(last_log(driver) == "event 2: pointer.pressed(10,20,primary)", "second event logged")
+
+    // An invalid hand-built event is rejected, not recorded.
+    let payload = event::PointerEvent { action: event::Moved, x: 1, y: 2, button: event::Primary, wheel_delta: 5 }
+    let invalid = event::PointerInput(payload)
+    driver = harness::send_event(driver, invalid)
+    assert(driver.events.length == 2, "invalid event not recorded")
+    assert(last_log(driver) == "event rejected: pointer wheel delta is only valid for a wheel action", "rejection logged")
+
+    let descriptions = harness::event_descriptions(driver)
+    assert(descriptions.length == 2, "two descriptions")
+    assert(descriptions[0] == "pointer.moved(10,20)", "first description")
+    assert(descriptions[1] == "pointer.pressed(10,20,primary)", "second description")
+
+    // Draining clears events but keeps the log history.
+    driver = harness::drain_events(driver)
+    assert(driver.events.length == 0, "events drained")
+    assert(last_log(driver) == "drained 2 events", "drain logged")
+    assert(harness::log_count(driver) == 6, "log history kept")
+    assert(harness::event_count(driver) == 0, "event count after drain")
+    let entries = harness::log_entries(driver)
+    assert(entries.length == harness::log_count(driver), "log entries match the count")
+
+    // A batch records each event in order.
+    let batch = [event::pointer_moved(0, 0), event::pointer_cancelled()]
+    driver = harness::send_events(driver, batch)
+    assert(harness::event_count(driver) == 2, "batch recorded")
+    assert(last_log(driver) == "event 2: pointer.cancelled", "batch logged in order")
+    driver = harness::drain_events(driver)
+
+    // Clock advances are logged; negative ones are rejected.
+    driver = harness::advance_clock(driver, 250)
+    assert(clock::now(driver.clock) == 250, "clock advanced")
+    driver = harness::advance_clock(driver, -5)
+    assert(clock::now(driver.clock) == 250, "negative advance rejected")
+    assert(last_log(driver) == "clock rejected: cannot advance a fake clock by a negative duration", "clock rejection logged")
+
+    // Widget property and flag edits go through the harness.
+    let label = properties::text_property(properties::Label, "Go")
+    driver = expect_step(harness::set_widget_property(driver, "/0", label))
+    assert(last_log(driver) == "property set: /0 label", "property edit logged")
+    driver = expect_step(harness::set_widget_flags(driver, "/0", state::default_flags()))
+    assert(last_log(driver) == "flags updated: /0", "flag edit logged")
+
+    // Arbitrary notes can be recorded into the log too.
+    driver = harness::record_log(driver, "note")
+    assert(last_log(driver) == "note", "manual log")
+
+    // Clock and arena replacement keep the rest of the harness.
+    let replacement_clock = clock::fake_clock(42)
+    driver = harness::with_clock(driver, replacement_clock)
+    assert(clock::now(driver.clock) == 42, "clock replaced")
+    assert(last_log(driver) == "clock set: clock(42ms)", "clock replacement logged")
+
+    let events_before = driver.events.length
+    let empty = widget_composition::empty_arena()
+    driver = harness::with_arena(driver, empty)
+    assert(driver.arena.records.length == 0, "arena replaced")
+    assert(driver.events.length == events_before, "events kept")
+    assert(last_log(driver) == "arena set: 0 widgets", "arena replacement logged")

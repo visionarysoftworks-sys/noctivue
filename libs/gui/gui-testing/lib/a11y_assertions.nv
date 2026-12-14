@@ -1,0 +1,97 @@
+//! Assertions over an accessibility tree.
+//!
+//! Every assertion returns `Result<(), String>`: `Ok` carries unit (Noctivue's
+//! `()` is a type, not an expression, so a helper produces it) and `Err`
+//! carries a message that names the expected and the actual state. Trees are
+//! the neutral `AccessibilityTree` from `gui_accessibility_tree`, so these
+//! assertions work for any producer, not only an arena projection.
+
+import gui_accessibility_tree::role as a11y_role
+import gui_accessibility_tree::tree as a11y_tree
+import gui_widget_core::identity as identity
+
+/// The unit value for `Result<(), String>` success paths.
+fn unit_value() -> ():
+    let nothing = 0
+
+fn join(parts: [String]) -> String:
+    var out = ""
+    for part in parts:
+        if out == "":
+            out = part
+        else:
+            out = out + ", " + part
+    out
+
+/// Assert that the tree has no structural problems (unique ids, existing
+/// parents, at most one root, bounded depth).
+export fn assert_tree_valid(source: a11y_tree::AccessibilityTree) -> Result<(), String>:
+    let problems = a11y_tree::validate(source)
+    if problems.length == 0:
+        Ok(unit_value())
+    else:
+        let detail = join(problems)
+        Err("accessibility tree is invalid: " + detail)
+
+/// Assert the exact number of accessible nodes.
+export fn assert_node_count(source: a11y_tree::AccessibilityTree, expected: Int) -> Result<(), String>:
+    let actual = a11y_tree::node_count(source)
+    if actual == expected:
+        Ok(unit_value())
+    else:
+        Err("expected {expected} accessible nodes, found {actual}")
+
+/// Assert that at least one node has role `role_name`.
+export fn assert_contains_role(source: a11y_tree::AccessibilityTree, role_name: String) -> Result<(), String>:
+    match a11y_role::role_from_name(role_name):
+        Err(message): Err(message)
+        Ok(wanted):
+            let count = a11y_tree::count_role(source, wanted)
+            if count > 0:
+                Ok(unit_value())
+            else:
+                let present = roles_present(source)
+                Err("expected at least one `" + role_name + "` node; roles present: [" + present + "]")
+
+fn roles_present(source: a11y_tree::AccessibilityTree) -> String:
+    var names: [String] = []
+    for entry in source.nodes:
+        let name = a11y_role::role_name(entry.role)
+        var seen = false
+        for existing in names:
+            if existing == name:
+                seen = true
+        if !seen:
+            names = list_append_builtin(names, name)
+    join(names)
+
+/// Assert that a node exists at `id_key`.
+export fn assert_has_node(source: a11y_tree::AccessibilityTree, id_key: String) -> Result<(), String>:
+    match identity::parse_key(id_key):
+        Err(message): Err("invalid widget id `{id_key}`: " + message)
+        Ok(id):
+            if a11y_tree::contains(source, id):
+                Ok(unit_value())
+            else:
+                let present = node_keys(source)
+                Err("expected an accessible node at `" + id_key + "`; nodes: [" + present + "]")
+
+fn node_keys(source: a11y_tree::AccessibilityTree) -> String:
+    var keys: [String] = []
+    for id in a11y_tree::preorder(source):
+        keys = list_append_builtin(keys, identity::id_key(id))
+    join(keys)
+
+/// Assert that the node at `widget_key` has role `expected_role`.
+export fn assert_role_at(source: a11y_tree::AccessibilityTree, widget_key: String, expected_role: String) -> Result<(), String>:
+    match identity::parse_key(widget_key):
+        Err(message): Err("invalid widget id `{widget_key}`: " + message)
+        Ok(id):
+            match a11y_tree::find(source, id):
+                None: Err("no accessible node at `" + widget_key + "`")
+                Some(entry):
+                    let actual = a11y_role::role_name(entry.role)
+                    if actual == expected_role:
+                        Ok(unit_value())
+                    else:
+                        Err("node `" + widget_key + "` role: expected `" + expected_role + "`, found `" + actual + "`")

@@ -1,0 +1,129 @@
+//! Deterministic summaries of a driven widget arena.
+//!
+//! One line per widget in pre-order (widget-id path order), indented by depth,
+//! with the role, the raised state flags, and every property in bag order.
+//! Strings are escaped, so two arenas with the same widgets produce
+//! byte-identical output regardless of insertion order. Snapshots are for
+//! logs, golden tests, and diffs; they are not a parser input.
+
+import harness
+import gui_widget_core::composition as widget_composition
+import gui_widget_core::identity as identity
+import gui_widget_core::properties as properties
+import gui_widget_core::semantics as semantics
+import gui_widget_core::state as state
+
+/// The arena inside `driver` as one newline-separated string.
+export fn snapshot(driver: harness::Harness) -> String:
+    snapshot_arena(driver.arena)
+
+/// One line per widget plus a header with the record count.
+export fn snapshot_arena(arena: widget_composition::WidgetArena) -> String:
+    join_lines(snapshot_lines(arena))
+
+/// The snapshot lines, without the join.
+export fn snapshot_lines(arena: widget_composition::WidgetArena) -> [String]:
+    let count = widget_composition::record_count(arena)
+    var lines: [String] = []
+    lines = list_append_builtin(lines, "arena {count} widgets")
+    for id in widget_composition::preorder(arena):
+        match widget_composition::record(arena, id):
+            Some(entry):
+                let line = widget_line(entry)
+                lines = list_append_builtin(lines, line)
+            None:
+                lines = lines
+    lines
+
+/// Stable single-widget form:
+/// `  /0 button flags=[enabled,visible] props=[label="Go"]`.
+export fn widget_line(entry: widget_composition::WidgetRecord) -> String:
+    let key = identity::id_key(entry.id)
+    let depth = identity::id_depth(entry.id)
+    let padding = indent(depth)
+    let role = semantics::role_name(entry.role)
+    let flags = state::describe(entry.flags)
+    let props = render_properties(entry.properties)
+    "{padding}{key} {role} flags=[{flags}] props=[{props}]"
+
+/// Every property in bag order: `label="Go", enabled=true`.
+export fn render_properties(props: [properties::Property]) -> String:
+    var out = ""
+    for property in props:
+        let part = render_property(property)
+        if out == "":
+            out = part
+        else:
+            out = out + ", " + part
+    out
+
+/// One property as `name=value`.
+export fn render_property(property: properties::Property) -> String:
+    let name = properties::property_name(property)
+    let rendered = render_property_value(property.value)
+    name + "=" + rendered
+
+/// A property value in its stable textual form: text is quoted, flags are
+/// `true`/`false`, numbers are decimal, identities use the id key.
+export fn render_property_value(value: properties::PropertyValue) -> String:
+    match value:
+        TextValue(text): quoted(text)
+        FlagValue(flag):
+            if flag:
+                "true"
+            else:
+                "false"
+        NumberValue(number): "{number}"
+        IdentityValue(id): identity::id_key(id)
+
+/// A property value in its plain comparable form: text is unquoted, flags are
+/// `true`/`false`, numbers are decimal, identities use the id key.
+export fn plain_property_value(value: properties::PropertyValue) -> String:
+    match value:
+        TextValue(text): text
+        FlagValue(flag):
+            if flag:
+                "true"
+            else:
+                "false"
+        NumberValue(number): "{number}"
+        IdentityValue(id): identity::id_key(id)
+
+fn quoted(text: String) -> String:
+    "\"" + escape(text) + "\""
+
+fn indent(depth: Int) -> String:
+    var out = ""
+    var i = 0
+    while i < depth:
+        out = out + "  "
+        i = i + 1
+    out
+
+/// Backslash, quote and newline are escaped; everything else is literal.
+fn escape(text: String) -> String:
+    var out = ""
+    var i = 0
+    while i < text.length:
+        let c = text[i]
+        if c == '\\':
+            out = out + "\\\\"
+        else:
+            if c == '"':
+                out = out + "\\\""
+            else:
+                if c == '\n':
+                    out = out + "\\n"
+                else:
+                    out = out + "{c}"
+        i = i + 1
+    out
+
+fn join_lines(lines: [String]) -> String:
+    var out = ""
+    for line in lines:
+        if out == "":
+            out = line
+        else:
+            out = out + "\n" + line
+    out

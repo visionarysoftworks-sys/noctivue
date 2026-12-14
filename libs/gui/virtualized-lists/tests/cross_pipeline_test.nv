@@ -1,0 +1,133 @@
+//! Cross-module pipeline: one import of every namespace drives a virtualized
+//! list from a keyed source through extents, a viewport, realization, scroll
+//! state, selection, wheel mapping, focus, and reactive publication.
+
+import gui_event_routing::event
+import gui_focus_management::ring
+import gui_reactive_state::observable
+import gui_widget_core::composition
+import gui_widget_core::identity
+import gui_widget_core::semantics
+import gui_widget_core::state
+import item_source
+import extent_model
+import viewport
+import selection
+import realization
+import scrollable
+import wheel
+import focus
+import reactive
+
+fn expect_source(result: Result<item_source::ItemSource, String>) -> item_source::ItemSource:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected source: {e}")
+
+fn expect_model(result: Result<extent_model::ExtentModel, String>) -> extent_model::ExtentModel:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected model: {e}")
+
+fn expect_viewport(result: Result<viewport::Viewport, String>) -> viewport::Viewport:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected viewport: {e}")
+
+fn expect_range(result: Result<viewport::VisibleRange, String>) -> viewport::VisibleRange:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected range: {e}")
+
+fn expect_realization(result: Result<realization::Realization, String>) -> realization::Realization:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected realization: {e}")
+
+fn expect_scroll(result: Result<scrollable::ScrollableState, String>) -> scrollable::ScrollableState:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected scroll state: {e}")
+
+fn expect_selection(result: Result<selection::Selection, String>) -> selection::Selection:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected selection: {e}")
+
+fn expect_int(result: Result<Int, String>) -> Int:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected int: {e}")
+
+fn expect_observable(result: Result<observable::Observable, String>) -> observable::Observable:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected observable: {e}")
+
+fn expect_ring(result: Result<ring::FocusRing, String>) -> ring::FocusRing:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected ring: {e}")
+
+fn expect_arena(result: Result<composition::WidgetArena, String>) -> composition::WidgetArena:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected arena: {e}")
+
+main():
+    // 100 keyed items.
+    var keys: [String] = []
+    var i = 0
+    while i < 100:
+        let label = "item{i}"
+        keys = list_append_builtin(keys, label)
+        i = i + 1
+    let source = expect_source(item_source::source_from_keys(keys))
+    assert(item_source::source_count(source) == 100, "source count")
+
+    // Uniform 20px rows, viewport at 250 with 100px height and 2 overscan.
+    let model = expect_model(extent_model::extent_model(20, 0))
+    let window = expect_viewport(viewport::viewport(250, 0, 100))
+    let range = expect_range(viewport::visible_range(window, model, 2))
+    assert(viewport::range_describe(range) == "[10,20)", "overscanned range")
+
+    // Realize at most four rows.
+    let realized = expect_realization(realization::bounded_realize(source, range, 4))
+    assert(realization::realization_count(realized) == 4, "realized count")
+    let items = realization::realized_keys(realized)
+    assert(items[0] == "item10", "first realized key")
+    assert(items[3] == "item13", "last realized key")
+
+    // Scroll state keeps the range reachable and clamped.
+    let scrolled = expect_scroll(scrollable::scrollable_state(2000, 100))
+    let at_item = expect_scroll(scrollable::scroll_to(scrolled, model, 12))
+    assert(at_item.offset == 240, "scroll to item 12")
+    let kept = expect_scroll(scrollable::ensure_visible(at_item, model, 12))
+    assert(kept.offset == 240, "item 12 already visible")
+
+    // Selection survives a source edit by key.
+    let chosen = expect_selection(selection::select(source, selection::empty_selection(), 12))
+    let extended = expect_selection(selection::extend_selection(source, chosen, 14))
+    assert(selection::selection_count(extended) == 3, "three selected")
+    let edited = expect_source(item_source::source_from_keys(["item14", "item12", "item13"]))
+    let reconciled = selection::reconcile(edited, extended)
+    assert(selection::selection_describe(reconciled) == "selected=[1,2,0] anchor=1 active=0 keys=[item12,item13,item14]", "reconciled selection")
+
+    // Wheel mapping drives the same scroll state.
+    let wheel_event = event::pointer_wheel(0, 0, 1)
+    let delta = expect_int(wheel::wheel_delta(wheel_event))
+    assert(delta == 1, "wheel delta")
+    let wheeled = expect_scroll(wheel::wheel_scroll(at_item, wheel_event, 20))
+    assert(wheeled.offset == 260, "wheel scrolls by one row")
+
+    // Focus bridge over a tiny arena mirrors the list order.
+    var arena = expect_arena(composition::insert_root(composition::empty_arena(), semantics::Generic, [], state::default_flags()))
+    let root = identity::root_id()
+    arena = expect_arena(composition::insert(arena, Some(root), 0, semantics::Button, [], state::interactive_flags()))
+    let ring = ring::ring_from_arena(arena)
+    let focused = expect_ring(focus::focus_index(ring, arena, 1))
+    assert(focus::focused_index(focused) == 1, "focused list index")
+
+    // Reactive publication mirrors the scroll offset.
+    let published = expect_observable(reactive::offset_observable(7, wheeled))
+    assert(observable::value_summary(published) == "number:260", "published offset")

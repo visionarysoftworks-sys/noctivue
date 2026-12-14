@@ -1,0 +1,488 @@
+//! The line-oriented code document and its invariants.
+//!
+//! `CodeDocument` is plain immutable data: a list of lines, a caret, and a
+//! half-open selection in flat character offsets. Every transition returns a
+//! new value, nothing is global, and no renderer is assumed. Offsets count
+//! runtime `Char` values, the same unit as `string[index]`, not bytes or
+//! grapheme clusters.
+//!
+//! The invariants of a well-formed document are:
+//!
+//! - there is at least one line, and no line contains `\n` or `\r`;
+//! - `0 <= caret_line < line count`;
+//! - `0 <= caret_column <= length of the caret line`;
+//! - `0 <= selection_start <= selection_end <= total text length`.
+//!
+//! Constructors produce valid documents. Hand-built documents are re-checked
+//! by [`validate`] and clamped by [`normalized`] before an edit; nothing panics
+//! on an out-of-range offset.
+
+import chars
+
+/// One numbered line of a document.
+export struct Line:
+    number: Int
+    text: String
+
+/// A zero-based line and column inside a line.
+export struct Position:
+    line: Int
+    column: Int
+
+/// An inclusive range of whole line numbers.
+export struct LineRange:
+    first: Int
+    last: Int
+
+/// The observable state of one code editor document.
+export struct CodeDocument:
+    lines: [String]
+    caret_line: Int
+    caret_column: Int
+    selection_start: Int
+    selection_end: Int
+
+/// An empty document: one empty line, caret and selection at the origin.
+export fn empty_document() -> CodeDocument:
+    let initial: [String] = [""]
+    CodeDocument {
+        lines: initial,
+        caret_line: 0,
+        caret_column: 0,
+        selection_start: 0,
+        selection_end: 0,
+    }
+
+/// A document holding `value`, split on `\n` after normalizing `\r\n` and `\r`.
+/// The caret starts at the end of the document (like a text area seeded with
+/// its value) and the selection is collapsed there; use [`set_caret`] to move
+/// it.
+export fn from_text(value: String) -> CodeDocument:
+    let clean = chars::chars_normalize_newlines(value)
+    let lines = chars::chars_split_lines(clean)
+    let total = lines_length(lines)
+    let last = lines.length - 1
+    let column = chars::chars_length(lines[last])
+    CodeDocument {
+        lines: lines,
+        caret_line: last,
+        caret_column: column,
+        selection_start: total,
+        selection_end: total,
+    }
+
+/// The document text: lines joined by `\n`.
+export fn to_text(current: CodeDocument) -> String:
+    chars::chars_join_lines(current.lines)
+
+/// Number of lines (at least one for a valid document).
+export fn line_count(current: CodeDocument) -> Int:
+    current.lines.length
+
+/// Characters on `line`, or `0` when the line number is outside the document.
+export fn line_length(current: CodeDocument, line: Int) -> Int:
+    if line < 0:
+        0
+    else:
+        if line >= current.lines.length:
+            0
+        else:
+            chars::chars_length(current.lines[line])
+
+/// The text of `line`, or `""` when the line number is outside the document.
+export fn line_text(current: CodeDocument, line: Int) -> String:
+    if line < 0:
+        ""
+    else:
+        if line >= current.lines.length:
+            ""
+        else:
+            current.lines[line]
+
+/// The numbered line at `index`.
+export fn line_at(current: CodeDocument, index: Int) -> Result<Line, String>:
+    let count = current.lines.length
+    if index < 0:
+        Err("line index must not be negative: {index}")
+    else:
+        if index >= count:
+            Err("line index {index} is outside 0..{count}")
+        else:
+            let entry = Line { number: index, text: current.lines[index] }
+            Ok(entry)
+
+/// Offset of the first character of `line`; out-of-range line numbers clamp to
+/// the text bounds.
+export fn line_start(current: CodeDocument, line: Int) -> Int:
+    lines_start(current.lines, line)
+
+/// Offset one past the last character of `line` (the separator is excluded);
+/// out-of-range line numbers clamp to the text bounds.
+export fn line_end(current: CodeDocument, line: Int) -> Int:
+    lines_end(current.lines, line)
+
+/// Total number of characters when the document is rendered with `\n`
+/// separators.
+export fn total_length(current: CodeDocument) -> Int:
+    lines_length(current.lines)
+
+/// Flat offset of the caret, clamped into the document.
+export fn caret_offset(current: CodeDocument) -> Int:
+    let count = current.lines.length
+    if count == 0:
+        0
+    else:
+        var line = current.caret_line
+        if line < 0:
+            line = 0
+        if line > count - 1:
+            line = count - 1
+        let length = chars::chars_length(current.lines[line])
+        var column = current.caret_column
+        if column < 0:
+            column = 0
+        if column > length:
+            column = length
+        lines_start(current.lines, line) + column
+
+/// The caret as a line/column position (clamped for a hand-built document).
+export fn caret_position(current: CodeDocument) -> Position:
+    let offset = caret_offset(current)
+    match position_of(current, offset):
+        Ok(position): position
+        Err(_):
+            let origin = Position { line: 0, column: 0 }
+            origin
+
+/// Flat offset for a `line`/`column` pair. Fails closed when the line or the
+/// column is outside the document.
+export fn offset_of(current: CodeDocument, line: Int, column: Int) -> Result<Int, String>:
+    let count = current.lines.length
+    if count == 0:
+        Err("document has no lines")
+    else:
+        if line < 0:
+            Err("line must not be negative: {line}")
+        else:
+            if line >= count:
+                Err("line {line} is outside 0..{count}")
+            else:
+                let length = chars::chars_length(current.lines[line])
+                if column < 0:
+                    Err("column must not be negative: {column}")
+                else:
+                    if column > length:
+                        Err("column {column} exceeds the length {length} of line {line}")
+                    else:
+                        Ok(lines_start(current.lines, line) + column)
+
+/// Line/column position for a flat offset. Fails closed when the offset is
+/// negative or past the text length.
+export fn position_of(current: CodeDocument, offset: Int) -> Result<Position, String>:
+    let total = total_length(current)
+    if offset < 0:
+        Err("offset must not be negative: {offset}")
+    else:
+        if offset > total:
+            Err("offset {offset} exceeds the document length {total}")
+        else:
+            let line = lines_index_of(current.lines, offset)
+            let column = offset - lines_start(current.lines, line)
+            let position = Position { line: line, column: column }
+            Ok(position)
+
+/// Whether a non-collapsed selection is active.
+export fn has_selection(current: CodeDocument) -> Bool:
+    current.selection_start != current.selection_end
+
+/// The selected text, or `""` when the selection is collapsed. Bounds are
+/// clamped, so a hand-built document cannot panic here.
+export fn selection_text(current: CodeDocument) -> String:
+    let total = total_length(current)
+    var start = current.selection_start
+    var end = current.selection_end
+    if start < 0:
+        start = 0
+    if end < 0:
+        end = 0
+    if start > total:
+        start = total
+    if end > total:
+        end = total
+    if start > end:
+        let swap = start; start = end; end = swap
+    let joined = to_text(current)
+    match chars::chars_slice(joined, start, end):
+        Ok(value): value
+        Err(_): ""
+
+/// Re-check a hand-built document without repairing it.
+export fn validate(current: CodeDocument) -> Result<CodeDocument, String>:
+    let count = current.lines.length
+    if count == 0:
+        Err("a document needs at least one line")
+    else:
+        var broken = 0
+        var i = 0
+        while i < count:
+            if chars::chars_has_line_break(current.lines[i]):
+                broken = broken + 1
+            i = i + 1
+        if broken > 0:
+            Err("document lines must not contain line breaks or carriage returns")
+        else:
+            if current.caret_line < 0 || current.caret_line > count - 1:
+                Err("caret line must lie on a line of the document")
+            else:
+                let length = chars::chars_length(current.lines[current.caret_line])
+                if current.caret_column < 0 || current.caret_column > length:
+                    Err("caret column must be within its line")
+                else:
+                    let total = lines_length(current.lines)
+                    if current.selection_start < 0:
+                        Err("selection start must not be negative")
+                    else:
+                        if current.selection_end < current.selection_start:
+                            Err("selection end must not precede its start")
+                        else:
+                            if current.selection_end > total:
+                                Err("selection end must not exceed the text length")
+                            else:
+                                Ok(current)
+
+/// Clamp a possibly hand-built document into the documented invariants: lines
+/// with embedded breaks are split, the caret lies on a real line within it,
+/// and the selection is ordered and bounded. This is the explicit repair used
+/// before an edit so an adversarial document cannot panic.
+export fn normalized(current: CodeDocument) -> CodeDocument:
+    let clean = chars::chars_normalize_newlines(to_text(current))
+    let lines = chars::chars_split_lines(clean)
+    let total = lines_length(lines)
+    let count = lines.length
+    var line = current.caret_line
+    if line < 0:
+        line = 0
+    if line > count - 1:
+        line = count - 1
+    let length = chars::chars_length(lines[line])
+    var column = current.caret_column
+    if column < 0:
+        column = 0
+    if column > length:
+        column = length
+    var start = current.selection_start
+    var end = current.selection_end
+    if start < 0:
+        start = 0
+    if end < 0:
+        end = 0
+    if start > total:
+        start = total
+    if end > total:
+        end = total
+    if start > end:
+        let swap = start; start = end; end = swap
+    CodeDocument {
+        lines: lines,
+        caret_line: line,
+        caret_column: column,
+        selection_start: start,
+        selection_end: end,
+    }
+
+/// Replace the text, clamping the caret and selection into it.
+export fn set_document_text(current: CodeDocument, value: String) -> CodeDocument:
+    let clean = chars::chars_normalize_newlines(value)
+    let lines = chars::chars_split_lines(clean)
+    let draft = CodeDocument {
+        lines: lines,
+        caret_line: current.caret_line,
+        caret_column: current.caret_column,
+        selection_start: current.selection_start,
+        selection_end: current.selection_end,
+    }
+    normalized(draft)
+
+/// Move the caret to a validated line/column and collapse the selection there.
+export fn set_caret(current: CodeDocument, line: Int, column: Int) -> Result<CodeDocument, String>:
+    match offset_of(current, line, column):
+        Err(error): Err(error)
+        Ok(offset):
+            let next = CodeDocument {
+                lines: current.lines,
+                caret_line: line,
+                caret_column: column,
+                selection_start: offset,
+                selection_end: offset,
+            }
+            Ok(next)
+
+/// Move the caret to a validated flat offset and collapse the selection there.
+export fn set_caret_offset(current: CodeDocument, offset: Int) -> Result<CodeDocument, String>:
+    match position_of(current, offset):
+        Err(error): Err(error)
+        Ok(position): set_caret(current, position.line, position.column)
+
+/// Select `[start, end)` and put the caret at its end.
+export fn set_selection(current: CodeDocument, start: Int, end: Int) -> Result<CodeDocument, String>:
+    let total = total_length(current)
+    if start < 0:
+        Err("selection start must not be negative: {start}")
+    else:
+        if end < start:
+            Err("selection end must not precede its start: {start}..{end}")
+        else:
+            if end > total:
+                Err("selection end {end} exceeds the document length {total}")
+            else:
+                match position_of(current, end):
+                    Err(error): Err(error)
+                    Ok(position):
+                        let next = CodeDocument {
+                            lines: current.lines,
+                            caret_line: position.line,
+                            caret_column: position.column,
+                            selection_start: start,
+                            selection_end: end,
+                        }
+                        Ok(next)
+
+/// Select the whole document with the caret at the end.
+export fn select_all(current: CodeDocument) -> CodeDocument:
+    let base = normalized(current)
+    let total = lines_length(base.lines)
+    let last = base.lines.length - 1
+    let column = chars::chars_length(base.lines[last])
+    CodeDocument {
+        lines: base.lines,
+        caret_line: last,
+        caret_column: column,
+        selection_start: 0,
+        selection_end: total,
+    }
+
+/// The inclusive line range touched by the selection (or the caret line when
+/// the selection is collapsed). A selection ending at column zero of a line
+/// does not include that line.
+export fn selection_line_range(current: CodeDocument) -> LineRange:
+    let base = normalized(current)
+    let count = base.lines.length
+    let start = base.selection_start
+    let end = base.selection_end
+    let first = lines_index_of(base.lines, start)
+    var last = lines_index_of(base.lines, end)
+    if end > start:
+        if last > first:
+            if end == lines_start(base.lines, last):
+                last = last - 1
+    if last < first:
+        last = first
+    if last > count - 1:
+        last = count - 1
+    LineRange { first: first, last: last }
+
+/// Number of lines covered by `range` (`0` for an inverted range).
+export fn line_range_count(range: LineRange) -> Int:
+    if range.last < range.first:
+        0
+    else:
+        range.last - range.first + 1
+
+/// Stable, single-line description for logs and exact test assertions:
+/// `lines=2 caret=1:1 selection=2..2 text("a\nb")`. Line breaks, carriage
+/// returns, tabs, quotes, and backslashes in the text are escaped.
+export fn describe(current: CodeDocument) -> String:
+    let body = chars::chars_escape(to_text(current))
+    let total = current.lines.length
+    let caret_line_text = "{current.caret_line}"
+    let caret_column_text = "{current.caret_column}"
+    let start_text = "{current.selection_start}"
+    let end_text = "{current.selection_end}"
+    var out = "lines={total}"
+    out = out + " caret=" + caret_line_text + ":" + caret_column_text
+    out = out + " selection=" + start_text + ".." + end_text
+    out = out + " text(\"" + body + "\")"
+    out
+
+/// Screen-reader oriented projection: the full document text followed by one
+/// status line `[caret {line}:{column} of {total} lines, {selection}]` with
+/// one-based line and column numbers and `no selection` or
+/// `selection {n} characters` as the selection summary.
+export fn to_accessible_text(current: CodeDocument) -> String:
+    let base = normalized(current)
+    let body = to_text(base)
+    let line_number = base.caret_line + 1
+    let column_number = base.caret_column + 1
+    let total = base.lines.length
+    var summary = "no selection"
+    if base.selection_start != base.selection_end:
+        let selected = base.selection_end - base.selection_start
+        if selected == 1:
+            summary = "selection 1 character"
+        else:
+            summary = "selection {selected} characters"
+    let status = "[caret {line_number}:{column_number} of {total} lines, {summary}]"
+    body + "\n" + status
+
+/// INTERNAL - total length of a line list, separators included. Exported
+/// because the linker drops private helpers of dependency files; not part of
+/// the stable surface.
+export fn lines_length(lines: [String]) -> Int:
+    var total = 0
+    var i = 0
+    while i < lines.length:
+        total = total + chars::chars_length(lines[i])
+        if i + 1 < lines.length:
+            total = total + 1
+        i = i + 1
+    total
+
+/// INTERNAL - offset of the first character of `line` in a line list; clamps.
+export fn lines_start(lines: [String], line: Int) -> Int:
+    let count = lines.length
+    if line <= 0:
+        0
+    else:
+        if line >= count:
+            lines_length(lines)
+        else:
+            var total = 0
+            var i = 0
+            while i < line:
+                total = total + chars::chars_length(lines[i]) + 1
+                i = i + 1
+            total
+
+/// INTERNAL - offset one past the last character of `line` (separator
+/// excluded); clamps.
+export fn lines_end(lines: [String], line: Int) -> Int:
+    if line < 0:
+        0
+    else:
+        if line >= lines.length:
+            lines_length(lines)
+        else:
+            lines_start(lines, line) + chars::chars_length(lines[line])
+
+/// INTERNAL - zero-based line containing `offset`; an offset just after a
+/// separator belongs to the next line, and the offset is clamped into the
+/// text.
+export fn lines_index_of(lines: [String], offset: Int) -> Int:
+    let total = lines_length(lines)
+    var bounded = offset
+    if bounded < 0:
+        bounded = 0
+    if bounded > total:
+        bounded = total
+    var line = lines.length - 1
+    var i = 0
+    var found = false
+    while i < lines.length && !found:
+        if bounded <= lines_end(lines, i):
+            line = i
+            found = true
+        i = i + 1
+    if line < 0:
+        0
+    else:
+        line

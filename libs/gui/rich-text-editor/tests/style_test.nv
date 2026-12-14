@@ -1,0 +1,51 @@
+//! Style projection: role names, grouping, round-trip text, and typography
+//! requests.
+
+import document
+import style
+import run
+import paragraph
+import gui_typography::font as font
+
+fn main():
+    assert(style::style_role([]) == "body", "body role")
+    assert(style::style_role(["bold"]) == "strong", "strong role")
+    assert(style::style_role(["italic"]) == "emphasis", "emphasis role")
+    assert(style::style_role(["bold", "italic"]) == "strong-emphasis", "strong emphasis")
+    assert(style::style_role(["code", "underline"]) == "underline-code", "combo role")
+    // Unmarked paragraphs and separators group into one body run.
+    let plain_doc = document::document_from_text("ab\ncd")
+    let plain_runs = style::style_runs(plain_doc)
+    assert(plain_runs.length == 1, "all body groups together")
+    assert(plain_runs[0].text == "ab\ncd", "grouped text")
+    assert(plain_runs[0].style_role == "body", "grouped role")
+    assert(style::styled_runs_text(plain_runs) == document::plain_text(plain_doc), "round trip")
+    // Marked runs split the groups and keep document order.
+    match run::make_run("ab", ["bold"]):
+        Ok(bold):
+            match run::run_plain("cd"):
+                Ok(plain):
+                    let line = paragraph::Paragraph { runs: [bold, plain] }
+                    let mixed = document::document_from_paragraphs([line])
+                    let styled = style::style_runs(mixed)
+                    assert(styled.length == 2, "marked split")
+                    assert(styled[0].style_role == "strong", "strong group")
+                    assert(styled[1].style_role == "body", "body group")
+                    assert(style::styled_runs_text(styled) == "abcd", "mixed round trip")
+                    assert(style::describe_styled_run(styled[0]) == "styled(\"ab\", bold, strong)", "describe styled")
+                Err(e): panic("expected a run: {e}")
+        Err(e): panic("expected a run: {e}")
+    // Marks map onto a validated typography request.
+    match style::style_font_request(["bold", "italic", "code"]):
+        Ok(request):
+            assert(request.family == "monospace", "code family")
+            assert(request.weight == font::bold_weight(), "bold weight")
+            assert(request.size == 14, "size")
+            assert(font::style_name(request.style) == "italic", "italic style")
+        Err(e): panic("expected a font request: {e}")
+    match style::style_font_request([]):
+        Ok(request):
+            assert(request.family == "system-ui", "body family")
+            assert(request.weight == font::normal_weight(), "body weight")
+            assert(font::style_name(request.style) == "upright", "body style")
+        Err(e): panic("expected a font request: {e}")

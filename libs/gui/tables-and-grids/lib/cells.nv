@@ -1,0 +1,84 @@
+//! Cell access and updates.
+//!
+//! A cell is addressed by row id and column key. A cell stores text lines
+//! (`[String]`); [`cell`] returns them joined with newlines. Lookups reject an
+//! unknown row or column with a specific message instead of returning an empty
+//! string, so a typo is never mistaken for missing data.
+
+import table
+import row
+import editing
+
+/// The joined text of the cell at `row_id` and `column_key`.
+export fn cell(value: Table, row_id: String, column_key: String) -> Result<String, String>:
+    let r = table::row_index(value, row_id)
+    if r < 0:
+        return Err("unknown row `{row_id}`")
+    let c = table::column_index(value, column_key)
+    if c < 0:
+        return Err("unknown column `{column_key}`")
+    let entry = value.rows[r]
+    row::cell_text(entry, c)
+
+/// The text lines of the cell at `row_id` and `column_key`.
+export fn cell_at_key(value: Table, row_id: String, column_key: String) -> Result<[String], String>:
+    let r = table::row_index(value, row_id)
+    if r < 0:
+        return Err("unknown row `{row_id}`")
+    let c = table::column_index(value, column_key)
+    if c < 0:
+        return Err("unknown column `{column_key}`")
+    let entry = value.rows[r]
+    row::cell_lines(entry, c)
+
+/// The joined text of the cell at a row and column index.
+export fn cell_at(value: Table, row_position: Int, column_position: Int) -> Result<String, String>:
+    match table::row_at(value, row_position):
+        Err(e): Err(e)
+        Ok(entry): row::cell_text(entry, column_position)
+
+/// Every cell of a row as raw text lines, in column order.
+export fn row_cells(value: Table, row_id: String) -> Result<[[String]], String>:
+    match table::find_row(value, row_id):
+        None: Err("unknown row `{row_id}`")
+        Some(entry): Ok(entry.cells)
+
+/// Every joined cell in a column, in row order.
+export fn column_values(value: Table, column_key: String) -> Result<[String], String>:
+    let index = table::column_index(value, column_key)
+    if index < 0:
+        return Err("unknown column `{column_key}`")
+    var out: [String] = []
+    for entry in value.rows:
+        match row::cell_text(entry, index):
+            Err(e):
+                return Err(e)
+            Ok(text):
+                out = list_append_builtin(out, text)
+    Ok(out)
+
+/// Replace one cell with a single text line. The table stays valid and, when
+/// the edited column is the sort key, its current sort is re-applied.
+export fn set_cell(value: Table, row_id: String, column_key: String, text: String) -> Result<Table, String>:
+    let lines: [String] = [text]
+    set_cell_lines(value, row_id, column_key, lines)
+
+/// Replace one cell with explicit text lines.
+export fn set_cell_lines(value: Table, row_id: String, column_key: String, lines: [String]) -> Result<Table, String>:
+    let r = table::row_index(value, row_id)
+    if r < 0:
+        return Err("unknown row `{row_id}`")
+    let c = table::column_index(value, column_key)
+    if c < 0:
+        return Err("unknown column `{column_key}`")
+    let original = value.rows[r]
+    var cells: [[String]] = []
+    var i = 0
+    for entry in original.cells:
+        if i == c:
+            cells = list_append_builtin(cells, lines)
+        else:
+            cells = list_append_builtin(cells, entry)
+        i = i + 1
+    let updated_row = row::Row { id: original.id, cells: cells }
+    editing::replace_row(value, updated_row)

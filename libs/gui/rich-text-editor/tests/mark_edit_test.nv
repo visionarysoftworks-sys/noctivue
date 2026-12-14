@@ -1,0 +1,57 @@
+//! Mark toggling: selections add then remove, carets record pending marks, and
+//! marks span paragraph breaks without touching the separator.
+
+import document
+import editing
+import run
+import mark
+
+fn text(value: String) -> document::Document:
+    document::document_from_text(value)
+
+fn selected(value: document::Document, start: Int, end: Int) -> document::Document:
+    document::Document { paragraphs: value.paragraphs, caret: end, selection_start: start, selection_end: end }
+
+fn expect_document(result: Result<document::Document, String>) -> document::Document:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected a document: {e}")
+
+fn marks_of(value: document::Document, offset: Int) -> String:
+    match editing::marks_at(value, offset):
+        Ok(marks): run::marks_key(marks)
+        Err(e): panic("expected marks: {e}")
+
+fn main():
+    // Adding a mark splits the runs at the selection edges.
+    let base = text("abcd")
+    let added = expect_document(editing::toggle_mark(selected(base, 1, 3), mark::Bold))
+    assert(added.paragraphs[0].runs.length == 3, "toggle splits runs")
+    assert(marks_of(added, 2) == "bold", "selection marked")
+    assert(marks_of(added, 4) == "", "outside unmarked")
+    // Toggling the same selection again removes it.
+    let removed = expect_document(editing::toggle_mark(selected(added, 1, 3), mark::Bold))
+    assert(marks_of(removed, 2) == "", "selection unmarked")
+    assert(removed.paragraphs[0].runs.length == 1, "removal merges runs")
+    // A partial selection adds the mark to every selected character.
+    let partial = expect_document(editing::toggle_mark(selected(added, 2, 4), mark::Italic))
+    assert(marks_of(partial, 3) == "bold,italic", "already marked keeps bold")
+    assert(marks_of(partial, 4) == "italic", "plain becomes italic")
+    // At a caret the mark becomes pending for the next run.
+    let pending = expect_document(editing::toggle_mark(selected(text("ab"), 1, 1), mark::Italic))
+    assert(marks_of(pending, 1) == "italic", "pending mark")
+    let typed = expect_document(editing::insert_text(pending, "X"))
+    assert(document::plain_text(typed) == "aXb", "pending insert text")
+    assert(marks_of(typed, 2) == "italic", "pending insert marks")
+    assert(typed.paragraphs[0].runs.length == 3, "pending insert splits")
+    // Toggling twice clears the pending mark; an empty carrier still wins.
+    let cleared = expect_document(editing::toggle_mark(pending, mark::Italic))
+    assert(marks_of(cleared, 1) == "", "pending mark cleared")
+    let plain_typed = expect_document(editing::insert_text(cleared, "Y"))
+    assert(marks_of(plain_typed, 1) == "", "cleared pending used")
+    // Marks apply across a paragraph break but not to the separator.
+    let spanning = expect_document(editing::toggle_mark(selected(text("ab\ncd"), 1, 4), mark::Underline))
+    assert(marks_of(spanning, 2) == "underline", "first line marked")
+    assert(marks_of(spanning, 3) == "", "separator unmarked")
+    assert(marks_of(spanning, 4) == "underline", "second line marked")
+    assert(marks_of(spanning, 5) == "", "outside unmarked")

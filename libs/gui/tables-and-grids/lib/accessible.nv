@@ -1,0 +1,93 @@
+//! Accessibility projection for a table.
+//!
+//! The table is one `RoleTable` node, each column header is a
+//! `RoleColumnHeader` node, and each row is a `RoleListItem` node (the
+//! accessible role set has no dedicated row role). Names are never empty:
+//! a table is named "Table", a column uses its title, and a row uses its first
+//! non-empty cell, falling back to `row <id>`.
+//!
+//! The projection is read-only: it never mutates the table.
+
+import gui_accessibility_tree::node
+import gui_accessibility_tree::role
+import gui_widget_core::identity
+import table
+import row
+import column
+import selection
+
+fn table_states(value: Table, row_id: String) -> node::AccessibleStates:
+    var selected = false
+    if row_id != "":
+        selected = selection::is_selected(value, row_id)
+    node::AccessibleStates {
+        enabled: true,
+        visible: true,
+        focusable: true,
+        focused: row_id != "" && value.active == row_id,
+        pressed: false,
+        checked: false,
+        expanded: value.sort_key != "",
+        selected: selected,
+        sensitive: false,
+    }
+
+/// The table as one accessible node: role `table`, name "Table", and a value
+/// with its shape. `row_id` may be empty; a non-empty id must exist and is
+/// reported as focused/selected when it is the active/selected row.
+export fn to_accessible_node(value: Table, id: identity::WidgetId, row_id: String) -> Result<node::AccessibleNode, String>:
+    if row_id != "" && !table::has_row(value, row_id):
+        return Err("unknown row `{row_id}`")
+    let accessible_role = role::RoleTable
+    let name = "Table"
+    let columns = value.columns.length
+    let rows = value.rows.length
+    let summary = "{columns} columns x {rows} rows"
+    let states = table_states(value, row_id)
+    Ok(node::node(id, accessible_role, name, summary, states))
+
+/// The accessible node for a column header: role `column-header`, name = the
+/// column title, value = the column description.
+export fn column_accessible_node(value: Table, id: identity::WidgetId, column_key: String) -> Result<node::AccessibleNode, String>:
+    match table::find_column(value, column_key):
+        None: Err("unknown column `{column_key}`")
+        Some(entry):
+            let accessible_role = role::RoleColumnHeader
+            let name = entry.title
+            let description = column::describe_column(entry)
+            let states = node::interactive_states()
+            Ok(node::node(id, accessible_role, name, description, states))
+
+fn first_cell_name(entry: row::Row) -> String:
+    var name = ""
+    for lines in entry.cells:
+        let text = row::join_lines(lines)
+        if name == "" && text != "":
+            name = text
+    if name == "":
+        name = "row " + entry.id
+    name
+
+/// The accessible node for one row: role `list-item`, name = first non-empty
+/// cell (else `row <id>`), value = the row id, selected when selected and
+/// focused when active.
+export fn row_accessible_node(value: Table, id: identity::WidgetId, row_id: String) -> Result<node::AccessibleNode, String>:
+    match table::find_row(value, row_id):
+        None: Err("unknown row `{row_id}`")
+        Some(entry):
+            let accessible_role = role::RoleListItem
+            let name = first_cell_name(entry)
+            let is_selected_row = selection::is_selected(value, row_id)
+            let is_focused = value.active == row_id
+            let states = node::AccessibleStates {
+                enabled: true,
+                visible: true,
+                focusable: true,
+                focused: is_focused,
+                pressed: false,
+                checked: false,
+                expanded: false,
+                selected: is_selected_row,
+                sensitive: false,
+            }
+            Ok(node::node(id, accessible_role, name, row_id, states))

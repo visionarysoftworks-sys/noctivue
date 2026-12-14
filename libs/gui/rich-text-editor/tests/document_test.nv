@@ -1,0 +1,86 @@
+//! Documents: constructors, the offset model, validation, and descriptions.
+
+import document
+import paragraph
+import run
+
+fn plain(text: String) -> run::Run:
+    match run::run_plain(text):
+        Ok(value): value
+        Err(e): panic("expected run: {e}")
+
+fn marked(text: String, marks: [String]) -> run::Run:
+    match run::make_run(text, marks):
+        Ok(value): value
+        Err(e): panic("expected run: {e}")
+
+fn expect_error(value: document::Document) -> String:
+    match document::validate_document(value):
+        Ok(_): panic("expected an error")
+        Err(e): e
+
+fn main():
+    let empty = document::empty_document()
+    assert(document::plain_text(empty) == "", "empty text")
+    assert(document::document_length(empty) == 0, "empty length")
+    // Platform line endings normalize on the way in.
+    let from_text = document::document_from_text("hello\r\nworld")
+    assert(document::plain_text(from_text) == "hello\nworld", "normalized")
+    assert(document::document_length(from_text) == 11, "length")
+    assert(from_text.caret == 11, "caret at end")
+    // Empty segments are real paragraphs.
+    let lines = document::document_from_text("a\n\nb")
+    assert(lines.paragraphs.length == 3, "three paragraphs")
+    assert(document::plain_text(lines) == "a\n\nb", "round trip")
+    // Offset model.
+    assert(document::paragraph_offset(from_text, 0) == 0, "first paragraph")
+    assert(document::paragraph_offset(from_text, 1) == 6, "second paragraph")
+    let location = document::locate_offset(from_text, 7)
+    assert(location.paragraph == 1, "locate paragraph")
+    assert(location.offset == 1, "locate offset")
+    assert(document::offset_of(from_text, 1, 1) == 7, "offset round trip")
+    let clamped = document::locate_offset(from_text, 999)
+    assert(clamped.paragraph == 1, "locate clamps paragraph")
+    assert(clamped.offset == 5, "locate clamps offset")
+    // Validation errors are specific.
+    let bad_caret = document::Document { paragraphs: from_text.paragraphs, caret: 12, selection_start: 12, selection_end: 12 }
+    assert(expect_error(bad_caret) == "caret must be within the document text", "bad caret")
+    let inverted = document::Document { paragraphs: from_text.paragraphs, caret: 5, selection_start: 5, selection_end: 2 }
+    assert(expect_error(inverted) == "selection end must not precede its start", "inverted selection")
+    let off_edge = document::Document { paragraphs: from_text.paragraphs, caret: 3, selection_start: 0, selection_end: 5 }
+    assert(expect_error(off_edge) == "caret must be one of the selection edges", "caret off edge")
+    let collapsed = document::Document { paragraphs: from_text.paragraphs, caret: 3, selection_start: 0, selection_end: 0 }
+    assert(expect_error(collapsed) == "a collapsed selection requires the caret at its offset", "collapsed mismatch")
+    let none: [paragraph::Paragraph] = []
+    let no_paragraphs = document::Document { paragraphs: none, caret: 0, selection_start: 0, selection_end: 0 }
+    assert(expect_error(no_paragraphs) == "a document needs at least one paragraph", "no paragraphs")
+    let negative = document::Document { paragraphs: from_text.paragraphs, caret: 0, selection_start: -1, selection_end: 2 }
+    assert(expect_error(negative) == "selection start must not be negative", "negative selection")
+    let past_end = document::Document { paragraphs: from_text.paragraphs, caret: 11, selection_start: 0, selection_end: 12 }
+    assert(expect_error(past_end) == "selection end must not exceed the document text", "selection past end")
+    let plain_doc = document::document_from_text("ab\ncd")
+    assert(document::plain_text(plain_doc) == "ab\ncd", "paragraph join")
+    // The explicit constructor validates its fields.
+    let one_line = paragraph::Paragraph { runs: [plain("ab")] }
+    match document::document([one_line], 0, 0, 0):
+        Ok(created): assert(document::plain_text(created) == "ab", "document constructor")
+        Err(e): panic("expected a document: {e}")
+    // An empty paragraph list still yields one empty paragraph.
+    let no_lines: [paragraph::Paragraph] = []
+    let fallback = document::document_from_paragraphs(no_lines)
+    assert(fallback.paragraphs.length == 1, "fallback paragraph")
+    assert(document::plain_text(fallback) == "", "fallback text")
+    // Carriers live at the caret of a collapsed selection.
+    let carrier = marked("", ["bold"])
+    let carrier_line = paragraph::Paragraph { runs: [carrier] }
+    let with_carrier = document::Document { paragraphs: [carrier_line], caret: 0, selection_start: 0, selection_end: 0 }
+    assert(document::has_carrier(with_carrier), "carrier present")
+    assert(document::carrier_marks(with_carrier).length == 1, "carrier marks")
+    assert(document::remove_carrier(with_carrier).paragraphs[0].runs.length == 0, "carrier removed")
+    let text_line = paragraph::Paragraph { runs: [plain("ab")] }
+    let carrier_again = paragraph::Paragraph { runs: [marked("", ["bold"])] }
+    let misplaced = document::Document { paragraphs: [text_line, carrier_again], caret: 0, selection_start: 0, selection_end: 0 }
+    assert(expect_error(misplaced) == "a mark carrier must sit at the caret", "misplaced carrier")
+    // Describe and escape.
+    assert(document::describe(empty) == "document paragraphs=1 runs=0 text(\"\") caret=0 selection=0..0", "describe")
+    assert(document::escape_text("a\nb\t\"c\"\\") == "a\\nb\\t\\\"c\\\"\\\\", "escape")

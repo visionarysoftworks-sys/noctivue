@@ -1,0 +1,9 @@
+package:
+    name: gui_data_binding
+    version: 0.0.1
+    description: Typed view-model bindings for the Noctivue GUI feature libraries: one-way, two-way, and one-time propagation, validation and error state, widget property application, observable sources, and explicit disposal; no renderer assumptions.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue
+dependencies:
+    gui_reactive_state: =0.0.1
+    gui_widget_core: =0.0.2

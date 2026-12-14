@@ -1,0 +1,167 @@
+//! Binding table contract: allocation, lookup, one-way/two-way updates,
+//! one-time freezing, validation state, disposal, and describe.
+
+import binding
+import bindings
+
+fn expect_bind(table: bindings::Bindings, source: String, target: String, mode: binding::BindingMode) -> bindings::Bindings:
+    match bindings::bind(table, source, target, mode):
+        Ok(next): next
+        Err(e): panic("expected bind: {e}")
+
+fn expect_set_source(table: bindings::Bindings, source: String, value: String) -> bindings::Bindings:
+    match bindings::set_source(table, source, value):
+        Ok(next): next
+        Err(e): panic("expected source update: {e}")
+
+fn expect_set_target(table: bindings::Bindings, target: String, value: String) -> bindings::Bindings:
+    match bindings::set_target(table, target, value):
+        Ok(next): next
+        Err(e): panic("expected target update: {e}")
+
+fn expect_unbind(table: bindings::Bindings, id: Int) -> bindings::Bindings:
+    match bindings::unbind(table, id):
+        Ok(next): next
+        Err(e): panic("expected unbind: {e}")
+
+fn expect_find(table: bindings::Bindings, id: Int) -> binding::Binding:
+    match bindings::find(table, id):
+        Some(entry): entry
+        None: panic("expected binding {id}")
+
+main():
+    var table = bindings::empty_bindings()
+    assert(bindings::entry_count(table) == 0, "empty table")
+    assert(bindings::next_binding_id(table) == 1, "first id is 1")
+    assert(bindings::binding_ids(table).length == 0, "no ids")
+
+    table = expect_bind(table, "model.name", "label", binding::OneWay)
+    table = expect_bind(table, "model.age", "value", binding::TwoWay)
+    table = expect_bind(table, "model.title", "placeholder", binding::OneTime)
+    assert(bindings::entry_count(table) == 3, "three entries")
+    assert(bindings::next_binding_id(table) == 4, "three ids allocated")
+    assert(bindings::has_binding(table, 1), "id 1 exists")
+    assert(!bindings::has_binding(table, 9), "id 9 is missing")
+    assert(bindings::binding_ids(table)[2] == 3, "ids keep order")
+
+    let first = expect_find(table, 1)
+    assert(first.source == "model.name", "find returns the entry")
+    assert(bindings::by_source(table, "model.age").length == 1, "one entry per source")
+    assert(bindings::by_target(table, "label").length == 1, "one entry per target")
+    assert(bindings::by_source(table, "missing").length == 0, "unknown source matches nothing")
+
+    // A hand-built table can reuse an id; bind must refuse it.
+    let duplicated = bindings::Bindings { entries: [first], next_id: 1 }
+    match bindings::bind(duplicated, "model.other", "label", binding::OneWay):
+        Ok(_): panic("duplicate id must fail")
+        Err(e): assert(e != "", "duplicate id message")
+
+    // Unknown ids and paths are errors, never silent no-ops.
+    match bindings::unbind(table, 99):
+        Ok(_): panic("unknown unbind must fail")
+        Err(e): assert(e != "", "unbind error")
+    match bindings::set_source(table, "missing", "x"):
+        Ok(_): panic("unknown source must fail")
+        Err(e): assert(e != "", "source error")
+    match bindings::set_target(table, "missing", "x"):
+        Ok(_): panic("unknown target must fail")
+        Err(e): assert(e != "", "target error")
+
+    // One-way: source -> target only.
+    var current = expect_set_source(table, "model.name", "Ada")
+    assert(expect_find(current, 1).value == "Ada", "one-way propagated")
+    match bindings::set_target(current, "label", "Bob"):
+        Ok(_): panic("one-way target must refuse writes")
+        Err(e): assert(e != "", "one-way refusal")
+
+    // Two-way: both directions.
+    current = expect_set_source(current, "model.age", "30")
+    assert(expect_find(current, 2).value == "30", "two-way from source")
+    current = expect_set_target(current, "value", "31")
+    assert(expect_find(current, 2).value == "31", "two-way from target")
+
+    // One-time: the first value propagates and freezes.
+    current = expect_set_source(current, "model.title", "Hello")
+    assert(expect_find(current, 3).value == "Hello", "one-time first value")
+    current = expect_set_source(current, "model.title", "Ignored")
+    assert(expect_find(current, 3).value == "Hello", "one-time is frozen")
+
+    // One-time waits for its first good value: a rejected value propagates
+    // nothing and does not freeze it.
+    var waiting = bindings::empty_bindings()
+    waiting = expect_bind(waiting, "model.plan", "placeholder", binding::OneTime)
+    waiting = expect_set_source(waiting, "model.plan", "")
+    let pending = expect_find(waiting, 1)
+    assert(!pending.valid, "invalid first value is recorded")
+    assert(pending.value == "", "invalid first value propagates nothing")
+    waiting = expect_set_source(waiting, "model.plan", "pro")
+    assert(expect_find(waiting, 1).value == "pro", "one-time waits for a good value")
+
+    // One source can feed several entries.
+    var shared = bindings::empty_bindings()
+    shared = expect_bind(shared, "model.name", "label", binding::OneWay)
+    shared = expect_bind(shared, "model.name", "value", binding::TwoWay)
+    shared = expect_set_source(shared, "model.name", "Ada")
+    assert(expect_find(shared, 1).value == "Ada", "shared source first entry")
+    assert(expect_find(shared, 2).value == "Ada", "shared source second entry")
+
+    // Invalid source values keep the last good value and record the error.
+    current = expect_set_source(current, "model.name", "")
+    let invalid = expect_find(current, 1)
+    assert(!invalid.valid, "empty source marks invalid")
+    assert(invalid.value == "Ada", "last good value kept")
+    assert(invalid.error != "", "error recorded")
+    current = expect_set_source(current, "model.name", "Grace")
+    let fixed = expect_find(current, 1)
+    assert(fixed.valid, "valid again after a good value")
+    assert(fixed.value == "Grace", "new value propagated")
+    assert(fixed.error == "", "error cleared")
+
+    // Target writes are strict and typed.
+    match bindings::set_target(current, "value", ""):
+        Ok(_): panic("empty target value must fail")
+        Err(e): assert(e != "", "empty target message")
+    current = expect_bind(current, "model.enabled", "enabled", binding::TwoWay)
+    match bindings::set_target(current, "enabled", "yes"):
+        Ok(_): panic("typed target must validate")
+        Err(e): assert(e != "", "typed target message")
+    current = expect_set_target(current, "enabled", "true")
+    assert(expect_find(current, 4).value == "true", "typed target accepted")
+
+    // A target shared by a two-way and a one-way entry refuses the whole write.
+    var mixed = bindings::empty_bindings()
+    mixed = expect_bind(mixed, "model.a", "value", binding::TwoWay)
+    mixed = expect_bind(mixed, "model.b", "value", binding::OneWay)
+    match bindings::set_target(mixed, "value", "x"):
+        Ok(_): panic("mixed target must fail")
+        Err(e): assert(e != "", "mixed target message")
+    assert(expect_find(mixed, 1).value == "", "nothing is written when one entry refuses")
+
+    // Unbind keeps the allocator so ids are never reused.
+    let before = bindings::next_binding_id(current)
+    let removed = expect_unbind(current, 2)
+    assert(bindings::entry_count(removed) == 3, "one entry removed")
+    assert(bindings::next_binding_id(removed) == before, "ids are not reused")
+    assert(!bindings::has_binding(removed, 2), "removed id is gone")
+
+    // Describe is stable and reflects validation state.
+    var small = bindings::empty_bindings()
+    assert(bindings::describe(small) == "bindings 0 next 1", "empty describe")
+    small = expect_bind(small, "model.name", "label", binding::OneWay)
+    small = expect_set_source(small, "model.name", "Ada")
+    let valid_text = bindings::describe(small)
+    assert(valid_text == "bindings 1 next 2 | #1 one-way 'model.name' -> 'label' = \"Ada\" valid", "valid describe")
+    small = expect_set_source(small, "model.name", "")
+    let invalid_text = bindings::describe(small)
+    assert(invalid_text != valid_text, "invalid describe differs")
+    assert(invalid_text == "bindings 1 next 2 | #1 one-way 'model.name' -> 'label' = \"Ada\" invalid: binding 1: target 'label' requires a non-empty value", "invalid describe")
+
+    // Disposal clears entries but keeps the allocator.
+    let kept_id = bindings::next_binding_id(removed)
+    let disposed = bindings::dispose_all(removed)
+    assert(bindings::entry_count(disposed) == 0, "disposal clears entries")
+    assert(bindings::next_binding_id(disposed) == kept_id, "disposal keeps next id")
+    let expected = "bindings 0 next {kept_id}"
+    assert(bindings::describe(disposed) == expected, "disposed describe")
+    let reused = expect_bind(disposed, "model.name", "label", binding::OneWay)
+    assert(bindings::binding_ids(reused)[0] == kept_id, "next id continues after disposal")

@@ -1,0 +1,13 @@
+//! `gui_data_binding` 0.0.1 public surface.
+//!
+//! One import exposes `binding` (modes, entries, validation), `bindings` (the
+//! table and its updates), `properties` (the widget-core property projection),
+//! and `sources` (reactive observable snapshots). Nothing here assumes a
+//! renderer; native adapters stay in the runtime.
+
+import binding
+import bindings
+import properties
+import sources
+
+export *

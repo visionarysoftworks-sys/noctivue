@@ -1,0 +1,35 @@
+//! Wheel event mapping into scroll deltas.
+//!
+//! A wheel event is a pointer event whose action is `Wheel`. Positive
+//! `wheel_delta` scrolls the content down (the offset grows); negative scrolls
+//! up. The pointer action is a foreign enum variant, so it is compared with
+//! `==` rather than matched.
+
+import gui_event_routing::event
+import gui_layout_constraints::arithmetic
+import scrollable
+
+/// The wheel delta carried by an event, or a specific error when the event is
+/// not a pointer wheel.
+export fn wheel_delta(event_value: event::Event) -> Result<Int, String>:
+    match event::pointer_payload(event_value):
+        Some(pointer):
+            if pointer.action == event::Wheel:
+                Ok(pointer.wheel_delta)
+            else:
+                Err("event is not a pointer wheel event")
+        None:
+            Err("event is not a pointer event")
+
+/// Map a wheel event onto scroll state: one wheel unit moves `step` pixels,
+/// and the result is clamped by `scroll_by`. A negative step is rejected.
+export fn wheel_scroll(scrollable_value: scrollable::ScrollableState, event_value: event::Event, step: Int) -> Result<scrollable::ScrollableState, String>:
+    if step < 0:
+        Err("wheel step must be non-negative")
+    else:
+        match wheel_delta(event_value):
+            Err(problem): Err(problem)
+            Ok(delta):
+                match arithmetic::checked_multiply(delta, step):
+                    Err(problem): Err(problem)
+                    Ok(moved): Ok(scrollable::scroll_by(scrollable_value, moved))

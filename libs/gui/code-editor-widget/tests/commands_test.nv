@@ -1,0 +1,102 @@
+//! Line commands: indentation, comment toggling, line moves, duplication, and
+//! deletion, including how the selection follows the transformed text.
+
+import document
+import commands
+
+fn at(value: String, offset: Int) -> document::CodeDocument:
+    let base = document::from_text(value)
+    let result = document::set_caret_offset(base, offset)
+    match result:
+        Ok(next): next
+        Err(e): panic("expected caret: {e}")
+
+fn selected(value: String, start: Int, end: Int) -> document::CodeDocument:
+    let base = document::from_text(value)
+    let result = document::set_selection(base, start, end)
+    match result:
+        Ok(next): next
+        Err(e): panic("expected selection: {e}")
+
+fn expect_command(result: Result<document::CodeDocument, String>) -> document::CodeDocument:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected a document: {e}")
+
+fn command_error(result: Result<document::CodeDocument, String>) -> String:
+    match result:
+        Ok(_): panic("expected a command error")
+        Err(e): e
+
+fn main():
+    // Indent one caret line by four spaces; the caret follows its text.
+    let single = commands::indent(at("x", 0))
+    assert(document::to_text(single) == "    x", "single line indent")
+    assert(single.caret_line == 0 && single.caret_column == 4, "caret follows the indent")
+    // A collapsed caret stays collapsed.
+    assert(!document::has_selection(single), "indent keeps a collapsed caret collapsed")
+    // A whole-line selection is indented and stays a whole-line selection.
+    let block = commands::indent(selected("alpha\nbeta\ngamma", 0, 11))
+    assert(document::to_text(block) == "    alpha\n    beta\ngamma", "block indent")
+    assert(block.selection_start == 0, "block selection start stays at the line start")
+    assert(document::selection_text(block) == "    alpha\n    beta\n", "block selection covers the indented lines")
+    // A selection ending at column zero does not indent that line.
+    let partial = commands::indent(selected("alpha\nbeta", 0, 6))
+    assert(document::to_text(partial) == "    alpha\nbeta", "end at column zero is excluded")
+    assert(document::selection_text(partial) == "    alpha\n", "selection grows with the indent")
+    // Custom units are validated.
+    assert(command_error(commands::indent_with(at("x", 0), "")) == "indent unit must not be empty", "empty unit")
+    assert(command_error(commands::indent_with(at("x", 0), "a\nb")) == "indent unit must not contain a line break", "multi-line unit")
+    let tabbed = expect_command(commands::indent_with(at("x", 0), "\t"))
+    assert(document::to_text(tabbed) == "\tx", "tab indent")
+    // Unindent removes a tab or up to four spaces per line.
+    let source = document::from_text("    a\n\tb\n  c")
+    let all = document::select_all(source)
+    let flat = commands::unindent(all)
+    assert(document::to_text(flat) == "a\nb\nc", "unindent mixed indentation")
+    assert(command_error(commands::unindent_with(source, "")) == "indent unit must not be empty", "unindent empty unit")
+    // Comment toggling inserts after leading whitespace and skips blank lines.
+    let comment_source = document::from_text("a\n\n  b")
+    let comment_all = document::select_all(comment_source)
+    let commented = expect_command(commands::toggle_comment(comment_all, "#"))
+    assert(document::to_text(commented) == "#a\n\n  #b", "comment")
+    let uncommented = expect_command(commands::toggle_comment(commented, "#"))
+    assert(document::to_text(uncommented) == "a\n\n  b", "uncomment round trip")
+    // A partly commented block is fully commented.
+    let mixed = expect_command(commands::toggle_comment(document::from_text("#a\nb"), "#"))
+    assert(document::to_text(mixed) == "#a\n#b", "mixed block comments everything")
+    // Blank-only selections are a no-op.
+    let blank = expect_command(commands::toggle_comment(document::from_text("\n \n"), "#"))
+    assert(document::to_text(blank) == "\n \n", "blank lines are untouched")
+    assert(command_error(commands::toggle_comment(at("x", 0), "")) == "comment prefix must not be empty", "empty prefix")
+    assert(command_error(commands::toggle_comment(at("x", 0), "x\ny")) == "comment prefix must not contain a line break", "multi-line prefix")
+    // Moving a line up keeps the caret on the moved text.
+    let up = commands::move_line_up(at("a\nb\nc", 2))
+    assert(document::to_text(up) == "b\na\nc", "move line up")
+    assert(up.caret_line == 0, "caret follows the moved line up")
+    assert(document::to_text(commands::move_line_up(at("a\nb", 0))) == "a\nb", "first line cannot move up")
+    // Moving a block up carries the whole block selection.
+    let block_up = commands::move_line_up(selected("a\nb\nc\nd", 2, 6))
+    assert(document::to_text(block_up) == "b\nc\na\nd", "block move up")
+    assert(document::selection_text(block_up) == "b\nc\n", "block selection follows up")
+    // Moving down.
+    let down = commands::move_line_down(at("a\nb\nc", 0))
+    assert(document::to_text(down) == "b\na\nc", "move line down")
+    assert(down.caret_line == 1, "caret follows the moved line down")
+    assert(document::to_text(commands::move_line_down(at("a\nb", 3))) == "a\nb", "last line cannot move down")
+    let block_down = commands::move_line_down(selected("a\nb\nc", 0, 4))
+    assert(document::to_text(block_down) == "c\na\nb", "block move down")
+    assert(document::selection_text(block_down) == "a\nb", "block selection follows down")
+    // Duplicating keeps the caret and selection on the original block.
+    let doubled = commands::duplicate_line(at("a\nb", 0))
+    assert(document::to_text(doubled) == "a\na\nb", "duplicate line")
+    assert(doubled.caret_line == 0, "duplicate keeps the caret on the original")
+    let doubled_block = commands::duplicate_line(selected("a\nb\nc", 0, 4))
+    assert(document::to_text(doubled_block) == "a\nb\na\nb\nc", "duplicate block")
+    assert(document::selection_text(doubled_block) == "a\nb\n", "duplicate keeps the selection on the original")
+    // Delete lines keeps a document with one line.
+    let trimmed = commands::delete_lines(at("a\nb\nc", 2))
+    assert(document::to_text(trimmed) == "a\nc", "delete the caret line")
+    let emptied = commands::delete_lines(document::from_text("only"))
+    assert(document::to_text(emptied) == "", "delete the last line leaves an empty document")
+    assert(document::line_count(emptied) == 1, "a document always keeps one line")

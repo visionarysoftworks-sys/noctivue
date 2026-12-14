@@ -1,0 +1,66 @@
+//! Editing: insertion, multi-line edits, deletion across lines, and
+//! indentation-aware line breaks.
+
+import document
+import editing
+
+fn at(value: String, offset: Int) -> document::CodeDocument:
+    let base = document::from_text(value)
+    let result = document::set_caret_offset(base, offset)
+    match result:
+        Ok(next): next
+        Err(e): panic("expected caret: {e}")
+
+fn selected(value: String, start: Int, end: Int) -> document::CodeDocument:
+    let base = document::from_text(value)
+    let result = document::set_selection(base, start, end)
+    match result:
+        Ok(next): next
+        Err(e): panic("expected selection: {e}")
+
+fn main():
+    // Insertion may add lines; the caret ends after the inserted text.
+    let mid = at("ab\ncd", 3)
+    let inserted = editing::insert_text(mid, "X\nY")
+    assert(document::to_text(inserted) == "ab\nX\nYcd", "multi-line insert")
+    assert(document::caret_offset(inserted) == 6, "insert caret")
+    // Insertion replaces the selection.
+    let replaced = editing::insert_text(selected("ab\ncd", 1, 4), "Z")
+    assert(document::to_text(replaced) == "aZd", "insert replaces the selection")
+    assert(document::caret_offset(replaced) == 2, "replacement caret")
+    // Platform line endings normalize to \n.
+    let normalized = editing::insert_text(at("", 0), "a\r\nb\rc")
+    assert(document::to_text(normalized) == "a\nb\nc", "insert normalizes line endings")
+    // Enter splits the line.
+    let entered = editing::newline(at("abcd", 2))
+    assert(document::to_text(entered) == "ab\ncd", "newline splits")
+    assert(document::caret_offset(entered) == 3, "newline caret")
+    // Indentation-aware newline keeps the leading whitespace, capped at the
+    // caret column.
+    let indented = editing::newline_indented(at("    code", 6))
+    assert(document::to_text(indented) == "    co\n    de", "indented newline")
+    let capped = editing::newline_indented(at("    code", 2))
+    assert(document::to_text(capped) == "  \n    code", "indent capped at the caret")
+    // Backspace joins lines; at the start it is a no-op.
+    let joined = editing::backspace(at("ab\ncd", 3))
+    assert(document::to_text(joined) == "abcd", "backspace joins lines")
+    assert(document::caret_offset(joined) == 2, "backspace caret")
+    assert(document::to_text(editing::backspace(at("ab", 0))) == "ab", "backspace at start")
+    // Delete forward joins lines; at the end it is a no-op.
+    let forward = editing::delete_forward(at("ab\ncd", 2))
+    assert(document::to_text(forward) == "abcd", "delete joins lines")
+    assert(document::caret_offset(forward) == 2, "delete caret")
+    assert(document::to_text(editing::delete_forward(at("ab", 2))) == "ab", "delete at end")
+    // A selection wins over single-character deletion.
+    let with_selection = selected("ab\ncd", 0, 4)
+    assert(document::to_text(editing::backspace(with_selection)) == "d", "backspace deletes the selection")
+    assert(document::to_text(editing::delete_forward(with_selection)) == "d", "delete removes the selection")
+    assert(document::to_text(editing::delete_selection(with_selection)) == "d", "explicit selection delete")
+    let plain = at("ab", 1)
+    assert(document::to_text(editing::delete_selection(plain)) == "ab", "collapsed delete is a no-op")
+    // Multibyte text is character-indexed.
+    let japanese = editing::backspace(at("日本\n語", 3))
+    assert(document::to_text(japanese) == "日本語", "backspace one multibyte character")
+    let appended = editing::insert_text(at("a", 1), "日")
+    assert(document::to_text(appended) == "a日", "insert a multibyte character")
+    assert(document::caret_offset(appended) == 2, "multibyte caret")

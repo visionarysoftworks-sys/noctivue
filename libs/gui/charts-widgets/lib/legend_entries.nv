@@ -1,0 +1,84 @@
+//! Chart legends: one entry per series with a deterministic theme token.
+//!
+//! Colors cycle through a fixed preferred list, so the same series index
+//! always gets the same token. The theme decides which preferred tokens are
+//! actually available; nothing here resolves a token to an RGBA value (a
+//! renderer does that).
+
+import model
+import gui_theme_engine::tokens
+import gui_theme_engine::theme
+
+/// One legend row: the series name and the theme token its color comes from.
+export struct LegendEntry:
+    name: String
+    color_token: String
+
+/// All legend rows in series order.
+export struct Legend:
+    entries: [LegendEntry]
+
+/// Preferred series colors, in cycle order. The first series is the accent.
+export fn series_color_tokens() -> [String]:
+    [
+        "color.accent",
+        "color.success",
+        "color.warning",
+        "color.danger",
+        "color.focus",
+        "color.muted",
+        "color.foreground",
+        "color.border",
+    ]
+
+/// The preferred token for a zero-based series index; the cycle repeats and a
+/// negative index is wrapped into it.
+export fn color_token_for(index: Int) -> String:
+    let palette = series_color_tokens()
+    let count = palette.length
+    var slot = index % count
+    if slot < 0:
+        slot = slot + count
+    palette[slot]
+
+/// True when the theme defines `name`.
+fn theme_has(value: theme::Theme, name: String) -> Bool:
+    match tokens::find(value.tokens, name):
+        Some(_): true
+        None: false
+
+/// One entry per series, in series order. A preferred token the theme does
+/// not define falls back to `color.foreground`; a renderer resolves the token
+/// and reports it if the theme lacks that one too.
+export fn legend(series_values: model::SeriesSet, value_theme: theme::Theme) -> [LegendEntry]:
+    var out: [LegendEntry] = []
+    var index = 0
+    for item in series_values.series:
+        let preferred = color_token_for(index)
+        var chosen = preferred
+        if !theme_has(value_theme, preferred):
+            chosen = "color.foreground"
+        let entry = LegendEntry { name: item.name, color_token: chosen }
+        out = list_append_builtin(out, entry)
+        index = index + 1
+    out
+
+/// The legend as one value.
+export fn legend_model(series_values: model::SeriesSet, value_theme: theme::Theme) -> Legend:
+    let entries = legend(series_values, value_theme)
+    Legend { entries: entries }
+
+/// Build a legend from explicit entries (no theme lookup).
+export fn legend_from_entries(values: [LegendEntry]) -> Legend:
+    Legend { entries: values }
+
+/// Number of legend rows.
+export fn legend_count(value: Legend) -> Int:
+    value.entries.length
+
+/// Row names in order.
+export fn legend_names(value: Legend) -> [String]:
+    var out: [String] = []
+    for entry in value.entries:
+        out = list_append_builtin(out, entry.name)
+    out

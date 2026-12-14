@@ -1,0 +1,116 @@
+//! Mark geometry contract: band tiling, baselines, clamping, and line
+//! segments.
+
+import axes
+import marks
+import model
+import plot
+
+fn expect_area(value: Result<plot::PlotArea, String>) -> plot::PlotArea:
+    match value:
+        Ok(found): found
+        Err(e): panic("area: {e}")
+
+fn expect_axis(value: Result<axes::Axis, String>) -> axes::Axis:
+    match value:
+        Ok(found): found
+        Err(e): panic("axis: {e}")
+
+fn expect_cell(value: Result<marks::Cell, String>, label: String) -> marks::Cell:
+    match value:
+        Ok(found): found
+        Err(e): panic("{label}: {e}")
+
+fn expect_segments(value: Result<[marks::Segment], String>, label: String) -> [marks::Segment]:
+    match value:
+        Ok(found): found
+        Err(e): panic("{label}: {e}")
+
+fn expect_series(value: Result<model::DataSeries, String>, label: String) -> model::DataSeries:
+    match value:
+        Ok(found): found
+        Err(e): panic("{label}: {e}")
+
+fn expect_pixel(value: Result<plot::Pixel, String>, label: String) -> plot::Pixel:
+    match value:
+        Ok(found): found
+        Err(e): panic("{label}: {e}")
+
+main():
+    let area = expect_area(plot::plot_area(0, 0, 100, 50))
+    let percent = expect_axis(axes::axis(0, 100, 4))
+
+    // A bar in the first quarter: half-height, full band width.
+    let first = expect_cell(marks::bar_rect(area, percent, 0, 4, 50), "first bar")
+    assert(first.x == 0 && first.width == 25, "first band")
+    assert(first.y == 24 && first.height == 25, "half height")
+
+    // Bands tile the area exactly and later bands absorb the remainder.
+    let third = expect_cell(marks::bar_rect(area, percent, 2, 3, 100), "third bar")
+    assert(third.x == 66 && third.width == 34, "remainder goes to the last band")
+    let a = expect_cell(marks::bar_rect(area, percent, 0, 3, 10), "band a")
+    let b = expect_cell(marks::bar_rect(area, percent, 1, 3, 10), "band b")
+    let c = expect_cell(marks::bar_rect(area, percent, 2, 3, 10), "band c")
+    assert(a.width + b.width + c.width == 100, "bands cover the width")
+
+    // Clamping: a value above the axis tops out at the area edge.
+    let over = expect_cell(marks::bar_rect(area, percent, 0, 1, 1000), "over bar")
+    assert(over.y == 0, "clamped bar reaches the top")
+    assert(over.height == 49, "clamped bar spans to the bottom baseline")
+
+    // Zero is a flat cell on the baseline.
+    let flat = expect_cell(marks::bar_rect(area, percent, 0, 1, 0), "flat bar")
+    assert(flat.height == 0, "zero bar has no height")
+    assert(flat.y == 49, "zero bar sits on the baseline")
+
+    // Negative values grow downward from the zero baseline.
+    let signed = expect_axis(axes::axis(-50, 50, 4))
+    let negative = expect_cell(marks::bar_rect(area, signed, 0, 1, -25), "negative bar")
+    let baseline = expect_cell(marks::bar_rect(area, signed, 0, 1, 0), "baseline bar")
+    assert(negative.y == baseline.y, "negative bar starts at the baseline")
+    assert(negative.y + negative.height > baseline.y, "negative bar grows downward")
+    assert(negative.height > 0, "negative bar has height")
+    let positive = expect_cell(marks::bar_rect(area, signed, 0, 1, 25), "positive bar")
+    assert(positive.y < baseline.y, "positive bar grows upward")
+
+    // Invalid requests are explicit errors.
+    match marks::bar_rect(area, percent, 0, 0, 5):
+        Ok(_): panic("zero total must be rejected")
+        Err(e): assert(e == "bar total must be positive", "zero total message")
+    match marks::bar_rect(area, percent, -1, 4, 5):
+        Ok(_): panic("negative index must be rejected")
+        Err(e): assert(e == "bar index must be non-negative", "negative index message")
+    match marks::bar_rect(area, percent, 4, 4, 5):
+        Ok(_): panic("index equal to total must be rejected")
+        Err(e): assert(e == "bar index must be less than the bar total", "index bound message")
+
+    // Line segments connect consecutive points.
+    let p1 = model::point(0, 0)
+    let p2 = model::point(50, 50)
+    let p3 = model::point(100, 100)
+    let line = expect_series(model::series("line", [p1, p2, p3]), "line series")
+    let segments = expect_segments(marks::line_segments(area, percent, percent, line), "segments")
+    assert(segments.length == 2, "two segments for three points")
+    let start_pixel = expect_pixel(plot::plot_point(area, percent, percent, p1), "start")
+    let middle_pixel = expect_pixel(plot::plot_point(area, percent, percent, p2), "middle")
+    let finish_pixel = expect_pixel(plot::plot_point(area, percent, percent, p3), "finish")
+    assert(segments[0].x1 == start_pixel.px && segments[0].y1 == start_pixel.py, "segment start")
+    assert(segments[0].x2 == middle_pixel.px && segments[0].y2 == middle_pixel.py, "segment elbow")
+    assert(segments[1].x2 == finish_pixel.px && segments[1].y2 == finish_pixel.py, "segment end")
+
+    // A single point has nothing to connect.
+    let solo = expect_series(model::series("solo", [p1]), "solo series")
+    let none = expect_segments(marks::line_segments(area, percent, percent, solo), "single")
+    assert(none.length == 0, "single point has no segments")
+
+    // The area is validated even without segments.
+    let broken = plot::PlotArea { x: 0, y: 0, width: 0, height: 10 }
+    match marks::line_segments(broken, percent, percent, solo):
+        Ok(_): panic("invalid area must be rejected")
+        Err(e): assert(e == "plot area width must be positive", "invalid area message")
+
+    // Constructors are plain data.
+    let mark = marks::cell(1, 2, 3, 4)
+    assert(mark.x == 1 && mark.y == 2 && mark.width == 3 && mark.height == 4, "cell fields")
+    let span = marks::segment(1, 2, 3, 4)
+    assert(span.x1 == 1 && span.y2 == 4, "segment fields")

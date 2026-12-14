@@ -1,0 +1,74 @@
+//! Snapshot stability: pre-order, deterministic rendering, escaping.
+
+import harness
+import snapshot
+import gui_widget_core::composition as widget_composition
+import gui_widget_core::identity as identity
+import gui_widget_core::properties as properties
+import gui_widget_core::semantics as semantics
+import gui_widget_core::state as state
+
+fn child_of(id: identity::WidgetId, slot: Int) -> identity::WidgetId:
+    match identity::child_id(id, slot):
+        Ok(child): child
+        Err(message): panic("expected child: {message}")
+
+fn expect_root(arena: widget_composition::WidgetArena) -> widget_composition::WidgetArena:
+    match widget_composition::insert_root(arena, semantics::Generic, [], state::default_flags()):
+        Ok(next): next
+        Err(message): panic("expected root: {message}")
+
+fn expect_insert(
+    arena: widget_composition::WidgetArena,
+    parent: identity::WidgetId,
+    slot: Int,
+    role: semantics::SemanticRole,
+    props: [properties::Property],
+) -> widget_composition::WidgetArena:
+    match widget_composition::insert(arena, Some(parent), slot, role, props, state::default_flags()):
+        Ok(next): next
+        Err(message): panic("expected child: {message}")
+
+fn main():
+    let empty = widget_composition::empty_arena()
+    assert(snapshot::snapshot_arena(empty) == "arena 0 widgets", "empty snapshot")
+
+    // Same widgets, opposite insertion order.
+    var first = widget_composition::empty_arena()
+    first = expect_root(first)
+    first = expect_insert(first, identity::root_id(), 0, semantics::Button, [properties::text_property(properties::Label, "Go")])
+    first = expect_insert(first, identity::root_id(), 1, semantics::StaticText, [properties::text_property(properties::Value, "line\nbreak")])
+
+    var second = widget_composition::empty_arena()
+    second = expect_root(second)
+    second = expect_insert(second, identity::root_id(), 1, semantics::StaticText, [properties::text_property(properties::Value, "line\nbreak")])
+    second = expect_insert(second, identity::root_id(), 0, semantics::Button, [properties::text_property(properties::Label, "Go")])
+
+    let first_text = snapshot::snapshot_arena(first)
+    let second_text = snapshot::snapshot_arena(second)
+    assert(first_text == second_text, "insertion order does not change the snapshot")
+    let again = snapshot::snapshot_arena(first)
+    assert(first_text == again, "snapshot is stable across calls")
+
+    let expected = "arena 3 widgets\n/ generic flags=[enabled,visible] props=[]\n  /0 button flags=[enabled,visible] props=[label=\"Go\"]\n  /1 static-text flags=[enabled,visible] props=[value=\"line\\nbreak\"]"
+    assert(first_text == expected, "golden snapshot")
+
+    // The harness snapshot is the arena snapshot.
+    let driver = harness::empty_harness()
+    let driven = harness::with_arena(driver, first)
+    assert(snapshot::snapshot(driven) == first_text, "harness snapshot matches the arena")
+
+    let lines = snapshot::snapshot_lines(first)
+    assert(lines.length == 4, "header plus three widgets")
+    assert(lines[0] == "arena 3 widgets", "header line")
+    assert(lines[1] == "/ generic flags=[enabled,visible] props=[]", "root line")
+    assert(lines[2] == "  /0 button flags=[enabled,visible] props=[label=\"Go\"]", "child line indented")
+
+    // A record line can be rendered on its own.
+    let button = child_of(identity::root_id(), 0)
+    match widget_composition::record(first, button):
+        Some(entry):
+            let line = snapshot::widget_line(entry)
+            assert(line == "  /0 button flags=[enabled,visible] props=[label=\"Go\"]", "widget line")
+        None:
+            panic("button must exist")

@@ -1,0 +1,11 @@
+package:
+    name: gui_code_editor_widget
+    version: 0.0.1
+    description: Line-oriented code editor for the Noctivue GUI feature libraries - document model, selection, indentation and edit commands, syntax-span input, and viewport virtualization; no renderer assumptions.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue
+dependencies:
+    gui_text_area: =0.0.1
+    gui_typography: =0.0.1
+    gui_clipboard: =0.0.1
+    gui_input_methods: =0.0.2

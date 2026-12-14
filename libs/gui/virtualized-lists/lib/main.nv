@@ -1,0 +1,23 @@
+//! `gui_virtualized_lists` 0.0.1 public surface.
+//!
+//! One import exposes the virtualized-list namespaces:
+//! `item_source` (keyed identity), `extent_model` (uniform or variable item
+//! extents), `viewport` (viewport plus half-open visible ranges), `selection`
+//! (stable key-based selection), `realization` (bounded key realization),
+//! `scrollable` (clamped scroll state), `wheel` (event mapping), `focus` (focus
+//! ring bridge), and `reactive` (observable publication).
+//!
+//! Nothing here assumes a renderer: values are plain data and every fallible
+//! operation returns an explicit `Result`.
+
+import item_source
+import extent_model
+import viewport
+import selection
+import realization
+import scrollable
+import wheel
+import focus
+import reactive
+
+export *

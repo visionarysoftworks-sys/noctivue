@@ -1,0 +1,23 @@
+//! `gui_charts_widgets` 0.0.1 public surface.
+//!
+//! One import exposes the chart namespaces: `model` (kinds, points, series
+//! and sets), `axes` (validated ranges, ticks and nice auto ranges), `plot`
+//! (plot areas, pixels and overflow-safe mapping), `marks` (bar cells and line
+//! segments), `legend_entries` (legend rows from theme tokens), `summary`
+//! (accessible and developer-facing text), and `a11y` (the accessible image
+//! node).
+//!
+//! Nothing here assumes a renderer, a window, or a platform. Series carry
+//! plain values; binding them to widgets or observable state is the job of
+//! `gui_data_binding` (a documented follow-up, not a dependency of this
+//! package).
+
+import model
+import axes
+import plot
+import marks
+import legend_entries
+import summary
+import a11y
+
+export *

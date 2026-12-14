@@ -1,0 +1,47 @@
+//! Deterministic clock for headless drivers.
+//!
+//! `FakeClock` never reads the wall clock and never sleeps: time only moves
+//! when a test explicitly advances it, so two runs of the same driver are
+//! byte-identical. It is a plain value; every operation returns a new clock.
+
+export struct FakeClock:
+    now_ms: Int
+
+/// A clock positioned at `start_ms`. Any integer is accepted (including a
+/// negative offset) so a test can model time before an epoch.
+export fn fake_clock(start_ms: Int) -> FakeClock:
+    FakeClock { now_ms: start_ms }
+
+/// A clock at zero.
+export fn zero_clock() -> FakeClock:
+    FakeClock { now_ms: 0 }
+
+/// The current fake time in milliseconds.
+export fn now(clock: FakeClock) -> Int:
+    clock.now_ms
+
+/// Advance by a non-negative duration.
+///
+/// A negative duration is a programmer error and panics; use [`try_advance`]
+/// when the duration is data that a test must be able to reject.
+export fn advance(clock: FakeClock, ms: Int) -> FakeClock:
+    if ms < 0:
+        panic("cannot advance a fake clock by a negative duration")
+    else:
+        FakeClock { now_ms: clock.now_ms + ms }
+
+/// Checked advance: a negative duration is rejected instead of panicking.
+export fn try_advance(clock: FakeClock, ms: Int) -> Result<FakeClock, String>:
+    if ms < 0:
+        Err("cannot advance a fake clock by a negative duration")
+    else:
+        Ok(FakeClock { now_ms: clock.now_ms + ms })
+
+/// Set the clock to an absolute time (forwards or backwards).
+export fn set_now(clock: FakeClock, now_ms: Int) -> FakeClock:
+    FakeClock { now_ms: now_ms }
+
+/// Stable one-line description: `clock(0ms)`.
+export fn clock_describe(clock: FakeClock) -> String:
+    let value = clock.now_ms
+    "clock({value}ms)"

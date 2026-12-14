@@ -1,0 +1,66 @@
+//! Layout assertions: viewport construction, point containment, size bounds.
+
+import layout_assertions
+import gui_layout_constraints::geometry as geometry
+
+fn expect_unit(value: Result<(), String>):
+    match value:
+        Ok(_): assert(true, "expected ok")
+        Err(message): panic("expected ok: {message}")
+
+fn expect_error(value: Result<(), String>) -> String:
+    match value:
+        Ok(_): panic("expected a failure")
+        Err(message): message
+
+fn contains_text(haystack: String, needle: String) -> Bool:
+    if needle == "":
+        true
+    else:
+        var found = false
+        var i = 0
+        while i + needle.length <= haystack.length && !found:
+            var same = true
+            var j = 0
+            while j < needle.length && same:
+                if haystack[i + j] != needle[j]:
+                    same = false
+                j = j + 1
+            if same:
+                found = true
+            i = i + 1
+        found
+
+fn main():
+    match layout_assertions::viewport(800, 600):
+        Err(message): panic("viewport: {message}")
+        Ok(area):
+            assert(layout_assertions::describe_rect(area) == "rect(0,0,800,600)", "viewport description")
+            expect_unit(layout_assertions::assert_rect_valid(area))
+            expect_unit(layout_assertions::assert_point_inside(area, 0, 0))
+            expect_unit(layout_assertions::assert_point_inside(area, 799, 599))
+            let outside = expect_error(layout_assertions::assert_point_inside(area, 800, 599))
+            assert(contains_text(outside, "outside"), "outside point is reported")
+            assert(contains_text(outside, "rect(0,0,800,600)"), "outside point names the rectangle")
+
+            let limits = layout_assertions::tight_limits(800, 600)
+            expect_unit(layout_assertions::assert_size_within(limits, 800, 600))
+            let too_big = expect_error(layout_assertions::assert_size_within(limits, 801, 600))
+            assert(contains_text(too_big, "outside the box constraints"), "overflowing size is reported")
+            assert(contains_text(too_big, "nearest allowed"), "overflowing size shows the clamp")
+
+    match layout_assertions::viewport(0, 600):
+        Ok(_): panic("a zero viewport must fail")
+        Err(message): assert(contains_text(message, "positive"), "zero viewport names the rule")
+
+    match layout_assertions::viewport(-1, 600):
+        Ok(_): panic("a negative viewport must fail")
+        Err(message): assert(contains_text(message, "non-negative"), "negative viewport names the rule")
+
+    // A rectangle with a negative extent is never valid.
+    match layout_assertions::viewport(10, 10):
+        Err(message): panic("viewport: {message}")
+        Ok(area):
+            let broken = geometry::rect(area.origin.x, area.origin.y, -5, area.height)
+            let broken_error = expect_error(layout_assertions::assert_rect_valid(broken))
+            assert(contains_text(broken_error, "non-negative"), "negative extent is reported")

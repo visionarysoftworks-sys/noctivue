@@ -1,0 +1,13 @@
+//! Accessibility: the role/name/value model and its escaped one-line form.
+
+import document
+import access
+
+fn main():
+    let doc = document::document_from_text("a\n\"b")
+    assert(access::accessible_role() == "text-editor", "role")
+    assert(access::accessible_name() == "Rich text editor", "name")
+    assert(access::accessible_value(doc) == "a\n\"b", "value")
+    assert(access::to_accessible_text(doc) == "text-editor name(\"Rich text editor\") value(\"a\\n\\\"b\") caret=4 selection=4..4", "accessible text")
+    let empty = document::empty_document()
+    assert(access::to_accessible_text(empty) == "text-editor name(\"Rich text editor\") value(\"\") caret=0 selection=0..0", "empty accessible text")

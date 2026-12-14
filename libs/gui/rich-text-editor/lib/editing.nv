@@ -1,0 +1,377 @@
+//! Editing commands over a rich text document.
+//!
+//! Every command is a pure transition: it takes a document and returns the next
+//! one, with no global state. Insertions replace the selection, split
+//! paragraphs on `\n`, and collapse the caret after the inserted text.
+//! Formatting marks either apply to the selection or become pending marks for
+//! the next inserted text (a mark carrier at the caret).
+//!
+//! Inputs are validated before an edit and platform line endings are
+//! normalized to `\n`; a rejected edit leaves the document unchanged.
+
+import document
+import paragraph
+import run
+import mark
+import chars
+
+/// Normalize platform line endings (`\r\n` and `\r`) to `\n`.
+export fn normalize_newlines(text: String) -> String:
+    chars::chars_normalize_newlines(text)
+
+fn max_int(a: Int, b: Int) -> Int:
+    if a > b:
+        a
+    else:
+        b
+
+fn min_int(a: Int, b: Int) -> Int:
+    if a < b:
+        a
+    else:
+        b
+
+fn slice_text(text: String, start: Int, end: Int) -> String:
+    match chars::chars_slice(text, start, end):
+        Ok(part): part
+        Err(_): ""
+
+/// Marks of the run covering `offset` inside one paragraph, or `[]` when the
+/// offset is not inside a run.
+fn marks_in_runs_at(runs: [run::Run], offset: Int) -> [String]:
+    var cursor = 0
+    var i = 0
+    while i < runs.length:
+        let length = run::run_length(runs[i])
+        if length > 0 && offset >= cursor && offset < cursor + length:
+            return runs[i].marks
+        cursor = cursor + length
+        i = i + 1
+    []
+
+/// The marks typing at `offset` would use: pending carrier marks first,
+/// otherwise the marks of the character before the offset (continuing the run
+/// to the left), or the first run's marks at the document start.
+fn marks_at_offset(value: document::Document, offset: Int) -> [String]:
+    if document::has_carrier(value):
+        if value.caret == offset:
+            return document::carrier_marks(value)
+    let length = document::document_length(value)
+    if length == 0:
+        return []
+    var probe = offset
+    if probe < 0:
+        probe = 0
+    if probe > length:
+        probe = length
+    if probe > 0:
+        let location = document::locate_offset(value, probe - 1)
+        marks_in_runs_at(value.paragraphs[location.paragraph].runs, location.offset)
+    else:
+        marks_in_runs_at(value.paragraphs[0].runs, 0)
+
+/// The marks an insertion would give its text: the pending carrier marks when
+/// present, the first selected character's marks when replacing a selection,
+/// otherwise the marks at the caret.
+fn insertion_marks(value: document::Document) -> [String]:
+    if document::has_carrier(value):
+        document::carrier_marks(value)
+    else:
+        if value.selection_start != value.selection_end:
+            let location = document::locate_offset(value, value.selection_start)
+            marks_in_runs_at(value.paragraphs[location.paragraph].runs, location.offset)
+        else:
+            marks_at_offset(value, value.caret)
+
+/// The marks in effect at `offset` (half-open offsets, `0..=length`): pending
+/// marks at the caret, otherwise the marks of the character before the offset,
+/// otherwise the first run's marks. A paragraph separator carries no marks.
+export fn marks_at(value: document::Document, offset: Int) -> Result<[String], String>:
+    match document::validate_document(value):
+        Err(error): Err(error)
+        Ok(valid):
+            let length = document::document_length(valid)
+            if offset < 0 || offset > length:
+                Err("offset {offset} is outside 0..{length}")
+            else:
+                Ok(marks_at_offset(valid, offset))
+
+fn replace_paragraphs(
+    paragraphs: [paragraph::Paragraph],
+    index: Int,
+    replacement: [paragraph::Paragraph],
+) -> [paragraph::Paragraph]:
+    var out: [paragraph::Paragraph] = []
+    var i = 0
+    while i < paragraphs.length:
+        if i == index:
+            var j = 0
+            while j < replacement.length:
+                out = list_append_builtin(out, replacement[j])
+                j = j + 1
+        else:
+            out = list_append_builtin(out, paragraphs[i])
+        i = i + 1
+    out
+
+fn insert_text_at(
+    base: document::Document,
+    offset: Int,
+    clean: String,
+    marks: [String],
+) -> Result<document::Document, String>:
+    let location = document::locate_offset(base, offset)
+    let target = base.paragraphs[location.paragraph]
+    let split = run::split_runs(target.runs, location.offset)
+    let segments = chars::chars_split_on(clean, '\n')
+    var replacement: [paragraph::Paragraph] = []
+    if segments.length == 1:
+        var head_runs: [run::Run] = split.before
+        if segments[0] != "":
+            let created = run::make_run(segments[0], marks)?
+            head_runs = run::runs_concat(head_runs, [created])
+        let all_runs = run::runs_concat(head_runs, split.after)
+        let combined = paragraph::paragraph_normalize(paragraph::Paragraph { runs: all_runs })
+        replacement = list_append_builtin(replacement, combined)
+    else:
+        var first_runs: [run::Run] = split.before
+        if segments[0] != "":
+            let created = run::make_run(segments[0], marks)?
+            first_runs = run::runs_concat(first_runs, [created])
+        let first = paragraph::paragraph_normalize(paragraph::Paragraph { runs: first_runs })
+        replacement = list_append_builtin(replacement, first)
+        var index = 1
+        while index < segments.length - 1:
+            let segment = segments[index]
+            if segment == "":
+                replacement = list_append_builtin(replacement, paragraph::empty_paragraph())
+            else:
+                let created = run::make_run(segment, marks)?
+                let built = paragraph::Paragraph { runs: [created] }
+                replacement = list_append_builtin(replacement, paragraph::paragraph_normalize(built))
+            index = index + 1
+        var tail_runs: [run::Run] = []
+        let last_segment = segments[segments.length - 1]
+        if last_segment != "":
+            let created = run::make_run(last_segment, marks)?
+            tail_runs = list_append_builtin(tail_runs, created)
+        else:
+            let pending = run::Run { text: "", marks: marks }
+            tail_runs = list_append_builtin(tail_runs, pending)
+        tail_runs = run::runs_concat(tail_runs, split.after)
+        let tail = paragraph::paragraph_normalize(paragraph::Paragraph { runs: tail_runs })
+        replacement = list_append_builtin(replacement, tail)
+    let paragraphs = replace_paragraphs(base.paragraphs, location.paragraph, replacement)
+    let caret = offset + chars::chars_length(clean)
+    let next = document::Document {
+        paragraphs: paragraphs,
+        caret: caret,
+        selection_start: caret,
+        selection_end: caret,
+    }
+    Ok(next)
+
+/// Insert `text`, replacing the selection. `\n` splits paragraphs and platform
+/// line endings are normalized. The inserted text takes the marks in effect at
+/// the insertion point, and the caret collapses after it. When the text ends
+/// with `\n`, the caret keeps those marks as pending marks on the next line.
+export fn insert_text(value: document::Document, text: String) -> Result<document::Document, String>:
+    match document::validate_document(value):
+        Err(error): Err(error)
+        Ok(valid):
+            let active = insertion_marks(valid)
+            let clean = chars::chars_normalize_newlines(text)
+            let cleaned = document::remove_carrier(valid)
+            let base = document::remove_range(cleaned, valid.selection_start, valid.selection_end)
+            insert_text_at(base, valid.selection_start, clean, active)
+
+/// Delete the selected range. A collapsed selection is a no-op.
+export fn delete_selection(value: document::Document) -> document::Document:
+    if value.selection_start == value.selection_end:
+        value
+    else:
+        document::remove_range(value, value.selection_start, value.selection_end)
+
+/// Delete the selection, or the character before the caret when collapsed.
+/// Dropping a character also drops pending marks.
+export fn backspace(value: document::Document) -> document::Document:
+    if value.selection_start != value.selection_end:
+        delete_selection(value)
+    else:
+        if value.caret <= 0:
+            value
+        else:
+            let cleaned = document::remove_carrier(value)
+            document::remove_range(cleaned, value.caret - 1, value.caret)
+
+/// Delete the selection, or the character after the caret when collapsed.
+export fn delete_forward(value: document::Document) -> document::Document:
+    if value.selection_start != value.selection_end:
+        delete_selection(value)
+    else:
+        let length = document::document_length(value)
+        if value.caret >= length:
+            value
+        else:
+            let cleaned = document::remove_carrier(value)
+            document::remove_range(cleaned, value.caret, value.caret + 1)
+
+fn set_carrier(value: document::Document, marks: [String]) -> document::Document:
+    let cleaned = document::remove_carrier(value)
+    let location = document::locate_offset(cleaned, cleaned.caret)
+    let target = cleaned.paragraphs[location.paragraph]
+    let split = run::split_runs(target.runs, location.offset)
+    let pending = run::Run { text: "", marks: marks }
+    let joined = run::runs_concat(split.before, [pending])
+    let combined = run::runs_concat(joined, split.after)
+    let rebuilt = paragraph::paragraph_normalize(paragraph::Paragraph { runs: combined })
+    let replacement: [paragraph::Paragraph] = [rebuilt]
+    let paragraphs = replace_paragraphs(cleaned.paragraphs, location.paragraph, replacement)
+    document::Document {
+        paragraphs: paragraphs,
+        caret: cleaned.caret,
+        selection_start: cleaned.selection_start,
+        selection_end: cleaned.selection_end,
+    }
+
+fn range_all_have_mark(
+    value: document::Document,
+    start: Int,
+    end: Int,
+    name: String,
+) -> Bool:
+    var covered = 0
+    var marked = 0
+    var paragraph_start = 0
+    var i = 0
+    while i < value.paragraphs.length:
+        let current = value.paragraphs[i]
+        let length = paragraph::paragraph_length(current)
+        let paragraph_end = paragraph_start + length
+        let from = max_int(start, paragraph_start)
+        let to = min_int(end, paragraph_end)
+        if from < to:
+            let local_from = from - paragraph_start
+            let local_to = to - paragraph_start
+            var cursor = 0
+            var j = 0
+            while j < current.runs.length:
+                let entry = current.runs[j]
+                let entry_length = run::run_length(entry)
+                let entry_end = cursor + entry_length
+                let overlap_from = max_int(local_from, cursor)
+                let overlap_to = min_int(local_to, entry_end)
+                if overlap_from < overlap_to:
+                    let span = overlap_to - overlap_from
+                    covered = covered + span
+                    if run::run_has_mark(entry, name):
+                        marked = marked + span
+                cursor = entry_end
+                j = j + 1
+        paragraph_start = paragraph_end + 1
+        i = i + 1
+    covered > 0 && marked == covered
+
+fn runs_apply_mark(
+    runs: [run::Run],
+    from: Int,
+    to: Int,
+    name: String,
+    add: Bool,
+) -> [run::Run]:
+    var out: [run::Run] = []
+    var cursor = 0
+    var i = 0
+    while i < runs.length:
+        let current = runs[i]
+        let length = run::run_length(current)
+        let current_end = cursor + length
+        if length == 0:
+            out = list_append_builtin(out, current)
+        else:
+            let overlap_from = max_int(from, cursor)
+            let overlap_to = min_int(to, current_end)
+            if overlap_from >= overlap_to:
+                out = list_append_builtin(out, current)
+            else:
+                if overlap_from > cursor:
+                    let before_text = slice_text(current.text, 0, overlap_from - cursor)
+                    let before = run::Run { text: before_text, marks: current.marks }
+                    out = list_append_builtin(out, before)
+                let middle_text = slice_text(current.text, overlap_from - cursor, overlap_to - cursor)
+                var middle_marks: [String] = []
+                if add:
+                    middle_marks = run::marks_add(current.marks, name)
+                else:
+                    middle_marks = run::marks_remove(current.marks, name)
+                let middle = run::Run { text: middle_text, marks: middle_marks }
+                out = list_append_builtin(out, middle)
+                if overlap_to < current_end:
+                    let after_text = slice_text(current.text, overlap_to - cursor, length)
+                    let after = run::Run { text: after_text, marks: current.marks }
+                    out = list_append_builtin(out, after)
+        cursor = current_end
+        i = i + 1
+    out
+
+fn apply_mark_range(
+    value: document::Document,
+    start: Int,
+    end: Int,
+    name: String,
+    add: Bool,
+) -> document::Document:
+    var out: [paragraph::Paragraph] = []
+    var paragraph_start = 0
+    var i = 0
+    while i < value.paragraphs.length:
+        let current = value.paragraphs[i]
+        let length = paragraph::paragraph_length(current)
+        let paragraph_end = paragraph_start + length
+        let from = max_int(start, paragraph_start)
+        let to = min_int(end, paragraph_end)
+        if from < to:
+            let local_from = from - paragraph_start
+            let local_to = to - paragraph_start
+            let rebuilt_runs = runs_apply_mark(current.runs, local_from, local_to, name, add)
+            let rebuilt = paragraph::paragraph_normalize(paragraph::Paragraph { runs: rebuilt_runs })
+            out = list_append_builtin(out, rebuilt)
+        else:
+            out = list_append_builtin(out, current)
+        paragraph_start = paragraph_end + 1
+        i = i + 1
+    document::Document {
+        paragraphs: out,
+        caret: value.caret,
+        selection_start: value.selection_start,
+        selection_end: value.selection_end,
+    }
+
+/// Toggle `format` with the standard rules:
+///
+/// - over a selection: if every selected character already carries it, remove
+///   it; otherwise add it to every selected character (runs split at the
+///   selection edges and keep their other marks);
+/// - at a collapsed caret: record the toggled marks as pending marks for the
+///   next inserted text, without touching existing text.
+export fn toggle_mark(value: document::Document, format: Mark) -> Result<document::Document, String>:
+    match document::validate_document(value):
+        Err(error): Err(error)
+        Ok(valid):
+            let format_name = mark::mark_name(format)
+            if valid.selection_start == valid.selection_end:
+                let current = marks_at_offset(valid, valid.caret)
+                var next_marks: [String] = []
+                if run::marks_contains(current, format_name):
+                    next_marks = run::marks_remove(current, format_name)
+                else:
+                    next_marks = run::marks_add(current, format_name)
+                Ok(set_carrier(valid, next_marks))
+            else:
+                let all = range_all_have_mark(valid, valid.selection_start, valid.selection_end, format_name)
+                Ok(apply_mark_range(valid, valid.selection_start, valid.selection_end, format_name, !all))
+
+/// Insert clipboard text at the caret, replacing the selection. Newlines are
+/// preserved (normalized to `\n`); marks follow [`insert_text`].
+export fn paste(value: document::Document, text: String) -> Result<document::Document, String>:
+    insert_text(value, normalize_newlines(text))

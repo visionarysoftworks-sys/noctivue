@@ -1,0 +1,156 @@
+//! Viewports and half-open visible ranges.
+//!
+//! A viewport is a scroll offset plus the size of the window onto the content:
+//! `offset` is the content coordinate at the top edge, `height` is how much is
+//! shown, and `width` is carried for horizontal virtualization. A visible range
+//! is half-open (`start` included, `end` excluded), which makes counts and
+//! intersections simple and empty ranges unambiguous (`start == end`).
+
+import gui_layout_constraints::arithmetic
+import extent_model
+
+/// The window onto the content: where it starts and how big it is.
+export struct Viewport:
+    offset: Int
+    width: Int
+    height: Int
+
+/// A half-open span of item indices.
+export struct VisibleRange:
+    start: Int
+    end: Int
+
+/// Build a viewport. Offset and extents are non-negative; zero is a legal
+/// empty viewport.
+export fn viewport(offset: Int, width: Int, height: Int) -> Result<Viewport, String>:
+    let value = Viewport { offset: offset, width: width, height: height }
+    validate_viewport(value)
+
+/// Re-check a hand-built viewport.
+export fn validate_viewport(value: Viewport) -> Result<Viewport, String>:
+    if value.offset < 0:
+        Err("viewport offset must be non-negative")
+    else:
+        if value.width < 0:
+            Err("viewport width must be non-negative")
+        else:
+            if value.height < 0:
+                Err("viewport height must be non-negative")
+            else:
+                Ok(value)
+
+/// An empty range at zero.
+export fn empty_range() -> VisibleRange:
+    VisibleRange { start: 0, end: 0 }
+
+/// An empty range at a specific position.
+export fn range_at(index: Int) -> VisibleRange:
+    VisibleRange { start: index, end: index }
+
+/// Number of items in a range. An inverted range counts as empty.
+export fn visible_count(range: VisibleRange) -> Int:
+    if range.end <= range.start:
+        0
+    else:
+        range.end - range.start
+
+/// Whether an index lies inside the half-open range.
+export fn is_visible(range: VisibleRange, index: Int) -> Bool:
+    index >= range.start && index < range.end
+
+/// Whether the range contains no items.
+export fn range_is_empty(range: VisibleRange) -> Bool:
+    range.end <= range.start
+
+/// Structural equality.
+export fn range_equal(a: VisibleRange, b: VisibleRange) -> Bool:
+    a.start == b.start && a.end == b.end
+
+/// Reject a hand-built range that is negative or inverted.
+export fn validate_range(range: VisibleRange) -> Result<VisibleRange, String>:
+    if range.start < 0:
+        Err("visible range start must be non-negative")
+    else:
+        if range.end < range.start:
+            Err("visible range end must not be less than start")
+        else:
+            Ok(range)
+
+/// Intersect a range with the item count `[0, count)`. A count smaller than
+/// the range clips both ends; an inverted or negative range is rejected.
+export fn clip_range(range: VisibleRange, count: Int) -> Result<VisibleRange, String>:
+    if count < 0:
+        Err("item count must be non-negative")
+    else:
+        match validate_range(range):
+            Err(problem): Err(problem)
+            Ok(valid):
+                var start = valid.start
+                if start > count:
+                    start = count
+                var end = valid.end
+                if end > count:
+                    end = count
+                if end < start:
+                    end = start
+                let clipped = VisibleRange { start: start, end: end }
+                Ok(clipped)
+
+/// The raw half-open end index before overscan. A zero-height viewport shows
+/// nothing, so its raw range is empty at the first intersecting item; overscan
+/// may still expand around that position (useful for a caret).
+fn raw_end_index(model: extent_model::ExtentModel, far_edge: Int, height: Int) -> Result<Int, String>:
+    if height == 0:
+        extent_model::index_at_offset(model, far_edge)
+    else:
+        extent_model::first_index_at_or_after(model, far_edge)
+
+/// The half-open range of items intersecting the viewport, expanded by
+/// `overscan` items on both sides.
+///
+/// The start is always clipped at zero. For a variable extent model the end is
+/// clipped to the item count; a uniform model is count-agnostic, so callers
+/// clip it with `clip_range` (or let `bounded_realize` do it) before
+/// realization. Items that merely touch the viewport edge are excluded, and a
+/// zero-height viewport has an empty raw range.
+export fn visible_range(window: Viewport, model: extent_model::ExtentModel, overscan: Int) -> Result<VisibleRange, String>:
+    if overscan < 0:
+        Err("overscan must be non-negative")
+    else:
+        match validate_viewport(window):
+            Err(problem): Err(problem)
+            Ok(valid):
+                match arithmetic::checked_add(valid.offset, valid.height):
+                    Err(problem): Err(problem)
+                    Ok(far_edge):
+                        match extent_model::index_at_offset(model, valid.offset):
+                            Err(problem): Err(problem)
+                            Ok(first):
+                                match raw_end_index(model, far_edge, valid.height):
+                                    Err(problem): Err(problem)
+                                    Ok(after_last):
+                                        var start = 0
+                                        if overscan > first:
+                                            start = 0
+                                        else:
+                                            start = first - overscan
+                                        match arithmetic::checked_add(after_last, overscan):
+                                            Err(problem): Err(problem)
+                                            Ok(expanded_end):
+                                                var end = expanded_end
+                                                if !extent_model::model_is_uniform(model):
+                                                    let count = model.extents.length
+                                                    if start > count:
+                                                        start = count
+                                                    if end > count:
+                                                        end = count
+                                                let result = VisibleRange { start: start, end: end }
+                                                Ok(result)
+
+/// Stable, field-complete description for logs and exact test assertions.
+export fn viewport_describe(value: Viewport) -> String:
+    "offset={value.offset} width={value.width} height={value.height}"
+
+/// Stable, field-complete description for logs and exact test assertions.
+export fn range_describe(range: VisibleRange) -> String:
+    "[{range.start},{range.end})"

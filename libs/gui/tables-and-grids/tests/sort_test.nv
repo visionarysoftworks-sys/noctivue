@@ -1,0 +1,91 @@
+//! Sorting contract: stable order, direction toggle, and rejected keys.
+
+import align
+import column
+import row
+import selection
+import sorting
+import table
+
+fn col(key: String, sortable: Bool) -> column::Column:
+    match column::column(key, key, 10, sortable, align::Left):
+        Ok(value): value
+        Err(e): panic("column: {e}")
+
+fn entry(id: String, values: [String]) -> row::Row:
+    var cells: [[String]] = []
+    for text in values:
+        let lines: [String] = [text]
+        cells = list_append_builtin(cells, lines)
+    match row::row(id, cells):
+        Ok(value): value
+        Err(e): panic("row: {e}")
+
+fn expect_table(result: Result<table::Table, String>) -> table::Table:
+    match result:
+        Ok(value): value
+        Err(e): panic("table: {e}")
+
+fn sample() -> table::Table:
+    let columns: [column::Column] = [col("name", true), col("rank", true), col("kind", false)]
+    let rows: [row::Row] = [
+        entry("c", ["carol", "2", "x"]),
+        entry("a", ["alice", "3", "y"]),
+        entry("b", ["bob", "1", "z"]),
+        entry("d", ["alice", "1", "w"]),
+    ]
+    expect_table(table::table_with_rows(columns, rows))
+
+fn ids(value: table::Table) -> String:
+    table::join_ids(table::row_ids(value))
+
+fn main():
+    // String order is documented three-way comparison.
+    assert(sorting::compare_cell_values("apple", "banana") == 0 - 1, "apple before banana")
+    assert(sorting::compare_cell_values("banana", "apple") == 1, "banana after apple")
+    assert(sorting::compare_cell_values("same", "same") == 0, "equal values")
+    assert(sorting::compare_cell_values("app", "apple") == 0 - 1, "prefix sorts first")
+    assert(sorting::compare_cell_values("Apple", "apple") == 0 - 1, "case-sensitive order")
+
+    let value = sample()
+
+    // Stable ascending: the two "alice" rows keep their input order (a, d).
+    let ascending = expect_table(sorting::sort_by(value, "name"))
+    assert(ids(ascending) == "a,d,b,c", "stable ascending: {ids(ascending)}")
+    assert(sorting::is_sorted_by(ascending, "name", true), "marked ascending")
+    assert(ascending.sort_key == "name", "sort key stored")
+
+    // The same key toggles to descending; ties keep order (a before d).
+    let descending = expect_table(sorting::sort_by(ascending, "name"))
+    assert(ids(descending) == "c,b,a,d", "stable descending: {ids(descending)}")
+    assert(sorting::is_sorted_by(descending, "name", false), "marked descending")
+
+    // A new key starts ascending again.
+    let by_rank = expect_table(sorting::sort_by(descending, "rank"))
+    assert(ids(by_rank) == "b,d,c,a", "rank ascending: {ids(by_rank)}")
+    assert(sorting::is_sorted_by(by_rank, "rank", true), "new key ascending")
+
+    // Non-toggling primitive keeps an explicit direction.
+    let forced = expect_table(sorting::sort_rows_with(by_rank, "rank", false))
+    assert(ids(forced) == "a,c,b,d", "forced descending: {ids(forced)}")
+
+    // Unknown and non-sortable keys are rejected with specific messages.
+    match sorting::sort_by(value, "ghost"):
+        Ok(_): panic("unknown key must fail")
+        Err(e): assert(e == "unknown sort column `ghost`", "unknown key message: {e}")
+    match sorting::sort_by(value, "kind"):
+        Ok(_): panic("non-sortable key must fail")
+        Err(e): assert(e == "column `kind` is not sortable", "non-sortable message: {e}")
+
+    // Clearing the sort keeps the current row order.
+    let cleared = sorting::clear_sort(ascending)
+    assert(cleared.sort_key == "", "sort cleared")
+    assert(cleared.sort_ascending, "cleared direction resets to ascending")
+    assert(ids(cleared) == "a,d,b,c", "clearing keeps order")
+
+    // Selection and active row survive a sort.
+    let picked = expect_table(selection::select(value, "c"))
+    let picked_sorted = expect_table(sorting::sort_by(picked, "name"))
+    assert(picked_sorted.selection.length == 1, "selection survives sort")
+    assert(picked_sorted.selection[0] == "c", "selection id survives sort")
+    assert(picked_sorted.active == "c", "active survives sort")

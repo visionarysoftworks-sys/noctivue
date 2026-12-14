@@ -1,0 +1,114 @@
+//! Editing contract: row and column edits keep the table valid.
+
+import align
+import column
+import editing
+import row
+import sorting
+import table
+
+fn col(key: String, sortable: Bool) -> column::Column:
+    match column::column(key, key, 10, sortable, align::Left):
+        Ok(value): value
+        Err(e): panic("column: {e}")
+
+fn entry(id: String, values: [String]) -> row::Row:
+    var cells: [[String]] = []
+    for text in values:
+        let lines: [String] = [text]
+        cells = list_append_builtin(cells, lines)
+    match row::row(id, cells):
+        Ok(value): value
+        Err(e): panic("row: {e}")
+
+fn expect_table(result: Result<table::Table, String>) -> table::Table:
+    match result:
+        Ok(value): value
+        Err(e): panic("table: {e}")
+
+fn sample() -> table::Table:
+    let columns: [column::Column] = [col("name", true), col("size", false)]
+    let rows: [row::Row] = [entry("a", ["apple", "3"]), entry("b", ["pear", "5"])]
+    expect_table(table::table_with_rows(columns, rows))
+
+fn main():
+    let value = sample()
+
+    // Appending a row grows the table.
+    let grown = expect_table(editing::add_row(value, entry("c", ["plum", "7"])))
+    assert(table::row_count(grown) == 3, "row added")
+    assert(table::join_ids(table::row_ids(grown)) == "a,b,c", "row order")
+    match editing::add_row(value, entry("a", ["duplicate", "1"])):
+        Ok(_): panic("duplicate row id must fail")
+        Err(e): assert(e == "duplicate row id `a`", "duplicate row message: {e}")
+    match editing::add_row(value, entry("d", ["only-one"])):
+        Ok(_): panic("short row must fail")
+        Err(e): assert(e.length > 0, "short row message")
+
+    // Adding to a sorted table keeps the sort.
+    let sorted = expect_table(sorting::sort_by(value, "name"))
+    let sorted_grown = expect_table(editing::add_row(sorted, entry("c", ["apple", "1"])))
+    assert(table::join_ids(table::row_ids(sorted_grown)) == "a,c,b", "sorted after add")
+
+    // Removing a row also cleans the selection and active row.
+    let selected = id_select(grown, "c")
+    let reduced = expect_table(editing::remove_row(selected, "c"))
+    assert(table::row_count(reduced) == 2, "row removed")
+    assert(reduced.selection.length == 0, "selection cleaned")
+    assert(reduced.active == "", "active cleared")
+    match editing::remove_row(value, "ghost"):
+        Ok(_): panic("unknown remove must fail")
+        Err(e): assert(e == "unknown row `ghost`", "remove message: {e}")
+
+    // Replacing a row updates cells and keeps the sort.
+    let replaced = expect_table(editing::replace_row(sorted, entry("b", ["aaa", "9"])))
+    assert(table::join_ids(table::row_ids(replaced)) == "b,a", "sort after replace")
+    match editing::replace_row(value, entry("ghost", ["x", "1"])):
+        Ok(_): panic("unknown replace must fail")
+        Err(e): assert(e.length > 0, "replace message")
+    match editing::replace_row(value, entry("a", ["too", "many", "cells"])):
+        Ok(_): panic("bad replace shape must fail")
+        Err(e): assert(e.length > 0, "replace shape message")
+
+    // Resize validates the key and the width.
+    let resized = expect_table(editing::resize_column(value, "name", 24))
+    match table::find_column(resized, "name"):
+        Some(entry_value): assert(entry_value.width == 24, "width changed")
+        None: panic("column vanished")
+    match editing::resize_column(value, "name", 0):
+        Ok(_): panic("zero width must fail")
+        Err(e): assert(e == "column `name` width must be positive", "zero width message: {e}")
+    match editing::resize_column(value, "name", 0 - 3):
+        Ok(_): panic("negative width must fail")
+        Err(e): assert(e.length > 0, "negative width message")
+    match editing::resize_column(value, "ghost", 4):
+        Ok(_): panic("unknown resize must fail")
+        Err(e): assert(e == "unknown column `ghost`", "unknown resize message: {e}")
+
+    // Adding a column extends every row with a blank cell.
+    let two_columns = expect_table(editing::add_column(value, col("kind", false)))
+    assert(table::column_count(two_columns) == 3, "column added")
+    assert(two_columns.rows[0].cells.length == 3, "row extended")
+    match editing::add_column(value, col("name", false)):
+        Ok(_): panic("duplicate column must fail")
+        Err(e): assert(e.length > 0, "duplicate column message")
+
+    // Removing a column drops one cell per row and clears a matching sort.
+    let sorted_by_name = expect_table(sorting::sort_by(value, "name"))
+    let one_column = expect_table(editing::remove_column(sorted_by_name, "name"))
+    assert(table::column_count(one_column) == 1, "column removed")
+    assert(one_column.sort_key == "", "sort cleared with column")
+    assert(one_column.rows[0].cells.length == 1, "row reduced")
+    match editing::remove_column(value, "ghost"):
+        Ok(_): panic("unknown remove column must fail")
+        Err(e): assert(e.length > 0, "remove column message")
+
+fn id_select(value: table::Table, row_id: String) -> table::Table:
+    Table {
+        columns: value.columns,
+        rows: value.rows,
+        sort_key: value.sort_key,
+        sort_ascending: value.sort_ascending,
+        selection: [row_id],
+        active: row_id,
+    }

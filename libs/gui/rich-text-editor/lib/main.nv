@@ -1,0 +1,26 @@
+//! `gui_rich_text_editor` 0.0.1 public surface.
+//!
+//! One import exposes the rich text namespaces: `mark` (formatting marks),
+//! `run` (styled runs and mark-list helpers), `paragraph` (lines of runs),
+//! `document` (the document value, offset model, validation, and description),
+//! `selection` (caret and selection commands, line queries), `editing`
+//! (insertion, deletion, mark toggling, and paste), `clipboard` (copy/cut and
+//! `gui_clipboard` provider adapters), `ime` (composition over the document),
+//! `style` (styled-run and typography projection), and `access` (the
+//! accessibility text model).
+//!
+//! Nothing here assumes a renderer: offsets are character-indexed, values are
+//! immutable data, and native adapters stay in the runtime.
+
+import mark
+import run
+import paragraph
+import document
+import selection
+import editing
+import clipboard
+import ime
+import style
+import access
+
+export *

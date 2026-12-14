@@ -1,0 +1,395 @@
+//! Line-oriented editor commands: indentation, comments, and line moves.
+//!
+//! Every command operates on the lines touched by the selection (or the caret
+//! line when the selection is collapsed), and the caret and selection follow
+//! the transformed text through an explicit line mapping. A selection ending at
+//! column zero of a line does not include that line, and a whole-line selection
+//! stays whole when its lines move.
+//!
+//! Commands are pure: they take a document, return the next document, and
+//! never mutate the input.
+
+import document
+import chars
+
+/// INTERNAL - a line mapping for a transformation that preserves every line's
+/// text (possibly shifted) and may add or remove characters at line starts.
+/// `target[i]` is the new index of old line `i` and `delta[i]` is its column
+/// shift.
+export struct LineRemap:
+    target: [Int]
+    delta: [Int]
+
+/// INTERNAL - remap one flat offset from `lines` into `next_lines`. A boundary
+/// at a line start is attached to the next line for a range start or caret
+/// (`attach_previous` false) and to the previous line for a range end
+/// (`attach_previous` true), so an exclusive end at a line boundary keeps
+/// covering the newline it covered before. `keep_line_start` leaves an offset
+/// that sits exactly at a line start at that line's start instead of shifting it
+/// by the line's column delta, which keeps whole-line selections whole.
+export fn remap_offset(
+    lines: [String],
+    next_lines: [String],
+    mapping: LineRemap,
+    offset: Int,
+    attach_previous: Bool,
+    keep_line_start: Bool,
+) -> Int:
+    let total = document::lines_length(lines)
+    var bounded = offset
+    if bounded < 0:
+        bounded = 0
+    if bounded > total:
+        bounded = total
+    var line = document::lines_index_of(lines, bounded)
+    var column = bounded - document::lines_start(lines, line)
+    if attach_previous && column == 0 && line > 0:
+        line = line - 1
+        column = chars::chars_length(lines[line]) + 1
+    var new_line = mapping.target[line]
+    if new_line < 0:
+        new_line = 0
+    if new_line > next_lines.length - 1:
+        new_line = next_lines.length - 1
+    let new_length = chars::chars_length(next_lines[new_line])
+    var new_column = column + mapping.delta[line]
+    if keep_line_start && column == 0:
+        new_column = 0
+    if new_column < 0:
+        new_column = 0
+    var max_column = new_length + 1
+    if new_line == next_lines.length - 1:
+        max_column = new_length
+    if new_column > max_column:
+        new_column = max_column
+    document::lines_start(next_lines, new_line) + new_column
+
+/// INTERNAL - apply a line transformation. `next_lines` is the new line list
+/// and `mapping` must map every old line into it; the selection and caret are
+/// carried across and the result is normalized.
+export fn apply_lines(current: document::CodeDocument, next_lines: [String], mapping: LineRemap) -> document::CodeDocument:
+    let base = document::normalized(current)
+    var start = 0
+    var end = 0
+    if base.selection_start == base.selection_end:
+        start = remap_offset(base.lines, next_lines, mapping, base.selection_start, false, false)
+        end = start
+    else:
+        start = remap_offset(base.lines, next_lines, mapping, base.selection_start, false, true)
+        end = remap_offset(base.lines, next_lines, mapping, base.selection_end, true, false)
+    let caret = remap_offset(base.lines, next_lines, mapping, document::caret_offset(base), false, false)
+    var ordered_start = start
+    var ordered_end = end
+    if ordered_start > ordered_end:
+        let swap = ordered_start; ordered_start = ordered_end; ordered_end = swap
+    let line = document::lines_index_of(next_lines, caret)
+    let column = caret - document::lines_start(next_lines, line)
+    let next = document::CodeDocument {
+        lines: next_lines,
+        caret_line: line,
+        caret_column: column,
+        selection_start: ordered_start,
+        selection_end: ordered_end,
+    }
+    document::normalized(next)
+
+/// Whether `value` contains only whitespace.
+fn line_blank(value: String) -> Bool:
+    chars::chars_leading_whitespace(value) == chars::chars_length(value)
+
+/// INTERNAL - add `unit` to the start of every touched line.
+export fn shift_lines_right(current: document::CodeDocument, unit: String) -> document::CodeDocument:
+    let base = document::normalized(current)
+    let range = document::selection_line_range(base)
+    let width = chars::chars_length(unit)
+    var next_lines: [String] = []
+    var target: [Int] = []
+    var delta: [Int] = []
+    var i = 0
+    while i < base.lines.length:
+        var shift = 0
+        if i >= range.first && i <= range.last:
+            next_lines = list_append_builtin(next_lines, unit + base.lines[i])
+            shift = width
+        else:
+            next_lines = list_append_builtin(next_lines, base.lines[i])
+        target = list_append_builtin(target, i)
+        delta = list_append_builtin(delta, shift)
+        i = i + 1
+    let mapping = LineRemap { target: target, delta: delta }
+    apply_lines(base, next_lines, mapping)
+
+/// INTERNAL - remove one indentation level from every touched line: the exact
+/// `unit` when present, otherwise a single leading tab, otherwise up to
+/// `unit` length leading spaces.
+export fn shift_lines_left(current: document::CodeDocument, unit: String) -> document::CodeDocument:
+    let base = document::normalized(current)
+    let range = document::selection_line_range(base)
+    let width = chars::chars_length(unit)
+    var next_lines: [String] = []
+    var target: [Int] = []
+    var delta: [Int] = []
+    var i = 0
+    while i < base.lines.length:
+        var shift = 0
+        if i >= range.first && i <= range.last:
+            let value = base.lines[i]
+            var removed = 0
+            if chars::chars_starts_with(value, unit):
+                removed = width
+            else:
+                if chars::chars_length(value) > 0:
+                    if value[0] == '\t':
+                        removed = 1
+            if removed == 0:
+                removed = chars::chars_leading_spaces(value, width)
+            let trimmed = chars::chars_remove(value, 0, removed)
+            next_lines = list_append_builtin(next_lines, trimmed)
+            shift = 0 - removed
+        else:
+            next_lines = list_append_builtin(next_lines, base.lines[i])
+        target = list_append_builtin(target, i)
+        delta = list_append_builtin(delta, shift)
+        i = i + 1
+    let mapping = LineRemap { target: target, delta: delta }
+    apply_lines(base, next_lines, mapping)
+
+/// Indent the touched lines by four spaces.
+export fn indent(current: document::CodeDocument) -> document::CodeDocument:
+    shift_lines_right(current, "    ")
+
+/// Indent the touched lines by `unit` (for example one tab). The unit must be
+/// non-empty and must not contain a line break.
+export fn indent_with(current: document::CodeDocument, unit: String) -> Result<document::CodeDocument, String>:
+    if unit == "":
+        Err("indent unit must not be empty")
+    else:
+        if chars::chars_has_line_break(unit):
+            Err("indent unit must not contain a line break")
+        else:
+            Ok(shift_lines_right(current, unit))
+
+/// Remove one indentation level (a tab or up to four spaces) from the touched
+/// lines.
+export fn unindent(current: document::CodeDocument) -> document::CodeDocument:
+    shift_lines_left(current, "    ")
+
+/// Remove one indentation level using `unit`: the exact unit when present,
+/// otherwise a tab or up to the unit's length in spaces. The unit must be
+/// non-empty and must not contain a line break.
+export fn unindent_with(current: document::CodeDocument, unit: String) -> Result<document::CodeDocument, String>:
+    if unit == "":
+        Err("indent unit must not be empty")
+    else:
+        if chars::chars_has_line_break(unit):
+            Err("indent unit must not contain a line break")
+        else:
+            Ok(shift_lines_left(current, unit))
+
+/// Remove the prefix from `value` when it follows the leading whitespace, and
+/// return how many characters were removed.
+fn comment_removal(value: String, prefix: String) -> Int:
+    let lead = chars::chars_leading_whitespace(value)
+    if chars::chars_starts_at(value, lead, prefix):
+        chars::chars_length(prefix)
+    else:
+        0
+
+/// INTERNAL - comment or uncomment every non-blank touched line.
+export fn shift_comments(current: document::CodeDocument, prefix: String, remove: Bool) -> document::CodeDocument:
+    let base = document::normalized(current)
+    let range = document::selection_line_range(base)
+    let width = chars::chars_length(prefix)
+    var next_lines: [String] = []
+    var target: [Int] = []
+    var delta: [Int] = []
+    var i = 0
+    while i < base.lines.length:
+        let value = base.lines[i]
+        var shift = 0
+        var next_value = value
+        if i >= range.first && i <= range.last:
+            if !line_blank(value):
+                if remove:
+                    let lead = chars::chars_leading_whitespace(value)
+                    next_value = chars::chars_remove(value, lead, lead + width)
+                    shift = 0 - width
+                else:
+                    let lead = chars::chars_leading_whitespace(value)
+                    next_value = chars::chars_insert(value, lead, prefix)
+                    shift = width
+        next_lines = list_append_builtin(next_lines, next_value)
+        target = list_append_builtin(target, i)
+        delta = list_append_builtin(delta, shift)
+        i = i + 1
+    let mapping = LineRemap { target: target, delta: delta }
+    apply_lines(base, next_lines, mapping)
+
+/// Toggle `prefix` on the touched lines: when every non-blank touched line is
+/// already commented the prefix is removed, otherwise it is inserted after the
+/// leading whitespace of each non-blank line. Blank lines are left unchanged.
+/// The prefix must be non-empty and must not contain a line break.
+export fn toggle_comment(current: document::CodeDocument, prefix: String) -> Result<document::CodeDocument, String>:
+    if prefix == "":
+        Err("comment prefix must not be empty")
+    else:
+        if chars::chars_has_line_break(prefix):
+            Err("comment prefix must not contain a line break")
+        else:
+            let base = document::normalized(current)
+            let range = document::selection_line_range(base)
+            var any_content = false
+            var all_commented = true
+            var i = range.first
+            while i <= range.last:
+                let value = base.lines[i]
+                if !line_blank(value):
+                    any_content = true
+                    if comment_removal(value, prefix) == 0:
+                        all_commented = false
+                i = i + 1
+            if !any_content:
+                Ok(base)
+            else:
+                if all_commented:
+                    Ok(shift_comments(base, prefix, true))
+                else:
+                    Ok(shift_comments(base, prefix, false))
+
+/// Move the touched line block up by one line. The first line is a no-op.
+export fn move_line_up(current: document::CodeDocument) -> document::CodeDocument:
+    let base = document::normalized(current)
+    let range = document::selection_line_range(base)
+    if range.first == 0:
+        base
+    else:
+        let partner = range.first - 1
+        var next_lines: [String] = []
+        var target: [Int] = []
+        var delta: [Int] = []
+        var i = 0
+        while i < partner:
+            next_lines = list_append_builtin(next_lines, base.lines[i])
+            i = i + 1
+        i = range.first
+        while i <= range.last:
+            next_lines = list_append_builtin(next_lines, base.lines[i])
+            i = i + 1
+        next_lines = list_append_builtin(next_lines, base.lines[partner])
+        i = range.last + 1
+        while i < base.lines.length:
+            next_lines = list_append_builtin(next_lines, base.lines[i])
+            i = i + 1
+        i = 0
+        while i < base.lines.length:
+            var placed = i
+            if i == partner:
+                placed = range.last
+            else:
+                if i >= range.first && i <= range.last:
+                    placed = i - 1
+            target = list_append_builtin(target, placed)
+            delta = list_append_builtin(delta, 0)
+            i = i + 1
+        let mapping = LineRemap { target: target, delta: delta }
+        apply_lines(base, next_lines, mapping)
+
+/// Move the touched line block down by one line. The last line is a no-op.
+export fn move_line_down(current: document::CodeDocument) -> document::CodeDocument:
+    let base = document::normalized(current)
+    let range = document::selection_line_range(base)
+    if range.last == base.lines.length - 1:
+        base
+    else:
+        let partner = range.last + 1
+        var next_lines: [String] = []
+        var target: [Int] = []
+        var delta: [Int] = []
+        var i = 0
+        while i < range.first:
+            next_lines = list_append_builtin(next_lines, base.lines[i])
+            i = i + 1
+        next_lines = list_append_builtin(next_lines, base.lines[partner])
+        i = range.first
+        while i <= range.last:
+            next_lines = list_append_builtin(next_lines, base.lines[i])
+            i = i + 1
+        i = partner + 1
+        while i < base.lines.length:
+            next_lines = list_append_builtin(next_lines, base.lines[i])
+            i = i + 1
+        i = 0
+        while i < base.lines.length:
+            var placed = i
+            if i >= range.first && i <= range.last:
+                placed = i + 1
+            else:
+                if i == partner:
+                    placed = range.first
+            target = list_append_builtin(target, placed)
+            delta = list_append_builtin(delta, 0)
+            i = i + 1
+        let mapping = LineRemap { target: target, delta: delta }
+        apply_lines(base, next_lines, mapping)
+
+/// Duplicate the touched line block directly below itself. The caret and
+/// selection stay on the original block.
+export fn duplicate_line(current: document::CodeDocument) -> document::CodeDocument:
+    let base = document::normalized(current)
+    let range = document::selection_line_range(base)
+    let block = range.last - range.first + 1
+    var next_lines: [String] = []
+    var target: [Int] = []
+    var delta: [Int] = []
+    var i = 0
+    while i <= range.last:
+        next_lines = list_append_builtin(next_lines, base.lines[i])
+        target = list_append_builtin(target, i)
+        delta = list_append_builtin(delta, 0)
+        i = i + 1
+    i = range.first
+    while i <= range.last:
+        next_lines = list_append_builtin(next_lines, base.lines[i])
+        i = i + 1
+    i = range.last + 1
+    while i < base.lines.length:
+        next_lines = list_append_builtin(next_lines, base.lines[i])
+        target = list_append_builtin(target, i + block)
+        delta = list_append_builtin(delta, 0)
+        i = i + 1
+    let mapping = LineRemap { target: target, delta: delta }
+    apply_lines(base, next_lines, mapping)
+
+/// Delete the touched lines. A document always keeps one line.
+export fn delete_lines(current: document::CodeDocument) -> document::CodeDocument:
+    let base = document::normalized(current)
+    let range = document::selection_line_range(base)
+    let block = range.last - range.first + 1
+    var next_lines: [String] = []
+    var i = 0
+    while i < range.first:
+        next_lines = list_append_builtin(next_lines, base.lines[i])
+        i = i + 1
+    i = range.last + 1
+    while i < base.lines.length:
+        next_lines = list_append_builtin(next_lines, base.lines[i])
+        i = i + 1
+    if next_lines.length == 0:
+        next_lines = list_append_builtin(next_lines, "")
+    var target: [Int] = []
+    var delta: [Int] = []
+    i = 0
+    while i < base.lines.length:
+        var placed = i
+        if i > range.last:
+            placed = i - block
+        else:
+            if i >= range.first:
+                placed = range.first
+        if placed > next_lines.length - 1:
+            placed = next_lines.length - 1
+        target = list_append_builtin(target, placed)
+        delta = list_append_builtin(delta, 0)
+        i = i + 1
+    let mapping = LineRemap { target: target, delta: delta }
+    apply_lines(base, next_lines, mapping)

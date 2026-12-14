@@ -1,0 +1,140 @@
+//! Expectations for a driven harness.
+//!
+//! Each expectation returns `Result<String, String>`: the success value is a
+//! one-line description of what was checked, and the failure value explains
+//! what was expected, what was found, and (for a missing widget) the whole
+//! arena snapshot for a diff. Nothing here panics, so a test can either assert
+//! on the result or collect several expectations.
+
+import harness
+import projection
+import snapshot
+import gui_accessibility_tree::role as a11y_role
+import gui_accessibility_tree::tree as a11y_tree
+import gui_widget_core::composition as widget_composition
+import gui_widget_core::identity as identity
+import gui_widget_core::properties as properties
+
+fn locate(driver: harness::Harness, widget_key: String) -> Result<widget_composition::WidgetRecord, String>:
+    match identity::parse_key(widget_key):
+        Err(message): Err("invalid widget id `{widget_key}`: " + message)
+        Ok(id):
+            match widget_composition::record(driver.arena, id):
+                Some(entry): Ok(entry)
+                None:
+                    let summary = snapshot::snapshot(driver)
+                    Err("expected widget `" + widget_key + "` to exist; arena:\n" + summary)
+
+/// Assert that a widget exists at `widget_key` (for example `/0/1`).
+export fn expect_widget(driver: harness::Harness, widget_key: String) -> Result<String, String>:
+    match locate(driver, widget_key):
+        Err(message): Err(message)
+        Ok(entry):
+            let key = identity::id_key(entry.id)
+            let role = projection::accessible_role_name_of(entry)
+            Ok("widget `" + key + "` is present (" + role + ")")
+
+fn find_named(props: [properties::Property], name: String) -> Option<properties::Property>:
+    var found: Option<properties::Property> = None
+    for property in props:
+        let current = properties::property_name(property)
+        if current == name:
+            if found == None:
+                found = Some(property)
+    found
+
+fn property_names_text(props: [properties::Property]) -> String:
+    var names: [String] = []
+    for property in props:
+        let name = properties::property_name(property)
+        names = list_append_builtin(names, name)
+    join(names, ", ")
+
+/// Assert that widget `widget_key` has property `name` equal to `value`.
+///
+/// `name` is the display name (`label`, `name`, `value`, `enabled`, ... or a
+/// custom property name) and `value` is the plain textual form: text is
+/// compared unquoted, flags as `true`/`false`, numbers in decimal, identities
+/// as an id key.
+export fn expect_property(driver: harness::Harness, widget_key: String, name: String, value: String) -> Result<String, String>:
+    match locate(driver, widget_key):
+        Err(message): Err(message)
+        Ok(entry):
+            match find_named(entry.properties, name):
+                None:
+                    let names = property_names_text(entry.properties)
+                    Err("widget `" + widget_key + "` has no property `" + name + "`; properties: [" + names + "]")
+                Some(property):
+                    let actual = snapshot::plain_property_value(property.value)
+                    if actual == value:
+                        Ok("widget `" + widget_key + "` property `" + name + "` = " + actual)
+                    else:
+                        Err("widget `" + widget_key + "` property `" + name + "`: expected `" + value + "`, found `" + actual + "`")
+
+/// Assert that widget `widget_key` has accessible role `expected_role` in the
+/// accessibility projection of the arena.
+///
+/// The projection is attempted first: an arena that cannot be projected is a
+/// failure with the structural reason, never a silent pass.
+export fn expect_role(driver: harness::Harness, widget_key: String, expected_role: String) -> Result<String, String>:
+    match locate(driver, widget_key):
+        Err(message): Err(message)
+        Ok(entry):
+            match projection::project_arena(driver.arena):
+                Err(message): Err("cannot project the arena: " + message)
+                Ok(tree):
+                    match a11y_tree::find(tree, entry.id):
+                        None: Err("widget `" + widget_key + "` is missing from the accessibility projection")
+                        Some(accessible):
+                            let actual = a11y_role::role_name(accessible.role)
+                            if actual == expected_role:
+                                Ok("widget `" + widget_key + "` role = " + actual)
+                            else:
+                                Err("widget `" + widget_key + "` role: expected `" + expected_role + "`, found `" + actual + "`")
+
+/// Assert how many events are currently recorded (not drained).
+export fn expect_event_count(driver: harness::Harness, expected: Int) -> Result<String, String>:
+    let actual = driver.events.length
+    if actual == expected:
+        Ok("recorded events = {actual}")
+    else:
+        Err("expected {expected} recorded events, found {actual}")
+
+/// Assert that at least one log line contains `text`.
+export fn expect_log_contains(driver: harness::Harness, text: String) -> Result<String, String>:
+    var found = false
+    for line in driver.log:
+        if contains_text(line, text):
+            found = true
+    if found:
+        Ok("log contains `" + text + "`")
+    else:
+        let lines = join(driver.log, "\n")
+        Err("expected a log line containing `" + text + "`; log:\n" + lines)
+
+fn contains_text(haystack: String, needle: String) -> Bool:
+    if needle == "":
+        true
+    else:
+        var found = false
+        var i = 0
+        while i + needle.length <= haystack.length && !found:
+            var same = true
+            var j = 0
+            while j < needle.length && same:
+                if haystack[i + j] != needle[j]:
+                    same = false
+                j = j + 1
+            if same:
+                found = true
+            i = i + 1
+        found
+
+fn join(parts: [String], separator: String) -> String:
+    var out = ""
+    for part in parts:
+        if out == "":
+            out = part
+        else:
+            out = out + separator + part
+    out

@@ -1,0 +1,117 @@
+//! Self-contained virtualization hooks.
+//!
+//! A table can be much taller than its viewport. [`visible_window`] maps a
+//! scroll offset and a viewport height (in rows) to the half-open row window
+//! that must be realized; it never exceeds the table and never panics.
+//!
+//! [`row_offsets`] is the unit-height offset table: row `i` occupies the
+//! half-open interval `[offsets[i], offsets[i + 1])`. Multiply by a renderer's
+//! row height, or use [`row_offsets_scaled`], to get logical offsets.
+//! [`visible_window_pixels`] applies the same clamping to a pixel scroll
+//! offset.
+//!
+//! This is deliberately self-contained: `gui_virtualized_lists` is a separate
+//! package, and a future adapter can feed its ranges from these windows.
+
+import table
+import row
+
+export struct VisibleRows:
+    start: Int
+    end: Int
+
+/// Number of rows in a window (`end - start`, never negative).
+export fn window_length(window: VisibleRows) -> Int:
+    window.end - window.start
+
+/// True when the window realizes no rows.
+export fn window_is_empty(window: VisibleRows) -> Bool:
+    window.end <= window.start
+
+/// Half-open containment: `start` is inside, `end` is not.
+export fn window_contains(window: VisibleRows, index: Int) -> Bool:
+    index >= window.start && index < window.end
+
+/// Clamp a row offset into `[0, row_count]`.
+export fn clamp_offset(value: Table, offset: Int) -> Int:
+    let count = value.rows.length
+    if offset < 0:
+        0
+    else:
+        if offset > count:
+            count
+        else:
+            offset
+
+/// The half-open row window for `viewport_rows` rows starting at `offset`.
+/// A negative offset is 0, a negative viewport is empty, and the end never
+/// exceeds the row count.
+export fn visible_window(value: Table, offset: Int, viewport_rows: Int) -> VisibleRows:
+    let count = value.rows.length
+    let start = clamp_offset(value, offset)
+    var span = viewport_rows
+    if span < 0:
+        span = 0
+    var end = count
+    if span < count - start:
+        end = start + span
+    VisibleRows { start: start, end: end }
+
+/// Unit row offsets `[0, 1, ..., row_count]`: row `i` starts at index `i` and
+/// spans one unit.
+export fn row_offsets(value: Table) -> [Int]:
+    var out: [Int] = []
+    var i = 0
+    out = list_append_builtin(out, 0)
+    while i < value.rows.length:
+        out = list_append_builtin(out, i + 1)
+        i = i + 1
+    out
+
+/// Row offsets scaled by a positive uniform row height:
+/// `[0, h, 2h, ..., n*h]`.
+export fn row_offsets_scaled(value: Table, row_height: Int) -> Result<[Int], String>:
+    if row_height <= 0:
+        Err("row height must be positive")
+    else:
+        var out: [Int] = []
+        var i = 0
+        out = list_append_builtin(out, 0)
+        while i < value.rows.length:
+            out = list_append_builtin(out, (i + 1) * row_height)
+            i = i + 1
+        Ok(out)
+
+/// The window for a pixel scroll offset and viewport height given a uniform
+/// positive row height. Partially visible rows are included.
+export fn visible_window_pixels(value: Table, scroll_offset: Int, viewport_height: Int, row_height: Int) -> Result<VisibleRows, String>:
+    if row_height <= 0:
+        return Err("row height must be positive")
+    var offset = scroll_offset
+    if offset < 0:
+        offset = 0
+    var height = viewport_height
+    if height < 0:
+        height = 0
+    let first = offset / row_height
+    var span = height / row_height
+    if height % row_height != 0:
+        span = span + 1
+    Ok(visible_window(value, first, span))
+
+/// The rows realized by a window, in table order. An out-of-range window is
+/// clamped to the table.
+export fn window_rows(value: Table, window: VisibleRows) -> [row::Row]:
+    let start = clamp_offset(value, window.start)
+    let end = clamp_offset(value, window.end)
+    var out: [row::Row] = []
+    var i = start
+    while i < end:
+        out = list_append_builtin(out, value.rows[i])
+        i = i + 1
+    out
+
+/// `[start, end)` plus the realized row count.
+export fn window_describe(window: VisibleRows) -> String:
+    let length = window_length(window)
+    "[{window.start}, {window.end}) rows={length}"

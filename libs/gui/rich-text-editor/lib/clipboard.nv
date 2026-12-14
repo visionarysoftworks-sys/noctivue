@@ -1,0 +1,76 @@
+//! Clipboard integration for the rich text document.
+//!
+//! `copy_selection` produces the plain-text payload an adapter hands to the
+//! platform clipboard; formatting marks are not carried by a text clipboard.
+//! `cut_selection` removes the selection (copy first to keep its text).
+//!
+//! The provider adapters use `gui_clipboard`'s deterministic text value model:
+//! `copy_to_provider` writes the selection, `paste_from_provider` reads it back
+//! into the document, and `cut_to_provider` does both in one step. A real
+//! adapter owns the OS clipboard and maps its failures onto the same `Result`
+//! values; nothing here touches the operating system.
+
+import document
+import editing
+import chars
+import gui_clipboard::provider as clipboard_provider
+
+/// The selected plain text, or `""` when the selection is collapsed. Marks are
+/// not included.
+export fn copy_selection(value: document::Document) -> String:
+    let start = value.selection_start
+    let end = value.selection_end
+    if start >= end:
+        ""
+    else:
+        let text = document::plain_text(value)
+        match chars::chars_slice(text, start, end):
+            Ok(part): part
+            Err(_): ""
+
+/// The document after removing the selection (a cut). Call
+/// [`copy_selection`] first to keep the text.
+export fn cut_selection(value: document::Document) -> document::Document:
+    editing::delete_selection(value)
+
+/// A cut that also updated the clipboard provider.
+export struct CutResult:
+    document: document::Document
+    provider: clipboard_provider::ClipboardProvider
+
+/// Write the selection into `clip`. An empty selection is an error, and the
+/// provider's own capability and size limits are reported unchanged.
+export fn copy_to_provider(
+    value: document::Document,
+    clip: clipboard_provider::ClipboardProvider,
+) -> Result<clipboard_provider::ClipboardProvider, String>:
+    let selected = copy_selection(value)
+    if selected == "":
+        Err("nothing is selected")
+    else:
+        clipboard_provider::write(clip, selected)
+
+/// Read `clip` and insert its text at the caret, replacing the selection.
+export fn paste_from_provider(
+    value: document::Document,
+    clip: clipboard_provider::ClipboardProvider,
+) -> Result<document::Document, String>:
+    match clipboard_provider::read(clip):
+        Err(error): Err(error)
+        Ok(text): editing::paste(value, text)
+
+/// Copy the selection into `clip`, then remove it from the document.
+export fn cut_to_provider(
+    value: document::Document,
+    clip: clipboard_provider::ClipboardProvider,
+) -> Result<CutResult, String>:
+    let selected = copy_selection(value)
+    if selected == "":
+        Err("nothing is selected")
+    else:
+        match clipboard_provider::write(clip, selected):
+            Err(error): Err(error)
+            Ok(next):
+                let removed = editing::delete_selection(value)
+                let result = CutResult { document: removed, provider: next }
+                Ok(result)

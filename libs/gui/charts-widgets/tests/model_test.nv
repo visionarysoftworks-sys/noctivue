@@ -1,0 +1,108 @@
+//! Data model contract: kinds, validation, ordering, and aggregate helpers.
+
+import model
+
+fn expect_series(value: Result<model::DataSeries, String>, label: String) -> model::DataSeries:
+    match value:
+        Ok(found): found
+        Err(e): panic("{label}: {e}")
+
+fn expect_set(value: Result<model::SeriesSet, String>, label: String) -> model::SeriesSet:
+    match value:
+        Ok(found): found
+        Err(e): panic("{label}: {e}")
+
+fn expect_int(value: Option<Int>, label: String) -> Int:
+    match value:
+        Some(number): number
+        None: panic("{label}: expected a value")
+
+main():
+    // Kinds.
+    assert(model::kind_name(model::Line) == "line", "line kind name")
+    assert(model::kind_name(model::Bar) == "bar", "bar kind name")
+    match model::kind_from_name("bar"):
+        Ok(kind): assert(model::kind_name(kind) == "bar", "bar round trip")
+        Err(e): panic("bar parse: {e}")
+    match model::kind_from_name("pie"):
+        Ok(_): panic("unknown kind must be rejected")
+        Err(e): assert(e == "unknown chart kind `pie`", "unknown kind message")
+
+    // Points and a valid single-point series.
+    let only = model::point(3, -4)
+    assert(only.x == 3 && only.y == -4, "point fields")
+    let single = expect_series(model::series("solo", [only]), "single")
+    assert(model::point_count(single) == 1, "single point count")
+    assert(expect_int(model::min_y(single), "min") == -4, "single min")
+    assert(expect_int(model::max_y(single), "max") == -4, "single max")
+    assert(expect_int(model::last_y(single), "last") == -4, "single last")
+
+    // Sorted, negative values.
+    let low = model::point(-2, -10)
+    let mid = model::point(0, 4)
+    let high = model::point(9, -1)
+    let points = [low, mid, high]
+    assert(model::valid_points(points), "sorted points are valid")
+    let mixed = expect_series(model::series("mixed", points), "mixed")
+    assert(model::point_count(mixed) == 3, "mixed count")
+    assert(expect_int(model::min_y(mixed), "mixed min") == -10, "mixed min")
+    assert(expect_int(model::max_y(mixed), "mixed max") == 4, "mixed max")
+    assert(expect_int(model::last_y(mixed), "mixed last") == -1, "mixed last")
+
+    // Empty name.
+    match model::series("", points):
+        Ok(_): panic("empty name must be rejected")
+        Err(e): assert(e == "series name must not be empty", "empty name message")
+
+    // Empty points.
+    match model::series("empty", []):
+        Ok(_): panic("empty points must be rejected")
+        Err(e): assert(e == "series needs at least one point", "empty points message")
+
+    // Unsorted points.
+    let reversed = [high, mid, low]
+    assert(!model::valid_points(reversed), "reversed points are invalid")
+    match model::series("reversed", reversed):
+        Ok(_): panic("unsorted points must be rejected")
+        Err(e): assert(e == "series x values must be strictly increasing", "unsorted message")
+
+    // Equal x values are not strictly increasing.
+    let first = model::point(1, 1)
+    let same_x = [first, model::point(1, 2)]
+    match model::series("same", same_x):
+        Ok(_): panic("equal x must be rejected")
+        Err(e): assert(e == "series x values must be strictly increasing", "equal x message")
+
+    // Sets: unique names, non-empty.
+    let other = expect_series(model::series("other", [model::point(5, 5)]), "other")
+    let set = expect_set(model::series_set([mixed, other]), "set")
+    assert(model::series_count(set) == 2, "set count")
+    assert(model::total_points(set) == 4, "set total points")
+    assert(model::all_y_values(set).length == 4, "all y values")
+    assert(model::all_x_values(set).length == 4, "all x values")
+    match model::find_series(set, "other"):
+        Some(found): assert(found.name == "other", "find series")
+        None: panic("expected to find `other`")
+    match model::find_series(set, "missing"):
+        Some(_): panic("missing series must not be found")
+        None: assert(true, "missing series")
+
+    match model::series_set([]):
+        Ok(_): panic("empty set must be rejected")
+        Err(e): assert(e == "series set needs at least one series", "empty set message")
+
+    let duplicate = expect_series(model::series("mixed", [model::point(7, 1)]), "duplicate body")
+    match model::series_set([mixed, duplicate]):
+        Ok(_): panic("duplicate names must be rejected")
+        Err(e): assert(e == "duplicate series name `mixed`", "duplicate message")
+
+    // A hand-built series cannot bypass validation inside a set.
+    let broken = model::DataSeries { name: "broken", points: [] }
+    match model::series_set([broken]):
+        Ok(_): panic("empty hand-built series must be rejected")
+        Err(e): assert(e == "series needs at least one point", "hand-built message")
+
+    // Re-validating a hand-built value.
+    match model::require_series(broken):
+        Ok(_): panic("require_series must reject empty points")
+        Err(e): assert(e == "series needs at least one point", "require series message")

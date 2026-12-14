@@ -1,0 +1,55 @@
+//! Clipboard: payloads, document cut/paste, and the gui_clipboard provider
+//! bridge.
+
+import document
+import clipboard
+import gui_clipboard::provider as clipboard_provider
+
+fn selected(value: String, start: Int, end: Int) -> document::CodeDocument:
+    let base = document::from_text(value)
+    let result = document::set_selection(base, start, end)
+    match result:
+        Ok(next): next
+        Err(e): panic("expected selection: {e}")
+
+fn expect_provider(result: Result<clipboard_provider::ClipboardProvider, String>) -> clipboard_provider::ClipboardProvider:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected provider: {e}")
+
+fn expect_document(result: Result<document::CodeDocument, String>) -> document::CodeDocument:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected document: {e}")
+
+fn main():
+    let doc = selected("alpha\nbeta", 0, 5)
+    assert(clipboard::copy(doc) == "alpha", "copy payload")
+    assert(clipboard::cut(doc) == "alpha", "cut payload equals copy")
+    let cut = clipboard::cut_document(doc)
+    assert(document::to_text(cut) == "\nbeta", "cut removes the selection")
+    assert(document::caret_offset(cut) == 0, "cut collapses the caret at the selection start")
+    let pasted = clipboard::paste(document::from_text("x"), "one\ntwo")
+    assert(document::to_text(pasted) == "xone\ntwo", "paste keeps line breaks")
+    let normalized = clipboard::paste(document::from_text(""), "a\r\nb")
+    assert(document::to_text(normalized) == "a\nb", "paste normalizes line endings")
+    // The provider bridge writes the selection and reads it back.
+    let provider = clipboard_provider::test_provider()
+    let filled = expect_provider(clipboard::copy_to_provider(doc, provider))
+    assert(filled.contents == "alpha", "provider receives the selection")
+    let restored = expect_document(clipboard::paste_from_provider(document::from_text(""), filled))
+    assert(document::to_text(restored) == "alpha", "provider paste round trip")
+    // An empty selection is refused.
+    let collapsed = document::from_text("abc")
+    match clipboard::copy_to_provider(collapsed, provider):
+        Ok(_): panic("expected a selection error")
+        Err(e): assert(e == "nothing is selected", "empty selection message")
+    // An empty clipboard is refused.
+    match clipboard::paste_from_provider(collapsed, provider):
+        Ok(_): panic("expected an empty clipboard error")
+        Err(e): assert(e == "clipboard is empty", "empty clipboard message")
+    // An unavailable provider reports its capability.
+    let blocked = clipboard_provider::unavailable_provider("no OS clipboard")
+    match clipboard::paste_from_provider(collapsed, blocked):
+        Ok(_): panic("expected a capability error")
+        Err(e): assert(e == "clipboard read is not permitted: no OS clipboard", "capability message")

@@ -1,0 +1,19 @@
+//! `gui_code_editor_widget` 0.0.1 public surface.
+//!
+//! One import exposes the code-editor namespaces: `document` (the line model,
+//! caret, selection, and invariants), `editing` (insertion and deletion),
+//! `commands` (indentation, comments, and line commands), `syntax` (validated
+//! syntax spans and window clipping), `viewport` (the visible row window and
+//! caret scrolling), `clipboard` (copy, cut, and paste), and `ime` (composition
+//! application). Nothing here assumes a renderer; native adapters stay in the
+//! runtime.
+
+import document
+import editing
+import commands
+import syntax
+import viewport
+import clipboard
+import ime
+
+export *

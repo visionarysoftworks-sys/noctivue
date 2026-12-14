@@ -1,0 +1,31 @@
+//! Horizontal alignment of a column's cell content.
+//!
+//! A column carries one [`Align`]. It is plain data: a renderer decides how
+//! to apply it, and this package never assumes a text direction beyond the
+//! left/center/right names themselves.
+
+export enum Align:
+    Left()
+    Center()
+    Right()
+
+/// Stable lower-case name: `left`, `center`, or `right`.
+export fn align_name(value: Align) -> String:
+    match value:
+        Left: "left"
+        Center: "center"
+        Right: "right"
+
+/// Parse a name produced by [`align_name`]. Unknown names are errors.
+export fn align_from_name(name: String) -> Result<Align, String>:
+    if name == "left":
+        return Ok(Left)
+    if name == "center":
+        return Ok(Center)
+    if name == "right":
+        return Ok(Right)
+    Err("unknown align `{name}`")
+
+/// Every alignment in declaration order.
+export fn all_aligns() -> [Align]:
+    [Left, Center, Right]

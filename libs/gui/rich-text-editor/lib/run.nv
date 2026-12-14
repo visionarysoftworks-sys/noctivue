@@ -1,0 +1,208 @@
+//! A styled run: the smallest unit of rich text.
+//!
+//! A `Run` is a piece of text plus the formatting marks that apply to every
+//! character in it. Marks are canonical lowercase names (`bold`, `italic`,
+//! `underline`, `code`) in canonical order, unique and known.
+//!
+//! Runs never contain line breaks: paragraphs are separated by `\n` in the
+//! document model, so splitting text into paragraphs is the job of
+//! [`editing::insert_text`](editing::insert_text), not of a run.
+//!
+//! An empty run is a **mark carrier**: it holds pending marks at a caret so the
+//! next inserted text continues the formatting. A well-formed document holds at
+//! most one carrier, at the caret of a collapsed selection
+//! ([`document::validate_document`](document::validate_document) enforces this).
+//! Empty text is allowed only for that purpose, and [`carrier`] is the
+//! documented constructor for it.
+
+import mark
+import chars
+
+/// A contiguous piece of text sharing one set of formatting marks.
+export struct Run:
+    text: String
+    marks: [String]
+
+/// Stable key for a mark list: names joined with `,` in their stored order.
+/// Two runs carry the same formatting exactly when their keys are equal.
+export fn marks_key(marks: [String]) -> String:
+    chars::chars_join(marks, ",")
+
+/// Whether `marks` contains `name`.
+export fn marks_contains(marks: [String], name: String) -> Bool:
+    var found = false
+    var i = 0
+    while i < marks.length:
+        if marks[i] == name:
+            found = true
+        i = i + 1
+    found
+
+/// `marks` in canonical order (`bold`, `italic`, `underline`, `code`).
+/// Duplicates are preserved; validation rejects them.
+export fn marks_canonical(marks: [String]) -> [String]:
+    var out: [String] = []
+    var i = 0
+    while i < marks.length:
+        let name = marks[i]
+        var placed: [String] = []
+        var inserted = false
+        var j = 0
+        while j < out.length:
+            let existing = out[j]
+            if !inserted && mark::mark_order(name) < mark::mark_order(existing):
+                placed = list_append_builtin(placed, name)
+                inserted = true
+            placed = list_append_builtin(placed, existing)
+            j = j + 1
+        if !inserted:
+            placed = list_append_builtin(placed, name)
+        out = placed
+        i = i + 1
+    out
+
+/// `marks` with `name` present, in canonical order.
+export fn marks_add(marks: [String], name: String) -> [String]:
+    if marks_contains(marks, name):
+        marks_canonical(marks)
+    else:
+        marks_canonical(list_append_builtin(marks, name))
+
+/// `marks` without `name`, in canonical order.
+export fn marks_remove(marks: [String], name: String) -> [String]:
+    var out: [String] = []
+    var i = 0
+    while i < marks.length:
+        if marks[i] != name:
+            out = list_append_builtin(out, marks[i])
+        i = i + 1
+    marks_canonical(out)
+
+/// Validate a mark list: every name is known, no name repeats, and the order is
+/// canonical. The list is returned unchanged; nothing is silently repaired.
+export fn validate_marks(marks: [String]) -> Result<[String], String>:
+    var seen: [String] = []
+    var i = 0
+    while i < marks.length:
+        let name = marks[i]
+        if !mark::mark_known(name):
+            return Err("unknown mark `{name}`; expected bold, italic, underline, or code")
+        if marks_contains(seen, name):
+            return Err("duplicate mark `{name}`")
+        seen = list_append_builtin(seen, name)
+        i = i + 1
+    let canonical = marks_canonical(marks)
+    if marks_key(canonical) != marks_key(marks):
+        return Err("marks must be in canonical order: bold, italic, underline, code")
+    Ok(marks)
+
+/// Build a run. Text may not contain line breaks; empty text is allowed only as
+/// a mark carrier (see [`carrier`]). Marks are put in canonical order first, so
+/// the constructor accepts any order but still rejects unknown or duplicate
+/// names. The name avoids the builtin `run`.
+export fn make_run(text: String, marks: [String]) -> Result<Run, String>:
+    if chars::chars_has_line_break(text):
+        return Err("run text must not contain line breaks; split paragraphs with insert_text")
+    match validate_marks(marks_canonical(marks)):
+        Err(error): Err(error)
+        Ok(valid):
+            let created = Run { text: text, marks: valid }
+            Ok(created)
+
+/// A plain run with no marks.
+export fn run_plain(text: String) -> Result<Run, String>:
+    make_run(text, [])
+
+/// An empty run holding `marks` for the next inserted text.
+export fn carrier(marks: [String]) -> Result<Run, String>:
+    make_run("", marks)
+
+/// Re-check a hand-built run: non-breaking text and a valid mark list.
+export fn validate_run(value: Run) -> Result<Run, String>:
+    make_run(value.text, value.marks)
+
+/// Whether the run has no text (a mark carrier).
+export fn run_is_carrier(value: Run) -> Bool:
+    value.text == ""
+
+/// Character length of the run's text.
+export fn run_length(value: Run) -> Int:
+    chars::chars_length(value.text)
+
+/// Whether the run carries `name`.
+export fn run_has_mark(value: Run, name: String) -> Bool:
+    marks_contains(value.marks, name)
+
+/// The run with its marks replaced.
+export fn run_with_marks(value: Run, marks: [String]) -> Result<Run, String>:
+    make_run(value.text, marks)
+
+/// One-line description for logs and exact test assertions:
+/// `run("abc", bold,italic)`; line breaks are escaped.
+export fn describe_run(value: Run) -> String:
+    let marks = chars::chars_join(value.marks, ",")
+    if marks == "":
+        "run(\"" + value.text + "\", none)"
+    else:
+        "run(\"" + value.text + "\", " + marks + ")"
+
+/// The two halves of a run list split at a character offset.
+export struct RunSplit:
+    before: [Run]
+    after: [Run]
+
+/// Split a run list at `offset` (clamped into the text). A run crossing the
+/// offset is cut in two; both halves keep its marks.
+export fn split_runs(runs: [Run], offset: Int) -> RunSplit:
+    var total = 0
+    var i = 0
+    while i < runs.length:
+        total = total + run_length(runs[i])
+        i = i + 1
+    var target = offset
+    if target < 0:
+        target = 0
+    if target > total:
+        target = total
+    var before: [Run] = []
+    var after: [Run] = []
+    var cursor = 0
+    var index = 0
+    while index < runs.length:
+        let current = runs[index]
+        let length = run_length(current)
+        let current_end = cursor + length
+        if current_end <= target:
+            before = list_append_builtin(before, current)
+        else:
+            if cursor >= target:
+                after = list_append_builtin(after, current)
+            else:
+                let head_length = target - cursor
+                let head_text = slice_text(current.text, 0, head_length)
+                let tail_text = slice_text(current.text, head_length, length)
+                let head = Run { text: head_text, marks: current.marks }
+                let tail = Run { text: tail_text, marks: current.marks }
+                before = list_append_builtin(before, head)
+                after = list_append_builtin(after, tail)
+        cursor = current_end
+        index = index + 1
+    RunSplit { before: before, after: after }
+
+/// Concatenate two run lists in order, without merging neighbours.
+export fn runs_concat(a: [Run], b: [Run]) -> [Run]:
+    var out: [Run] = []
+    var i = 0
+    while i < a.length:
+        out = list_append_builtin(out, a[i])
+        i = i + 1
+    var j = 0
+    while j < b.length:
+        out = list_append_builtin(out, b[j])
+        j = j + 1
+    out
+
+fn slice_text(text: String, start: Int, end: Int) -> String:
+    match chars::chars_slice(text, start, end):
+        Ok(part): part
+        Err(_): ""

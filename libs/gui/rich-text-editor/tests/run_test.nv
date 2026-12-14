@@ -1,0 +1,66 @@
+//! Runs: mark-list helpers, validation, splitting, and descriptions.
+
+import run
+
+fn expect_run(text: String, marks: [String]) -> run::Run:
+    match run::make_run(text, marks):
+        Ok(value): value
+        Err(e): panic("expected a run: {e}")
+
+fn expect_marks_error(marks: [String]) -> String:
+    match run::validate_marks(marks):
+        Ok(_): panic("expected an error")
+        Err(e): e
+
+fn main():
+    let bold = expect_run("abc", ["bold"])
+    assert(bold.text == "abc", "text")
+    assert(run::run_length(bold) == 3, "length")
+    assert(run::run_has_mark(bold, "bold"), "has bold")
+    assert(!run::run_has_mark(bold, "italic"), "no italic")
+    assert(!run::run_is_carrier(bold), "not a carrier")
+    let pending = expect_run("", ["italic"])
+    assert(run::run_is_carrier(pending), "empty run is a carrier")
+    assert(run::describe_run(bold) == "run(\"abc\", bold)", "describe marked")
+    assert(run::describe_run(pending) == "run(\"\", italic)", "describe carrier")
+    // Canonical order is applied by the constructor.
+    let ordered = expect_run("x", ["italic", "bold"])
+    assert(run::marks_key(ordered.marks) == "bold,italic", "canonical order")
+    // Validation diagnostics.
+    assert(expect_marks_error(["sparkle"]) == "unknown mark `sparkle`; expected bold, italic, underline, or code", "unknown mark")
+    assert(expect_marks_error(["bold", "bold"]) == "duplicate mark `bold`", "duplicate mark")
+    assert(expect_marks_error(["italic", "bold"]) == "marks must be in canonical order: bold, italic, underline, code", "mark order")
+    // Runs never contain line breaks.
+    match run::make_run("a\nb", []):
+        Ok(_): panic("expected a line break error")
+        Err(e): assert(e == "run text must not contain line breaks; split paragraphs with insert_text", "line break message")
+    // Mark set helpers.
+    let marks = run::marks_add(["italic"], "bold")
+    assert(run::marks_key(marks) == "bold,italic", "add")
+    let removed = run::marks_remove(marks, "italic")
+    assert(run::marks_key(removed) == "bold", "remove")
+    assert(run::marks_contains(marks, "italic"), "contains")
+    assert(!run::marks_contains(marks, "code"), "does not contain")
+    // Splitting keeps marks on both halves.
+    let split = run::split_runs([bold], 1)
+    assert(split.before.length == 1, "split head count")
+    assert(split.after.length == 1, "split tail count")
+    assert(split.before[0].text == "a", "split head text")
+    assert(split.after[0].text == "bc", "split tail text")
+    assert(run::marks_key(split.after[0].marks) == "bold", "split keeps marks")
+    // Splitting at the edges is total.
+    assert(run::split_runs([bold], 0).before.length == 0, "split at start")
+    assert(run::split_runs([bold], 3).after.length == 0, "split at end")
+    let joined = run::runs_concat(split.before, split.after)
+    assert(joined.length == 2, "concat keeps order")
+    assert(joined[0].text + joined[1].text == "abc", "concat text")
+    // Carriers, mark replacement, and re-validation.
+    match run::carrier(["bold"]):
+        Ok(carried): assert(run::run_is_carrier(carried), "carrier constructor")
+        Err(e): panic("expected a carrier: {e}")
+    match run::run_with_marks(bold, ["italic"]):
+        Ok(replaced): assert(run::marks_key(replaced.marks) == "italic", "marks replaced")
+        Err(e): panic("expected a run: {e}")
+    match run::validate_run(bold):
+        Ok(valid): assert(valid.text == "abc", "validate keeps text")
+        Err(e): panic("expected a valid run: {e}")

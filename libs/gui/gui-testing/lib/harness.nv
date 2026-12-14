@@ -1,0 +1,182 @@
+//! A headless driver for widgets and events.
+//!
+//! `Harness` is plain data: a widget arena, the events recorded so far, a
+//! deterministic clock, and a human-readable log. Every driver function takes
+//! a harness by value and returns a new one, so a test can keep intermediate
+//! snapshots and nothing is global or implicit. Nothing here waits, sleeps, or
+//! reads the wall clock.
+
+import clock
+import gui_event_routing::event as event
+import gui_widget_core::composition as widget_composition
+import gui_widget_core::identity as identity
+import gui_widget_core::properties as properties
+import gui_widget_core::semantics as semantics
+import gui_widget_core::state as state
+
+export struct Harness:
+    arena: widget_composition::WidgetArena
+    events: [event::Event]
+    clock: clock::FakeClock
+    log: [String]
+
+/// An empty arena, no events, a clock at zero, and an empty log.
+export fn empty_harness() -> Harness:
+    let clock_value = clock::zero_clock()
+    Harness { arena: widget_composition::empty_arena(), events: [], clock: clock_value, log: [] }
+
+/// Replace the arena, keeping events, clock, and log (the change is logged).
+export fn with_arena(harness: Harness, arena: widget_composition::WidgetArena) -> Harness:
+    let count = widget_composition::record_count(arena)
+    let line = "arena set: {count} widgets"
+    let log = list_append_builtin(harness.log, line)
+    Harness { arena: arena, events: harness.events, clock: harness.clock, log: log }
+
+/// Replace the clock (the change is logged).
+export fn with_clock(harness: Harness, clock_value: clock::FakeClock) -> Harness:
+    let described = clock::clock_describe(clock_value)
+    let line = "clock set: " + described
+    let log = list_append_builtin(harness.log, line)
+    Harness { arena: harness.arena, events: harness.events, clock: clock_value, log: log }
+
+/// Advance the harness clock by `ms`. A negative duration is rejected into
+/// the log and leaves the clock unchanged.
+export fn advance_clock(harness: Harness, ms: Int) -> Harness:
+    match clock::try_advance(harness.clock, ms):
+        Err(message):
+            let line = "clock rejected: " + message
+            record_log(harness, line)
+        Ok(next):
+            let described = clock::clock_describe(next)
+            let line = "clock: " + described
+            let log = list_append_builtin(harness.log, line)
+            Harness { arena: harness.arena, events: harness.events, clock: next, log: log }
+
+/// Append one line to the log.
+export fn record_log(harness: Harness, message: String) -> Harness:
+    let log = list_append_builtin(harness.log, message)
+    Harness { arena: harness.arena, events: harness.events, clock: harness.clock, log: log }
+
+/// Record one normalized event.
+///
+/// The event is validated first: an invalid hand-built event is rejected into
+/// the log instead of entering the recorded list. A valid event is appended
+/// and described in the log as `event <n>: <describe>`.
+export fn send_event(harness: Harness, event_value: event::Event) -> Harness:
+    match event::validate_event(event_value):
+        Err(message):
+            let line = "event rejected: " + message
+            record_log(harness, line)
+        Ok(valid):
+            let recorded = list_append_builtin(harness.events, valid)
+            let index = recorded.length - 1
+            let described = event::event_describe(recorded[index])
+            let number = recorded.length
+            let line = "event {number}: " + described
+            let log = list_append_builtin(harness.log, line)
+            Harness { arena: harness.arena, events: recorded, clock: harness.clock, log: log }
+
+/// Record several events in order.
+export fn send_events(harness: Harness, values: [event::Event]) -> Harness:
+    var current = harness
+    for value in values:
+        current = send_event(current, value)
+    current
+
+/// Clear the recorded events. Their log lines stay, so the history is kept
+/// while the next batch starts empty.
+export fn drain_events(harness: Harness) -> Harness:
+    let count = harness.events.length
+    let line = "drained {count} events"
+    let log = list_append_builtin(harness.log, line)
+    Harness { arena: harness.arena, events: [], clock: harness.clock, log: log }
+
+/// The log lines, oldest first.
+export fn log_entries(harness: Harness) -> [String]:
+    harness.log
+
+/// Number of recorded events (not drained).
+export fn event_count(harness: Harness) -> Int:
+    harness.events.length
+
+/// Number of log lines.
+export fn log_count(harness: Harness) -> Int:
+    harness.log.length
+
+/// Canonical descriptions of the recorded events, in order.
+export fn event_descriptions(harness: Harness) -> [String]:
+    var out: [String] = []
+    for item in harness.events:
+        out = list_append_builtin(out, event::event_describe(item))
+    out
+
+fn parse_widget_key(text: String) -> Result<identity::WidgetId, String>:
+    match identity::parse_key(text):
+        Err(message): Err("invalid widget id `{text}`: " + message)
+        Ok(id): Ok(id)
+
+/// Insert the root widget, keeping the harness log.
+export fn attach_root(
+    harness: Harness,
+    role: semantics::SemanticRole,
+    props: [properties::Property],
+    flags: state::WidgetFlags,
+) -> Result<Harness, String>:
+    match widget_composition::insert_root(harness.arena, role, props, flags):
+        Err(message): Err(message)
+        Ok(next):
+            let line = "inserted root"
+            let log = list_append_builtin(harness.log, line)
+            let driven = Harness { arena: next, events: harness.events, clock: harness.clock, log: log }
+            Ok(driven)
+
+/// Insert a child under `parent_key` at `slot`, keeping the harness log.
+export fn attach_child(
+    harness: Harness,
+    parent_key: String,
+    slot: Int,
+    role: semantics::SemanticRole,
+    props: [properties::Property],
+    flags: state::WidgetFlags,
+) -> Result<Harness, String>:
+    match parse_widget_key(parent_key):
+        Err(message): Err(message)
+        Ok(parent):
+            match identity::child_id(parent, slot):
+                Err(message): Err(message)
+                Ok(child):
+                    let key = identity::id_key(child)
+                    match widget_composition::insert(harness.arena, Some(parent), slot, role, props, flags):
+                        Err(message): Err(message)
+                        Ok(next):
+                            let line = "inserted {key}"
+                            let log = list_append_builtin(harness.log, line)
+                            let driven = Harness { arena: next, events: harness.events, clock: harness.clock, log: log }
+                            Ok(driven)
+
+/// Replace one widget's state flags.
+export fn set_widget_flags(harness: Harness, id_key: String, flags: state::WidgetFlags) -> Result<Harness, String>:
+    match parse_widget_key(id_key):
+        Err(message): Err(message)
+        Ok(id):
+            match widget_composition::set_flags(harness.arena, id, flags):
+                Err(message): Err(message)
+                Ok(next):
+                    let line = "flags updated: " + id_key
+                    let log = list_append_builtin(harness.log, line)
+                    let driven = Harness { arena: next, events: harness.events, clock: harness.clock, log: log }
+                    Ok(driven)
+
+/// Set (or replace) one property on a widget.
+export fn set_widget_property(harness: Harness, id_key: String, property: properties::Property) -> Result<Harness, String>:
+    match parse_widget_key(id_key):
+        Err(message): Err(message)
+        Ok(id):
+            let name = properties::property_name(property)
+            match widget_composition::set_property(harness.arena, id, property):
+                Err(message): Err(message)
+                Ok(next):
+                    let line = "property set: " + id_key + " " + name
+                    let log = list_append_builtin(harness.log, line)
+                    let driven = Harness { arena: next, events: harness.events, clock: harness.clock, log: log }
+                    Ok(driven)

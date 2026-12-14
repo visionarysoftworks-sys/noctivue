@@ -1,0 +1,105 @@
+//! Minimal charts-widgets usage: build series, auto-scale an axis, map points
+//! to pixels, lay out bars and line segments, build a legend, summarize the
+//! data, and project an accessible image node.
+//!
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import model
+import axes
+import plot
+import marks
+import legend_entries
+import summary
+import a11y
+import gui_theme_engine::theme
+import gui_accessibility_tree::role
+import gui_widget_core::identity
+
+fn expect_series(value: Result<model::DataSeries, String>) -> model::DataSeries:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected series: {e}")
+
+fn expect_set(value: Result<model::SeriesSet, String>) -> model::SeriesSet:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected set: {e}")
+
+fn expect_axis(value: Result<axes::Axis, String>) -> axes::Axis:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected axis: {e}")
+
+fn expect_area(value: Result<plot::PlotArea, String>) -> plot::PlotArea:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected area: {e}")
+
+fn expect_pixel(value: Result<plot::Pixel, String>) -> plot::Pixel:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected pixel: {e}")
+
+fn expect_cell(value: Result<marks::Cell, String>) -> marks::Cell:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected cell: {e}")
+
+fn expect_segments(value: Result<[marks::Segment], String>) -> [marks::Segment]:
+    match value:
+        Ok(found): found
+        Err(e): panic("expected segments: {e}")
+
+fn main():
+    // Two series of plain values. Binding these to widgets or observable
+    // state is the gui_data_binding follow-up; this package takes the data.
+    let first = model::point(0, 12)
+    let second = model::point(1, 18)
+    let third = model::point(2, 9)
+    let revenue = expect_series(model::series("revenue", [first, second, third]))
+    let cost_point_one = model::point(0, 7)
+    let cost_point_two = model::point(1, 11)
+    let cost_point_three = model::point(2, 14)
+    let costs = [cost_point_one, cost_point_two, cost_point_three]
+    let cost = expect_series(model::series("cost", costs))
+    let set = expect_set(model::series_set([revenue, cost]))
+    let described = summary::describe(set)
+    println("data: " + described)
+
+    // A nice y axis across both series, and an x axis over the categories.
+    let y_axis = expect_axis(axes::axis_from_series(set, 4))
+    let x_axis = expect_axis(axes::axis(0, 2, 2))
+    let y_text = axes::describe_axis(y_axis)
+    println("y axis: " + y_text)
+    let tick_values = axes::axis_ticks(y_axis)
+    println("y ticks: {tick_values.length} values")
+
+    // Deterministic point mapping (y is inverted for screen space).
+    let area = expect_area(plot::plot_area(0, 0, 120, 40))
+    let pixel = expect_pixel(plot::plot_point(area, x_axis, y_axis, first))
+    println("point (0,12) -> ({pixel.px},{pixel.py})")
+
+    // Line segments through the revenue series.
+    let line = expect_series(model::series("revenue", [first, second, third]))
+    let segments = expect_segments(marks::line_segments(area, x_axis, y_axis, line))
+    println("line segments: {segments.length}")
+
+    // Bars for each revenue value in a four-slot band.
+    let bar_one = expect_cell(marks::bar_rect(area, y_axis, 0, 4, 12))
+    let bar_two = expect_cell(marks::bar_rect(area, y_axis, 1, 4, 18))
+    println("bar 0: {bar_one.x},{bar_one.y} {bar_one.width}x{bar_one.height}")
+    println("bar 1: {bar_two.x},{bar_two.y} {bar_two.width}x{bar_two.height}")
+
+    // Legend using theme tokens.
+    let light = theme::light_theme()
+    let entries = legend_entries::legend(set, light)
+    println("legend: " + entries[0].name + " -> " + entries[0].color_token)
+
+    // Accessible text and the image node.
+    let accessible_text = summary::data_summary(set)
+    println("summary: " + accessible_text)
+    let root = identity::root_id()
+    let chart_node = a11y::to_accessible_node(set, root)
+    let role_text = role::role_name(chart_node.role)
+    println("a11y role: " + role_text)
+    println("a11y name: " + chart_node.name)

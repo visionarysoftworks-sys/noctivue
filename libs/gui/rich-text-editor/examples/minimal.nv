@@ -1,0 +1,75 @@
+//! Minimal rich-text usage: build a marked document, edit a selection, toggle
+//! marks, copy and paste, apply an IME preedit, and project style and
+//! accessibility.
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import document
+import selection
+import editing
+import clipboard
+import ime
+import style
+import access
+import mark
+import run
+import gui_input_methods::composition as ime_composition
+
+fn expect_document(result: Result<document::Document, String>) -> document::Document:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected a document: {e}")
+
+fn main():
+    // Seed a two-paragraph document; the caret starts at the end.
+    let greeting = document::document_from_text("Hello world\nSecond line")
+    println("start: {document::describe(greeting)}")
+    // Select the first word and make it bold.
+    let chosen = expect_document(selection::set_selection(greeting, 0, 5))
+    let bolded = expect_document(editing::toggle_mark(chosen, mark::Bold))
+    println("bold: {document::describe(bolded)}")
+    // Replace the selection with multi-line text: the marks at the selection
+    // start carry over, and the newline splits the paragraph.
+    let edited = expect_document(editing::insert_text(bolded, "Hi\nHello"))
+    println("edited: {document::describe(edited)}")
+    // Copy a range of the plain text.
+    let copied_source = expect_document(selection::set_selection(edited, 0, 2))
+    println("copied: {clipboard::copy_selection(copied_source)}")
+    // Paste it back at the caret.
+    let pasted = expect_document(editing::paste(copied_source, "!"))
+    println("pasted: {document::describe(pasted)}")
+    // Style projection groups text by marks.
+    let styled = style::style_runs(edited)
+    println("styled runs: {styled.length}")
+    var styled_index = 0
+    while styled_index < styled.length:
+        println("styled: {style::describe_styled_run(styled[styled_index])}")
+        styled_index = styled_index + 1
+    println("styled round trip: {style::styled_runs_text(styled) == document::plain_text(edited)}")
+    // Compose an IME preedit at the caret and preview it, then apply it.
+    match ime::document_ime_session(edited):
+        Ok(session):
+            let composing = ime_composition::set_session_preedit(session, "X")
+            match ime::ime_preview_text(composing):
+                Ok(preview): println("preview: {preview}")
+                Err(e): println("preview error: {e}")
+            let applied = expect_document(ime::apply_ime(edited, composing))
+            println("applied: {document::describe(applied)}")
+        Err(e): println("ime error: {e}")
+    // Accessibility text model: role, name, value, caret, selection.
+    println("a11y: {access::to_accessible_text(edited)}")
+    // Runs are plain data; a carrier holds pending marks at the caret.
+    let italic = expect_mark(mark::mark_from_name("italic"))
+    let pending = expect_document(editing::toggle_mark(edited, italic))
+    match run::make_run("", pending_marks(pending)):
+        Ok(carrier): println("carrier: {run::describe_run(carrier)}")
+        Err(e): println("carrier error: {e}")
+
+fn expect_mark(result: Result<mark::Mark, String>) -> mark::Mark:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected a mark: {e}")
+
+fn pending_marks(value: document::Document) -> [String]:
+    match editing::marks_at(value, value.caret):
+        Ok(marks): marks
+        Err(_): []

@@ -1,0 +1,47 @@
+//! Observable sources: a binding's value as a `gui_reactive_state` observable.
+//!
+//! The observable is a snapshot, not a live subscription: callers rebuild it
+//! or `set` it when the model changes. The observable id is caller-chosen
+//! because reactive-state has no hidden counter.
+
+import gui_reactive_state::observable
+import gui_reactive_state::value
+import binding
+import bindings as binding_table
+
+/// State value for a binding.
+///
+/// The target decides the type when the text decodes: flag targets become
+/// `Flag`, number targets `Number`, everything else `Text`. Undecodable typed
+/// text falls back to `Text` so the value is never lost.
+fn binding_state(entry: binding::Binding) -> value::StateValue:
+    let target = entry.target
+    let text = entry.value
+    let kind = binding::target_kind(target)
+    if kind == "flag":
+        match binding::parse_flag(text):
+            Some(flag): value::flag_value(flag)
+            None: value::text_value(text)
+    else:
+        if kind == "number":
+            match binding::parse_int(text):
+                Some(number): value::number_value(number)
+                None: value::text_value(text)
+        else:
+            value::text_value(text)
+
+/// Create an observable holding binding `id`'s current value.
+///
+/// Fails when the binding does not exist or when `observable_id` is rejected
+/// by reactive-state (negative ids). The caller owns the returned observable
+/// and may subscribe, update, or dispose it independently of the table.
+export fn observable_source(
+    bindings: binding_table::Bindings,
+    id: Int,
+    observable_id: Int,
+) -> Result<observable::Observable, String>:
+    match binding_table::find(bindings, id):
+        None: Err("binding id {id} was not found")
+        Some(entry):
+            let state = binding_state(entry)
+            observable::create(observable_id, state)

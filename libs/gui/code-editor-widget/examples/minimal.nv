@@ -1,0 +1,106 @@
+//! Minimal code-editor usage: seed a document from source text, indent a body
+//! line, toggle a comment, enter and join a line, move and duplicate lines,
+//! copy a line, clip syntax spans to a window, scroll the caret into a
+//! viewport, compose an IME preedit, and project accessible text.
+//!
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import document
+import editing
+import commands
+import syntax
+import viewport
+import clipboard
+import ime
+import gui_input_methods::composition as composition
+import gui_typography::font
+
+fn expect_document(result: Result<document::CodeDocument, String>) -> document::CodeDocument:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected document: {e}")
+
+fn expect_span(result: Result<syntax::SyntaxSpan, String>) -> syntax::SyntaxSpan:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected span: {e}")
+
+fn expect_viewport(result: Result<viewport::Viewport, String>) -> viewport::Viewport:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected viewport: {e}")
+
+fn sample_spans() -> [syntax::SyntaxSpan]:
+    let keyword_fn = expect_span(syntax::syntax_span(0, 2, "keyword"))
+    let function_name = expect_span(syntax::syntax_span(3, 8, "function"))
+    let parameter = expect_span(syntax::syntax_span(9, 13, "parameter"))
+    let call = expect_span(syntax::syntax_span(20, 25, "call"))
+    let keyword_return = expect_span(syntax::syntax_span(33, 39, "keyword"))
+    let spans: [syntax::SyntaxSpan] = [keyword_fn, function_name, parameter, call, keyword_return]
+    spans
+
+fn main():
+    // A document starts as lines, with the caret at the end.
+    var code = document::from_text("fn greet(name):\nprint(name)\nreturn")
+    println("start: " + document::describe(code))
+    // Move to the body line and indent it one level.
+    code = expect_document(document::set_caret(code, 1, 0))
+    code = commands::indent(code)
+    println("indent: " + document::describe(code))
+    // Comment the caret line, then remove the comment again.
+    let toggle = commands::toggle_comment(code, "#")
+    match toggle:
+        Ok(value):
+            println("comment: " + document::describe(value))
+            let untoggle = commands::toggle_comment(value, "#")
+            match untoggle:
+                Ok(restored):
+                    code = restored
+                Err(e): println("comment error: " + e)
+        Err(e): println("comment error: " + e)
+    // Enter at the line end keeps the indentation...
+    let line_end = document::line_end(code, 1)
+    code = expect_document(document::set_caret_offset(code, line_end))
+    code = editing::newline_indented(code)
+    println("enter: " + document::describe(code))
+    // ...and the extra line is removed again with a line command.
+    code = commands::delete_lines(code)
+    println("trim: " + document::describe(code))
+    // Line commands follow the caret line: move it down, then duplicate it.
+    code = expect_document(document::set_caret(code, 0, 0))
+    code = commands::move_line_down(code)
+    code = commands::duplicate_line(code)
+    println("lines: " + document::describe(code))
+    // Copy the first line through the clipboard payload.
+    let first_line_end = document::line_end(code, 0)
+    code = expect_document(document::set_selection(code, 0, first_line_end))
+    println("copy: " + clipboard::copy(code))
+    // Collapse the caret again before composing.
+    code = expect_document(document::set_caret(code, 1, 0))
+    // Syntax spans are clipped to a two-line window.
+    let spans = sample_spans()
+    let visible_spans = syntax::spans_for_window(code, spans, 0, 2)
+    println("spans in window: {visible_spans.length}")
+    // The viewport realizes only the visible rows and follows the caret.
+    let frame = expect_viewport(viewport::viewport(0, 2, 18))
+    let rows = viewport::visible_window(code, frame)
+    println("rows: " + viewport::describe_rows(rows))
+    let scrolled = expect_viewport(viewport::scroll_to_caret(code, frame))
+    println("scrolled: " + viewport::describe_viewport(scrolled))
+    // A typography request supplies the line height.
+    let request = font::default_request()
+    let typed = expect_viewport(viewport::viewport_for_font(0, 3, request))
+    println("font line height: {typed.line_height}")
+    // An IME session is anchored at the caret; applying it commits the preedit.
+    let session = ime::ime_session(code)
+    match session:
+        Ok(started):
+            let composing = composition::set_session_preedit(started, "に")
+            let applied = ime::apply_ime(code, composing)
+            match applied:
+                Ok(value): println("ime: " + document::describe(value))
+                Err(e): println("ime error: " + e)
+        Err(e):
+            println("session error: " + e)
+    // Accessible text carries the document plus the caret status line.
+    println("accessible: " + document::to_accessible_text(code))

@@ -1,0 +1,155 @@
+//! Table model contract: column/row validation, uniqueness, and lookups.
+
+import align
+import column
+import row
+import table
+
+fn col(key: String, width: Int, sortable: Bool) -> column::Column:
+    match column::column(key, key, width, sortable, align::Left):
+        Ok(value): value
+        Err(e): panic("column: {e}")
+
+fn entry(id: String, values: [String]) -> row::Row:
+    var cells: [[String]] = []
+    for text in values:
+        let lines: [String] = [text]
+        cells = list_append_builtin(cells, lines)
+    match row::row(id, cells):
+        Ok(value): value
+        Err(e): panic("row: {e}")
+
+fn expect_table(result: Result<table::Table, String>) -> table::Table:
+    match result:
+        Ok(value): value
+        Err(e): panic("table: {e}")
+
+fn sample_columns() -> [column::Column]:
+    [col("name", 10, true), col("size", 6, false)]
+
+fn sample() -> table::Table:
+    let rows: [row::Row] = [entry("a", ["apple", "3"]), entry("b", ["pear", "5"])]
+    expect_table(table::table_with_rows(sample_columns(), rows))
+
+fn main():
+    let value = sample()
+    assert(table::column_count(value) == 2, "two columns")
+    assert(table::row_count(value) == 2, "two rows")
+    assert(!table::table_is_empty(value), "sample has rows")
+    assert(table::column_index(value, "size") == 1, "size index")
+    assert(table::column_index(value, "ghost") == 0 - 1, "missing column index")
+    assert(table::row_index(value, "b") == 1, "b index")
+    assert(table::row_index(value, "z") == 0 - 1, "missing row index")
+    assert(table::has_column(value, "name"), "has name")
+    assert(!table::has_column(value, "missing"), "missing column")
+    assert(table::has_row(value, "a"), "has a")
+    assert(!table::has_row(value, "z"), "missing row")
+    assert(table::valid_table(value), "sample is valid")
+    assert(table::describe(value) == "2 columns x 2 rows", "describe shape")
+    assert(table::join_ids(table::column_keys(value)) == "name,size", "column keys")
+    assert(table::join_ids(table::row_ids(value)) == "a,b", "row ids")
+
+    match table::find_column(value, "name"):
+        Some(found): assert(found.key == "name", "found column")
+        None: panic("expected a column")
+    match table::find_column(value, "ghost"):
+        Some(_): panic("absent column must be None")
+        None: assert(true, "absent column is None")
+    match table::find_row(value, "b"):
+        Some(found): assert(found.id == "b", "found row")
+        None: panic("expected a row")
+    match table::find_row(value, "z"):
+        Some(_): panic("absent row must be None")
+        None: assert(true, "absent row is None")
+
+    match table::column_at(value, 3):
+        Ok(_): panic("out-of-range column must fail")
+        Err(e): assert(e.length > 0, "column bounds message")
+    match table::row_at(value, 0 - 1):
+        Ok(_): panic("negative row index must fail")
+        Err(e): assert(e.length > 0, "row bounds message")
+
+    // Duplicate column keys are rejected.
+    let duplicated: [column::Column] = [col("name", 10, true), col("name", 8, false)]
+    match table::empty_table(duplicated):
+        Ok(_): panic("duplicate columns must fail")
+        Err(e): assert(e == "duplicate column key `name`", "duplicate column message: {e}")
+
+    // A column with an empty title, empty key, or non-positive width is rejected.
+    match column::column("name", "", 10, true, align::Left):
+        Ok(_): panic("empty title must fail")
+        Err(e): assert(e.length > 0, "empty title message")
+    match column::column("", "Name", 10, true, align::Left):
+        Ok(_): panic("empty key must fail")
+        Err(e): assert(e.length > 0, "empty key message")
+    match column::column("name", "Name", 0, true, align::Left):
+        Ok(_): panic("zero width must fail")
+        Err(e): assert(e.length > 0, "zero width message")
+
+    // A row that does not match the column count is rejected.
+    let short: [row::Row] = [entry("a", ["only"])]
+    match table::table_with_rows(sample_columns(), short):
+        Ok(_): panic("mismatched cells must fail")
+        Err(e): assert(e.length > 0, "mismatch message")
+    match row::validate_row(entry("a", ["one", "two", "three"]), 2):
+        Ok(_): panic("too many cells must fail")
+        Err(e): assert(e.length > 0, "too many cells message")
+
+    // Duplicate row ids are rejected.
+    let repeated: [row::Row] = [entry("a", ["x", "1"]), entry("a", ["y", "2"])]
+    match table::table_with_rows(sample_columns(), repeated):
+        Ok(_): panic("duplicate rows must fail")
+        Err(e): assert(e == "duplicate row id `a`", "duplicate row message: {e}")
+
+    // Dangling selection, active row, and sort key are rejected.
+    let bad_selection = table::Table {
+        columns: sample_columns(),
+        rows: [entry("a", ["x", "1"])],
+        sort_key: "",
+        sort_ascending: true,
+        selection: ["ghost"],
+        active: "",
+    }
+    match table::validate_table(bad_selection):
+        Ok(_): panic("dangling selection must fail")
+        Err(e): assert(e.length > 0, "dangling selection message")
+    let bad_active = table::Table {
+        columns: sample_columns(),
+        rows: [entry("a", ["x", "1"])],
+        sort_key: "",
+        sort_ascending: true,
+        selection: [],
+        active: "ghost",
+    }
+    match table::validate_table(bad_active):
+        Ok(_): panic("dangling active must fail")
+        Err(e): assert(e.length > 0, "dangling active message")
+    let bad_sort = table::Table {
+        columns: sample_columns(),
+        rows: [entry("a", ["x", "1"])],
+        sort_key: "size",
+        sort_ascending: true,
+        selection: [],
+        active: "",
+    }
+    match table::validate_table(bad_sort):
+        Ok(_): panic("non-sortable sort key must fail")
+        Err(e): assert(e.length > 0, "non-sortable sort key message")
+    let unknown_sort = table::Table {
+        columns: sample_columns(),
+        rows: [entry("a", ["x", "1"])],
+        sort_key: "ghost",
+        sort_ascending: true,
+        selection: [],
+        active: "",
+    }
+    match table::validate_table(unknown_sort):
+        Ok(_): panic("unknown sort key must fail")
+        Err(e): assert(e.length > 0, "unknown sort key message")
+
+    // An empty table is valid and is the editing identity.
+    let no_columns: [column::Column] = []
+    let empty = expect_table(table::empty_table(no_columns))
+    assert(table::table_is_empty(empty), "empty table has no rows")
+    assert(table::column_count(empty) == 0, "empty table has no columns")
+    assert(table::describe(empty) == "0 columns x 0 rows", "empty describe")

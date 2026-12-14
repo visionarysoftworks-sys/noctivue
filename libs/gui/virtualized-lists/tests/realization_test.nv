@@ -1,0 +1,64 @@
+//! Bounded realization: never outside the range, never past the source.
+
+import item_source
+import realization
+import viewport
+
+fn expect_source(result: Result<item_source::ItemSource, String>) -> item_source::ItemSource:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected source: {e}")
+
+fn expect_realization(result: Result<realization::Realization, String>) -> realization::Realization:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected realization: {e}")
+
+fn expect_error(result: Result<realization::Realization, String>) -> String:
+    match result:
+        Ok(_): panic("expected an error")
+        Err(e): e
+
+main():
+    let source = expect_source(item_source::source_from_keys(["a", "b", "c", "d"]))
+    let empty = item_source::empty_source()
+
+    let inside = viewport::VisibleRange { start: 1, end: 3 }
+    let full = expect_realization(realization::bounded_realize(source, inside, 10))
+    assert(realization::realization_describe(full) == "range=[1,3) items=[b,c]", "full describe")
+    assert(realization::realization_count(full) == 2, "full count")
+    let keys = realization::realized_keys(full)
+    assert(keys.length == 2, "full keys length")
+    assert(keys[0] == "b", "full key b")
+    assert(keys[1] == "c", "full key c")
+
+    // The cap truncates from the start of the range, never from outside it.
+    let capped = expect_realization(realization::bounded_realize(source, inside, 1))
+    assert(realization::realization_describe(capped) == "range=[1,2) items=[b]", "capped describe")
+    let none = expect_realization(realization::bounded_realize(source, inside, 0))
+    assert(realization::realization_describe(none) == "range=[1,1) items=[]", "zero cap describe")
+
+    // The range is clipped to the source before the cap applies.
+    let past_end = viewport::VisibleRange { start: 2, end: 10 }
+    let clipped = expect_realization(realization::bounded_realize(source, past_end, 10))
+    assert(realization::realization_describe(clipped) == "range=[2,4) items=[c,d]", "clipped describe")
+    let beyond = viewport::VisibleRange { start: 5, end: 9 }
+    let nothing = expect_realization(realization::bounded_realize(source, beyond, 3))
+    assert(realization::realization_describe(nothing) == "range=[4,4) items=[]", "beyond source describe")
+
+    // Cap smaller than the clipped range.
+    let wide = viewport::VisibleRange { start: 0, end: 5 }
+    let two = expect_realization(realization::bounded_realize(source, wide, 2))
+    assert(realization::realization_describe(two) == "range=[0,2) items=[a,b]", "cap two describe")
+
+    // Empty source realizes nothing.
+    let empty_range = viewport::VisibleRange { start: 0, end: 5 }
+    let empty_result = expect_realization(realization::bounded_realize(empty, empty_range, 3))
+    assert(realization::realization_describe(empty_result) == "range=[0,0) items=[]", "empty source describe")
+
+    // Invalid inputs.
+    let inverted = viewport::VisibleRange { start: 2, end: 1 }
+    assert(expect_error(realization::bounded_realize(source, inverted, 3)) == "visible range end must not be less than start", "inverted range")
+    let negative = viewport::VisibleRange { start: 0 - 1, end: 1 }
+    assert(expect_error(realization::bounded_realize(source, negative, 3)) == "visible range start must be non-negative", "negative range")
+    assert(expect_error(realization::bounded_realize(source, inside, 0 - 1)) == "max realized items must be non-negative", "negative cap")

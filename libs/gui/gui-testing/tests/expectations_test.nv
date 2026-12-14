@@ -1,0 +1,101 @@
+//! Expectations: success descriptions and failure messages.
+
+import expectations
+import harness
+import gui_widget_core::composition as widget_composition
+import gui_widget_core::identity as identity
+import gui_widget_core::properties as properties
+import gui_widget_core::semantics as semantics
+import gui_widget_core::state as state
+
+fn child_of(id: identity::WidgetId, slot: Int) -> identity::WidgetId:
+    match identity::child_id(id, slot):
+        Ok(child): child
+        Err(message): panic("expected child: {message}")
+
+fn expect_step(value: Result<harness::Harness, String>) -> harness::Harness:
+    match value:
+        Ok(next): next
+        Err(message): panic("expected harness step: {message}")
+
+fn expect_ok(value: Result<String, String>) -> String:
+    match value:
+        Ok(message): message
+        Err(message): panic("expected success: {message}")
+
+fn expect_error(value: Result<String, String>) -> String:
+    match value:
+        Ok(message): panic("expected failure, got: {message}")
+        Err(message): message
+
+fn contains_text(haystack: String, needle: String) -> Bool:
+    if needle == "":
+        true
+    else:
+        var found = false
+        var i = 0
+        while i + needle.length <= haystack.length && !found:
+            var same = true
+            var j = 0
+            while j < needle.length && same:
+                if haystack[i + j] != needle[j]:
+                    same = false
+                j = j + 1
+            if same:
+                found = true
+            i = i + 1
+        found
+
+fn main():
+    var driver = harness::empty_harness()
+    driver = expect_step(harness::attach_root(driver, semantics::Generic, [], state::default_flags()))
+    let label = properties::text_property(properties::Label, "Save")
+    driver = expect_step(harness::attach_child(driver, "/", 0, semantics::Button, [label], state::interactive_flags()))
+
+    let present = expect_ok(expectations::expect_widget(driver, "/0"))
+    assert(present == "widget `/0` is present (button)", "widget success description")
+
+    let missing = expect_error(expectations::expect_widget(driver, "/9"))
+    assert(contains_text(missing, "expected widget `/9`"), "missing widget names the id")
+    assert(contains_text(missing, "arena 2 widgets"), "missing widget includes the snapshot")
+
+    let invalid = expect_error(expectations::expect_widget(driver, "0"))
+    assert(contains_text(invalid, "invalid widget id"), "invalid id is reported")
+
+    let prop = expect_ok(expectations::expect_property(driver, "/0", "label", "Save"))
+    assert(prop == "widget `/0` property `label` = Save", "property success description")
+
+    let wrong = expect_error(expectations::expect_property(driver, "/0", "label", "Stop"))
+    assert(contains_text(wrong, "expected `Stop`"), "wrong value names the expected")
+    assert(contains_text(wrong, "found `Save`"), "wrong value names the actual")
+
+    let absent = expect_error(expectations::expect_property(driver, "/0", "enabled", "true"))
+    assert(contains_text(absent, "has no property `enabled`"), "absent property is named")
+    assert(contains_text(absent, "label"), "absent property lists the existing names")
+
+    let role = expect_ok(expectations::expect_role(driver, "/0", "button"))
+    assert(role == "widget `/0` role = button", "role success description")
+
+    let wrong_role = expect_error(expectations::expect_role(driver, "/0", "checkbox"))
+    assert(contains_text(wrong_role, "expected `checkbox`"), "wrong role names the expected")
+    assert(contains_text(wrong_role, "found `button`"), "wrong role names the actual")
+
+    // An arena that cannot be projected is a failure with the structural reason.
+    let orphan_id = child_of(identity::root_id(), 9)
+    let orphan = widget_composition::WidgetRecord { id: orphan_id, role: semantics::Generic, properties: [], flags: state::default_flags() }
+    let broken_arena = widget_composition::WidgetArena { records: [orphan] }
+    let broken_driver = harness::with_arena(driver, broken_arena)
+    let projection_error = expect_error(expectations::expect_role(broken_driver, "/9", "generic"))
+    assert(contains_text(projection_error, "cannot project the arena"), "projection failure is reported")
+
+    let count = expect_ok(expectations::expect_event_count(driver, 0))
+    assert(count == "recorded events = 0", "event count success")
+    let count_error = expect_error(expectations::expect_event_count(driver, 3))
+    assert(contains_text(count_error, "expected 3"), "event count names the expected")
+    assert(contains_text(count_error, "found 0"), "event count names the actual")
+
+    let log_ok = expect_ok(expectations::expect_log_contains(driver, "inserted root"))
+    assert(log_ok == "log contains `inserted root`", "log success")
+    let log_error = expect_error(expectations::expect_log_contains(driver, "nothing here"))
+    assert(contains_text(log_error, "nothing here"), "log failure names the text")
+    assert(contains_text(log_error, "inserted root"), "log failure prints the log")

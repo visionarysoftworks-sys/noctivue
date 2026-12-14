@@ -1,0 +1,11 @@
+package:
+    name: gui_tables_and_grids
+    version: 0.0.1
+    description: Column and row definitions, sorting and selection state, cell semantics, and self-contained virtualization hooks for the Noctivue GUI feature libraries; no renderer assumptions.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue
+dependencies:
+    gui_widget_core: =0.0.2
+    gui_layout_grid: =0.0.1
+    gui_focus_management: =0.0.2
+    gui_accessibility_tree: =0.0.2

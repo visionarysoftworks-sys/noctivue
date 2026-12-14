@@ -1,0 +1,44 @@
+//! Deterministic clock: explicit advances only, negative durations rejected.
+
+import clock
+
+fn expect_advance(value: Result<clock::FakeClock, String>) -> clock::FakeClock:
+    match value:
+        Ok(next): next
+        Err(message): panic("expected advance: {message}")
+
+fn main():
+    let start = clock::zero_clock()
+    assert(clock::now(start) == 0, "zero clock starts at 0")
+    assert(clock::clock_describe(start) == "clock(0ms)", "describe at zero")
+
+    let advanced = clock::advance(start, 16)
+    assert(clock::now(advanced) == 16, "advance 16")
+    let still = clock::advance(advanced, 0)
+    assert(clock::now(still) == 16, "advance 0 is a no-op")
+    let later = clock::advance(still, 984)
+    assert(clock::now(later) == 1000, "advance accumulates")
+    assert(clock::now(start) == 0, "the original clock is unchanged")
+    assert(clock::clock_describe(later) == "clock(1000ms)", "describe after advance")
+
+    let accepted = expect_advance(clock::try_advance(later, 5))
+    assert(clock::now(accepted) == 1005, "try_advance accepts a positive duration")
+
+    var rejected = false
+    var rejection = ""
+    match clock::try_advance(later, -1):
+        Ok(_):
+            rejected = false
+        Err(message):
+            rejected = true
+            rejection = message
+    assert(rejected, "a negative advance is rejected")
+    assert(rejection == "cannot advance a fake clock by a negative duration", "rejection message")
+    assert(clock::now(later) == 1000, "a rejected advance changes nothing")
+
+    let rewound = clock::set_now(later, 5)
+    assert(clock::now(rewound) == 5, "set_now can rewind")
+    assert(clock::now(later) == 1000, "set_now does not mutate the original")
+
+    let offset = clock::fake_clock(-10)
+    assert(clock::now(offset) == -10, "negative start offsets are allowed")

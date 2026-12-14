@@ -1,0 +1,86 @@
+//! Property projection: known targets become typed properties, unknown ones
+//! become custom properties, and invalid entries are skipped.
+
+import binding
+import bindings
+import properties
+import gui_widget_core::properties as widget_properties
+
+fn expect_bind(table: bindings::Bindings, source: String, target: String, mode: binding::BindingMode) -> bindings::Bindings:
+    match bindings::bind(table, source, target, mode):
+        Ok(next): next
+        Err(e): panic("expected bind: {e}")
+
+fn expect_set_source(table: bindings::Bindings, source: String, value: String) -> bindings::Bindings:
+    match bindings::set_source(table, source, value):
+        Ok(next): next
+        Err(e): panic("expected source update: {e}")
+
+main():
+    var table = bindings::empty_bindings()
+    table = expect_bind(table, "model.name", "label", binding::OneWay)
+    table = expect_bind(table, "model.enabled", "enabled", binding::OneWay)
+    table = expect_bind(table, "model.count", "selected-index", binding::OneWay)
+    table = expect_bind(table, "model.nick", "nickname", binding::OneWay)
+    table = expect_set_source(table, "model.name", "Ada")
+    table = expect_set_source(table, "model.enabled", "true")
+    table = expect_set_source(table, "model.count", "3")
+    table = expect_set_source(table, "model.nick", "ada")
+
+    var props = widget_properties::empty_properties()
+    props = properties::apply_to_properties(table, props)
+    assert(widget_properties::property_count(props) == 4, "four properties")
+    match widget_properties::property_text(props, widget_properties::Label):
+        Some(text): assert(text == "Ada", "label text")
+        None: panic("label must exist")
+    match widget_properties::property_flag(props, widget_properties::Enabled):
+        Some(flag): assert(flag, "enabled flag")
+        None: panic("enabled must exist")
+    match widget_properties::property_number(props, widget_properties::SelectedIndex):
+        Some(number): assert(number == 3, "selected index")
+        None: panic("selected index must exist")
+    match widget_properties::property_text(props, widget_properties::Custom):
+        Some(text): assert(text == "ada", "unknown target is custom text")
+        None: panic("custom text must exist")
+
+    // Reapplying replaces in place instead of growing the bag.
+    table = expect_set_source(table, "model.name", "Grace")
+    props = properties::apply_to_properties(table, props)
+    assert(widget_properties::property_count(props) == 4, "reapply replaces in place")
+    match widget_properties::property_text(props, widget_properties::Label):
+        Some(text): assert(text == "Grace", "label updated")
+        None: panic("label must exist")
+
+    // An invalid entry is skipped, so the widget keeps its last good value.
+    table = expect_set_source(table, "model.name", "")
+    props = properties::apply_to_properties(table, props)
+    match widget_properties::property_text(props, widget_properties::Label):
+        Some(text): assert(text == "Grace", "invalid entry keeps the last applied value")
+        None: panic("label must exist")
+
+    // A typed target with undecodable text falls back to a custom property.
+    let manual = binding::Binding {
+        id: 90,
+        source: "model.raw",
+        target: "enabled",
+        mode: binding::OneWay,
+        value: "yes",
+        valid: true,
+        error: "",
+    }
+    let manual_table = bindings::Bindings { entries: [manual], next_id: 91 }
+    let fallback = properties::apply_to_properties(manual_table, widget_properties::empty_properties())
+    match widget_properties::find_custom(fallback, "enabled"):
+        Some(_): assert(true, "unparseable typed text falls back to custom")
+        None: panic("fallback custom must exist")
+
+    // Table order decides: later entries win for the same target.
+    var ordered = bindings::empty_bindings()
+    ordered = expect_bind(ordered, "model.first", "label", binding::OneWay)
+    ordered = expect_bind(ordered, "model.second", "label", binding::OneWay)
+    ordered = expect_set_source(ordered, "model.first", "first")
+    ordered = expect_set_source(ordered, "model.second", "second")
+    let ordered_props = properties::apply_to_properties(ordered, widget_properties::empty_properties())
+    match widget_properties::property_text(ordered_props, widget_properties::Label):
+        Some(text): assert(text == "second", "later entry wins")
+        None: panic("label must exist")

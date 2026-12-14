@@ -1,0 +1,219 @@
+//! Chart data model: chart kinds, points, series, and series sets.
+//!
+//! Everything here is plain, renderer-free data. Constructors validate
+//! instead of clamping: a series needs a non-empty name, at least one point,
+//! and strictly increasing x values; a set needs at least one series with
+//! unique names. `Int` is Noctivue's finite signed 64-bit integer, so a
+//! `DataPoint` can never hold a NaN or an infinity.
+
+export enum ChartKind:
+    Line()
+    Bar()
+
+/// Stable lowercase name: `line` or `bar`.
+export fn kind_name(kind: ChartKind) -> String:
+    match kind:
+        Line: "line"
+        Bar: "bar"
+
+/// Parse [`kind_name`] back into a kind.
+export fn kind_from_name(name: String) -> Result<ChartKind, String>:
+    if name == "line":
+        Ok(Line)
+    else:
+        if name == "bar":
+            Ok(Bar)
+        else:
+            Err("unknown chart kind `{name}`")
+
+/// One point in data space: an x value and a y value.
+export struct DataPoint:
+    x: Int
+    y: Int
+
+/// One point in data space.
+export fn point(x: Int, y: Int) -> DataPoint:
+    DataPoint { x: x, y: y }
+
+/// A named, x-ordered sequence of points.
+export struct DataSeries:
+    name: String
+    points: [DataPoint]
+
+/// A non-empty collection of valid series with unique names.
+export struct SeriesSet:
+    series: [DataSeries]
+
+/// Why `points` is not a valid series body, or `""` when it is.
+fn points_error(points: [DataPoint]) -> String:
+    if points.length == 0:
+        "series needs at least one point"
+    else:
+        var message = ""
+        var i = 1
+        while i < points.length && message == "":
+            if points[i].x <= points[i - 1].x:
+                message = "series x values must be strictly increasing"
+            i = i + 1
+        message
+
+/// True when there is at least one point and x strictly increases.
+export fn valid_points(points: [DataPoint]) -> Bool:
+    points_error(points) == ""
+
+/// Validate and build a series. The name must be non-empty and the points
+/// non-empty with strictly increasing x values.
+export fn series(name: String, points: [DataPoint]) -> Result<DataSeries, String>:
+    if name == "":
+        Err("series name must not be empty")
+    else:
+        let message = points_error(points)
+        if message != "":
+            Err(message)
+        else:
+            let value = DataSeries { name: name, points: points }
+            Ok(value)
+
+/// Re-validate a hand-built series (its fields are public).
+export fn require_series(value: DataSeries) -> Result<DataSeries, String>:
+    series(value.name, value.points)
+
+/// The first duplicated series name, or `""` when all names are unique.
+fn duplicate_name(values: [DataSeries]) -> String:
+    var duplicate = ""
+    var i = 0
+    while i < values.length && duplicate == "":
+        var j = i + 1
+        while j < values.length && duplicate == "":
+            if values[i].name == values[j].name:
+                duplicate = values[i].name
+            j = j + 1
+        i = i + 1
+    duplicate
+
+/// Validate and build a series set: non-empty, every series valid, and every
+/// name unique.
+export fn series_set(values: [DataSeries]) -> Result<SeriesSet, String>:
+    if values.length == 0:
+        Err("series set needs at least one series")
+    else:
+        let duplicate = duplicate_name(values)
+        if duplicate != "":
+            Err("duplicate series name `{duplicate}`")
+        else:
+            var message = ""
+            var i = 0
+            while i < values.length && message == "":
+                if values[i].name == "":
+                    message = "series name must not be empty"
+                else:
+                    message = points_error(values[i].points)
+                i = i + 1
+            if message != "":
+                Err(message)
+            else:
+                let value = SeriesSet { series: values }
+                Ok(value)
+
+/// Number of points in a series.
+export fn point_count(value: DataSeries) -> Int:
+    value.points.length
+
+/// The x values in stored order.
+export fn x_values(value: DataSeries) -> [Int]:
+    var out: [Int] = []
+    for item in value.points:
+        out = list_append_builtin(out, item.x)
+    out
+
+/// The y values in stored order.
+export fn y_values(value: DataSeries) -> [Int]:
+    var out: [Int] = []
+    for item in value.points:
+        out = list_append_builtin(out, item.y)
+    out
+
+/// The first point, or `None` for a hand-built empty series.
+export fn first_point(value: DataSeries) -> Option<DataPoint>:
+    if value.points.length == 0:
+        None
+    else:
+        Some(value.points[0])
+
+/// The last point, or `None` for a hand-built empty series.
+export fn last_point(value: DataSeries) -> Option<DataPoint>:
+    if value.points.length == 0:
+        None
+    else:
+        Some(value.points[value.points.length - 1])
+
+/// Smallest y value, or `None` for an empty series.
+export fn min_y(value: DataSeries) -> Option<Int>:
+    if value.points.length == 0:
+        None
+    else:
+        var low = value.points[0].y
+        for item in value.points:
+            if item.y < low:
+                low = item.y
+        Some(low)
+
+/// Largest y value, or `None` for an empty series.
+export fn max_y(value: DataSeries) -> Option<Int>:
+    if value.points.length == 0:
+        None
+    else:
+        var high = value.points[0].y
+        for item in value.points:
+            if item.y > high:
+                high = item.y
+        Some(high)
+
+/// The y value of the last point, or `None` for an empty series.
+export fn last_y(value: DataSeries) -> Option<Int>:
+    match last_point(value):
+        Some(item): Some(item.y)
+        None: None
+
+/// Number of series in a set.
+export fn series_count(value: SeriesSet) -> Int:
+    value.series.length
+
+/// Series names in stored order.
+export fn series_names(value: SeriesSet) -> [String]:
+    var out: [String] = []
+    for item in value.series:
+        out = list_append_builtin(out, item.name)
+    out
+
+/// The first series named `name`, or `None`.
+export fn find_series(value: SeriesSet, name: String) -> Option<DataSeries>:
+    var found: Option<DataSeries> = None
+    for item in value.series:
+        if item.name == name:
+            if found == None:
+                found = Some(item)
+    found
+
+/// Every x value across all series, in series then point order.
+export fn all_x_values(value: SeriesSet) -> [Int]:
+    var out: [Int] = []
+    for item in value.series:
+        for point_value in item.points:
+            out = list_append_builtin(out, point_value.x)
+    out
+
+/// Every y value across all series, in series then point order.
+export fn all_y_values(value: SeriesSet) -> [Int]:
+    var out: [Int] = []
+    for item in value.series:
+        for point_value in item.points:
+            out = list_append_builtin(out, point_value.y)
+    out
+
+/// Total number of points across all series.
+export fn total_points(value: SeriesSet) -> Int:
+    var count = 0
+    for item in value.series:
+        count = count + item.points.length
+    count

@@ -1,0 +1,110 @@
+//! Editing commands over a code document.
+//!
+//! Every operation normalizes its input first, replaces the selection when one
+//! is active, and collapses the caret after the edit. Inserted text may contain
+//! `\n`; platform line endings are normalized to `\n` first. The document is a
+//! pure value: a command returns the next document and never mutates its input.
+
+import document
+import chars
+
+/// INTERNAL - put the caret at `offset` and collapse the selection. The offset
+/// is clamped through `normalized`, so this cannot fail. Exported because the
+/// linker drops private helpers of dependency files.
+export fn collapse_caret(current: document::CodeDocument, offset: Int) -> document::CodeDocument:
+    let base = document::normalized(current)
+    match document::position_of(base, offset):
+        Err(_): base
+        Ok(position):
+            match document::set_caret(base, position.line, position.column):
+                Err(_): base
+                Ok(next): next
+
+/// INTERNAL - replace `[start, end)` with `fragment`. Bounds are clamped (the
+/// document is normalized first), so no edit panics; the caret ends after the
+/// inserted text.
+export fn replace_range(current: document::CodeDocument, start: Int, end: Int, fragment: String) -> document::CodeDocument:
+    let base = document::normalized(current)
+    let joined = document::to_text(base)
+    let total = document::total_length(base)
+    var from = start
+    var to = end
+    if from < 0:
+        from = 0
+    if from > total:
+        from = total
+    if to < from:
+        to = from
+    if to > total:
+        to = total
+    let clean = chars::chars_normalize_newlines(fragment)
+    match chars::chars_slice(joined, 0, from):
+        Err(_): base
+        Ok(before):
+            match chars::chars_slice(joined, to, total):
+                Err(_): base
+                Ok(after):
+                    let combined = before + clean + after
+                    let caret = from + chars::chars_length(clean)
+                    let loaded = document::set_document_text(base, combined)
+                    collapse_caret(loaded, caret)
+
+/// Insert text at the caret, replacing the selection. Newlines are allowed and
+/// `\r\n`/`\r` become `\n`.
+export fn insert_text(current: document::CodeDocument, value: String) -> document::CodeDocument:
+    let base = document::normalized(current)
+    replace_range(base, base.selection_start, base.selection_end, value)
+
+/// Insert one line break, replacing the selection.
+export fn newline(current: document::CodeDocument) -> document::CodeDocument:
+    insert_text(current, "\n")
+
+/// Insert one line break plus the current line's indentation, so a new line
+/// keeps the block's leading whitespace. The indentation is capped at the
+/// caret column.
+export fn newline_indented(current: document::CodeDocument) -> document::CodeDocument:
+    let base = document::normalized(current)
+    let content = base.lines[base.caret_line]
+    let lead = chars::chars_leading_whitespace(content)
+    var count = lead
+    if count > base.caret_column:
+        count = base.caret_column
+    let length = chars::chars_length(content)
+    let indent = chars::chars_remove(content, count, length)
+    insert_text(base, "\n" + indent)
+
+/// Delete the selected text. A collapsed selection is a no-op.
+export fn delete_selection(current: document::CodeDocument) -> document::CodeDocument:
+    let base = document::normalized(current)
+    if base.selection_start == base.selection_end:
+        base
+    else:
+        replace_range(base, base.selection_start, base.selection_end, "")
+
+/// Delete the selection, or the character before the caret when collapsed.
+/// Across a line boundary this joins the two lines. At offset zero it is a
+/// no-op.
+export fn backspace(current: document::CodeDocument) -> document::CodeDocument:
+    let base = document::normalized(current)
+    if base.selection_start != base.selection_end:
+        delete_selection(base)
+    else:
+        let caret = document::caret_offset(base)
+        if caret == 0:
+            base
+        else:
+            replace_range(base, caret - 1, caret, "")
+
+/// Delete the selection, or the character after the caret when collapsed.
+/// Across a line boundary this joins the two lines. At the end it is a no-op.
+export fn delete_forward(current: document::CodeDocument) -> document::CodeDocument:
+    let base = document::normalized(current)
+    if base.selection_start != base.selection_end:
+        delete_selection(base)
+    else:
+        let caret = document::caret_offset(base)
+        let total = document::total_length(base)
+        if caret >= total:
+            base
+        else:
+            replace_range(base, caret, caret + 1, "")

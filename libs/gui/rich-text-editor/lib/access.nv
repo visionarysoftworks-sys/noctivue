@@ -1,0 +1,32 @@
+//! Accessibility text model for a rich text document.
+//!
+//! The projection follows the role/name/value shape an accessibility adapter
+//! needs: a stable role token, a human name, and the document's text value,
+//! plus the caret and selection state. It is a plain string so the model stays
+//! platform-free; a native adapter maps it onto its accessibility service.
+//! Nothing here imports the accessibility tree package, so the four declared
+//! feature dependencies remain the whole public contract.
+
+import document
+
+/// The accessible role token for a rich text editor.
+export fn accessible_role() -> String:
+    "text-editor"
+
+/// The accessible name of the control.
+export fn accessible_name() -> String:
+    "Rich text editor"
+
+/// The accessible value: the document's plain text.
+export fn accessible_value(value: document::Document) -> String:
+    document::plain_text(value)
+
+/// Role/name/value plus caret and half-open selection, escaped onto one line:
+/// `text-editor name("Rich text editor") value("a\nb") caret=3 selection=1..3`.
+export fn to_accessible_text(value: document::Document) -> String:
+    let text = document::escape_text(accessible_value(value))
+    var out = accessible_role() + " name(\"" + accessible_name() + "\")"
+    out = out + " value(\"" + text + "\")"
+    out = out + " caret=" + "{value.caret}"
+    out = out + " selection=" + "{value.selection_start}" + ".." + "{value.selection_end}"
+    out

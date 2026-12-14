@@ -1,0 +1,246 @@
+//! The table model: columns, rows, sort state, selection, and the active row.
+//!
+//! A `Table` is plain immutable data. Every fallible operation returns an
+//! explicit `Result`; nothing is global and no renderer is assumed.
+//!
+//! Validation is a whole-table scan with a first-error contract:
+//!
+//! - every column is valid and column keys are unique;
+//! - every row matches the column count and row ids are unique;
+//! - the selection has no duplicates and names existing rows;
+//! - `active` is empty or names an existing row;
+//! - `sort_key` is empty or names a sortable column.
+//!
+//! An empty table (no columns, no rows) is valid: it is the identity for
+//! editing. Operations on it fail with a specific message instead of
+//! panicking.
+
+import column
+import row
+
+export struct Table:
+    columns: [column::Column]
+    rows: [row::Row]
+    sort_key: String
+    sort_ascending: Bool
+    selection: [String]
+    active: String
+
+// ── Shared id-list helpers ──────────────────────────────────────────────────
+
+/// True when `ids` contains `target`.
+export fn contains_id(ids: [String], target: String) -> Bool:
+    var found = false
+    for entry in ids:
+        if entry == target:
+            found = true
+    found
+
+/// True when no id repeats in `ids`.
+export fn unique_ids(ids: [String]) -> Bool:
+    var seen: [String] = []
+    var unique = true
+    for entry in ids:
+        if contains_id(seen, entry):
+            unique = false
+        seen = list_append_builtin(seen, entry)
+    unique
+
+/// A copy of `ids` without `target`, preserving order.
+export fn without_id(ids: [String], target: String) -> [String]:
+    var out: [String] = []
+    for entry in ids:
+        if entry != target:
+            out = list_append_builtin(out, entry)
+    out
+
+/// Comma-joined ids; an empty list is the empty string.
+export fn join_ids(ids: [String]) -> String:
+    var out = ""
+    for entry in ids:
+        if out == "":
+            out = entry
+        else:
+            out = out + "," + entry
+    out
+
+// ── Construction and validation ────────────────────────────────────────────
+
+/// A table over `columns` with no rows, no sort, no selection, and no active
+/// row.
+export fn empty_table(columns: [column::Column]) -> Result<Table, String>:
+    let created = Table {
+        columns: columns,
+        rows: [],
+        sort_key: "",
+        sort_ascending: true,
+        selection: [],
+        active: "",
+    }
+    validate_table(created)
+
+/// A table over `columns` and `rows` with no sort or selection.
+export fn table_with_rows(columns: [column::Column], rows: [row::Row]) -> Result<Table, String>:
+    let created = Table {
+        columns: columns,
+        rows: rows,
+        sort_key: "",
+        sort_ascending: true,
+        selection: [],
+        active: "",
+    }
+    validate_table(created)
+
+/// True when [`validate_table`] accepts `value`.
+export fn valid_table(value: Table) -> Bool:
+    match validate_table(value):
+        Ok(_): true
+        Err(_): false
+
+/// Validate a whole table and return it unchanged. The message is the first
+/// problem in scan order: a malformed column, a duplicate column key, a
+/// malformed row, a duplicate row id, a duplicate or dangling selection entry,
+/// a dangling active row, or an unknown/non-sortable sort key.
+export fn validate_table(value: Table) -> Result<Table, String>:
+    var keys: [String] = []
+    for entry in value.columns:
+        match column::validate_column(entry):
+            Err(e):
+                return Err(e)
+            Ok(checked):
+                if contains_id(keys, checked.key):
+                    return Err("duplicate column key `{checked.key}`")
+                keys = list_append_builtin(keys, checked.key)
+    let column_count = value.columns.length
+    var ids: [String] = []
+    for entry in value.rows:
+        match row::validate_row(entry, column_count):
+            Err(e):
+                return Err(e)
+            Ok(checked):
+                if contains_id(ids, checked.id):
+                    return Err("duplicate row id `{checked.id}`")
+                ids = list_append_builtin(ids, checked.id)
+    var seen: [String] = []
+    for selected in value.selection:
+        if contains_id(seen, selected):
+            return Err("duplicate selection id `{selected}`")
+        if !contains_id(ids, selected):
+            return Err("selection names unknown row `{selected}`")
+        seen = list_append_builtin(seen, selected)
+    if value.active != "" && !contains_id(ids, value.active):
+        return Err("active row `{value.active}` does not exist")
+    if value.sort_key != "":
+        let index = column_index(value, value.sort_key)
+        if index < 0:
+            return Err("sort key `{value.sort_key}` names an unknown column")
+        let sort_column = value.columns[index]
+        if !sort_column.sortable:
+            return Err("sort key `{value.sort_key}` names a non-sortable column")
+    Ok(value)
+
+// ── Shape and lookup ───────────────────────────────────────────────────────
+
+/// Number of columns.
+export fn column_count(value: Table) -> Int:
+    value.columns.length
+
+/// Number of rows.
+export fn row_count(value: Table) -> Int:
+    value.rows.length
+
+/// True when the table has no rows.
+export fn table_is_empty(value: Table) -> Bool:
+    value.rows.length == 0
+
+/// Column keys in declaration order.
+export fn column_keys(value: Table) -> [String]:
+    var out: [String] = []
+    for entry in value.columns:
+        out = list_append_builtin(out, entry.key)
+    out
+
+/// Row ids in current (possibly sorted) order.
+export fn row_ids(value: Table) -> [String]:
+    var out: [String] = []
+    for entry in value.rows:
+        out = list_append_builtin(out, entry.id)
+    out
+
+/// Index of `key` in the columns, or -1.
+export fn column_index(value: Table, key: String) -> Int:
+    var found = 0 - 1
+    var i = 0
+    for entry in value.columns:
+        if found < 0 && entry.key == key:
+            found = i
+        i = i + 1
+    found
+
+/// Index of `row_id` in the rows, or -1.
+export fn row_index(value: Table, row_id: String) -> Int:
+    var found = 0 - 1
+    var i = 0
+    for entry in value.rows:
+        if found < 0 && entry.id == row_id:
+            found = i
+        i = i + 1
+    found
+
+/// True when `key` names a column.
+export fn has_column(value: Table, key: String) -> Bool:
+    column_index(value, key) >= 0
+
+/// True when `row_id` names a row.
+export fn has_row(value: Table, row_id: String) -> Bool:
+    row_index(value, row_id) >= 0
+
+/// First column with `key`, or `None`.
+export fn find_column(value: Table, key: String) -> Option<column::Column>:
+    let index = column_index(value, key)
+    if index < 0:
+        None
+    else:
+        Some(value.columns[index])
+
+/// First row with `row_id`, or `None`.
+export fn find_row(value: Table, row_id: String) -> Option<row::Row>:
+    let index = row_index(value, row_id)
+    if index < 0:
+        None
+    else:
+        Some(value.rows[index])
+
+/// Column at `index`, with a specific error when out of bounds.
+export fn column_at(value: Table, index: Int) -> Result<column::Column, String>:
+    if index < 0 || index >= value.columns.length:
+        Err("column index out of bounds: {index}")
+    else:
+        Ok(value.columns[index])
+
+/// Row at `index`, with a specific error when out of bounds.
+export fn row_at(value: Table, index: Int) -> Result<row::Row, String>:
+    if index < 0 || index >= value.rows.length:
+        Err("row index out of bounds: {index}")
+    else:
+        Ok(value.rows[index])
+
+// ── Description ───────────────────────────────────────────────────────────
+
+/// One-line summary: shape, sort, selection, and active row.
+export fn describe(value: Table) -> String:
+    let columns = value.columns.length
+    let rows = value.rows.length
+    var out = "{columns} columns x {rows} rows"
+    if value.sort_key != "":
+        var direction = "desc"
+        if value.sort_ascending:
+            direction = "asc"
+        out = out + "; sort=" + value.sort_key + " " + direction
+    let selected = value.selection.length
+    if selected > 0:
+        let selected_text = "{selected}"
+        out = out + "; selected=" + selected_text
+    if value.active != "":
+        out = out + "; active=" + value.active
+    out

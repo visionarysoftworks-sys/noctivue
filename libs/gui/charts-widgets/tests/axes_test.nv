@@ -1,0 +1,119 @@
+//! Axis contract: validation, tick spacing, and nice auto ranges.
+
+import axes
+import model
+import gui_layout_constraints::arithmetic
+
+fn expect_axis(value: Result<axes::Axis, String>, label: String) -> axes::Axis:
+    match value:
+        Ok(found): found
+        Err(e): panic("{label}: {e}")
+
+fn expect_series(value: Result<model::DataSeries, String>) -> model::DataSeries:
+    match value:
+        Ok(found): found
+        Err(e): panic("series: {e}")
+
+fn expect_set(value: Result<model::SeriesSet, String>) -> model::SeriesSet:
+    match value:
+        Ok(found): found
+        Err(e): panic("set: {e}")
+
+main():
+    // Validation.
+    let ten = expect_axis(axes::axis(0, 10, 5), "valid axis")
+    assert(axes::valid_axis(ten), "valid axis predicate")
+    assert(axes::axis_contains(ten, 0), "contains minimum")
+    assert(axes::axis_contains(ten, 10), "contains maximum")
+    assert(!axes::axis_contains(ten, 11), "does not contain above")
+    assert(axes::axis_clamp(ten, -5) == 0, "clamp low")
+    assert(axes::axis_clamp(ten, 42) == 10, "clamp high")
+
+    // Degenerate ranges.
+    match axes::axis(5, 5, 3):
+        Ok(_): panic("equal endpoints must be rejected")
+        Err(e): assert(e == "axis maximum must be greater than minimum", "equal message")
+    match axes::axis(9, 2, 3):
+        Ok(_): panic("inverted endpoints must be rejected")
+        Err(e): assert(e == "axis maximum must be greater than minimum", "inverted message")
+    match axes::axis(0, 10, 0):
+        Ok(_): panic("zero ticks must be rejected")
+        Err(e): assert(e == "axis tick count must be positive", "zero ticks message")
+    match axes::axis(0, 10, -1):
+        Ok(_): panic("negative ticks must be rejected")
+        Err(e): assert(e == "axis tick count must be positive", "negative ticks message")
+
+    // Exact even spacing.
+    let ticks = axes::axis_ticks(ten)
+    assert(ticks.length == 6, "ticks + 1 values")
+    assert(ticks[0] == 0, "first tick")
+    assert(ticks[5] == 10, "last tick")
+    assert(ticks[1] == 2 && ticks[2] == 4 && ticks[3] == 6 && ticks[4] == 8, "even ticks")
+
+    // Uneven span distributes the remainder without drifting off the ends.
+    let three = expect_axis(axes::axis(0, 10, 3), "three ticks")
+    let third = axes::axis_ticks(three)
+    assert(third.length == 4, "three ticks + 1 values")
+    assert(third[0] == 0 && third[3] == 10, "three tick endpoints")
+    assert(third[1] == 3 && third[2] == 6, "three tick remainder")
+
+    // Negative range.
+    let signed = expect_axis(axes::axis(-10, 10, 4), "signed axis")
+    let signed_ticks = axes::axis_ticks(signed)
+    assert(signed_ticks.length == 5, "signed tick count")
+    assert(signed_ticks[0] == -10 && signed_ticks[4] == 10, "signed endpoints")
+    assert(signed_ticks[2] == 0, "signed midpoint")
+
+    // An invalid hand-built axis has no ticks.
+    let invalid = axes::Axis { minimum: 5, maximum: 5, ticks: 2 }
+    assert(axes::axis_ticks(invalid).length == 0, "invalid axis has no ticks")
+    match axes::axis_span(invalid):
+        Ok(_): panic("invalid span must be rejected")
+        Err(e): assert(e == "axis maximum must be greater than minimum", "span message")
+
+    // A span that overflows an Int still yields the endpoints.
+    let wide = axes::Axis { minimum: -100, maximum: arithmetic::max_int(), ticks: 4 }
+    let wide_ticks = axes::axis_ticks(wide)
+    assert(wide_ticks.length == 2, "overflowing span keeps endpoints")
+    assert(wide_ticks[0] == -100, "overflowing span minimum")
+    assert(wide_ticks[1] == arithmetic::max_int(), "overflowing span maximum")
+
+    // Nice auto ranges.
+    let zero = expect_axis(axes::auto_axis([0, 100], 5), "auto 0..100")
+    assert(zero.minimum == 0 && zero.maximum == 100, "exact nice range")
+    assert(zero.ticks == 5, "auto keeps tick count")
+
+    let rounded = expect_axis(axes::auto_axis([0, 9], 5), "auto rounded")
+    assert(rounded.minimum == 0 && rounded.maximum == 10, "rounds up to the next step")
+
+    let single = expect_axis(axes::auto_axis([5], 4), "auto single")
+    assert(single.maximum > single.minimum, "single value has a span")
+    assert(axes::axis_contains(single, 5), "single value is covered")
+    assert(axes::axis_ticks(single).length == 5, "single tick count")
+
+    let negatives = expect_axis(axes::auto_axis([-7, -3], 2), "auto negatives")
+    assert(negatives.minimum <= -7, "negative minimum covered")
+    assert(negatives.maximum >= -3, "negative maximum covered")
+
+    let flat = expect_axis(axes::auto_axis([0, 0, 0], 4), "auto flat")
+    assert(flat.minimum < 0 && flat.maximum > 0, "flat range is padded")
+
+    match axes::auto_axis([], 4):
+        Ok(_): panic("empty auto axis must be rejected")
+        Err(e): assert(e == "auto axis needs at least one value", "empty auto message")
+    match axes::auto_axis([1, 2], 0):
+        Ok(_): panic("auto axis needs ticks")
+        Err(e): assert(e == "axis tick count must be positive", "auto ticks message")
+
+    // Series-driven range covers every y value.
+    let a = model::point(0, -4)
+    let b = model::point(1, 8)
+    let first = expect_series(model::series("first", [a, b]))
+    let set = expect_set(model::series_set([first]))
+    let from_set = expect_axis(axes::axis_from_series(set, 3), "axis from series")
+    assert(from_set.minimum <= -4, "series axis minimum")
+    assert(from_set.maximum >= 8, "series axis maximum")
+
+    // Description.
+    let label = axes::describe_axis(ten)
+    assert(label == "[0, 10] with 5 ticks", "axis description")

@@ -1,0 +1,52 @@
+//! Wheel events: delta extraction and scroll mapping.
+
+import gui_event_routing::event
+import gui_layout_constraints::arithmetic
+import scrollable
+import wheel
+
+fn expect_delta(result: Result<Int, String>) -> Int:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected delta: {e}")
+    
+fn expect_scroll(result: Result<scrollable::ScrollableState, String>) -> scrollable::ScrollableState:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected scroll state: {e}")
+
+fn expect_error(result: Result<scrollable::ScrollableState, String>) -> String:
+    match result:
+        Ok(_): panic("expected an error")
+        Err(e): e
+
+main():
+    let down = event::pointer_wheel(5, 5, 3)
+    let up = event::pointer_wheel(5, 5, 0 - 2)
+    assert(expect_delta(wheel::wheel_delta(down)) == 3, "wheel down delta")
+    assert(expect_delta(wheel::wheel_delta(up)) == 0 - 2, "wheel up delta")
+
+    // Non-wheel events are rejected with specific messages.
+    let moved = event::pointer_moved(1, 2)
+    match wheel::wheel_delta(moved):
+        Ok(_): panic("moved is not a wheel")
+        Err(e): assert(e == "event is not a pointer wheel event", "moved error")
+    let lifecycle = event::lifecycle_event(event::WindowOpened)
+    match wheel::wheel_delta(lifecycle):
+        Ok(_): panic("lifecycle is not a pointer")
+        Err(e): assert(e == "event is not a pointer event", "lifecycle error")
+
+    // Wheel to scroll: delta times step, clamped by the scroll state.
+    let state = expect_scroll(scrollable::scrollable_state(100, 30))
+    let scrolled = expect_scroll(wheel::wheel_scroll(state, down, 10))
+    assert(scrolled.offset == 30, "wheel scroll down")
+    let back = expect_scroll(wheel::wheel_scroll(scrolled, up, 10))
+    assert(back.offset == 10, "wheel scroll up")
+    let still = expect_scroll(wheel::wheel_scroll(back, down, 0))
+    assert(still.offset == 10, "zero step keeps offset")
+
+    // Steps are validated and multiplication is checked.
+    assert(expect_error(wheel::wheel_scroll(state, down, 0 - 1)) == "wheel step must be non-negative", "negative step")
+    let huge = arithmetic::max_int()
+    let enormous = event::pointer_wheel(0, 0, huge)
+    assert(expect_error(wheel::wheel_scroll(state, enormous, 2)) == "integer multiplication overflow", "wheel overflow")

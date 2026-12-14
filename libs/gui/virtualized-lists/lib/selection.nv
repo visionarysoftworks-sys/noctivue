@@ -1,0 +1,304 @@
+//! Stable selection over a keyed source.
+//!
+//! A selection is identified by item *keys*, never by raw positions: `keys`
+//! is the ordered identity snapshot, and `selected` is its index projection
+//! into the source the selection was last reconciled with. `anchor` and
+//! `active` are source indices too, and they are either `-1` or one of
+//! `selected`.
+//!
+//! Because the snapshot travels with the value, `reconcile` can keep the
+//! selection order across insertions, removals, and reordering: keys missing
+//! from the new source are dropped, surviving keys keep their relative order,
+//! and the indices are recomputed.
+
+import item_source
+
+/// An ordered set of selected item keys with their index projection.
+///
+/// Invariant: `selected.length == keys.length`, keys are unique, every
+/// selected index points at its key in the source, and `anchor`/`active` are
+/// `-1` or one of `selected`. Build through `empty_selection`, `select`,
+/// `toggle`, `extend_selection`, or `selection_from_indices`.
+export struct Selection:
+    selected: [Int]
+    anchor: Int
+    active: Int
+    keys: [String]
+
+/// Nothing selected, no anchor, no active item.
+export fn empty_selection() -> Selection:
+    Selection { selected: [], anchor: 0 - 1, active: 0 - 1, keys: [] }
+
+fn position_of_int(values: [Int], needle: Int) -> Int:
+    var found = 0 - 1
+    var i = 0
+    while i < values.length && found < 0:
+        if values[i] == needle:
+            found = i
+        i = i + 1
+    found
+
+fn position_of_string(values: [String], needle: String) -> Int:
+    var found = 0 - 1
+    var i = 0
+    while i < values.length && found < 0:
+        if values[i] == needle:
+            found = i
+        i = i + 1
+    found
+
+fn remove_int_at(values: [Int], position: Int) -> [Int]:
+    var kept: [Int] = []
+    var i = 0
+    while i < values.length:
+        if i != position:
+            kept = list_append_builtin(kept, values[i])
+        i = i + 1
+    kept
+
+fn remove_string_at(values: [String], position: Int) -> [String]:
+    var kept: [String] = []
+    var i = 0
+    while i < values.length:
+        if i != position:
+            kept = list_append_builtin(kept, values[i])
+        i = i + 1
+    kept
+
+/// Re-check a hand-built selection against a source.
+export fn validate_selection(source: item_source::ItemSource, selection: Selection) -> Result<Selection, String>:
+    match item_source::validate_source(source):
+        Err(problem): Err(problem)
+        Ok(valid):
+            if selection.selected.length != selection.keys.length:
+                Err("selection indices and keys must have the same length")
+            else:
+                var keys_unique = true
+                var i = 0
+                while i < selection.keys.length:
+                    var j = 0
+                    while j < i:
+                        if selection.keys[j] == selection.keys[i]:
+                            keys_unique = false
+                        j = j + 1
+                    i = i + 1
+                if !keys_unique:
+                    Err("selection keys must be unique")
+                else:
+                    var bad_index = false
+                    var k = 0
+                    while k < selection.selected.length:
+                        let at = selection.selected[k]
+                        if at < 0 || at >= valid.count:
+                            bad_index = true
+                        else:
+                            if valid.keys[at] != selection.keys[k]:
+                                bad_index = true
+                        k = k + 1
+                    if bad_index:
+                        Err("selection indices must point at their keys in the source")
+                    else:
+                        let anchor_ok = selection.anchor == 0 - 1 || position_of_int(selection.selected, selection.anchor) >= 0
+                        let active_ok = selection.active == 0 - 1 || position_of_int(selection.selected, selection.active) >= 0
+                        if !anchor_ok:
+                            Err("selection anchor must be -1 or a selected index")
+                        else:
+                            if !active_ok:
+                                Err("selection active must be -1 or a selected index")
+                            else:
+                                Ok(selection)
+
+/// Build a selection from explicit indices. All indices must be in range and
+/// unique; anchor and active are `-1` or one of them.
+export fn selection_from_indices(
+    source: item_source::ItemSource,
+    indices: [Int],
+    anchor: Int,
+    active: Int,
+) -> Result<Selection, String>:
+    match item_source::validate_source(source):
+        Err(problem): Err(problem)
+        Ok(valid):
+            var keys: [String] = []
+            var failed = false
+            var i = 0
+            while i < indices.length && !failed:
+                let at = indices[i]
+                if at < 0 || at >= valid.count:
+                    failed = true
+                else:
+                    if position_of_int(indices, at) != i:
+                        failed = true
+                    else:
+                        keys = list_append_builtin(keys, valid.keys[at])
+                i = i + 1
+            if failed:
+                Err("selection indices must be unique and inside the source")
+            else:
+                let candidate = Selection { selected: indices, anchor: anchor, active: active, keys: keys }
+                validate_selection(valid, candidate)
+
+/// Replace the selection with exactly `index`: it becomes the only selected
+/// item, the anchor, and the active item.
+export fn select(source: item_source::ItemSource, selection: Selection, index: Int) -> Result<Selection, String>:
+    match item_source::validate_source(source):
+        Err(problem): Err(problem)
+        Ok(valid):
+            if index < 0 || index >= valid.count:
+                Err("selection index is outside the source")
+            else:
+                let key = valid.keys[index]
+                let single = Selection { selected: [index], anchor: index, active: index, keys: [key] }
+                Ok(single)
+
+/// Add `index` to the selection when it is absent, or remove it when present.
+/// Adding makes it the anchor and active item; removing clears anchor/active
+/// when they pointed at it.
+export fn toggle(source: item_source::ItemSource, selection: Selection, index: Int) -> Result<Selection, String>:
+    match item_source::validate_source(source):
+        Err(problem): Err(problem)
+        Ok(valid):
+            if index < 0 || index >= valid.count:
+                Err("selection index is outside the source")
+            else:
+                let current = reconcile(valid, selection)
+                let key = valid.keys[index]
+                let position = position_of_string(current.keys, key)
+                if position >= 0:
+                    let selected = remove_int_at(current.selected, position)
+                    let keys = remove_string_at(current.keys, position)
+                    var anchor = current.anchor
+                    if anchor == index:
+                        anchor = 0 - 1
+                    var active = current.active
+                    if active == index:
+                        active = 0 - 1
+                    let next = Selection { selected: selected, anchor: anchor, active: active, keys: keys }
+                    Ok(next)
+                else:
+                    let selected = list_append_builtin(current.selected, index)
+                    let keys = list_append_builtin(current.keys, key)
+                    let next = Selection { selected: selected, anchor: index, active: index, keys: keys }
+                    Ok(next)
+
+/// Extend the selection from the anchor to `index`, inclusive. Without an
+/// anchor this is a plain `select`.
+export fn extend_selection(source: item_source::ItemSource, selection: Selection, index: Int) -> Result<Selection, String>:
+    match item_source::validate_source(source):
+        Err(problem): Err(problem)
+        Ok(valid):
+            if index < 0 || index >= valid.count:
+                Err("selection index is outside the source")
+            else:
+                let current = reconcile(valid, selection)
+                if current.anchor < 0:
+                    select(valid, current, index)
+                else:
+                    var low = current.anchor
+                    var high = index
+                    if low > high:
+                        low = index
+                        high = current.anchor
+                    var selected: [Int] = []
+                    var keys: [String] = []
+                    var i = low
+                    while i <= high:
+                        selected = list_append_builtin(selected, i)
+                        keys = list_append_builtin(keys, valid.keys[i])
+                        i = i + 1
+                    let next = Selection { selected: selected, anchor: current.anchor, active: index, keys: keys }
+                    Ok(next)
+
+/// Drop every selected item. The result is `empty_selection`.
+export fn clear_selection(selection: Selection) -> Selection:
+    Selection { selected: [], anchor: 0 - 1, active: 0 - 1, keys: [] }
+
+/// The selected source indices, in selection order.
+export fn selected_indices(selection: Selection) -> [Int]:
+    selection.selected
+
+/// The selected keys that still exist in `source`, in selection order. This
+/// reads the identity snapshot, so it stays correct even before `reconcile`.
+export fn selected_keys(source: item_source::ItemSource, selection: Selection) -> [String]:
+    var keys: [String] = []
+    for key in selection.keys:
+        if item_source::source_contains_key(source, key):
+            keys = list_append_builtin(keys, key)
+    keys
+
+/// How many items are selected.
+export fn selection_count(selection: Selection) -> Int:
+    selection.selected.length
+
+/// Whether nothing is selected.
+export fn selection_is_empty(selection: Selection) -> Bool:
+    selection.selected.length == 0
+
+/// Whether a key is part of the identity snapshot.
+export fn selection_has_key(selection: Selection, key: String) -> Bool:
+    position_of_string(selection.keys, key) >= 0
+
+/// Reconcile a selection with a changed source: keep only keys that still
+/// exist, preserve their order, and recompute indices. Anchor and active are
+/// kept when their keys survive, otherwise cleared. A hand-built selection
+/// whose indices and keys disagree yields an empty selection.
+export fn reconcile(source: item_source::ItemSource, selection: Selection) -> Selection:
+    if selection.selected.length != selection.keys.length:
+        empty_selection()
+    else:
+        var anchor_key = ""
+        if selection.anchor >= 0:
+            let position = position_of_int(selection.selected, selection.anchor)
+            if position >= 0:
+                anchor_key = selection.keys[position]
+        var active_key = ""
+        if selection.active >= 0:
+            let position = position_of_int(selection.selected, selection.active)
+            if position >= 0:
+                active_key = selection.keys[position]
+        var selected: [Int] = []
+        var keys: [String] = []
+        for key in selection.keys:
+            let at = position_of_string(source.keys, key)
+            if at >= 0:
+                selected = list_append_builtin(selected, at)
+                keys = list_append_builtin(keys, key)
+        var anchor = 0 - 1
+        if anchor_key != "":
+            let position = position_of_string(keys, anchor_key)
+            if position >= 0:
+                anchor = selected[position]
+        var active = 0 - 1
+        if active_key != "":
+            let position = position_of_string(keys, active_key)
+            if position >= 0:
+                active = selected[position]
+        Selection { selected: selected, anchor: anchor, active: active, keys: keys }
+
+fn join_ints(values: [Int]) -> String:
+    var text = ""
+    var first = true
+    for value in values:
+        if first:
+            text = "{value}"
+            first = false
+        else:
+            text = text + "," + "{value}"
+    text
+
+fn join_strings(values: [String]) -> String:
+    var text = ""
+    var first = true
+    for value in values:
+        if first:
+            text = value
+            first = false
+        else:
+            text = text + "," + value
+    text
+
+/// Stable, field-complete description for logs and exact test assertions.
+export fn selection_describe(selection: Selection) -> String:
+    let indices = join_ints(selection.selected)
+    let keys = join_strings(selection.keys)
+    "selected=[{indices}] anchor={selection.anchor} active={selection.active} keys=[{keys}]"

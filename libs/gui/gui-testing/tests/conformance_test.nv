@@ -1,0 +1,75 @@
+//! Adapter conformance: capability vocabulary, gaps, unknown names.
+
+import conformance
+
+fn expect_profile(value: Result<conformance::AdapterProfile, String>) -> conformance::AdapterProfile:
+    match value:
+        Ok(profile): profile
+        Err(message): panic("expected profile: {message}")
+
+fn contains_text(haystack: String, needle: String) -> Bool:
+    if needle == "":
+        true
+    else:
+        var found = false
+        var i = 0
+        while i + needle.length <= haystack.length && !found:
+            var same = true
+            var j = 0
+            while j < needle.length && same:
+                if haystack[i + j] != needle[j]:
+                    same = false
+                j = j + 1
+            if same:
+                found = true
+            i = i + 1
+        found
+
+fn main():
+    let hooks = conformance::adapter_hooks()
+    assert(hooks.length == 4, "four hooks")
+    assert(hooks[0] == "pointer", "pointer first")
+    assert(hooks[1] == "keyboard", "keyboard second")
+    assert(hooks[2] == "touch", "touch third")
+    assert(hooks[3] == "a11y", "a11y last")
+
+    let empty = conformance::empty_adapter_profile("headless")
+    let gaps = conformance::conformance_check(empty, hooks)
+    assert(gaps.length == 4, "all four capabilities are missing")
+    assert(contains_text(gaps[0], "pointer"), "first gap names pointer")
+    assert(contains_text(gaps[0], "headless"), "first gap names the adapter")
+    assert(!conformance::conformance_ok(empty, hooks), "an empty profile does not conform")
+
+    let full = conformance::full_adapter_profile("native")
+    let clean = conformance::conformance_check(full, hooks)
+    assert(clean.length == 0, "a full adapter conforms")
+    assert(conformance::conformance_ok(full, hooks), "conformance_ok agrees")
+
+    var partial = conformance::empty_adapter_profile("partial")
+    partial = expect_profile(conformance::with_capability(partial, "pointer", true))
+    partial = expect_profile(conformance::with_capability(partial, "keyboard", true))
+    let partial_gaps = conformance::conformance_check(partial, hooks)
+    assert(partial_gaps.length == 2, "touch and a11y are missing")
+    assert(contains_text(partial_gaps[0], "touch"), "touch named first")
+    assert(contains_text(partial_gaps[1], "a11y"), "a11y named second")
+
+    let unknown = conformance::conformance_check(partial, ["gamepad"])
+    assert(unknown.length == 1, "one unknown requirement")
+    assert(contains_text(unknown[0], "unknown required capability"), "unknown is named")
+    assert(contains_text(unknown[0], "known: pointer"), "unknown lists the known names")
+
+    let described = conformance::adapter_profile_describe(partial)
+    assert(contains_text(described, "partial"), "describe names the adapter")
+    assert(contains_text(described, "pointer"), "describe lists pointer")
+    assert(contains_text(described, "keyboard"), "describe lists keyboard")
+    assert(!contains_text(described, "touch"), "describe omits unsupported capabilities")
+
+    match conformance::capability_supported(partial, "touch"):
+        Ok(value): assert(!value, "touch is unsupported")
+        Err(message): panic("touch must be known: {message}")
+    match conformance::capability_supported(partial, "gamepad"):
+        Ok(_): panic("an unknown capability must fail")
+        Err(message): assert(contains_text(message, "known: pointer"), "unknown capability lists known names")
+    match conformance::with_capability(partial, "gamepad", true):
+        Ok(_): panic("an unknown capability must fail")
+        Err(_): assert(true, "with_capability rejects unknown names")

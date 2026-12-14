@@ -1,0 +1,101 @@
+//! Character-indexed text helpers local to `gui_rich_text_editor`.
+//!
+//! Offsets count runtime `Char` values, the same unit as `string[index]`, not
+//! bytes or grapheme clusters. The package keeps these helpers local instead of
+//! importing another package's text module so its public contract stays exactly
+//! the four declared feature dependencies.
+//!
+//! Every fallible helper validates its bounds and fails closed; nothing clamps
+//! silently. Line breaks are normalized to `\n` on the way into a document,
+//! because paragraphs treat `\n` as the only separator.
+
+import strings::format as format_api
+import strings::string as string_api
+
+/// Number of runtime `Char` values in `value` (`.length` is bytes, not chars).
+export fn chars_length(value: String) -> Int:
+    string_api::string_len(value)
+
+/// Half-open slice `[start, end)`; both bounds must be ordered and inside the
+/// text.
+export fn chars_slice(value: String, start: Int, end: Int) -> Result<String, String>:
+    let length = chars_length(value)
+    if start < 0:
+        Err("text slice start must not be negative")
+    else:
+        if end < start:
+            Err("text slice end must not precede its start")
+        else:
+            if end > length:
+                Err("text slice end exceeds the text length")
+            else:
+                var out = ""
+                var i = start
+                while i < end:
+                    out = out + format_api::format_char(value[i])
+                    i = i + 1
+                Ok(out)
+
+/// One character as text (the language has no implicit `Char` -> `String`).
+export fn chars_char_text(c: Char) -> String:
+    format_api::format_char(c)
+
+/// Normalize platform line endings: `\r\n` and a lone `\r` become `\n`.
+/// Existing `\n` breaks are preserved, so multi-line text stays multi-line.
+export fn chars_normalize_newlines(text: String) -> String:
+    let length = chars_length(text)
+    var out = ""
+    var i = 0
+    while i < length:
+        let c = text[i]
+        if c == '\r':
+            out = out + "\n"
+            if i + 1 < length:
+                if text[i + 1] == '\n':
+                    i = i + 1
+        else:
+            out = out + format_api::format_char(c)
+        i = i + 1
+    out
+
+/// Whether `value` contains a `\n` or `\r` line break.
+export fn chars_has_line_break(value: String) -> Bool:
+    let length = chars_length(value)
+    var found = false
+    var i = 0
+    while i < length:
+        let c = value[i]
+        if c == '\n' || c == '\r':
+            found = true
+        i = i + 1
+    found
+
+/// Split on one character, keeping empty segments: `"a.b"` becomes
+/// `["a", "b"]`, `".a"` becomes `["", "a"]`, and `""` becomes `[""]`.
+export fn chars_split_on(value: String, separator: Char) -> [String]:
+    var out: [String] = []
+    var current = ""
+    var index = 0
+    var remaining = value.length
+    while remaining > 0:
+        let c = value[index]
+        let encoded = "{c}"
+        if c == separator:
+            out = list_append_builtin(out, current)
+            current = ""
+        else:
+            current = current + encoded
+        remaining = remaining - encoded.length
+        index = index + 1
+    list_append_builtin(out, current)
+
+/// Join `values` with `separator` between neighbours.
+export fn chars_join(values: [String], separator: String) -> String:
+    var out = ""
+    var i = 0
+    while i < values.length:
+        if i > 0:
+            out = out + separator
+        out = out + values[i]
+        i = i + 1
+    out

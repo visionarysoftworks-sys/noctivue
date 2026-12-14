@@ -1,0 +1,196 @@
+//! Bindings between a view-model source path and a widget target path.
+//!
+//! A binding is plain data: no registry, no widget handle, and no hidden
+//! counter. [`BindingMode`] decides which direction a value may travel and
+//! whether it travels once or forever. Validation is explicit: a binding keeps
+//! the last good value and records the error instead of dropping the edge, so
+//! a UI can show the problem next to the widget it belongs to.
+
+/// How a value moves between a source path and a target path.
+///
+/// - `OneWay` moves source -> target on every update.
+/// - `TwoWay` moves source <-> target on every update.
+/// - `OneTime` moves source -> target once; the first propagated value
+///   freezes it.
+///
+/// Unit variants are declared with parentheses by the language, but they are
+/// always written bare in expressions and patterns.
+export enum BindingMode:
+    OneWay()
+    TwoWay()
+    OneTime()
+
+/// Stable display name: `one-way`, `two-way`, or `one-time`.
+export fn mode_name(mode: BindingMode) -> String:
+    match mode:
+        OneWay: "one-way"
+        TwoWay: "two-way"
+        OneTime: "one-time"
+
+/// One view-model edge between a source path and a target path.
+///
+/// `value` is the last propagated text, `valid` says whether the target may
+/// use it, and `error` explains the last validation failure. A fresh binding
+/// has no value yet, so it starts invalid until a value is propagated.
+export struct Binding:
+    id: Int
+    source: String
+    target: String
+    mode: BindingMode
+    value: String
+    valid: Bool
+    error: String
+
+/// Validate and build a binding.
+///
+/// `id` must be non-negative and both paths must be non-empty. Id uniqueness
+/// is enforced by `bindings::bind`, which owns the id space. The returned
+/// binding starts with no value, `valid == false`, and an explanatory error.
+export fn binding(
+    id: Int,
+    source: String,
+    target: String,
+    mode: BindingMode,
+) -> Result<Binding, String>:
+    if id < 0:
+        Err("binding id must be non-negative")
+    else:
+        if source == "":
+            Err("binding source must not be empty")
+        else:
+            if target == "":
+                Err("binding target must not be empty")
+            else:
+                let fresh = Binding {
+                    id: id,
+                    source: source,
+                    target: target,
+                    mode: mode,
+                    value: "",
+                    valid: false,
+                    error: "no value has been propagated",
+                }
+                Ok(fresh)
+
+/// True when `target` names a widget-core property that carries a flag.
+fn is_flag_target(target: String) -> Bool:
+    target == "enabled" || target == "visible" || target == "focusable" || target == "checked" || target == "expanded"
+
+/// True when `target` names a widget-core property that carries a number.
+fn is_number_target(target: String) -> Bool:
+    target == "selected-index" || target == "minimum" || target == "maximum" || target == "range-value"
+
+/// Expected value kind for a target path: `flag`, `number`, or `text`.
+///
+/// The names mirror `gui_widget_core::properties` keys; unknown targets are
+/// text. A custom target that happens to share a known name is treated as the
+/// known kind, so target names should be unambiguous.
+export fn target_kind(target: String) -> String:
+    if is_flag_target(target):
+        "flag"
+    else:
+        if is_number_target(target):
+            "number"
+        else:
+            "text"
+
+/// Value of an ASCII digit character, or -1 when it is not a digit.
+///
+/// The language has no `char -> Int` conversion, so the ten digit literals are
+/// compared one by one through their one-character string form.
+fn digit_value(c: Char) -> Int:
+    let digits = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]
+    var value = -1
+    var index = 0
+    for digit in digits:
+        if "{c}" == digit:
+            if value < 0:
+                value = index
+        index = index + 1
+    value
+
+/// Decode a flag target's text: only `true` and `false` are accepted.
+export fn parse_flag(text: String) -> Option<Bool>:
+    if text == "true":
+        Some(true)
+    else:
+        if text == "false":
+            Some(false)
+        else:
+            None
+
+/// Decode a decimal integer (an optional leading `-` then digits).
+///
+/// Returns `None` for empty text, a lone sign, or any non-digit. Arithmetic is
+/// plain 64-bit `Int` arithmetic, so overflow follows the host's semantics
+/// rather than being detected.
+export fn parse_int(text: String) -> Option<Int>:
+    let count = text.length
+    if count == 0:
+        None
+    else:
+        var start = 0
+        var negative = false
+        if text[0] == '-':
+            negative = true
+            start = 1
+        if start >= count:
+            None
+        else:
+            var value = 0
+            var ok = true
+            var index = start
+            while index < count:
+                let digit = digit_value(text[index])
+                if digit < 0:
+                    ok = false
+                else:
+                    value = value * 10 + digit
+                index = index + 1
+            if ok:
+                if negative:
+                    Some(0 - value)
+                else:
+                    Some(value)
+            else:
+                None
+
+/// Validate `value` for `binding`'s target.
+///
+/// A value is valid when it is non-empty and, for a target with a known typed
+/// kind, decodes to that type (`true`/`false` for flags, a decimal integer for
+/// numbers). On success the returned binding carries the value with
+/// `valid == true` and an empty error. On failure the message explains the
+/// problem; the caller decides whether to record it or reject the update.
+export fn validate_value(entry: Binding, value: String) -> Result<Binding, String>:
+    var problem = ""
+    if value == "":
+        problem = "binding {entry.id}: target '{entry.target}' requires a non-empty value"
+    else:
+        let kind = target_kind(entry.target)
+        if kind == "flag":
+            match parse_flag(value):
+                Some(_):
+                    problem = ""
+                None:
+                    problem = "binding {entry.id}: target '{entry.target}' expects true or false"
+        else:
+            if kind == "number":
+                match parse_int(value):
+                    Some(_):
+                        problem = ""
+                    None:
+                        problem = "binding {entry.id}: target '{entry.target}' expects an integer"
+    if problem != "":
+        Err(problem)
+    else:
+        let checked = Binding {
+            id: entry.id,
+            source: entry.source,
+            target: entry.target,
+            mode: entry.mode,
+            value: value,
+            valid: true,
+            error: "",
+        }
+        Ok(checked)

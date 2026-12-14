@@ -1,0 +1,138 @@
+//! Scroll state for a virtualized list: an offset clamped to the content.
+//!
+//! `offset` is the content coordinate at the top edge. The legal window is
+//! `0..max_offset`, where `max_offset = max(0, content_extent - viewport_extent)`.
+//! Every mutation clamps instead of trusting the caller, so a wheel burst or a
+//! rebuild cannot scroll past either end. `scroll_to` and `ensure_visible`
+//! project an item index through an extent model and then clamp.
+
+import gui_layout_constraints::arithmetic
+import extent_model
+import viewport
+
+/// Scroll offset plus the two extents that bound it.
+export struct ScrollableState:
+    offset: Int
+    content_extent: Int
+    viewport_extent: Int
+
+fn max_offset_of(content_extent: Int, viewport_extent: Int) -> Int:
+    let delta = content_extent - viewport_extent
+    if delta < 0:
+        0
+    else:
+        delta
+
+/// The largest legal offset: content minus viewport, never negative.
+export fn max_offset(scrollable: ScrollableState) -> Int:
+    max_offset_of(scrollable.content_extent, scrollable.viewport_extent)
+
+/// Re-check a hand-built state: non-negative extents and an offset inside the
+/// scrollable window.
+export fn validate_scrollable(scrollable: ScrollableState) -> Result<ScrollableState, String>:
+    if scrollable.content_extent < 0:
+        Err("content extent must be non-negative")
+    else:
+        if scrollable.viewport_extent < 0:
+            Err("viewport extent must be non-negative")
+        else:
+            if scrollable.offset < 0:
+                Err("scroll offset must be non-negative")
+            else:
+                if scrollable.offset > max_offset(scrollable):
+                    Err("scroll offset must not exceed the maximum offset")
+                else:
+                    Ok(scrollable)
+
+/// A state scrolled to the top.
+export fn scrollable_state(content_extent: Int, viewport_extent: Int) -> Result<ScrollableState, String>:
+    let value = ScrollableState { offset: 0, content_extent: content_extent, viewport_extent: viewport_extent }
+    validate_scrollable(value)
+
+/// A state at an explicit offset, which must be inside the scrollable window.
+export fn scrollable_at(offset: Int, content_extent: Int, viewport_extent: Int) -> Result<ScrollableState, String>:
+    let value = ScrollableState { offset: offset, content_extent: content_extent, viewport_extent: viewport_extent }
+    validate_scrollable(value)
+
+fn clamped_scrollable(scrollable: ScrollableState, wanted: Int) -> ScrollableState:
+    let maximum = max_offset(scrollable)
+    var offset = wanted
+    if offset < 0:
+        offset = 0
+    if offset > maximum:
+        offset = maximum
+    ScrollableState { offset: offset, content_extent: scrollable.content_extent, viewport_extent: scrollable.viewport_extent }
+
+/// Move by a signed delta and clamp to both ends. Overflow of the addition
+/// clamps to the end the delta points at instead of wrapping.
+export fn scroll_by(scrollable: ScrollableState, delta: Int) -> ScrollableState:
+    let maximum = max_offset(scrollable)
+    match arithmetic::checked_add(scrollable.offset, delta):
+        Err(_):
+            if delta > 0:
+                clamped_scrollable(scrollable, maximum)
+            else:
+                clamped_scrollable(scrollable, 0)
+        Ok(next):
+            clamped_scrollable(scrollable, next)
+
+/// Put the leading edge of `index` at the top, clamped.
+export fn scroll_to(scrollable: ScrollableState, model: extent_model::ExtentModel, index: Int) -> Result<ScrollableState, String>:
+    match validate_scrollable(scrollable):
+        Err(problem): Err(problem)
+        Ok(valid):
+            match extent_model::offset_of(model, index):
+                Err(problem): Err(problem)
+                Ok(start): Ok(clamped_scrollable(valid, start))
+
+/// Scroll the minimum amount that makes item `index` fully visible. An item
+/// taller than the viewport is aligned to its top edge.
+export fn ensure_visible(scrollable: ScrollableState, model: extent_model::ExtentModel, index: Int) -> Result<ScrollableState, String>:
+    match validate_scrollable(scrollable):
+        Err(problem): Err(problem)
+        Ok(valid):
+            match extent_model::offset_of(model, index):
+                Err(problem): Err(problem)
+                Ok(start):
+                    match extent_model::extent_at(model, index):
+                        Err(problem): Err(problem)
+                        Ok(extent):
+                            match arithmetic::checked_add(start, extent):
+                                Err(problem): Err(problem)
+                                Ok(end):
+                                    let window = valid.viewport_extent
+                                    let offset = valid.offset
+                                    var wanted = offset
+                                    if window <= 0:
+                                        wanted = start
+                                    else:
+                                        if extent > window:
+                                            wanted = start
+                                        else:
+                                            if start < offset:
+                                                wanted = start
+                                            else:
+                                                match arithmetic::checked_add(offset, window):
+                                                    Err(_):
+                                                        wanted = start
+                                                    Ok(visible_end):
+                                                        if end > visible_end:
+                                                            wanted = end - window
+                                    Ok(clamped_scrollable(valid, wanted))
+
+/// Scroll to the top edge.
+export fn scroll_to_start(scrollable: ScrollableState) -> ScrollableState:
+    clamped_scrollable(scrollable, 0)
+
+/// Scroll to the bottom edge.
+export fn scroll_to_end(scrollable: ScrollableState) -> ScrollableState:
+    clamped_scrollable(scrollable, max_offset(scrollable))
+
+/// The visible range for this state, using its offset and viewport height.
+export fn scroll_range(scrollable: ScrollableState, model: extent_model::ExtentModel, overscan: Int) -> Result<viewport::VisibleRange, String>:
+    let window = viewport::Viewport { offset: scrollable.offset, width: 0, height: scrollable.viewport_extent }
+    viewport::visible_range(window, model, overscan)
+
+/// Stable, field-complete description for logs and exact test assertions.
+export fn scroll_describe(scrollable: ScrollableState) -> String:
+    "offset={scrollable.offset} content={scrollable.content_extent} viewport={scrollable.viewport_extent}"

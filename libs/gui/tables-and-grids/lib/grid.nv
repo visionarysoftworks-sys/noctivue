@@ -1,0 +1,41 @@
+//! Grid layout integration.
+//!
+//! Columns become fixed tracks of their declared width, and a table becomes a
+//! [`spec::GridSpec`] whose rows are auto tracks. This is the bridge a layout
+//! engine uses to place a table without knowing its renderer.
+
+import gui_layout_grid::tracks
+import gui_layout_grid::spec
+import table
+
+/// One fixed track per column, in column order.
+export fn column_tracks(value: Table) -> Result<[tracks::Track], String>:
+    var out: [tracks::Track] = []
+    for entry in value.columns:
+        match tracks::fixed_track(entry.width):
+            Err(e):
+                return Err(e)
+            Ok(track):
+                out = list_append_builtin(out, track)
+    Ok(out)
+
+/// A grid specification for the table: fixed column tracks from the column
+/// widths, one auto row track per row, and zero gaps. An empty table is
+/// rejected because a grid needs at least one row track.
+export fn table_grid_spec(value: Table) -> Result<spec::GridSpec, String>:
+    match column_tracks(value):
+        Err(e): Err(e)
+        Ok(columns):
+            var rows: [tracks::Track] = []
+            var i = 0
+            while i < value.rows.length:
+                rows = list_append_builtin(rows, tracks::auto_track())
+                i = i + 1
+            if rows.length == 0:
+                Err("cannot build a grid for an empty table")
+            else:
+                spec::grid_spec(columns, rows, 0, 0)
+
+/// Placement of the cell at a row and column index (one cell, no span).
+export fn cell_placement(row_position: Int, column_position: Int) -> Result<spec::Placement, String>:
+    spec::placement(column_position, row_position, 1, 1)

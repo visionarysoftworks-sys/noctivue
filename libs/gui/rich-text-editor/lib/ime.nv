@@ -1,0 +1,61 @@
+//! IME composition over a rich text document.
+//!
+//! A composition is a `gui_input_methods::composition::CompositionSession`
+//! anchored in the document's plain text at the selection start. The preedit is
+//! not stored in the document: [`document_ime_session`] starts composing,
+//! [`apply_ime`] commits the preedit as an edit, and [`ime_preview_text`]
+//! overlays it for display without touching the document.
+//!
+//! A session whose text no longer matches the document, or whose anchor moved,
+//! is rejected as stale instead of applying a preedit in the wrong place.
+
+import document
+import editing
+import gui_input_methods::composition as ime_composition
+
+/// Start a composition at the selection start of `value`. The session's text is
+/// the document's plain text, so later edits make it stale.
+export fn document_ime_session(value: document::Document) -> Result<ime_composition::CompositionSession, String>:
+    match document::validate_document(value):
+        Err(error): Err(error)
+        Ok(valid):
+            let text = document::plain_text(valid)
+            ime_composition::start(text, valid.selection_start)
+
+/// Apply the preedit of `session` to the document:
+///
+/// - the session must be valid and anchored at the document's selection start;
+/// - its committed text must equal the document's plain text, otherwise the
+///   composition is stale;
+/// - an empty preedit is a no-op;
+/// - a non-empty preedit replaces the selection like [`editing::insert_text`],
+///   taking the marks in effect at the insertion point.
+///
+/// The result has a collapsed caret after the inserted preedit. To display a
+/// preedit without committing it, keep the document and render
+/// [`ime_preview_text`] instead.
+export fn apply_ime(
+    value: document::Document,
+    session: ime_composition::CompositionSession,
+) -> Result<document::Document, String>:
+    match document::validate_document(value):
+        Err(error): Err(error)
+        Ok(valid):
+            match ime_composition::validate(session):
+                Err(error): Err(error)
+                Ok(composed):
+                    let text = document::plain_text(valid)
+                    if composed.text != text:
+                        Err("IME session is stale: its text does not match the document")
+                    else:
+                        if composed.caret != valid.selection_start:
+                            Err("IME session is anchored at {composed.caret}, not at the selection start {valid.selection_start}")
+                        else:
+                            if composed.state.preedit == "":
+                                Ok(valid)
+                            else:
+                                editing::insert_text(valid, composed.state.preedit)
+
+/// The committed text with the preedit overlaid at its caret, for display.
+export fn ime_preview_text(session: ime_composition::CompositionSession) -> Result<String, String>:
+    ime_composition::preview(session)

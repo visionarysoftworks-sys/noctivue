@@ -1,0 +1,22 @@
+//! Marks: canonical names, parsing, membership, and order.
+
+import mark
+
+fn main():
+    assert(mark::mark_name(mark::Bold) == "bold", "bold name")
+    assert(mark::mark_name(mark::Italic) == "italic", "italic name")
+    assert(mark::mark_name(mark::Underline) == "underline", "underline name")
+    assert(mark::mark_name(mark::Code) == "code", "code name")
+    match mark::mark_from_name("italic"):
+        Ok(parsed): assert(mark::mark_name(parsed) == "italic", "parse italic")
+        Err(e): panic("expected italic: {e}")
+    match mark::mark_from_name("sparkle"):
+        Ok(_): panic("expected an error")
+        Err(e): assert(e == "unknown mark `sparkle`; expected bold, italic, underline, or code", "unknown mark message")
+    assert(mark::mark_known("underline"), "underline is known")
+    assert(!mark::mark_known("sparkle"), "sparkle is unknown")
+    assert(mark::mark_order("bold") < mark::mark_order("italic"), "bold sorts before italic")
+    assert(mark::mark_order("italic") < mark::mark_order("underline"), "italic sorts before underline")
+    assert(mark::mark_order("underline") < mark::mark_order("code"), "underline sorts before code")
+    assert(mark::mark_eq(mark::Code, mark::Code), "code equals code")
+    assert(!mark::mark_eq(mark::Code, mark::Bold), "code differs from bold")

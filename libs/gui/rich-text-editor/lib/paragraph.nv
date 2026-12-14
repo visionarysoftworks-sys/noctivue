@@ -1,0 +1,117 @@
+//! A paragraph: an ordered list of styled runs with no line break inside.
+//!
+//! Paragraphs are the lines of a document; the `\n` separators between them are
+//! implicit in [`Document`](document::Document) and never stored in a run. A
+//! paragraph with no runs is an empty line.
+//!
+//! Well-formed paragraphs hold at most one mark carrier (an empty run) and
+//! never two adjacent non-empty runs with the same marks: adjacent equal runs
+//! are merged by [`paragraph_normalize`] so style grouping stays canonical.
+
+import run
+
+/// One line of rich text.
+export struct Paragraph:
+    runs: [run::Run]
+
+/// An empty line.
+export fn empty_paragraph() -> Paragraph:
+    let no_runs: [run::Run] = []
+    Paragraph { runs: no_runs }
+
+/// Build a paragraph from runs, validating them.
+export fn paragraph(runs: [run::Run]) -> Result<Paragraph, String>:
+    let value = Paragraph { runs: runs }
+    validate_paragraph(value)
+
+/// The paragraph's plain text: its runs concatenated.
+export fn paragraph_text(value: Paragraph) -> String:
+    var out = ""
+    var i = 0
+    while i < value.runs.length:
+        out = out + value.runs[i].text
+        i = i + 1
+    out
+
+/// Character length of the paragraph's plain text.
+export fn paragraph_length(value: Paragraph) -> Int:
+    var total = 0
+    var i = 0
+    while i < value.runs.length:
+        total = total + run::run_length(value.runs[i])
+        i = i + 1
+    total
+
+/// Number of runs, including a mark carrier.
+export fn paragraph_run_count(value: Paragraph) -> Int:
+    value.runs.length
+
+/// Whether the paragraph holds a mark carrier.
+export fn paragraph_has_carrier(value: Paragraph) -> Bool:
+    paragraph_carrier_offset(value) >= 0
+
+/// Offset of the mark carrier inside the paragraph, or `-1` when there is none.
+export fn paragraph_carrier_offset(value: Paragraph) -> Int:
+    var offset = 0
+    var found = -1
+    var i = 0
+    while i < value.runs.length:
+        if run::run_is_carrier(value.runs[i]) && found < 0:
+            found = offset
+        offset = offset + run::run_length(value.runs[i])
+        i = i + 1
+    found
+
+/// Re-check a hand-built paragraph: every run valid, at most one carrier, and
+/// no two adjacent non-empty runs sharing marks.
+export fn validate_paragraph(value: Paragraph) -> Result<Paragraph, String>:
+    var carriers = 0
+    var previous_key = ""
+    var has_previous = false
+    var i = 0
+    while i < value.runs.length:
+        let current = value.runs[i]
+        match run::validate_run(current):
+            Err(error):
+                return Err(error)
+            Ok(valid):
+                if run::run_is_carrier(valid):
+                    carriers = carriers + 1
+                    if carriers > 1:
+                        return Err("a paragraph may hold at most one mark carrier")
+                    // A carrier separates its neighbours: they are not adjacent.
+                    has_previous = false
+                    previous_key = ""
+                else:
+                    let key = run::marks_key(valid.marks)
+                    if has_previous && key == previous_key:
+                        return Err("adjacent runs must not share the same marks")
+                    previous_key = key
+                    has_previous = true
+        i = i + 1
+    Ok(value)
+
+/// Merge adjacent non-empty runs that share the same marks. Carriers are never
+/// merged, so a pending mark survives normalization.
+export fn paragraph_normalize(value: Paragraph) -> Paragraph:
+    var out: [run::Run] = []
+    var i = 0
+    while i < value.runs.length:
+        let current = value.runs[i]
+        if out.length == 0 || run::run_is_carrier(current):
+            out = list_append_builtin(out, current)
+        else:
+            let last = out[out.length - 1]
+            if run::run_is_carrier(last) || run::marks_key(last.marks) != run::marks_key(current.marks):
+                out = list_append_builtin(out, current)
+            else:
+                var merged: [run::Run] = []
+                var j = 0
+                while j < out.length - 1:
+                    merged = list_append_builtin(merged, out[j])
+                    j = j + 1
+                let combined = run::Run { text: last.text + current.text, marks: last.marks }
+                merged = list_append_builtin(merged, combined)
+                out = merged
+        i = i + 1
+    Paragraph { runs: out }

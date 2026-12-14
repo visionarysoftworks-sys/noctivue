@@ -1,0 +1,66 @@
+//! Bounded realization: turn a visible range into the concrete keys a widget
+//! should build.
+//!
+//! Realization is deliberately capped. A range can be enormous (a uniform
+//! extent model is count-agnostic) or can overshoot the source, so
+//! `bounded_realize` first clips it to `[0, count)`, then takes at most
+//! `max_items` entries. The returned range is exactly what was realized, never
+//! the requested one, so a caller can tell how much was dropped.
+
+import item_source
+import viewport
+
+/// The keys that were realized and the exact range they cover.
+export struct Realization:
+    realized: viewport::VisibleRange
+    items: [String]
+
+/// Realize at most `max_items` keys from `range`, clipped to the source.
+///
+/// The result never contains a key outside `range` or past the source. When
+/// `max_items` is zero the realization is empty at the clipped start. An
+/// inverted or negative range and a negative cap are errors.
+export fn bounded_realize(source: item_source::ItemSource, range: viewport::VisibleRange, max_items: Int) -> Result<Realization, String>:
+    if max_items < 0:
+        Err("max realized items must be non-negative")
+    else:
+        match item_source::validate_source(source):
+            Err(problem): Err(problem)
+            Ok(valid):
+                match viewport::clip_range(range, valid.count):
+                    Err(problem): Err(problem)
+                    Ok(clipped):
+                        let available = viewport::visible_count(clipped)
+                        var take = available
+                        if take > max_items:
+                            take = max_items
+                        let end = clipped.start + take
+                        let realized = viewport::VisibleRange { start: clipped.start, end: end }
+                        var items: [String] = []
+                        var i = clipped.start
+                        while i < end:
+                            items = list_append_builtin(items, valid.keys[i])
+                            i = i + 1
+                        let result = Realization { realized: realized, items: items }
+                        Ok(result)
+
+/// The realized keys, in order.
+export fn realized_keys(realization: Realization) -> [String]:
+    realization.items
+
+/// How many keys were realized.
+export fn realization_count(realization: Realization) -> Int:
+    realization.items.length
+
+/// Stable, field-complete description for logs and exact test assertions.
+export fn realization_describe(realization: Realization) -> String:
+    let range = viewport::range_describe(realization.realized)
+    var joined = ""
+    var first = true
+    for item in realization.items:
+        if first:
+            joined = item
+            first = false
+        else:
+            joined = joined + "," + item
+    "range={range} items=[{joined}]"

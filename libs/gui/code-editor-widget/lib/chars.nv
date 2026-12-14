@@ -1,0 +1,208 @@
+//! Character-indexed text helpers shared inside `gui_code_editor_widget`.
+//!
+//! Offsets count runtime `Char` values, the same unit as `string[index]`, not
+//! bytes or grapheme clusters. Every fallible helper validates its bounds and
+//! fails closed; nothing clamps silently except the explicitly documented
+//! repair helpers. The package keeps these helpers local instead of importing
+//! another package's text module so its contract stays the four declared GUI
+//! dependencies plus the standard library.
+
+import strings::format as format_api
+import strings::string as string_api
+
+/// Number of runtime `Char` values in `value` (`.length` is bytes, not chars).
+export fn chars_length(value: String) -> Int:
+    string_api::string_len(value)
+
+/// Half-open slice `[start, end)`; both bounds must be ordered and inside the
+/// text.
+export fn chars_slice(value: String, start: Int, end: Int) -> Result<String, String>:
+    let length = chars_length(value)
+    if start < 0:
+        Err("text slice start must not be negative")
+    else:
+        if end < start:
+            Err("text slice end must not precede its start")
+        else:
+            if end > length:
+                Err("text slice end exceeds the text length")
+            else:
+                var out = ""
+                var i = start
+                while i < end:
+                    out = out + chars_char(value[i])
+                    i = i + 1
+                Ok(out)
+
+/// One character as text (the language has no implicit `Char` -> `String`).
+export fn chars_char(c: Char) -> String:
+    format_api::format_char(c)
+
+/// Normalize platform line endings: `\r\n` and a lone `\r` become `\n`.
+/// Existing `\n` breaks are preserved.
+export fn chars_normalize_newlines(value: String) -> String:
+    let length = chars_length(value)
+    var out = ""
+    var i = 0
+    while i < length:
+        let c = value[i]
+        if c == '\r':
+            out = out + "\n"
+            if i + 1 < length:
+                if value[i + 1] == '\n':
+                    i = i + 1
+        else:
+            out = out + chars_char(c)
+        i = i + 1
+    out
+
+/// Whether `value` contains a `\n` or a `\r`.
+export fn chars_has_line_break(value: String) -> Bool:
+    let length = chars_length(value)
+    var found = false
+    var i = 0
+    while i < length:
+        let c = value[i]
+        if c == '\n' || c == '\r':
+            found = true
+        i = i + 1
+    found
+
+/// Whether the `prefix` characters start at `start` in `value`.
+export fn chars_starts_at(value: String, start: Int, prefix: String) -> Bool:
+    let length = chars_length(value)
+    let prefix_length = chars_length(prefix)
+    if start < 0:
+        false
+    else:
+        if start + prefix_length > length:
+            false
+        else:
+            var matched = true
+            var i = 0
+            while i < prefix_length:
+                if value[start + i] != prefix[i]:
+                    matched = false
+                i = i + 1
+            matched
+
+/// Whether `value` starts with `prefix`; the empty prefix matches.
+export fn chars_starts_with(value: String, prefix: String) -> Bool:
+    chars_starts_at(value, 0, prefix)
+
+/// Number of leading space and tab characters.
+export fn chars_leading_whitespace(value: String) -> Int:
+    let length = chars_length(value)
+    var count = 0
+    var scanning = true
+    while count < length && scanning:
+        let c = value[count]
+        if c == ' ' || c == '\t':
+            count = count + 1
+        else:
+            scanning = false
+    count
+
+/// Number of leading spaces, counting at most `limit` characters.
+export fn chars_leading_spaces(value: String, limit: Int) -> Int:
+    let length = chars_length(value)
+    var count = 0
+    var scanning = true
+    while count < length && count < limit && scanning:
+        if value[count] == ' ':
+            count = count + 1
+        else:
+            scanning = false
+    count
+
+/// Split on `\n` into lines. Always returns at least one line, and no line
+/// contains `\n`; callers that accept platform text normalize `\r` first.
+export fn chars_split_lines(value: String) -> [String]:
+    let length = chars_length(value)
+    var out: [String] = []
+    var current = ""
+    var i = 0
+    while i < length:
+        let c = value[i]
+        if c == '\n':
+            out = list_append_builtin(out, current)
+            current = ""
+        else:
+            current = current + chars_char(c)
+        i = i + 1
+    out = list_append_builtin(out, current)
+    out
+
+/// Join lines with a single `\n` separator.
+export fn chars_join_lines(lines: [String]) -> String:
+    var out = ""
+    var i = 0
+    while i < lines.length:
+        if i > 0:
+            out = out + "\n"
+        out = out + lines[i]
+        i = i + 1
+    out
+
+/// Remove `[start, end)` from `value`, clamping both bounds into the text.
+export fn chars_remove(value: String, start: Int, end: Int) -> String:
+    let length = chars_length(value)
+    var from = start
+    var to = end
+    if from < 0:
+        from = 0
+    if from > length:
+        from = length
+    if to < from:
+        to = from
+    if to > length:
+        to = length
+    match chars_slice(value, 0, from):
+        Err(_): value
+        Ok(before):
+            match chars_slice(value, to, length):
+                Err(_): value
+                Ok(after):
+                    before + after
+
+/// Insert `fragment` at character index `at`, clamping the index into the text.
+export fn chars_insert(value: String, at: Int, fragment: String) -> String:
+    let length = chars_length(value)
+    var index = at
+    if index < 0:
+        index = 0
+    if index > length:
+        index = length
+    match chars_slice(value, 0, index):
+        Err(_): value
+        Ok(before):
+            match chars_slice(value, index, length):
+                Err(_): value
+                Ok(after):
+                    before + fragment + after
+
+/// Escape `\`, `"`, `\n`, `\r`, and `\t` so a value fits on one line.
+export fn chars_escape(value: String) -> String:
+    let length = chars_length(value)
+    var out = ""
+    var i = 0
+    while i < length:
+        let c = value[i]
+        if c == '\\':
+            out = out + "\\\\"
+        else:
+            if c == '"':
+                out = out + "\\\""
+            else:
+                if c == '\n':
+                    out = out + "\\n"
+                else:
+                    if c == '\r':
+                        out = out + "\\r"
+                    else:
+                        if c == '\t':
+                            out = out + "\\t"
+                        else:
+                            out = out + chars_char(c)
+        i = i + 1
+    out

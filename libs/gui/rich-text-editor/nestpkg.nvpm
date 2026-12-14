@@ -1,0 +1,11 @@
+package:
+    name: gui_rich_text_editor
+    version: 0.0.1
+    description: Rich text document model for the Noctivue GUI feature libraries - styled runs and paragraphs, selection and edit commands, formatting marks, clipboard integration, IME composition, and an accessibility text model built on gui_text_area, gui_typography, gui_clipboard, and gui_input_methods; no renderer assumptions.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue
+dependencies:
+    gui_text_area: =0.0.1
+    gui_typography: =0.0.1
+    gui_clipboard: =0.0.1
+    gui_input_methods: =0.0.2

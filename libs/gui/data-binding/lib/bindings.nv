@@ -1,0 +1,225 @@
+//! The binding table: ordered entries plus the next id to allocate.
+//!
+//! Every operation returns a new table; nothing is global or shared. Source
+//! updates are recorded, including validation failures, while target updates
+//! are strict: a widget-originated value should not reach the model unless it
+//! is valid.
+
+import binding
+
+/// An ordered binding table and its id allocator.
+///
+/// Entries keep insertion order, which is also the order used by
+/// `properties::apply_to_properties` (later entries win for the same target)
+/// and by [`describe`].
+export struct Bindings:
+    entries: [binding::Binding]
+    next_id: Int
+
+/// A table with no entries. The first allocated id is 1.
+export fn empty_bindings() -> Bindings:
+    Bindings { entries: [], next_id: 1 }
+
+/// Number of live entries.
+export fn entry_count(bindings: Bindings) -> Int:
+    bindings.entries.length
+
+/// Id that the next [`bind`] will allocate.
+export fn next_binding_id(bindings: Bindings) -> Int:
+    bindings.next_id
+
+/// True when an entry with `id` exists.
+export fn has_binding(bindings: Bindings, id: Int) -> Bool:
+    var found = false
+    for entry in bindings.entries:
+        if entry.id == id:
+            found = true
+    found
+
+/// Entry ids in table order.
+export fn binding_ids(bindings: Bindings) -> [Int]:
+    var ids: [Int] = []
+    for entry in bindings.entries:
+        ids = list_append_builtin(ids, entry.id)
+    ids
+
+/// Add a binding and allocate its id.
+///
+/// Fails when a path is empty or when the allocated id is already taken
+/// (possible only if a caller built `Bindings` by hand). The new entry starts
+/// without a value, so it does not reach a widget until a value is propagated.
+export fn bind(
+    bindings: Bindings,
+    source: String,
+    target: String,
+    mode: binding::BindingMode,
+) -> Result<Bindings, String>:
+    let id = bindings.next_id
+    match binding::binding(id, source, target, mode):
+        Err(message): Err(message)
+        Ok(entry):
+            if has_binding(bindings, id):
+                Err("binding id {id} already exists")
+            else:
+                let entries = list_append_builtin(bindings.entries, entry)
+                let next = bindings.next_id + 1
+                let result = Bindings { entries: entries, next_id: next }
+                Ok(result)
+
+/// Remove the entry with `id`.
+///
+/// Fails when the id does not exist. `next_id` is kept, so ids are never
+/// reused and stale references cannot silently address a new binding.
+export fn unbind(bindings: Bindings, id: Int) -> Result<Bindings, String>:
+    var kept: [binding::Binding] = []
+    var found = false
+    for entry in bindings.entries:
+        if entry.id == id:
+            found = true
+        else:
+            kept = list_append_builtin(kept, entry)
+    if found:
+        let result = Bindings { entries: kept, next_id: bindings.next_id }
+        Ok(result)
+    else:
+        Err("binding id {id} was not found")
+
+/// First entry with `id`, or `None`.
+export fn find(bindings: Bindings, id: Int) -> Option<binding::Binding>:
+    var found: Option<binding::Binding> = None
+    for entry in bindings.entries:
+        if entry.id == id:
+            if found == None:
+                found = Some(entry)
+    found
+
+/// Every entry whose source path is exactly `source`, in table order.
+export fn by_source(bindings: Bindings, source: String) -> [binding::Binding]:
+    var out: [binding::Binding] = []
+    for entry in bindings.entries:
+        if entry.source == source:
+            out = list_append_builtin(out, entry)
+    out
+
+/// Every entry whose target path is exactly `target`, in table order.
+export fn by_target(bindings: Bindings, target: String) -> [binding::Binding]:
+    var out: [binding::Binding] = []
+    for entry in bindings.entries:
+        if entry.target == target:
+            out = list_append_builtin(out, entry)
+    out
+
+/// Apply one source value to an entry.
+///
+/// A frozen one-time entry (one whose value has already propagated) is
+/// returned unchanged. Otherwise the value is validated: a good value becomes
+/// the entry's value, while a bad one keeps the last good value, marks the
+/// entry invalid, and records the message.
+fn apply_source(entry: binding::Binding, value: String) -> binding::Binding:
+    var frozen = false
+    if entry.mode == binding::OneTime:
+        if entry.value != "":
+            frozen = true
+    if frozen:
+        entry
+    else:
+        match binding::validate_value(entry, value):
+            Ok(checked): checked
+            Err(message):
+                let marked = binding::Binding {
+                    id: entry.id,
+                    source: entry.source,
+                    target: entry.target,
+                    mode: entry.mode,
+                    value: entry.value,
+                    valid: false,
+                    error: message,
+                }
+                marked
+
+/// Push a source value into every binding that reads `source`.
+///
+/// One-way and two-way bindings always receive it. A one-time binding receives
+/// only its first non-empty value and is frozen afterwards; a rejected first
+/// value leaves it waiting. An invalid value never overwrites the last good
+/// value: the entry keeps it, sets `valid = false`, and records the error.
+///
+/// Fails only when no binding reads `source`.
+export fn set_source(bindings: Bindings, source: String, value: String) -> Result<Bindings, String>:
+    var matched = false
+    var entries: [binding::Binding] = []
+    for entry in bindings.entries:
+        if entry.source == source:
+            matched = true
+            let updated = apply_source(entry, value)
+            entries = list_append_builtin(entries, updated)
+        else:
+            entries = list_append_builtin(entries, entry)
+    if !matched:
+        Err("no binding has source '{source}'")
+    else:
+        let result = Bindings { entries: entries, next_id: bindings.next_id }
+        Ok(result)
+
+/// Push a target value back into every two-way binding that writes `target`.
+///
+/// The write is all-or-nothing and strict: it fails when the target does not
+/// exist, when any matching binding is not two-way, or when the value does not
+/// validate for the target. On success every matching entry gets the value
+/// with `valid = true` and no error.
+export fn set_target(bindings: Bindings, target: String, value: String) -> Result<Bindings, String>:
+    if value == "":
+        Err("target '{target}' requires a non-empty value")
+    else:
+        var matched = false
+        var blocked = -1
+        var problem = ""
+        var entries: [binding::Binding] = []
+        for entry in bindings.entries:
+            if entry.target == target:
+                matched = true
+                if entry.mode != binding::TwoWay:
+                    if blocked < 0:
+                        blocked = entry.id
+                        problem = "binding {entry.id} for target '{target}' is not two-way"
+                    entries = list_append_builtin(entries, entry)
+                else:
+                    match binding::validate_value(entry, value):
+                        Ok(checked):
+                            entries = list_append_builtin(entries, checked)
+                        Err(message):
+                            if blocked < 0:
+                                blocked = entry.id
+                            if problem == "":
+                                problem = message
+                            entries = list_append_builtin(entries, entry)
+            else:
+                entries = list_append_builtin(entries, entry)
+        if !matched:
+            Err("no binding has target '{target}'")
+        else:
+            if blocked >= 0:
+                Err(problem)
+            else:
+                let result = Bindings { entries: entries, next_id: bindings.next_id }
+                Ok(result)
+
+/// Drop every entry and keep the id allocator.
+///
+/// Keeping `next_id` means ids stay unique for the lifetime of the table's
+/// lineage, so a disposed table can be extended without collisions.
+export fn dispose_all(bindings: Bindings) -> Bindings:
+    Bindings { entries: [], next_id: bindings.next_id }
+
+/// Stable one-line summary for logs and tests, for example:
+/// `bindings 1 next 2 | #1 one-way 'model.name' -> 'label' = "Ada" valid`.
+export fn describe(bindings: Bindings) -> String:
+    let count = bindings.entries.length
+    var out = "bindings {count} next {bindings.next_id}"
+    for entry in bindings.entries:
+        let mode = binding::mode_name(entry.mode)
+        var status = "valid"
+        if !entry.valid:
+            status = "invalid: " + entry.error
+        out = out + " | #{entry.id} {mode} '{entry.source}' -> '{entry.target}' = \"{entry.value}\" {status}"
+    out

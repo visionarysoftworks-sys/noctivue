@@ -1,0 +1,56 @@
+//! Focus integration: ring position <-> list index, guarded by visibility.
+
+import gui_focus_management::ring
+import gui_widget_core::composition
+import gui_widget_core::identity
+import gui_widget_core::semantics
+import gui_widget_core::state
+import focus
+import viewport
+
+fn expect_arena(result: Result<composition::WidgetArena, String>) -> composition::WidgetArena:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected arena: {e}")
+
+fn expect_ring(result: Result<ring::FocusRing, String>) -> ring::FocusRing:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected ring: {e}")
+
+main():
+    var arena = expect_arena(composition::insert_root(composition::empty_arena(), semantics::Generic, [], state::default_flags()))
+    let root = identity::root_id()
+    arena = expect_arena(composition::insert(arena, Some(root), 0, semantics::Button, [], state::interactive_flags()))
+    arena = expect_arena(composition::insert(arena, Some(root), 1, semantics::Button, [], state::interactive_flags()))
+
+    // Preorder: [/], [/0], [/1] - one ring entry per list item.
+    let ring = ring::ring_from_arena(arena)
+    assert(ring::ring_count(ring) == 3, "ring covers the list")
+    assert(focus::focused_index(ring) == 0 - 1, "nothing focused yet")
+
+    let first = expect_ring(focus::focus_index(ring, arena, 1))
+    assert(focus::focused_index(first) == 1, "focus list index 1")
+    let second = expect_ring(focus::focus_index(ring, arena, 2))
+    assert(focus::focused_index(second) == 2, "focus list index 2")
+
+    // The generic root is not focusable; the ring's eligibility rules apply.
+    match focus::focus_index(ring, arena, 0):
+        Ok(_): panic("a generic root must not take focus")
+        Err(e): assert(e.length > 0, "root focus is rejected")
+
+    // Ring bounds.
+    match focus::focus_index(ring, arena, 3):
+        Ok(_): panic("index 3 is outside the ring")
+        Err(e): assert(e == "list index is outside the focus ring", "ring bound")
+    match focus::focus_index(ring, arena, 0 - 1):
+        Ok(_): panic("negative index is outside the ring")
+        Err(e): assert(e == "list index is outside the focus ring", "ring negative bound")
+
+    // Visibility guard.
+    let range = viewport::VisibleRange { start: 1, end: 2 }
+    let guarded = expect_ring(focus::focus_within(ring, arena, range, 1))
+    assert(focus::focused_index(guarded) == 1, "focus within the visible range")
+    match focus::focus_within(ring, arena, range, 2):
+        Ok(_): panic("index 2 is outside the range")
+        Err(e): assert(e == "list index is outside the visible range", "range guard")

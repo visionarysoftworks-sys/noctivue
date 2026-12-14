@@ -1,0 +1,102 @@
+//! Cell contract: keyed lookup, bounds errors, updates, and sort preservation.
+
+import align
+import cells
+import column
+import row
+import sorting
+import table
+
+fn col(key: String, sortable: Bool) -> column::Column:
+    match column::column(key, key, 10, sortable, align::Left):
+        Ok(value): value
+        Err(e): panic("column: {e}")
+
+fn entry(id: String, values: [String]) -> row::Row:
+    var cells: [[String]] = []
+    for text in values:
+        let lines: [String] = [text]
+        cells = list_append_builtin(cells, lines)
+    match row::row(id, cells):
+        Ok(value): value
+        Err(e): panic("row: {e}")
+
+fn expect_table(result: Result<table::Table, String>) -> table::Table:
+    match result:
+        Ok(value): value
+        Err(e): panic("table: {e}")
+
+fn sample() -> table::Table:
+    let columns: [column::Column] = [col("name", true), col("size", true)]
+    let rows: [row::Row] = [entry("a", ["apple", "3"]), entry("b", ["pear", "5"])]
+    expect_table(table::table_with_rows(columns, rows))
+
+fn main():
+    let value = sample()
+
+    match cells::cell(value, "a", "name"):
+        Ok(text): assert(text == "apple", "keyed cell")
+        Err(e): panic("cell: {e}")
+    match cells::cell(value, "b", "size"):
+        Ok(text): assert(text == "5", "second row cell")
+        Err(e): panic("cell: {e}")
+    match cells::cell_at(value, 0, 1):
+        Ok(text): assert(text == "3", "indexed cell")
+        Err(e): panic("cell at: {e}")
+
+    // Unknown row, unknown column, and out-of-range indexes are explicit errors.
+    match cells::cell(value, "ghost", "name"):
+        Ok(_): panic("unknown row must fail")
+        Err(e): assert(e == "unknown row `ghost`", "unknown row message: {e}")
+    match cells::cell(value, "a", "ghost"):
+        Ok(_): panic("unknown column must fail")
+        Err(e): assert(e == "unknown column `ghost`", "unknown column message: {e}")
+    match cells::cell_at(value, 9, 0):
+        Ok(_): panic("row index must fail")
+        Err(e): assert(e.length > 0, "row index message")
+    match cells::cell_at(value, 0, 9):
+        Ok(_): panic("column index must fail")
+        Err(e): assert(e.length > 0, "column index message")
+
+    // Raw row cells keep the outer column shape.
+    match cells::row_cells(value, "a"):
+        Ok(entries): assert(entries.length == 2, "two raw cells")
+        Err(e): panic("row cells: {e}")
+    match cells::row_cells(value, "ghost"):
+        Ok(_): panic("unknown row cells must fail")
+        Err(e): assert(e.length > 0, "row cells message")
+
+    // Column projection follows row order.
+    match cells::column_values(value, "name"):
+        Ok(values):
+            assert(values.length == 2, "two column values")
+            assert(values[0] == "apple", "first column value")
+            assert(values[1] == "pear", "second column value")
+        Err(e): panic("column values: {e}")
+    match cells::column_values(value, "ghost"):
+        Ok(_): panic("unknown column values must fail")
+        Err(e): assert(e.length > 0, "column values message")
+
+    // Updating a cell keeps the table valid and re-applies an active sort.
+    let sorted = expect_table(sorting::sort_by(value, "name"))
+    let updated = expect_table(cells::set_cell(sorted, "a", "name", "zzz"))
+    assert(table::join_ids(table::row_ids(updated)) == "b,a", "sort re-applied after edit")
+    match cells::cell(updated, "a", "name"):
+        Ok(text): assert(text == "zzz", "edited cell")
+        Err(e): panic("edited cell: {e}")
+    match cells::set_cell(value, "ghost", "name", "x"):
+        Ok(_): panic("unknown edit row must fail")
+        Err(e): assert(e.length > 0, "edit row message")
+    match cells::set_cell(value, "a", "ghost", "x"):
+        Ok(_): panic("unknown edit column must fail")
+        Err(e): assert(e.length > 0, "edit column message")
+
+    // Multi-line cells round-trip through set_cell_lines and join with newlines.
+    let lines: [String] = ["first", "second"]
+    let multiline = expect_table(cells::set_cell_lines(value, "b", "name", lines))
+    match cells::cell(multiline, "b", "name"):
+        Ok(text): assert(text == "first\nsecond", "joined lines")
+        Err(e): panic("multiline: {e}")
+    match cells::cell_at_key(multiline, "b", "name"):
+        Ok(raw): assert(raw.length == 2, "raw lines")
+        Err(e): panic("raw lines: {e}")

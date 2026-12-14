@@ -1,0 +1,58 @@
+//! Syntax spans: validation and clipping to a visible window.
+
+import document
+import syntax
+
+fn expect_span(result: Result<syntax::SyntaxSpan, String>) -> syntax::SyntaxSpan:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected span: {e}")
+
+fn span_error(result: Result<syntax::SyntaxSpan, String>) -> String:
+    match result:
+        Ok(_): panic("expected a span error")
+        Err(e): e
+
+fn main():
+    let doc = document::from_text("alpha\nbeta\ngamma")
+    let keyword = expect_span(syntax::syntax_span(0, 5, "keyword"))
+    assert(syntax::span_length(keyword) == 5, "span length")
+    assert(!syntax::span_is_empty(keyword), "non-empty span")
+    assert(syntax::describe_span(keyword) == "keyword@0..5", "span description")
+    assert(span_error(syntax::syntax_span(-1, 5, "x")) == "syntax span start must not be negative: -1", "negative start")
+    assert(span_error(syntax::syntax_span(5, 2, "x")) == "syntax span end must not precede its start: 5..2", "inverted span")
+    assert(span_error(syntax::syntax_span(0, 5, "")) == "syntax span kind must not be empty", "empty kind")
+    // Validation against a text length.
+    match syntax::validate_span(keyword, 16):
+        Ok(_): assert(true, "span fits")
+        Err(e): panic("expected a valid span: {e}")
+    assert(span_error(syntax::validate_span(keyword, 3)) == "syntax span end 5 exceeds the text length 3", "span past the text")
+    assert(span_error(syntax::validate_span(keyword, -1)) == "text length must not be negative", "negative text length")
+    let bad_kind = syntax::SyntaxSpan { start: 0, end: 1, kind: "" }
+    assert(span_error(syntax::validate_span(bad_kind, 10)) == "syntax span kind must not be empty", "hand-built empty kind")
+    // Window clipping.
+    let string_span = expect_span(syntax::syntax_span(3, 12, "string"))
+    let comment_span = expect_span(syntax::syntax_span(12, 16, "comment"))
+    let number_span = expect_span(syntax::syntax_span(10, 12, "number"))
+    let negative = syntax::SyntaxSpan { start: -1, end: 3, kind: "bad" }
+    let inverted = syntax::SyntaxSpan { start: 5, end: 2, kind: "bad" }
+    let unnamed = syntax::SyntaxSpan { start: 0, end: 5, kind: "" }
+    let spans: [syntax::SyntaxSpan] = [keyword, string_span, comment_span, number_span, negative, inverted, unnamed]
+    let window = syntax::spans_for_window(doc, spans, 0, 2)
+    assert(window.length == 2, "only intersecting spans survive")
+    assert(window[0].start == 0 && window[0].end == 5, "first span is intact")
+    assert(window[0].kind == "keyword", "first span keeps its kind")
+    assert(window[1].start == 3 && window[1].end == 10, "second span is clipped to the window")
+    assert(window[1].kind == "string", "clipped span keeps its kind")
+    // One-line windows.
+    let line_window = syntax::spans_for_line(doc, spans, 1)
+    assert(line_window.length == 1, "one span on line one")
+    assert(line_window[0].start == 6 && line_window[0].end == 10, "line clip")
+    // Empty and out-of-range windows are bounded.
+    assert(syntax::spans_for_window(doc, spans, 0, 0).length == 0, "empty window")
+    assert(syntax::spans_for_window(doc, spans, 0, -2).length == 0, "negative capacity")
+    let last_window = syntax::spans_for_window(doc, spans, 99, 5)
+    assert(last_window.length == 3, "out-of-range first line clamps to the last line")
+    assert(last_window[0].start == 11 && last_window[0].end == 12, "span ending inside the last line is clipped")
+    assert(last_window[1].start == 12 && last_window[1].end == 16, "last line clip")
+    assert(last_window[2].start == 11 && last_window[2].end == 12, "input order is preserved")

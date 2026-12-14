@@ -1,0 +1,119 @@
+//! Keyed item sources: the identity layer of a virtualized list.
+//!
+//! A source is a count plus one stable, unique key per item. Indices are
+//! positions; keys are identity. Selection, reconciliation, and realization all
+//! speak keys, so they survive insertions, removals, and reordering.
+
+/// The items a virtualized list can display.
+///
+/// Invariant: `count == keys.length`, `count >= 0`, every key is non-empty, and
+/// keys are unique. Build instances through `empty_source`, `source_from_keys`,
+/// or `validate_source`; the fields are public for inspection.
+export struct ItemSource:
+    count: Int
+    keys: [String]
+
+/// A source with no items.
+export fn empty_source() -> ItemSource:
+    ItemSource { count: 0, keys: [] }
+
+fn keys_are_valid(keys: [String]) -> Bool:
+    var valid = true
+    var i = 0
+    while i < keys.length:
+        let key = keys[i]
+        if key == "":
+            valid = false
+        var j = 0
+        while j < i:
+            if keys[j] == key:
+                valid = false
+            j = j + 1
+        i = i + 1
+    valid
+
+/// Re-check a hand-built source. A source whose count disagrees with its keys,
+/// whose count is negative, or whose keys are empty or duplicated is rejected
+/// instead of being silently repaired.
+export fn validate_source(source: ItemSource) -> Result<ItemSource, String>:
+    if source.count < 0:
+        Err("item source count must be non-negative")
+    else:
+        if source.count != source.keys.length:
+            Err("item source count must equal the number of keys")
+        else:
+            if !keys_are_valid(source.keys):
+                Err("item source keys must be non-empty and unique")
+            else:
+                Ok(source)
+
+/// Build a source from stable keys. The count is the key count; empty and
+/// duplicate keys are rejected.
+export fn source_from_keys(keys: [String]) -> Result<ItemSource, String>:
+    let source = ItemSource { count: keys.length, keys: keys }
+    validate_source(source)
+
+/// Number of items. A validated source's count always equals its key count.
+export fn source_count(source: ItemSource) -> Int:
+    source.count
+
+/// The item keys, in index order.
+export fn source_keys(source: ItemSource) -> [String]:
+    source.keys
+
+/// Whether the source has no items.
+export fn source_is_empty(source: ItemSource) -> Bool:
+    source.count == 0
+
+/// The stable key at a position. The source is validated first, so a malformed
+/// source and an out-of-range index are distinct, specific errors.
+export fn key_at(source: ItemSource, index: Int) -> Result<String, String>:
+    match validate_source(source):
+        Err(problem): Err(problem)
+        Ok(valid):
+            if index < 0 || index >= valid.count:
+                Err("item index is outside the source")
+            else:
+                Ok(valid.keys[index])
+
+/// The first position of a key, or an error when it is absent.
+export fn index_of_key(source: ItemSource, key: String) -> Result<Int, String>:
+    match validate_source(source):
+        Err(problem): Err(problem)
+        Ok(valid):
+            var found = 0 - 1
+            var i = 0
+            while i < valid.count && found < 0:
+                if valid.keys[i] == key:
+                    found = i
+                i = i + 1
+            if found < 0:
+                Err("key is not in the source")
+            else:
+                Ok(found)
+
+/// Whether a key is present. Keys are unique, so this is unambiguous.
+export fn source_contains_key(source: ItemSource, key: String) -> Bool:
+    var found = false
+    var i = 0
+    while i < source.keys.length && !found:
+        if source.keys[i] == key:
+            found = true
+        i = i + 1
+    found
+
+fn join_keys(keys: [String]) -> String:
+    var text = ""
+    var first = true
+    for key in keys:
+        if first:
+            text = key
+            first = false
+        else:
+            text = text + "," + key
+    text
+
+/// Stable, field-complete description for logs and exact test assertions.
+export fn source_describe(source: ItemSource) -> String:
+    let joined = join_keys(source.keys)
+    "count={source.count} keys=[{joined}]"

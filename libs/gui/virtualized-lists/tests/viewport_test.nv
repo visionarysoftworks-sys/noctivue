@@ -1,0 +1,107 @@
+//! Viewports and visible ranges: edges, gaps, overscan clipping, and clamping.
+
+import extent_model
+import viewport
+
+fn expect_model(result: Result<extent_model::ExtentModel, String>) -> extent_model::ExtentModel:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected model: {e}")
+
+fn expect_viewport(offset: Int, width: Int, height: Int) -> viewport::Viewport:
+    match viewport::viewport(offset, width, height):
+        Ok(value): value
+        Err(e): panic("expected viewport: {e}")
+
+fn expect_range(result: Result<viewport::VisibleRange, String>) -> viewport::VisibleRange:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected range: {e}")
+
+fn expect_error(result: Result<viewport::VisibleRange, String>) -> String:
+    match result:
+        Ok(_): panic("expected an error")
+        Err(e): e
+
+main():
+    let uniform = expect_model(extent_model::extent_model(20, 0))
+    let variable = expect_model(extent_model::variable_extent_model([10, 10, 10], 0))
+    let empty_model = expect_model(extent_model::variable_extent_model([], 0))
+
+    // Uniform model: count-agnostic, so the end is not clipped to a count.
+    let top = expect_viewport(0, 100, 50)
+    assert(viewport::range_describe(expect_range(viewport::visible_range(top, uniform, 0))) == "[0,3)", "uniform top")
+    assert(viewport::range_describe(expect_range(viewport::visible_range(top, uniform, 1))) == "[0,4)", "uniform top overscan")
+    let middle = expect_viewport(25, 100, 50)
+    assert(viewport::range_describe(expect_range(viewport::visible_range(middle, uniform, 0))) == "[1,4)", "uniform middle")
+    assert(viewport::range_describe(expect_range(viewport::visible_range(middle, uniform, 2))) == "[0,6)", "uniform start clipped")
+    let near_top = expect_viewport(5, 100, 10)
+    assert(viewport::range_describe(expect_range(viewport::visible_range(near_top, uniform, 3))) == "[0,4)", "uniform overscan clipped at zero")
+    let flat_window = expect_viewport(10, 100, 0)
+    assert(viewport::range_describe(expect_range(viewport::visible_range(flat_window, uniform, 0))) == "[0,0)", "zero height is empty")
+    assert(viewport::range_describe(expect_range(viewport::visible_range(flat_window, uniform, 1))) == "[0,1)", "zero height overscan")
+    let later = expect_viewport(40, 100, 10)
+    assert(viewport::range_describe(expect_range(viewport::visible_range(later, uniform, 0))) == "[2,3)", "uniform later")
+
+    // Variable model: the end is clipped to the item count.
+    let variable_top = expect_viewport(0, 10, 25)
+    assert(viewport::range_describe(expect_range(viewport::visible_range(variable_top, variable, 1))) == "[0,3)", "variable top overscan clipped at end")
+    let variable_mid = expect_viewport(15, 10, 10)
+    assert(viewport::range_describe(expect_range(viewport::visible_range(variable_mid, variable, 0))) == "[1,3)", "variable middle")
+    let variable_deep = expect_viewport(20, 10, 10)
+    assert(viewport::range_describe(expect_range(viewport::visible_range(variable_deep, variable, 5))) == "[0,3)", "variable start clipped")
+    let variable_past = expect_viewport(100, 10, 10)
+    assert(viewport::range_describe(expect_range(viewport::visible_range(variable_past, variable, 2))) == "[1,3)", "variable past end")
+    let variable_empty = expect_viewport(25, 10, 5)
+    assert(viewport::range_describe(expect_range(viewport::visible_range(variable_empty, variable, 0))) == "[2,3)", "variable narrow window")
+    let variable_flat = expect_viewport(15, 10, 0)
+    assert(viewport::range_describe(expect_range(viewport::visible_range(variable_flat, variable, 0))) == "[1,1)", "variable zero height")
+    assert(viewport::range_describe(expect_range(viewport::visible_range(variable_flat, variable, 1))) == "[0,2)", "variable zero height overscan")
+    assert(viewport::range_describe(expect_range(viewport::visible_range(top, empty_model, 0))) == "[0,0)", "empty model")
+
+    // Overscan is validated.
+    assert(expect_error(viewport::visible_range(top, uniform, 0 - 1)) == "overscan must be non-negative", "negative overscan")
+
+    // Viewport validation.
+    match viewport::viewport(0 - 1, 10, 10):
+        Ok(_): panic("negative offset must fail")
+        Err(e): assert(e == "viewport offset must be non-negative", "negative offset")
+    match viewport::viewport(0, 0 - 1, 10):
+        Ok(_): panic("negative width must fail")
+        Err(e): assert(e == "viewport width must be non-negative", "negative width")
+    match viewport::viewport(0, 10, 0 - 1):
+        Ok(_): panic("negative height must fail")
+        Err(e): assert(e == "viewport height must be non-negative", "negative height")
+    assert(viewport::viewport_describe(top) == "offset=0 width=100 height=50", "viewport describe")
+
+    // Range helpers.
+    let range = viewport::VisibleRange { start: 2, end: 5 }
+    assert(viewport::visible_count(range) == 3, "range count")
+    assert(viewport::visible_count(viewport::range_at(4)) == 0, "empty count")
+    assert(!viewport::is_visible(range, 1), "before range")
+    assert(viewport::is_visible(range, 2), "range start included")
+    assert(viewport::is_visible(range, 4), "inside range")
+    assert(!viewport::is_visible(range, 5), "range end excluded")
+    assert(viewport::range_is_empty(viewport::empty_range()), "empty range")
+    assert(!viewport::range_is_empty(range), "non-empty range")
+    let same_range = viewport::VisibleRange { start: 2, end: 5 }
+    let far_range = viewport::VisibleRange { start: 7, end: 9 }
+    let inverted_range = viewport::VisibleRange { start: 3, end: 1 }
+    let negative_range = viewport::VisibleRange { start: 0 - 1, end: 1 }
+    assert(viewport::range_equal(range, same_range), "range equality")
+    assert(!viewport::range_equal(range, viewport::range_at(2)), "range inequality")
+    assert(viewport::range_describe(viewport::range_at(3)) == "[3,3)", "range describe")
+
+    // Clipping to an item count.
+    assert(viewport::range_describe(expect_range(viewport::clip_range(range, 4))) == "[2,4)", "clip end")
+    assert(viewport::range_describe(expect_range(viewport::clip_range(far_range, 5))) == "[5,5)", "clip past end")
+    assert(viewport::range_describe(expect_range(viewport::clip_range(range, 0))) == "[0,0)", "clip to zero")
+    match viewport::clip_range(inverted_range, 5):
+        Ok(_): panic("inverted range must fail")
+        Err(e): assert(e == "visible range end must not be less than start", "inverted range")
+    match viewport::clip_range(negative_range, 5):
+        Ok(_): panic("negative range must fail")
+        Err(e): assert(e == "visible range start must be non-negative", "negative range")
+    match viewport::clip_range(range, 0 - 1):
+        Ok(_): panic("negative count must fail")
+        Err(e): assert(e == "item count must be non-negative", "negative count")

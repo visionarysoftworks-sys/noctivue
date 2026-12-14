@@ -1,0 +1,86 @@
+//! Accessibility-tree assertions: validity, counts, roles, nodes.
+
+import a11y_assertions
+import gui_accessibility_tree::node as a11y_node
+import gui_accessibility_tree::role as a11y_role
+import gui_accessibility_tree::tree as a11y_tree
+import gui_widget_core::identity as identity
+
+fn child_of(id: identity::WidgetId, slot: Int) -> identity::WidgetId:
+    match identity::child_id(id, slot):
+        Ok(child): child
+        Err(message): panic("expected child: {message}")
+
+fn expect_insert(source: a11y_tree::AccessibilityTree, entry: a11y_node::AccessibleNode) -> a11y_tree::AccessibilityTree:
+    match a11y_tree::insert(source, entry):
+        Ok(next): next
+        Err(message): panic("expected insert: {message}")
+
+fn expect_unit(value: Result<(), String>):
+    match value:
+        Ok(_): assert(true, "expected ok")
+        Err(message): panic("expected ok: {message}")
+
+fn expect_error(value: Result<(), String>) -> String:
+    match value:
+        Ok(_): panic("expected a failure")
+        Err(message): message
+
+fn contains_text(haystack: String, needle: String) -> Bool:
+    if needle == "":
+        true
+    else:
+        var found = false
+        var i = 0
+        while i + needle.length <= haystack.length && !found:
+            var same = true
+            var j = 0
+            while j < needle.length && same:
+                if haystack[i + j] != needle[j]:
+                    same = false
+                j = j + 1
+            if same:
+                found = true
+            i = i + 1
+        found
+
+fn main():
+    var source = a11y_tree::empty_tree()
+    let root_id = identity::root_id()
+    source = expect_insert(source, a11y_node::simple_node(root_id, a11y_role::RoleGeneric, "App"))
+    source = expect_insert(source, a11y_node::simple_node(child_of(root_id, 0), a11y_role::RoleButton, "Save"))
+    source = expect_insert(source, a11y_node::simple_node(child_of(root_id, 1), a11y_role::RoleAlert, "Error"))
+
+    expect_unit(a11y_assertions::assert_tree_valid(source))
+    expect_unit(a11y_assertions::assert_node_count(source, 3))
+    expect_unit(a11y_assertions::assert_contains_role(source, "button"))
+    expect_unit(a11y_assertions::assert_contains_role(source, "alert"))
+    expect_unit(a11y_assertions::assert_has_node(source, "/0"))
+    expect_unit(a11y_assertions::assert_role_at(source, "/1", "alert"))
+
+    let count_error = expect_error(a11y_assertions::assert_node_count(source, 5))
+    assert(contains_text(count_error, "expected 5"), "count error names the expected")
+    assert(contains_text(count_error, "found 3"), "count error names the actual")
+
+    let role_error = expect_error(a11y_assertions::assert_contains_role(source, "dialog"))
+    assert(contains_text(role_error, "dialog"), "role error names the wanted role")
+    assert(contains_text(role_error, "generic"), "role error lists the present roles")
+
+    let unknown_role = expect_error(a11y_assertions::assert_contains_role(source, "not-a-role"))
+    assert(contains_text(unknown_role, "unknown accessible role"), "unknown role is reported")
+
+    let node_error = expect_error(a11y_assertions::assert_has_node(source, "/9"))
+    assert(contains_text(node_error, "/9"), "node error names the id")
+    assert(contains_text(node_error, "/1"), "node error lists the present nodes")
+
+    let role_at_error = expect_error(a11y_assertions::assert_role_at(source, "/0", "dialog"))
+    assert(contains_text(role_at_error, "expected `dialog`"), "role-at error names the expected")
+    assert(contains_text(role_at_error, "found `button`"), "role-at error names the actual")
+
+    // A hand-built tree with an orphan is invalid and is reported, not fixed.
+    let orphan_id = child_of(child_of(root_id, 3), 0)
+    let orphan = a11y_node::simple_node(orphan_id, a11y_role::RoleAlert, "orphan")
+    let broken = a11y_tree::AccessibilityTree { nodes: [orphan] }
+    let broken_error = expect_error(a11y_assertions::assert_tree_valid(broken))
+    assert(contains_text(broken_error, "invalid"), "invalid tree is reported")
+    assert(contains_text(broken_error, "missing parent"), "invalid tree names the problem")

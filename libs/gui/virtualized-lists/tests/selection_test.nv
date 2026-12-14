@@ -1,0 +1,99 @@
+//! Selection: key-stable identity, anchor/active tracking, and reconciliation.
+
+import item_source
+import selection
+
+fn expect_source(result: Result<item_source::ItemSource, String>) -> item_source::ItemSource:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected source: {e}")
+
+fn expect_selection(result: Result<selection::Selection, String>) -> selection::Selection:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected selection: {e}")
+
+fn expect_error(result: Result<selection::Selection, String>) -> String:
+    match result:
+        Ok(_): panic("expected an error")
+        Err(e): e
+
+main():
+    let source = expect_source(item_source::source_from_keys(["a", "b", "c"]))
+    let empty = selection::empty_selection()
+    assert(selection::selection_is_empty(empty), "empty is empty")
+    assert(selection::selection_count(empty) == 0, "empty count")
+    assert(selection::selection_describe(empty) == "selected=[] anchor=-1 active=-1 keys=[]", "empty describe")
+
+    // Single select replaces and sets anchor/active.
+    let single = expect_selection(selection::select(source, empty, 1))
+    assert(selection::selection_describe(single) == "selected=[1] anchor=1 active=1 keys=[b]", "select describe")
+    let selected = selection::selected_indices(single)
+    assert(selected.length == 1, "select length")
+    assert(selected[0] == 1, "select index")
+    let keys = selection::selected_keys(source, single)
+    assert(keys.length == 1, "select keys length")
+    assert(keys[0] == "b", "select key")
+    assert(selection::selection_has_key(single, "b"), "has key b")
+    assert(!selection::selection_has_key(single, "c"), "no key c")
+
+    // Toggle adds, then removes.
+    let two = expect_selection(selection::toggle(source, single, 2))
+    assert(selection::selection_describe(two) == "selected=[1,2] anchor=2 active=2 keys=[b,c]", "toggle add describe")
+    let back = expect_selection(selection::toggle(source, two, 1))
+    assert(selection::selection_describe(back) == "selected=[2] anchor=2 active=2 keys=[c]", "toggle remove describe")
+    let gone = expect_selection(selection::toggle(source, back, 2))
+    assert(selection::selection_describe(gone) == "selected=[] anchor=-1 active=-1 keys=[]", "toggle last removed")
+
+    // Extend from an anchor covers the inclusive span.
+    let first = expect_selection(selection::select(source, empty, 0))
+    let span = expect_selection(selection::extend_selection(source, first, 2))
+    assert(selection::selection_describe(span) == "selected=[0,1,2] anchor=0 active=2 keys=[a,b,c]", "extend describe")
+    let reversed = expect_selection(selection::extend_selection(source, span, 1))
+    assert(selection::selection_describe(reversed) == "selected=[0,1] anchor=0 active=1 keys=[a,b]", "extend backwards")
+
+    // Reconcile after a reorder keeps key order and remaps indices.
+    let reordered = expect_source(item_source::source_from_keys(["x", "b", "a"]))
+    let reconciled = selection::reconcile(reordered, reversed)
+    assert(selection::selection_describe(reconciled) == "selected=[2,1] anchor=2 active=1 keys=[a,b]", "reconcile reorder describe")
+    let surviving = selection::selected_keys(reordered, reconciled)
+    assert(surviving.length == 2, "reconcile keys length")
+    assert(surviving[0] == "a", "reconcile keeps order a")
+    assert(surviving[1] == "b", "reconcile keeps order b")
+
+    // Reconcile after removal drops missing keys and clears anchor/active.
+    let shrunk = expect_source(item_source::source_from_keys(["a"]))
+    let trimmed = selection::reconcile(shrunk, reconciled)
+    assert(selection::selection_describe(trimmed) == "selected=[0] anchor=0 active=-1 keys=[a]", "reconcile removal describe")
+
+    // Reconcile after reinsertion restores the key at its new index.
+    let regrown = expect_source(item_source::source_from_keys(["b", "a"]))
+    let restored = selection::reconcile(regrown, trimmed)
+    assert(selection::selection_describe(restored) == "selected=[1] anchor=1 active=-1 keys=[a]", "reconcile regrown describe")
+
+    // Explicit construction.
+    let explicit = expect_selection(selection::selection_from_indices(source, [2, 0], 2, 0))
+    assert(selection::selection_describe(explicit) == "selected=[2,0] anchor=2 active=0 keys=[c,a]", "explicit describe")
+    assert(expect_error(selection::selection_from_indices(source, [0, 0], 0, 0)) == "selection indices must be unique and inside the source", "duplicate indices")
+    assert(expect_error(selection::selection_from_indices(source, [3], 0, 0)) == "selection indices must be unique and inside the source", "out of range indices")
+
+    // Validation of hand-built values.
+    let mismatched = selection::Selection { selected: [0], anchor: 0, active: 0, keys: ["b"] }
+    assert(expect_error(selection::validate_selection(source, mismatched)) == "selection indices must point at their keys in the source", "key mismatch")
+    let bad_anchor = selection::Selection { selected: [0], anchor: 1, active: 0, keys: ["a"] }
+    assert(expect_error(selection::validate_selection(source, bad_anchor)) == "selection anchor must be -1 or a selected index", "bad anchor")
+    let bad_active = selection::Selection { selected: [0], anchor: 0, active: 1, keys: ["a"] }
+    assert(expect_error(selection::validate_selection(source, bad_active)) == "selection active must be -1 or a selected index", "bad active")
+    let short = selection::Selection { selected: [0, 1], anchor: 0, active: 0, keys: ["a"] }
+    assert(expect_error(selection::validate_selection(source, short)) == "selection indices and keys must have the same length", "length mismatch")
+    let duplicate = selection::Selection { selected: [0, 0], anchor: 0, active: 0, keys: ["a", "a"] }
+    assert(expect_error(selection::validate_selection(source, duplicate)) == "selection keys must be unique", "duplicate keys")
+
+    // Bounds.
+    assert(expect_error(selection::select(source, empty, 3)) == "selection index is outside the source", "select bound")
+    assert(expect_error(selection::toggle(source, empty, 0 - 1)) == "selection index is outside the source", "toggle bound")
+    assert(expect_error(selection::extend_selection(source, empty, 3)) == "selection index is outside the source", "extend bound")
+
+    // Clear.
+    let cleared = selection::clear_selection(span)
+    assert(selection::selection_describe(cleared) == "selected=[] anchor=-1 active=-1 keys=[]", "clear describe")

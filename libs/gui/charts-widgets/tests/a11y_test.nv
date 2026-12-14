@@ -1,0 +1,47 @@
+//! Accessibility contract: one image node named by the data summary.
+
+import a11y
+import model
+import summary
+import gui_accessibility_tree::node
+import gui_accessibility_tree::role
+import gui_widget_core::identity
+
+fn expect_series(value: Result<model::DataSeries, String>, label: String) -> model::DataSeries:
+    match value:
+        Ok(found): found
+        Err(e): panic("{label}: {e}")
+
+fn expect_set(value: Result<model::SeriesSet, String>) -> model::SeriesSet:
+    match value:
+        Ok(found): found
+        Err(e): panic("set: {e}")
+
+fn expect_node(value: Result<node::AccessibleNode, String>) -> node::AccessibleNode:
+    match value:
+        Ok(found): found
+        Err(e): panic("node: {e}")
+
+main():
+    let p1 = model::point(0, -3)
+    let p2 = model::point(1, 9)
+    let series = expect_series(model::series("visits", [p1, p2]), "visits")
+    let set = expect_set(model::series_set([series]))
+
+    let id = identity::root_id()
+    let entry = a11y::to_accessible_node(set, id)
+    assert(role::role_name(entry.role) == "image", "chart role is image")
+    assert(entry.name == summary::data_summary(set), "name is the data summary")
+    assert(entry.value == "", "chart has no value")
+    assert(entry.states.enabled, "chart is enabled")
+    assert(entry.states.visible, "chart is visible")
+    assert(!entry.states.focusable, "chart is not focusable")
+    assert(node::accessible_name(entry) == entry.name, "accessible name is explicit")
+    assert(node::states_describe(entry.states) == "enabled,visible", "default states")
+
+    // Key-based convenience form.
+    let at = expect_node(a11y::to_accessible_node_at(set, "/0/1"))
+    assert(identity::id_key(at.id) == "/0/1", "parsed id key")
+    match a11y::to_accessible_node_at(set, "0/1"):
+        Ok(_): panic("malformed key must be rejected")
+        Err(e): assert(e.length > 0, "malformed key message")

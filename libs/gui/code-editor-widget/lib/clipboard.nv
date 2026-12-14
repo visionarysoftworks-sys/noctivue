@@ -1,0 +1,51 @@
+//! Clipboard actions over a code document.
+//!
+//! `copy` and `cut` produce the payload an adapter hands to the platform
+//! clipboard; `cut` does not mutate the document (values are immutable), so
+//! pair it with [`cut_document`]. [`paste`] keeps line breaks and normalizes
+//! platform endings. [`copy_to_provider`] and [`paste_from_provider`] bridge to
+//! the `gui_clipboard` value model, which a native adapter backs with the real
+//! OS clipboard.
+
+import document
+import editing
+import gui_clipboard::provider as clipboard_provider
+
+/// The selected text, or `""` when nothing is selected.
+export fn copy(current: document::CodeDocument) -> String:
+    document::selection_text(current)
+
+/// The text a cut would place on the clipboard: exactly [`copy`].
+export fn cut(current: document::CodeDocument) -> String:
+    document::selection_text(current)
+
+/// The document after removing the selection (a cut).
+export fn cut_document(current: document::CodeDocument) -> document::CodeDocument:
+    editing::delete_selection(current)
+
+/// Insert text at the caret, replacing the selection. Newlines are preserved
+/// and `\r\n`/`\r` become `\n`.
+export fn paste(current: document::CodeDocument, value: String) -> document::CodeDocument:
+    editing::insert_text(current, value)
+
+/// Write the selection into a clipboard provider and return the updated
+/// provider. Fails when nothing is selected or the provider is not writable.
+export fn copy_to_provider(
+    current: document::CodeDocument,
+    provider: clipboard_provider::ClipboardProvider,
+) -> Result<clipboard_provider::ClipboardProvider, String>:
+    let payload = document::selection_text(current)
+    if payload == "":
+        Err("nothing is selected")
+    else:
+        clipboard_provider::write(provider, payload)
+
+/// Paste from a clipboard provider, replacing the selection. Fails when the
+/// provider is not readable or holds no text.
+export fn paste_from_provider(
+    current: document::CodeDocument,
+    provider: clipboard_provider::ClipboardProvider,
+) -> Result<document::CodeDocument, String>:
+    match clipboard_provider::read(provider):
+        Err(error): Err(error)
+        Ok(value): Ok(editing::insert_text(current, value))

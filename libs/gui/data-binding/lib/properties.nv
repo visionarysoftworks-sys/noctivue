@@ -1,0 +1,106 @@
+//! Project bindings onto a widget-core property bag.
+//!
+//! Target names are matched against `gui_widget_core::properties` key names.
+//! A known target becomes a typed property (text, flag, or number). Anything
+//! else, or a known typed target whose text does not decode, becomes a custom
+//! text property under the target name, so no value is silently dropped.
+
+import gui_widget_core::properties as widget_properties
+import binding
+import bindings as binding_table
+
+/// Property key for a known target name; `None` means a custom property.
+fn known_key(target: String) -> Option<widget_properties::PropertyKey>:
+    if target == "name":
+        Some(widget_properties::Name)
+    else:
+        if target == "label":
+            Some(widget_properties::Label)
+        else:
+            if target == "value":
+                Some(widget_properties::Value)
+            else:
+                if target == "placeholder":
+                    Some(widget_properties::Placeholder)
+                else:
+                    if target == "enabled":
+                        Some(widget_properties::Enabled)
+                    else:
+                        if target == "visible":
+                            Some(widget_properties::Visible)
+                        else:
+                            if target == "focusable":
+                                Some(widget_properties::Focusable)
+                            else:
+                                if target == "checked":
+                                    Some(widget_properties::Checked)
+                                else:
+                                    if target == "expanded":
+                                        Some(widget_properties::Expanded)
+                                    else:
+                                        if target == "selected-index":
+                                            Some(widget_properties::SelectedIndex)
+                                        else:
+                                            if target == "minimum":
+                                                Some(widget_properties::Minimum)
+                                            else:
+                                                if target == "maximum":
+                                                    Some(widget_properties::Maximum)
+                                                else:
+                                                    if target == "range-value":
+                                                        Some(widget_properties::RangeValue)
+                                                    else:
+                                                        if target == "style-token":
+                                                            Some(widget_properties::StyleToken)
+                                                        else:
+                                                            None
+
+/// Apply one valid entry to the bag.
+fn apply_entry(
+    props: [widget_properties::Property],
+    entry: binding::Binding,
+) -> [widget_properties::Property]:
+    let target = entry.target
+    let text = entry.value
+    match known_key(target):
+        Some(key):
+            let kind = binding::target_kind(target)
+            if kind == "flag":
+                match binding::parse_flag(text):
+                    Some(flag):
+                        let prop = widget_properties::flag_property(key, flag)
+                        widget_properties::set_property(props, prop)
+                    None:
+                        let prop = widget_properties::custom_text_property(target, text)
+                        widget_properties::set_property(props, prop)
+            else:
+                if kind == "number":
+                    match binding::parse_int(text):
+                        Some(number):
+                            let prop = widget_properties::number_property(key, number)
+                            widget_properties::set_property(props, prop)
+                        None:
+                            let prop = widget_properties::custom_text_property(target, text)
+                            widget_properties::set_property(props, prop)
+                else:
+                    let prop = widget_properties::text_property(key, text)
+                    widget_properties::set_property(props, prop)
+        None:
+            let prop = widget_properties::custom_text_property(target, text)
+            widget_properties::set_property(props, prop)
+
+/// Apply every valid binding to `props`, in table order.
+///
+/// Later entries win for the same target because `set_property` replaces in
+/// place. Invalid entries are skipped, so a widget keeps its last good value
+/// while the error is reported through the binding table. Empty values never
+/// validate, so they never clear a property.
+export fn apply_to_properties(
+    bindings: binding_table::Bindings,
+    props: [widget_properties::Property],
+) -> [widget_properties::Property]:
+    var out = props
+    for entry in bindings.entries:
+        if entry.valid:
+            out = apply_entry(out, entry)
+    out

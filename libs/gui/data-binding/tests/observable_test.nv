@@ -1,0 +1,67 @@
+//! Observable projection: typed state, explicit ids, and snapshot isolation.
+
+import binding
+import bindings
+import sources
+import gui_reactive_state::observable
+
+fn expect_bind(table: bindings::Bindings, source: String, target: String, mode: binding::BindingMode) -> bindings::Bindings:
+    match bindings::bind(table, source, target, mode):
+        Ok(next): next
+        Err(e): panic("expected bind: {e}")
+
+fn expect_set_source(table: bindings::Bindings, source: String, value: String) -> bindings::Bindings:
+    match bindings::set_source(table, source, value):
+        Ok(next): next
+        Err(e): panic("expected source update: {e}")
+
+fn expect_source(table: bindings::Bindings, id: Int, observable_id: Int) -> observable::Observable:
+    match sources::observable_source(table, id, observable_id):
+        Ok(o): o
+        Err(e): panic("expected observable: {e}")
+
+main():
+    var table = bindings::empty_bindings()
+    table = expect_bind(table, "model.name", "label", binding::OneWay)
+    table = expect_bind(table, "model.enabled", "enabled", binding::OneWay)
+    table = expect_bind(table, "model.count", "selected-index", binding::OneWay)
+    table = expect_set_source(table, "model.name", "Ada")
+    table = expect_set_source(table, "model.enabled", "true")
+    table = expect_set_source(table, "model.count", "7")
+
+    let text_o = expect_source(table, 1, 10)
+    assert(observable::observable_id(text_o) == 10, "explicit observable id")
+    assert(observable::value_kind(text_o) == "text", "text source kind")
+    match observable::value_text(text_o):
+        Some(text): assert(text == "Ada", "text value")
+        None: panic("expected text")
+
+    let flag_o = expect_source(table, 2, 11)
+    assert(observable::value_kind(flag_o) == "flag", "flag source kind")
+    match observable::value_flag(flag_o):
+        Some(flag): assert(flag, "flag value")
+        None: panic("expected flag")
+
+    let number_o = expect_source(table, 3, 12)
+    assert(observable::value_kind(number_o) == "number", "number source kind")
+    match observable::value_number(number_o):
+        Some(number): assert(number == 7, "number value")
+        None: panic("expected number")
+
+    // Each observable is an independent snapshot.
+    table = expect_set_source(table, "model.name", "Grace")
+    match observable::value_text(text_o):
+        Some(text): assert(text == "Ada", "snapshot does not follow the table")
+        None: panic("expected text")
+    let fresh = expect_source(table, 1, 13)
+    match observable::value_text(fresh):
+        Some(text): assert(text == "Grace", "fresh snapshot sees the update")
+        None: panic("expected text")
+
+    // Explicit failures.
+    match sources::observable_source(table, 99, 14):
+        Ok(_): panic("unknown binding must fail")
+        Err(e): assert(e != "", "unknown binding message")
+    match sources::observable_source(table, 1, -1):
+        Ok(_): panic("negative observable id must fail")
+        Err(e): assert(e != "", "negative observable id message")

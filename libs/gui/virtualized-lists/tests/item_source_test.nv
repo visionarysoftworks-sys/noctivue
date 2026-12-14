@@ -1,0 +1,72 @@
+//! Keyed item sources: validation, lookup, and stable descriptions.
+
+import item_source
+
+fn expect_source(result: Result<item_source::ItemSource, String>) -> item_source::ItemSource:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected source: {e}")
+
+fn expect_key(result: Result<String, String>) -> String:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected key: {e}")
+
+fn expect_index(result: Result<Int, String>) -> Int:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected index: {e}")
+
+main():
+    // Empty source.
+    let empty = item_source::empty_source()
+    assert(item_source::source_count(empty) == 0, "empty count")
+    assert(item_source::source_is_empty(empty), "empty is empty")
+    assert(item_source::source_describe(empty) == "count=0 keys=[]", "empty describe")
+    assert(!item_source::source_contains_key(empty, "a"), "empty has no keys")
+    match item_source::key_at(empty, 0):
+        Ok(_): panic("empty has no key 0")
+        Err(e): assert(e == "item index is outside the source", "empty key error")
+
+    // Single item.
+    let single = expect_source(item_source::source_from_keys(["only"]))
+    assert(item_source::source_count(single) == 1, "single count")
+    assert(!item_source::source_is_empty(single), "single is not empty")
+    assert(expect_key(item_source::key_at(single, 0)) == "only", "single key")
+    assert(expect_index(item_source::index_of_key(single, "only")) == 0, "single index")
+    assert(item_source::source_contains_key(single, "only"), "single contains")
+    assert(item_source::source_describe(single) == "count=1 keys=[only]", "single describe")
+
+    // Several items keep their order.
+    let source = expect_source(item_source::source_from_keys(["a", "b", "c"]))
+    assert(item_source::source_count(source) == 3, "multi count")
+    assert(expect_key(item_source::key_at(source, 2)) == "c", "multi key 2")
+    assert(expect_index(item_source::index_of_key(source, "b")) == 1, "multi index b")
+    assert(item_source::source_describe(source) == "count=3 keys=[a,b,c]", "multi describe")
+
+    // Bounds and absence.
+    match item_source::key_at(source, 3):
+        Ok(_): panic("index 3 is out of range")
+        Err(e): assert(e == "item index is outside the source", "high key error")
+    match item_source::key_at(source, 0 - 1):
+        Ok(_): panic("negative index is out of range")
+        Err(e): assert(e == "item index is outside the source", "negative key error")
+    match item_source::index_of_key(source, "zzz"):
+        Ok(_): panic("missing key must not resolve")
+        Err(e): assert(e == "key is not in the source", "missing key error")
+
+    // Invalid sources are rejected with specific messages.
+    match item_source::source_from_keys(["a", "a"]):
+        Ok(_): panic("duplicate keys must fail")
+        Err(e): assert(e == "item source keys must be non-empty and unique", "duplicate error")
+    match item_source::source_from_keys(["a", ""]):
+        Ok(_): panic("empty keys must fail")
+        Err(e): assert(e == "item source keys must be non-empty and unique", "empty key error")
+    let short = item_source::ItemSource { count: 2, keys: ["a"] }
+    match item_source::validate_source(short):
+        Ok(_): panic("count mismatch must fail")
+        Err(e): assert(e == "item source count must equal the number of keys", "count mismatch error")
+    let negative = item_source::ItemSource { count: 0 - 1, keys: [] }
+    match item_source::validate_source(negative):
+        Ok(_): panic("negative count must fail")
+        Err(e): assert(e == "item source count must be non-negative", "negative count error")

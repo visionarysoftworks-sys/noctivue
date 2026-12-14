@@ -1,0 +1,61 @@
+//! Legend contract: deterministic token cycling, theme fallback, and model.
+
+import legend_entries
+import model
+import gui_theme_engine::theme
+import gui_theme_engine::tokens
+
+fn expect_series(value: Result<model::DataSeries, String>, label: String) -> model::DataSeries:
+    match value:
+        Ok(found): found
+        Err(e): panic("{label}: {e}")
+
+fn expect_set(value: Result<model::SeriesSet, String>) -> model::SeriesSet:
+    match value:
+        Ok(found): found
+        Err(e): panic("set: {e}")
+
+/// A fresh three-series set; series values are move-only, so each use builds
+/// its own copy instead of reusing a consumed one.
+fn sample_set() -> model::SeriesSet:
+    let one = expect_series(model::series("one", [model::point(0, 1)]), "one")
+    let two = expect_series(model::series("two", [model::point(0, 2)]), "two")
+    let three = expect_series(model::series("three", [model::point(0, 3)]), "three")
+    expect_set(model::series_set([one, two, three]))
+
+main():
+    // Deterministic cycle.
+    assert(legend_entries::color_token_for(0) == "color.accent", "first is accent")
+    assert(legend_entries::color_token_for(1) == "color.success", "second is success")
+    assert(legend_entries::color_token_for(7) == "color.border", "last of the cycle")
+    assert(legend_entries::color_token_for(8) == "color.accent", "cycle repeats")
+    assert(legend_entries::color_token_for(-1) == "color.border", "negative index wraps")
+
+    // A full theme resolves every preferred token.
+    let light = theme::light_theme()
+    let entries = legend_entries::legend(sample_set(), light)
+    assert(entries.length == 3, "one entry per series")
+    assert(entries[0].name == "one" && entries[1].name == "two", "entries keep series order")
+    assert(entries[0].color_token == "color.accent", "entry one token")
+    assert(entries[1].color_token == "color.success", "entry two token")
+    assert(entries[2].color_token == "color.warning", "entry three token")
+
+    // Model wrapper.
+    let dark = theme::dark_theme()
+    let legend_value = legend_entries::legend_model(sample_set(), dark)
+    assert(legend_entries::legend_count(legend_value) == 3, "legend count")
+    let names = legend_entries::legend_names(legend_value)
+    assert(names.length == 3 && names[2] == "three", "legend names")
+
+    // A theme without any of the preferred tokens falls back to foreground.
+    let empty = tokens::empty_set()
+    let bare = theme::Theme { name: "bare", mode: theme::Light, tokens: empty }
+    let fallback = legend_entries::legend(sample_set(), bare)
+    assert(fallback[0].color_token == "color.foreground", "fallback token")
+    assert(fallback[2].color_token == "color.foreground", "fallback is uniform")
+
+    // Explicit construction does no theme lookup at all.
+    let row = legend_entries::LegendEntry { name: "manual", color_token: "color.accent" }
+    let built = legend_entries::legend_from_entries([row])
+    assert(legend_entries::legend_count(built) == 1, "explicit legend count")
+    assert(legend_entries::legend_names(built)[0] == "manual", "explicit legend name")

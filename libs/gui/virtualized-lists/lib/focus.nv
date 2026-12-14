@@ -1,0 +1,39 @@
+//! Focus integration for a virtualized list.
+//!
+//! A list owns a `FocusRing` whose order is one entry per item, in item order.
+//! `focus_index` is the bridge: it focuses item `index` through the ring's
+//! existing eligibility rules (missing, disabled, hidden, and non-focusable
+//! widgets are rejected with the ring's own message). `focused_index` reads the
+//! ring back as a list index, `-1` when nothing is focused.
+
+import gui_focus_management::ring
+import gui_widget_core::composition
+import viewport
+
+/// Focus the ring entry at list position `index`. The ring order must mirror
+/// the item order; an index outside the ring is an error.
+export fn focus_index(ring_value: ring::FocusRing, arena: composition::WidgetArena, index: Int) -> Result<ring::FocusRing, String>:
+    let count = ring::ring_count(ring_value)
+    if index < 0 || index >= count:
+        Err("list index is outside the focus ring")
+    else:
+        let target = ring_value.order[index]
+        ring::ring_focus(ring_value, arena, target)
+
+/// The list index the ring currently focuses, or `-1`.
+export fn focused_index(ring_value: ring::FocusRing) -> Int:
+    ring::ring_index(ring_value)
+
+/// Focus `index` only when it is inside a visible range. This is the usual
+/// guard for keyboard navigation: moving focus to an unrealized item is
+/// meaningless until the list scrolls it into view.
+export fn focus_within(
+    ring_value: ring::FocusRing,
+    arena: composition::WidgetArena,
+    range: viewport::VisibleRange,
+    index: Int,
+) -> Result<ring::FocusRing, String>:
+    if !viewport::is_visible(range, index):
+        Err("list index is outside the visible range")
+    else:
+        focus_index(ring_value, arena, index)

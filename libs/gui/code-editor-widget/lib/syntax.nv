@@ -1,0 +1,107 @@
+//! Syntax-span input for a code document.
+//!
+//! A `SyntaxSpan` is a half-open character range with a token kind supplied by
+//! a highlighter. This package never tokenizes: it validates spans and clips
+//! them to a visible window so a renderer only receives the spans it can draw.
+
+import document
+
+/// One highlighted token range: `[start, end)` with a non-empty kind.
+export struct SyntaxSpan:
+    start: Int
+    end: Int
+    kind: String
+
+/// A validated span: non-negative ordered bounds and a non-empty kind.
+export fn syntax_span(start: Int, end: Int, kind: String) -> Result<SyntaxSpan, String>:
+    if start < 0:
+        Err("syntax span start must not be negative: {start}")
+    else:
+        if end < start:
+            Err("syntax span end must not precede its start: {start}..{end}")
+        else:
+            if kind == "":
+                Err("syntax span kind must not be empty")
+            else:
+                let span = SyntaxSpan { start: start, end: end, kind: kind }
+                Ok(span)
+
+/// Re-check a span against a text of `limit` characters.
+export fn validate_span(span: SyntaxSpan, limit: Int) -> Result<SyntaxSpan, String>:
+    if limit < 0:
+        Err("text length must not be negative")
+    else:
+        if span.start < 0:
+            Err("syntax span start must not be negative: {span.start}")
+        else:
+            if span.end < span.start:
+                Err("syntax span end must not precede its start: {span.start}..{span.end}")
+            else:
+                if span.end > limit:
+                    Err("syntax span end {span.end} exceeds the text length {limit}")
+                else:
+                    if span.kind == "":
+                        Err("syntax span kind must not be empty")
+                    else:
+                        Ok(span)
+
+/// Characters covered by `span`.
+export fn span_length(span: SyntaxSpan) -> Int:
+    span.end - span.start
+
+/// Whether `span` covers no characters.
+export fn span_is_empty(span: SyntaxSpan) -> Bool:
+    span.start == span.end
+
+/// Stable one-line description: `keyword@0..5`.
+export fn describe_span(span: SyntaxSpan) -> String:
+    span.kind + "@{span.start}..{span.end}"
+
+/// The spans intersecting the window of `line_count_value` lines starting at
+/// `first_line`, clipped to the characters of those lines. The window is
+/// bounded by the document, an empty window yields no spans, and structurally
+/// invalid spans (negative start, inverted bounds, empty kind) are skipped.
+/// Input order is preserved: a highlighter's layering order is meaningful.
+export fn spans_for_window(
+    current: document::CodeDocument,
+    spans: [SyntaxSpan],
+    first_line: Int,
+    line_count_value: Int,
+) -> [SyntaxSpan]:
+    let base = document::normalized(current)
+    let total_lines = base.lines.length
+    var first = first_line
+    if first < 0:
+        first = 0
+    if first > total_lines - 1:
+        first = total_lines - 1
+    var capacity = line_count_value
+    if capacity < 0:
+        capacity = 0
+    if capacity > total_lines - first:
+        capacity = total_lines - first
+    var out: [SyntaxSpan] = []
+    if capacity > 0:
+        let last = first + capacity - 1
+        let window_start = document::line_start(base, first)
+        let window_end = document::line_end(base, last)
+        var i = 0
+        while i < spans.length:
+            let span = spans[i]
+            let valid = span.start >= 0 && span.end >= span.start && span.kind != ""
+            if valid:
+                var clip_start = span.start
+                if clip_start < window_start:
+                    clip_start = window_start
+                var clip_end = span.end
+                if clip_end > window_end:
+                    clip_end = window_end
+                if clip_start < clip_end:
+                    let clipped = SyntaxSpan { start: clip_start, end: clip_end, kind: span.kind }
+                    out = list_append_builtin(out, clipped)
+            i = i + 1
+    out
+
+/// The spans of one line: [`spans_for_window`] with a window of one line.
+export fn spans_for_line(current: document::CodeDocument, spans: [SyntaxSpan], line: Int) -> [SyntaxSpan]:
+    spans_for_window(current, spans, line, 1)

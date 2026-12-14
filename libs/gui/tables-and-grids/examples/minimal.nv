@@ -1,0 +1,83 @@
+//! Minimal gui_tables_and_grids usage: build a small table, sort it, select a
+//! row, compute a virtual window, read a cell, project an accessible node, and
+//! turn the columns into grid tracks.
+//!
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import gui_accessibility_tree::node
+import gui_widget_core::identity
+import align
+import main as tables
+
+fn expect_column(result: Result<tables::column::Column, String>) -> tables::column::Column:
+    match result:
+        Ok(value): value
+        Err(e): panic("column: {e}")
+
+fn expect_row(result: Result<tables::row::Row, String>) -> tables::row::Row:
+    match result:
+        Ok(value): value
+        Err(e): panic("row: {e}")
+
+fn expect_table(result: Result<tables::table::Table, String>) -> tables::table::Table:
+    match result:
+        Ok(value): value
+        Err(e): panic("table: {e}")
+
+fn cells(values: [String]) -> [[String]]:
+    var out: [[String]] = []
+    for text in values:
+        let lines: [String] = [text]
+        out = list_append_builtin(out, lines)
+    out
+
+fn expect_node(result: Result<node::AccessibleNode, String>) -> node::AccessibleNode:
+    match result:
+        Ok(value): value
+        Err(e): panic("node: {e}")
+
+fn main():
+    let columns: [tables::column::Column] = [
+        expect_column(tables::column::column("name", "Name", 16, true, align::Left)),
+        expect_column(tables::column::column("size", "Size", 8, true, align::Right)),
+        expect_column(tables::column::column("kind", "Kind", 12, false, align::Center)),
+    ]
+    var current = expect_table(tables::table::empty_table(columns))
+    current = expect_table(tables::editing::add_row(current, expect_row(tables::row::row("notes", cells(["notes.txt", "12", "text"])))))
+    current = expect_table(tables::editing::add_row(current, expect_row(tables::row::row("image", cells(["logo.png", "204", "binary"])))))
+    current = expect_table(tables::editing::add_row(current, expect_row(tables::row::row("data", cells(["rows.csv", "9", "text"])))))
+    println(tables::table::describe(current))
+
+    // Sort ascending by name, then toggle the same key to descending.
+    current = expect_table(tables::sorting::sort_by(current, "name"))
+    println("asc: " + tables::table::join_ids(tables::table::row_ids(current)))
+    current = expect_table(tables::sorting::sort_by(current, "name"))
+    println("desc: " + tables::table::join_ids(tables::table::row_ids(current)))
+
+    // Single selection replaces the selection; toggle adds a second row.
+    current = expect_table(tables::selection::select(current, "notes"))
+    current = expect_table(tables::selection::toggle_selection(current, "data"))
+    let selected = tables::selection::selected_count(current)
+    println("selected: {selected} active: " + tables::selection::active_row(current))
+
+    // A virtual window clamps to the table.
+    let window = tables::virtualize::visible_window(current, 1, 2)
+    println("window: " + tables::virtualize::window_describe(window))
+    let offsets = tables::virtualize::row_offsets(current)
+    let offset_count = offsets.length
+    println("offsets: {offset_count}")
+
+    // Cell access is keyed by row id and column key.
+    match tables::cells::cell(current, "image", "size"):
+        Ok(text): println("image size: " + text)
+        Err(e): panic("cell: {e}")
+
+    // Accessibility: the table node and one row node.
+    let table_node = expect_node(tables::accessible::to_accessible_node(current, identity::root_id(), "data"))
+    println("table a11y: " + node::accessible_name(table_node))
+
+    // The columns are fixed grid tracks.
+    match tables::grid::column_tracks(current):
+        Ok(tracks): println("tracks: {tracks.length}")
+        Err(e): panic("tracks: {e}")
+

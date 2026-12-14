@@ -1,0 +1,77 @@
+//! Minimal virtualized-list usage: a keyed source, variable row extents, a
+//! viewport with overscan, bounded realization, stable selection, and clamped
+//! scrolling.
+//!
+//! Run from the package root: `noct run examples/minimal.nv`.
+
+import item_source
+import extent_model
+import viewport
+import selection
+import realization
+import scrollable
+
+fn expect_source(result: Result<item_source::ItemSource, String>) -> item_source::ItemSource:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected source: {e}")
+
+fn expect_model(result: Result<extent_model::ExtentModel, String>) -> extent_model::ExtentModel:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected model: {e}")
+
+fn expect_viewport(offset: Int, height: Int) -> viewport::Viewport:
+    match viewport::viewport(offset, 0, height):
+        Ok(value): value
+        Err(e): panic("expected viewport: {e}")
+
+fn expect_range(result: Result<viewport::VisibleRange, String>) -> viewport::VisibleRange:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected range: {e}")
+
+fn expect_realization(result: Result<realization::Realization, String>) -> realization::Realization:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected realization: {e}")
+
+fn expect_selection(result: Result<selection::Selection, String>) -> selection::Selection:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected selection: {e}")
+
+fn expect_int(result: Result<Int, String>) -> Int:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected int: {e}")
+
+fn expect_scroll(result: Result<scrollable::ScrollableState, String>) -> scrollable::ScrollableState:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected scroll state: {e}")
+
+main():
+    let source = expect_source(item_source::source_from_keys(["alpha", "beta", "gamma", "delta", "epsilon", "zeta"]))
+    let model = expect_model(extent_model::variable_extent_model([24, 32, 28, 24, 40, 20], 4))
+    let window = expect_viewport(30, 80)
+
+    let range = expect_range(viewport::visible_range(window, model, 1))
+    let range_text = viewport::range_describe(range)
+    println("range: {range_text}")
+
+    let realized = expect_realization(realization::bounded_realize(source, range, 3))
+    let realized_text = realization::realization_describe(realized)
+    println("realized: {realized_text}")
+
+    let chosen = expect_selection(selection::select(source, selection::empty_selection(), 1))
+    let extended = expect_selection(selection::toggle(source, chosen, 3))
+    let selection_text = selection::selection_describe(extended)
+    println("selection: {selection_text}")
+
+    let content = expect_int(extent_model::content_extent(model, 6))
+    var scroll = expect_scroll(scrollable::scrollable_state(content, 80))
+    scroll = expect_scroll(scrollable::scroll_to(scroll, model, 2))
+    scroll = expect_scroll(scrollable::ensure_visible(scroll, model, 5))
+    let scroll_text = scrollable::scroll_describe(scroll)
+    println("scroll: {scroll_text}")

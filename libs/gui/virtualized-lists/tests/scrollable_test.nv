@@ -1,0 +1,87 @@
+//! Scroll state: clamping at both ends, item projection, and visible ranges.
+
+import gui_layout_constraints::arithmetic
+import extent_model
+import scrollable
+
+fn expect_model(result: Result<extent_model::ExtentModel, String>) -> extent_model::ExtentModel:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected model: {e}")
+
+fn expect_scroll(result: Result<scrollable::ScrollableState, String>) -> scrollable::ScrollableState:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected scroll state: {e}")
+
+fn expect_error(result: Result<scrollable::ScrollableState, String>) -> String:
+    match result:
+        Ok(_): panic("expected an error")
+        Err(e): e
+
+main():
+    let state = expect_scroll(scrollable::scrollable_state(100, 30))
+    assert(state.offset == 0, "starts at the top")
+    assert(scrollable::max_offset(state) == 70, "max offset")
+    assert(scrollable::scroll_describe(state) == "offset=0 content=100 viewport=30", "describe")
+
+    // Clamping.
+    let moved = scrollable::scroll_by(state, 50)
+    assert(moved.offset == 50, "moved")
+    let bottom = scrollable::scroll_by(moved, 100)
+    assert(bottom.offset == 70, "clamped at the bottom")
+    let top = scrollable::scroll_by(bottom, 0 - 100)
+    assert(top.offset == 0, "clamped at the top")
+    let huge = arithmetic::max_int()
+    let overflowed = scrollable::scroll_by(moved, huge)
+    assert(overflowed.offset == 70, "overflow clamps down")
+    let tiny = arithmetic::min_int()
+    let underflowed = scrollable::scroll_by(moved, tiny)
+    assert(underflowed.offset == 0, "underflow clamps up")
+    let short = expect_scroll(scrollable::scrollable_state(10, 30))
+    assert(scrollable::max_offset(short) == 0, "content smaller than viewport")
+
+    // Validation.
+    assert(expect_error(scrollable::scrollable_at(71, 100, 30)) == "scroll offset must not exceed the maximum offset", "offset too large")
+    assert(expect_error(scrollable::scrollable_at(0 - 1, 100, 30)) == "scroll offset must be non-negative", "negative offset")
+    assert(expect_error(scrollable::scrollable_state(0 - 1, 10)) == "content extent must be non-negative", "negative content")
+    assert(expect_error(scrollable::scrollable_state(10, 0 - 1)) == "viewport extent must be non-negative", "negative viewport")
+
+    // Item projection. Variable extents [10,20,30] gap 2: offsets 0,12,34; content 64.
+    let model = expect_model(extent_model::variable_extent_model([10, 20, 30], 2))
+    let roomy = expect_scroll(scrollable::scrollable_state(64, 20))
+    let first = expect_scroll(scrollable::scroll_to(roomy, model, 1))
+    assert(first.offset == 12, "scroll to item 1")
+    let last = expect_scroll(scrollable::scroll_to(roomy, model, 3))
+    assert(last.offset == 44, "scroll to end clamps")
+
+    // ensure_visible: the minimum move, aligning tall items to their top.
+    let window = expect_scroll(scrollable::scrollable_state(100, 20))
+    let row = expect_model(extent_model::extent_model(10, 0))
+    let above = expect_scroll(scrollable::ensure_visible(window, row, 3))
+    assert(above.offset == 20, "ensure visible below")
+    let inside = expect_scroll(scrollable::ensure_visible(window, row, 1))
+    assert(inside.offset == 0, "ensure visible already inside")
+    let scrolled = expect_scroll(scrollable::scrollable_at(20, 100, 20))
+    let back = expect_scroll(scrollable::ensure_visible(scrolled, row, 0))
+    assert(back.offset == 0, "ensure visible above")
+    let tall = expect_model(extent_model::extent_model(30, 0))
+    let tall_first = expect_scroll(scrollable::ensure_visible(window, tall, 0))
+    assert(tall_first.offset == 0, "tall item aligns to top")
+    let tall_second = expect_scroll(scrollable::ensure_visible(window, tall, 1))
+    assert(tall_second.offset == 30, "tall item 1 aligns to top")
+
+    // Ends and ranges.
+    assert(scrollable::scroll_to_end(state).offset == 70, "scroll to end")
+    assert(scrollable::scroll_to_start(bottom).offset == 0, "scroll to start")
+    let ranged = expect_scroll(scrollable::scrollable_at(10, 100, 20))
+    let range_result = scrollable::scroll_range(ranged, row, 0)
+    var visible_start = 0 - 1
+    var visible_end = 0 - 1
+    match range_result:
+        Ok(value):
+            visible_start = value.start
+            visible_end = value.end
+        Err(e): panic("expected range: {e}")
+    assert(visible_start == 1, "range start")
+    assert(visible_end == 3, "range end")

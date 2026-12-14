@@ -1,0 +1,90 @@
+//! Selection contract: single select, toggle, clear, active row, and errors.
+
+import align
+import column
+import row
+import selection
+import table
+
+fn col(key: String) -> column::Column:
+    match column::column(key, key, 10, true, align::Left):
+        Ok(value): value
+        Err(e): panic("column: {e}")
+
+fn entry(id: String, values: [String]) -> row::Row:
+    var cells: [[String]] = []
+    for text in values:
+        let lines: [String] = [text]
+        cells = list_append_builtin(cells, lines)
+    match row::row(id, cells):
+        Ok(value): value
+        Err(e): panic("row: {e}")
+
+fn expect_table(result: Result<table::Table, String>) -> table::Table:
+    match result:
+        Ok(value): value
+        Err(e): panic("table: {e}")
+
+fn sample() -> table::Table:
+    let columns: [column::Column] = [col("name")]
+    let rows: [row::Row] = [entry("a", ["apple"]), entry("b", ["pear"]), entry("c", ["plum"])]
+    expect_table(table::table_with_rows(columns, rows))
+
+fn main():
+    let value = sample()
+    assert(selection::active_row(value) == "", "no active row")
+    assert(selection::selected_count(value) == 0, "nothing selected")
+    assert(!selection::is_selected(value, "a"), "a not selected")
+
+    // `select` replaces the selection and sets the active row.
+    let first = expect_table(selection::select(value, "b"))
+    assert(selection::selected_count(first) == 1, "one selected")
+    assert(selection::is_selected(first, "b"), "b selected")
+    assert(!selection::is_selected(first, "a"), "a still not selected")
+    assert(selection::active_row(first) == "b", "b active")
+    assert(table::join_ids(selection::selection_ids(first)) == "b", "selection ids")
+
+    let replaced = expect_table(selection::select(first, "c"))
+    assert(table::join_ids(selection::selection_ids(replaced)) == "c", "select replaces")
+
+    // `toggle_selection` adds and removes, keeping order.
+    let two = expect_table(selection::toggle_selection(replaced, "a"))
+    assert(table::join_ids(selection::selection_ids(two)) == "c,a", "toggle appends")
+    assert(selection::active_row(two) == "a", "toggled row is active")
+    let removed = expect_table(selection::toggle_selection(two, "c"))
+    assert(table::join_ids(selection::selection_ids(removed)) == "a", "toggle removes")
+    assert(selection::active_row(removed) == "c", "toggled-off row stays active")
+
+    // Selected rows come back in table order, not selection order.
+    let ordered = expect_table(selection::toggle_selection(removed, "b"))
+    let selected_rows = selection::selected_rows(ordered)
+    assert(selected_rows.length == 2, "two selected rows")
+    assert(selected_rows[0].id == "a", "table order first")
+    assert(selected_rows[1].id == "b", "table order second")
+
+    // Clear keeps the active row.
+    let cleared = selection::clear_selection(ordered)
+    assert(selection::selected_count(cleared) == 0, "cleared selection")
+    assert(selection::active_row(cleared) == "b", "active survives clear")
+
+    // Select all follows table order.
+    let all = selection::select_all(cleared)
+    assert(table::join_ids(selection::selection_ids(all)) == "a,b,c", "select all")
+
+    // Active row can be set and cleared explicitly.
+    let active = expect_table(selection::set_active(all, "c"))
+    assert(selection::active_row(active) == "c", "explicit active")
+    let inactive = expect_table(selection::set_active(active, ""))
+    assert(selection::active_row(inactive) == "", "cleared active")
+
+    // Unknown rows are rejected everywhere they are named.
+    match selection::select(value, "ghost"):
+        Ok(_): panic("unknown select must fail")
+        Err(e): assert(e == "unknown row `ghost`", "select message: {e}")
+    match selection::toggle_selection(value, "ghost"):
+        Ok(_): panic("unknown toggle must fail")
+        Err(e): assert(e.length > 0, "toggle message")
+    match selection::set_active(value, "ghost"):
+        Ok(_): panic("unknown active must fail")
+        Err(e): assert(e.length > 0, "active message")
+    assert(!selection::is_selected(value, "ghost"), "unknown row is not selected")

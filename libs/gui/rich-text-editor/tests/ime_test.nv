@@ -1,0 +1,53 @@
+//! IME: sessions over the document, preedit application, stale/anchor
+//! rejection, and preview.
+
+import document
+import ime
+import selection
+import gui_input_methods::composition as ime_composition
+
+fn text(value: String) -> document::Document:
+    document::document_from_text(value)
+
+fn expect_document(result: Result<document::Document, String>) -> document::Document:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected a document: {e}")
+
+fn expect_document_error(result: Result<document::Document, String>) -> String:
+    match result:
+        Ok(_): panic("expected an error")
+        Err(e): e
+
+fn main():
+    let base = text("hello")
+    let anchored = expect_document(selection::set_selection(base, 1, 3))
+    match ime::document_ime_session(anchored):
+        Ok(session):
+            assert(session.caret == 1, "session anchored at the selection start")
+            assert(session.text == "hello", "session text")
+            // An empty preedit is a no-op.
+            match ime::apply_ime(anchored, session):
+                Ok(same): assert(document::plain_text(same) == "hello", "empty preedit")
+                Err(e): panic("expected a no-op: {e}")
+            // A preedit replaces the selection.
+            let composing = ime_composition::set_session_preedit(session, "X")
+            match ime::apply_ime(anchored, composing):
+                Ok(applied):
+                    assert(document::plain_text(applied) == "hXlo", "preedit replaces selection")
+                    assert(applied.caret == 2, "preedit caret")
+                Err(e): panic("expected an apply: {e}")
+            // Preview overlays the preedit without committing it.
+            match ime::ime_preview_text(composing):
+                Ok(preview): assert(preview == "hXello", "preview")
+                Err(e): panic("expected a preview: {e}")
+            // A session over another text is stale.
+            let other = text("other")
+            assert(expect_document_error(ime::apply_ime(other, session)) == "IME session is stale: its text does not match the document", "stale session")
+        Err(e): panic("expected a session: {e}")
+    // A moved anchor is rejected.
+    match ime::document_ime_session(base):
+        Ok(session):
+            let moved = expect_document(selection::move_caret(base, 0))
+            assert(expect_document_error(ime::apply_ime(moved, session)) == "IME session is anchored at 5, not at the selection start 0", "anchor mismatch")
+        Err(e): panic("expected a session: {e}")

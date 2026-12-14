@@ -1,0 +1,51 @@
+//! Paragraphs: text projection, carriers, normalization, and validation.
+
+import paragraph
+import run
+
+fn plain(text: String) -> run::Run:
+    match run::run_plain(text):
+        Ok(value): value
+        Err(e): panic("expected run: {e}")
+
+fn marked(text: String, marks: [String]) -> run::Run:
+    match run::make_run(text, marks):
+        Ok(value): value
+        Err(e): panic("expected run: {e}")
+
+fn main():
+    let line = paragraph::Paragraph { runs: [plain("ab")] }
+    assert(paragraph::paragraph_text(line) == "ab", "text")
+    assert(paragraph::paragraph_length(line) == 2, "length")
+    assert(paragraph::paragraph_run_count(line) == 1, "run count")
+    assert(!paragraph::paragraph_has_carrier(line), "no carrier")
+    // Normalization merges adjacent equal runs and keeps a carrier separate.
+    let draft = paragraph::Paragraph { runs: [plain("a"), plain("b"), marked("c", ["bold"])] }
+    let merged = paragraph::paragraph_normalize(draft)
+    assert(merged.runs.length == 2, "merged count")
+    assert(merged.runs[0].text == "ab", "merged text")
+    let with_carrier = paragraph::Paragraph { runs: [plain("ab"), marked("", ["italic"]), plain("cd")] }
+    assert(paragraph::paragraph_has_carrier(with_carrier), "has carrier")
+    assert(paragraph::paragraph_carrier_offset(with_carrier) == 2, "carrier offset")
+    assert(paragraph::paragraph_length(with_carrier) == 4, "carrier adds no length")
+    // At most one carrier.
+    let two_carriers = paragraph::Paragraph { runs: [marked("", ["bold"]), marked("", ["italic"])] }
+    match paragraph::validate_paragraph(two_carriers):
+        Ok(_): panic("expected an error")
+        Err(e): assert(e == "a paragraph may hold at most one mark carrier", "carrier message")
+    // Adjacent equal non-empty runs are rejected.
+    let equal = paragraph::Paragraph { runs: [plain("a"), plain("b")] }
+    match paragraph::validate_paragraph(equal):
+        Ok(_): panic("expected an error")
+        Err(e): assert(e == "adjacent runs must not share the same marks", "adjacent message")
+    // The empty paragraph is valid.
+    let empty = paragraph::empty_paragraph()
+    assert(paragraph::paragraph_text(empty) == "", "empty text")
+    assert(paragraph::paragraph_length(empty) == 0, "empty length")
+    match paragraph::validate_paragraph(empty):
+        Ok(_): assert(true, "empty paragraph is valid")
+        Err(e): panic("expected a valid empty paragraph: {e}")
+    // The constructor validates its runs.
+    match paragraph::paragraph([plain("xy")]):
+        Ok(created): assert(paragraph::paragraph_length(created) == 2, "paragraph constructor")
+        Err(e): panic("expected a paragraph: {e}")

@@ -1,0 +1,422 @@
+//! The rich text document and its offset model.
+//!
+//! A [`Document`] is a list of paragraphs plus a caret and a half-open
+//! selection over the document's plain text. Offsets count runtime `Char`
+//! values: paragraph texts joined by one `\n` separator. Paragraph `i` starts
+//! at `paragraph_offset(document, i)`; the separator after it occupies one
+//! offset that belongs to no paragraph.
+//!
+//! Invariants of a well-formed document, checked by [`validate_document`]:
+//!
+//! - at least one paragraph;
+//! - every paragraph is valid ([`paragraph::validate_paragraph`]);
+//! - at most one mark carrier, and it sits exactly at the caret of a collapsed
+//!   selection;
+//! - `0 <= caret <= length`;
+//! - `0 <= selection_start <= selection_end <= length` (half-open);
+//! - a collapsed selection means `caret == selection_start`;
+//! - a non-collapsed selection means the caret is one of its edges.
+//!
+//! Constructors produce valid documents; hand-built ones are re-checked by
+//! [`validate_document`] and never silently repaired.
+
+import paragraph
+import run
+import chars
+
+/// A rich text document with a caret and a half-open selection.
+export struct Document:
+    paragraphs: [paragraph::Paragraph]
+    caret: Int
+    selection_start: Int
+    selection_end: Int
+
+/// A paragraph index plus a character offset inside that paragraph.
+export struct Location:
+    paragraph: Int
+    offset: Int
+
+/// One empty paragraph, caret and selection at zero.
+export fn empty_document() -> Document:
+    let first = paragraph::empty_paragraph()
+    Document {
+        paragraphs: [first],
+        caret: 0,
+        selection_start: 0,
+        selection_end: 0,
+    }
+
+/// Build a document from its fields and validate it.
+export fn document(
+    paragraphs: [paragraph::Paragraph],
+    caret: Int,
+    selection_start: Int,
+    selection_end: Int,
+) -> Result<Document, String>:
+    let value = Document {
+        paragraphs: paragraphs,
+        caret: caret,
+        selection_start: selection_start,
+        selection_end: selection_end,
+    }
+    validate_document(value)
+
+/// A plain document for `text`: `\n` splits paragraphs, platform line endings
+/// are normalized first, every run is unmarked, and the caret and collapsed
+/// selection sit at the end.
+export fn document_from_text(text: String) -> Document:
+    let clean = chars::chars_normalize_newlines(text)
+    let segments = chars::chars_split_on(clean, '\n')
+    var paragraphs: [paragraph::Paragraph] = []
+    var i = 0
+    while i < segments.length:
+        let segment = segments[i]
+        if segment == "":
+            paragraphs = list_append_builtin(paragraphs, paragraph::empty_paragraph())
+        else:
+            match run::run_plain(segment):
+                Err(_):
+                    paragraphs = list_append_builtin(paragraphs, paragraph::empty_paragraph())
+                Ok(created):
+                    let built = paragraph::Paragraph { runs: [created] }
+                    paragraphs = list_append_builtin(paragraphs, built)
+        i = i + 1
+    let length = chars::chars_length(clean)
+    Document {
+        paragraphs: paragraphs,
+        caret: length,
+        selection_start: length,
+        selection_end: length,
+    }
+
+/// A document from `paragraphs`, with the caret and a collapsed selection at
+/// the end. An empty list yields one empty paragraph. Paragraphs are not
+/// re-validated; use [`validate_document`] on the result for hand-built input.
+export fn document_from_paragraphs(paragraphs: [paragraph::Paragraph]) -> Document:
+    var lines = paragraphs
+    if lines.length == 0:
+        lines = [paragraph::empty_paragraph()]
+    var total = 0
+    var i = 0
+    while i < lines.length:
+        total = total + paragraph::paragraph_length(lines[i])
+        i = i + 1
+    if lines.length > 1:
+        total = total + lines.length - 1
+    Document {
+        paragraphs: lines,
+        caret: total,
+        selection_start: total,
+        selection_end: total,
+    }
+
+/// The document's plain text: paragraph texts joined by `\n`.
+export fn plain_text(value: Document) -> String:
+    var out = ""
+    var i = 0
+    while i < value.paragraphs.length:
+        if i > 0:
+            out = out + "\n"
+        out = out + paragraph::paragraph_text(value.paragraphs[i])
+        i = i + 1
+    out
+
+/// Character length of the plain text.
+export fn document_length(value: Document) -> Int:
+    var total = 0
+    var i = 0
+    while i < value.paragraphs.length:
+        total = total + paragraph::paragraph_length(value.paragraphs[i])
+        i = i + 1
+    if value.paragraphs.length > 1:
+        total = total + value.paragraphs.length - 1
+    total
+
+/// Offset of the first character of paragraph `index`. An index at or below
+/// zero starts at the beginning; an index past the end starts at the text
+/// length.
+export fn paragraph_offset(value: Document, index: Int) -> Int:
+    var total = 0
+    var i = 0
+    var wanted = index
+    if wanted < 0:
+        wanted = 0
+    while i < wanted && i < value.paragraphs.length:
+        total = total + paragraph::paragraph_length(value.paragraphs[i]) + 1
+        i = i + 1
+    if i < value.paragraphs.length:
+        total
+    else:
+        document_length(value)
+
+/// Paragraph and local offset containing `offset`. Offsets are clamped into
+/// the document. A newline offset belongs to the paragraph before it; the
+/// offset just after a newline belongs to the next paragraph.
+export fn locate_offset(value: Document, offset: Int) -> Location:
+    let total = document_length(value)
+    var remaining = offset
+    if remaining < 0:
+        remaining = 0
+    if remaining > total:
+        remaining = total
+    var index = 0
+    var local = 0
+    var found = false
+    while index < value.paragraphs.length && !found:
+        let length = paragraph::paragraph_length(value.paragraphs[index])
+        if remaining <= length:
+            local = remaining
+            found = true
+        else:
+            remaining = remaining - length - 1
+            index = index + 1
+    if !found:
+        index = value.paragraphs.length - 1
+        local = paragraph::paragraph_length(value.paragraphs[index])
+    Location { paragraph: index, offset: local }
+
+/// Global offset of a paragraph index and local offset. The paragraph index is
+/// clamped; the local offset is clamped to that paragraph's length.
+export fn offset_of(value: Document, index: Int, local: Int) -> Int:
+    let total = value.paragraphs.length
+    var target = index
+    if target < 0:
+        target = 0
+    if target > total - 1:
+        target = total - 1
+    let start = paragraph_offset(value, target)
+    let length = paragraph::paragraph_length(value.paragraphs[target])
+    var picked = local
+    if picked < 0:
+        picked = 0
+    if picked > length:
+        picked = length
+    start + picked
+
+/// Whether the document holds a pending mark carrier.
+export fn has_carrier(value: Document) -> Bool:
+    var found = false
+    var i = 0
+    while i < value.paragraphs.length:
+        if paragraph::paragraph_has_carrier(value.paragraphs[i]):
+            found = true
+        i = i + 1
+    found
+
+/// The pending marks of the carrier, or `[]` when there is none.
+export fn carrier_marks(value: Document) -> [String]:
+    var marks: [String] = []
+    var i = 0
+    while i < value.paragraphs.length:
+        let current = value.paragraphs[i]
+        if paragraph::paragraph_has_carrier(current):
+            var j = 0
+            while j < current.runs.length:
+                if run::run_is_carrier(current.runs[j]):
+                    marks = current.runs[j].marks
+                j = j + 1
+        i = i + 1
+    marks
+
+/// The document without its mark carrier. Text and offsets are unchanged.
+export fn remove_carrier(value: Document) -> Document:
+    var out: [paragraph::Paragraph] = []
+    var i = 0
+    while i < value.paragraphs.length:
+        let current = value.paragraphs[i]
+        var kept: [run::Run] = []
+        var j = 0
+        while j < current.runs.length:
+            let entry = current.runs[j]
+            if !run::run_is_carrier(entry):
+                kept = list_append_builtin(kept, entry)
+            j = j + 1
+        let rebuilt = paragraph::paragraph_normalize(paragraph::Paragraph { runs: kept })
+        out = list_append_builtin(out, rebuilt)
+        i = i + 1
+    Document {
+        paragraphs: out,
+        caret: value.caret,
+        selection_start: value.selection_start,
+        selection_end: value.selection_end,
+    }
+
+/// Re-check a hand-built document without repairing it.
+export fn validate_document(value: Document) -> Result<Document, String>:
+    if value.paragraphs.length == 0:
+        return Err("a document needs at least one paragraph")
+    var carriers = 0
+    var carrier_offset = -1
+    var paragraph_start = 0
+    var i = 0
+    while i < value.paragraphs.length:
+        let current = value.paragraphs[i]
+        match paragraph::validate_paragraph(current):
+            Err(error):
+                return Err(error)
+            Ok(_):
+                if paragraph::paragraph_has_carrier(current):
+                    carriers = carriers + 1
+                    if carriers > 1:
+                        return Err("a document may hold at most one mark carrier")
+                    carrier_offset = paragraph_start + paragraph::paragraph_carrier_offset(current)
+        paragraph_start = paragraph_start + paragraph::paragraph_length(current) + 1
+        i = i + 1
+    let length = document_length(value)
+    if value.caret < 0 || value.caret > length:
+        return Err("caret must be within the document text")
+    if value.selection_start < 0:
+        return Err("selection start must not be negative")
+    if value.selection_end < value.selection_start:
+        return Err("selection end must not precede its start")
+    if value.selection_end > length:
+        return Err("selection end must not exceed the document text")
+    if value.selection_start == value.selection_end:
+        if value.caret != value.selection_start:
+            return Err("a collapsed selection requires the caret at its offset")
+    else:
+        if value.caret != value.selection_start && value.caret != value.selection_end:
+            return Err("caret must be one of the selection edges")
+    if carriers == 1:
+        if value.selection_start != value.selection_end:
+            return Err("a mark carrier requires a collapsed selection")
+        if carrier_offset != value.caret:
+            return Err("a mark carrier must sit at the caret")
+    Ok(value)
+
+/// Remove `[start, end)` from the document text, collapsing the caret at
+/// `start` and dropping any pending marks. Bounds are clamped; a collapsed
+/// range only moves the caret. Runs keep their marks on both sides of the cut
+/// and adjacent equal runs are merged.
+export fn remove_range(value: Document, start: Int, end: Int) -> Document:
+    let cleaned = remove_carrier(value)
+    let length = document_length(cleaned)
+    var from = start
+    var to = end
+    if from < 0:
+        from = 0
+    if to < from:
+        to = from
+    if to > length:
+        to = length
+    if from == to:
+        Document {
+            paragraphs: cleaned.paragraphs,
+            caret: from,
+            selection_start: from,
+            selection_end: from,
+        }
+    else:
+        let first = locate_offset(cleaned, from)
+        let last = locate_offset(cleaned, to)
+        let first_paragraph = cleaned.paragraphs[first.paragraph]
+        let last_paragraph = cleaned.paragraphs[last.paragraph]
+        let head = runs_slice(first_paragraph.runs, 0, first.offset)
+        var tail: [run::Run] = []
+        if first.paragraph == last.paragraph:
+            tail = runs_slice(first_paragraph.runs, last.offset, paragraph::paragraph_length(first_paragraph))
+        else:
+            tail = runs_slice(last_paragraph.runs, last.offset, paragraph::paragraph_length(last_paragraph))
+        let joined_runs = run::runs_concat(head, tail)
+        let joined = paragraph::paragraph_normalize(paragraph::Paragraph { runs: joined_runs })
+        var out: [paragraph::Paragraph] = []
+        var i = 0
+        while i < cleaned.paragraphs.length:
+            if i < first.paragraph:
+                out = list_append_builtin(out, cleaned.paragraphs[i])
+            else:
+                if i == first.paragraph:
+                    out = list_append_builtin(out, joined)
+                else:
+                    if i > last.paragraph:
+                        out = list_append_builtin(out, cleaned.paragraphs[i])
+            i = i + 1
+        Document {
+            paragraphs: out,
+            caret: from,
+            selection_start: from,
+            selection_end: from,
+        }
+
+fn max_int(a: Int, b: Int) -> Int:
+    if a > b:
+        a
+    else:
+        b
+
+fn min_int(a: Int, b: Int) -> Int:
+    if a < b:
+        a
+    else:
+        b
+
+fn slice_text(text: String, start: Int, end: Int) -> String:
+    match chars::chars_slice(text, start, end):
+        Ok(part): part
+        Err(_): ""
+
+/// The portion of a run list covering `[start, end)`, splitting boundary runs
+/// and dropping anything empty.
+fn runs_slice(runs: [run::Run], start: Int, end: Int) -> [run::Run]:
+    var out: [run::Run] = []
+    var cursor = 0
+    var i = 0
+    while i < runs.length:
+        let current = runs[i]
+        let length = run::run_length(current)
+        let current_end = cursor + length
+        if length > 0:
+            let from = max_int(cursor, start)
+            let to = min_int(current_end, end)
+            if from < to:
+                let text = slice_text(current.text, from - cursor, to - cursor)
+                let piece = run::Run { text: text, marks: current.marks }
+                out = list_append_builtin(out, piece)
+        cursor = current_end
+        i = i + 1
+    out
+
+/// Escape `\`, `"`, `\n`, `\r`, and `\t` so a description stays on one line.
+/// INTERNAL - shared with the accessibility projection; not part of the stable
+/// surface.
+export fn escape_text(value: String) -> String:
+    let length = chars::chars_length(value)
+    var out = ""
+    var i = 0
+    while i < length:
+        let c = value[i]
+        if c == '\\':
+            out = out + "\\\\"
+        else:
+            if c == '"':
+                out = out + "\\\""
+            else:
+                if c == '\n':
+                    out = out + "\\n"
+                else:
+                    if c == '\r':
+                        out = out + "\\r"
+                    else:
+                        if c == '\t':
+                            out = out + "\\t"
+                        else:
+                            out = out + chars::chars_char_text(c)
+        i = i + 1
+    out
+
+/// Stable one-line description for logs and exact test assertions:
+/// `document paragraphs=2 runs=3 text("a\nb") caret=3 selection=1..3`.
+export fn describe(value: Document) -> String:
+    let text = escape_text(plain_text(value))
+    let paragraph_count = value.paragraphs.length
+    var run_count = 0
+    var i = 0
+    while i < value.paragraphs.length:
+        run_count = run_count + paragraph::paragraph_run_count(value.paragraphs[i])
+        i = i + 1
+    var out = "document paragraphs=" + "{paragraph_count}"
+    out = out + " runs=" + "{run_count}"
+    out = out + " text(\"" + text + "\")"
+    out = out + " caret=" + "{value.caret}"
+    out = out + " selection=" + "{value.selection_start}" + ".." + "{value.selection_end}"
+    out

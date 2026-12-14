@@ -1,0 +1,110 @@
+//! Selection and the active row.
+//!
+//! `selection` is an ordered, duplicate-free list of row ids. [`select`] is
+//! single selection (it replaces the list), [`toggle_selection`] is multiple
+//! selection, and [`clear_selection`] empties it. Every operation that names a
+//! row rejects an unknown id. The active row is the keyboard/pointer cursor;
+//! it may be unselected.
+
+import table
+import row
+
+/// Replace the selection with exactly `row_id` and make it active.
+export fn select(value: Table, row_id: String) -> Result<Table, String>:
+    if !table::has_row(value, row_id):
+        Err("unknown row `{row_id}`")
+    else:
+        let ids: [String] = [row_id]
+        let updated = Table {
+            columns: value.columns,
+            rows: value.rows,
+            sort_key: value.sort_key,
+            sort_ascending: value.sort_ascending,
+            selection: ids,
+            active: row_id,
+        }
+        table::validate_table(updated)
+
+/// Add `row_id` when it is not selected, remove it when it is, and make it
+/// active. The remaining selection keeps its order.
+export fn toggle_selection(value: Table, row_id: String) -> Result<Table, String>:
+    if !table::has_row(value, row_id):
+        Err("unknown row `{row_id}`")
+    else:
+        var ids: [String] = []
+        if table::contains_id(value.selection, row_id):
+            ids = table::without_id(value.selection, row_id)
+        else:
+            ids = list_append_builtin(value.selection, row_id)
+        let updated = Table {
+            columns: value.columns,
+            rows: value.rows,
+            sort_key: value.sort_key,
+            sort_ascending: value.sort_ascending,
+            selection: ids,
+            active: row_id,
+        }
+        table::validate_table(updated)
+
+/// Empty the selection. The active row is unchanged.
+export fn clear_selection(value: Table) -> Table:
+    Table {
+        columns: value.columns,
+        rows: value.rows,
+        sort_key: value.sort_key,
+        sort_ascending: value.sort_ascending,
+        selection: [],
+        active: value.active,
+    }
+
+/// True when `row_id` is in the selection. Unknown ids are simply not
+/// selected.
+export fn is_selected(value: Table, row_id: String) -> Bool:
+    table::contains_id(value.selection, row_id)
+
+/// Number of selected rows.
+export fn selected_count(value: Table) -> Int:
+    value.selection.length
+
+/// Selected row ids in selection order.
+export fn selection_ids(value: Table) -> [String]:
+    value.selection
+
+/// Selected rows in table (sorted) order, not selection order.
+export fn selected_rows(value: Table) -> [row::Row]:
+    var out: [row::Row] = []
+    for entry in value.rows:
+        if table::contains_id(value.selection, entry.id):
+            out = list_append_builtin(out, entry)
+    out
+
+/// Select every row, in table order. The active row is unchanged.
+export fn select_all(value: Table) -> Table:
+    let ids = table::row_ids(value)
+    Table {
+        columns: value.columns,
+        rows: value.rows,
+        sort_key: value.sort_key,
+        sort_ascending: value.sort_ascending,
+        selection: ids,
+        active: value.active,
+    }
+
+/// Make `row_id` active; `""` clears it. Unknown non-empty ids are rejected.
+export fn set_active(value: Table, row_id: String) -> Result<Table, String>:
+    if row_id != "" && !table::has_row(value, row_id):
+        Err("unknown row `{row_id}`")
+    else:
+        let updated = Table {
+            columns: value.columns,
+            rows: value.rows,
+            sort_key: value.sort_key,
+            sort_ascending: value.sort_ascending,
+            selection: value.selection,
+            active: row_id,
+        }
+        table::validate_table(updated)
+
+/// The active row id, or `""` when there is none.
+export fn active_row(value: Table) -> String:
+    value.active

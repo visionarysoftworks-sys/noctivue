@@ -1,0 +1,87 @@
+//! Selection and caret commands over a document's plain text.
+//!
+//! Offsets are half-open character offsets in `0..=length`. A selection is
+//! `selection_start..selection_end`; the caret is its active edge. `set_selection`
+//! places the caret at the end of the range, `move_caret` collapses the
+//! selection, and both drop any pending marks. Setting a selection never
+//! silently repairs an invalid range: it fails with a specific message.
+//!
+//! Line queries reuse `gui_text_area`'s line model over the plain text.
+
+import document
+import chars
+import gui_text_area::lines as area_lines
+
+/// Whether a non-collapsed selection is active.
+export fn has_selection(value: document::Document) -> Bool:
+    value.selection_start != value.selection_end
+
+/// Select `[start, end)` and place the caret at `end`. Pending marks are
+/// dropped, and the resulting document is validated.
+export fn set_selection(value: document::Document, start: Int, end: Int) -> Result<document::Document, String>:
+    let length = document::document_length(value)
+    if start < 0:
+        Err("selection start must not be negative")
+    else:
+        if end < start:
+            Err("selection end must not precede its start")
+        else:
+            if end > length:
+                Err("selection end must not exceed the document text")
+            else:
+                let cleaned = document::remove_carrier(value)
+                let next = document::Document {
+                    paragraphs: cleaned.paragraphs,
+                    caret: end,
+                    selection_start: start,
+                    selection_end: end,
+                }
+                document::validate_document(next)
+
+/// Collapse the selection and move the caret to `offset`.
+export fn move_caret(value: document::Document, offset: Int) -> Result<document::Document, String>:
+    let length = document::document_length(value)
+    if offset < 0 || offset > length:
+        Err("caret offset {offset} is outside 0..{length}")
+    else:
+        set_selection(value, offset, offset)
+
+/// Select the whole document with the caret at the end.
+export fn select_all(value: document::Document) -> Result<document::Document, String>:
+    let length = document::document_length(value)
+    set_selection(value, 0, length)
+
+/// The plain text of `[start, end)`, across paragraph breaks. Bounds are
+/// validated; a bad range is a named error, never a clamp.
+export fn plain_text_range(value: document::Document, start: Int, end: Int) -> Result<String, String>:
+    let length = document::document_length(value)
+    if start < 0:
+        Err("range start must not be negative")
+    else:
+        if end < start:
+            Err("range end must not precede its start")
+        else:
+            if end > length:
+                Err("range end must not exceed the document text")
+            else:
+                let text = document::plain_text(value)
+                chars::chars_slice(text, start, end)
+
+/// Zero-based line (paragraph) containing `offset`. The offset is clamped into
+/// the document, so a viewport may probe past its end.
+export fn line_of_offset(value: document::Document, offset: Int) -> Int:
+    area_lines::line_index_of(document::plain_text(value), offset)
+
+/// Number of lines (paragraphs) in the document.
+export fn document_line_count(value: document::Document) -> Int:
+    area_lines::line_count(document::plain_text(value))
+
+/// Zero-based line containing the caret.
+export fn caret_line(value: document::Document) -> Int:
+    line_of_offset(value, value.caret)
+
+/// Zero-based column of the caret inside its line.
+export fn caret_column(value: document::Document) -> Int:
+    let text = document::plain_text(value)
+    let line = line_of_offset(value, value.caret)
+    value.caret - area_lines::line_start(text, line)

@@ -1,0 +1,72 @@
+//! Accessible and developer-facing text for chart data.
+//!
+//! Summaries are deterministic: series order is stored order, numbers are
+//! printed plainly, and singular/plural wording is explicit so assistive
+//! technology gets grammatical text. The accessible summary is the name of
+//! the chart's image node (see `a11y`).
+
+import model
+
+fn points_word(count: Int) -> String:
+    if count == 1:
+        "1 point"
+    else:
+        "{count} points"
+
+fn series_word(count: Int) -> String:
+    if count == 1:
+        "1 series"
+    else:
+        "{count} series"
+
+fn int_text(value: Option<Int>) -> String:
+    match value:
+        Some(number): "{number}"
+        None: "?"
+
+/// Per-series accessible text: name, point count, minimum, maximum and last
+/// value. A hand-built empty series reads `name: no points`.
+export fn series_summary(value: model::DataSeries) -> String:
+    let count = value.points.length
+    if count == 0:
+        "{value.name}: no points"
+    else:
+        let word = points_word(count)
+        let low = int_text(model::min_y(value))
+        let high = int_text(model::max_y(value))
+        let last = int_text(model::last_y(value))
+        "{value.name}: {word}, min {low}, max {high}, last {last}"
+
+/// Accessible summary of the whole set: series count plus one clause per
+/// series, joined with `; `. This is the text used as the chart image's
+/// accessible name.
+export fn data_summary(values: model::SeriesSet) -> String:
+    var body = ""
+    for item in values.series:
+        let clause = series_summary(item)
+        if body == "":
+            body = clause
+        else:
+            body = body + "; " + clause
+    let count = values.series.length
+    let word = series_word(count)
+    "Chart with {word}: {body}"
+
+/// Developer-facing one-line description: series count, total points, then
+/// each series name with its point count.
+export fn describe(values: model::SeriesSet) -> String:
+    var body = ""
+    for item in values.series:
+        let size = item.points.length
+        let part = "{item.name} [{size}]"
+        if body == "":
+            body = part
+        else:
+            body = body + ", " + part
+    let count = values.series.length
+    let total = model::total_points(values)
+    "{count} series, {total} points: {body}"
+
+/// A point as `(x, y)`.
+export fn describe_point(value: model::DataPoint) -> String:
+    "({value.x}, {value.y})"

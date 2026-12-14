@@ -1,0 +1,208 @@
+//! Structural edits that keep a table valid.
+//!
+//! Every function validates the input table first, rejects duplicate keys and
+//! ids, and returns a validated table. Row edits preserve the current sort by
+//! re-applying it; removing the sorted column clears the sort.
+
+import table
+import row
+import column
+import sorting
+
+// Re-apply the table's current sort after a row change. A table with no sort
+// key is simply validated.
+fn settle_rows(value: Table) -> Result<Table, String>:
+    if value.sort_key == "":
+        table::validate_table(value)
+    else:
+        let key = value.sort_key
+        let ascending = value.sort_ascending
+        sorting::sort_rows_with(value, key, ascending)
+
+/// Append a row. The row must match the column count and have a fresh id; a
+/// sorted table is re-sorted with the same key and direction.
+export fn add_row(value: Table, entry: row::Row) -> Result<Table, String>:
+    match table::validate_table(value):
+        Err(e): Err(e)
+        Ok(_):
+            match row::validate_row(entry, table::column_count(value)):
+                Err(e): Err(e)
+                Ok(checked):
+                    if table::has_row(value, checked.id):
+                        Err("duplicate row id `{checked.id}`")
+                    else:
+                        let entries = list_append_builtin(value.rows, checked)
+                        let grown = Table {
+                            columns: value.columns,
+                            rows: entries,
+                            sort_key: value.sort_key,
+                            sort_ascending: value.sort_ascending,
+                            selection: value.selection,
+                            active: value.active,
+                        }
+                        settle_rows(grown)
+
+/// Remove a row by id. It also leaves the selection and clears the active row
+/// when it was active.
+export fn remove_row(value: Table, row_id: String) -> Result<Table, String>:
+    match table::validate_table(value):
+        Err(e): Err(e)
+        Ok(_):
+            if !table::has_row(value, row_id):
+                Err("unknown row `{row_id}`")
+            else:
+                var entries: [row::Row] = []
+                for entry in value.rows:
+                    if entry.id != row_id:
+                        entries = list_append_builtin(entries, entry)
+                let ids = table::without_id(value.selection, row_id)
+                var active = value.active
+                if active == row_id:
+                    active = ""
+                let reduced = Table {
+                    columns: value.columns,
+                    rows: entries,
+                    sort_key: value.sort_key,
+                    sort_ascending: value.sort_ascending,
+                    selection: ids,
+                    active: active,
+                }
+                table::validate_table(reduced)
+
+/// Replace the row with the same id. The replacement must match the column
+/// count; a sorted table is re-sorted.
+export fn replace_row(value: Table, entry: row::Row) -> Result<Table, String>:
+    match table::validate_table(value):
+        Err(e): Err(e)
+        Ok(_):
+            match row::validate_row(entry, table::column_count(value)):
+                Err(e): Err(e)
+                Ok(checked):
+                    let index = table::row_index(value, checked.id)
+                    if index < 0:
+                        Err("unknown row `{checked.id}`")
+                    else:
+                        var entries: [row::Row] = []
+                        var i = 0
+                        for existing in value.rows:
+                            if i == index:
+                                entries = list_append_builtin(entries, checked)
+                            else:
+                                entries = list_append_builtin(entries, existing)
+                            i = i + 1
+                        let updated = Table {
+                            columns: value.columns,
+                            rows: entries,
+                            sort_key: value.sort_key,
+                            sort_ascending: value.sort_ascending,
+                            selection: value.selection,
+                            active: value.active,
+                        }
+                        settle_rows(updated)
+
+/// Resize a column. The key must exist and the width must be positive.
+export fn resize_column(value: Table, key: String, width: Int) -> Result<Table, String>:
+    match table::validate_table(value):
+        Err(e): Err(e)
+        Ok(_):
+            if width <= 0:
+                Err("column `{key}` width must be positive")
+            else:
+                let index = table::column_index(value, key)
+                if index < 0:
+                    Err("unknown column `{key}`")
+                else:
+                    var columns: [column::Column] = []
+                    var i = 0
+                    for entry in value.columns:
+                        if i == index:
+                            let resized = column::Column {
+                                key: entry.key,
+                                title: entry.title,
+                                width: width,
+                                sortable: entry.sortable,
+                                align: entry.align,
+                            }
+                            columns = list_append_builtin(columns, resized)
+                        else:
+                            columns = list_append_builtin(columns, entry)
+                        i = i + 1
+                    let updated = Table {
+                        columns: columns,
+                        rows: value.rows,
+                        sort_key: value.sort_key,
+                        sort_ascending: value.sort_ascending,
+                        selection: value.selection,
+                        active: value.active,
+                    }
+                    table::validate_table(updated)
+
+/// Append a column. Every row gains one empty cell so the shape stays valid;
+/// the key must be fresh.
+export fn add_column(value: Table, entry: column::Column) -> Result<Table, String>:
+    match table::validate_table(value):
+        Err(e): Err(e)
+        Ok(_):
+            match column::validate_column(entry):
+                Err(e): Err(e)
+                Ok(checked):
+                    if table::has_column(value, checked.key):
+                        Err("duplicate column key `{checked.key}`")
+                    else:
+                        let columns = list_append_builtin(value.columns, checked)
+                        var entries: [row::Row] = []
+                        let blank: [String] = []
+                        for existing in value.rows:
+                            let cells = list_append_builtin(existing.cells, blank)
+                            let grown = row::Row { id: existing.id, cells: cells }
+                            entries = list_append_builtin(entries, grown)
+                        let updated = Table {
+                            columns: columns,
+                            rows: entries,
+                            sort_key: value.sort_key,
+                            sort_ascending: value.sort_ascending,
+                            selection: value.selection,
+                            active: value.active,
+                        }
+                        table::validate_table(updated)
+
+/// Remove a column by key, dropping its cell from every row. The sort is
+/// cleared when it named the removed column.
+export fn remove_column(value: Table, key: String) -> Result<Table, String>:
+    match table::validate_table(value):
+        Err(e): Err(e)
+        Ok(_):
+            let index = table::column_index(value, key)
+            if index < 0:
+                Err("unknown column `{key}`")
+            else:
+                var columns: [column::Column] = []
+                var i = 0
+                for entry in value.columns:
+                    if i != index:
+                        columns = list_append_builtin(columns, entry)
+                    i = i + 1
+                var entries: [row::Row] = []
+                for existing in value.rows:
+                    var cells: [[String]] = []
+                    var c = 0
+                    for entry in existing.cells:
+                        if c != index:
+                            cells = list_append_builtin(cells, entry)
+                        c = c + 1
+                    let reduced = row::Row { id: existing.id, cells: cells }
+                    entries = list_append_builtin(entries, reduced)
+                var sort_key = value.sort_key
+                var ascending = value.sort_ascending
+                if sort_key == key:
+                    sort_key = ""
+                    ascending = true
+                let updated = Table {
+                    columns: columns,
+                    rows: entries,
+                    sort_key: sort_key,
+                    sort_ascending: ascending,
+                    selection: value.selection,
+                    active: value.active,
+                }
+                table::validate_table(updated)

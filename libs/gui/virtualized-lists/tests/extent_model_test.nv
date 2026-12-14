@@ -1,0 +1,101 @@
+//! Extent models: uniform and variable offsets, checked prefix sums, lookup.
+
+import gui_layout_constraints::arithmetic
+import extent_model
+
+fn expect_model(result: Result<extent_model::ExtentModel, String>) -> extent_model::ExtentModel:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected model: {e}")
+
+fn expect_int(result: Result<Int, String>) -> Int:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected int: {e}")
+
+fn expect_error(result: Result<Int, String>) -> String:
+    match result:
+        Ok(_): panic("expected an error")
+        Err(e): e
+
+main():
+    // Uniform model: extent 20, gap 2, stride 22.
+    let uniform = expect_model(extent_model::extent_model(20, 2))
+    assert(extent_model::model_is_uniform(uniform), "uniform flag")
+    assert(extent_model::extent_describe(uniform) == "uniform(extent=20,gap=2)", "uniform describe")
+    assert(expect_int(extent_model::offset_of(uniform, 0)) == 0, "uniform offset 0")
+    assert(expect_int(extent_model::offset_of(uniform, 1)) == 22, "uniform offset 1")
+    assert(expect_int(extent_model::offset_of(uniform, 3)) == 66, "uniform offset 3")
+    assert(expect_int(extent_model::extent_at(uniform, 7)) == 20, "uniform extent is count-agnostic")
+    assert(expect_int(extent_model::content_extent(uniform, 3)) == 64, "uniform content 3")
+    assert(expect_int(extent_model::content_extent(uniform, 1)) == 20, "uniform content 1")
+    assert(expect_int(extent_model::content_extent(uniform, 0)) == 0, "uniform content 0")
+    assert(expect_int(extent_model::index_at_offset(uniform, 0)) == 0, "uniform index 0")
+    assert(expect_int(extent_model::index_at_offset(uniform, 19)) == 0, "uniform index inside item")
+    assert(expect_int(extent_model::index_at_offset(uniform, 20)) == 1, "uniform index at edge")
+    assert(expect_int(extent_model::index_at_offset(uniform, 21)) == 1, "uniform index in gap")
+    assert(expect_int(extent_model::index_at_offset(uniform, 43)) == 2, "uniform index later")
+    assert(expect_int(extent_model::first_index_at_or_after(uniform, 21)) == 1, "uniform first after ceil")
+    assert(expect_int(extent_model::first_index_at_or_after(uniform, 22)) == 1, "uniform first exact")
+    assert(expect_int(extent_model::first_index_at_or_after(uniform, 23)) == 2, "uniform first next")
+    assert(expect_int(extent_model::first_index_at_or_after(uniform, 45)) == 3, "uniform first far")
+
+    // Degenerate zero stride: everything sits at offset zero.
+    let flat = expect_model(extent_model::extent_model(0, 0))
+    assert(expect_int(extent_model::offset_of(flat, 5)) == 0, "flat offset")
+    assert(expect_int(extent_model::index_at_offset(flat, 5)) == 0, "flat index")
+    assert(expect_int(extent_model::first_index_at_or_after(flat, 5)) == 0, "flat first")
+    assert(expect_int(extent_model::content_extent(flat, 3)) == 0, "flat content")
+
+    // Variable model: extents 10, 20, 30 with gap 2.
+    // Offsets on the stride grid: 0, 12, 34, 66.
+    let variable = expect_model(extent_model::variable_extent_model([10, 20, 30], 2))
+    assert(!extent_model::model_is_uniform(variable), "variable flag")
+    assert(extent_model::extent_describe(variable) == "variable(count=3,gap=2,extents=[10,20,30])", "variable describe")
+    assert(expect_int(extent_model::offset_of(variable, 0)) == 0, "variable offset 0")
+    assert(expect_int(extent_model::offset_of(variable, 1)) == 12, "variable offset 1")
+    assert(expect_int(extent_model::offset_of(variable, 2)) == 34, "variable offset 2")
+    assert(expect_int(extent_model::offset_of(variable, 3)) == 66, "variable end offset")
+    assert(expect_int(extent_model::extent_at(variable, 2)) == 30, "variable extent 2")
+    assert(expect_int(extent_model::content_extent(variable, 3)) == 64, "variable content")
+    assert(expect_int(extent_model::index_at_offset(variable, 9)) == 0, "variable index item 0")
+    assert(expect_int(extent_model::index_at_offset(variable, 10)) == 1, "variable index at end edge")
+    assert(expect_int(extent_model::index_at_offset(variable, 31)) == 1, "variable index item 1")
+    assert(expect_int(extent_model::index_at_offset(variable, 32)) == 2, "variable index item 2")
+    assert(expect_int(extent_model::index_at_offset(variable, 64)) == 3, "variable index past end")
+    assert(expect_int(extent_model::index_at_offset(variable, 100)) == 3, "variable index far past")
+    assert(expect_int(extent_model::first_index_at_or_after(variable, 11)) == 1, "variable first gap")
+    assert(expect_int(extent_model::first_index_at_or_after(variable, 12)) == 1, "variable first exact")
+    assert(expect_int(extent_model::first_index_at_or_after(variable, 13)) == 2, "variable first next")
+    assert(expect_int(extent_model::first_index_at_or_after(variable, 65)) == 3, "variable first past")
+    assert(expect_int(extent_model::first_index_at_or_after(variable, 100)) == 3, "variable first clamped")
+
+    // Validation.
+    match extent_model::extent_model(0 - 1, 0):
+        Ok(_): panic("negative extent must fail")
+        Err(e): assert(e == "item extent must be non-negative", "negative extent error")
+    match extent_model::extent_model(1, 0 - 1):
+        Ok(_): panic("negative gap must fail")
+        Err(e): assert(e == "extent gap must be non-negative", "negative gap error")
+    match extent_model::variable_extent_model([1, 0 - 1], 0):
+        Ok(_): panic("negative per-item extent must fail")
+        Err(e): assert(e == "item extents must be non-negative", "negative item error")
+    let mixed = extent_model::ExtentModel { item_extent: 5, gap: 0, extents: [1] }
+    match extent_model::validate_extent_model(mixed):
+        Ok(_): panic("mixed model must fail")
+        Err(e): assert(e == "a variable extent model must use item extent 0", "mixed model error")
+
+    // Bounds.
+    assert(expect_error(extent_model::offset_of(uniform, 0 - 1)) == "item index must be non-negative", "negative offset index")
+    assert(expect_error(extent_model::offset_of(variable, 4)) == "item index is outside the extent model", "variable index bound")
+    assert(expect_error(extent_model::extent_at(variable, 3)) == "item index is outside the extent model", "variable extent bound")
+    assert(expect_error(extent_model::content_extent(variable, 2)) == "item count must match the variable extent count", "variable content count")
+    assert(expect_error(extent_model::content_extent(uniform, 0 - 1)) == "item count must be non-negative", "negative count")
+    assert(expect_error(extent_model::index_at_offset(uniform, 0 - 1)) == "offset must be non-negative", "negative position")
+
+    // Overflow is reported, never wrapped.
+    let maximum = arithmetic::max_int()
+    let huge = expect_model(extent_model::variable_extent_model([maximum, 1], 0))
+    assert(expect_error(extent_model::offset_of(huge, 2)) == "integer addition overflow", "variable prefix overflow")
+    let wide = expect_model(extent_model::extent_model(maximum, 0))
+    assert(expect_error(extent_model::offset_of(wide, 2)) == "integer multiplication overflow", "uniform multiply overflow")

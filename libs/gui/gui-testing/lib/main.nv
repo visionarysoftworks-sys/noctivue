@@ -1,0 +1,21 @@
+//! `gui-testing` 0.0.1 public surface.
+//!
+//! One import exposes the headless drivers and assertions:
+//! `clock` (deterministic time), `harness` (arena + events + log),
+//! `snapshot` (stable arena summaries), `projection` (arena to accessibility
+//! tree), `expectations` (widget/property/role expectations),
+//! `a11y_assertions` (tree assertions), `conformance` (adapter capability
+//! checks), and `layout_assertions` (viewport and geometry checks).
+//!
+//! Everything is deterministic: no wall clock, no sleeps, no hidden state.
+
+import clock
+import harness
+import snapshot
+import projection
+import expectations
+import a11y_assertions
+import conformance
+import layout_assertions
+
+export *

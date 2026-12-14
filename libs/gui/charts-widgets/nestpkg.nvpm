@@ -1,0 +1,11 @@
+package:
+    name: gui_charts_widgets
+    version: 0.0.1
+    description: Data-series model, axes, legends, accessible data summaries, and deterministic plot geometry for the Noctivue GUI feature libraries; no renderer assumptions.
+    license: MIT
+    x-repository: https://github.com/visionarysoftworks-sys/noctivue
+dependencies:
+    gui_widget_core: =0.0.2
+    gui_layout_constraints: =0.0.1
+    gui_theme_engine: =0.0.1
+    gui_accessibility_tree: =0.0.2
