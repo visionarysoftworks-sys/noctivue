@@ -354,7 +354,26 @@ fn validate_freestanding_module(module: &NirModule) -> Result<(), CompileError> 
         return Err(unsupported("aggregate or user-defined types".to_string()));
     }
 
-    let scalar_type = |ty: &Ty| matches!(ty, Ty::Int | Ty::Bool | Ty::Unit);
+    let scalar_type = |ty: &Ty| {
+        matches!(
+            ty,
+            Ty::Int
+                | Ty::UInt
+                | Ty::Int8
+                | Ty::UInt8
+                | Ty::Int16
+                | Ty::UInt16
+                | Ty::Int32
+                | Ty::UInt32
+                | Ty::Float
+                | Ty::Float32
+                | Ty::Bool
+                | Ty::Char
+                | Ty::String
+                | Ty::Unit
+                | Ty::Pointer(_, _)
+        )
+    };
     if module.functions.is_empty()
         || !module
             .functions
@@ -405,6 +424,7 @@ fn validate_freestanding_module(module: &NirModule) -> Result<(), CompileError> 
                                 (value, &ty.inner),
                                 (ConstValue::Int(_), Ty::Int)
                                     | (ConstValue::Bool(_), Ty::Bool)
+                                    | (ConstValue::Null, Ty::Pointer(_, _))
                                     | (ConstValue::Unit, Ty::Unit)
                             )
                     }
@@ -721,6 +741,7 @@ pub fn support_issue(module: &NirModule) -> Option<String> {
                         | Ty::Char
                         | Ty::String
                         | Ty::Unit
+                        | Ty::Pointer(_, _)
                         | Ty::Fn(_, _)
                         | Ty::Named(_, _)
                         | Ty::List(_)
@@ -907,6 +928,7 @@ fn collect_value_types(
                         ConstValue::Unit => Ty::Unit,
                         ConstValue::String(_) => Ty::String,
                         ConstValue::Char(_) => Ty::Char,
+                        ConstValue::Null => ty.inner.clone(),
                     };
                     let const_ty = match (value, &ty.inner) {
                         (ConstValue::Int(_), ty) if ty.is_integer() => ty.clone(),

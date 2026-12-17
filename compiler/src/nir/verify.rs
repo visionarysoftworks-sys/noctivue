@@ -244,6 +244,7 @@ fn declared_value_type(instruction: &Instr) -> Option<(ValueId, Ty)> {
                     ConstValue::Bool(_) => Ty::Bool,
                     ConstValue::Char(_) => Ty::Char,
                     ConstValue::String(_) => Ty::String,
+                    ConstValue::Null => Ty::Pointer(Box::new(Ty::Unknown), false),
                     ConstValue::Unit => Ty::Unit,
                 },
                 known => known.clone(),

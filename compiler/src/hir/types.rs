@@ -164,7 +164,7 @@ impl Ty {
             }
             (Ty::List(a), Ty::List(b)) => a.compatible_with(b),
             (Ty::Pointer(a, a_mut), Ty::Pointer(b, b_mut)) => {
-                a_mut == b_mut && a.compatible_with(b)
+                (a.is_unknown() || b.is_unknown() || a_mut == b_mut) && a.compatible_with(b)
             }
             (Ty::Tuple(a), Ty::Tuple(b)) => {
                 a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| x.compatible_with(y))

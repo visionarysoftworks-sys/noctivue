@@ -641,6 +641,7 @@ pub enum Literal {
     Bool(bool),
     Char(char),
     String(String),
+    Null,
 }
 
 // ── Types ─────────────────────────────────────────────────────────────────────

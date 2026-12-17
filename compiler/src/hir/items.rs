@@ -200,6 +200,7 @@ pub enum TypedLit {
     Bool(bool),
     Char(char),
     String(String),
+    Null,
 }
 
 // ── Expressions ──────────────────────────────────────────────────────────────
@@ -222,6 +223,8 @@ pub enum TypedExprKind {
     StringLit(String),
     /// `None` literal.
     None,
+    /// Nullable raw pointer literal.
+    Null,
     /// `Some(expr)` constructor.
     Some(Box<TypedExpr>),
     /// `Ok(expr)` constructor.

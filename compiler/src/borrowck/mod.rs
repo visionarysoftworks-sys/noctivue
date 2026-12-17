@@ -379,6 +379,7 @@ fn check_expr(
         | TypedExprKind::CharLit(_)
         | TypedExprKind::StringLit(_)
         | TypedExprKind::None
+        | TypedExprKind::Null
         | TypedExprKind::EnumVariant { .. }
         | TypedExprKind::Closure { .. } => {}
     }

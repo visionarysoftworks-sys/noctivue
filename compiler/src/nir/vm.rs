@@ -2515,6 +2515,7 @@ impl Vm {
             ConstValue::Bool(v) => Ok(VmValue::Bool(*v)),
             ConstValue::Char(c) => Ok(VmValue::Char(*c)),
             ConstValue::String(s) => Ok(VmValue::String(s.clone())),
+            ConstValue::Null => Ok(VmValue::Int(0)),
             ConstValue::Unit => Ok(VmValue::Unit),
         }
     }

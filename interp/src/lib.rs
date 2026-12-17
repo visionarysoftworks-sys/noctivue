@@ -3386,6 +3386,7 @@ impl Interpreter {
             TypedExprKind::BoolLit(b) => Ok(Value::Bool(*b)),
             TypedExprKind::CharLit(c) => Ok(Value::Char(*c)),
             TypedExprKind::StringLit(s) => Ok(Value::String(s.clone())),
+            TypedExprKind::Null => Ok(Value::Int(0)),
 
             // ── Option / Result constructors ──────────────────────────────
             TypedExprKind::None => Ok(Value::Option(None)),
@@ -4222,6 +4223,7 @@ impl Interpreter {
             (Value::Bool(v), TypedLit::Bool(l)) => v == l,
             (Value::Char(v), TypedLit::Char(l)) => v == l,
             (Value::String(v), TypedLit::String(l)) => v == l,
+            (Value::Int(0), TypedLit::Null) => true,
             _ => false,
         }
     }
@@ -4991,6 +4993,19 @@ mod tests {
         run_ok(
             "struct LayoutProbe:\n    tag: Int8\n    value: Float\n\nfn fail() -> Int:\n    panic(\"sizeof evaluated its argument\")\n    0\n\nfn main():\n    if sizeof(LayoutProbe { tag: 1, value: 2.0 }) != 16:\n        panic(\"wrong struct size\")\n    if alignof(LayoutProbe { tag: 1, value: 2.0 }) != 8:\n        panic(\"wrong struct alignment\")\n    if sizeof(fail()) != 8:\n        panic(\"sizeof evaluated its argument\")\n",
         );
+    }
+
+    #[test]
+    fn null_is_a_value_for_const_and_mut_raw_pointers() {
+        run_ok(
+            "fn is_const_null(value: *const Int) -> Bool:\n    value == null\n\nfn is_mut_null(value: *mut Int) -> Bool:\n    value == null\n\nfn main():\n    if is_const_null(null) == false:\n        panic(\"const null mismatch\")\n    if is_mut_null(null) == false:\n        panic(\"mut null mismatch\")\n    let pointer: *mut Int = null\n    match pointer:\n        null: \"matched-null\"\n        _: panic(\"null pattern did not match\")\n",
+        );
+    }
+
+    #[test]
+    fn null_does_not_typecheck_as_a_non_pointer() {
+        let (_, sink) = run_source("fn main():\n    let value: Int = null\n");
+        assert!(sink.has_errors(), "expected null type mismatch diagnostics");
     }
 
     fn session_module(source: &str) -> hir::Module {

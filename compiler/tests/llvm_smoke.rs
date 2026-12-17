@@ -59,6 +59,16 @@ fn emits_unicode_string_index_runtime_call() {
 }
 
 #[test]
+fn emits_null_raw_pointer_constants_as_llvm_null() {
+    let module = lower(
+        "fn is_null(value: *const Int) -> Bool:\n    value == null\n\nmain():\n    let result = is_null(null)\n",
+    );
+    let ir = emit_llvm_ir(&module, &BackendOptions::default()).expect("emit LLVM null pointer");
+    assert!(ir.contains("store ptr null"));
+    assert!(ir.contains("icmp eq ptr"));
+}
+
+#[test]
 fn lowers_char_interpolation_on_native_backends() {
     let module = lower(
         "fn describe(value: Char) -> String:\n    \"{value}\"\n\nmain():\n    let label = describe('λ')\n",

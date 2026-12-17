@@ -1714,6 +1714,7 @@ impl LoweringContext {
             TypedLit::Bool(v) => ConstValue::Bool(*v),
             TypedLit::Char(v) => ConstValue::Char(*v),
             TypedLit::String(v) => ConstValue::String(v.clone()),
+            TypedLit::Null => ConstValue::Null,
         }
     }
 
@@ -1770,6 +1771,16 @@ impl LoweringContext {
                 nir_block.add_instr(Instr::Const {
                     dst,
                     value: ConstValue::String(v.clone()),
+                    ty: NirTy::new(expr.ty.clone(), self.mode),
+                });
+                dst
+            }
+            TypedExprKind::Null => {
+                let dst = ValueId(self.next_local_index);
+                self.next_local_index += 1;
+                nir_block.add_instr(Instr::Const {
+                    dst,
+                    value: ConstValue::Null,
                     ty: NirTy::new(expr.ty.clone(), self.mode),
                 });
                 dst

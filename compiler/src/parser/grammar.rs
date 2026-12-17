@@ -1879,6 +1879,11 @@ impl<'a> Parser<'a> {
                 self.advance();
                 Some(Pattern::Literal(Literal::Bool(b), span))
             }
+            Token::Null => {
+                let span = self.current_span();
+                self.advance();
+                Some(Pattern::Literal(Literal::Null, span))
+            }
             _ => {
                 let span = self.current_span();
                 self.sink.emit(
@@ -2411,6 +2416,11 @@ impl<'a> Parser<'a> {
                 let span = self.current_span();
                 self.advance();
                 Some(Expr::Literal(Literal::Bool(b), span))
+            }
+            Token::Null => {
+                let span = self.current_span();
+                self.advance();
+                Some(Expr::Literal(Literal::Null, span))
             }
             Token::CharLit(c) => {
                 let span = self.current_span();

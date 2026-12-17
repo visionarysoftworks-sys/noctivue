@@ -104,6 +104,31 @@ fn sizeof_and_alignof_execute_in_nir_vm() {
 }
 
 #[test]
+fn null_pointer_comparisons_compile_and_execute_in_nir_vm() {
+    let source = "fn is_null(value: *mut Int) -> Bool:\n    value == null\n\nfn main() -> Int:\n    if is_null(null): 0 else: 1\n";
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(source, &mut sink);
+    let program = parser::parse(&tokens, &mut sink);
+    let program = resolver::resolve(program, &mut sink);
+    let module = typeck::typecheck(program, &mut sink);
+    assert!(!sink.has_errors(), "diagnostics: {:#?}", sink.diagnostics());
+    let mut vm = compiler::nir::vm::Vm::new(compiler::nir::lowering::lower(module));
+    assert!(matches!(
+        vm.run().expect("execute null pointer comparison"),
+        compiler::nir::vm::VmValue::Int(0)
+    ));
+}
+
+#[test]
+fn null_pointer_comparison_lowers_to_native_code() {
+    compile_source_to_object(
+        "null-pointer",
+        "fn is_null(value: *const Int) -> Bool:\n    value == null\n\nmain():\n    let result = is_null(null)\n",
+        &BackendOptions::default(),
+    );
+}
+
+#[test]
 fn c_callback_function_pointer_lowers_to_cranelift_object() {
     compile_source_to_object(
         "c-callback",

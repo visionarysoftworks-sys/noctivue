@@ -196,6 +196,9 @@ fn unwrap_export(mut item: Item) -> Item {
 
 fn coerce_numeric_literal(expr: &mut TypedExpr, expected: &Ty) {
     match &mut expr.kind {
+        TypedExprKind::Null if expected.is_raw_ptr() => {
+            expr.ty = expected.clone();
+        }
         TypedExprKind::IntLit(value) => {
             if let Some(width) = expected.integer_width() {
                 let fits = if expected.is_signed_integer() {
@@ -1727,13 +1730,21 @@ impl<'s> TypeChecker<'s> {
                     TypedPattern::Ident(name.clone())
                 }
             }
-            ast::Pattern::Literal(lit, _) => {
+            ast::Pattern::Literal(lit, span) => {
+                if matches!(lit, ast::Literal::Null) && !scrutinee_ty.is_raw_ptr() {
+                    self.sink.emit(
+                        Diagnostic::error("`null` pattern requires a raw pointer scrutinee")
+                            .with_span(span.clone(), "null only matches raw pointers")
+                            .with_code("E0200"),
+                    );
+                }
                 let tl = match lit {
                     ast::Literal::Int(v) => TypedLit::Int(*v),
                     ast::Literal::Float(v) => TypedLit::Float(*v),
                     ast::Literal::Bool(v) => TypedLit::Bool(*v),
                     ast::Literal::Char(v) => TypedLit::Char(*v),
                     ast::Literal::String(v) => TypedLit::String(v.clone()),
+                    ast::Literal::Null => TypedLit::Null,
                 };
                 TypedPattern::Literal(tl)
             }
@@ -2236,6 +2247,11 @@ impl<'s> TypeChecker<'s> {
                 kind: TypedExprKind::StringLit(v.clone()),
                 span: span.clone(),
             },
+            ast::Literal::Null => TypedExpr {
+                ty: Ty::Pointer(Box::new(Ty::Unknown), false),
+                kind: TypedExprKind::Null,
+                span: span.clone(),
+            },
         }
     }
 
@@ -2655,6 +2671,10 @@ impl<'s> TypeChecker<'s> {
         } else if left.ty.is_float() && right.ty.is_float() {
             coerce_numeric_literal(&mut left, &right.ty);
             coerce_numeric_literal(&mut right, &left.ty);
+        } else if left.ty.is_raw_ptr() {
+            coerce_numeric_literal(&mut right, &left.ty);
+        } else if right.ty.is_raw_ptr() {
+            coerce_numeric_literal(&mut left, &right.ty);
         }
 
         let result_ty = match &bo.op {

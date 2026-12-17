@@ -1063,6 +1063,7 @@ fn keyword_or_ident(s: &str) -> Token {
         "loop" => Token::Loop,
         "match" => Token::Match,
         "mod" => Token::Mod,
+        "null" => Token::Null,
         "return" => Token::Return,
         "true" => Token::BoolLit(true),
         "use" => Token::Use,

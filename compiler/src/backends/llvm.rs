@@ -915,6 +915,7 @@ impl<'a> FunctionEmitter<'a> {
             }
             ConstValue::Bool(value) => self.store(dst, "i8", if *value { "1" } else { "0" }),
             ConstValue::Char(value) => self.store(dst, "i32", &(*value as u32).to_string()),
+            ConstValue::Null => self.store(dst, "ptr", "null"),
             ConstValue::Unit => self.store(dst, "i8", "0"),
             ConstValue::String(value) => {
                 let global = format!("@noct_str_{}_{}", self.function.id.0, dst.0);
@@ -2085,6 +2086,7 @@ fn collect_value_types(function: &NirFunction) -> Result<HashMap<ValueId, Ty>, B
                         ConstValue::Bool(_) => Ty::Bool,
                         ConstValue::Char(_) => Ty::Char,
                         ConstValue::String(_) => Ty::String,
+                        ConstValue::Null => ty.inner.clone(),
                         ConstValue::Unit => Ty::Unit,
                     };
                     let const_ty = match (value, &ty.inner) {
@@ -2702,6 +2704,7 @@ fn llvm_ty(ty: &Ty) -> Result<&'static str, BackendError> {
         | Ty::Tuple(_)
         | Ty::Option(_)
         | Ty::Result(_, _) => Ok("i64"),
+        Ty::Pointer(_, _) => Ok("ptr"),
         Ty::Named(name, args)
             if (name == "Ptr" && args.len() == 1)
                 || (name == "CFunction" && matches!(args.as_slice(), [Ty::Fn(_, _)])) =>

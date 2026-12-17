@@ -502,6 +502,7 @@ pub enum ConstValue {
     Bool(bool),
     Char(char),
     String(String),
+    Null,
     Unit,
 }
 
@@ -817,6 +818,7 @@ impl fmt::Display for ConstValue {
             ConstValue::Bool(v) => write!(f, "{}", v),
             ConstValue::Char(c) => write!(f, "'{}'", c),
             ConstValue::String(s) => write!(f, "\"{}\"", s.escape_default()),
+            ConstValue::Null => write!(f, "null"),
             ConstValue::Unit => write!(f, "()"),
         }
     }

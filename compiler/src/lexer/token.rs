@@ -59,6 +59,7 @@ pub enum Token {
     Loop,
     Match,
     Mod,
+    Null,
     Return,
     True,
     Use,

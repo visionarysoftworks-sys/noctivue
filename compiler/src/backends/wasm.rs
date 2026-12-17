@@ -593,6 +593,9 @@ fn wasm_val_type(ty: &Ty) -> Result<ValType, BackendError> {
         Ty::Int | Ty::UInt => Ok(ValType::I64),
         Ty::Float32 => Ok(ValType::F32),
         Ty::Float => Ok(ValType::F64),
+        Ty::Pointer(_, _) => Err(wasm_error(format!(
+            "native pointer type `{ty}` is not a WASM linear-memory handle"
+        ))),
         Ty::Named(name, _) if name == "Ptr" || name == "CFunction" => Err(wasm_error(format!(
             "native pointer or function type `{ty}` is not a WASM linear-memory handle"
         ))),
@@ -2322,6 +2325,7 @@ fn collect_value_types(function: &NirFunction) -> Result<HashMap<ValueId, Ty>, B
                         ConstValue::Char(_) => Ty::Char,
                         ConstValue::Unit => Ty::Unit,
                         ConstValue::String(_) => Ty::String,
+                        ConstValue::Null => ty.inner.clone(),
                     };
                     let ty = match (value, &ty.inner) {
                         (ConstValue::Int(_), ty) if ty.is_integer() => ty.clone(),
