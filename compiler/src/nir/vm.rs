@@ -4,7 +4,7 @@
 //! identical observable behavior to the M0 tree-walking interpreter.
 
 use crate::http_wire::{self, WireError};
-use crate::nir::instr::{CmpOp, ConstValue, Instr};
+use crate::nir::instr::{BitwiseOp, CmpOp, ConstValue, Instr};
 use crate::nir::module::NirModule;
 use crate::nir::types::{BlockId, FuncId, NirTy, ValueId};
 use std::cell::RefCell;
@@ -77,6 +77,17 @@ fn normalize_numeric(value: VmValue, ty: &NirTy) -> VmValue {
         }
         (VmValue::Float(value), crate::hir::Ty::Float32) => VmValue::Float((value as f32) as f64),
         (value, _) => value,
+    }
+}
+
+fn normalize_bitwise(value: i128, ty: &NirTy) -> VmValue {
+    let width = ty.inner.integer_width().unwrap_or(64) as u32;
+    let modulus = 1u128 << width;
+    let wrapped = (value as u128) & (modulus - 1);
+    if ty.inner.is_signed_integer() && wrapped >= modulus / 2 {
+        VmValue::Int(wrapped as i128 - modulus as i128)
+    } else {
+        VmValue::Int(wrapped as i128)
     }
 }
 
@@ -449,6 +460,17 @@ static VM_TIME_EPOCH: LazyLock<std::time::Instant> = LazyLock::new(std::time::In
 /// Millis since `VM_TIME_EPOCH` (u64 range, fits `Int`).
 fn vm_mono_ms() -> i128 {
     VM_TIME_EPOCH.elapsed().as_millis() as i128
+}
+
+/// Wall-clock millis since the Unix epoch (1970-01-01T00:00:00Z).
+/// NOT monotonic: NTP steps and manual clock changes can move it
+/// backward. Mirrors `interp/src/lib.rs::unix_ms` exactly, including
+/// the pre-epoch (negative) case.
+fn vm_unix_ms() -> i128 {
+    match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+        Ok(d) => d.as_millis() as i128,
+        Err(e) => -(e.duration().as_millis() as i128),
+    }
 }
 
 /// SplitMix64 step (byte-identical to the interpreter's
@@ -1054,6 +1076,66 @@ impl Vm {
                 let result = self.not_value(a)?;
                 frame.locals[dst.0 as usize] = result;
             }
+            Instr::BitNot { dst, src, ty } => {
+                let VmValue::Int(value) = self.get_value(frame, *src)? else {
+                    return Err(VmError::TypeMismatch(
+                        "bitwise `~` requires an integer".to_string(),
+                    ));
+                };
+                frame.locals[dst.0 as usize] = normalize_bitwise(!value, ty);
+            }
+            Instr::Bitwise {
+                dst,
+                op,
+                lhs,
+                rhs,
+                ty,
+            } => {
+                let (VmValue::Int(left), VmValue::Int(right)) = (
+                    self.get_value(frame, *lhs)?,
+                    self.get_value(frame, *rhs)?,
+                ) else {
+                    return Err(VmError::TypeMismatch(
+                        "bitwise operators require integer operands".to_string(),
+                    ));
+                };
+                let width = ty.inner.integer_width().unwrap_or(64) as u32;
+                let shift = (right as u32) & (width - 1);
+                let result = match op {
+                    BitwiseOp::And => left & right,
+                    BitwiseOp::Or => left | right,
+                    BitwiseOp::Xor => left ^ right,
+                    BitwiseOp::Shl => left.wrapping_shl(shift),
+                    BitwiseOp::Shr if ty.inner.is_signed_integer() => left >> shift,
+                    BitwiseOp::Shr => ((left as u128) >> shift) as i128,
+                };
+                frame.locals[dst.0 as usize] = normalize_bitwise(result, ty);
+            }
+            Instr::Cast {
+                dst,
+                src,
+                from_ty: _,
+                to_ty,
+            } => {
+                let value = self.get_value(frame, *src)?;
+                let result = match (value, &to_ty.inner) {
+                    (VmValue::Pointer(address), ty) if ty.is_integer() => {
+                        VmValue::Int(address as i128)
+                    }
+                    (VmValue::Int(value), crate::hir::Ty::Pointer(_, _)) => {
+                        VmValue::Pointer(value as usize)
+                    }
+                    (VmValue::Pointer(address), crate::hir::Ty::Pointer(_, _)) => {
+                        VmValue::Pointer(address)
+                    }
+                    _ => {
+                        return Err(VmError::TypeMismatch(
+                            "unsupported pointer/integer cast".to_string(),
+                        ))
+                    }
+                };
+                frame.locals[dst.0 as usize] = normalize_numeric(result, to_ty);
+            }
             Instr::Const { dst, value, ty } => {
                 frame.locals[dst.0 as usize] = normalize_numeric(self.const_to_value(value)?, ty);
             }
@@ -1296,6 +1378,12 @@ impl Vm {
                 let obj_val = self.get_value(frame, *obj)?;
                 let result = if let VmValue::Struct { fields, .. } = obj_val {
                     fields.get(field).cloned().unwrap_or(VmValue::Unit)
+                } else if let VmValue::Tuple(items) = obj_val {
+                    field
+                        .parse::<usize>()
+                        .ok()
+                        .and_then(|index| items.get(index).cloned())
+                        .unwrap_or(VmValue::Unit)
                 } else {
                     VmValue::Unit
                 };
@@ -1812,6 +1900,13 @@ impl Vm {
             // result; no wall-clock interpretation.
             Instr::TimeMonoMs { dst } => {
                 frame.locals[dst.0 as usize] = VmValue::Int(vm_mono_ms());
+            }
+            // Wall-clock millis since the Unix epoch. Deliberately NOT
+            // monotonic: NTP steps can move it backward, so nothing here
+            // clamps or orders reads. Same shape and support matrix as
+            // `TimeMonoMs` (native backends reject both loudly).
+            Instr::TimeUnixMs { dst } => {
+                frame.locals[dst.0 as usize] = VmValue::Int(vm_unix_ms());
             }
             // Phase 6/Wave 0 (ADR-021): explicit-seed RNG over the
             // handle registry — values, not ambient authority. Same

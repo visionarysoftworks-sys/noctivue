@@ -117,6 +117,18 @@ fn mono_ms() -> i128 {
     TIME_EPOCH.elapsed().as_millis() as i128
 }
 
+/// Wall-clock millis since the Unix epoch (1970-01-01T00:00:00Z), as
+/// `Int`. NOT monotonic: NTP steps and manual clock changes can move it
+/// backward, so it must never be used for durations (that is
+/// `mono_ms`). A system clock set before 1970 yields a negative value
+/// instead of panicking; the VM mirrors this exactly.
+fn unix_ms() -> i128 {
+    match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+        Ok(d) => d.as_millis() as i128,
+        Err(e) => -(e.duration().as_millis() as i128),
+    }
+}
+
 /// SplitMix64 step: `state` advances, the mixed output is returned.
 /// Chosen because sequential seeds diverge immediately (a plain LCG
 /// would hand consecutive seeds consecutive first draws).
@@ -343,6 +355,8 @@ pub enum Value {
     Weak(WeakValue),
     /// Managed mode: unowned reference to a heap-allocated value (traps if dangling).
     Unowned(UnownedValue),
+    /// Raw pointer used by the interpreter's reference/dereference operations.
+    Pointer(Arc<Mutex<Value>>),
 }
 
 fn normalize_fixed_numeric(value: Value, ty: &hir::Ty) -> Value {
@@ -367,6 +381,17 @@ fn normalize_fixed_numeric(value: Value, ty: &hir::Ty) -> Value {
         }
         (Value::Float(value), hir::Ty::Float32) => Value::Float((value as f32) as f64),
         (value, _) => value,
+    }
+}
+
+fn normalize_bitwise(value: i128, ty: &hir::Ty) -> Value {
+    let width = ty.integer_width().unwrap_or(64) as u32;
+    let modulus = 1u128 << width;
+    let wrapped = (value as u128) & (modulus - 1);
+    if ty.is_signed_integer() && wrapped >= modulus / 2 {
+        Value::Int(wrapped as i128 - modulus as i128)
+    } else {
+        Value::Int(wrapped as i128)
     }
 }
 
@@ -400,6 +425,7 @@ impl std::fmt::Display for Value {
             Value::Arc(arc) => write!(f, "<arc @{}>", arc.heap_id.0),
             Value::Weak(weak) => write!(f, "<weak @{:?}>", weak),
             Value::Unowned(unowned) => write!(f, "<unowned @{}>", unowned.heap_id.0),
+            Value::Pointer(pointer) => write!(f, "<pointer @{:p}>", Arc::as_ptr(pointer)),
         }
     }
 }
@@ -436,22 +462,28 @@ pub enum RuntimeError {
 #[derive(Debug, Clone)]
 pub struct ScopeStack {
     scopes: Vec<HashMap<String, Value>>,
+    pointer_cells: Vec<HashMap<String, Arc<Mutex<Value>>>>,
 }
 
 impl ScopeStack {
     fn new(root: HashMap<String, Value>) -> Self {
-        ScopeStack { scopes: vec![root] }
+        ScopeStack {
+            scopes: vec![root],
+            pointer_cells: vec![HashMap::new()],
+        }
     }
 
     /// Push a new (empty) scope.
     fn push(&mut self) {
         self.scopes.push(HashMap::new());
+        self.pointer_cells.push(HashMap::new());
     }
 
     /// Pop the innermost scope.
     fn pop(&mut self) {
         if self.scopes.len() > 1 {
             self.scopes.pop();
+            self.pointer_cells.pop();
         }
     }
 
@@ -472,12 +504,57 @@ impl ScopeStack {
         }
     }
 
+    fn address(&mut self, name: &str) -> Option<Arc<Mutex<Value>>> {
+        for index in (0..self.scopes.len()).rev() {
+            if let Some(value) = self.scopes[index].get(name).cloned() {
+                return Some(
+                    self.pointer_cells[index]
+                        .entry(name.to_string())
+                        .or_insert_with(|| Arc::new(Mutex::new(value)))
+                        .clone(),
+                );
+            }
+        }
+        None
+    }
+
+    fn pointer_from_address(&self, address: usize) -> Option<Arc<Mutex<Value>>> {
+        self.pointer_cells
+            .iter()
+            .flat_map(|scope| scope.values())
+            .find(|pointer| Arc::as_ptr(pointer) as usize == address)
+            .cloned()
+    }
+
+    fn assign_pointer(&mut self, pointer: &Arc<Mutex<Value>>, value: Value) {
+        for index in (0..self.pointer_cells.len()).rev() {
+            if let Some((name, _)) = self.pointer_cells[index]
+                .iter()
+                .find(|(_, cell)| Arc::ptr_eq(cell, pointer))
+            {
+                self.scopes[index].insert(name.clone(), value.clone());
+                *pointer
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = value;
+                return;
+            }
+        }
+        *pointer
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = value;
+    }
+
     /// Update an existing binding, walking up the scope stack.
     /// Returns `true` if found and updated, `false` if not found.
     fn assign(&mut self, name: &str, value: Value) -> bool {
-        for scope in self.scopes.iter_mut().rev() {
+        for (index, scope) in self.scopes.iter_mut().enumerate().rev() {
             if scope.contains_key(name) {
-                scope.insert(name.to_string(), value);
+                scope.insert(name.to_string(), value.clone());
+                if let Some(cell) = self.pointer_cells[index].get(name) {
+                    *cell
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = value;
+                }
                 return true;
             }
         }
@@ -1135,6 +1212,24 @@ impl Interpreter {
         for f in &module.functions {
             self.functions.insert(f.name.clone(), f.clone());
         }
+        {
+            let mut scope = ScopeStack::new(self.root_scope.clone());
+            for constant in &module.constants {
+                match self.eval_expr(&constant.value, &mut scope, sink) {
+                    Ok(value) => {
+                        self.root_scope.insert(constant.name.clone(), value.clone());
+                        scope.define(constant.name.clone(), value);
+                    }
+                    Err(error) => {
+                        sink.emit(
+                            Diagnostic::error(format!("invalid top-level const `{}`: {error:?}", constant.name))
+                                .with_code("E1002"),
+                        );
+                        return 1;
+                    }
+                }
+            }
+        }
 
         // ── 2. Find main ──────────────────────────────────────────────────
         if !self.functions.contains_key("main") {
@@ -1185,7 +1280,11 @@ impl Interpreter {
 
     /// Add type-checked declarations without resetting or executing earlier
     /// session state.
-    fn load_session_module(&mut self, module: &hir::Module) {
+    fn load_session_module(
+        &mut self,
+        module: &hir::Module,
+        sink: &mut DiagnosticSink,
+    ) {
         for s in &module.structs {
             self.structs.insert(s.name.clone(), s.clone());
         }
@@ -1210,6 +1309,13 @@ impl Interpreter {
                 }
             }
         }
+        let mut scope = ScopeStack::new(self.root_scope.clone());
+        for constant in &module.constants {
+            if let Ok(value) = self.eval_expr(&constant.value, &mut scope, sink) {
+                self.root_scope.insert(constant.name.clone(), value.clone());
+                scope.define(constant.name.clone(), value);
+            }
+        }
     }
 
     /// Execute one REPL entry. Interpreter-owned declarations, registries,
@@ -1230,7 +1336,7 @@ impl Interpreter {
         let previous_json = self.json_docs.borrow().clone();
         let previous_rng = self.rng.borrow().clone();
         self.db.borrow_mut().begin_session();
-        self.load_session_module(module);
+        self.load_session_module(module, sink);
         let mut code;
         let mut bindings = HashMap::new();
         if let Some(function) = self.functions.get(entry).cloned() {
@@ -1614,6 +1720,7 @@ impl Interpreter {
                 | "sleep_builtin"
                 | "task_cancel_builtin"
                 | "time_mono_ms_builtin"
+                | "time_unix_ms_builtin"
                 | "rng_seed_builtin"
                 | "rng_next_builtin"
                 // Phase 6.5 / UI-S0 (managed mode, ARC). These have
@@ -2797,6 +2904,19 @@ impl Interpreter {
                 }
                 Some(Ok(Value::Int(mono_ms())))
             }
+            // Wall-clock milliseconds since the Unix epoch. NOT
+            // monotonic: NTP steps and manual clock changes can move it
+            // backward, so callers must not derive durations from it
+            // (that is `time_mono_ms_builtin`). No date/timezone
+            // interpretation at this layer.
+            "time_unix_ms_builtin" => {
+                if !args.is_empty() {
+                    return Some(Err(RuntimeError::Panic(
+                        "time_unix_ms_builtin: expected no arguments".to_string(),
+                    )));
+                }
+                Some(Ok(Value::Int(unix_ms())))
+            }
             // Phase 6/Wave 0 (ADR-021): explicit-seed RNG over the
             // handle registry above. Values, not ambient authority:
             // the caller threads the `Rng` handle; same seed replays
@@ -3235,6 +3355,18 @@ impl Interpreter {
                 }
                 self.eval_assign(object, list, scope, sink)
             }
+            TypedExprKind::UnaryOp {
+                op: UnaryOp::Deref,
+                operand,
+            } => match self.eval_expr(operand, scope, sink)? {
+                Value::Pointer(pointer) => {
+                    scope.assign_pointer(&pointer, value);
+                    Ok(())
+                }
+                _ => Err(RuntimeError::Panic(
+                    "assignment through dereference requires a raw pointer".to_string(),
+                )),
+            },
             _ => Ok(()), // silently ignore other assignment targets
         }
     }
@@ -3288,6 +3420,35 @@ impl Interpreter {
 
             // ── Function call ─────────────────────────────────────────────
             TypedExprKind::Call { callee, args } => {
+                if let TypedExprKind::Member { object, field } = &callee.kind {
+                    if field == "push" && args.len() == 1 && matches!(&object.ty, hir::Ty::List(_))
+                    {
+                        let receiver = self.eval_expr(object, scope, sink)?;
+                        let value = self.eval_expr(&args[0], scope, sink)?;
+                        let name = match &object.kind {
+                            TypedExprKind::Ident(name) => name,
+                            _ => {
+                                return Err(RuntimeError::Panic(
+                                    "list.push target is not a mutable local binding".to_string(),
+                                ))
+                            }
+                        };
+                        let mut items = match receiver {
+                            Value::List(items) => items,
+                            other => {
+                                return Err(RuntimeError::Panic(format!(
+                                    "list.push expected a list, found {other}"
+                                )))
+                            }
+                        };
+                        items.push(value);
+                        if !scope.assign(name, Value::List(items)) {
+                            return Err(RuntimeError::Undefined(name.clone()));
+                        }
+                        return Ok(Value::Unit);
+                    }
+                }
+
                 // Evaluate arguments first
                 let mut arg_vals = Vec::with_capacity(args.len());
                 for a in args {
@@ -3352,6 +3513,12 @@ impl Interpreter {
                         Value::Bool(b) => Ok(Value::Bool(!b)),
                         _ => Err(RuntimeError::Panic("unary `!` requires Bool".to_string())),
                     },
+                    UnaryOp::BitNot => match v {
+                        Value::Int(value) => Ok(normalize_bitwise(!value, &expr.ty)),
+                        _ => Err(RuntimeError::Panic(
+                            "bitwise `~` requires an integer".to_string(),
+                        )),
+                    },
                     // Phase 5/M4: `await` joins a spawned task by its
                     // opaque handle id. Handles are `Int` — but so are
                     // plain integers, so a wrong-but-Int operand fails
@@ -3366,6 +3533,60 @@ impl Interpreter {
                             "await requires a task handle (call a `task` to get one)".to_string(),
                         )),
                     },
+                    UnaryOp::AddressOf | UnaryOp::AddressOfMut | UnaryOp::Deref => match op {
+                        UnaryOp::AddressOf | UnaryOp::AddressOfMut => {
+                            let TypedExprKind::Ident(name) = &operand.kind else {
+                                return Err(RuntimeError::Panic(
+                                    "address-of requires a local variable".to_string(),
+                                ));
+                            };
+                            let pointer = scope
+                                .address(name)
+                                .ok_or_else(|| RuntimeError::Undefined(name.clone()))?;
+                            Ok(Value::Pointer(pointer))
+                        }
+                        UnaryOp::Deref => match v {
+                            Value::Pointer(pointer) => Ok(pointer
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .clone()),
+                            _ => Err(RuntimeError::Panic(
+                                "dereference requires a raw pointer".to_string(),
+                            )),
+                        },
+                        _ => unreachable!(),
+                    },
+                }
+            }
+
+            TypedExprKind::Cast(operand) => {
+                let value = self.eval_expr(operand, scope, sink)?;
+                match (value, &operand.ty, &expr.ty) {
+                    (Value::Pointer(pointer), _, ty) if ty.is_integer() => {
+                        Ok(Value::Int(Arc::as_ptr(&pointer) as usize as i128))
+                    }
+                    (Value::Int(address), _, compiler::hir::Ty::Pointer(_, _)) => {
+                        let address = usize::try_from(address).map_err(|_| {
+                            RuntimeError::Panic(
+                                "integer pointer cast requires a non-negative address".to_string(),
+                            )
+                        })?;
+                        scope
+                            .pointer_from_address(address)
+                            .map(Value::Pointer)
+                            .ok_or_else(|| {
+                                RuntimeError::Panic(
+                                    "integer does not identify a live interpreter pointer"
+                                        .to_string(),
+                                )
+                            })
+                    }
+                    (Value::Pointer(pointer), _, compiler::hir::Ty::Pointer(_, _)) => {
+                        Ok(Value::Pointer(pointer))
+                    }
+                    _ => Err(RuntimeError::Panic(
+                        "unsupported pointer/integer cast".to_string(),
+                    )),
                 }
             }
 
@@ -3679,6 +3900,29 @@ impl Interpreter {
                 }
                 _ => Err(RuntimeError::Panic("%: type mismatch".to_string())),
             },
+            BinOp::BitAnd
+            | BinOp::BitOr
+            | BinOp::BitXor
+            | BinOp::Shl
+            | BinOp::Shr => {
+                let (Value::Int(left_value), Value::Int(right_value)) = (lv, rv) else {
+                    return Err(RuntimeError::Panic(
+                        "bitwise operators require integer operands".to_string(),
+                    ));
+                };
+                let width = left.ty.integer_width().unwrap_or(64) as u32;
+                let shift = (right_value as u32) & (width - 1);
+                let result = match op {
+                    BinOp::BitAnd => left_value & right_value,
+                    BinOp::BitOr => left_value | right_value,
+                    BinOp::BitXor => left_value ^ right_value,
+                    BinOp::Shl => left_value.wrapping_shl(shift),
+                    BinOp::Shr if left.ty.is_signed_integer() => left_value >> shift,
+                    BinOp::Shr => ((left_value as u128) >> shift) as i128,
+                    _ => unreachable!(),
+                };
+                Ok(normalize_bitwise(result, &left.ty))
+            }
 
             // ── Comparison ────────────────────────────────────────────────
             BinOp::Eq => Ok(Value::Bool(self.values_equal(&lv, &rv))),
@@ -3798,7 +4042,11 @@ impl Interpreter {
                 "filter" => Ok(Value::Fn("__list_filter__".to_string())), // Placeholder - needs closure support
                 "map" => Ok(Value::Fn("__list_map__".to_string())), // Placeholder - needs closure support
                 "sort" => Ok(Value::Fn("__list_sort__".to_string())), // Placeholder - needs closure support
-                _ => Err(RuntimeError::Undefined(format!("[..].{field}"))),
+                index => field
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|position| items.get(position).cloned())
+                    .ok_or_else(|| RuntimeError::Undefined(format!("[..].{index}"))),
             },
             Value::String(s) => match field {
                 "len" | "length" => Ok(Value::Int(s.len() as i128)),
@@ -4043,8 +4291,8 @@ fn serialize_value(value: &Value) -> std::result::Result<String, String> {
         Value::Fn(_) | Value::Closure { .. } => {
             return Err("cannot serialize function value to JSON".to_string());
         }
-        Value::Arc(_) | Value::Weak(_) | Value::Unowned(_) => {
-            return Err("cannot serialize managed reference to JSON".to_string());
+        Value::Arc(_) | Value::Weak(_) | Value::Unowned(_) | Value::Pointer(_) => {
+            return Err("cannot serialize reference value to JSON".to_string());
         }
     };
     Ok(s)

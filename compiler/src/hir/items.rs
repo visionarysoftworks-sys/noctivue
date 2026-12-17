@@ -15,6 +15,7 @@ pub struct Module {
     pub structs: Vec<Struct>,
     pub enums: Vec<Enum>,
     pub traits: Vec<Trait>,
+    pub constants: Vec<Const>,
     pub functions: Vec<Function>,
 }
 
@@ -24,6 +25,7 @@ impl Module {
             structs: Vec::new(),
             enums: Vec::new(),
             traits: Vec::new(),
+            constants: Vec::new(),
             functions: Vec::new(),
         }
     }
@@ -51,6 +53,13 @@ pub struct Trait {
     pub name: String,
     /// `(method_name, (params, return_ty))` pairs.
     pub methods: Vec<(String, (Vec<Ty>, Ty))>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Const {
+    pub name: String,
+    pub ty: Ty,
+    pub value: TypedExpr,
 }
 
 // ── Functions ─────────────────────────────────────────────────────────────────
@@ -234,6 +243,7 @@ pub enum TypedExprKind {
         op: crate::ast::UnaryOp,
         operand: Box<TypedExpr>,
     },
+    Cast(Box<TypedExpr>),
     Member {
         object: Box<TypedExpr>,
         field: String,

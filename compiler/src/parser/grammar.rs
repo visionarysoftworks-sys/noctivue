@@ -2209,7 +2209,24 @@ impl<'a> Parser<'a> {
                 // Member access: `expr.field`
                 Token::Dot => {
                     self.advance();
-                    let field = self.parse_ident()?;
+                    let field = match self.peek().clone() {
+                        Token::Ident(name) => {
+                            self.advance();
+                            name
+                        }
+                        Token::IntLit(index) => {
+                            self.advance();
+                            index.to_string()
+                        }
+                        _ => {
+                            self.sink.emit(
+                                Diagnostic::error("expected identifier or tuple index after `.`")
+                                    .with_span(self.current_span(), "here")
+                                    .with_code("E0108"),
+                            );
+                            return None;
+                        }
+                    };
                     let span = Span {
                         start: expr_span(&expr).start,
                         end: self.current_span().start,

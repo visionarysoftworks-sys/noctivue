@@ -28,7 +28,7 @@ use crate::ast::{
 use crate::diagnostics::{Diagnostic, DiagnosticSink, Span};
 use crate::hir;
 use crate::hir::items::{
-    Enum, Function, Module, Struct, Trait, TypedArm, TypedExpr, TypedExprKind, TypedInterpPart,
+    Const, Enum, Function, Module, Struct, Trait, TypedArm, TypedExpr, TypedExprKind, TypedInterpPart,
     TypedLit, TypedPattern, TypedStmt, TypedStmtKind,
 };
 use crate::hir::types::{Mode, Ty};
@@ -57,6 +57,8 @@ struct TypeChecker<'s> {
     trait_defs: HashMap<String, Vec<(String, (Vec<Ty>, Ty))>>,
     /// Maps top-level function names to their signature `Ty::Fn(params, ret)`.
     fn_sigs: HashMap<String, (Vec<Ty>, Ty)>,
+    /// Maps top-level constants to their resolved types.
+    const_types: HashMap<String, Ty>,
     /// Maps enum variant names to (enum_name, payload_tys) for payload-less variants.
     enum_variants: HashMap<String, (String, Vec<Ty>)>,
     /// Maps payload-bearing enum variant names to their constructor signatures.
@@ -260,6 +262,7 @@ impl<'s> TypeChecker<'s> {
             type_defs: HashMap::new(),
             trait_defs: HashMap::new(),
             fn_sigs: HashMap::new(),
+            const_types: HashMap::new(),
             enum_variants: HashMap::new(),
             enum_payload_variants: HashMap::new(),
             extern_functions: HashSet::new(),
@@ -687,6 +690,7 @@ impl<'s> TypeChecker<'s> {
         let mut structs: Vec<Struct> = Vec::new();
         let mut enums: Vec<Enum> = Vec::new();
         let mut traits: Vec<Trait> = Vec::new();
+        let mut constants: Vec<Const> = Vec::new();
 
         for item in &program.items {
             match item {
@@ -748,6 +752,17 @@ impl<'s> TypeChecker<'s> {
                     self.trait_defs
                         .insert(hir_trait.name.clone(), hir_trait.methods.clone());
                     traits.push(hir_trait);
+                }
+                Item::Const(c) => {
+                    let ty = self.lower_ty(&c.ty);
+                    let mut env = LocalEnv::new(&[], &Ty::Unit);
+                    let value = self.infer_expr(&c.value, &mut env);
+                    self.const_types.insert(c.name.clone(), ty.clone());
+                    constants.push(Const {
+                        name: c.name.clone(),
+                        ty,
+                        value,
+                    });
                 }
                 Item::Mod(_) => {
                     // For M0, modules are passed through without type-checking their contents.
@@ -867,6 +882,7 @@ impl<'s> TypeChecker<'s> {
             structs,
             enums,
             traits,
+            constants,
             functions,
         }
     }
@@ -1157,6 +1173,9 @@ impl<'s> TypeChecker<'s> {
         }
 
         let mut env = LocalEnv::new(&params, &return_ty);
+        for (name, ty) in &self.const_types {
+            env.bind(name.clone(), ty.clone());
+        }
 
         // Type-check the body.
         let typed_body = if f.extern_abi.is_some() {
@@ -1788,6 +1807,12 @@ impl<'s> TypeChecker<'s> {
                         kind: TypedExprKind::Ident(name.clone()),
                         span: span.clone(),
                     }
+                } else if let Some(ty) = self.const_types.get(name).cloned() {
+                    TypedExpr {
+                        ty,
+                        kind: TypedExprKind::Ident(name.clone()),
+                        span: span.clone(),
+                    }
                 } else if let Some((params, ret)) = self.fn_sigs.get(name).cloned() {
                     let signature = Ty::Fn(params, Box::new(ret));
                     let ty = if self.c_abi_functions.contains(name) {
@@ -2216,6 +2241,81 @@ impl<'s> TypeChecker<'s> {
 
     // ── Call inference ────────────────────────────────────────────────────────
 
+    fn bind_generic_type(bindings: &mut HashMap<String, Ty>, expected: &Ty, actual: &Ty) {
+        match (expected, actual) {
+            (Ty::Named(name, args), actual)
+                if args.is_empty() && !matches!(actual, Ty::Unknown | Ty::Error) =>
+            {
+                bindings.entry(name.clone()).or_insert_with(|| actual.clone());
+            }
+            (Ty::List(expected), Ty::List(actual))
+            | (Ty::Option(expected), Ty::Option(actual)) => {
+                Self::bind_generic_type(bindings, expected, actual);
+            }
+            (Ty::Pointer(expected, expected_mut), Ty::Pointer(actual, _))
+                if *expected_mut =>
+            {
+                Self::bind_generic_type(bindings, expected, actual);
+            }
+            (Ty::Pointer(expected, _), Ty::Pointer(actual, _)) => {
+                Self::bind_generic_type(bindings, expected, actual);
+            }
+            (Ty::Tuple(expected), Ty::Tuple(actual)) => {
+                for (expected, actual) in expected.iter().zip(actual) {
+                    Self::bind_generic_type(bindings, expected, actual);
+                }
+            }
+            (Ty::Fn(expected_params, expected_ret), Ty::Fn(actual_params, actual_ret)) => {
+                for (expected, actual) in expected_params.iter().zip(actual_params) {
+                    Self::bind_generic_type(bindings, expected, actual);
+                }
+                Self::bind_generic_type(bindings, expected_ret, actual_ret);
+            }
+            _ => {}
+        }
+    }
+
+    fn substitute_generic_type(ty: &Ty, bindings: &HashMap<String, Ty>) -> Ty {
+        match ty {
+            Ty::Named(name, args) if args.is_empty() => {
+                bindings.get(name).cloned().unwrap_or_else(|| ty.clone())
+            }
+            Ty::Named(name, args) => Ty::Named(
+                name.clone(),
+                args
+                    .iter()
+                    .map(|arg| Self::substitute_generic_type(arg, bindings))
+                    .collect(),
+            ),
+            Ty::List(inner) => Ty::List(Box::new(Self::substitute_generic_type(inner, bindings))),
+            Ty::Option(inner) => {
+                Ty::Option(Box::new(Self::substitute_generic_type(inner, bindings)))
+            }
+            Ty::Result(ok, err) => Ty::Result(
+                Box::new(Self::substitute_generic_type(ok, bindings)),
+                Box::new(Self::substitute_generic_type(err, bindings)),
+            ),
+            Ty::Pointer(inner, mutable) => Ty::Pointer(
+                Box::new(Self::substitute_generic_type(inner, bindings)),
+                *mutable,
+            ),
+            Ty::Tuple(items) => Ty::Tuple(
+                items
+                    .iter()
+                    .map(|item| Self::substitute_generic_type(item, bindings))
+                    .collect(),
+            ),
+            Ty::Fn(params, ret) => Ty::Fn(
+                params
+                    .iter()
+                    .map(|param| Self::substitute_generic_type(param, bindings))
+                    .collect(),
+                Box::new(Self::substitute_generic_type(ret, bindings)),
+            ),
+            other => other.clone(),
+        }
+    }
+
     fn infer_call(&mut self, call: &ast::CallExpr, env: &mut LocalEnv) -> TypedExpr {
         if let Expr::Ident(name, _) = call.callee.as_ref() {
             if self.extern_functions.contains(name) && self.unsafe_depth == 0 {
@@ -2409,11 +2509,16 @@ impl<'s> TypeChecker<'s> {
                             ),
                         );
                     } else {
+                        let mut bindings = HashMap::new();
+                        for (arg, expected) in args.iter().zip(param_tys.iter()) {
+                            Self::bind_generic_type(&mut bindings, expected, &arg.ty);
+                        }
                         for (i, (arg, expected)) in
                             args.iter_mut().zip(param_tys.iter()).enumerate()
                         {
-                            coerce_numeric_literal(arg, expected);
-                            if !arg.ty.compatible_with(expected) {
+                            let expected = Self::substitute_generic_type(expected, &bindings);
+                            coerce_numeric_literal(arg, &expected);
+                            if !arg.ty.compatible_with(&expected) {
                                 self.sink.emit(
                                     Diagnostic::error(format!(
                                         "argument {} type mismatch: expected `{}`, found `{}`",
@@ -2428,7 +2533,11 @@ impl<'s> TypeChecker<'s> {
                             }
                         }
                     }
-                    ret.clone()
+                    let mut bindings = HashMap::new();
+                    for (arg, expected) in args.iter().zip(param_tys.iter()) {
+                        Self::bind_generic_type(&mut bindings, expected, &arg.ty);
+                    }
+                    Self::substitute_generic_type(&ret, &bindings)
                 } else if matches!(callee.ty, Ty::Error) {
                     Ty::Error
                 } else {
@@ -2723,6 +2832,24 @@ impl<'s> TypeChecker<'s> {
                         Ty::Error
                     }
                 }
+            }
+            Ty::Tuple(elements) => {
+                let Ok(index) = field.parse::<usize>() else {
+                    self.sink.emit(
+                        Diagnostic::error(format!("tuple has no field `{field}`"))
+                            .with_span(span.clone(), "tuple field access")
+                            .with_code("E0204"),
+                    );
+                    return Ty::Error;
+                };
+                elements.get(index).cloned().unwrap_or_else(|| {
+                    self.sink.emit(
+                        Diagnostic::error(format!("tuple index `{index}` is out of bounds"))
+                            .with_span(span.clone(), "tuple field access")
+                            .with_code("E0204"),
+                    );
+                    Ty::Error
+                })
             }
             Ty::Unknown | Ty::Error => Ty::Unknown,
             _ => {
