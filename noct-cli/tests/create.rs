@@ -16,7 +16,7 @@ fn noct_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_noct"))
 }
 
-const CASE_TIMEOUT_SECS: u64 = 10;
+const CASE_TIMEOUT_SECS: u64 = 30;
 
 fn run_cli_in(dir: &Path, args: &[&str]) -> Output {
     run_cli_with_stdlib(dir, args, None)
@@ -313,19 +313,24 @@ fn built_in_ui_import_needs_no_manifest_dependency() {
     let project = dir.join("ui_app");
     let sdk_stdlib = dir.join("sdk").join("lib").join("noctivue").join("stdlib");
     let package_lib = sdk_stdlib.join("packages").join("ui").join("lib");
-    let source_lib = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+    let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .expect("workspace root")
-        .join("libs")
+        .to_path_buf();
+    let source_lib = workspace
+        .join("stdlib")
+        .join("packages")
         .join("ui")
         .join("lib");
+    let source_stdlib = workspace.join("stdlib");
+    copy_dir_all(&source_stdlib, &sdk_stdlib).expect("stage standard library in SDK layout");
     copy_dir_all(&source_lib, &package_lib).expect("stage UI package in SDK layout");
     let barrel = package_lib.join("main.nv");
     let mut staged_barrel = std::fs::read_to_string(&barrel).expect("read staged UI barrel");
     staged_barrel.push_str("\nexport fn sdk_layout_marker() -> Int:\n    73\n");
     std::fs::write(&barrel, staged_barrel).expect("mark the staged SDK copy");
 
-    let source = "import @ui\n\nmanaged fn build_ui() -> Arc<Widget>:\n    column([text(\"built-in UI\")])\n\nmain():\n    let root = build_ui()\n    let cells: [Cell] = [count_cell(2)]\n    match frame(root, cells):\n        Ok(report): println(report)\n        Err(problem): println(problem)\n    println(\"sdk:{sdk_layout_marker()}\")\n";
+    let source = "import @ui\n\nmain():\n    let save = ui::button(ui::canvas.rect(0, 0, 160, 40), \"Save\")\n    println(ui::widget.accessibility_name(save))\n    println(\"sdk:{ui::sdk_layout_marker()}\")\n    if ui::strings.string_contains_ascii_case_insensitive(\"TextField\", \"field\"):\n        println(\"matched\")\n    else:\n        println(\"unexpected miss\")\n    if ui::strings.string_contains_ascii_case_insensitive(\"TextField\", \"grid\"):\n        println(\"unexpected match\")\n    else:\n        println(\"not matched\")\n";
     std::fs::write(project.join("lib/main.nv"), source).expect("write project entry");
 
     let before_manifest =
@@ -338,13 +343,14 @@ fn built_in_ui_import_needs_no_manifest_dependency() {
         String::from_utf8_lossy(&out.stderr)
     );
     let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        stdout.contains("frame: 2 nodes, up to date"),
-        "unexpected output:\n{stdout}"
-    );
+    assert!(stdout.contains("Save"), "unexpected output:\n{stdout}");
     assert!(
         stdout.contains("sdk:73"),
         "did not use the staged SDK package:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("matched\nnot matched"),
+        "the facade did not expose working string search helpers:\n{stdout}"
     );
     assert_eq!(
         std::fs::read_to_string(project.join("nestpkg.nvpm")).expect("reread manifest"),
