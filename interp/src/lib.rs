@@ -2727,6 +2727,7 @@ impl Interpreter {
                     // loudly as `unknown database handle`.
                     let mut workers: Vec<std::thread::JoinHandle<()>> = Vec::new();
                     loop {
+                        reap_finished_connection_workers(&mut workers);
                         if shutdown_flag.load(Ordering::Relaxed) {
                             break;
                         }
@@ -5155,6 +5156,10 @@ fn json_object_string_field(text: &str, wanted: &str) -> Result<String, String> 
     Err(format!("JSON field `{wanted}` not found or not a string"))
 }
 
+fn reap_finished_connection_workers(workers: &mut Vec<std::thread::JoinHandle<()>>) {
+    workers.retain(|worker| !worker.is_finished());
+}
+
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
@@ -5823,6 +5828,26 @@ mod tests {
             "expected exit 0; diagnostics: {:#?}",
             sink.diagnostics()
         );
+    }
+
+    #[test]
+    fn finished_http_workers_are_reaped_during_long_lived_serves() {
+        let mut workers: Vec<_> = (0..32)
+            .map(|_| std::thread::spawn(|| {}))
+            .collect();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while workers.iter().any(|worker| !worker.is_finished())
+            && std::time::Instant::now() < deadline
+        {
+            std::thread::yield_now();
+        }
+        assert!(
+            workers.iter().all(|worker| worker.is_finished()),
+            "worker fixture did not finish in time"
+        );
+
+        reap_finished_connection_workers(&mut workers);
+        assert!(workers.is_empty(), "completed handles must be released");
     }
 
     // ─── Phase 5: JSON serialization ──────────────────────────────────────────
