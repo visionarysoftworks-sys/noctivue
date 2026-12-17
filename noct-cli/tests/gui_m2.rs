@@ -90,6 +90,72 @@ main():
 
 #[cfg(windows)]
 #[test]
+fn ui_scroll_ffi_builds_and_runs_with_cranelift() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+    let example_dir = root.join("examples").join("ui_m2");
+    let source = std::env::temp_dir().join(format!(
+        "noct-ui-scroll-ffi-{}.nv",
+        std::process::id()
+    ));
+    let executable = std::env::temp_dir().join(format!(
+        "noct-ui-scroll-ffi-{}.exe",
+        std::process::id()
+    ));
+    std::fs::write(
+        &source,
+        r#"import gui::scroll as scroll
+
+main():
+    match scroll::create_scroll_view(2000.0, 500.0):
+        Err(error): println(error)
+        Ok(parent):
+            match scroll::create_nested_scroll_view(parent, 140.0, 100.0):
+                Err(error): println(error)
+                Ok(child):
+                    scroll::scroll_by(child, 60.0, 0.02)
+                    match scroll::scroll_offset(child):
+                        Err(error): println(error)
+                        Ok(_):
+                            match scroll::scroll_offset(parent):
+                                Err(error): println(error)
+                                Ok(_): println("scroll ffi ok")
+                    scroll::destroy_scroll_view(child)
+                    scroll::destroy_scroll_view(parent)
+"#,
+    )
+    .expect("write native scroll ABI contract");
+    let build = Command::new(env!("CARGO_BIN_EXE_noct"))
+        .arg("build")
+        .arg("--backend")
+        .arg("cranelift")
+        .arg(&source)
+        .arg("-o")
+        .arg(&executable)
+        .current_dir(&example_dir)
+        .output()
+        .expect("build native scroll ABI contract");
+    let _ = std::fs::remove_file(&source);
+    assert_eq!(
+        build.status.code(),
+        Some(0),
+        "native scroll ABI build failed:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = Command::new(&executable)
+        .output()
+        .expect("run native scroll ABI contract");
+    let _ = std::fs::remove_file(&executable);
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "native scroll ABI contract failed:\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "scroll ffi ok\n");
+}
+
+#[cfg(windows)]
+#[test]
 fn ui_m2_font_spec_wrapper_builds_with_cranelift() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
     let example_dir = root.join("examples").join("ui_m2");

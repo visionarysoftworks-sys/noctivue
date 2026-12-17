@@ -36,6 +36,7 @@ use std::slice;
 use std::str;
 
 pub mod foreign_runtime;
+pub mod gui_scroll;
 #[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
 pub mod gui_native;
 #[cfg(windows)]

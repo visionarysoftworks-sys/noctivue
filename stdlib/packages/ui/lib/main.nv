@@ -23,6 +23,7 @@ import gui::pipeline as pipeline
 import gui::renderer as renderer
 import gui::responsive as responsive
 import gui::retained as retained
+import gui::scroll as scroll
 import gui::theme as theme
 import gui::widget as widget
 import gui::window as window
