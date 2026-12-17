@@ -28,7 +28,7 @@ Everything in this table has been run against the current build.
 | Ranges | `1..4` (exclusive), `1..=3` (inclusive) |
 | Functions | implicit last-expression return, explicit `return`, recursion |
 | Calls | positional and named arguments, closures, function values |
-| Control flow | `if`/`else`, `while`, `loop`, `break`, `continue` (chained `else if` has a bug; see below) |
+| Control flow | `if`/`elif`/`else`, `while`, `loop`, `break`, `continue` |
 | Iteration | `for` over lists and ranges |
 | Matching | `match` with payload binding, guards, `_`, inline or block arms |
 | Structs | construction, field read, field assignment, structs in lists |
@@ -50,7 +50,6 @@ as if they worked.
 
 | Feature | Current behavior | Write this instead |
 |---|---|---|
-| `+=`, `-=`, `*=`, `/=`, `%=` | parses, then acts like plain `=`; arithmetic is lost | `x = x + 1` |
 | `let` immutability | not enforced; assigning to a `let` is accepted | use `var` for values that change |
 | `.map`, `.filter`, `.sort` on lists | placeholders; produce no usable value | an explicit `for` loop |
 | List append / `push` | not available | build the list literal you need |
@@ -61,7 +60,6 @@ as if they worked.
 | Default parameter values | rejected; every argument must be supplied | overload with a second function |
 | `if let` | rejected | `match` or `??` |
 | Inline `if` / `while` after a condition ending in a name | the `:` is read as call sugar | `if (n < limit): ...` or an indented body |
-| `else if` followed by a final `else` | the `else` block always runs after the chain | nest the second `if` inside `else` |
 | Struct update spread (`...p`) | rejected | name every field |
 | `match` as an expression | rejected; `match` is a statement | return from a function or assign inside arms |
 | Inline `for` body (`for x in xs: stmt`) | rejected | indent the body |

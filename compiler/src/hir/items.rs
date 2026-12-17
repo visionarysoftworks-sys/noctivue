@@ -125,6 +125,7 @@ pub enum TypedStmtKind {
     /// `name = value` (reassignment)
     Assign {
         target: TypedExpr,
+        op: crate::ast::AssignOp,
         value: TypedExpr,
     },
     /// `if … { … } [else { … }]`

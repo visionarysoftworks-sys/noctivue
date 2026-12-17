@@ -164,28 +164,27 @@ Output:
 
 See [Options and results](/docs/language/options-and-results).
 
-## Assignment is not an expression
+## Assignment
 
-Use `=` as a statement. There is no chained assignment, and compound assignment
-is not available yet.
+Assignment is a statement, not an expression. Compound assignment applies its
+operator to the current value:
 
 ```nv
 main():
-    var x = 1
-    x = x + 1
-    println("{x}")
+    var count = 7
+    count += 3
+    count /= 2
+    println("{count}")
 ```
 
 Output:
 
 ```text
-2
+5
 ```
 
-:::warning `+=` is not usable today
-`x += 1` parses but behaves like `x = 1`. Always write `x = x + 1` until the
-[status page](/docs/reference/status) says otherwise.
-:::
+The supported compound operators are `+=`, `-=`, `*=`, `/=`, and `%=`. `+=`
+also concatenates strings. Chained assignment is not supported.
 
 ## Next
 

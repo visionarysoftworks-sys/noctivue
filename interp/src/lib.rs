@@ -53,7 +53,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use crate::arc::{ArcValue, HeapRegistry, UnownedValue, WeakValue};
-use compiler::ast::{BinOp, UnaryOp};
+use compiler::ast::{AssignOp, BinOp, UnaryOp};
 use compiler::diagnostics::{Diagnostic, DiagnosticSink, Severity};
 use compiler::hir;
 use compiler::hir::items::{
@@ -463,6 +463,18 @@ pub enum RuntimeError {
 pub struct ScopeStack {
     scopes: Vec<HashMap<String, Value>>,
     pointer_cells: Vec<HashMap<String, Arc<Mutex<Value>>>>,
+}
+
+#[derive(Debug, Clone)]
+enum LValueRoot {
+    Binding(String),
+    Pointer(Arc<Mutex<Value>>),
+}
+
+#[derive(Debug, Clone)]
+enum LValueStep {
+    Field(String),
+    Index(usize),
 }
 
 impl ScopeStack {
@@ -3186,9 +3198,28 @@ impl Interpreter {
                 Ok(Value::Unit)
             }
 
-            TypedStmtKind::Assign { target, value } => {
-                let v = self.eval_expr(value, scope, sink)?;
-                self.eval_assign(target, v, scope, sink)?;
+            TypedStmtKind::Assign { target, op, value } => {
+                if *op == AssignOp::Eq {
+                    let v = self.eval_expr(value, scope, sink)?;
+                    self.eval_assign(target, v, scope, sink)?;
+                } else {
+                    let (root, path) = self.resolve_lvalue(target, scope, sink)?;
+                    let current = self.read_lvalue(&root, &path, scope)?;
+                    let rhs = self.eval_expr(value, scope, sink)?;
+                    let left =
+                        Self::typed_literal(current, target.ty.clone(), target.span.clone())?;
+                    let right = Self::typed_literal(rhs, value.ty.clone(), value.span.clone())?;
+                    let binop = match op {
+                        AssignOp::PlusEq => BinOp::Add,
+                        AssignOp::MinusEq => BinOp::Sub,
+                        AssignOp::StarEq => BinOp::Mul,
+                        AssignOp::SlashEq => BinOp::Div,
+                        AssignOp::PercentEq => BinOp::Rem,
+                        AssignOp::Eq => unreachable!(),
+                    };
+                    let updated = self.eval_binop(&binop, &left, &right, scope, sink)?;
+                    self.write_lvalue(root, path, updated, scope)?;
+                }
                 Ok(Value::Unit)
             }
 
@@ -3320,6 +3351,130 @@ impl Interpreter {
 
     // ── Assignment helper ────────────────────────────────────────────────────
 
+    fn resolve_lvalue(
+        &self,
+        target: &compiler::hir::items::TypedExpr,
+        scope: &mut ScopeStack,
+        sink: &mut DiagnosticSink,
+    ) -> std::result::Result<(LValueRoot, Vec<LValueStep>), RuntimeError> {
+        match &target.kind {
+            TypedExprKind::Ident(name) => Ok((LValueRoot::Binding(name.clone()), Vec::new())),
+            TypedExprKind::Member { object, field } => {
+                let (root, mut path) = self.resolve_lvalue(object, scope, sink)?;
+                path.push(LValueStep::Field(field.clone()));
+                Ok((root, path))
+            }
+            TypedExprKind::Index { object, index } => {
+                let (root, mut path) = self.resolve_lvalue(object, scope, sink)?;
+                let index = match self.eval_expr(index, scope, sink)? {
+                    Value::Int(index) if index >= 0 => index as usize,
+                    Value::Int(_) => {
+                        return Err(RuntimeError::Panic(
+                            "compound assignment index cannot be negative".to_string(),
+                        ));
+                    }
+                    _ => {
+                        return Err(RuntimeError::Panic(
+                            "compound assignment index must be an integer".to_string(),
+                        ));
+                    }
+                };
+                path.push(LValueStep::Index(index));
+                Ok((root, path))
+            }
+            TypedExprKind::UnaryOp {
+                op: UnaryOp::Deref,
+                operand,
+            } => match self.eval_expr(operand, scope, sink)? {
+                Value::Pointer(pointer) => Ok((LValueRoot::Pointer(pointer), Vec::new())),
+                _ => Err(RuntimeError::Panic(
+                    "compound assignment through dereference requires a raw pointer".to_string(),
+                )),
+            },
+            _ => Err(RuntimeError::Panic(
+                "compound assignment target is not assignable".to_string(),
+            )),
+        }
+    }
+
+    fn read_lvalue(
+        &self,
+        root: &LValueRoot,
+        path: &[LValueStep],
+        scope: &ScopeStack,
+    ) -> std::result::Result<Value, RuntimeError> {
+        let mut value = match root {
+            LValueRoot::Binding(name) => scope.get(name).cloned().ok_or_else(|| {
+                RuntimeError::Panic(format!(
+                    "compound assignment target `{name}` has no current value"
+                ))
+            })?,
+            LValueRoot::Pointer(pointer) => pointer
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone(),
+        };
+        for step in path {
+            value = match (step, value) {
+                (LValueStep::Field(field), Value::Struct { fields, .. }) => {
+                    fields.get(field).cloned().ok_or_else(|| {
+                        RuntimeError::Panic(format!(
+                            "compound assignment field `{field}` does not exist"
+                        ))
+                    })?
+                }
+                (LValueStep::Index(index), Value::List(items)) => {
+                    items.get(*index).cloned().ok_or_else(|| {
+                        RuntimeError::Panic(format!(
+                            "compound assignment index {index} is out of bounds"
+                        ))
+                    })?
+                }
+                (LValueStep::Field(field), _) => {
+                    return Err(RuntimeError::Panic(format!(
+                        "compound assignment field `{field}` requires a struct"
+                    )));
+                }
+                (LValueStep::Index(_), _) => {
+                    return Err(RuntimeError::Panic(
+                        "compound assignment index requires a list".to_string(),
+                    ));
+                }
+            };
+        }
+        Ok(value)
+    }
+
+    fn write_lvalue(
+        &self,
+        root: LValueRoot,
+        path: Vec<LValueStep>,
+        updated: Value,
+        scope: &mut ScopeStack,
+    ) -> std::result::Result<(), RuntimeError> {
+        let mut value = match &root {
+            LValueRoot::Binding(name) => scope.get(name).cloned().ok_or_else(|| {
+                RuntimeError::Panic(format!(
+                    "compound assignment target `{name}` has no current value"
+                ))
+            })?,
+            LValueRoot::Pointer(pointer) => pointer
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone(),
+        };
+        Self::set_lvalue_path(&mut value, &path, updated)?;
+        match root {
+            LValueRoot::Binding(name) => {
+                if !scope.assign(&name, value.clone()) {
+                    scope.define(name, value);
+                }
+            }
+            LValueRoot::Pointer(pointer) => scope.assign_pointer(&pointer, value),
+        }
+        Ok(())
+    }
+
     fn eval_assign(
         &self,
         target: &compiler::hir::items::TypedExpr,
@@ -3368,6 +3523,59 @@ impl Interpreter {
                 )),
             },
             _ => Ok(()), // silently ignore other assignment targets
+        }
+    }
+
+    fn typed_literal(
+        value: Value,
+        ty: compiler::hir::types::Ty,
+        span: compiler::diagnostics::Span,
+    ) -> std::result::Result<compiler::hir::items::TypedExpr, RuntimeError> {
+        let kind = match value {
+            Value::Int(value) => TypedExprKind::IntLit(value),
+            Value::Float(value) => TypedExprKind::FloatLit(value),
+            Value::String(value) => TypedExprKind::StringLit(value),
+            _ => {
+                return Err(RuntimeError::Panic(
+                    "compound assignment requires numeric or String values".to_string(),
+                ));
+            }
+        };
+        Ok(compiler::hir::items::TypedExpr { kind, ty, span })
+    }
+
+    fn set_lvalue_path(
+        value: &mut Value,
+        path: &[LValueStep],
+        updated: Value,
+    ) -> std::result::Result<(), RuntimeError> {
+        let Some((step, rest)) = path.split_first() else {
+            *value = updated;
+            return Ok(());
+        };
+        match (step, value) {
+            (LValueStep::Field(field), Value::Struct { fields, .. }) => {
+                let child = fields.get_mut(field).ok_or_else(|| {
+                    RuntimeError::Panic(format!(
+                        "compound assignment field `{field}` does not exist"
+                    ))
+                })?;
+                Self::set_lvalue_path(child, rest, updated)
+            }
+            (LValueStep::Index(index), Value::List(items)) => {
+                let child = items.get_mut(*index).ok_or_else(|| {
+                    RuntimeError::Panic(format!(
+                        "compound assignment index {index} is out of bounds"
+                    ))
+                })?;
+                Self::set_lvalue_path(child, rest, updated)
+            }
+            (LValueStep::Field(field), _) => Err(RuntimeError::Panic(format!(
+                "compound assignment field `{field}` requires a struct"
+            ))),
+            (LValueStep::Index(_), _) => Err(RuntimeError::Panic(
+                "compound assignment index requires a list".to_string(),
+            )),
         }
     }
 
@@ -4985,6 +5193,20 @@ mod tests {
             !sink.has_errors(),
             "unexpected errors: {:#?}",
             sink.diagnostics()
+        );
+    }
+
+    #[test]
+    fn interp_compound_assignments_preserve_arithmetic_and_lvalues() {
+        run_ok(
+            "struct Counter:\n    value: Int\n\nfn main():\n    var count = 20\n    count += 5\n    count -= 3\n    count *= 2\n    count /= 4\n    count %= 7\n    var counter = Counter { value: 3 }\n    counter.value += 4\n    var items = [10, 20]\n    items[1] -= 5\n    var greeting = \"Noct\"\n    greeting += \"ivue\"\n    if count != 4:\n        panic(\"wrong compound arithmetic\")\n    if counter.value != 7:\n        panic(\"wrong compound field assignment\")\n    if items[1] != 15:\n        panic(\"wrong compound index assignment\")\n    if greeting != \"Noctivue\":\n        panic(\"wrong compound string assignment\")\n",
+        );
+    }
+
+    #[test]
+    fn interp_else_if_and_elif_chains_select_only_one_branch() {
+        run_ok(
+            "fn main():\n    var first = 0\n    if false:\n        first = 1\n    else if true:\n        first = 2\n    else:\n        first = 3\n    if first != 2:\n        panic(\"else-if chain fell through\")\n    var second = 0\n    if false:\n        second = 1\n    elif false:\n        second = 2\n    elif true:\n        second = 3\n    else:\n        second = 4\n    if second != 3:\n        panic(\"elif chain fell through\")\n    var final = 0\n    if false:\n        final = 1\n    elif false:\n        final = 2\n    else:\n        final = 3\n    if final != 3:\n        panic(\"final else was skipped\")\n",
         );
     }
 

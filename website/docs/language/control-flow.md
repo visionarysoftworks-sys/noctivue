@@ -16,11 +16,10 @@ main():
     let temperature = 18
     if temperature < 15:
         println("cold")
+    elif temperature < 22:
+        println("mild")
     else:
-        if temperature < 22:
-            println("mild")
-        else:
-            println("warm")
+        println("warm")
 ```
 
 Output:
@@ -29,11 +28,9 @@ Output:
 mild
 ```
 
-:::warning Chained `else if` is not reliable yet
-When an `else if` chain ends in a final `else`, both the matched branch and the
-final `else` run today. Write the second test as an `if` nested inside `else`,
-as above, until the [status page](/docs/reference/status) says otherwise.
-:::
+`elif` is an alias for `else if`. Conditions are checked from top to bottom;
+only the first matching branch runs, and the final `else` runs only when none
+of them match.
 
 The condition must be a `Bool`. There is no truthiness:
 
@@ -136,7 +133,7 @@ main():
     var n = 3
     while n > 0:
         println("{n}")
-        n = n - 1
+        n -= 1
     println("liftoff")
 ```
 
@@ -149,17 +146,12 @@ Output:
 liftoff
 ```
 
-:::warning Increment explicitly
-Use `n = n - 1`, not `n -= 1`. Compound assignment is not usable in this build
-and will not change `n` the way you expect.
-:::
-
 A compact `while` works for a single statement:
 
 ```nv
 main():
     var i = 0
-    while i < 3: i = i + 1
+    while i < 3: i += 1
     println("{i}")
 ```
 

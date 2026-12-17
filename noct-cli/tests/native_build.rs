@@ -581,6 +581,19 @@ fn differential_three_way_arithmetic_call_print() {
 }
 
 #[test]
+fn differential_three_way_compound_assignment() {
+    let (run, _, _) = check_three_way(
+        "diff3_compound_assignment",
+        "main():\n    var count = 20\n    count += 5\n    count -= 3\n    count *= 2\n    count /= 4\n    count %= 7\n    var greeting = \"Noct\"\n    greeting += \"ivue\"\n    print(\"{count}:{greeting}\")\n",
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "4:Noctivue",
+        "compound assignment output"
+    );
+}
+
+#[test]
 fn differential_three_way_int_main_return_dropped() {
     check_three_way(
         "diff3_intmain",

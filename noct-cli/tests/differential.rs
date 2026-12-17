@@ -125,6 +125,35 @@ fn list_append_builtin_matches_interpreter_and_nir_vm() {
     );
 }
 
+#[test]
+fn else_if_and_elif_chains_match_interpreter_and_nir_vm() {
+    let path = write_case(
+        "else_if_elif_chains",
+        "struct Counter:\n    value: Int\n\nmain():\n    var first = 0\n    if false:\n        first = 1\n    else if true:\n        first = 2\n    else:\n        first = 3\n    if first != 2:\n        panic(\"else-if chain fell through\")\n    var second = 0\n    if false:\n        second = 1\n    elif false:\n        second = 2\n    elif true:\n        second = 3\n    else:\n        second = 4\n    if second != 3:\n        panic(\"elif chain fell through\")\n    var counter = Counter { value: 3 }\n    counter.value += 4\n    if counter.value != 7:\n        panic(\"compound field assignment failed\")\n    print(\"chains-ok:7\")\n",
+    );
+    let path_str = path.to_string_lossy().to_string();
+    let run = run_cli(&["run", &path_str]);
+    let run_vm = run_cli(&["run-vm", &path_str]);
+    for (backend, output) in [("interpreter", &run), ("NIR VM", &run_vm)] {
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{backend} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            output.stdout,
+            b"chains-ok:7",
+            "{backend} output: {}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+    }
+    let _ = std::fs::remove_file(&path);
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::remove_dir(parent);
+    }
+}
+
 /// Multi-file variant: write `lib_source` + `main_source` as two temp
 /// files and run both CLIs with both paths (libraries first, entry last
 /// — the pre-module concatenation convention). Covers the multi-file

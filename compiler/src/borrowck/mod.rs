@@ -128,9 +128,15 @@ fn check_stmt(
             consume_expr(expr, bindings);
         }
         TypedStmtKind::Return(None) | TypedStmtKind::Break(None) | TypedStmtKind::Continue => {}
-        TypedStmtKind::Assign { target, value } => {
+        TypedStmtKind::Assign { target, op, value } => {
             if let TypedExprKind::Ident(name) = &target.kind {
+                if *op != crate::ast::AssignOp::Eq {
+                    check_expr(target, bindings, copy_structs, sink);
+                }
                 check_expr(value, bindings, copy_structs, sink);
+                if *op != crate::ast::AssignOp::Eq {
+                    consume_expr(target, bindings);
+                }
                 consume_expr(value, bindings);
                 if let Some(state) = bindings.get_mut(name) {
                     state.moved_at = None;

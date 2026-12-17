@@ -1374,13 +1374,50 @@ impl<'s> TypeChecker<'s> {
                     _ => {}
                 }
                 let mut value = self.infer_expr(&as_.value, env);
+                let numeric_target = target.ty.is_integer() || target.ty.is_float();
+                let valid_compound_target = match &as_.op {
+                    ast::AssignOp::Eq => true,
+                    ast::AssignOp::PlusEq => numeric_target || target.ty == Ty::String,
+                    ast::AssignOp::PercentEq => target.ty.is_integer(),
+                    _ => numeric_target,
+                };
+                if !valid_compound_target && !matches!(&target.ty, Ty::Unknown | Ty::Error) {
+                    let (op, expected) = match &as_.op {
+                        ast::AssignOp::PlusEq => ("+=", "numeric target or String"),
+                        ast::AssignOp::MinusEq => ("-=", "numeric target"),
+                        ast::AssignOp::StarEq => ("*=", "numeric target"),
+                        ast::AssignOp::SlashEq => ("/=", "numeric target"),
+                        ast::AssignOp::PercentEq => ("%=", "integer target"),
+                        ast::AssignOp::Eq => unreachable!(),
+                    };
+                    self.sink.emit(
+                        Diagnostic::error(format!(
+                            "compound assignment `{op}` requires a {expected}"
+                        ))
+                        .with_span(as_.span.clone(), "invalid compound assignment")
+                        .with_code("E0200"),
+                    );
+                }
                 coerce_numeric_literal(&mut value, &target.ty);
                 if !value.ty.compatible_with(&target.ty) {
-                    self.emit_mismatch(&target.ty, &value.ty, &as_.span, "assignment");
+                    self.emit_mismatch(
+                        &target.ty,
+                        &value.ty,
+                        &as_.span,
+                        if as_.op == ast::AssignOp::Eq {
+                            "assignment"
+                        } else {
+                            "compound assignment"
+                        },
+                    );
                 }
                 Some(TypedStmt {
                     ty: Ty::Unit,
-                    kind: TypedStmtKind::Assign { target, value },
+                    kind: TypedStmtKind::Assign {
+                        target,
+                        op: as_.op.clone(),
+                        value,
+                    },
                     span: as_.span.clone(),
                 })
             }
@@ -1406,10 +1443,8 @@ impl<'s> TypeChecker<'s> {
                 let mut child_env = env.child();
                 let then_body = self.check_block(&is_.then_block, &mut child_env);
 
-                // For M0 we lower else-if chains into a flat else containing an If.
                 let else_body = if !is_.else_if_clauses.is_empty() || is_.else_block.is_some() {
-                    let mut result_stmts: Vec<TypedStmt> = Vec::new();
-                    // Handle any else-if chains.
+                    let mut typed_clauses = Vec::new();
                     for (ei_cond, ei_block) in &is_.else_if_clauses {
                         let ei_cond_typed = self.infer_expr(ei_cond, env);
                         if !ei_cond_typed.ty.compatible_with(&Ty::Bool) {
@@ -1422,22 +1457,26 @@ impl<'s> TypeChecker<'s> {
                         }
                         let mut ei_env = env.child();
                         let ei_body = self.check_block(ei_block, &mut ei_env);
-                        result_stmts.push(TypedStmt {
+                        typed_clauses.push((ei_cond_typed, ei_body));
+                    }
+                    let mut result = if let Some(else_block) = &is_.else_block {
+                        let mut else_env = env.child();
+                        Some(self.check_block(else_block, &mut else_env))
+                    } else {
+                        None
+                    };
+                    for (condition, then_body) in typed_clauses.into_iter().rev() {
+                        result = Some(vec![TypedStmt {
                             ty: Ty::Unit,
                             kind: TypedStmtKind::If {
-                                condition: ei_cond_typed,
-                                then_body: ei_body,
-                                else_body: None,
+                                condition,
+                                then_body,
+                                else_body: result,
                             },
                             span: is_.span.clone(),
-                        });
+                        }]);
                     }
-                    if let Some(else_block) = &is_.else_block {
-                        let mut else_env = env.child();
-                        let else_stmts = self.check_block(else_block, &mut else_env);
-                        result_stmts.extend(else_stmts);
-                    }
-                    Some(result_stmts)
+                    result
                 } else {
                     None
                 };

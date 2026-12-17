@@ -794,7 +794,7 @@ pub fn find_type_at(
                     in_expr(e, offset, best);
                 }
             }
-            TypedStmtKind::Assign { target, value } => {
+            TypedStmtKind::Assign { target, value, .. } => {
                 in_expr(target, offset, best);
                 in_expr(value, offset, best);
             }
@@ -1734,7 +1734,7 @@ fn find_hir_member_at(
                     in_expr(e, source, offset, ident, best);
                 }
             }
-            TypedStmtKind::Assign { target, value } => {
+            TypedStmtKind::Assign { target, value, .. } => {
                 in_expr(target, source, offset, ident, best);
                 in_expr(value, source, offset, ident, best);
             }

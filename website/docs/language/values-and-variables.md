@@ -60,21 +60,24 @@ temporary gap, not a feature: use `let` for fixed values and `var` for values
 that change, and the code will be ready when the rule tightens.
 :::
 
-### No compound assignment yet
-
-Write `count = count + 1`. The `+=` family is in the grammar but is **not usable
-in the current build**: it parses, then behaves like plain `=` and silently
-loses the arithmetic. This is why the docs never teach `+=`.
+### Compound assignment
 
 ```nv
-// Do not use today:
-count += 1        // behaves like: count = 1
-
-// Write:
-count = count + 1
+main():
+    var count = 1
+    count += 2
+    count *= 3
+    println("{count}")
 ```
 
-The [Language status](/docs/reference/status) page tracks the fix.
+Output:
+
+```text
+9
+```
+
+`+=`, `-=`, `*=`, `/=`, and `%=` apply the corresponding arithmetic operation
+to the current value. `+=` also concatenates strings.
 
 ## Type annotations
 

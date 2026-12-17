@@ -890,10 +890,23 @@ impl LoweringContext {
         value: ValueId,
         nir_block: &mut crate::nir::module::Block,
     ) -> Option<ValueId> {
-        let crate::hir::items::TypedExprKind::Member { object, field } = &target.kind else {
+        let crate::hir::items::TypedExprKind::Member { object, .. } = &target.kind else {
             return None;
         };
         let object_value = self.lower_expr(object, nir_block);
+        self.lower_member_set_with_object(target, object_value, value, nir_block)
+    }
+
+    fn lower_member_set_with_object(
+        &mut self,
+        target: &crate::hir::items::TypedExpr,
+        object_value: ValueId,
+        value: ValueId,
+        nir_block: &mut crate::nir::module::Block,
+    ) -> Option<ValueId> {
+        let crate::hir::items::TypedExprKind::Member { object, field } = &target.kind else {
+            return None;
+        };
         let updated = self.fresh_value();
         nir_block.add_instr(Instr::FieldSet {
             dst: updated,
@@ -911,6 +924,37 @@ impl LoweringContext {
             _ => {}
         }
         Some(updated)
+    }
+
+    fn lower_compound_value(
+        &mut self,
+        op: &crate::ast::AssignOp,
+        lhs: ValueId,
+        rhs: ValueId,
+        ty: &Ty,
+        nir_block: &mut crate::nir::module::Block,
+    ) -> ValueId {
+        let dst = self.fresh_value();
+        let ty = NirTy::new(ty.clone(), self.mode);
+        match op {
+            crate::ast::AssignOp::PlusEq => {
+                nir_block.add_instr(Instr::Add { dst, lhs, rhs, ty });
+            }
+            crate::ast::AssignOp::MinusEq => {
+                nir_block.add_instr(Instr::Sub { dst, lhs, rhs, ty });
+            }
+            crate::ast::AssignOp::StarEq => {
+                nir_block.add_instr(Instr::Mul { dst, lhs, rhs, ty });
+            }
+            crate::ast::AssignOp::SlashEq => {
+                nir_block.add_instr(Instr::Div { dst, lhs, rhs, ty });
+            }
+            crate::ast::AssignOp::PercentEq => {
+                nir_block.add_instr(Instr::Rem { dst, lhs, rhs, ty });
+            }
+            crate::ast::AssignOp::Eq => unreachable!("plain assignment has no compound value"),
+        }
+        dst
     }
 
     fn lower_stmt(
@@ -952,8 +996,65 @@ impl LoweringContext {
                     nir_block.set_terminator(Instr::Return { val: None });
                 }
             }
-            TypedStmtKind::Assign { target, value } => {
+            TypedStmtKind::Assign { target, op, value } => {
                 let value_val = self.lower_expr(value, nir_block);
+                if *op != crate::ast::AssignOp::Eq {
+                    if let crate::hir::items::TypedExprKind::Ident(name) = &target.kind {
+                        if let Some(ptr) = self.addressed_locals.get(name).copied() {
+                            let current = self.fresh_value();
+                            nir_block.add_instr(Instr::Load {
+                                dst: current,
+                                src: ptr,
+                                ty: NirTy::new(target.ty.clone(), self.mode),
+                            });
+                            let updated = self.lower_compound_value(
+                                op, current, value_val, &target.ty, nir_block,
+                            );
+                            nir_block.add_instr(Instr::Store { val: updated, ptr });
+                            return;
+                        }
+                    }
+                    if let crate::hir::items::TypedExprKind::UnaryOp {
+                        op: crate::ast::UnaryOp::Deref,
+                        operand,
+                    } = &target.kind
+                    {
+                        let ptr = self.lower_expr(operand, nir_block);
+                        let current = self.fresh_value();
+                        nir_block.add_instr(Instr::Load {
+                            dst: current,
+                            src: ptr,
+                            ty: NirTy::new(target.ty.clone(), self.mode),
+                        });
+                        let updated = self
+                            .lower_compound_value(op, current, value_val, &target.ty, nir_block);
+                        nir_block.add_instr(Instr::Store { val: updated, ptr });
+                        return;
+                    }
+                    if let crate::hir::items::TypedExprKind::Member { object, field } = &target.kind
+                    {
+                        let object_value = self.lower_expr(object, nir_block);
+                        let current = self.fresh_value();
+                        nir_block.add_instr(Instr::FieldGet {
+                            dst: current,
+                            obj: object_value,
+                            field: field.clone(),
+                            ty: NirTy::new(target.ty.clone(), self.mode),
+                        });
+                        let updated = self
+                            .lower_compound_value(op, current, value_val, &target.ty, nir_block);
+                        self.lower_member_set_with_object(target, object_value, updated, nir_block);
+                        return;
+                    }
+                    let current = self.lower_expr(target, nir_block);
+                    let updated =
+                        self.lower_compound_value(op, current, value_val, &target.ty, nir_block);
+                    nir_block.add_instr(Instr::Move {
+                        dst: current,
+                        src: updated,
+                    });
+                    return;
+                }
                 if let crate::hir::items::TypedExprKind::Ident(name) = &target.kind {
                     if let Some(ptr) = self.addressed_locals.get(name).copied() {
                         nir_block.add_instr(Instr::Store {

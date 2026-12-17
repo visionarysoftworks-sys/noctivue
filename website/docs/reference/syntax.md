@@ -144,8 +144,9 @@ From highest to lowest binding power:
 | 9 | `\|\|` |
 | 10 | `??` |
 
-Assignment is a statement, not an operator in that expression ladder. Write
-`count = count + 1`; compound assignment is **not usable** in the current build.
+Assignment is a statement, not an operator in that expression ladder.
+`+=`, `-=`, `*=`, `/=`, and `%=` update the current value; `+=` also supports
+string concatenation.
 
 ## Types
 

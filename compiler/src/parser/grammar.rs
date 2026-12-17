@@ -1638,6 +1638,11 @@ impl<'a> Parser<'a> {
                     else_block = Some(self.parse_colon_block()?);
                     break;
                 }
+            } else if matches!(self.peek(), Token::Ident(name) if name == "elif") {
+                self.advance();
+                let cond = self.parse_expr()?;
+                let blk = self.parse_colon_block()?;
+                else_if_clauses.push((cond, blk));
             } else {
                 break;
             }

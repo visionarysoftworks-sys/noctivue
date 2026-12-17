@@ -526,3 +526,74 @@ For the **UI engine** (after Skia integration):
 - **ABI migration:** Do not migrate the ABI just because Skia is
   being introduced. The existing `noctivue_gui_*` extern "C"
   functions remain the contract. Skia is integrated behind them.
+
+---
+
+## G. Follow-up backlog after the runtime ABI and UI engine
+
+The items in this section are deferred until the native runtime ABI
+milestone and the UI engine have both met their exit criteria. The
+reports below are review findings and design proposals; unverified
+runtime claims must be reproduced before assigning a root cause.
+
+### G1. Cross-backend correctness and release gate
+
+Extend `noct-cli/tests/differential.rs` and the native-build test
+harness so each semantic probe is checked against the interpreter, NIR
+VM, and native backend where supported:
+
+- Define `Int` overflow semantics and test
+  `9223372036854775807 * 4`; the review reported a large positive result
+  from `run` and `run-vm`, but `-4` natively.
+- Make `assert` behavior consistent; the review reported that it works
+  on `run`, fails on `run-vm`, and crashes a native build.
+- Make out-of-bounds reads fail consistently rather than returning
+  `()` on the VM and continuing.
+- Test that a misspelled enum variant arm is diagnosed and cannot
+  silently match every value.
+- Audit interpreter FFI fallbacks so unsupported calls produce an
+  explicit compile/runtime error, never a successful `()`.
+
+The differential suites must run as a CI release gate. Add a
+regression test for each reproduced probe before fixing its behavior.
+
+### G2. Diagnostics for compiler and AI users
+
+- Reduce cascaded diagnostics to one primary error per root cause.
+- Fix the reported missing-parameter-type case: avoid duplicate and
+  misleading argument-count errors (including `expected 0 arguments`).
+- Populate `suggested_fix` with a relevant, applicable edit when one is
+  known; do not provide a speculative fix.
+
+### G3. Runtime reliability investigations
+
+- Reproduce and resolve multi-statement transaction stalls under
+  concurrent requests.
+- Profile the reported HTTP-server memory growth before attributing a
+  cause; add a bounded regression test once reproduced.
+- Fix and test the reported interaction between a function named
+  `run` and `match`.
+
+### G4. Core language coverage and surface syntax
+
+- Revisit list `push`, `map`/`filter`, common string methods,
+  `match` expressions, and `impl`/trait methods. Cross-reference
+  existing items such as A9 and A11 to avoid duplicate work.
+- Choose one canonical syntax for examples and marketing materials.
+  Reconcile the reported `->`, atom, and untyped-parameter examples
+  with the implemented `:` bodies, enum forms, and typed parameters;
+  publish only examples that compile.
+
+### G5. Product directions proposed with the investor
+
+- **State as a language construct:** one versioned state model for
+  reactive updates, undo, snapshots, hot reload, and replay.
+- **Replayable concurrency:** deterministic scheduler execution and
+  reproducible concurrent tests driven by a seed.
+- **Gradual memory model:** begin with managed code and allow ownership
+  guarantees on performance-sensitive paths.
+- **Errors with a trail:** preserve propagation context through `?`
+  using the existing docket format.
+
+These are proposals for evaluation after the two current initiatives,
+not commitments to a specific implementation or syntax.
