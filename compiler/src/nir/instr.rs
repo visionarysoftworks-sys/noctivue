@@ -135,6 +135,12 @@ pub enum Instr {
     /// reference. Cannot fail by construction: holding an `Arc` means the
     /// object is alive, so this differs from `unowned_load` (which traps
     /// on a dangling back-reference) and from `weak_load` (which yields
+    /// `%dst = sizeof/alignof type` — target-specific native layout query.
+    LayoutOf {
+        dst: ValueId,
+        ty: Ty,
+        alignment: bool,
+    },
     /// `None` once the last strong reference is gone).
     ArcLoad {
         dst: ValueId,
@@ -576,6 +582,17 @@ impl fmt::Display for Instr {
                 field,
                 val,
             } => write!(f, "{} = field_set {}, {}, {}", dst, obj, field, val),
+            Instr::LayoutOf {
+                dst,
+                ty,
+                alignment,
+            } => write!(
+                f,
+                "{} = {} {}",
+                dst,
+                if *alignment { "alignof" } else { "sizeof" },
+                ty
+            ),
             Instr::ListLen { dst, src } => write!(f, "{} = list_len {}", dst, src),
             Instr::ListIndex {
                 dst, src, index, ..

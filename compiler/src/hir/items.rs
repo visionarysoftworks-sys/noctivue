@@ -234,6 +234,11 @@ pub enum TypedExprKind {
         callee: Box<TypedExpr>,
         args: Vec<TypedExpr>,
     },
+    /// Compile-time layout query over the argument's resolved type.
+    LayoutOf {
+        ty: Ty,
+        alignment: bool,
+    },
     BinOp {
         op: crate::ast::BinOp,
         left: Box<TypedExpr>,

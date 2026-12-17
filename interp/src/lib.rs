@@ -3418,6 +3418,23 @@ impl Interpreter {
                 Err(RuntimeError::Undefined(name.clone()))
             }
 
+            TypedExprKind::LayoutOf { ty, alignment } => {
+                let fields = self
+                    .structs
+                    .iter()
+                    .map(|(name, def)| (name.clone(), def.fields.clone()))
+                    .collect();
+                let (size, align) = compiler::nir::layout::type_layout(
+                    ty,
+                    &fields,
+                    std::mem::size_of::<usize>() as u64,
+                )
+                .ok_or_else(|| {
+                    RuntimeError::Panic(format!("layout is unavailable for type `{ty}`"))
+                })?;
+                Ok(Value::Int(if *alignment { align } else { size } as i128))
+            }
+
             // ── Function call ─────────────────────────────────────────────
             TypedExprKind::Call { callee, args } => {
                 if let TypedExprKind::Member { object, field } = &callee.kind {
@@ -4966,6 +4983,13 @@ mod tests {
             !sink.has_errors(),
             "unexpected errors: {:#?}",
             sink.diagnostics()
+        );
+    }
+
+    #[test]
+    fn sizeof_and_alignof_use_the_argument_type_without_evaluating_it() {
+        run_ok(
+            "struct LayoutProbe:\n    tag: Int8\n    value: Float\n\nfn fail() -> Int:\n    panic(\"sizeof evaluated its argument\")\n    0\n\nfn main():\n    if sizeof(LayoutProbe { tag: 1, value: 2.0 }) != 16:\n        panic(\"wrong struct size\")\n    if alignof(LayoutProbe { tag: 1, value: 2.0 }) != 8:\n        panic(\"wrong struct alignment\")\n    if sizeof(fail()) != 8:\n        panic(\"sizeof evaluated its argument\")\n",
         );
     }
 

@@ -5,6 +5,7 @@
 //! with mode tags (`native` / `managed`) attached per function.
 
 pub mod instr;
+pub mod layout;
 pub mod lowering;
 pub mod module;
 pub mod types;

@@ -269,6 +269,14 @@ fn lowers_question_mark_propagation() {
 }
 
 #[test]
+
+#[test]
+fn emits_sizeof_and_alignof_as_llvm_constants() {
+    let module = lower("main() -> Int:\n    sizeof(1) + alignof(1)\n");
+    let ir = emit_llvm_ir(&module, &BackendOptions::default())
+        .expect("emit LLVM layout intrinsics");
+    assert!(ir.contains("store i64 8"));
+}
 fn emits_a_native_object_when_clang_is_available() {
     if !clang_available() {
         assert!(

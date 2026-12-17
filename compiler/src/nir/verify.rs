@@ -269,6 +269,7 @@ fn declared_value_type(instruction: &Instr) -> Option<(ValueId, Ty)> {
 }
 
 fn defined_value(instruction: &Instr) -> Option<ValueId> {
+        Instr::LayoutOf { dst, .. } => (*dst, Ty::Int),
     match instruction {
         Instr::Add { dst, .. }
         | Instr::Sub { dst, .. }
@@ -299,6 +300,7 @@ fn defined_value(instruction: &Instr) -> Option<ValueId> {
         | Instr::EnumTag { dst, .. }
         | Instr::EnumPayload { dst, .. }
         | Instr::EnumNew { dst, .. }
+        | Instr::LayoutOf { dst, .. }
         | Instr::FuncRef { dst, .. }
         | Instr::Call { dst, .. }
         | Instr::CallIndirect { dst, .. }
@@ -482,6 +484,7 @@ fn is_terminator(instruction: &Instr) -> bool {
     )
 }
 
+        | Instr::LayoutOf { .. }
 fn branch_targets(instruction: &Instr) -> Vec<BlockId> {
     match instruction {
         Instr::Branch { target } => vec![*target],

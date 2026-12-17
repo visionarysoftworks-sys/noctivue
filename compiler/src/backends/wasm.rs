@@ -641,6 +641,7 @@ fn is_supported_instruction(instruction: &Instr) -> bool {
     matches!(
         instruction,
         Instr::Const { .. }
+            | Instr::LayoutOf { .. }
             | Instr::Add { .. }
             | Instr::Sub { .. }
             | Instr::Mul { .. }
@@ -963,6 +964,24 @@ impl<'a> WasmFunctionEmitter<'a> {
                     body.instruction(&Instruction::LocalSet(*local));
                 }
                 Ok(())
+            }
+            Instr::LayoutOf {
+                dst,
+                ty,
+                alignment,
+            } => {
+                let (size, align) = crate::nir::layout::type_layout(
+                    ty,
+                    &self.module.struct_fields,
+                    4,
+                )
+                .ok_or_else(|| wasm_error(format!("layout is unavailable for type `{ty}`")))?;
+                body.instruction(&Instruction::I64Const(if *alignment {
+                    align as i64
+                } else {
+                    size as i64
+                }));
+                self.local_set(body, *dst)
             }
             Instr::Add { lhs, rhs, ty, dst } if matches!(ty.inner, Ty::String) => {
                 let import = self.host_functions.concat_utf8.ok_or_else(|| {
@@ -2366,6 +2385,9 @@ fn collect_value_types(function: &NirFunction) -> Result<HashMap<ValueId, Ty>, B
                     } else {
                         types.insert(*dst, ty.inner.clone());
                     }
+                Instr::LayoutOf { dst, .. } => {
+                    types.insert(*dst, Ty::Int);
+                }
                 }
                 _ => {}
             }

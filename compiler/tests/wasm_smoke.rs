@@ -60,6 +60,15 @@ fn wasm_compiles_string_value_equality() {
 }
 
 #[test]
+
+#[test]
+fn wasm_compiles_sizeof_and_alignof_intrinsics() {
+    let module = lower("main():\n    let size = sizeof(1)\n    let alignment = alignof(1)\n");
+    let artifact = backends::compile(BackendKind::Wasm, &module, &BackendOptions::default())
+        .expect("emit WASM layout intrinsics");
+    assert!(artifact.bytes.starts_with(b"\0asm\x01\0\0\0"));
+}
+
 fn wasm_compiles_dynamic_list_append() {
     let module = lower(
         "fn append_one() -> [Int]:\n    var values: [Int] = []\n    values = list_append_builtin(values, 2)\n    values\n\nmain():\n    let values = append_one()\n    return\n",

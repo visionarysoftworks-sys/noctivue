@@ -2017,6 +2017,15 @@ impl LoweringContext {
                 });
                 dst
             }
+            TypedExprKind::LayoutOf { ty, alignment } => {
+                let dst = self.fresh_value();
+                nir_block.add_instr(Instr::LayoutOf {
+                    dst,
+                    ty: ty.clone(),
+                    alignment: *alignment,
+                });
+                dst
+            }
             // `&&` / `||` are short-circuiting (matches interp::eval_binop's explicit
             // special-case) and MUST be lowered as control flow, not a value-level
             // instruction — the previous catch-all silently mapped both to

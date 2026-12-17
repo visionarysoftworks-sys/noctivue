@@ -1139,6 +1139,22 @@ impl Vm {
             Instr::Const { dst, value, ty } => {
                 frame.locals[dst.0 as usize] = normalize_numeric(self.const_to_value(value)?, ty);
             }
+            Instr::LayoutOf {
+                dst,
+                ty,
+                alignment,
+            } => {
+                let (size, align) = crate::nir::layout::type_layout(
+                    ty,
+                    &self.module.struct_fields,
+                    std::mem::size_of::<usize>() as u64,
+                )
+                .ok_or_else(|| {
+                    VmError::TypeMismatch(format!("layout is unavailable for type `{ty}`"))
+                })?;
+                frame.locals[dst.0 as usize] =
+                    VmValue::Int(if *alignment { align } else { size } as i128);
+            }
             Instr::FuncRef { dst, func, .. } => {
                 frame.locals[dst.0 as usize] = VmValue::Function(*func);
             }

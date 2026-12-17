@@ -2318,6 +2318,37 @@ impl<'s> TypeChecker<'s> {
 
     fn infer_call(&mut self, call: &ast::CallExpr, env: &mut LocalEnv) -> TypedExpr {
         if let Expr::Ident(name, _) = call.callee.as_ref() {
+            if matches!(name.as_str(), "sizeof" | "alignof") {
+                if call.args.len() != 1 {
+                    self.sink.emit(
+                        Diagnostic::error(format!(
+                            "`{name}` expects exactly one expression, found {}",
+                            call.args.len()
+                        ))
+                        .with_span(call.span.clone(), "layout query")
+                        .with_code("E0200"),
+                    );
+                    return TypedExpr {
+                        ty: Ty::Error,
+                        kind: TypedExprKind::LayoutOf {
+                            ty: Ty::Error,
+                            alignment: name == "alignof",
+                        },
+                        span: call.span.clone(),
+                    };
+                }
+                let argument = self.infer_expr(&call.args[0].value, env);
+                return TypedExpr {
+                    ty: Ty::Int,
+                    kind: TypedExprKind::LayoutOf {
+                        ty: argument.ty,
+                        alignment: name == "alignof",
+                    },
+                    span: call.span.clone(),
+                };
+            }
+        }
+        if let Expr::Ident(name, _) = call.callee.as_ref() {
             if self.extern_functions.contains(name) && self.unsafe_depth == 0 {
                 self.sink.emit(
                     Diagnostic::error(format!(

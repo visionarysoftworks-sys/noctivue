@@ -755,6 +755,21 @@ impl<'a> FunctionEmitter<'a> {
                     from_ty
                 };
                 if matches!(from_ty, Ty::String) {
+            Instr::LayoutOf {
+                dst,
+                ty,
+                alignment,
+            } => {
+                let (size, align) = crate::nir::layout::type_layout(
+                    ty,
+                    self.struct_fields,
+                    self.pointer_size,
+                )
+                .ok_or_else(|| llvm_error(format!("layout is unavailable for type `{ty}`")))?;
+                let value = if *alignment { align } else { size };
+                self.store(*dst, "i64", &(value as i64).to_string());
+                Ok(())
+            }
                     let (ty, value) = self.load(*src)?;
                     self.store(*dst, &ty, &value);
                     return Ok(());
@@ -2216,6 +2231,9 @@ fn collect_value_types(function: &NirFunction) -> Result<HashMap<ValueId, Ty>, B
             }
         });
         if pending_moves.len() + pending_phis.len() + pending_list_indexes.len() == before {
+                Instr::LayoutOf { dst, .. } => {
+                    types.insert(*dst, Ty::Int);
+                }
             if let Some((dst, _)) = pending_moves.first() {
                 return Err(llvm_error(format!(
                     "cannot infer type of Move destination {dst} from its source"
@@ -2242,6 +2260,7 @@ fn is_supported(instr: &Instr) -> bool {
     matches!(
         instr,
         Instr::Const { .. }
+            | Instr::LayoutOf { .. }
             | Instr::Move { .. }
             | Instr::Add { .. }
             | Instr::Sub { .. }

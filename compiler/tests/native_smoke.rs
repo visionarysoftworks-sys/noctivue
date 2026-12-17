@@ -79,6 +79,31 @@ fn int_division_and_int_return() {
 }
 
 #[test]
+fn sizeof_and_alignof_lower_to_native_code() {
+    compile_source_to_object(
+        "layout-intrinsics",
+        "fn main() -> Int:\n    sizeof(1) + alignof(1)\n",
+        &BackendOptions::default(),
+    );
+}
+
+#[test]
+fn sizeof_and_alignof_execute_in_nir_vm() {
+    let source = "fn main() -> Int:\n    sizeof(1) * 10 + alignof(1)\n";
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(source, &mut sink);
+    let program = parser::parse(&tokens, &mut sink);
+    let program = resolver::resolve(program, &mut sink);
+    let module = typeck::typecheck(program, &mut sink);
+    assert!(!sink.has_errors(), "diagnostics: {:#?}", sink.diagnostics());
+    let mut vm = compiler::nir::vm::Vm::new(compiler::nir::lowering::lower(module));
+    assert!(matches!(
+        vm.run().expect("execute layout intrinsic"),
+        compiler::nir::vm::VmValue::Int(88)
+    ));
+}
+
+#[test]
 fn c_callback_function_pointer_lowers_to_cranelift_object() {
     compile_source_to_object(
         "c-callback",

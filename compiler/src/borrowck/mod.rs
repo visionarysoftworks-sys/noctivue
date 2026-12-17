@@ -382,6 +382,7 @@ fn check_expr(
         | TypedExprKind::EnumVariant { .. }
         | TypedExprKind::Closure { .. } => {}
     }
+        | TypedExprKind::LayoutOf { .. }
 }
 
 fn consume_expr(expr: &TypedExpr, bindings: &mut HashMap<String, BindingState>) {
