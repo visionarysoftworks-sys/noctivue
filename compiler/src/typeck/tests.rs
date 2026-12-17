@@ -260,6 +260,26 @@ fn typeck_enums_match_shape_variants_have_fields() {
 }
 
 #[test]
+fn typeck_rejects_misspelled_enum_variant_patterns() {
+    let source = "enum Direction:\n    North\n    South\n\nmain():\n    let direction: Direction = North\n    match direction:\n        Nroth: print(\"wrong\")\n        _: print(\"other\")\n";
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(source, &mut sink);
+    let program = parse(&tokens, &mut sink);
+    let program = resolve(program, &mut sink);
+    let _module = typecheck(program, &mut sink);
+
+    assert!(
+        sink.has_errors(),
+        "misspelled variant should not become a catch-all binding"
+    );
+    assert!(
+        format!("{:#?}", sink.diagnostics()).contains("unknown variant `Nroth`"),
+        "expected explicit unknown-variant diagnostic: {:#?}",
+        sink.diagnostics()
+    );
+}
+
+#[test]
 fn typeck_enums_area_function_return_type() {
     let (module, sink) = typecheck_fixture("tests/fixtures/enums_match/basic.nv");
     assert!(

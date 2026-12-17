@@ -2084,6 +2084,29 @@ impl LoweringContext {
                         });
                         return dst;
                     }
+                    if name == "assert" {
+                        let condition = arg_vals.first().copied().unwrap_or(ValueId(0));
+                        let fail_id = self.module.new_block_id();
+                        let continuation_id = self.module.new_block_id();
+                        nir_block.set_terminator(Instr::CondBranch {
+                            cond: condition,
+                            then_block: continuation_id,
+                            else_block: fail_id,
+                        });
+                        let mut fail = crate::nir::module::Block::new(fail_id);
+                        fail.set_terminator(Instr::Unreachable);
+                        self.add_block_to_current_func(fail);
+                        self.split_current_block(
+                            nir_block,
+                            crate::nir::module::Block::new(continuation_id),
+                        );
+                        nir_block.add_instr(Instr::Const {
+                            dst,
+                            value: ConstValue::Unit,
+                            ty: NirTy::new(expr.ty.clone(), self.mode),
+                        });
+                        return dst;
+                    }
                     // Phase 5/M4 host-IO builtins: one instruction per
                     // builtin (see `instr.rs`'s Host I/O section). Arity
                     // is checked by typeck (E0200); a missing arg here

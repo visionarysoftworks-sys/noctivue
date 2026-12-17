@@ -594,6 +594,42 @@ fn differential_three_way_compound_assignment() {
 }
 
 #[test]
+fn differential_three_way_int_overflow_and_assert() {
+    let (run, _, _) = check_three_way(
+        "diff3_int_overflow_assert",
+        "main():\n    let product = 9223372036854775807 * 4\n    assert(product == -4, \"Int should wrap to 64 bits\")\n    print(\"{product}\")\n",
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "-4",
+        "Int overflow and assert output"
+    );
+}
+
+#[test]
+fn differential_three_way_failed_assert_traps() {
+    let (run, run_vm, native) = check_three_way(
+        "diff3_assert_failure",
+        "main():\n    assert(false, \"expected assertion failure\")\n    print(\"continued\")\n",
+    );
+    for (backend, output) in [
+        ("interpreter", &run),
+        ("NIR VM", &run_vm),
+        ("native", &native),
+    ] {
+        assert!(
+            !output.status.success(),
+            "{backend} continued after a failed assertion"
+        );
+        assert!(
+            output.stdout.is_empty(),
+            "{backend} printed after a failed assertion: {}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+    }
+}
+
+#[test]
 fn differential_three_way_int_main_return_dropped() {
     check_three_way(
         "diff3_intmain",

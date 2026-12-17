@@ -1750,20 +1750,32 @@ impl<'s> TypeChecker<'s> {
     ) -> TypedPattern {
         match pat {
             ast::Pattern::Wildcard(_) => TypedPattern::Wildcard,
-            ast::Pattern::Ident(name, _) => {
-                let is_variant = match (scrutinee_ty, name.as_str()) {
-                    (Ty::Option(_), "None") | (Ty::Result(_, _), "Err") => true,
-                    (Ty::Named(enum_name, _), _) => {
-                        matches!(
-                            self.type_defs.get(enum_name),
-                            Some(TypeDef::Enum(variants))
-                                if variants.iter().any(|(variant, _)| variant == name)
-                        )
+            ast::Pattern::Ident(name, span) => {
+                if let Some(payload_tys) = self.variant_payload_tys(name, scrutinee_ty) {
+                    if payload_tys.is_empty() {
+                        TypedPattern::Variant(name.clone(), Vec::new())
+                    } else {
+                        self.sink.emit(
+                            Diagnostic::error(format!(
+                                "variant `{name}` requires {} payload pattern(s)",
+                                payload_tys.len()
+                            ))
+                            .with_span(span.clone(), "payload pattern is missing")
+                            .with_code("E0200"),
+                        );
+                        TypedPattern::Wildcard
                     }
-                    _ => false,
-                };
-                if is_variant {
-                    TypedPattern::Variant(name.clone(), Vec::new())
+                } else if self.is_enum_type(scrutinee_ty)
+                    && name.chars().next().map(char::is_uppercase).unwrap_or(false)
+                {
+                    self.sink.emit(
+                        Diagnostic::error(format!(
+                            "unknown variant `{name}` for type `{scrutinee_ty}`"
+                        ))
+                        .with_span(span.clone(), "use a lowercase name to bind the whole value")
+                        .with_code("E0200"),
+                    );
+                    TypedPattern::Wildcard
                 } else {
                     env.bind(name.clone(), scrutinee_ty.clone());
                     TypedPattern::Ident(name.clone())
@@ -1787,9 +1799,28 @@ impl<'s> TypeChecker<'s> {
                 };
                 TypedPattern::Literal(tl)
             }
-            ast::Pattern::Variant(name, sub_pats, _) => {
-                // Look up the variant payload types to bind sub-pattern idents.
-                let payload_tys = self.variant_payload_tys(name, scrutinee_ty);
+            ast::Pattern::Variant(name, sub_pats, span) => {
+                let Some(payload_tys) = self.variant_payload_tys(name, scrutinee_ty) else {
+                    self.sink.emit(
+                        Diagnostic::error(format!(
+                            "unknown variant `{name}` for type `{scrutinee_ty}`"
+                        ))
+                        .with_span(span.clone(), "variant does not belong to this type")
+                        .with_code("E0200"),
+                    );
+                    return TypedPattern::Wildcard;
+                };
+                if payload_tys.len() != sub_pats.len() {
+                    self.sink.emit(
+                        Diagnostic::error(format!(
+                            "variant `{name}` expects {} payload pattern(s), got {}",
+                            payload_tys.len(),
+                            sub_pats.len()
+                        ))
+                        .with_span(span.clone(), "incorrect number of payload patterns")
+                        .with_code("E0200"),
+                    );
+                }
                 let typed_subs: Vec<TypedPattern> = sub_pats
                     .iter()
                     .enumerate()
@@ -1805,32 +1836,33 @@ impl<'s> TypeChecker<'s> {
 
     /// Return the payload types for a named enum variant, given the scrutinee
     /// type.  Used to bind pattern variables.
-    fn variant_payload_tys(&self, variant_name: &str, scrutinee_ty: &Ty) -> Vec<Ty> {
-        // Special handling for Option / Result.
-        match scrutinee_ty {
-            Ty::Option(inner) if variant_name == "Some" => {
-                return vec![*inner.clone()];
-            }
-            Ty::Result(ok, _) if variant_name == "Ok" => {
-                return vec![*ok.clone()];
-            }
-            Ty::Result(_, err) if variant_name == "Err" => {
-                return vec![*err.clone()];
-            }
+    fn variant_payload_tys(&self, variant_name: &str, scrutinee_ty: &Ty) -> Option<Vec<Ty>> {
+        match (scrutinee_ty, variant_name) {
+            (Ty::Option(inner), "Some") => return Some(vec![*inner.clone()]),
+            (Ty::Option(_), "None") => return Some(Vec::new()),
+            (Ty::Result(ok, _), "Ok") => return Some(vec![*ok.clone()]),
+            (Ty::Result(_, err), "Err") => return Some(vec![*err.clone()]),
             _ => {}
         }
 
-        // Look up in type_defs.
-        let enum_name = match scrutinee_ty {
-            Ty::Named(n, _) => n.as_str(),
-            _ => "",
+        let Ty::Named(enum_name, _) = scrutinee_ty else {
+            return None;
         };
-        if let Some(TypeDef::Enum(variants)) = self.type_defs.get(enum_name) {
-            if let Some((_, tys)) = variants.iter().find(|(n, _)| n == variant_name) {
-                return tys.clone();
-            }
+        match self.type_defs.get(enum_name) {
+            Some(TypeDef::Enum(variants)) => variants
+                .iter()
+                .find(|(name, _)| name == variant_name)
+                .map(|(_, payload_tys)| payload_tys.clone()),
+            _ => None,
         }
-        Vec::new()
+    }
+
+    fn is_enum_type(&self, ty: &Ty) -> bool {
+        match ty {
+            Ty::Option(_) | Ty::Result(_, _) => true,
+            Ty::Named(name, _) => matches!(self.type_defs.get(name), Some(TypeDef::Enum(_))),
+            _ => false,
+        }
     }
 
     // ── Expression inference ──────────────────────────────────────────────────

@@ -56,7 +56,9 @@ fn normalize_numeric(value: VmValue, ty: &NirTy) -> VmValue {
     match (value, &ty.inner) {
         (
             VmValue::Int(value),
-            crate::hir::Ty::Int8
+            crate::hir::Ty::Int
+            | crate::hir::Ty::UInt
+            | crate::hir::Ty::Int8
             | crate::hir::Ty::Int16
             | crate::hir::Ty::Int32
             | crate::hir::Ty::UInt8
@@ -1441,18 +1443,49 @@ impl Vm {
                 let src_val = self.get_value(frame, *src)?;
                 let idx_val = self.get_value(frame, *index)?;
                 let result = match (src_val, idx_val) {
-                    (VmValue::List(v), VmValue::Int(i)) => {
-                        v.get(i as usize).cloned().unwrap_or(VmValue::Unit)
+                    (VmValue::List(v), VmValue::Int(i)) => v
+                        .get(
+                            usize::try_from(i)
+                                .ok()
+                                .filter(|index| *index < v.len())
+                                .ok_or(VmError::IndexOutOfBounds {
+                                    index: i,
+                                    length: v.len(),
+                                })?,
+                        )
+                        .cloned()
+                        .ok_or(VmError::IndexOutOfBounds {
+                            index: i,
+                            length: v.len(),
+                        })?,
+                    (VmValue::String(s), VmValue::Int(i)) => {
+                        let length = s.chars().count();
+                        let index = usize::try_from(i)
+                            .ok()
+                            .filter(|index| *index < length)
+                            .ok_or(VmError::IndexOutOfBounds { index: i, length })?;
+                        VmValue::Char(
+                            s.chars()
+                                .nth(index)
+                                .ok_or(VmError::IndexOutOfBounds { index: i, length })?,
+                        )
                     }
-                    (VmValue::String(s), VmValue::Int(i)) => s
-                        .chars()
-                        .nth(i as usize)
-                        .map(VmValue::Char)
-                        .unwrap_or(VmValue::Unit),
-                    (VmValue::Tuple(v), VmValue::Int(i)) => {
-                        v.get(i as usize).cloned().unwrap_or(VmValue::Unit)
-                    }
-                    _ => VmValue::Unit,
+                    (VmValue::Tuple(v), VmValue::Int(i)) => v
+                        .get(
+                            usize::try_from(i)
+                                .ok()
+                                .filter(|index| *index < v.len())
+                                .ok_or(VmError::IndexOutOfBounds {
+                                    index: i,
+                                    length: v.len(),
+                                })?,
+                        )
+                        .cloned()
+                        .ok_or(VmError::IndexOutOfBounds {
+                            index: i,
+                            length: v.len(),
+                        })?,
+                    _ => return Err(VmError::TypeMismatch("list_index".to_string())),
                 };
                 frame.locals[dst.0 as usize] = result;
             }
@@ -2664,6 +2697,8 @@ pub enum VmError {
     TypeMismatch(String),
     #[error("division by zero")]
     DivisionByZero,
+    #[error("index {index} out of bounds for length {length}")]
+    IndexOutOfBounds { index: i128, length: usize },
     #[error("unimplemented terminator: {0}")]
     UnimplementedTerminator(String),
     #[error("unreachable code executed")]

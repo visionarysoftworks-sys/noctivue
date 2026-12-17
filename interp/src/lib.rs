@@ -363,7 +363,9 @@ fn normalize_fixed_numeric(value: Value, ty: &hir::Ty) -> Value {
     match (value, ty) {
         (
             Value::Int(value),
-            ty @ (hir::Ty::Int8
+            ty @ (hir::Ty::Int
+            | hir::Ty::UInt
+            | hir::Ty::Int8
             | hir::Ty::Int16
             | hir::Ty::Int32
             | hir::Ty::UInt8
@@ -1436,46 +1438,47 @@ impl Interpreter {
         args: &[Value],
         sink: &mut DiagnosticSink,
     ) -> std::result::Result<Value, RuntimeError> {
-        // Built-in runtime functions
+        if let Some(func) = self.functions.get(name).cloned() {
+            if func.is_extern {
+                return Err(RuntimeError::Panic(format!(
+                    "extern function `{name}` cannot be called by the interpreter"
+                )));
+            }
+
+            // Phase 5/M4: calling a task spawns it on a new OS thread and
+            // returns an opaque join-handle id (`Int`). The body runs on a
+            // private interpreter — see `for_task` for what crosses threads.
+            // M5 (ADR-024): the spawn is worker-cap gated (loud past the
+            // cap); the `Ok` path is byte-for-byte the M4 behavior.
+            if func.is_task {
+                return self.spawn_task(func, args);
+            }
+
+            // Build root scope from parameters, merged with global root_scope
+            let mut param_map = self.root_scope.clone();
+            for ((param_name, _ty), value) in func.params.iter().zip(args.iter()) {
+                param_map.insert(param_name.clone(), value.clone());
+            }
+
+            let mut scope = ScopeStack::new(param_map);
+            let result = self.eval_body(&func.body, &mut scope, sink);
+
+            return match result {
+                Ok(v) => Ok(v),
+                Err(RuntimeError::EarlyReturn(v)) => Ok(v),
+                // `?` propagated an Err/None — this is the function's return value,
+                // not a panic.  In a well-typed program the function's return type is
+                // Result<T,E> or Option<T>, so the UncaughtError value IS the return.
+                Err(RuntimeError::UncaughtError(v)) => Ok(v),
+                Err(e) => Err(e),
+            };
+        }
+
         if let Some(result) = self.eval_builtin(name, args, sink) {
             return result;
         }
 
-        let func = match self.functions.get(name) {
-            Some(f) => f.clone(),
-            None => {
-                // Unknown function/component — treat as no-op per M0 spec.
-                return Ok(Value::Unit);
-            }
-        };
-
-        // Phase 5/M4: calling a task spawns it on a new OS thread and
-        // returns an opaque join-handle id (`Int`). The body runs on a
-        // private interpreter — see `for_task` for what crosses threads.
-        // M5 (ADR-024): the spawn is worker-cap gated (loud past the
-        // cap); the `Ok` path is byte-for-byte the M4 behavior.
-        if func.is_task {
-            return self.spawn_task(func, args);
-        }
-
-        // Build root scope from parameters, merged with global root_scope
-        let mut param_map = self.root_scope.clone();
-        for ((param_name, _ty), value) in func.params.iter().zip(args.iter()) {
-            param_map.insert(param_name.clone(), value.clone());
-        }
-
-        let mut scope = ScopeStack::new(param_map);
-        let result = self.eval_body(&func.body, &mut scope, sink);
-
-        match result {
-            Ok(v) => Ok(v),
-            Err(RuntimeError::EarlyReturn(v)) => Ok(v),
-            // `?` propagated an Err/None — this is the function's return value,
-            // not a panic.  In a well-typed program the function's return type is
-            // Result<T,E> or Option<T>, so the UncaughtError value IS the return.
-            Err(RuntimeError::UncaughtError(v)) => Ok(v),
-            Err(e) => Err(e),
-        }
+        Err(RuntimeError::Undefined(name.to_string()))
     }
 
     // ── Task spawning / joining (Phase 5/M4 + M5 executor core) ───────────────
@@ -5207,6 +5210,27 @@ mod tests {
     fn interp_else_if_and_elif_chains_select_only_one_branch() {
         run_ok(
             "fn main():\n    var first = 0\n    if false:\n        first = 1\n    else if true:\n        first = 2\n    else:\n        first = 3\n    if first != 2:\n        panic(\"else-if chain fell through\")\n    var second = 0\n    if false:\n        second = 1\n    elif false:\n        second = 2\n    elif true:\n        second = 3\n    else:\n        second = 4\n    if second != 3:\n        panic(\"elif chain fell through\")\n    var final = 0\n    if false:\n        final = 1\n    elif false:\n        final = 2\n    else:\n        final = 3\n    if final != 3:\n        panic(\"final else was skipped\")\n",
+        );
+    }
+
+    #[test]
+    fn interpreter_user_function_takes_precedence_over_builtin_name() {
+        run_ok(
+            "fn run() -> Int:\n    42\n\nfn main():\n    match run():\n        42: print(\"matched\")\n        _: panic(\"match failed\")\n",
+        );
+    }
+
+    #[test]
+    fn interpreter_rejects_extern_calls_instead_of_returning_unit() {
+        let (exit, sink) = run_source(
+            "extern \"C\" fn missing() -> Int\n\nfn main():\n    unsafe:\n        let value = missing()\n",
+        );
+        assert_eq!(exit, 1, "extern call should fail at runtime");
+        assert!(
+            format!("{:#?}", sink.diagnostics())
+                .contains("extern function `missing` cannot be called by the interpreter"),
+            "expected explicit unsupported-FFI diagnostic: {:#?}",
+            sink.diagnostics()
         );
     }
 

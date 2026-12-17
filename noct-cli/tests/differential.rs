@@ -154,6 +154,33 @@ fn else_if_and_elif_chains_match_interpreter_and_nir_vm() {
     }
 }
 
+#[test]
+fn out_of_bounds_index_fails_instead_of_returning_unit() {
+    let path = write_case(
+        "index_out_of_bounds",
+        "main():\n    let values = [10]\n    print(\"{values[1]}\")\n    print(\"continued\")\n",
+    );
+    let path_str = path.to_string_lossy().to_string();
+    let run = run_cli(&["run", &path_str]);
+    let run_vm = run_cli(&["run-vm", &path_str]);
+    for (backend, output) in [("interpreter", &run), ("NIR VM", &run_vm)] {
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "{backend} should fail on an out-of-bounds read"
+        );
+        assert!(
+            output.stdout.is_empty(),
+            "{backend} continued after the invalid read: {}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+    }
+    let _ = std::fs::remove_file(&path);
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::remove_dir(parent);
+    }
+}
+
 /// Multi-file variant: write `lib_source` + `main_source` as two temp
 /// files and run both CLIs with both paths (libraries first, entry last
 /// — the pre-module concatenation convention). Covers the multi-file
