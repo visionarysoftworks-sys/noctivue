@@ -2,7 +2,7 @@
 
 use crate::hir::items::{Function, Module, TypedArm, TypedExpr, TypedLit, TypedPattern, TypedStmt};
 use crate::hir::types::{Mode as HirMode, Ty};
-use crate::nir::instr::{CmpOp, ConstValue, Instr};
+use crate::nir::instr::{BitwiseOp, CmpOp, ConstValue, Instr};
 use crate::nir::module::NirModule;
 use crate::nir::types::{BlockId, FuncId, FuncSig, Mode, NirTy, ValueId};
 use std::collections::HashMap;
@@ -13,6 +13,8 @@ pub struct LoweringContext {
     current_func: Option<String>,
     current_block: Option<BlockId>,
     local_values: HashMap<String, ValueId>,
+    const_values: HashMap<String, TypedExpr>,
+    addressed_locals: HashMap<String, ValueId>,
     func_infos: Vec<(String, FuncId, FuncSig)>,
     next_local_index: u32,
     enum_variants: HashMap<String, (String, u32)>,
@@ -36,6 +38,7 @@ impl LoweringContext {
 
         let mut enum_variants = HashMap::new();
         let mut enum_payload_types = HashMap::new();
+        let mut const_values = HashMap::new();
 
         for s in &module.structs {
             nir_module.add_type_def(s.name.clone(), Ty::Named(s.name.clone(), vec![]));
@@ -56,6 +59,9 @@ impl LoweringContext {
         for t in &module.traits {
             nir_module.add_type_def(t.name.clone(), Ty::Named(t.name.clone(), vec![]));
         }
+        for constant in &module.constants {
+            const_values.insert(constant.name.clone(), constant.value.clone());
+        }
 
         LoweringContext {
             module: nir_module,
@@ -63,6 +69,8 @@ impl LoweringContext {
             current_func: None,
             current_block: None,
             local_values: HashMap::new(),
+            const_values,
+            addressed_locals: HashMap::new(),
             func_infos: Vec::new(),
             next_local_index: 0,
             enum_variants,
@@ -276,6 +284,7 @@ impl LoweringContext {
         let mut block = crate::nir::module::Block::new(entry_block);
         self.current_block = Some(entry_block);
         self.local_values.clear();
+        self.addressed_locals.clear();
 
         for (i, (param_name, _)) in func.params.iter().enumerate() {
             let val = ValueId(self.next_local_index);
@@ -360,13 +369,8 @@ impl LoweringContext {
                 }
                 crate::hir::items::TypedStmtKind::Match { scrutinee, arms } => {
                     let scrut_val = self.lower_expr(scrutinee, nir_block);
-                    result = self.lower_match(
-                        scrut_val,
-                        &scrutinee.ty,
-                        arms,
-                        stmt_result_ty,
-                        nir_block,
-                    );
+                    result =
+                        self.lower_match(scrut_val, &scrutinee.ty, arms, stmt_result_ty, nir_block);
                 }
                 crate::hir::items::TypedStmtKind::Return(_) => {
                     self.lower_stmt(stmt, nir_block);
@@ -623,6 +627,14 @@ impl LoweringContext {
             // values, so no loud-fail is *added* here).
             "time_mono_ms_builtin" => {
                 nir_block.add_instr(Instr::TimeMonoMs { dst });
+                Some(dst)
+            }
+            // Wall-clock millis since the Unix epoch. Same scalar `Int`
+            // shape and same VM-executed set as the monotonic clock
+            // above; native backends reject it loudly via their
+            // `is_supported` allowlists (matching `TimeMonoMs`).
+            "time_unix_ms_builtin" => {
+                nir_block.add_instr(Instr::TimeUnixMs { dst });
                 Some(dst)
             }
             "rng_seed_builtin" => {
@@ -942,7 +954,26 @@ impl LoweringContext {
             }
             TypedStmtKind::Assign { target, value } => {
                 let value_val = self.lower_expr(value, nir_block);
-                if matches!(target.kind, crate::hir::items::TypedExprKind::Member { .. }) {
+                if let crate::hir::items::TypedExprKind::Ident(name) = &target.kind {
+                    if let Some(ptr) = self.addressed_locals.get(name).copied() {
+                        nir_block.add_instr(Instr::Store {
+                            val: value_val,
+                            ptr,
+                        });
+                        return;
+                    }
+                }
+                if let crate::hir::items::TypedExprKind::UnaryOp {
+                    op: crate::ast::UnaryOp::Deref,
+                    operand,
+                } = &target.kind
+                {
+                    let ptr = self.lower_expr(operand, nir_block);
+                    nir_block.add_instr(Instr::Store {
+                        val: value_val,
+                        ptr,
+                    });
+                } else if matches!(target.kind, crate::hir::items::TypedExprKind::Member { .. }) {
                     if self
                         .lower_member_set(target, value_val, nir_block)
                         .is_none()
@@ -1787,7 +1818,19 @@ impl LoweringContext {
             }
             TypedExprKind::Ident(name) => {
                 if let Some(&val) = self.local_values.get(name) {
-                    val
+                    if let Some(ptr) = self.addressed_locals.get(name).copied() {
+                        let dst = self.fresh_value();
+                        nir_block.add_instr(Instr::Load {
+                            dst,
+                            src: ptr,
+                            ty: NirTy::new(expr.ty.clone(), self.mode),
+                        });
+                        dst
+                    } else {
+                        val
+                    }
+                } else if let Some(constant) = self.const_values.get(name).cloned() {
+                    self.lower_expr(&constant, nir_block)
                 } else if matches!(&expr.ty, Ty::Fn(_, _))
                     || matches!(
                         &expr.ty,
@@ -1830,6 +1873,30 @@ impl LoweringContext {
                 }
             }
             TypedExprKind::Call { callee, args } => {
+                if let TypedExprKind::Member { object, field } = &callee.kind {
+                    if field == "push" && args.len() == 1 && matches!(&object.ty, Ty::List(_)) {
+                        let source = self.lower_expr(object, nir_block);
+                        let value = self.lower_expr(&args[0], nir_block);
+                        let appended = self.fresh_value();
+                        nir_block.add_instr(Instr::ListAppend {
+                            dst: appended,
+                            src: source,
+                            value,
+                            element_ty: NirTy::new(args[0].ty.clone(), self.mode),
+                        });
+                        if let TypedExprKind::Ident(name) = &object.kind {
+                            self.local_values.insert(name.clone(), appended);
+                        }
+                        let unit = self.fresh_value();
+                        nir_block.add_instr(Instr::Const {
+                            dst: unit,
+                            value: ConstValue::Unit,
+                            ty: NirTy::new(Ty::Unit, self.mode),
+                        });
+                        return unit;
+                    }
+                }
+
                 let arg_vals: Vec<ValueId> =
                     args.iter().map(|a| self.lower_expr(a, nir_block)).collect();
                 let dst = ValueId(self.next_local_index);
@@ -1988,6 +2055,27 @@ impl LoweringContext {
                         rhs,
                         ty: NirTy::new(expr.ty.clone(), self.mode),
                     }),
+                    crate::ast::BinOp::BitAnd
+                    | crate::ast::BinOp::BitOr
+                    | crate::ast::BinOp::BitXor
+                    | crate::ast::BinOp::Shl
+                    | crate::ast::BinOp::Shr => {
+                        let op = match op {
+                            crate::ast::BinOp::BitAnd => BitwiseOp::And,
+                            crate::ast::BinOp::BitOr => BitwiseOp::Or,
+                            crate::ast::BinOp::BitXor => BitwiseOp::Xor,
+                            crate::ast::BinOp::Shl => BitwiseOp::Shl,
+                            crate::ast::BinOp::Shr => BitwiseOp::Shr,
+                            _ => unreachable!(),
+                        };
+                        nir_block.add_instr(Instr::Bitwise {
+                            dst,
+                            op,
+                            lhs,
+                            rhs,
+                            ty: NirTy::new(expr.ty.clone(), self.mode),
+                        });
+                    }
                     crate::ast::BinOp::Eq
                     | crate::ast::BinOp::Ne
                     | crate::ast::BinOp::Lt
@@ -2022,21 +2110,86 @@ impl LoweringContext {
                 };
                 dst
             }
-            TypedExprKind::UnaryOp { op, operand } => {
-                let src = self.lower_expr(operand, nir_block);
-                let dst = ValueId(self.next_local_index);
-                self.next_local_index += 1;
-                match op {
-                    crate::ast::UnaryOp::Neg => nir_block.add_instr(Instr::Neg {
+            TypedExprKind::UnaryOp { op, operand } => match op {
+                crate::ast::UnaryOp::AddressOf | crate::ast::UnaryOp::AddressOfMut => {
+                    if let TypedExprKind::Ident(name) = &operand.kind {
+                        if let Some(ptr) = self.addressed_locals.get(name).copied() {
+                            return ptr;
+                        }
+                        let Some(value) = self.local_values.get(name).copied() else {
+                            return self.fresh_value();
+                        };
+                        let ptr = self.fresh_value();
+                        nir_block.add_instr(Instr::StackAlloc {
+                            dst: ptr,
+                            ty: NirTy::new(expr.ty.clone(), self.mode),
+                        });
+                        nir_block.add_instr(Instr::Store { val: value, ptr });
+                        self.addressed_locals.insert(name.clone(), ptr);
+                        ptr
+                    } else {
+                        let value = self.lower_expr(operand, nir_block);
+                        let ptr = self.fresh_value();
+                        nir_block.add_instr(Instr::StackAlloc {
+                            dst: ptr,
+                            ty: NirTy::new(expr.ty.clone(), self.mode),
+                        });
+                        nir_block.add_instr(Instr::Store { val: value, ptr });
+                        ptr
+                    }
+                }
+                crate::ast::UnaryOp::Deref => {
+                    let ptr = self.lower_expr(operand, nir_block);
+                    let dst = self.fresh_value();
+                    nir_block.add_instr(Instr::Load {
+                        dst,
+                        src: ptr,
+                        ty: NirTy::new(expr.ty.clone(), self.mode),
+                    });
+                    dst
+                }
+                crate::ast::UnaryOp::Neg => {
+                    let src = self.lower_expr(operand, nir_block);
+                    let dst = self.fresh_value();
+                    nir_block.add_instr(Instr::Neg {
                         dst,
                         src,
                         ty: NirTy::new(expr.ty.clone(), self.mode),
-                    }),
-                    crate::ast::UnaryOp::Not => nir_block.add_instr(Instr::Not { dst, src }),
-                    crate::ast::UnaryOp::Await => {
-                        nir_block.add_instr(Instr::Move { dst, src });
-                    }
+                    });
+                    dst
                 }
+                crate::ast::UnaryOp::Not => {
+                    let src = self.lower_expr(operand, nir_block);
+                    let dst = self.fresh_value();
+                    nir_block.add_instr(Instr::Not { dst, src });
+                    dst
+                }
+                crate::ast::UnaryOp::BitNot => {
+                    let src = self.lower_expr(operand, nir_block);
+                    let dst = self.fresh_value();
+                    nir_block.add_instr(Instr::BitNot {
+                        dst,
+                        src,
+                        ty: NirTy::new(expr.ty.clone(), self.mode),
+                    });
+                    dst
+                }
+                crate::ast::UnaryOp::Await => {
+                    let src = self.lower_expr(operand, nir_block);
+                    let dst = self.fresh_value();
+                    nir_block.add_instr(Instr::Move { dst, src });
+                    dst
+                }
+            },
+            TypedExprKind::Cast(operand) => {
+                let src = self.lower_expr(operand, nir_block);
+                let dst = self.fresh_value();
+                nir_block.add_instr(Instr::Cast {
+                    dst,
+                    src,
+                    from_ty: NirTy::new(operand.ty.clone(), self.mode),
+                    to_ty: NirTy::new(expr.ty.clone(), self.mode),
+                });
                 dst
             }
             TypedExprKind::Member { object, field } => {
