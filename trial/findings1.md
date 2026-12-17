@@ -1,0 +1,528 @@
+# Missing Components: UI Engine and Custom Runtime Native
+
+Audit date: 2026-12-15. Builds on `trial/FINDINGS.md` (2026-12-14).
+Cross-referenced against the compiler, runtime-native, stdlib/gui,
+libs/gui, and flagship/ source trees.
+
+## Scope
+
+This document catalogues every missing component that blocks two
+initiatives:
+
+1. **The cross-platform UI engine** — replacing GDI/softbuffer with
+   Skia (interim) and eventually a Noctivue-native renderer.
+2. **The custom runtime-native** — rewriting the Rust runtime in
+   Noctivue so the SDK ships without a 2 GB Rust toolchain dependency.
+
+The two initiatives share many blockers. Where a feature is needed by
+both, it is listed once with both tags.
+
+---
+
+## A. Language features missing from the compiler
+
+These are features the Noctivue compiler (`compiler/`) does not yet
+support. Each entry names the AST/HIR/parser location where the gap
+exists and which initiative it blocks.
+
+### A1. Raw pointer types `*const T`, `*mut T`
+
+- **Blocks:** Runtime, UI engine (GPU buffer interop)
+- **Evidence:** `trial/probes/pointer_type.nv` → `expected type, found Star`
+- **Location:** `ast::TypeExpr` has no pointer variant; `hir::types::Ty`
+  has no pointer variant.
+- **Required work:** Add `Pointer(Box<TypeExpr>, bool)` to `TypeExpr`
+  (bool = mutable); add `RawPtr(Box<Ty>, bool)` to `Ty`; parser,
+  resolver, typeck, Cranelift lowering, interpreter error path.
+
+### A2. Address-of `&expr` / `&mut expr`
+
+- **Blocks:** Runtime
+- **Evidence:** `trial/probes/pointer_ops.nv` → `unrecognised character '&'`
+- **Location:** `lexer/token.rs` has no `Ampersand` token.
+- **Required work:** Lexer token, parser unary expression, AST
+  `UnaryOp::AddrOf` / `AddrOfMut`, typeck, backends.
+
+### A3. Dereference `*expr`
+
+- **Blocks:** Runtime
+- **Evidence:** No unary star in `ast::UnaryOp` (only `Neg`, `Not`,
+  `Await`).
+- **Required work:** `UnaryOp::Deref`, parser unary, typeck (result
+  type = pointee), backends.
+
+### A4. Pointer/integer casts (`as`)
+
+- **Blocks:** Runtime
+- **Evidence:** `trial/probes/cast.nv` → `expected expression, found As`
+- **Required work:** Parser cast-expression level, `Expr::Cast` AST
+  node, typeck cast rules (pointer↔integer, integer↔integer width),
+  backends.
+- **Status:** Parser/type-checker/NIR VM support exists. Native code
+  generation still rejects cast instructions; the backend requirement is
+  incomplete.
+
+### A5. Bitwise operators `& | ^ ~ << >>`
+
+- **Blocks:** Runtime, UI engine (color manipulation, flag masks)
+- **Evidence:** No tokens in lexer; `ast::BinOp` has no bitwise
+  variants.
+- **Required work:** Lexer tokens (`Ampersand`, `Pipe`, `Caret`,
+  `Tilde`, `ShiftLeft`, `ShiftRight`), `BinOp::BitAnd/BitOr/BitXor`,
+  `UnaryOp::BitNot`, `BinOp::Shl/Shr`, typeck (integer operands
+  only), interpreter, Cranelift lowering.
+- **Status:** Lexer, parser, type checker, NIR, and NIR VM paths exist.
+  Native Cranelift/LLVM/WASM lowering remains unsupported, so this is not
+  complete for native runtime work.
+
+### A6. `sizeof` / `alignof`
+
+- **Blocks:** Runtime
+- **Evidence:** Zero occurrences in compiler source.
+- **Required work:** Typeck builtins or intrinsic functions, backends
+  (Cranelift can query `TargetIsa` for type sizes).
+- **Status:** Implemented as non-evaluating `sizeof(expr)` / `alignof(expr)`
+  intrinsics in the type checker, NIR, interpreter, NIR VM, and Cranelift,
+  LLVM, and WASM backends. Struct fields include target-layout padding.
+- **Validation:** Compiler and interpreter suites pass; targeted layout
+  smoke tests cover all three code-generation backends and the NIR VM.
+
+### A7. Nullable pointer value (`null`)
+
+- **Blocks:** Runtime
+- **Evidence:** No null literal in `ast::Literal`.
+- **Required work:** `Literal::Null`, typeck (null is assignable to
+  any `*const T` / `*mut T`), backends.
+- **Status:** Implemented null literals and match patterns through parsing,
+  type checking, NIR, interpreter, VM, Cranelift, and LLVM. WASM explicitly
+  rejects native raw-pointer values.
+- **Validation:** `cargo test -p compiler` passes (302 tests across its
+  unit and integration targets). The stdlib parse suite passes after
+  renaming local variables that conflicted with the `null` keyword.
+
+### A8. Mutable globals (`static`)
+
+- **Blocks:** Runtime, UI engine (global theme, font cache)
+- **Evidence:** `trial/probes/const_use.nv` → `unknown identifier 'LIMIT'`;
+  no `Item::Static` in `ast::Item`.
+- **Required work:** `Item::Static` AST node, parser, resolver (global
+  scope), typeck (mutability), Cranelift (`.data` section), interpreter
+  (global environment slot).
+- **Status:** Not implemented in the current source tree. There is no
+  `Item::Static` AST node or parser, resolver, type-checker, interpreter,
+  or backend support.
+
+### A9. List append / push (language-level method)
+
+- **Blocks:** UI engine (widget list manipulation)
+- **Evidence:** `trial/probes/list_push.nv` → `list has no method 'push'`.
+  The runtime has `noctivue_rt_list_append` and NIR has
+  `Instr::ListAppend`, but the typeck method table does not expose
+  `.push()` on list types.
+- **Required work:** Typeck method resolution for `[T].push(value)` →
+  `ListAppend` NIR instruction. The backend work already exists.
+- **Status:** Implemented in the current compiler; `noct analyze --json
+  trial/probes/list_push.nv` reports zero diagnostics.
+- **Note:** `stdlib/gui/` works around this with
+  `list_append_builtin(list, value)` — a compiler-recognized free
+  function. The method syntax is ergonomic, not blocking.
+
+### A10. Declarative native linking (`#[link(name = "...")]`)
+
+- **Blocks:** Runtime
+- **Evidence:** Parser accepts only `#[repr(C)]`.
+- **Required work:** Parser attribute expansion, codegen link-argument
+  emission, package shim integration.
+- **Status:** Not implemented; native imports exist, but source-level link
+  attributes and linker argument propagation remain missing.
+
+### A11. Traits and `impl` method resolution
+
+- **Blocks:** UI engine (extensible widget rendering, user-defined
+  components)
+- **Evidence:** `ast::TraitDecl` and `ast::ImplBlock` exist in the AST
+  but FINDINGS.md lists trait resolution as P2 (#27). The renderer
+  (`stdlib/gui/renderer.nv`) uses a monolithic `match` on `WidgetKind`
+  (69 arms) because there is no trait dispatch.
+- **Required work:** Resolver trait-impl matching, typeck method
+  dispatch through trait vtables, Cranelift indirect-call lowering for
+  trait methods.
+- **Impact:** Without traits, every new widget kind requires modifying
+  `renderer.nv`. User-defined widgets cannot participate in the
+  rendering pipeline.
+- **Status:** Partially implemented: trait and impl declarations are
+  collected and signature-checked; trait method dispatch, vtables, and
+  indirect-call lowering are still missing.
+
+### A12. Closures capturing mutable state
+
+- **Blocks:** UI engine (event handlers, reactive state)
+- **Evidence:** `stdlib/gui/README.md` documents: "general closure
+  captures and arbitrary application-state types are not supported
+  yet." `application.nv`'s `run_with_handler` takes a named function
+  `(GuiEvent, [Widget]) -> Result<[Widget], String>` — no captured
+  state.
+- **Current state:** `ast::ClosureExpr` exists; closures work for
+  non-capturing lambdas. Capturing mutable variables from the
+  enclosing scope is not implemented.
+- **Required work:** Closure environment capture in the resolver,
+  environment struct generation in typeck, heap-allocated closure
+  objects in backends.
+- **Impact:** Without capturing closures, UI event handlers must
+  thread all application state through function parameters. This is
+  the single largest ergonomic gap for UI development.
+- **Status:** Capturing closures remain unsupported. Closure expressions
+  are represented and type-checked, but capture environments and synthesized
+  closure functions are not implemented.
+
+### A13. Generics type inference
+
+- **Blocks:** UI engine (generic containers, typed event handlers)
+- **Evidence:** FINDINGS.md P2 #25. Generic params exist in AST
+  (`GenericParam`) but monomorphization is not implemented.
+- **Required work:** Typeck generic instantiation, monomorphization
+  pass (or runtime dispatch), backend support.
+- **Status:** Generic syntax and nominal type arguments exist, but generic
+  inference, monomorphization, and specialized implementation instantiation
+  are not implemented.
+
+### A14. `defer` statement
+
+- **Blocks:** Runtime (resource cleanup), UI engine (font/image
+  release)
+- **Evidence:** FINDINGS.md P1 #24. Reserved keyword, not implemented.
+- **Required work:** Parser, AST `Stmt::Defer`, scope-exit insertion
+  in lowering, backends.
+- **Status:** Not implemented; `defer` remains reserved without AST or
+  scope-exit lowering support.
+
+### A15. Fixed-size arrays / byte buffers
+
+- **Blocks:** Runtime
+- **Evidence:** FINDINGS.md P1 #12.
+- **Required work:** `TypeExpr::Array(Box<TypeExpr>, usize)`,
+  `Ty::Array(Box<Ty>, usize)`, stack allocation in Cranelift.
+- **Status:** Not implemented; lists are dynamically sized and there is no
+  fixed-size array or stack-buffer representation.
+
+### A16. Pointer arithmetic / slicing
+
+- **Blocks:** Runtime
+- **Evidence:** FINDINGS.md P1 #13.
+- **Required work:** Typeck rules for `ptr + offset`, `ptr - ptr`,
+  slice creation from pointer + length.
+- **Status:** Not implemented; raw pointer types, address-taking,
+  dereferencing, and casts exist, but pointer arithmetic and slicing do not.
+
+### A17. Numeric casts and `Char` ↔ integer
+
+- **Blocks:** Runtime, UI engine (color byte manipulation)
+- **Evidence:** FINDINGS.md P1 #19.
+- **Required work:** Subsumed by A4 (cast expressions) plus typeck
+  rules for Char↔Int conversion.
+- **Status:** Cast syntax, type checking, NIR, and NIR VM conversion paths
+  exist. Native Cranelift/LLVM/WASM lowering remains unsupported.
+
+### A18. Process exit with a code
+
+- **Blocks:** Runtime
+- **Evidence:** FINDINGS.md P1 #21. `main` return value is ignored.
+- **Required work:** Entry-point return-value propagation to
+  `std::process::exit` in the native backend.
+- **Status:** Native entry points and the interpreter propagate integer
+  `main` results as process exit codes.
+- **Validation:** Compiler suites pass, and one targeted CLI native-build
+  test passes. The full native-build suite has not been rerun.
+
+---
+
+## B. Runtime-native components missing
+
+These are capabilities the Rust `runtime-native` crate needs but does
+not yet provide.
+
+### B1. Written runtime ABI contract
+
+- **Blocks:** Runtime
+- **Evidence:** FINDINGS.md P0 #11. `runtime-native/src/lib.rs`
+  exports the symbols; `compiler/src/backends/cranelift/abi.rs`
+  mirrors them as string constants. But there is no machine-checked
+  contract (a test that verifies every `abi.rs` constant has a
+  matching `#[no_mangle]` export with the correct signature).
+- **Required work:** A test in `runtime-native/tests/` that
+  enumerates `abi.rs` constants and asserts each symbol exists with
+  the expected signature.
+- **Status:** Added an ABI contract integration test covering exported
+  runtime symbols and signatures.
+- **Validation:** `cargo test -p runtime-native` passes (52 unit tests,
+  1 ABI integration test).
+
+### B2. Memory management (strings and aggregates)
+
+- **Blocks:** Runtime, UI engine (long-running GUI apps)
+- **Evidence:** `runtime-native/src/lib.rs` module docs: "Headers and
+  their byte buffers are currently never freed — a leak by design for
+  Step 1."
+- **Required work:** Reference counting or region-based deallocation
+  for string headers and aggregate records. The managed-mode ARC
+  instructions (`ArcRetain`, `ArcRelease`) exist in NIR but are not
+  yet lowered to native code.
+- **Status:** Not implemented. Managed NIR allocation/retain/release
+  instructions are not lowered by the native backend, and the runtime does
+  not export reference-counting helpers; strings and aggregates can leak.
+
+### B3. `noctivue_rt_string_push` UTF-8 correctness
+
+- **Blocks:** Runtime
+- **Evidence:** The function appends `c as u8`, truncating any
+  character above U+00FF. This contradicts the UTF-8 string model.
+- **Required work:** UTF-8 encode the character (up to 4 bytes)
+  before appending.
+- **Status:** Already implemented; `string_push` UTF-8 encodes Unicode
+  scalar values before appending.
+
+---
+
+## C. UI engine components missing
+
+These are subsystems the UI engine needs that do not exist in either
+the Rust or Noctivue layers.
+
+### C1. GPU-accelerated rendering backend
+
+- **Blocks:** UI engine
+- **Current state:** Windows uses GDI (`BeginPaint`/`FillRect`/
+  `TextOutW`/GDI+). Linux/macOS/Android use softbuffer (CPU pixel
+  buffer with per-pixel `blend_pixel`).
+- **Decision:** Use Skia as the interim rendering backend. Skia
+  provides GPU-accelerated 2D rendering (paths, text, anti-aliasing,
+  compositing) across all target platforms. When the Noctivue language
+  is capable, a custom Noctivue-native renderer will replace Skia.
+- **Required work:** Integrate `skia-safe` (Rust bindings to Skia).
+  Replace `gui_native.rs`'s `rasterize()` and `gui_windows.rs`'s
+  `paint_window()` with Skia canvas operations. Skia handles GPU
+  backend selection (Vulkan, Metal, D3D, OpenGL, CPU fallback)
+  internally.
+- **Status:** Not implemented. Skia's native dependency and cross-platform
+  toolchain integration remains a substantial blocker.
+
+### C2. Text shaping
+
+- **Blocks:** UI engine (international text)
+- **Current state:** fontdue rasterizes individual glyphs without
+  contextual shaping. Arabic, Devanagari, and many other scripts
+  render incorrectly.
+- **Decision:** Use rustybuzz for shaping, with a custom layout
+  engine for line breaking and paragraph layout.
+- **Note:** If Skia is adopted (C1), Skia includes its own text
+  shaping pipeline (HarfBuzz-based). The decision between rustybuzz
+  and Skia's built-in shaping should be made during C1 integration.
+  Using Skia's shaping avoids a redundant dependency.
+- **Status:** Contextual shaping remains unavailable pending the Skia text
+  pipeline decision and integration.
+
+### C3. Scrolling physics engine
+
+- **Blocks:** UI engine
+- **Current state:** No scrolling implementation exists. The
+  `PointerWheel` event is delivered to Noctivue code but there is no
+  velocity tracking, momentum, overscroll, or scroll chaining.
+- **Required work:** Rust module in `runtime-native` implementing:
+  velocity tracker (exponential moving average over input samples),
+  momentum deceleration curve, overscroll spring physics, nested
+  scroll chaining. Exposed as `extern "C"` functions.
+  Noctivue-side `stdlib/gui/scroll.nv` module.
+- **Status:** Already implemented in the current runtime-native/stdlib GUI
+  code, including velocity, momentum, spring, and scroll chaining.
+- **Validation:** `cargo test -p runtime-native gui_` passes (34 tests).
+
+### C4. Animation system
+
+- **Blocks:** UI engine
+- **Current state:** `stdlib/gui/motion.nv` defines motion preferences
+  and reduced-motion policy but no animation scheduling or
+  interpolation.
+- **Required work:** Rust-side animation scheduler (frame-
+  synchronized tick, easing functions, property interpolation).
+  Noctivue-side animation API in `stdlib/gui/motion.nv`.
+- **Status:** Animation scheduling and motion APIs are already implemented.
+- **Validation:** Covered by the runtime GUI tests.
+
+### C5. Multi-window support
+
+- **Blocks:** UI engine
+- **Current state:** Both `gui_windows.rs` and `gui_native.rs` use a
+  global singleton (`static WINDOW` / `thread_local WINDOW`). Only
+  one window per process.
+- **Required work:** Replace the singleton with a window registry
+  keyed by window ID. Update the `extern "C"` ABI to accept a window
+  handle parameter. Update `stdlib/gui/application.nv` to support
+  multiple windows.
+- **Status:** Not implemented; native backends still use a single-window
+  state model.
+
+### C6. Accessibility platform bridges
+
+- **Blocks:** UI engine
+- **Current state:** `stdlib/gui/accessibility.nv` defines focus
+  targets and preferences. `stdlib/gui/widget.nv` defines 21
+  `AccessibilityRole` variants. But no platform bridge exists to
+  expose this information to assistive technology.
+- **Required work:**
+  - Windows: UI Automation provider (IAccessible2 or UIA)
+  - Linux: AT-SPI bridge
+  - Android: AccessibilityService integration
+  - Web (DOM mode): ARIA attributes (generated from roles)
+- **Status:** Web role-to-ARIA mapping is implemented. Native UIA, AT-SPI,
+  and Android accessibility bridges remain unimplemented.
+
+### C7. Web target
+
+- **Blocks:** UI engine
+- **Current state:** `examples/ui_m2/web/` contains a limited
+  WASM-to-semantic-HTML proof of concept. No production web target.
+- **Decision:** DOM-based rendering for web (primary). Canvas/WebGPU
+  as an opt-in pixel-perfect mode.
+- **Required work:**
+  - Widget tree → semantic HTML translation
+  - CSS generation from `stdlib/gui/design.nv` tokens
+  - DOM event → Noctivue `GuiEvent` translation
+  - ARIA attributes from `AccessibilityRole`
+- **Status:** Expanded DOM widget/ARIA mappings and design-token support.
+- **Validation:** `cargo test -p noct-cli --test wasm_browser_demo
+  ui_m2_browser_dashboard_renders_and_supports_keyboard_refresh -- --ignored
+  --exact` passes (1 test).
+
+### C8. Sub-pixel coordinate support for animation and scrolling
+
+- **Blocks:** UI engine (smooth scrolling, animation)
+- **Current state:** All coordinates are `Int` (i64) throughout
+  `stdlib/gui/`. No fractional pixel support.
+- **Decision:** Keep integer coordinates for layout (deterministic,
+  no accumulation errors). Add `Float`-based scroll offset and
+  animation offset at the rendering layer only. The Rust backend
+  applies the fractional translation before rasterization.
+- **Required work:** New `extern "C"` functions that accept `f64`
+  scroll/animation offsets. The Noctivue `DrawCommand` list stays
+  integer; the Rust renderer applies the offset during GPU
+  submission.
+- **Status:** Not integrated. A render-offset source file exists, but it is
+  not exported by `runtime-native` or connected to the GUI API.
+
+---
+
+## D. Existing components that are complete and should be preserved
+
+These are NOT missing. They are listed to prevent accidental
+reimplementation.
+
+| Component | Location | Status |
+| --- | --- | --- |
+| Event taxonomy (24 event types) | `stdlib/gui/events.nv` | Complete, tested |
+| Native event decoding | `stdlib/gui/events.nv` `decode_native_event` | Complete |
+| Canvas draw commands | `stdlib/gui/canvas.nv` | Complete |
+| Checked geometry arithmetic | `stdlib/gui/geometry.nv` | Complete |
+| Box constraints and flex sizing | `stdlib/gui/layout.nv` | Complete |
+| Hit testing | `stdlib/gui/hit_test.nv` | Complete |
+| Widget catalog (69 kinds) | `stdlib/gui/widget.nv` | Complete |
+| Accessibility roles (21 roles) | `stdlib/gui/widget.nv` | Complete |
+| Widget builder API | `stdlib/gui/widget.nv` `with_*` functions | Complete |
+| Design tokens (light/dark) | `stdlib/gui/design.nv` | Complete |
+| Widget renderer | `stdlib/gui/renderer.nv` | Complete |
+| Retained tree with damage tracking | `stdlib/gui/retained.nv` | Complete |
+| Frame lifecycle state machine | `stdlib/gui/pipeline.nv` | Complete |
+| Draw batch keys | `stdlib/gui/pipeline.nv` | Complete |
+| Application lifecycle | `stdlib/gui/application.nv` | Complete |
+| Button state machine | `stdlib/gui/controls.nv` | Complete |
+| Toggle state machine | `stdlib/gui/controls.nv` | Complete |
+| Text input state | `stdlib/gui/controls.nv` | Complete |
+| Modal state | `stdlib/gui/controls.nv` | Complete |
+| Tab focus traversal | `stdlib/gui/controls.nv` | Complete |
+| Navigation state | `stdlib/gui/navigation.nv` | Complete |
+| Form validation | `stdlib/gui/forms.nv` | Complete |
+| Motion preferences | `stdlib/gui/motion.nv` | Complete |
+| UI facade package | `stdlib/packages/ui/` | Complete |
+| Button feature library | `libs/gui/button/` | Complete |
+| Menu feature library | `libs/gui/menus/` | Complete |
+| DPI scaling (logical↔physical) | `gui_windows.rs`, `gui_native.rs` | Complete |
+| Per-monitor DPI change handling | `gui_windows.rs` `WM_DPICHANGED` | Complete |
+| IME composition support | Both backends | Complete |
+| Surrogate pair handling | `gui_windows.rs` `WM_CHAR` | Complete |
+| Bundled asset path resolution | Both backends | Complete |
+| Font loading (system + bundled) | Both backends | Complete |
+| Image loading (BMP/PNG/JPEG/GIF/TIFF) | Both backends | Complete |
+| Android NativeActivity lifecycle | `gui_native.rs` | Experimental |
+| Android Choreographer integration | `gui_native.rs` | Experimental |
+| Android asset materialization | `gui_native.rs` | Experimental |
+
+---
+
+## E. Resolved decisions
+
+These decisions were open in the first investigation and are now
+closed.
+
+| Decision | Resolution | Rationale |
+| --- | --- | --- |
+| Rendering technology | Skia (interim); Noctivue-native (long-term) | Skia provides complete 2D rendering with GPU acceleration across all platforms. Eliminates months of building a 2D renderer on top of wgpu. The long-term plan is a Noctivue-native renderer that combines the best aspects of all technologies. |
+| Text engine | Skia's built-in HarfBuzz (interim); rustybuzz + custom layout (long-term) | If Skia is the renderer, using its text pipeline avoids a redundant shaping dependency. When the Noctivue-native renderer replaces Skia, rustybuzz + custom layout takes over. |
+| Web target | DOM-based (primary); Canvas/WebGPU (opt-in) | DOM gives accessibility, text selection, find-in-page, and native browser input for free. Canvas mode is available for pixel-perfect rendering when applications opt in. |
+| Coordinate system | Integer for layout; float offset at render layer | Integers prevent accumulation errors in layout. Float offsets enable smooth scrolling and animation without changing the Noctivue-layer API. |
+| Retained vs immediate mode | Retained (keep existing) | `stdlib/gui/retained.nv` already implements a retained tree with damage tracking. Discarding it would waste working code. |
+| Scene graph representation | Flat `[DrawCommand]` list (keep existing) | The retained tree produces a flat command list. The rendering backend can batch this efficiently. Partial GPU updates are a future optimization. |
+| Threading model | Single-threaded (initial) | The existing event loop is synchronous. Multi-threaded rendering can be added later without changing the Noctivue API. |
+| Resource ownership | ID-based (keep existing) | Font and image resources are identified by `Int32` IDs. The Rust backend owns the handles. Compatible with `extern "C"` ABI. `defer` will eventually enable automatic cleanup. |
+| Multi-window | Design for it now; implement later | The rendering backend trait should accept a window handle from day one, even if only one window is created initially. |
+| Existing ABI | Migrate to a better ABI if achievable | If Skia integration enables a faster, lower-memory ABI, migrate. Otherwise preserve the existing `noctivue_gui_*` functions. |
+| First-class platforms | Linux, Windows, Android, Web | macOS deferred until hardware is available for testing. |
+
+---
+
+## F. Priority ordering
+
+For the **custom runtime-native** (the immediate goal):
+
+1. A1 (raw pointers) — everything else depends on this
+2. A2 + A3 (address-of + dereference) — pointer operations
+3. A5 (bitwise operators) — alignment, flags, masks
+4. A4 + A17 (casts) — pointer↔integer, char↔integer
+5. A6 (sizeof/alignof) — allocation sizing
+6. A7 (null) — optional pointers
+7. A8 (statics) — allocator state, cached handles
+8. A10 (link attributes) — binding OS libraries
+9. A15 (fixed-size arrays) — stack buffers
+10. A16 (pointer arithmetic) — buffer walking
+11. A18 (process exit code) — runtime exit path
+12. B1 (ABI contract test) — prevents drift
+13. B3 (string_push fix) — correctness
+
+For the **UI engine** (after Skia integration):
+
+1. C1 (Skia backend) — replaces GDI/softbuffer
+2. C3 (scroll physics) — fluid interaction
+3. C4 (animation) — motion and transitions
+4. C8 (sub-pixel offsets) — smooth scrolling
+5. A12 (capturing closures) — ergonomic event handlers
+6. A11 (traits) — extensible widget rendering
+7. C5 (multi-window) — desktop applications
+8. C7 (web target) — browser deployment
+9. C6 (accessibility bridges) — assistive technology
+10. A13 (generics) — typed containers
+11. A14 (defer) — automatic resource cleanup
+
+---
+
+## Closed questions (resolved 2026-12-15)
+
+- **Text shaping during the Skia interim:** Use Skia's HarfBuzz-based
+  text shaping and paragraph layout. Do not integrate rustybuzz
+  alongside it. rustybuzz is reserved for the Noctivue-native
+  renderer (generation 3).
+- **GPU abstraction for the Noctivue-native renderer:** Build a
+  Noctivue-owned GPU abstraction rather than permanently binding the
+  renderer to wgpu or directly to a single graphics API. The
+  abstraction will target Vulkan, Metal, D3D, OpenGL, and WebGPU
+  through a unified Noctivue-native interface.
+- **ABI migration:** Do not migrate the ABI just because Skia is
+  being introduced. The existing `noctivue_gui_*` extern "C"
+  functions remain the contract. Skia is integrated behind them.

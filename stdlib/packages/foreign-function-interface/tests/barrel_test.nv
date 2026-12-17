@@ -10,8 +10,8 @@ fn main():
 
     assert(main::declaration::max_arity() > 0, "declaration through the barrel")
 
-    let null = main::pointer::null_pointer()
-    assert(main::pointer::is_null(null), "pointer through the barrel")
+    let null_ptr = main::pointer::null_pointer()
+    assert(main::pointer::is_null(null_ptr), "pointer through the barrel")
 
     let caller = main::ownership::describe_ownership(main::ownership::caller_owned())
     assert(caller.length > 0, "ownership description through the barrel")

@@ -534,7 +534,6 @@ fn print_item(item: &Item, level: usize, cx: &mut Cx, suffix: &str) -> Vec<Strin
             &format!("derive {} for {}:", d.trait_name, d.target),
             level,
         )],
-        Item::Task(t) => print_task_decl(t, level, cx),
         Item::Struct(s) => {
             let mut v = vec![indent_lines(
                 &format!("struct {}{}:", s.name, print_generics(&s.generic_params)),
@@ -1042,6 +1041,7 @@ fn expr_span(e: &Expr) -> compiler::diagnostics::Span {
         Expr::Index(i) => i.span.clone(),
         Expr::BinOp(b) => b.span.clone(),
         Expr::UnaryOp(u) => u.span.clone(),
+        Expr::Cast(c) => c.span.clone(),
         Expr::Try(t) => t.span.clone(),
         Expr::Range(r) => r.span.clone(),
         Expr::StringInterp(s) => s.span.clone(),
@@ -1132,14 +1132,18 @@ fn print_expr_stmt(e: &Expr, level: usize, cx: &mut Cx) -> Vec<String> {
 /// parentheses — never to change meaning.
 fn bin_prec(op: &BinOp) -> u8 {
     match op {
-        BinOp::Coalesce => 10,
-        BinOp::Or => 9,
-        BinOp::And => 8,
-        BinOp::Eq | BinOp::Ne => 7,
-        BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => 6,
-        BinOp::Range | BinOp::RangeInclusive => 5,
-        BinOp::Add | BinOp::Sub => 4,
-        BinOp::Mul | BinOp::Div | BinOp::Rem => 3,
+        BinOp::Coalesce => 11,
+        BinOp::Or => 10,
+        BinOp::And => 9,
+        BinOp::BitOr => 8,
+        BinOp::BitXor => 7,
+        BinOp::BitAnd => 6,
+        BinOp::Eq | BinOp::Ne => 5,
+        BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => 4,
+        BinOp::Range | BinOp::RangeInclusive => 3,
+        BinOp::Shl | BinOp::Shr => 2,
+        BinOp::Add | BinOp::Sub => 1,
+        BinOp::Mul | BinOp::Div | BinOp::Rem => 0,
     }
 }
 
@@ -1158,6 +1162,11 @@ fn bin_op_str(op: &BinOp) -> &'static str {
         BinOp::Ge => ">=",
         BinOp::And => "&&",
         BinOp::Or => "||",
+        BinOp::BitAnd => "&",
+        BinOp::BitOr => "|",
+        BinOp::BitXor => "^",
+        BinOp::Shl => "<<",
+        BinOp::Shr => ">>",
         BinOp::Range => "..",
         BinOp::RangeInclusive => "..=",
         BinOp::Coalesce => "??",
@@ -1261,10 +1270,19 @@ fn print_expr(e: &Expr) -> String {
             let op = match &u.op {
                 UnaryOp::Neg => "-",
                 UnaryOp::Not => "!",
+                UnaryOp::BitNot => "~",
                 UnaryOp::Await => "await ",
+                UnaryOp::AddressOf => "&",
+                UnaryOp::AddressOfMut => "&mut ",
+                UnaryOp::Deref => "*",
             };
             format!("{op}{}", print_operand(&u.operand))
         }
+        Expr::Cast(c) => format!(
+            "{} as {}",
+            print_operand(&c.expression),
+            print_type(&c.target)
+        ),
         Expr::Try(t) => format!("{}?", print_operand(&t.expr)),
         Expr::Range(r) => {
             let op = if r.inclusive { "..=" } else { ".." };
@@ -1409,6 +1427,11 @@ fn print_type(ty: &TypeExpr) -> String {
             format!("({})", parts.join(", "))
         }
         TypeExpr::Collection(inner, _) => format!("[{}]", print_type(inner)),
+        TypeExpr::Pointer(inner, is_mut, _) => format!(
+            "*{} {}",
+            if *is_mut { "mut" } else { "const" },
+            print_type(inner)
+        ),
         TypeExpr::Function(params, ret, _) => {
             let parts: Vec<String> = params.iter().map(print_type).collect();
             format!("({}) -> {}", parts.join(", "), print_type(ret))
@@ -1436,6 +1459,7 @@ fn print_literal(lit: &Literal) -> String {
         Literal::Bool(b) => b.to_string(),
         Literal::Char(c) => format!("'{}'", escape_char(*c)),
         Literal::String(s) => format!("\"{}\"", escape_double(s, false)),
+        Literal::Null => "null".to_string(),
     }
 }
 
@@ -1504,11 +1528,6 @@ fn ast_eq_item(a: &Item, b: &Item) -> bool {
                 && ast_eq_block(&x.body, &y.body)
         }
         (Item::Derive(x), Item::Derive(y)) => x.trait_name == y.trait_name && x.target == y.target,
-        (Item::Task(x), Item::Task(y)) => {
-            x.name == y.name
-                && ast_eq_params(&x.params, &y.params)
-                && ast_eq_block(&x.body, &y.body)
-        }
         (Item::Struct(x), Item::Struct(y)) => {
             x.name == y.name
                 && ast_eq_generics(&x.generic_params, &y.generic_params)
@@ -1715,6 +1734,7 @@ fn ast_eq_literal(a: &Literal, b: &Literal) -> bool {
         (Literal::Bool(x), Literal::Bool(y)) => x == y,
         (Literal::Char(x), Literal::Char(y)) => x == y,
         (Literal::String(x), Literal::String(y)) => x == y,
+        (Literal::Null, Literal::Null) => true,
         _ => false,
     }
 }
@@ -1728,6 +1748,9 @@ fn ast_eq_type(a: &TypeExpr, b: &TypeExpr) -> bool {
             x.len() == y.len() && x.iter().zip(y).all(|(s, t)| ast_eq_type(s, t))
         }
         (TypeExpr::Collection(x, _), TypeExpr::Collection(y, _)) => ast_eq_type(x, y),
+        (TypeExpr::Pointer(x, x_mut, _), TypeExpr::Pointer(y, y_mut, _)) => {
+            x_mut == y_mut && ast_eq_type(x, y)
+        }
         (TypeExpr::Function(xp, xr, _), TypeExpr::Function(yp, yr, _)) => {
             xp.len() == yp.len()
                 && xp.iter().zip(yp).all(|(s, t)| ast_eq_type(s, t))
@@ -1777,6 +1800,9 @@ fn ast_eq_expr(a: &Expr, b: &Expr) -> bool {
             x.op == y.op && ast_eq_expr(&x.left, &y.left) && ast_eq_expr(&x.right, &y.right)
         }
         (Expr::UnaryOp(x), Expr::UnaryOp(y)) => x.op == y.op && ast_eq_expr(&x.operand, &y.operand),
+        (Expr::Cast(x), Expr::Cast(y)) => {
+            ast_eq_expr(&x.expression, &y.expression) && ast_eq_type(&x.target, &y.target)
+        }
         (Expr::Try(x), Expr::Try(y)) => ast_eq_expr(&x.expr, &y.expr),
         (Expr::Range(x), Expr::Range(y)) => {
             x.inclusive == y.inclusive
@@ -1851,6 +1877,13 @@ mod tests {
     #[test]
     fn v2_preserves_extern_c_imports() {
         let src = "extern \"C\" fn native_probe(value: Int32) -> Int32\n\nmain():\n    let value = native_probe(1)\n";
+        let out = format_v2(src).expect("format");
+        assert_eq!(out, src);
+    }
+
+    #[test]
+    fn v2_round_trips_pointer_cast_and_bitwise_syntax() {
+        let src = "fn bitwise(value: Int) -> Int:\n    ~value & 3 | 2 ^ 1 << 2\n\nfn pointer() -> *const Int:\n    null\n\nfn cast(value: Int) -> Int32:\n    value as Int32\n";
         let out = format_v2(src).expect("format");
         assert_eq!(out, src);
     }

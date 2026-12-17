@@ -142,7 +142,13 @@ fn verify_function(function: &NirFunction) -> Result<(), String> {
                     ));
                 }
             }
-            if let Instr::ListIndex { dst, src, index, ty } = instruction {
+            if let Instr::ListIndex {
+                dst,
+                src,
+                index,
+                ty,
+            } = instruction
+            {
                 let source_ty = types.get(src).ok_or_else(|| {
                     format!(
                         "function `{}` block {} instruction {instruction_index} cannot infer the indexed value's type",
@@ -212,6 +218,8 @@ fn declared_value_type(instruction: &Instr) -> Option<(ValueId, Ty)> {
         | Instr::Div { dst, ty, .. }
         | Instr::Rem { dst, ty, .. }
         | Instr::Neg { dst, ty, .. }
+        | Instr::BitNot { dst, ty, .. }
+        | Instr::Bitwise { dst, ty, .. }
         | Instr::StackAlloc { dst, ty }
         | Instr::Load { dst, ty, .. }
         | Instr::HeapAlloc { dst, ty, .. }
@@ -226,8 +234,12 @@ fn declared_value_type(instruction: &Instr) -> Option<(ValueId, Ty)> {
         | Instr::EnumPayload { dst, ty, .. }
         | Instr::EnumNew { dst, ty, .. }
         | Instr::FuncRef { dst, ty, .. }
-        | Instr::Call { dst, ret_ty: ty, .. }
-        | Instr::CallIndirect { dst, ret_ty: ty, .. }
+        | Instr::Call {
+            dst, ret_ty: ty, ..
+        }
+        | Instr::CallIndirect {
+            dst, ret_ty: ty, ..
+        }
         | Instr::ResultOk { dst, ty, .. }
         | Instr::ResultErr { dst, ty, .. }
         | Instr::TryUnwrap { dst, ty, .. }
@@ -235,7 +247,10 @@ fn declared_value_type(instruction: &Instr) -> Option<(ValueId, Ty)> {
         | Instr::OptionNone { dst, ty }
         | Instr::Phi { dst, ty, .. }
         | Instr::ClosureNew { dst, ty, .. }
-        | Instr::ClosureCall { dst, ret_ty: ty, .. } => (*dst, ty.inner.clone()),
+        | Instr::ClosureCall {
+            dst, ret_ty: ty, ..
+        } => (*dst, ty.inner.clone()),
+        Instr::Cast { dst, to_ty, .. } => (*dst, to_ty.inner.clone()),
         Instr::Const { dst, value, ty } => {
             let ty = match &ty.inner {
                 Ty::Unknown => match value {
@@ -255,13 +270,15 @@ fn declared_value_type(instruction: &Instr) -> Option<(ValueId, Ty)> {
             (*dst, Ty::Bool)
         }
         Instr::ListLen { dst, .. } | Instr::EnumTag { dst, .. } => (*dst, Ty::Int),
+        Instr::LayoutOf { dst, .. } => (*dst, Ty::Int),
         Instr::ListAppend {
             dst, element_ty, ..
         } => (*dst, Ty::List(Box::new(element_ty.inner.clone()))),
         Instr::FsExists { dst, .. } => (*dst, Ty::Bool),
-        Instr::TimeMonoMs { dst } | Instr::RngSeed { dst, .. } | Instr::RngNext { dst, .. } => {
-            (*dst, Ty::Int)
-        }
+        Instr::TimeMonoMs { dst }
+        | Instr::TimeUnixMs { dst }
+        | Instr::RngSeed { dst, .. }
+        | Instr::RngNext { dst, .. } => (*dst, Ty::Int),
         Instr::Move { .. } | Instr::FieldSet { .. } | Instr::Store { .. } => return None,
         Instr::ArcId { dst, .. } => (*dst, Ty::Int),
         _ => return None,
@@ -270,7 +287,6 @@ fn declared_value_type(instruction: &Instr) -> Option<(ValueId, Ty)> {
 }
 
 fn defined_value(instruction: &Instr) -> Option<ValueId> {
-        Instr::LayoutOf { dst, .. } => (*dst, Ty::Int),
     match instruction {
         Instr::Add { dst, .. }
         | Instr::Sub { dst, .. }
@@ -281,6 +297,9 @@ fn defined_value(instruction: &Instr) -> Option<ValueId> {
         | Instr::FCmp { dst, .. }
         | Instr::Neg { dst, .. }
         | Instr::Not { dst, .. }
+        | Instr::BitNot { dst, .. }
+        | Instr::Bitwise { dst, .. }
+        | Instr::Cast { dst, .. }
         | Instr::Const { dst, .. }
         | Instr::StackAlloc { dst, .. }
         | Instr::Load { dst, .. }
@@ -320,6 +339,7 @@ fn defined_value(instruction: &Instr) -> Option<ValueId> {
         | Instr::ConfigGet { dst, .. }
         | Instr::DotenvLoad { dst, .. }
         | Instr::TimeMonoMs { dst }
+        | Instr::TimeUnixMs { dst }
         | Instr::RngSeed { dst, .. }
         | Instr::RngNext { dst, .. }
         | Instr::ResultOk { dst, .. }
@@ -362,8 +382,11 @@ fn used_values(instruction: &Instr) -> Vec<ValueId> {
         | Instr::Rem { lhs, rhs, .. }
         | Instr::ICmp { lhs, rhs, .. }
         | Instr::FCmp { lhs, rhs, .. } => vec![*lhs, *rhs],
+        Instr::Bitwise { lhs, rhs, .. } => vec![*lhs, *rhs],
         Instr::Neg { src, .. }
         | Instr::Not { src, .. }
+        | Instr::BitNot { src, .. }
+        | Instr::Cast { src, .. }
         | Instr::Load { src, .. }
         | Instr::Move { src, .. }
         | Instr::HeapAlloc { src, .. }
@@ -408,9 +431,7 @@ fn used_values(instruction: &Instr) -> Vec<ValueId> {
             values
         }
         Instr::Call { args, .. } => args.clone(),
-        Instr::CallIndirect {
-            func_ptr, args, ..
-        } => {
+        Instr::CallIndirect { func_ptr, args, .. } => {
             let mut values = Vec::with_capacity(args.len() + 1);
             values.push(*func_ptr);
             values.extend(args.iter().copied());
@@ -465,9 +486,11 @@ fn used_values(instruction: &Instr) -> Vec<ValueId> {
         }
         Instr::Const { .. }
         | Instr::StackAlloc { .. }
+        | Instr::LayoutOf { .. }
         | Instr::FuncRef { .. }
         | Instr::OptionNone { .. }
         | Instr::TimeMonoMs { .. }
+        | Instr::TimeUnixMs { .. }
         | Instr::Branch { .. }
         | Instr::Unreachable => vec![],
     }
@@ -485,7 +508,6 @@ fn is_terminator(instruction: &Instr) -> bool {
     )
 }
 
-        | Instr::LayoutOf { .. }
 fn branch_targets(instruction: &Instr) -> Vec<BlockId> {
     match instruction {
         Instr::Branch { target } => vec![*target],
@@ -519,11 +541,7 @@ mod tests {
         let function = NirFunction::new(
             FuncId(0),
             "probe".to_string(),
-            FuncSig::new(
-                params,
-                NirTy::new(return_ty, mode),
-                mode,
-            ),
+            FuncSig::new(params, NirTy::new(return_ty, mode), mode),
             "probe".to_string(),
             false,
         );
@@ -550,8 +568,7 @@ mod tests {
 
     #[test]
     fn accepts_typed_unicode_string_index() {
-        let (mut function, mut entry) =
-            function_with_params(vec![Ty::String, Ty::Int], Ty::Char);
+        let (mut function, mut entry) = function_with_params(vec![Ty::String, Ty::Int], Ty::Char);
         entry.params = vec![
             (ValueId(0), NirTy::native(Ty::String)),
             (ValueId(1), NirTy::native(Ty::Int)),
@@ -572,8 +589,7 @@ mod tests {
 
     #[test]
     fn rejects_string_index_with_unknown_result_type() {
-        let (mut function, mut entry) =
-            function_with_params(vec![Ty::String, Ty::Int], Ty::Char);
+        let (mut function, mut entry) = function_with_params(vec![Ty::String, Ty::Int], Ty::Char);
         entry.params = vec![
             (ValueId(0), NirTy::native(Ty::String)),
             (ValueId(1), NirTy::native(Ty::Int)),

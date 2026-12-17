@@ -347,6 +347,11 @@ pub(crate) fn type_expr_str(ty: &compiler::ast::TypeExpr) -> String {
         compiler::ast::TypeExpr::Collection(inner, _) => {
             format!("[{}]", type_expr_str(inner))
         }
+        compiler::ast::TypeExpr::Pointer(inner, is_mut, _) => format!(
+            "*{} {}",
+            if *is_mut { "mut" } else { "const" },
+            type_expr_str(inner)
+        ),
         compiler::ast::TypeExpr::Function(params, ret, _) => {
             let param_strs: Vec<String> = params.iter().map(type_expr_str).collect();
             format!("({}) -> {}", param_strs.join(", "), type_expr_str(ret))

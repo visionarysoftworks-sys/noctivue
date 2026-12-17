@@ -25,6 +25,16 @@ pub enum CmpOp {
     Ge,
 }
 
+/// Integer bitwise operations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BitwiseOp {
+    And,
+    Or,
+    Xor,
+    Shl,
+    Shr,
+}
+
 /// Unary operations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UnOp {
@@ -97,6 +107,27 @@ pub enum Instr {
     },
     /// `%dst = not %src`
     Not { dst: ValueId, src: ValueId },
+    /// `%dst = bitwise_not %src`
+    BitNot {
+        dst: ValueId,
+        src: ValueId,
+        ty: NirTy,
+    },
+    /// `%dst = bitwise op %lhs, %rhs`
+    Bitwise {
+        dst: ValueId,
+        op: BitwiseOp,
+        lhs: ValueId,
+        rhs: ValueId,
+        ty: NirTy,
+    },
+    /// `%dst = cast %src from_ty to_ty`
+    Cast {
+        dst: ValueId,
+        src: ValueId,
+        from_ty: NirTy,
+        to_ty: NirTy,
+    },
 
     // ── Constants ───────────────────────────────────────────────────────────
     /// `%dst = const value`
@@ -387,6 +418,8 @@ pub enum Instr {
     /// range): never goes backward within a process; no wall-clock,
     /// no timezones at this layer.
     TimeMonoMs { dst: ValueId },
+    /// `%dst = time_unix_ms` — wall-clock milliseconds since Unix epoch.
+    TimeUnixMs { dst: ValueId },
     /// `%dst = rng_seed %seed` — allocate an explicit-seed RNG handle
     /// (Phase 6/Wave 0, ADR-021). Scalar `Int` handle into the VM's
     /// RNG registry (db-registry shape); same seed replays the same
@@ -532,6 +565,20 @@ impl fmt::Display for Instr {
             }
             Instr::Neg { dst, src, ty } => write!(f, "{} = neg {} : {}", dst, src, ty),
             Instr::Not { dst, src } => write!(f, "{} = not {}", dst, src),
+            Instr::BitNot { dst, src, ty } => write!(f, "{} = bitnot {} : {}", dst, src, ty),
+            Instr::Bitwise {
+                dst,
+                op,
+                lhs,
+                rhs,
+                ty,
+            } => write!(f, "{} = bitwise {:?} {}, {} : {}", dst, op, lhs, rhs, ty),
+            Instr::Cast {
+                dst,
+                src,
+                from_ty,
+                to_ty,
+            } => write!(f, "{} = cast {} : {} as {}", dst, src, from_ty, to_ty),
             Instr::Const { dst, value, ty } => write!(f, "{} = const {} : {}", dst, value, ty),
             Instr::StackAlloc { dst, ty } => write!(f, "{} = stack_alloc : {}", dst, ty),
             Instr::Load { dst, src, ty } => write!(f, "{} = load {} : {}", dst, src, ty),
@@ -583,11 +630,7 @@ impl fmt::Display for Instr {
                 field,
                 val,
             } => write!(f, "{} = field_set {}, {}, {}", dst, obj, field, val),
-            Instr::LayoutOf {
-                dst,
-                ty,
-                alignment,
-            } => write!(
+            Instr::LayoutOf { dst, ty, alignment } => write!(
                 f,
                 "{} = {} {}",
                 dst,
@@ -723,6 +766,7 @@ impl fmt::Display for Instr {
             }
             Instr::DotenvLoad { dst, path } => write!(f, "{} = dotenv_load {}", dst, path),
             Instr::TimeMonoMs { dst } => write!(f, "{} = time_mono_ms", dst),
+            Instr::TimeUnixMs { dst } => write!(f, "{} = time_unix_ms", dst),
             Instr::RngSeed { dst, seed } => write!(f, "{} = rng_seed {}", dst, seed),
             Instr::RngNext { dst, handle } => write!(f, "{} = rng_next {}", dst, handle),
             Instr::TaskCancel { handle } => write!(f, "task_cancel {}", handle),

@@ -377,14 +377,18 @@ impl<'src, 'sink> Lexer<'src, 'sink> {
                 }
             }
             '<' => {
-                if self.eat('=') {
+                if self.eat('<') {
+                    self.push(Token::Shl, start, self.pos);
+                } else if self.eat('=') {
                     self.push(Token::LtEq, start, self.pos);
                 } else {
                     self.push(Token::Lt, start, self.pos);
                 }
             }
             '>' => {
-                if self.eat('=') {
+                if self.eat('>') {
+                    self.push(Token::Shr, start, self.pos);
+                } else if self.eat('=') {
                     self.push(Token::GtEq, start, self.pos);
                 } else {
                     self.push(Token::Gt, start, self.pos);
@@ -394,7 +398,7 @@ impl<'src, 'sink> Lexer<'src, 'sink> {
                 if self.eat('&') {
                     self.push(Token::AmpAmp, start, self.pos);
                 } else {
-                    self.err_unrecognised('&', start);
+                    self.push(Token::Amp, start, self.pos);
                 }
             }
             '|' => {
@@ -404,6 +408,8 @@ impl<'src, 'sink> Lexer<'src, 'sink> {
                     self.push(Token::Pipe, start, self.pos);
                 }
             }
+            '^' => self.push(Token::Caret, start, self.pos),
+            '~' => self.push(Token::Tilde, start, self.pos),
             '?' => {
                 if self.eat('?') {
                     self.push(Token::QuestionQuestion, start, self.pos);

@@ -463,6 +463,18 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
             ctx.set(builder, *dst, s);
         }
 
+        Instr::LayoutOf { dst, ty, alignment } => {
+            let Some((size, align)) = crate::nir::layout::type_layout(
+                ty,
+                ctx.struct_fields,
+                u64::from(ctx.pointer_type.bytes()),
+            ) else {
+                return false;
+            };
+            let value = if *alignment { align } else { size };
+            let value = builder.ins().iconst(clif_types::I64, value as i64);
+            ctx.set(builder, *dst, value);
+        }
         Instr::Add { dst, lhs, rhs, ty } => {
             let (l, r) = (ctx.get(builder, *lhs), ctx.get(builder, *rhs));
             let v = match &ty.inner {
@@ -480,22 +492,6 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
             let (l, r) = (ctx.get(builder, *lhs), ctx.get(builder, *rhs));
             let v = match &ty.inner {
                 numeric if numeric.is_float() => builder.ins().fsub(l, r),
-        Instr::LayoutOf {
-            dst,
-            ty,
-            alignment,
-        } => {
-            let Some((size, align)) = crate::nir::layout::type_layout(
-                ty,
-                ctx.struct_fields,
-                u64::from(ctx.pointer_type.bytes()),
-            ) else {
-                return false;
-            };
-            let value = if *alignment { align } else { size };
-            let value = builder.ins().iconst(clif_types::I64, value as i64);
-            ctx.set(builder, *dst, value);
-        }
                 numeric if numeric.is_integer() => builder.ins().isub(l, r),
                 other => unimplemented!(
                     "Sub on {other:?}: typeck guarantees numeric operands; \
@@ -585,6 +581,10 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
             let v = builder.ins().bxor_imm_u(s, 1);
             ctx.set(builder, *dst, v);
         }
+        Instr::BitNot { .. }
+        | Instr::Bitwise { .. }
+        | Instr::Cast { .. }
+        | Instr::TimeUnixMs { .. } => return false,
         Instr::ICmp { dst, op, lhs, rhs } => {
             let (l, r) = (ctx.get(builder, *lhs), ctx.get(builder, *rhs));
             let lhs_ty = ctx.value_types.get(lhs);

@@ -2667,14 +2667,12 @@ impl<'a> Parser<'a> {
                     }
                     _ => {
                         self.sink.emit(
-                            Diagnostic::error(
-                                "raw pointer types require `*const` or `*mut`",
-                            )
-                            .with_span(
-                                self.current_span(),
-                                "expected `const` or `mut` after `*`",
-                            )
-                            .with_code("E0101"),
+                            Diagnostic::error("raw pointer types require `*const` or `*mut`")
+                                .with_span(
+                                    self.current_span(),
+                                    "expected `const` or `mut` after `*`",
+                                )
+                                .with_code("E0101"),
                         );
                         return None;
                     }
@@ -2732,34 +2730,6 @@ impl<'a> Parser<'a> {
                 let end = self.current_span().end;
                 self.expect(&Token::RBracket);
                 Some(TypeExpr::Collection(Box::new(inner), Span { start, end }))
-            }
-            Token::Star => {
-                self.advance();
-                let is_mut = match self.peek() {
-                    Token::Const => {
-                        self.advance();
-                        false
-                    }
-                    Token::Ident(name) if name == "mut" => {
-                        self.advance();
-                        true
-                    }
-                    _ => {
-                        self.sink.emit(
-                            Diagnostic::error("raw pointer types require `const` or `mut`")
-                                .with_span(self.current_span(), "expected pointer mutability")
-                                .with_code("E0101"),
-                        );
-                        return None;
-                    }
-                };
-                let inner = self.parse_type_expr()?;
-                let end = inner.span().end;
-                Some(TypeExpr::Pointer(
-                    Box::new(inner),
-                    is_mut,
-                    Span { start, end },
-                ))
             }
             Token::LParen => {
                 // Tuple type `(A, B)` or function type `(A, B) -> C`

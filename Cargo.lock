@@ -1822,6 +1822,7 @@ version = "0.0.1"
 dependencies = [
  "anyhow",
  "compiler",
+ "crossbeam-channel",
  "lsp-server",
  "lsp-types",
  "nestpkg",

@@ -8,6 +8,7 @@
 //! | `noct test`           | 1     | stub         |
 //! | `noct ast`            | 1     | stub         |
 //! | `noct diagnostics`    | 1     | stub         |
+//! | `noct analyze`        | 4     | frontend diagnostics |
 //! | `noct build`          | 3     | straight-line only |
 //! | `noct create`         | 4     | scaffolding with --dir |
 //! | `noct fmt`            | 4     | v1 trivia canonicalizer |
@@ -29,6 +30,7 @@ mod app_assets;
 mod artifacts;
 mod build_graph;
 mod cmd_add;
+mod cmd_analyze;
 mod cmd_ast;
 mod cmd_audit;
 mod cmd_build;
@@ -107,6 +109,7 @@ fn main() {
             workspace::dispatch("test", &args[2..]).unwrap_or_else(|| cmd_test::run(&args[2..]))
         }
         Some("ast") => cmd_ast::run(&args[2..]),
+        Some("analyze") => cmd_analyze::run(&args[2..]),
         Some("diagnostics") => cmd_diagnostics::run(&args[2..]),
         Some("build") => {
             if std::env::var_os("NOCT_BUILD_GRAPH_WORKER").is_some() {
@@ -168,6 +171,7 @@ COMMANDS:
     run-vm       [Phase 2] Run via NIR VM (defaults to project lib/main.nv)
     test         [Phase 1] Run the test suite
     ast          [Phase 1] Dump the AST as JSON (noct ast --json)
+    analyze      [Phase 4] Run frontend checks and report diagnostics
     diagnostics  [Phase 1] Dump compiler diagnostics as JSON
     build        [Phase 3] Compile to a native binary (--emit-nir: write the .nvir IR dump)
     check        [Phase 6] Validate manifest and lockfile metadata without fetching

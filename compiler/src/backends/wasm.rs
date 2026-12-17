@@ -968,17 +968,11 @@ impl<'a> WasmFunctionEmitter<'a> {
                 }
                 Ok(())
             }
-            Instr::LayoutOf {
-                dst,
-                ty,
-                alignment,
-            } => {
-                let (size, align) = crate::nir::layout::type_layout(
-                    ty,
-                    &self.module.struct_fields,
-                    4,
-                )
-                .ok_or_else(|| wasm_error(format!("layout is unavailable for type `{ty}`")))?;
+            Instr::LayoutOf { dst, ty, alignment } => {
+                let (size, align) =
+                    crate::nir::layout::type_layout(ty, &self.module.struct_fields, 4).ok_or_else(
+                        || wasm_error(format!("layout is unavailable for type `{ty}`")),
+                    )?;
                 body.instruction(&Instruction::I64Const(if *alignment {
                     align as i64
                 } else {
@@ -2389,9 +2383,9 @@ fn collect_value_types(function: &NirFunction) -> Result<HashMap<ValueId, Ty>, B
                     } else {
                         types.insert(*dst, ty.inner.clone());
                     }
+                }
                 Instr::LayoutOf { dst, .. } => {
                     types.insert(*dst, Ty::Int);
-                }
                 }
                 _ => {}
             }

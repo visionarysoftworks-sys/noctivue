@@ -61,7 +61,8 @@ fn is_copy_eligible(ty: &Ty, copy_structs: &HashSet<String>) -> bool {
         | Ty::Bool
         | Ty::Char
         | Ty::Unit
-        | Ty::String => true,
+        | Ty::String
+        | Ty::Pointer(_, _) => true,
         Ty::Option(inner) => is_copy_eligible(inner, copy_structs),
         Ty::Result(ok, err) => {
             is_copy_eligible(ok, copy_structs) && is_copy_eligible(err, copy_structs)
@@ -290,6 +291,7 @@ fn check_expr(
         }
         TypedExprKind::UnaryOp { operand, .. }
         | TypedExprKind::Try(operand)
+        | TypedExprKind::Cast(operand)
         | TypedExprKind::Member {
             object: operand, ..
         }
@@ -381,9 +383,9 @@ fn check_expr(
         | TypedExprKind::None
         | TypedExprKind::Null
         | TypedExprKind::EnumVariant { .. }
-        | TypedExprKind::Closure { .. } => {}
+        | TypedExprKind::Closure { .. }
+        | TypedExprKind::LayoutOf { .. } => {}
     }
-        | TypedExprKind::LayoutOf { .. }
 }
 
 fn consume_expr(expr: &TypedExpr, bindings: &mut HashMap<String, BindingState>) {

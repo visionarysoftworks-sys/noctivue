@@ -22,8 +22,8 @@ fn main():
     let valid_text = pointer::describe(valid)
     println("valid pointer: {valid_text}")
 
-    let null = pointer::null_pointer()
-    let null_text = pointer::describe(null)
+    let null_ptr = pointer::null_pointer()
+    let null_text = pointer::describe(null_ptr)
     println("null pointer: {null_text}")
 
     match pointer::require_pointer(pointer::from_address(64)):

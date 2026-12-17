@@ -436,10 +436,10 @@ fn validate_freestanding_module(module: &NirModule) -> Result<(), CompileError> 
                     }
                     Instr::ICmp { lhs, rhs, .. } => {
                         value_is_scalar(lhs)
-                            && value_types.get(lhs) == value_types.get(rhs)
-                    Instr::LayoutOf { .. } => true,
                             && value_is_scalar(rhs)
+                            && value_types.get(lhs) == value_types.get(rhs)
                     }
+                    Instr::LayoutOf { .. } => true,
                     Instr::Not { src, .. } => {
                         value_types.get(src).is_some_and(|ty| ty == &Ty::Bool)
                     }
@@ -639,6 +639,7 @@ fn is_supported(instr: &Instr) -> bool {
         | Instr::LogEmit { .. }
         | Instr::HttpServerRegister { .. }
         | Instr::HttpServerShutdown { .. }
+        | Instr::LayoutOf { .. }
         | Instr::Phi { .. }
         | Instr::Branch { .. }
         | Instr::CondBranch { .. }
@@ -653,7 +654,6 @@ fn is_supported(instr: &Instr) -> bool {
 /// automatic planner before it chooses a backend; compilation remains the
 /// authority for detailed malformed-NIR diagnostics.
 pub fn support_issue(module: &NirModule) -> Option<String> {
-        | Instr::LayoutOf { .. }
     for name in &module.repr_c_structs {
         let Some(fields) = module.struct_fields.get(name) else {
             return Some(format!("missing layout for repr(C) struct `{name}`"));
@@ -1041,15 +1041,15 @@ fn collect_value_types(
                             }
                             // Src not yet recorded (later-positioned def,
                             // or def by a skipped unhandled instruction):
-                Instr::LayoutOf { dst, .. } => {
-                    types.insert(*dst, Ty::Int);
-                }
                             // defer, don't diagnose — the fixpoint sorts
                             // out order; the pre-check already rejected
                             // out-of-scope programs before this ran.
                             None => pending_moves.push((*dst, *src)),
                         }
                     }
+                }
+                Instr::LayoutOf { dst, .. } => {
+                    types.insert(*dst, Ty::Int);
                 }
                 _ => {}
             }

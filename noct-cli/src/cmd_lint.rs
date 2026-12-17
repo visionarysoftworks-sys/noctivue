@@ -755,6 +755,7 @@ fn collect_expr_refs(expr: &Expr, refs: &mut HashSet<String>) {
             collect_expr_refs(&b.right, refs);
         }
         Expr::UnaryOp(u) => collect_expr_refs(&u.operand, refs),
+        Expr::Cast(c) => collect_expr_refs(&c.expression, refs),
         Expr::Try(t) => collect_expr_refs(&t.expr, refs),
         Expr::Range(r) => {
             collect_expr_refs(&r.start, refs);
@@ -806,6 +807,7 @@ fn collect_type_refs(ty: &TypeExpr, refs: &mut HashSet<String>) {
             }
         }
         TypeExpr::Collection(inner, _) => collect_type_refs(inner, refs),
+        TypeExpr::Pointer(inner, _, _) => collect_type_refs(inner, refs),
         TypeExpr::Function(params, ret, _) => {
             for p in params {
                 collect_type_refs(p, refs);

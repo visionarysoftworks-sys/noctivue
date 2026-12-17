@@ -57,6 +57,7 @@ const COMMANDS: &[&str] = &[
     "run-vm",
     "test",
     "ast",
+    "analyze",
     "diagnostics",
     "build",
     "create",

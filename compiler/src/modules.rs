@@ -1905,6 +1905,7 @@ fn collect_used_type(ty: &TypeExpr, used: &mut HashMap<String, Span>) {
             }
         }
         TypeExpr::Collection(inner, _) => collect_used_type(inner, used),
+        TypeExpr::Pointer(inner, _, _) => collect_used_type(inner, used),
         TypeExpr::Function(params, ret, _) | TypeExpr::CFunction(params, ret, _) => {
             for p in params {
                 collect_used_type(p, used);
@@ -2176,6 +2177,7 @@ fn rewrite_type(ty: &mut TypeExpr, aliases: &ModuleAliases) {
             }
         }
         TypeExpr::Collection(inner, _) => rewrite_type(inner, aliases),
+        TypeExpr::Pointer(inner, _, _) => rewrite_type(inner, aliases),
         TypeExpr::Function(params, ret, _) | TypeExpr::CFunction(params, ret, _) => {
             for p in params {
                 rewrite_type(p, aliases);

@@ -3,10 +3,10 @@
 import pointer
 
 fn test_null():
-    let null = pointer::null_pointer()
-    assert(pointer::is_null(null), "null address is zero")
-    assert(pointer::is_dangling(null), "null is dangling")
-    match pointer::require_pointer(null):
+    let null_ptr = pointer::null_pointer()
+    assert(pointer::is_null(null_ptr), "null address is zero")
+    assert(pointer::is_dangling(null_ptr), "null is dangling")
+    match pointer::require_pointer(null_ptr):
         Ok(_): assert(false, "null pointer passed the gate")
         Err(e): assert(e.length > 0, "null pointer message")
 
@@ -53,8 +53,8 @@ fn test_describe_and_equal():
     let valid = pointer::from_address(1024)
     let text = pointer::describe(valid)
     assert(text == "SafePointer \{ address: 1024, valid: true \}", "valid description")
-    let null = pointer::null_pointer()
-    let null_text = pointer::describe(null)
+    let null_ptr = pointer::null_pointer()
+    let null_text = pointer::describe(null_ptr)
     assert(null_text == "SafePointer \{ address: 0, valid: false \}", "null description")
     assert(pointer::equal_pointer(pointer::from_address(9), pointer::from_address(9)), "same pointer")
     assert(!pointer::equal_pointer(pointer::from_address(9), pointer::from_address(10)), "different pointer")
