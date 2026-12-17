@@ -185,6 +185,10 @@ pub fn run(args: &[String]) -> i32 {
     // 5. Parse
     let program = compiler::parser::parse(&tokens, &mut sink);
     graph.emit_diagnostics(&mut sink);
+    if sink.has_errors() {
+        print_diagnostics_multi(&files, &source, &sink);
+        return 1;
+    }
     let program = graph.link(program);
 
     // 6. Resolve

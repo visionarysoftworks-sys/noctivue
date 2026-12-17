@@ -200,6 +200,29 @@ impl DiagnosticSink {
     }
 
     pub fn emit(&mut self, diag: Diagnostic) {
+        if let Some(existing) = self.diagnostics.iter_mut().find(|existing| {
+            existing.severity == diag.severity
+                && existing.message == diag.message
+                && existing.code == diag.code
+                && existing.expected == diag.expected
+                && existing.found == diag.found
+                && existing.labels.len() == diag.labels.len()
+                && existing.labels.iter().zip(&diag.labels).all(|(left, right)| {
+                    left.span == right.span
+                        && left.message == right.message
+                        && left.kind == right.kind
+                })
+        }) {
+            if existing.suggested_fix.is_none() {
+                existing.suggested_fix = diag.suggested_fix;
+            }
+            for note in diag.notes {
+                if !existing.notes.contains(&note) {
+                    existing.notes.push(note);
+                }
+            }
+            return;
+        }
         self.diagnostics.push(diag);
     }
 
@@ -213,5 +236,37 @@ impl DiagnosticSink {
 
     pub fn take(self) -> Vec<Diagnostic> {
         self.diagnostics
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Diagnostic, DiagnosticSink, Span, Suggestion};
+
+    #[test]
+    fn identical_diagnostics_merge_without_losing_suggested_fixes() {
+        let mut sink = DiagnosticSink::new();
+        let span = Span { start: 4, end: 4 };
+        sink.emit(
+            Diagnostic::error("expected a type")
+                .with_span(span.clone(), "here")
+                .with_code("E0107"),
+        );
+        sink.emit(
+            Diagnostic::error("expected a type")
+                .with_span(span.clone(), "here")
+                .with_code("E0107")
+                .with_suggestion(Suggestion {
+                    message: "Add an explicit type.".to_string(),
+                    replacement: "Int".to_string(),
+                    span,
+                }),
+        );
+
+        assert_eq!(sink.diagnostics().len(), 1);
+        assert!(
+            sink.diagnostics()[0].suggested_fix.is_some(),
+            "duplicate diagnostics should preserve the available fix"
+        );
     }
 }

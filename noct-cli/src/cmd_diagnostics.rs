@@ -45,9 +45,11 @@ pub fn run(args: &[String]) -> i32 {
     let tokens = compiler::lexer::lex(&source, &mut sink);
     let program = compiler::parser::parse(&tokens, &mut sink);
     graph.emit_diagnostics(&mut sink);
-    let program = graph.link(program);
-    let program = compiler::resolver::resolve(program, &mut sink);
-    let _module = compiler::typeck::typecheck(program, &mut sink);
+    if !sink.has_errors() {
+        let program = graph.link(program);
+        let program = compiler::resolver::resolve(program, &mut sink);
+        let _module = compiler::typeck::typecheck(program, &mut sink);
+    }
 
     // Emit JSON
     let mut out = String::new();

@@ -181,6 +181,42 @@ fn out_of_bounds_index_fails_instead_of_returning_unit() {
     }
 }
 
+#[test]
+fn missing_parameter_type_reports_one_recoverable_diagnostic() {
+    let path = write_case(
+        "missing_parameter_type",
+        "fn add(value: ) -> Int:\n    1\n\nmain():\n    add(1)\n",
+    );
+    let path_str = path.to_string_lossy().to_string();
+    for subcommand in ["run", "run-vm"] {
+        let output = run_cli(&[subcommand, &path_str]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{subcommand} should reject malformed type");
+        assert_eq!(
+            stderr.matches("FAULT").count(),
+            1,
+            "{subcommand} should report the parse root cause once: {stderr}"
+        );
+        assert!(
+            !stderr.contains("expected 0 argument(s)"),
+            "{subcommand} reported a false zero-argument signature: {stderr}"
+        );
+    }
+
+    let diagnostics = run_cli(&["diagnostics", &path_str]);
+    let json = String::from_utf8_lossy(&diagnostics.stdout);
+    assert_eq!(json.matches("\"code\": \"E0107\"").count(), 1, "{json}");
+    assert!(
+        !json.contains("\"suggested_fix\": null"),
+        "expected the missing type diagnostic to suggest a fix: {json}"
+    );
+
+    let _ = std::fs::remove_file(&path);
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::remove_dir(parent);
+    }
+}
+
 /// Multi-file variant: write `lib_source` + `main_source` as two temp
 /// files and run both CLIs with both paths (libraries first, entry last
 /// — the pre-module concatenation convention). Covers the multi-file

@@ -11,7 +11,7 @@
 //! The parser NEVER peeks at identifier casing to make a decision.
 
 use crate::ast::*;
-use crate::diagnostics::{Diagnostic, DiagnosticSink, Span};
+use crate::diagnostics::{Diagnostic, DiagnosticSink, Span, Suggestion};
 use crate::lexer::{Spanned, Token};
 use std::collections::HashSet;
 
@@ -2810,11 +2810,22 @@ impl<'a> Parser<'a> {
             }
             _ => {
                 let span = self.current_span();
-                self.sink.emit(
+                let mut diagnostic =
                     Diagnostic::error(format!("expected type, found `{:?}`", self.peek()))
-                        .with_span(span, "here")
-                        .with_code("E0107"),
-                );
+                        .with_span(span.clone(), "here")
+                        .with_code("E0107");
+                if matches!(self.peek(), Token::RParen) {
+                    diagnostic = diagnostic.with_suggestion(Suggestion {
+                        message: "Insert a type name (for example `Int`), then adjust it to the intended type."
+                            .to_string(),
+                        replacement: "Int".to_string(),
+                        span: Span {
+                            start: span.start,
+                            end: span.start,
+                        },
+                    });
+                }
+                self.sink.emit(diagnostic);
                 None
             }
         }

@@ -30,6 +30,10 @@ pub fn run(args: &[String]) -> i32 {
     let tokens = lexer::lex(&source, &mut sink);
     let program = parser::parse(&tokens, &mut sink);
     graph.emit_diagnostics(&mut sink);
+    if sink.has_errors() {
+        crate::cmd_run::print_diagnostics_multi(&files, &source, &sink);
+        return 1;
+    }
     let program = graph.link(program);
     let program = resolver::resolve(program, &mut sink);
     let module = typeck::typecheck(program, &mut sink);
