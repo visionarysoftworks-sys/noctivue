@@ -619,7 +619,6 @@ pub struct Interpreter {
 struct DbRegistry {
     next: u64,
     conns: HashMap<u64, rusqlite::Connection>,
-    write_locks: HashMap<u64, Arc<Mutex<()>>>,
     session: Option<DbSession>,
 }
 
@@ -663,7 +662,6 @@ impl DbRegistry {
         };
         let mut closed = 0;
         for id in session.closed {
-            self.write_locks.remove(&id);
             if self.conns.remove(&id).is_some() {
                 closed += 1;
             }
@@ -683,7 +681,6 @@ impl DbRegistry {
             .collect();
         for id in &created {
             self.conns.remove(id);
-            self.write_locks.remove(id);
         }
         self.next = session.previous_next;
         created.len() as u64
@@ -2057,8 +2054,7 @@ impl Interpreter {
                                     "cannot set busy timeout on `{path}`: {e}"
                                 )))
                             })?;
-                        let write_lock = compiler::sqlite::configure_connection(&conn, path)
-                            .map_err(|e| {
+                        compiler::sqlite::configure_connection(&conn, path).map_err(|e| {
                                 Box::new(Value::String(format!(
                                     "cannot set WAL mode on `{path}`: {e}"
                                 )))
@@ -2067,7 +2063,6 @@ impl Interpreter {
                         registry.next += 1;
                         let id = registry.next;
                         registry.conns.insert(id, conn);
-                        registry.write_locks.insert(id, write_lock);
                         track_up(&INTERP_DB_OPEN, &INTERP_DB_PEAK);
                         Ok(Box::new(Value::Int(id as i128)))
                     })();
@@ -2085,20 +2080,6 @@ impl Interpreter {
                                 "unknown database handle `{id}` (was it closed?)"
                             ))));
                         }
-                        let write_lock = self
-                            .db
-                            .borrow()
-                            .write_locks
-                            .get(&(*id as u64))
-                            .cloned()
-                            .ok_or_else(|| {
-                            Box::new(Value::String(format!(
-                                "unknown database handle `{id}` (was it closed?)"
-                            )))
-                        })?;
-                        let _write_guard = write_lock
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
                         let registry = self.db.borrow();
                         let conn = registry.conns.get(&(*id as u64)).ok_or_else(|| {
                             Box::new(Value::String(format!(
@@ -2176,17 +2157,7 @@ impl Interpreter {
                             ))))
                         })));
                     }
-                    let write_lock = self.db.borrow().write_locks.get(&(*id as u64)).cloned();
-                    let removed = if let Some(write_lock) = write_lock {
-                        let _write_guard = write_lock
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
-                        let mut registry = self.db.borrow_mut();
-                        registry.write_locks.remove(&(*id as u64));
-                        registry.conns.remove(&(*id as u64))
-                    } else {
-                        None
-                    };
+                    let removed = self.db.borrow_mut().conns.remove(&(*id as u64));
                     match removed {
                         Some(_) => {
                             INTERP_DB_OPEN.fetch_sub(1, Ordering::Relaxed);
@@ -5338,7 +5309,6 @@ mod tests {
             let mut db = interpreter.db.borrow_mut();
             db.next = 1;
             db.conns.insert(1, existing_db);
-            db.write_locks.insert(1, Arc::new(Mutex::new(())));
         }
         track_up(&INTERP_DB_OPEN, &INTERP_DB_PEAK);
         let source = concat!(
@@ -5363,6 +5333,87 @@ mod tests {
         assert_eq!(interpreter.db.borrow().conns.len(), 1);
         assert!(interpreter.db.borrow().conns.contains_key(&1));
         assert!(interpreter.db.borrow().session.is_none());
+    }
+
+    #[test]
+    fn concurrent_database_transactions_do_not_block_the_active_commit() {
+        fn open_database(interpreter: &Interpreter, path: &str) -> i128 {
+            let mut sink = DiagnosticSink::new();
+            match interpreter
+                .eval_builtin(
+                    "db_open_builtin",
+                    &[Value::String(path.to_string())],
+                    &mut sink,
+                )
+                .expect("db_open_builtin")
+                .expect("database open")
+            {
+                Value::Result(Ok(handle)) => match *handle {
+                    Value::Int(id) => id,
+                    other => panic!("unexpected database handle: {other:?}"),
+                },
+                other => panic!("unexpected db_open result: {other:?}"),
+            }
+        }
+
+        fn exec(interpreter: &Interpreter, handle: i128, sql: &str) {
+            let mut sink = DiagnosticSink::new();
+            match interpreter
+                .eval_builtin(
+                    "db_exec_builtin",
+                    &[
+                        Value::Int(handle),
+                        Value::String(sql.to_string()),
+                        Value::String("[]".to_string()),
+                    ],
+                    &mut sink,
+                )
+                .expect("db_exec_builtin")
+                .expect("database exec")
+            {
+                Value::Result(Ok(_)) => {}
+                other => panic!("SQL `{sql}` failed: {other:?}"),
+            }
+        }
+
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system clock")
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "noct-transaction-{}-{unique}.sqlite",
+            std::process::id()
+        ));
+        let path = path.to_string_lossy().to_string();
+        let first = Interpreter::new();
+        let first_handle = open_database(&first, &path);
+        exec(&first, first_handle, "CREATE TABLE writes (value INT)");
+        exec(&first, first_handle, "BEGIN IMMEDIATE");
+
+        let (attempting, ready) = std::sync::mpsc::channel();
+        let second_path = path.clone();
+        let second = std::thread::spawn(move || {
+            let interpreter = Interpreter::new();
+            let handle = open_database(&interpreter, &second_path);
+            attempting.send(()).expect("signal transaction attempt");
+            exec(&interpreter, handle, "BEGIN IMMEDIATE");
+            exec(&interpreter, handle, "COMMIT");
+        });
+        ready
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .expect("second connection did not start");
+        std::thread::sleep(std::time::Duration::from_millis(100));
+
+        let commit_started = std::time::Instant::now();
+        exec(&first, first_handle, "COMMIT");
+        let commit_elapsed = commit_started.elapsed();
+        second.join().expect("second transaction thread");
+        assert!(
+            commit_elapsed < std::time::Duration::from_secs(1),
+            "another connection blocked the active transaction's commit for {commit_elapsed:?}"
+        );
+        drop(first);
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

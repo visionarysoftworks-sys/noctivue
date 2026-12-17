@@ -26,11 +26,11 @@ pub fn database_lock(path: &str) -> Arc<Mutex<()>> {
     lock
 }
 
-/// Set up WAL once per database file and return its shared write lock.
+/// Set up WAL once per database file.
 pub fn configure_connection(
     connection: &rusqlite::Connection,
     path: &str,
-) -> rusqlite::Result<Arc<Mutex<()>>> {
+) -> rusqlite::Result<()> {
     let lock = database_lock(path);
     if path != ":memory:" {
         let _guard = lock
@@ -42,5 +42,5 @@ pub fn configure_connection(
                 connection.query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0))?;
         }
     }
-    Ok(lock)
+    Ok(())
 }

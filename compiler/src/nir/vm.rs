@@ -445,7 +445,6 @@ pub fn vm_peak_db_connections() -> u64 {
 struct VmDbRegistry {
     next: u64,
     conns: HashMap<u64, rusqlite::Connection>,
-    write_locks: HashMap<u64, Arc<Mutex<()>>>,
 }
 
 // ── Phase 6/Wave 0: monotonic clock + explicit-seed RNG (VM mirror) ──────
@@ -1797,8 +1796,7 @@ impl Vm {
                                     "cannot set busy timeout on `{path}`: {e}"
                                 )))
                             })?;
-                        let write_lock = crate::sqlite::configure_connection(&conn, &path)
-                            .map_err(|e| {
+                        crate::sqlite::configure_connection(&conn, &path).map_err(|e| {
                                 Box::new(VmValue::String(format!(
                                     "cannot set WAL mode on `{path}`: {e}"
                                 )))
@@ -1807,7 +1805,6 @@ impl Vm {
                         reg.next += 1;
                         let id = reg.next;
                         reg.conns.insert(id, conn);
-                        reg.write_locks.insert(id, write_lock);
                         vm_track_up(&VM_DB_OPEN, &VM_DB_PEAK);
                         Ok(Box::new(VmValue::Int(id as i128)))
                     })(),
@@ -1828,20 +1825,6 @@ impl Vm {
                 let p = self.get_value(frame, *params)?;
                 let result = match (h, s, p) {
                     (VmValue::Int(id), VmValue::String(sql), VmValue::String(params)) => (|| {
-                        let write_lock = self
-                            .db
-                            .borrow()
-                            .write_locks
-                            .get(&(id as u64))
-                            .cloned()
-                            .ok_or_else(|| {
-                                Box::new(VmValue::String(format!(
-                                    "unknown database handle `{id}` (was it closed?)"
-                                )))
-                            })?;
-                        let _write_guard = write_lock
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
                         let reg = self.db.borrow();
                         let conn = reg.conns.get(&(id as u64)).ok_or_else(|| {
                             Box::new(VmValue::String(format!(
@@ -1916,17 +1899,7 @@ impl Vm {
                 let h = self.get_value(frame, *handle)?;
                 let result = match h {
                     VmValue::Int(id) => {
-                        let write_lock = self.db.borrow().write_locks.get(&(id as u64)).cloned();
-                        let removed = if let Some(write_lock) = write_lock {
-                            let _write_guard = write_lock
-                                .lock()
-                                .unwrap_or_else(std::sync::PoisonError::into_inner);
-                            let mut reg = self.db.borrow_mut();
-                            reg.write_locks.remove(&(id as u64));
-                            reg.conns.remove(&(id as u64))
-                        } else {
-                            None
-                        };
+                        let removed = self.db.borrow_mut().conns.remove(&(id as u64));
                         match removed {
                             Some(_) => {
                                 VM_DB_OPEN.fetch_sub(1, Ordering::Relaxed);
