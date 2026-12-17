@@ -1902,6 +1902,26 @@ impl LoweringContext {
                 let dst = ValueId(self.next_local_index);
                 self.next_local_index += 1;
 
+                if let TypedExprKind::Ident(name) = &callee.kind {
+                    if args.is_empty() {
+                        if let Some(tag) = self.enum_variants.get(name).map(|(_, tag)| *tag) {
+                            let tag_dst = self.fresh_value();
+                            nir_block.add_instr(Instr::Const {
+                                dst: tag_dst,
+                                value: ConstValue::Int(tag as i128),
+                                ty: NirTy::new(Ty::Int, self.mode),
+                            });
+                            nir_block.add_instr(Instr::EnumNew {
+                                dst,
+                                tag: tag_dst,
+                                fields: Vec::new(),
+                                ty: NirTy::new(expr.ty.clone(), self.mode),
+                            });
+                            return dst;
+                        }
+                    }
+                }
+
                 if matches!(&callee.kind, TypedExprKind::Ident(name) if name == "list_append_builtin")
                     && arg_vals.len() == 2
                 {

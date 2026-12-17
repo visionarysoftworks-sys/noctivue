@@ -93,17 +93,17 @@ main():
 fn ui_scroll_ffi_builds_and_runs_with_cranelift() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
     let example_dir = root.join("examples").join("ui_m2");
-    let source = std::env::temp_dir().join(format!(
-        "noct-ui-scroll-ffi-{}.nv",
-        std::process::id()
-    ));
-    let executable = std::env::temp_dir().join(format!(
-        "noct-ui-scroll-ffi-{}.exe",
-        std::process::id()
-    ));
+    let source = std::env::temp_dir().join(format!("noct-ui-scroll-ffi-{}.nv", std::process::id()));
+    let executable =
+        std::env::temp_dir().join(format!("noct-ui-scroll-ffi-{}.exe", std::process::id()));
     std::fs::write(
         &source,
         r#"import gui::scroll as scroll
+
+extern "C" fn noctivue_gui_animation_create(from: Float, to: Float, duration_millis: Int, easing: Int32, reduced_motion: Int32) -> Int32
+extern "C" fn noctivue_gui_animation_tick_all(seconds: Float) -> Int32
+extern "C" fn noctivue_gui_animation_value(id: Int32) -> Float
+extern "C" fn noctivue_gui_animation_destroy(id: Int32) -> Int32
 
 main():
     match scroll::create_scroll_view(2000.0, 500.0):
@@ -121,9 +121,30 @@ main():
                                 Ok(_): println("scroll ffi ok")
                     scroll::destroy_scroll_view(child)
                     scroll::destroy_scroll_view(parent)
+                    unsafe:
+                        let animation_id = noctivue_gui_animation_create(0.0, 100.0, 1000, 0, 0)
+                        noctivue_gui_animation_tick_all(0.5)
+                        let _value = noctivue_gui_animation_value(animation_id)
+                        noctivue_gui_animation_destroy(animation_id)
+                    println("animation ffi ok")
 "#,
     )
     .expect("write native scroll ABI contract");
+    let nir_path =
+        std::env::temp_dir().join(format!("noct-ui-scroll-nir-{}.nvir", std::process::id()));
+    let nir_output = Command::new(env!("CARGO_BIN_EXE_noct"))
+        .arg("build")
+        .arg(format!("--emit-nir={}", nir_path.display()))
+        .arg(&source)
+        .current_dir(&example_dir)
+        .output()
+        .expect("emit native scroll ABI NIR");
+    assert_eq!(
+        nir_output.status.code(),
+        Some(0),
+        "scroll ABI NIR emission failed:\n{}",
+        String::from_utf8_lossy(&nir_output.stderr)
+    );
     let build = Command::new(env!("CARGO_BIN_EXE_noct"))
         .arg("build")
         .arg("--backend")
@@ -151,7 +172,10 @@ main():
         "native scroll ABI contract failed:\n{}",
         String::from_utf8_lossy(&run.stderr)
     );
-    assert_eq!(String::from_utf8_lossy(&run.stdout), "scroll ffi ok\n");
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "scroll ffi ok\nanimation ffi ok\n"
+    );
 }
 
 #[cfg(windows)]
@@ -159,14 +183,10 @@ main():
 fn ui_m2_font_spec_wrapper_builds_with_cranelift() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
     let example_dir = root.join("examples").join("ui_m2");
-    let source = std::env::temp_dir().join(format!(
-        "noct-ui-font-native-{}.nv",
-        std::process::id()
-    ));
-    let executable = std::env::temp_dir().join(format!(
-        "noct-ui-font-native-{}.exe",
-        std::process::id()
-    ));
+    let source =
+        std::env::temp_dir().join(format!("noct-ui-font-native-{}.nv", std::process::id()));
+    let executable =
+        std::env::temp_dir().join(format!("noct-ui-font-native-{}.exe", std::process::id()));
     std::fs::write(
         &source,
         r#"import gui::assets as assets
@@ -222,14 +242,9 @@ fn ui_m2_font_spec_wrapper_builds_with_llvm() {
 
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
     let example_dir = root.join("examples").join("ui_m2");
-    let source = std::env::temp_dir().join(format!(
-        "noct-ui-font-llvm-{}.nv",
-        std::process::id()
-    ));
-    let executable = std::env::temp_dir().join(format!(
-        "noct-ui-font-llvm-{}.exe",
-        std::process::id()
-    ));
+    let source = std::env::temp_dir().join(format!("noct-ui-font-llvm-{}.nv", std::process::id()));
+    let executable =
+        std::env::temp_dir().join(format!("noct-ui-font-llvm-{}.exe", std::process::id()));
     std::fs::write(
         &source,
         r#"import gui::assets as assets

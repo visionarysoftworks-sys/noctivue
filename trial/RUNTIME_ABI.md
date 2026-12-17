@@ -95,6 +95,26 @@ lock. Offset and velocity queries return NaN for an unknown ID or lock error.
 | `noctivue_gui_scroll_offset` | `(i32) -> f64` | Read the current sub-pixel offset, including overscroll. |
 | `noctivue_gui_scroll_velocity` | `(i32) -> f64` | Read the current estimated or inertial velocity. |
 
+## GUI animation API
+
+The frame-driven animation scheduler is exported by `runtime-native` and
+wrapped by `stdlib/gui/motion.nv`. Easing values are `0` linear, `1` ease-in,
+`2` ease-out, and `3` ease-in-out. Create returns a positive `i32` handle or
+`-1` for invalid parameters or a poisoned state lock. Tick intervals are
+positive seconds; intervals above 100 ms are capped. Query functions return
+NaN for an unknown handle, and completion/validity queries use `-1` for an
+unknown handle or lock error. Reduced-motion animations finish at their
+target immediately.
+
+| Symbol | C signature | Contract |
+| --- | --- | --- |
+| `noctivue_gui_animation_create` | `(f64, f64, i64, i32, i32) -> i32` | Create an animation from/to values, duration in milliseconds, easing code, and reduced-motion flag. |
+| `noctivue_gui_animation_tick_all` | `(f64) -> i32` | Advance all active animations by a frame interval. |
+| `noctivue_gui_animation_value` | `(i32) -> f64` | Read the interpolated property value. |
+| `noctivue_gui_animation_is_complete` | `(i32) -> i32` | Read completion state (`0` false, `1` true). |
+| `noctivue_gui_animation_is_valid` | `(i32) -> i32` | Return whether a handle is active. |
+| `noctivue_gui_animation_destroy` | `(i32) -> i32` | Release an animation handle. |
+
 ## Drift control
 
 `RUNTIME_IMPORTS` is the compiler's signature source of truth. A compiler

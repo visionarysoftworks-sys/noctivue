@@ -1,5 +1,17 @@
 //! Motion presets with an explicit reduced-motion policy.
 
+extern "C" fn noctivue_gui_animation_create(from: Float, to: Float, duration_millis: Int, easing: Int32, reduced_motion: Int32) -> Int32
+
+extern "C" fn noctivue_gui_animation_tick_all(seconds: Float) -> Int32
+
+extern "C" fn noctivue_gui_animation_value(id: Int32) -> Float
+
+extern "C" fn noctivue_gui_animation_is_complete(id: Int32) -> Int32
+
+extern "C" fn noctivue_gui_animation_is_valid(id: Int32) -> Int32
+
+extern "C" fn noctivue_gui_animation_destroy(id: Int32) -> Int32
+
 export enum Easing:
     Linear()
     EaseIn()
@@ -14,6 +26,9 @@ export struct MotionSpec:
     duration_millis: Int
     easing: Easing
 
+export struct Animation:
+    id: Int32
+
 export fn motion_preferences(reduced_motion: Bool, duration_scale_percent: Int) -> MotionPreferences:
     var scale = duration_scale_percent
     if duration_scale_percent < 0:
@@ -26,6 +41,18 @@ export fn motion(duration_millis: Int, easing: Easing) -> MotionSpec:
         duration = 0
     MotionSpec { duration_millis: duration, easing: easing }
 
+export fn linear_easing() -> Easing:
+    Linear()
+
+export fn ease_in_easing() -> Easing:
+    EaseIn()
+
+export fn ease_out_easing() -> Easing:
+    EaseOut()
+
+export fn ease_in_out_easing() -> Easing:
+    EaseInOut()
+
 export fn effective_duration(spec: MotionSpec, prefs: MotionPreferences) -> Int:
     if prefs.reduced_motion:
         0
@@ -34,3 +61,58 @@ export fn effective_duration(spec: MotionSpec, prefs: MotionPreferences) -> Int:
 
 export fn motion_enabled(spec: MotionSpec, prefs: MotionPreferences) -> Bool:
     effective_duration(spec, prefs) > 0
+
+export fn easing_code(easing: Easing) -> Int32:
+    match easing:
+        Linear(): 0
+        EaseIn(): 1
+        EaseOut(): 2
+        EaseInOut(): 3
+
+export fn reduced_motion_code(prefs: MotionPreferences) -> Int32:
+    if prefs.reduced_motion:
+        1
+    else:
+        0
+
+export fn animate(from: Float, to: Float, spec: MotionSpec, prefs: MotionPreferences) -> Result<Animation, String>:
+    var id: Int32 = -1
+    unsafe:
+        id = noctivue_gui_animation_create(from, to, effective_duration(spec, prefs), easing_code(spec.easing), reduced_motion_code(prefs))
+    if id <= 0:
+        Err("animation parameters must be finite and duration non-negative")
+    else:
+        Ok(Animation { id: id })
+
+export fn tick_animations(seconds: Float) -> Bool:
+    var status: Int32 = -1
+    unsafe:
+        status = noctivue_gui_animation_tick_all(seconds)
+    status == 0
+
+export fn animation_value(animation: Animation) -> Result<Float, String>:
+    var valid: Int32 = 0
+    var value: Float = 0.0
+    unsafe:
+        valid = noctivue_gui_animation_is_valid(animation.id)
+        if valid == 1:
+            value = noctivue_gui_animation_value(animation.id)
+    if valid == 1:
+        Ok(value)
+    else:
+        Err("invalid animation")
+
+export fn animation_complete(animation: Animation) -> Result<Bool, String>:
+    var complete: Int32 = -1
+    unsafe:
+        complete = noctivue_gui_animation_is_complete(animation.id)
+    if complete < 0:
+        Err("invalid animation")
+    else:
+        Ok(complete == 1)
+
+export fn destroy_animation(animation: Animation) -> Bool:
+    var status: Int32 = -1
+    unsafe:
+        status = noctivue_gui_animation_destroy(animation.id)
+    status == 0
