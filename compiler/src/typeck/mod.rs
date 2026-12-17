@@ -95,6 +95,7 @@ fn is_c_abi_type(ty: &Ty, allow_unit: bool) -> bool {
         | Ty::Char
         | Ty::String => true,
         Ty::Unit => allow_unit,
+        Ty::Pointer(_, _) => true,
         Ty::Named(name, args) if name == "Ptr" => args.len() == 1,
         Ty::Named(name, args) if name == "CFunction" && args.len() == 1 => {
             matches!(&args[0], Ty::Fn(params, ret)
@@ -129,6 +130,7 @@ fn has_supported_c_abi_spelling(ty: &TypeExpr, allow_unit: bool, allow_string: b
                 || (allow_string && name == "String")
         }
         TypeExpr::Named(name, args, _) if name == "Ptr" => args.len() == 1,
+        TypeExpr::Pointer(_, _, _) => true,
         TypeExpr::CFunction(params, ret, _) => {
             params
                 .iter()
@@ -154,6 +156,7 @@ fn is_export_c_abi_type(ty: &Ty, allow_unit: bool) -> bool {
         | Ty::Bool
         | Ty::Char => true,
         Ty::Unit => allow_unit,
+        Ty::Pointer(_, _) => true,
         Ty::Named(name, args) if name == "Ptr" => args.len() == 1,
         Ty::Named(name, args) if name == "CFunction" && args.len() == 1 => {
             matches!(&args[0], Ty::Fn(params, ret)
@@ -300,6 +303,12 @@ impl<'s> TypeChecker<'s> {
         // the contract; wall-clock interpretation is a non-goal.
         tc.fn_sigs
             .insert("time_mono_ms_builtin".to_string(), (vec![], Ty::Int));
+        // Wall-clock millis since the Unix epoch (1970-01-01T00:00:00Z).
+        // NOT monotonic: NTP steps and manual clock changes can move it
+        // backward. Durations belong on `time_mono_ms_builtin`; this one
+        // exists for calendar/epoch math at the wrapper level.
+        tc.fn_sigs
+            .insert("time_unix_ms_builtin".to_string(), (vec![], Ty::Int));
         // Phase 6/Wave 0 (ADR-021): explicit-seed RNG. The builtin
         // pair threads an opaque handle (Int) — a plain Int keeps the
         // signature exact without inventing a value type the runtime
@@ -1076,6 +1085,9 @@ impl<'s> TypeChecker<'s> {
                     vec![Ty::Fn(param_tys, Box::new(ret_ty))],
                 )
             }
+            TypeExpr::Pointer(inner, is_mut, _) => {
+                Ty::Pointer(Box::new(self.lower_ty(inner)), *is_mut)
+            }
         }
     }
 
@@ -1260,7 +1272,7 @@ impl<'s> TypeChecker<'s> {
                 } else {
                     value_expr.ty.clone()
                 };
-                env.bind(vs.name.clone(), bind_ty.clone());
+                env.bind_mut(vs.name.clone(), bind_ty.clone());
                 Some(TypedStmt {
                     ty: Ty::Unit,
                     kind: TypedStmtKind::Var {
@@ -1276,7 +1288,7 @@ impl<'s> TypeChecker<'s> {
             Stmt::State(ss) => {
                 let value_expr = self.infer_expr(&ss.value, env);
                 let bind_ty = value_expr.ty.clone();
-                env.bind(ss.name.clone(), bind_ty.clone());
+                env.bind_mut(ss.name.clone(), bind_ty.clone());
                 Some(TypedStmt {
                     ty: Ty::Unit,
                     kind: TypedStmtKind::Var {
@@ -1326,6 +1338,19 @@ impl<'s> TypeChecker<'s> {
             // ── assignment ───────────────────────────────────────────────────
             Stmt::Assign(as_) => {
                 let target = self.infer_expr(&as_.target, env);
+                match &target.kind {
+                    TypedExprKind::UnaryOp {
+                        op: UnaryOp::Deref,
+                        operand,
+                    } if !matches!(&operand.ty, Ty::Pointer(_, true)) => {
+                        self.sink.emit(
+                            Diagnostic::error("cannot assign through a `*const` pointer")
+                                .with_span(as_.span.clone(), "mutable pointer required")
+                                .with_code("E0200"),
+                        );
+                    }
+                    _ => {}
+                }
                 let mut value = self.infer_expr(&as_.value, env);
                 coerce_numeric_literal(&mut value, &target.ty);
                 if !value.ty.compatible_with(&target.ty) {
@@ -1853,6 +1878,71 @@ impl<'s> TypeChecker<'s> {
                 let result_ty = match &uo.op {
                     UnaryOp::Neg => operand.ty.clone(),
                     UnaryOp::Not => Ty::Bool,
+                    UnaryOp::BitNot => {
+                        if !operand.ty.is_integer()
+                            && !matches!(operand.ty, Ty::Unknown | Ty::Error)
+                        {
+                            self.sink.emit(
+                                Diagnostic::error(format!(
+                                    "bitwise `~` requires an integer, found `{}`",
+                                    operand.ty
+                                ))
+                                .with_span(uo.span.clone(), "invalid operand")
+                                .with_code("E0200"),
+                            );
+                        }
+                        operand.ty.clone()
+                    }
+                    UnaryOp::AddressOf | UnaryOp::AddressOfMut => {
+                        let is_local = matches!(&operand.kind, TypedExprKind::Ident(_));
+                        if !is_local {
+                            self.sink.emit(
+                                Diagnostic::error("address-of currently requires a local variable")
+                                    .with_span(uo.span.clone(), "not an addressable local")
+                                    .with_code("E0200"),
+                            );
+                        }
+                        if matches!(uo.op, UnaryOp::AddressOfMut)
+                            && !matches!(&operand.kind, TypedExprKind::Ident(name) if env.is_mutable(name))
+                        {
+                            self.sink.emit(
+                                Diagnostic::error(
+                                    "`&mut` requires a mutable local declared with `var`",
+                                )
+                                .with_span(uo.span.clone(), "cannot mutably borrow this value")
+                                .with_code("E0200"),
+                            );
+                        }
+                        Ty::Pointer(
+                            Box::new(operand.ty.clone()),
+                            matches!(uo.op, UnaryOp::AddressOfMut),
+                        )
+                    }
+                    UnaryOp::Deref => {
+                        if self.unsafe_depth == 0 {
+                            self.sink.emit(
+                                Diagnostic::error(
+                                    "dereferencing a raw pointer requires an `unsafe` block",
+                                )
+                                .with_span(uo.span.clone(), "unsafe operation")
+                                .with_code("E0206"),
+                            );
+                        }
+                        match &operand.ty {
+                            Ty::Pointer(inner, _) => inner.as_ref().clone(),
+                            _ => {
+                                self.sink.emit(
+                                    Diagnostic::error(format!(
+                                        "cannot dereference non-pointer type `{}`",
+                                        operand.ty
+                                    ))
+                                    .with_span(uo.span.clone(), "expected a raw pointer")
+                                    .with_code("E0200"),
+                                );
+                                Ty::Error
+                            }
+                        }
+                    }
                     // Phase 5/M4: `await` unwraps ONLY opaque task handles.
                     // The handle type is `Int`, but so are plain integers —
                     // distinguishing them needs a marker the v1 `Ty` has no
@@ -1868,6 +1958,44 @@ impl<'s> TypeChecker<'s> {
                         operand: Box::new(operand),
                     },
                     span: uo.span.clone(),
+                }
+            }
+
+            Expr::Cast(cast) => {
+                let expression = self.infer_expr(&cast.expression, env);
+                let target = self.lower_ty(&cast.target);
+                let pointer_cast = matches!(&expression.ty, Ty::Pointer(_, _))
+                    || matches!(&target, Ty::Pointer(_, _));
+                let compatible_pointer_cast = match (&expression.ty, &target) {
+                    (Ty::Pointer(_, source_mut), Ty::Pointer(_, target_mut)) => {
+                        !*target_mut || *source_mut
+                    }
+                    _ => false,
+                };
+                let valid = match (&expression.ty, &target) {
+                    (Ty::Pointer(_, _), Ty::Pointer(_, _)) => compatible_pointer_cast,
+                    (Ty::Pointer(_, _), ty) if ty.is_integer() => true,
+                    (ty, Ty::Pointer(_, _)) if ty.is_integer() => true,
+                    _ => false,
+                };
+                if !valid {
+                    self.sink.emit(
+                        Diagnostic::error(format!("cannot cast `{}` to `{target}`", expression.ty))
+                            .with_span(cast.span.clone(), "unsupported cast")
+                            .with_code("E0200"),
+                    );
+                }
+                if pointer_cast && self.unsafe_depth == 0 {
+                    self.sink.emit(
+                        Diagnostic::error("raw pointer casts require an `unsafe` block")
+                            .with_span(cast.span.clone(), "unsafe operation")
+                            .with_code("E0206"),
+                    );
+                }
+                TypedExpr {
+                    ty: target,
+                    kind: TypedExprKind::Cast(Box::new(expression)),
+                    span: cast.span.clone(),
                 }
             }
 
@@ -2208,7 +2336,36 @@ impl<'s> TypeChecker<'s> {
         }
 
         // General call.
-        let callee = self.infer_expr(&call.callee, env);
+        let callee = match call.callee.as_ref() {
+            Expr::Member(member) => {
+                let object = self.infer_expr(&member.object, env);
+                let field_ty = self.resolve_field(&object.ty, &member.field, &member.span);
+                if member.field == "push" && matches!(&object.ty, Ty::List(_)) {
+                    let mutable_target = match &object.kind {
+                        TypedExprKind::Ident(name) => env.is_mutable(name),
+                        _ => false,
+                    };
+                    if !mutable_target {
+                        self.sink.emit(
+                            Diagnostic::error(
+                                "list.push requires a mutable local binding declared with `var`",
+                            )
+                            .with_span(member.span.clone(), "cannot mutate this list")
+                            .with_code("E0200"),
+                        );
+                    }
+                }
+                TypedExpr {
+                    ty: field_ty,
+                    kind: TypedExprKind::Member {
+                        object: Box::new(object),
+                        field: member.field.clone(),
+                    },
+                    span: member.span.clone(),
+                }
+            }
+            _ => self.infer_expr(&call.callee, env),
+        };
         let mut args: Vec<TypedExpr> = call
             .args
             .iter()
@@ -2412,6 +2569,36 @@ impl<'s> TypeChecker<'s> {
                     }
                 }
             }
+            BinOp::BitAnd
+            | BinOp::BitOr
+            | BinOp::BitXor
+            | BinOp::Shl
+            | BinOp::Shr => {
+                if !left.ty.is_integer() && !matches!(left.ty, Ty::Unknown | Ty::Error) {
+                    self.sink.emit(
+                        Diagnostic::error(format!(
+                            "bitwise operator requires integer operands, found `{}`",
+                            left.ty
+                        ))
+                        .with_span(bo.span.clone(), "invalid left operand")
+                        .with_code("E0200"),
+                    );
+                }
+                if !right.ty.is_integer() && !matches!(right.ty, Ty::Unknown | Ty::Error) {
+                    self.sink.emit(
+                        Diagnostic::error(format!(
+                            "bitwise operator requires integer operands, found `{}`",
+                            right.ty
+                        ))
+                        .with_span(bo.span.clone(), "invalid right operand")
+                        .with_code("E0200"),
+                    );
+                }
+                if !left.ty.compatible_with(&right.ty) {
+                    self.emit_mismatch(&left.ty, &right.ty, &bo.span, "bitwise operands");
+                }
+                left.ty.clone()
+            }
 
             // Comparison — always Bool.
             BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
@@ -2526,6 +2713,7 @@ impl<'s> TypeChecker<'s> {
                         vec![Ty::Fn(vec![elem.clone(), elem.clone()], Box::new(Ty::Int))],
                         Box::new(Ty::Unit),
                     ),
+                    "push" => Ty::Fn(vec![elem], Box::new(Ty::Unit)),
                     _ => {
                         self.sink.emit(
                             Diagnostic::error(format!("list has no method `{field}`"))
@@ -2578,6 +2766,7 @@ impl<'s> TypeChecker<'s> {
 /// A stack-frame-scoped type environment.
 struct LocalEnv {
     scopes: Vec<HashMap<String, Ty>>,
+    mutable: HashSet<String>,
     pub return_ty: Ty,
 }
 
@@ -2589,6 +2778,7 @@ impl LocalEnv {
         }
         LocalEnv {
             scopes: vec![scope],
+            mutable: HashSet::new(),
             return_ty: return_ty.clone(),
         }
     }
@@ -2602,14 +2792,25 @@ impl LocalEnv {
         }
         LocalEnv {
             scopes: vec![merged],
+            mutable: self.mutable.clone(),
             return_ty: self.return_ty.clone(),
         }
     }
 
     fn bind(&mut self, name: String, ty: Ty) {
+        self.mutable.remove(&name);
         if let Some(top) = self.scopes.last_mut() {
             top.insert(name, ty);
         }
+    }
+
+    fn bind_mut(&mut self, name: String, ty: Ty) {
+        self.bind(name.clone(), ty);
+        self.mutable.insert(name);
+    }
+
+    fn is_mutable(&self, name: &str) -> bool {
+        self.mutable.contains(name)
     }
 
     fn lookup(&self, name: &str) -> Option<&Ty> {

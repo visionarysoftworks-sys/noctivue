@@ -46,6 +46,8 @@ pub enum Ty {
     /// A named type (struct, enum, alias, or unresolved generic).  Generic
     /// arguments are preserved but not monomorphised in M0.
     Named(std::string::String, Vec<Ty>),
+    /// A C ABI raw pointer. The bool is true for `*mut T`, false for `*const T`.
+    Pointer(Box<Ty>, bool),
 
     // ── Standard wrappers ─────────────────────────────────────────────────
     /// `Option<T>` — absence without null.
@@ -61,6 +63,7 @@ pub enum Ty {
     /// `(A, B) -> C` — function type.
     Fn(Vec<Ty>, Box<Ty>),
 
+    // ── Pointers ─────────────────────────────────────────────────────────
     // ── Inference sentinels ───────────────────────────────────────────────
     /// Placeholder during inference — type not yet determined.
     Unknown,
@@ -84,6 +87,18 @@ impl Ty {
 
     pub fn is_float(&self) -> bool {
         matches!(self, Ty::Float | Ty::Float32)
+    }
+
+    pub fn is_raw_ptr(&self) -> bool {
+        matches!(self, Ty::Pointer(_, _))
+    }
+
+    /// If `self` is `Pointer(T, _)`, return `T`. Returns `None` otherwise.
+    pub fn pointee(&self) -> Option<&Ty> {
+        match self {
+            Ty::Pointer(inner, _) => Some(inner),
+            _ => None,
+        }
     }
 
     pub fn integer_width(&self) -> Option<u8> {
@@ -148,6 +163,9 @@ impl Ty {
                 a_ok.compatible_with(b_ok) && a_err.compatible_with(b_err)
             }
             (Ty::List(a), Ty::List(b)) => a.compatible_with(b),
+            (Ty::Pointer(a, a_mut), Ty::Pointer(b, b_mut)) => {
+                a_mut == b_mut && a.compatible_with(b)
+            }
             (Ty::Tuple(a), Ty::Tuple(b)) => {
                 a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| x.compatible_with(y))
             }
@@ -188,6 +206,9 @@ impl std::fmt::Display for Ty {
                     write!(f, "{a}")?;
                 }
                 write!(f, ">")
+            }
+            Ty::Pointer(inner, is_mut) => {
+                write!(f, "*{} {inner}", if *is_mut { "mut" } else { "const" })
             }
             Ty::Option(inner) => write!(f, "Option<{inner}>"),
             Ty::Result(ok, err) => write!(f, "Result<{ok}, {err}>"),

@@ -63,15 +63,37 @@ pub fn analyze_file(file_path: impl AsRef<str>, source: &str) -> AnalysisResult 
 /// identical fix; an editor that reports a clean build as broken is worse
 /// than no editor at all.
 ///
-/// `store_root` is deliberately not supplied by the compiler: the store
-/// layout lives in the toolchain. A caller that knows it (the CLI) passes it
-/// in; the LSP passes what it can derive from the manifest.
+/// `store_root` is not supplied by the compiler itself: the store layout is
+/// a toolchain concern. A caller that knows it (the CLI, the LSP) passes it
+/// in as one of `package_roots`.
 pub fn analyze_file_with_roots(
     file_path: impl AsRef<str>,
     source: &str,
     package_roots: &[std::path::PathBuf],
 ) -> AnalysisResult {
-    let file_path = file_path.as_ref().to_string();
+    analyze_with_graph(file_path.as_ref().to_string(), source, None, package_roots)
+}
+
+/// [`analyze_file`] against an already-loaded [`ModuleGraph`].
+///
+/// Tooling that analyzes many files of one package (the LSP workspace scan)
+/// loads the graph once and reuses it: rebuilding the graph per file is
+/// O(files × package size). The graph must contain `file_path`; when it does
+/// not, the cross-file pass contributes nothing.
+pub fn analyze_file_with_graph(
+    file_path: impl AsRef<str>,
+    source: &str,
+    graph: &ModuleGraph,
+) -> AnalysisResult {
+    analyze_with_graph(file_path.as_ref().to_string(), source, Some(graph), &[])
+}
+
+fn analyze_with_graph(
+    file_path: String,
+    source: &str,
+    graph: Option<&ModuleGraph>,
+    package_roots: &[std::path::PathBuf],
+) -> AnalysisResult {
     let mut sink = DiagnosticSink::new();
 
     let tokens = lex(source, &mut sink);
@@ -80,7 +102,10 @@ pub fn analyze_file_with_roots(
     let typed = typecheck(resolved.clone(), &mut sink);
 
     let mut diagnostics = sink.take();
-    apply_module_graph_diagnostics(&file_path, &ast, &mut diagnostics, package_roots);
+    match graph {
+        Some(graph) => apply_graph_diagnostics(&file_path, &ast, &mut diagnostics, graph),
+        None => apply_module_graph_diagnostics(&file_path, &ast, &mut diagnostics, package_roots),
+    }
 
     AnalysisResult {
         file_path,
@@ -108,6 +133,20 @@ fn apply_module_graph_diagnostics(
         return;
     }
     let Ok(graph) = ModuleGraph::load_with(std::slice::from_ref(&disk), package_roots) else {
+        return;
+    };
+    apply_graph_diagnostics(file_path, program, diagnostics, &graph);
+}
+
+/// The cross-file half of [`analyze_file_with_roots`], against a graph the
+/// caller already has (see [`analyze_file_with_graph`]).
+fn apply_graph_diagnostics(
+    file_path: &str,
+    program: &Program,
+    diagnostics: &mut Vec<Diagnostic>,
+    graph: &ModuleGraph,
+) {
+    let Some(disk) = uri_to_fs_path(file_path) else {
         return;
     };
     let canonical = disk.canonicalize().unwrap_or(disk);
@@ -679,6 +718,7 @@ pub fn find_type_at(
             crate::hir::items::TypedExprKind::UnaryOp { operand, .. } => {
                 in_expr(operand, offset, best)
             }
+            crate::hir::items::TypedExprKind::Cast(operand) => in_expr(operand, offset, best),
             crate::hir::items::TypedExprKind::Member { object, .. } => {
                 in_expr(object, offset, best)
             }
@@ -823,7 +863,7 @@ pub fn nominal_name_of(ty: &crate::hir::types::Ty) -> Option<String> {
     use crate::hir::types::Ty;
     match ty {
         Ty::Named(name, _) => Some(name.clone()),
-        Ty::Option(inner) | Ty::List(inner) => nominal_name_of(inner),
+        Ty::Option(inner) | Ty::List(inner) | Ty::Pointer(inner, _) => nominal_name_of(inner),
         Ty::Result(ok, _) => nominal_name_of(ok),
         Ty::Tuple(_) | Ty::Fn(_, _) | Ty::Unit | Ty::Unknown | Ty::Error => None,
         Ty::Int
@@ -1608,6 +1648,7 @@ fn find_hir_member_at(
                 in_expr(right, source, offset, ident, best);
             }
             TypedExprKind::UnaryOp { operand, .. } => in_expr(operand, source, offset, ident, best),
+            TypedExprKind::Cast(operand) => in_expr(operand, source, offset, ident, best),
             TypedExprKind::Member { object, .. } => in_expr(object, source, offset, ident, best),
             TypedExprKind::Try(inner) => in_expr(inner, source, offset, ident, best),
             TypedExprKind::Coalesce { left, right } => {
@@ -3078,6 +3119,100 @@ fn find_local_in_stmt(
     None
 }
 
+// ── Inlay hints ──────────────────────────────────────────────────────────────
+
+/// Type hints for unannotated `let`/`var` bindings, for the LSP inlay
+/// hint request. An explicit source annotation produces no hint.
+pub fn inlay_hints(typed: &Module, source: &str) -> Vec<lsp_types::InlayHint> {
+    let mut hints = Vec::new();
+    for function in &typed.functions {
+        collect_inlay_hints(&function.body, source, &mut hints);
+    }
+    hints
+}
+
+fn collect_inlay_hints(
+    statements: &[crate::hir::items::TypedStmt],
+    source: &str,
+    hints: &mut Vec<lsp_types::InlayHint>,
+) {
+    use crate::hir::items::TypedStmtKind;
+    for stmt in statements {
+        match &stmt.kind {
+            TypedStmtKind::Let { name, ty, value }
+            | TypedStmtKind::Var { name, ty, value } => {
+                push_type_hint(stmt, name, ty, value, source, hints);
+            }
+            TypedStmtKind::If {
+                then_body,
+                else_body,
+                ..
+            } => {
+                collect_inlay_hints(then_body, source, hints);
+                if let Some(else_body) = else_body {
+                    collect_inlay_hints(else_body, source, hints);
+                }
+            }
+            TypedStmtKind::While { body, .. }
+            | TypedStmtKind::Loop { body, .. }
+            | TypedStmtKind::For { body, .. }
+            | TypedStmtKind::Unsafe(body) => collect_inlay_hints(body, source, hints),
+            TypedStmtKind::Match { arms, .. } => {
+                for arm in arms {
+                    collect_inlay_hints(&arm.body, source, hints);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn push_type_hint(
+    stmt: &crate::hir::items::TypedStmt,
+    name: &str,
+    ty: &crate::hir::Ty,
+    value: &crate::hir::items::TypedExpr,
+    source: &str,
+    hints: &mut Vec<lsp_types::InlayHint>,
+) {
+    if matches!(ty, crate::hir::Ty::Unknown | crate::hir::Ty::Unit) {
+        return;
+    }
+    let Some(slice) = source.get(stmt.span.start..stmt.span.end.min(source.len())) else {
+        return;
+    };
+    let Some(relative) = slice.find(name) else {
+        return;
+    };
+    let name_end = stmt.span.start + relative + name.len();
+    // An explicit annotation (`let x: Int = ...`) needs no hint.
+    let value_start = value.span.start.max(name_end);
+    if source
+        .get(name_end..value_start)
+        .is_some_and(|between| between.contains(':'))
+    {
+        return;
+    }
+    let position = span_to_range(
+        source,
+        &crate::diagnostics::Span {
+            start: name_end,
+            end: name_end,
+        },
+    )
+    .start;
+    hints.push(lsp_types::InlayHint {
+        position,
+        label: lsp_types::InlayHintLabel::String(format!(": {ty}")),
+        kind: Some(lsp_types::InlayHintKind::TYPE),
+        text_edits: None,
+        tooltip: None,
+        padding_left: Some(false),
+        padding_right: Some(true),
+        data: None,
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3737,5 +3872,17 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn inlay_hints_only_for_unannotated_bindings() {
+        let source = "main():\n    let x = 1\n    let y: Int = 2\n";
+        let result = analyze_file("file:///test.nv", source);
+        let hints = inlay_hints(&result.typed, source);
+        assert_eq!(hints.len(), 1, "one unannotated binding: {hints:?}");
+        assert!(matches!(
+            &hints[0].label,
+            lsp_types::InlayHintLabel::String(text) if text == ": Int"
+        ));
     }
 }

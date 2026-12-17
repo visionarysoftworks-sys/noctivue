@@ -673,19 +673,35 @@ pub extern "C" fn noctivue_dashboard_arith(a: i64, b: i64) -> i64 {
     a.wrapping_add(b)
 }
 
-/// Native runtime equality helpers.
-///
-/// Each returns `1` when the relation holds, `0` otherwise; the Cranelift
-/// backend lowers the corresponding NIR instruction to a call of the
-/// matching symbol. (Restored 2026-09-17: still called by lowering —
-/// see NOCTIVUE_RT_STRING_EQ / NOCTIVUE_RT_CHAR_EQ.)
+/// Native runtime equality helpers for strings and characters.
 #[no_mangle]
-pub extern "C" fn noctivue_rt_string_eq(a: i64, b: i64) -> i64 {
-    if a == b {
-        1
-    } else {
-        0
+/// # Safety
+/// Both non-null arguments must point to valid Noctivue string headers.
+pub unsafe extern "C" fn noctivue_rt_string_eq(a: i64, b: i64) -> i64 {
+    let left = a as *const u8;
+    let right = b as *const u8;
+    if left == right {
+        return 1;
     }
+    if left.is_null() || right.is_null() {
+        return 0;
+    }
+
+    let left_data = *(left as *const *const u8);
+    let left_len = *(left as *const usize).add(1);
+    let right_data = *(right as *const *const u8);
+    let right_len = *(right as *const usize).add(1);
+    if left_len != right_len {
+        return 0;
+    }
+    if left_len == 0 {
+        return 1;
+    }
+    if left_data.is_null() || right_data.is_null() || left_len > isize::MAX as usize {
+        return 0;
+    }
+    (slice::from_raw_parts(left_data, left_len) == slice::from_raw_parts(right_data, right_len))
+        as i64
 }
 
 #[no_mangle]
@@ -718,7 +734,20 @@ pub unsafe extern "C" fn noctivue_rt_string_push(s: i64, c: i64) -> *mut u8 {
     }
     let data = (*header).0;
     let len = (*header).1;
-    let new_len = len + 1;
+    let ch = match char::from_u32(c as u32) {
+        Some(ch) => ch,
+        None => {
+            noctivue_rt_panic(
+                alloc_str(b"invalid Unicode scalar value").cast(),
+                NOCTIVUE_TRAP_EXIT_CODE,
+            );
+        }
+    };
+    let mut encoded = [0u8; 4];
+    let encoded = ch.encode_utf8(&mut encoded).as_bytes();
+    let new_len = len
+        .checked_add(encoded.len())
+        .expect("string length overflow");
     let layout = Layout::from_size_align(new_len, 1).expect("string buffer layout");
     let dst = alloc(layout);
     if data.is_null() || len == 0 {
@@ -726,7 +755,7 @@ pub unsafe extern "C" fn noctivue_rt_string_push(s: i64, c: i64) -> *mut u8 {
     } else {
         std::ptr::copy_nonoverlapping(data, dst, len);
     }
-    *dst.add(new_len - 1) = c as u8;
+    std::ptr::copy_nonoverlapping(encoded.as_ptr(), dst.add(len), encoded.len());
     let new_header = alloc_str(slice::from_raw_parts(dst, new_len));
     new_header
 }
@@ -800,6 +829,17 @@ mod tests {
     }
 
     #[test]
+    fn string_push_encodes_utf8_characters() {
+        unsafe {
+            let empty = alloc_str(b"");
+            let lambda = noctivue_rt_string_push(empty as i64, 'λ' as i64);
+            assert_eq!(read_str(lambda), "λ");
+            let emoji = noctivue_rt_string_push(lambda as i64, '🦀' as i64);
+            assert_eq!(read_str(emoji), "λ🦀");
+        }
+    }
+
+    #[test]
     fn c_string_conversion_supports_empty_values_and_explicit_free() {
         unsafe {
             let value = alloc_str(b"native text");
@@ -833,6 +873,21 @@ mod tests {
             let h = noctivue_rt_str_from_parts(b"hello".as_ptr(), 5);
             assert_eq!(noctivue_rt_str_from_str(h), h);
             assert_eq!(read_str(noctivue_rt_str_from_str(h)), "hello");
+        }
+    }
+
+    #[test]
+    fn string_equality_compares_contents_not_header_addresses() {
+        unsafe {
+            let empty_a = alloc_str(b"");
+            let empty_b = alloc_str(b"");
+            let text_a = alloc_str(b"same");
+            let text_b = alloc_str(b"same");
+            let other = alloc_str(b"other");
+
+            assert_eq!(noctivue_rt_string_eq(empty_a as i64, empty_b as i64), 1);
+            assert_eq!(noctivue_rt_string_eq(text_a as i64, text_b as i64), 1);
+            assert_eq!(noctivue_rt_string_eq(text_a as i64, other as i64), 0);
         }
     }
 

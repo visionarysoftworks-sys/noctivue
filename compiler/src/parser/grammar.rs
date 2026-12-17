@@ -24,6 +24,7 @@ pub struct Parser<'a> {
     pos: usize,
     pub sink: &'a mut DiagnosticSink,
     known_types: HashSet<String>,
+    pending_gt_count: usize,
 }
 
 impl<'a> Parser<'a> {
@@ -37,12 +38,16 @@ impl<'a> Parser<'a> {
             pos: 0,
             sink,
             known_types,
+            pending_gt_count: 0,
         }
     }
 
     // ── Token navigation ──────────────────────────────────────────────────
 
     fn peek(&self) -> &Token {
+        if self.pending_gt_count > 0 {
+            return &Token::Gt;
+        }
         self.tokens
             .get(self.pos)
             .map(|s| &s.node)
@@ -50,6 +55,13 @@ impl<'a> Parser<'a> {
     }
 
     fn peek_spanned(&self) -> &Spanned<Token> {
+        if self.pending_gt_count > 0 {
+            static SYNTHETIC_GT: Spanned<Token> = Spanned {
+                node: Token::Gt,
+                span: Span { start: 0, end: 0 },
+            };
+            return &SYNTHETIC_GT;
+        }
         static EOF: Spanned<Token> = Spanned {
             node: Token::Eof,
             span: Span { start: 0, end: 0 },
@@ -90,6 +102,14 @@ impl<'a> Parser<'a> {
     }
 
     fn advance(&mut self) -> &Spanned<Token> {
+        if self.pending_gt_count > 0 {
+            self.pending_gt_count -= 1;
+            static SYNTHETIC_GT: Spanned<Token> = Spanned {
+                node: Token::Gt,
+                span: Span { start: 0, end: 0 },
+            };
+            return &SYNTHETIC_GT;
+        }
         let s = self.tokens.get(self.pos).unwrap_or_else(|| {
             static EOF: Spanned<Token> = Spanned {
                 node: Token::Eof,
@@ -101,6 +121,22 @@ impl<'a> Parser<'a> {
             self.pos += 1;
         }
         s
+    }
+
+    fn consume_generic_close(&mut self) -> Option<Span> {
+        if self.pending_gt_count > 0 {
+            let span = self.current_span();
+            self.advance();
+            return Some(span);
+        }
+        if *self.peek() == Token::Shr {
+            let span = self.current_span();
+            self.advance();
+            self.pending_gt_count = 2;
+            self.advance();
+            return Some(span);
+        }
+        self.expect(&Token::Gt)
     }
 
     fn eat(&mut self, expected: &Token) -> bool {
@@ -1139,7 +1175,7 @@ impl<'a> Parser<'a> {
         let mut params = Vec::new();
         loop {
             self.skip_newlines();
-            if matches!(self.peek(), Token::Gt | Token::Eof) {
+            if matches!(self.peek(), Token::Gt | Token::Shr | Token::Eof) {
                 break;
             }
             let start = self.current_span().start;
@@ -1175,7 +1211,7 @@ impl<'a> Parser<'a> {
                 break;
             }
         }
-        self.expect(&Token::Gt);
+        self.consume_generic_close();
         params
     }
 
@@ -1908,10 +1944,10 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_and_expr(&mut self) -> Option<Expr> {
-        let mut left = self.parse_eq_expr()?;
+        let mut left = self.parse_bit_or_expr()?;
         while *self.peek() == Token::AmpAmp {
             self.advance();
-            let right = self.parse_eq_expr()?;
+            let right = self.parse_bit_or_expr()?;
             let span = Span {
                 start: expr_span(&left).start,
                 end: expr_span(&right).end,
@@ -1922,6 +1958,36 @@ impl<'a> Parser<'a> {
                 right: Box::new(right),
                 span,
             });
+        }
+        Some(left)
+    }
+
+    fn parse_bit_or_expr(&mut self) -> Option<Expr> {
+        let mut left = self.parse_bit_xor_expr()?;
+        while *self.peek() == Token::Pipe {
+            self.advance();
+            let right = self.parse_bit_xor_expr()?;
+            left = make_binop(left, BinOp::BitOr, right);
+        }
+        Some(left)
+    }
+
+    fn parse_bit_xor_expr(&mut self) -> Option<Expr> {
+        let mut left = self.parse_bit_and_expr()?;
+        while *self.peek() == Token::Caret {
+            self.advance();
+            let right = self.parse_bit_and_expr()?;
+            left = make_binop(left, BinOp::BitXor, right);
+        }
+        Some(left)
+    }
+
+    fn parse_bit_and_expr(&mut self) -> Option<Expr> {
+        let mut left = self.parse_eq_expr()?;
+        while *self.peek() == Token::Amp {
+            self.advance();
+            let right = self.parse_eq_expr()?;
+            left = make_binop(left, BinOp::BitAnd, right);
         }
         Some(left)
     }
@@ -1977,12 +2043,12 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_range_expr(&mut self) -> Option<Expr> {
-        let left = self.parse_add_expr()?;
+        let left = self.parse_shift_expr()?;
         match self.peek() {
             Token::DotDot | Token::DotDotEq => {
                 let inclusive = *self.peek() == Token::DotDotEq;
                 self.advance();
-                let right = self.parse_add_expr()?;
+                let right = self.parse_shift_expr()?;
                 let span = Span {
                     start: expr_span(&left).start,
                     end: expr_span(&right).end,
@@ -1996,6 +2062,21 @@ impl<'a> Parser<'a> {
             }
             _ => Some(left),
         }
+    }
+
+    fn parse_shift_expr(&mut self) -> Option<Expr> {
+        let mut left = self.parse_add_expr()?;
+        loop {
+            let op = match self.peek() {
+                Token::Shl => BinOp::Shl,
+                Token::Shr => BinOp::Shr,
+                _ => break,
+            };
+            self.advance();
+            let right = self.parse_add_expr()?;
+            left = make_binop(left, op, right);
+        }
+        Some(left)
     }
 
     fn parse_add_expr(&mut self) -> Option<Expr> {
@@ -2070,12 +2151,48 @@ impl<'a> Parser<'a> {
                     span: Span { start, end },
                 }))
             }
+            Token::Tilde => {
+                self.advance();
+                let operand = self.parse_unary_expr()?;
+                let end = expr_span(&operand).end;
+                Some(Expr::UnaryOp(UnaryOpExpr {
+                    op: UnaryOp::BitNot,
+                    operand: Box::new(operand),
+                    span: Span { start, end },
+                }))
+            }
             Token::Await => {
                 self.advance();
                 let operand = self.parse_unary_expr()?;
                 let end = expr_span(&operand).end;
                 Some(Expr::UnaryOp(UnaryOpExpr {
                     op: UnaryOp::Await,
+                    operand: Box::new(operand),
+                    span: Span { start, end },
+                }))
+            }
+            Token::Amp => {
+                self.advance();
+                let op = if matches!(self.peek(), Token::Ident(name) if name == "mut") {
+                    self.advance();
+                    UnaryOp::AddressOfMut
+                } else {
+                    UnaryOp::AddressOf
+                };
+                let operand = self.parse_unary_expr()?;
+                let end = expr_span(&operand).end;
+                Some(Expr::UnaryOp(UnaryOpExpr {
+                    op,
+                    operand: Box::new(operand),
+                    span: Span { start, end },
+                }))
+            }
+            Token::Star => {
+                self.advance();
+                let operand = self.parse_unary_expr()?;
+                let end = expr_span(&operand).end;
+                Some(Expr::UnaryOp(UnaryOpExpr {
+                    op: UnaryOp::Deref,
                     operand: Box::new(operand),
                     span: Span { start, end },
                 }))
@@ -2140,6 +2257,18 @@ impl<'a> Parser<'a> {
                     self.advance();
                     expr = Expr::Try(TryExpr {
                         expr: Box::new(expr),
+                        span: Span { start, end },
+                    });
+                }
+                // Cast: `expr as Type`
+                Token::As => {
+                    let start = expr_span(&expr).start;
+                    self.advance();
+                    let target = self.parse_type_expr()?;
+                    let end = target.span().end;
+                    expr = Expr::Cast(CastExpr {
+                        expression: Box::new(expr),
+                        target,
                         span: Span { start, end },
                     });
                 }
@@ -2497,6 +2626,40 @@ impl<'a> Parser<'a> {
     pub fn parse_type_expr(&mut self) -> Option<TypeExpr> {
         let start = self.current_span().start;
         match self.peek().clone() {
+            Token::Star => {
+                // `*const T` or `*mut T` — raw pointer type.
+                self.advance();
+                let mutable = match self.peek() {
+                    Token::Const => {
+                        self.advance();
+                        false
+                    }
+                    Token::Ident(name) if name == "mut" => {
+                        self.advance();
+                        true
+                    }
+                    _ => {
+                        self.sink.emit(
+                            Diagnostic::error(
+                                "raw pointer types require `*const` or `*mut`",
+                            )
+                            .with_span(
+                                self.current_span(),
+                                "expected `const` or `mut` after `*`",
+                            )
+                            .with_code("E0101"),
+                        );
+                        return None;
+                    }
+                };
+                let pointee = self.parse_type_expr()?;
+                let end = pointee.span().end;
+                Some(TypeExpr::Pointer(
+                    Box::new(pointee),
+                    mutable,
+                    Span { start, end },
+                ))
+            }
             Token::Extern => {
                 self.advance();
                 match self.peek() {
@@ -2542,6 +2705,34 @@ impl<'a> Parser<'a> {
                 let end = self.current_span().end;
                 self.expect(&Token::RBracket);
                 Some(TypeExpr::Collection(Box::new(inner), Span { start, end }))
+            }
+            Token::Star => {
+                self.advance();
+                let is_mut = match self.peek() {
+                    Token::Const => {
+                        self.advance();
+                        false
+                    }
+                    Token::Ident(name) if name == "mut" => {
+                        self.advance();
+                        true
+                    }
+                    _ => {
+                        self.sink.emit(
+                            Diagnostic::error("raw pointer types require `const` or `mut`")
+                                .with_span(self.current_span(), "expected pointer mutability")
+                                .with_code("E0101"),
+                        );
+                        return None;
+                    }
+                };
+                let inner = self.parse_type_expr()?;
+                let end = inner.span().end;
+                Some(TypeExpr::Pointer(
+                    Box::new(inner),
+                    is_mut,
+                    Span { start, end },
+                ))
             }
             Token::LParen => {
                 // Tuple type `(A, B)` or function type `(A, B) -> C`
@@ -2597,7 +2788,7 @@ impl<'a> Parser<'a> {
                     let mut args = Vec::new();
                     loop {
                         self.skip_newlines();
-                        if matches!(self.peek(), Token::Gt | Token::Eof) {
+                        if matches!(self.peek(), Token::Gt | Token::Shr | Token::Eof) {
                             break;
                         }
                         if let Some(t) = self.parse_type_expr() {
@@ -2607,7 +2798,7 @@ impl<'a> Parser<'a> {
                             break;
                         }
                     }
-                    self.expect(&Token::Gt);
+                    self.consume_generic_close();
                     args
                 } else {
                     vec![]
@@ -2706,6 +2897,7 @@ fn expr_span(expr: &Expr) -> &Span {
         Expr::Index(e) => &e.span,
         Expr::BinOp(e) => &e.span,
         Expr::UnaryOp(e) => &e.span,
+        Expr::Cast(e) => &e.span,
         Expr::Try(e) => &e.span,
         Expr::Range(e) => &e.span,
         Expr::StringInterp(e) => &e.span,
@@ -2715,4 +2907,17 @@ fn expr_span(expr: &Expr) -> &Span {
         Expr::Closure(e) => &e.span,
         Expr::Spread(e) => &e.span,
     }
+}
+
+fn make_binop(left: Expr, op: BinOp, right: Expr) -> Expr {
+    let span = Span {
+        start: expr_span(&left).start,
+        end: expr_span(&right).end,
+    };
+    Expr::BinOp(BinOpExpr {
+        op,
+        left: Box::new(left),
+        right: Box::new(right),
+        span,
+    })
 }

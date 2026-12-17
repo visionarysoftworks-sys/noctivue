@@ -438,6 +438,7 @@ pub enum Expr {
     Index(IndexExpr),
     BinOp(BinOpExpr),
     UnaryOp(UnaryOpExpr),
+    Cast(CastExpr),
     Try(TryExpr),
     Range(RangeExpr),
     StringInterp(StringInterpExpr),
@@ -463,6 +464,7 @@ impl Expr {
             Expr::Index(e) => e.span.clone(),
             Expr::BinOp(e) => e.span.clone(),
             Expr::UnaryOp(e) => e.span.clone(),
+            Expr::Cast(e) => e.span.clone(),
             Expr::Try(e) => e.span.clone(),
             Expr::Range(e) => e.span.clone(),
             Expr::StringInterp(e) => e.span.clone(),
@@ -559,6 +561,11 @@ pub enum BinOp {
     Mul,
     Div,
     Rem,
+    BitAnd,
+    BitOr,
+    BitXor,
+    Shl,
+    Shr,
     Eq,
     Ne,
     Lt,
@@ -583,7 +590,18 @@ pub struct UnaryOpExpr {
 pub enum UnaryOp {
     Neg,
     Not,
+    BitNot,
     Await,
+    AddressOf,
+    AddressOfMut,
+    Deref,
+}
+
+#[derive(Debug, Clone)]
+pub struct CastExpr {
+    pub expression: Box<Expr>,
+    pub target: TypeExpr,
+    pub span: Span,
 }
 
 #[derive(Debug, Clone)]
@@ -640,12 +658,17 @@ pub enum TypeExpr {
     Function(Vec<TypeExpr>, Box<TypeExpr>, Span),
     /// C ABI function pointer type `extern "C" fn(A, B) -> C`.
     CFunction(Vec<TypeExpr>, Box<TypeExpr>, Span),
+    /// Raw pointer type `*const T` or `*mut T`.
+    /// The `bool` is `true` for `*mut`, `false` for `*const`.
+    Pointer(Box<TypeExpr>, bool, Span),
+
 }
 
 impl TypeExpr {
     pub fn span(&self) -> Span {
         match self {
             TypeExpr::Named(_, _, s) => s.clone(),
+            TypeExpr::Pointer(_, _, s) => s.clone(),
             TypeExpr::Tuple(_, s) => s.clone(),
             TypeExpr::Collection(_, s) => s.clone(),
             TypeExpr::Function(_, _, s) => s.clone(),
@@ -665,6 +688,11 @@ pub fn type_expr_to_string(ty: &TypeExpr) -> String {
                 format!("{}<{}>", name, arg_strs.join(", "))
             }
         }
+        TypeExpr::Pointer(inner, is_mut, _) => format!(
+            "*{} {}",
+            if *is_mut { "mut" } else { "const" },
+            type_expr_to_string(inner)
+        ),
         TypeExpr::Tuple(elems, _) => {
             let parts: Vec<String> = elems.iter().map(type_expr_to_string).collect();
             format!("({})", parts.join(", "))
