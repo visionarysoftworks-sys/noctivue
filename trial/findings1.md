@@ -538,41 +538,46 @@ runtime claims must be reproduced before assigning a root cause.
 
 ### G1. Cross-backend correctness and release gate
 
-Extend `noct-cli/tests/differential.rs` and the native-build test
-harness so each semantic probe is checked against the interpreter, NIR
-VM, and native backend where supported:
+Implemented and pushed in `e811b09`:
 
-- Define `Int` overflow semantics and test
-  `9223372036854775807 * 4`; the review reported a large positive result
-  from `run` and `run-vm`, but `-4` natively.
-- Make `assert` behavior consistent; the review reported that it works
-  on `run`, fails on `run-vm`, and crashes a native build.
-- Make out-of-bounds reads fail consistently rather than returning
-  `()` on the VM and continuing.
-- Test that a misspelled enum variant arm is diagnosed and cannot
-  silently match every value.
-- Audit interpreter FFI fallbacks so unsupported calls produce an
-  explicit compile/runtime error, never a successful `()`.
+- `Int` arithmetic wraps at 64 bits; the overflow probe now agrees across
+  interpreter, NIR VM, and native execution.
+- `assert` succeeds consistently and a failed assertion stops execution
+  across all three backends.
+- Out-of-bounds indexing fails in the interpreter and NIR VM; native
+  bounds-trap coverage remains in the native-build tests.
+- Misspelled PascalCase enum arms and invalid explicit variant patterns
+  are diagnosed; payload arity is checked.
+- Unsupported interpreter extern calls and unknown runtime calls fail
+  explicitly. User-defined `run` functions take precedence over the
+  builtin, including when used in a `match`.
 
-The differential suites must run as a CI release gate. Add a
-regression test for each reproduced probe before fixing its behavior.
+The regression tests are present and the full differential suite passes.
+Wiring that suite as a CI release gate remains open.
 
 ### G2. Diagnostics for compiler and AI users
 
-- Reduce cascaded diagnostics to one primary error per root cause.
-- Fix the reported missing-parameter-type case: avoid duplicate and
-  misleading argument-count errors (including `expected 0 arguments`).
-- Populate `suggested_fix` with a relevant, applicable edit when one is
-  known; do not provide a speculative fix.
+- The reproduced missing-parameter-type case now emits one diagnostic,
+  avoids the false `expected 0 arguments` cascade, and suggests an
+  explicit type. Exact duplicate diagnostics merge without discarding a
+  suggested fix.
+- Broader cascade reduction and relevant fixes for other diagnostic
+  classes remain open; the added `Int` insertion is only an example
+  suggestion for a missing type, not a claim that every diagnostic has
+  a safe automatic fix.
 
 ### G3. Runtime reliability investigations
 
-- Reproduce and resolve multi-statement transaction stalls under
-  concurrent requests.
-- Profile the reported HTTP-server memory growth before attributing a
-  cause; add a bounded regression test once reproduced.
-- Fix and test the reported interaction between a function named
-  `run` and `match`.
+- Multi-statement SQLite transactions no longer hold a process-wide
+  mutex while waiting on SQLite. A competing `BEGIN IMMEDIATE` regression
+  verifies that the active transaction can commit promptly; both
+  interpreter and NIR VM use SQLite busy timeouts for contention.
+- Finished HTTP connection handles are reaped during long-lived serves,
+  preventing the server's handle vector from growing with every request.
+  The reported process-memory growth still needs profiling before its
+  cause can be confirmed.
+- The `run`/`match` interaction is fixed and covered by an interpreter
+  regression.
 
 ### G4. Core language coverage and surface syntax
 
