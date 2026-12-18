@@ -1923,7 +1923,7 @@ impl<'s> TypeChecker<'s> {
                         span: span.clone(),
                     }
                 } else {
-                    self.emit_unknown_ident(name, span);
+                    self.emit_unknown_ident(name, span, env);
                     TypedExpr {
                         ty: Ty::Error,
                         kind: TypedExprKind::Ident(name.clone()),
@@ -3001,13 +3001,67 @@ impl<'s> TypeChecker<'s> {
         );
     }
 
-    fn emit_unknown_ident(&mut self, name: &str, span: &Span) {
-        self.sink.emit(
-            Diagnostic::error(format!("unknown identifier `{name}`"))
-                .with_span(span.clone(), "not found in this scope")
-                .with_code("E0201"),
-        );
+    fn emit_unknown_ident(&mut self, name: &str, span: &Span, env: &LocalEnv) {
+        let mut candidates: Vec<String> = env
+            .scopes
+            .iter()
+            .flat_map(|scope| scope.keys())
+            .filter(|candidate| is_one_edit_apart(name, candidate))
+            .cloned()
+            .collect();
+        candidates.sort();
+        candidates.dedup();
+
+        let mut diagnostic = Diagnostic::error(format!("unknown identifier `{name}`"))
+            .with_span(span.clone(), "not found in this scope")
+            .with_code("E0201");
+        if let [candidate] = candidates.as_slice() {
+            diagnostic = diagnostic.with_suggestion(crate::diagnostics::Suggestion {
+                message: format!("Replace `{name}` with the in-scope name `{candidate}`."),
+                replacement: candidate.clone(),
+                span: span.clone(),
+            });
+        }
+        self.sink.emit(diagnostic);
     }
+}
+
+fn is_one_edit_apart(left: &str, right: &str) -> bool {
+    let left: Vec<char> = left.chars().collect();
+    let right: Vec<char> = right.chars().collect();
+    if left.len().abs_diff(right.len()) > 1 {
+        return false;
+    }
+
+    if left.len() == right.len() {
+        return left
+            .iter()
+            .zip(&right)
+            .filter(|(left, right)| left != right)
+            .count()
+            == 1;
+    }
+
+    let (shorter, longer) = if left.len() < right.len() {
+        (&left, &right)
+    } else {
+        (&right, &left)
+    };
+    let mut short_index = 0;
+    let mut long_index = 0;
+    let mut skipped = false;
+    while short_index < shorter.len() && long_index < longer.len() {
+        if shorter[short_index] == longer[long_index] {
+            short_index += 1;
+            long_index += 1;
+        } else if skipped {
+            return false;
+        } else {
+            skipped = true;
+            long_index += 1;
+        }
+    }
+    true
 }
 
 // ── Local environment ─────────────────────────────────────────────────────────

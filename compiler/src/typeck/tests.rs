@@ -412,6 +412,48 @@ fn use_unknown() -> Int:
     );
 }
 
+#[test]
+fn typeck_e0201_suggests_a_unique_one_edit_local_name() {
+    let src = "fn main():\n    let value = 1\n    print(valu)\n";
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(src, &mut sink);
+    let program = parse(&tokens, &mut sink);
+    let program = resolve(program, &mut sink);
+    typecheck(program, &mut sink);
+
+    let diagnostic = sink
+        .diagnostics()
+        .iter()
+        .find(|diagnostic| diagnostic.code.as_deref() == Some("E0201"))
+        .expect("unknown local identifier diagnostic");
+    let fix = diagnostic
+        .suggested_fix
+        .as_ref()
+        .expect("unique close local name should have a suggested fix");
+    assert_eq!(fix.replacement, "value");
+    assert_eq!(&src[fix.span.start..fix.span.end], "valu");
+}
+
+#[test]
+fn typeck_e0201_omits_ambiguous_typo_suggestions() {
+    let src = "fn main():\n    let cat = 1\n    let car = 2\n    print(cab)\n";
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(src, &mut sink);
+    let program = parse(&tokens, &mut sink);
+    let program = resolve(program, &mut sink);
+    typecheck(program, &mut sink);
+
+    let diagnostic = sink
+        .diagnostics()
+        .iter()
+        .find(|diagnostic| diagnostic.code.as_deref() == Some("E0201"))
+        .expect("unknown local identifier diagnostic");
+    assert!(
+        diagnostic.suggested_fix.is_none(),
+        "two equally close local names should not produce an arbitrary fix"
+    );
+}
+
 // ─── E0203 — ? on non-Result/Option ──────────────────────────────────────────
 
 #[test]

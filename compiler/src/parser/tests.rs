@@ -23,6 +23,26 @@ fn parse_with_errors(src: &str) -> (Program, DiagnosticSink) {
     (prog, sink)
 }
 
+#[test]
+fn missing_closing_delimiter_suggests_a_single_insertion() {
+    let (_, sink) = parse_with_errors("fn main():\n    let value = (1 + 2\n");
+    let errors: Vec<_> = sink
+        .diagnostics()
+        .iter()
+        .filter(|diagnostic| diagnostic.is_error())
+        .collect();
+
+    assert_eq!(errors.len(), 1, "unexpected parser cascades: {errors:#?}");
+    let diagnostic = errors[0];
+    assert_eq!(diagnostic.code.as_deref(), Some("E0100"));
+    let fix = diagnostic
+        .suggested_fix
+        .as_ref()
+        .expect("missing closing parenthesis should suggest an insertion");
+    assert_eq!(fix.replacement, ")");
+    assert_eq!(fix.span.start, fix.span.end);
+}
+
 fn item_count(prog: &Program) -> usize {
     prog.items.len()
 }

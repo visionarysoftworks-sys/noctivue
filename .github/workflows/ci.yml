@@ -9,6 +9,17 @@ on:
   pull_request:
 
 jobs:
+  differential-release-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Differential backend release gate
+        run: cargo test -p noct-cli --test differential -- --test-threads=1
+
   ui-m2-windows-x64:
     runs-on: windows-latest
     steps:
@@ -147,12 +158,12 @@ jobs:
           -- --exact --test-threads=1 --nocapture
 
       # Reproducibility gates: package lock behavior, stdlib parser hygiene,
-      # fresh-checkout fixtures, differential execution, and project scaffolds.
+      # fresh-checkout fixtures, and project scaffolds. Differential execution
+      # has its own release-gate job above.
       - name: Package and reproducibility tests
         run: |
           cargo test -p noct-cli --test add
           cargo test -p compiler --test stdlib_parse
-          cargo test -p noct-cli --test differential
           cargo test -p noct-cli --test create
           cargo test -p compiler --test wasm_smoke
           cargo test -p noct-cli --test wasm_build

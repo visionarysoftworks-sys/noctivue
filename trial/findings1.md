@@ -553,7 +553,9 @@ Implemented and pushed in `e811b09`:
   builtin, including when used in a `match`.
 
 The regression tests are present and the full differential suite passes.
-Wiring that suite as a CI release gate remains open.
+A standalone `differential-release-gate` job now runs the full suite on every
+push and pull request. The job fails the workflow on any differential failure,
+separate from the broader package/reproducibility step.
 
 ### G2. Diagnostics for compiler and AI users
 
@@ -561,10 +563,14 @@ Wiring that suite as a CI release gate remains open.
   avoids the false `expected 0 arguments` cascade, and suggests an
   explicit type. Exact duplicate diagnostics merge without discarding a
   suggested fix.
-- Broader cascade reduction and relevant fixes for other diagnostic
-  classes remain open; the added `Int` insertion is only an example
-  suggestion for a missing type, not a claim that every diagnostic has
-  a safe automatic fix.
+- Missing closing `)`, `]`, or `}` diagnostics now carry an insertion fix.
+  The parser regression confirms one root-cause diagnostic and no cascade.
+- Unknown local identifiers now get a replacement only when exactly one
+  in-scope name is one edit away; equally close candidates deliberately
+  produce no automatic fix. Interpreter/VM CLI regressions verify the
+  structured suggestion is visible in JSON and the error remains singular.
+- This is targeted cleanup, not a claim that every diagnostic class has a
+  safe automatic fix.
 
 ### G3. Runtime reliability investigations
 
@@ -574,10 +580,30 @@ Wiring that suite as a CI release gate remains open.
   interpreter and NIR VM use SQLite busy timeouts for contention.
 - Finished HTTP connection handles are reaped during long-lived serves,
   preventing the server's handle vector from growing with every request.
-  The reported process-memory growth still needs profiling before its
-  cause can be confirmed.
+  The repeated 16-client × 128-request, two-cycle HTTP load test passed.
+  A Windows working-set sample during that test started at 7.2 MiB, peaked
+  at 53.4 MiB under load, and ended at 19.0 MiB (1,435 samples at an
+  approximately 50 ms interval). The test also verified the live worker and
+  database connection counters returned to zero. This did not reproduce a
+  monotonic leak or identify an allocation cause; the startup-to-final
+  increase is not enough to distinguish allocator/runtime warm-up from
+  retained memory, so no HTTP-server memory fix was made.
 - The `run`/`match` interaction is fixed and covered by an interpreter
   regression.
+
+### Confirmed reviewer follow-up validation (2026-12-18)
+
+- `cargo test -p compiler` — passed.
+- `cargo test -p noct-cli --test differential -- --test-threads=1` — passed,
+  37 tests.
+- `cargo test --test http_load -- --exact load_crud_16x128_two_cycles --nocapture --test-threads=1`
+  — passed, both load cycles; 120.36 seconds.
+- `rustfmt --edition 2021 --check compiler\src\parser\grammar.rs compiler\src\parser\tests.rs compiler\src\typeck\tests.rs`
+  — passed.
+- `cargo fmt --all -- --check` — not clean because the repository has
+  pre-existing formatting differences in unrelated files and unchanged
+  portions of the touched compiler/test files; no broad formatting sweep was
+  applied.
 
 ### G4. Core language coverage and surface syntax
 

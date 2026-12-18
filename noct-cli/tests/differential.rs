@@ -217,6 +217,84 @@ fn missing_parameter_type_reports_one_recoverable_diagnostic() {
     }
 }
 
+#[test]
+fn missing_closing_delimiter_suggests_a_repair_without_cascades() {
+    let path = write_case(
+        "missing_closing_delimiter",
+        "fn main():\n    let value = (1 + 2\n",
+    );
+    let path_str = path.to_string_lossy().to_string();
+
+    for subcommand in ["run", "run-vm"] {
+        let output = run_cli(&[subcommand, &path_str]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "{subcommand} should reject malformed syntax"
+        );
+        assert_eq!(
+            stderr.matches("FAULT").count(),
+            1,
+            "{subcommand} should report the missing delimiter once: {stderr}"
+        );
+        assert!(
+            !stderr.contains("unknown identifier"),
+            "{subcommand} reported a cascade after the parse error: {stderr}"
+        );
+    }
+
+    let diagnostics = run_cli(&["diagnostics", &path_str]);
+    let json = String::from_utf8_lossy(&diagnostics.stdout);
+    assert_eq!(json.matches("\"code\": \"E0100\"").count(), 1, "{json}");
+    assert!(
+        json.contains("\"replacement\": \")\""),
+        "expected the missing delimiter diagnostic to suggest a repair: {json}"
+    );
+
+    let _ = std::fs::remove_file(&path);
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::remove_dir(parent);
+    }
+}
+
+#[test]
+fn unknown_local_identifier_suggests_a_unique_typo_fix() {
+    let path = write_case(
+        "unknown_local_identifier",
+        "fn main():\n    let value = 1\n    print(valu)\n",
+    );
+    let path_str = path.to_string_lossy().to_string();
+
+    for subcommand in ["run", "run-vm"] {
+        let output = run_cli(&[subcommand, &path_str]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "{subcommand} should reject an unknown name"
+        );
+        assert_eq!(
+            stderr.matches("FAULT").count(),
+            1,
+            "{subcommand} should report the unknown name without cascades: {stderr}"
+        );
+    }
+
+    let diagnostics = run_cli(&["diagnostics", &path_str]);
+    let json = String::from_utf8_lossy(&diagnostics.stdout);
+    assert_eq!(json.matches("\"code\": \"E0201\"").count(), 1, "{json}");
+    assert!(
+        json.contains("\"replacement\": \"value\""),
+        "expected the unknown-name diagnostic to suggest the unique local spelling: {json}"
+    );
+
+    let _ = std::fs::remove_file(&path);
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::remove_dir(parent);
+    }
+}
+
 /// Multi-file variant: write `lib_source` + `main_source` as two temp
 /// files and run both CLIs with both paths (libraries first, entry last
 /// — the pre-module concatenation convention). Covers the multi-file

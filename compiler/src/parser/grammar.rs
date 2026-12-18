@@ -155,14 +155,29 @@ impl<'a> Parser<'a> {
             Some(span)
         } else {
             let span = self.current_span();
-            self.sink.emit(
-                Diagnostic::error(format!(
-                    "expected `{expected:?}`, found `{:?}`",
-                    self.peek()
-                ))
-                .with_span(span.clone(), "here")
-                .with_code("E0100"),
-            );
+            let mut diagnostic = Diagnostic::error(format!(
+                "expected `{expected:?}`, found `{:?}`",
+                self.peek()
+            ))
+            .with_span(span.clone(), "here")
+            .with_code("E0100");
+            let closing_delimiter = match expected {
+                Token::RParen => Some((")", "Insert the missing closing `)` here.")),
+                Token::RBracket => Some(("]", "Insert the missing closing `]` here.")),
+                Token::RBrace => Some(("}", "Insert the missing closing `}` here.")),
+                _ => None,
+            };
+            if let Some((replacement, message)) = closing_delimiter {
+                diagnostic = diagnostic.with_suggestion(Suggestion {
+                    message: message.to_string(),
+                    replacement: replacement.to_string(),
+                    span: Span {
+                        start: span.start,
+                        end: span.start,
+                    },
+                });
+            }
+            self.sink.emit(diagnostic);
             None
         }
     }
