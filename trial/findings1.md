@@ -58,9 +58,14 @@ exists and which initiative it blocks.
 - **Required work:** Parser cast-expression level, `Expr::Cast` AST
   node, typeck cast rules (pointer↔integer, integer↔integer width),
   backends.
-- **Status:** Parser/type-checker/NIR VM support exists. Native code
-  generation still rejects cast instructions; the backend requirement is
-  incomplete.
+- **Status:** Cranelift and LLVM lower pointer↔integer casts; focused NIR
+  coverage compiles Cranelift and verifies LLVM IR contains `ptrtoint` /
+  `inttoptr`. Integer-width and float numeric NIR casts lower in Cranelift,
+  LLVM, and WASM (backend-level compile regression coverage). The source type
+  checker currently exposes pointer/integer casts only; WASM pointer casts
+  remain unsupported because its value model has no native pointers.
+- **Validation limitation:** LLVM native object/executable validation was not
+  available because `clang` is not installed in this environment.
 
 ### A5. Bitwise operators `& | ^ ~ << >>`
 
@@ -72,8 +77,8 @@ exists and which initiative it blocks.
   `UnaryOp::BitNot`, `BinOp::Shl/Shr`, typeck (integer operands
   only), interpreter, Cranelift lowering.
 - **Status:** Lexer, parser, type checker, NIR, and NIR VM paths exist.
-  Native Cranelift/LLVM/WASM lowering remains unsupported, so this is not
-  complete for native runtime work.
+  Cranelift, LLVM, and WASM lowering is implemented; LLVM IR generation,
+  Cranelift execution, and WASM execution have focused regression coverage.
 
 ### A6. `sizeof` / `alignof`
 
@@ -220,8 +225,10 @@ exists and which initiative it blocks.
 - **Evidence:** FINDINGS.md P1 #19.
 - **Required work:** Subsumed by A4 (cast expressions) plus typeck
   rules for Char↔Int conversion.
-- **Status:** Cast syntax, type checking, NIR, and NIR VM conversion paths
-  exist. Native Cranelift/LLVM/WASM lowering remains unsupported.
+- **Status:** Numeric and Char↔Int NIR casts lower in Cranelift, LLVM, and
+  WASM; backend-level regressions cover integer widening, Float32→Float,
+  numeric/float conversion, and Char↔Int. Char cast type-checking and NIR VM
+  conversion support remain unimplemented and are not addressed here.
 
 ### A18. Process exit with a code
 

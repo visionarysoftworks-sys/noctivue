@@ -25,7 +25,7 @@ use cranelift_frontend::{FunctionBuilder, Variable};
 use std::collections::HashMap;
 
 use crate::hir::types::Ty;
-use crate::nir::instr::{CmpOp, ConstValue, Instr};
+use crate::nir::instr::{BitwiseOp, CmpOp, ConstValue, Instr};
 use crate::nir::types::{FuncId as NirFuncId, ValueId};
 
 /// Fallible native value mapping using the target's ABI pointer type.
@@ -581,10 +581,84 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
             let v = builder.ins().bxor_imm_u(s, 1);
             ctx.set(builder, *dst, v);
         }
-        Instr::BitNot { .. }
-        | Instr::Bitwise { .. }
-        | Instr::Cast { .. }
-        | Instr::TimeUnixMs { .. } => return false,
+        Instr::BitNot { dst, src, .. } => {
+            let source = ctx.get(builder, *src);
+            let value = builder.ins().bnot(source);
+            ctx.set(builder, *dst, value);
+        }
+        Instr::Bitwise {
+            dst,
+            op,
+            lhs,
+            rhs,
+            ty,
+        } => {
+            let (left, right) = (ctx.get(builder, *lhs), ctx.get(builder, *rhs));
+            let value = match op {
+                BitwiseOp::And => builder.ins().band(left, right),
+                BitwiseOp::Or => builder.ins().bor(left, right),
+                BitwiseOp::Xor => builder.ins().bxor(left, right),
+                BitwiseOp::Shl | BitwiseOp::Shr => {
+                    let width = ty.inner.integer_width().unwrap_or(64);
+                    let mask = builder
+                        .ins()
+                        .iconst(clif_type_for(&ty.inner), (width - 1) as i64);
+                    let shift = builder.ins().band(right, mask);
+                    match op {
+                        BitwiseOp::Shl => builder.ins().ishl(left, shift),
+                        BitwiseOp::Shr if ty.inner.is_signed_integer() => {
+                            builder.ins().sshr(left, shift)
+                        }
+                        BitwiseOp::Shr => builder.ins().ushr(left, shift),
+                        _ => unreachable!(),
+                    }
+                }
+            };
+            ctx.set(builder, *dst, value);
+        }
+        Instr::Cast {
+            dst,
+            src,
+            from_ty,
+            to_ty,
+        } => {
+            let source = ctx.get(builder, *src);
+            let source_ty = clif_type_for_with_pointer(&from_ty.inner, ctx.pointer_type);
+            let target_ty = clif_type_for_with_pointer(&to_ty.inner, ctx.pointer_type);
+            let value = match (&from_ty.inner, &to_ty.inner) {
+                (from, to) if from.is_float() && to.is_float() => {
+                    if from_ty.inner.float_width() < to_ty.inner.float_width() {
+                        builder.ins().fpromote(target_ty, source)
+                    } else if from_ty.inner.float_width() > to_ty.inner.float_width() {
+                        builder.ins().fdemote(target_ty, source)
+                    } else {
+                        source
+                    }
+                }
+                (from, to) if from.is_float() && (to.is_integer() || matches!(to, Ty::Char)) => {
+                    if to.is_signed_integer() {
+                        builder.ins().fcvt_to_sint(target_ty, source)
+                    } else {
+                        builder.ins().fcvt_to_uint(target_ty, source)
+                    }
+                }
+                (from, to) if (from.is_integer() || matches!(from, Ty::Char)) && to.is_float() => {
+                    if from.is_signed_integer() {
+                        builder.ins().fcvt_from_sint(target_ty, source)
+                    } else {
+                        builder.ins().fcvt_from_uint(target_ty, source)
+                    }
+                }
+                _ if source_ty == target_ty => source,
+                _ if source_ty.bits() > target_ty.bits() => {
+                    builder.ins().ireduce(target_ty, source)
+                }
+                _ if from_ty.inner.is_signed_integer() => builder.ins().sextend(target_ty, source),
+                _ => builder.ins().uextend(target_ty, source),
+            };
+            ctx.set(builder, *dst, value);
+        }
+        Instr::TimeUnixMs { .. } => return false,
         Instr::ICmp { dst, op, lhs, rhs } => {
             let (l, r) = (ctx.get(builder, *lhs), ctx.get(builder, *rhs));
             let lhs_ty = ctx.value_types.get(lhs);

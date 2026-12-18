@@ -8,7 +8,7 @@ use super::{
     ArtifactFormat, BackendArtifact, BackendError, BackendOptions, CodegenBackend, TargetSpec,
 };
 use crate::hir::types::Ty;
-use crate::nir::instr::{CmpOp, ConstValue, Instr};
+use crate::nir::instr::{BitwiseOp, CmpOp, ConstValue, Instr};
 use crate::nir::module::{Block, NirFunction, NirModule};
 use crate::nir::types::{BlockId, FuncId, Mode, NirTy, ValueId};
 use std::collections::{HashMap, HashSet};
@@ -624,6 +624,9 @@ fn instruction_nir_type(instruction: &Instr) -> Option<&NirTy> {
         | Instr::Div { ty, .. }
         | Instr::Rem { ty, .. }
         | Instr::Neg { ty, .. }
+        | Instr::BitNot { ty, .. }
+        | Instr::Bitwise { ty, .. }
+        | Instr::Cast { to_ty: ty, .. }
         | Instr::Call { ret_ty: ty, .. }
         | Instr::Phi { ty, .. } => Some(ty),
         Instr::StructNew { ty, .. }
@@ -651,6 +654,9 @@ fn is_supported_instruction(instruction: &Instr) -> bool {
             | Instr::Div { .. }
             | Instr::Rem { .. }
             | Instr::Neg { .. }
+            | Instr::BitNot { .. }
+            | Instr::Bitwise { .. }
+            | Instr::Cast { .. }
             | Instr::Not { .. }
             | Instr::ICmp { .. }
             | Instr::FCmp { .. }
@@ -1054,6 +1060,40 @@ impl<'a> WasmFunctionEmitter<'a> {
                 }
                 self.local_set(body, *dst)
             }
+            Instr::BitNot { dst, src, ty } => {
+                self.local_get(body, *src)?;
+                match wasm_val_type(&ty.inner)? {
+                    ValType::I32 => {
+                        body.instruction(&Instruction::I32Const(-1));
+                        body.instruction(&Instruction::I32Xor);
+                    }
+                    ValType::I64 => {
+                        body.instruction(&Instruction::I64Const(-1));
+                        body.instruction(&Instruction::I64Xor);
+                    }
+                    _ => {
+                        return Err(wasm_error(format!(
+                            "BitNot does not support `{}`",
+                            ty.inner
+                        )))
+                    }
+                }
+                self.normalize_integer(body, &ty.inner)?;
+                self.local_set(body, *dst)
+            }
+            Instr::Bitwise {
+                dst,
+                op,
+                lhs,
+                rhs,
+                ty,
+            } => self.emit_bitwise(body, *dst, *lhs, *rhs, *op, &ty.inner),
+            Instr::Cast {
+                dst,
+                src,
+                from_ty,
+                to_ty,
+            } => self.emit_cast(body, *dst, *src, &from_ty.inner, &to_ty.inner),
             Instr::ICmp { dst, op, lhs, rhs } => {
                 let ty = self.value_type(*lhs)?;
                 if matches!(ty, Ty::String) {
@@ -1308,6 +1348,168 @@ impl<'a> WasmFunctionEmitter<'a> {
                     "constant `{value}` does not match WASM type `{ty}`"
                 )))
             }
+        }
+        self.local_set(body, dst)
+    }
+
+    fn emit_bitwise(
+        &self,
+        body: &mut Function,
+        dst: ValueId,
+        lhs: ValueId,
+        rhs: ValueId,
+        op: BitwiseOp,
+        ty: &Ty,
+    ) -> Result<(), BackendError> {
+        let value_type = wasm_val_type(ty)?;
+        let (and, or, xor, shl, shr_s, shr_u, mask) = match value_type {
+            ValType::I32 => (
+                Instruction::I32And,
+                Instruction::I32Or,
+                Instruction::I32Xor,
+                Instruction::I32Shl,
+                Instruction::I32ShrS,
+                Instruction::I32ShrU,
+                (ty.integer_width().unwrap_or(32) - 1) as u32,
+            ),
+            ValType::I64 => (
+                Instruction::I64And,
+                Instruction::I64Or,
+                Instruction::I64Xor,
+                Instruction::I64Shl,
+                Instruction::I64ShrS,
+                Instruction::I64ShrU,
+                (ty.integer_width().unwrap_or(64) - 1) as u32,
+            ),
+            _ => return Err(wasm_error(format!("Bitwise does not support `{ty}`"))),
+        };
+        self.local_get(body, lhs)?;
+        self.local_get(body, rhs)?;
+        let instruction = match op {
+            BitwiseOp::And => and,
+            BitwiseOp::Or => or,
+            BitwiseOp::Xor => xor,
+            BitwiseOp::Shl | BitwiseOp::Shr => {
+                match value_type {
+                    ValType::I32 => {
+                        body.instruction(&Instruction::I32Const(mask as i32));
+                        body.instruction(&Instruction::I32And);
+                    }
+                    ValType::I64 => {
+                        body.instruction(&Instruction::I64Const(mask as i64));
+                        body.instruction(&Instruction::I64And);
+                    }
+                    _ => unreachable!(),
+                }
+                match op {
+                    BitwiseOp::Shl => shl,
+                    BitwiseOp::Shr if ty.is_signed_integer() => shr_s,
+                    BitwiseOp::Shr => shr_u,
+                    _ => unreachable!(),
+                }
+            }
+        };
+        body.instruction(&instruction);
+        self.normalize_integer(body, ty)?;
+        self.local_set(body, dst)
+    }
+
+    fn emit_cast(
+        &self,
+        body: &mut Function,
+        dst: ValueId,
+        src: ValueId,
+        from: &Ty,
+        to: &Ty,
+    ) -> Result<(), BackendError> {
+        let from_type = wasm_val_type(from)?;
+        let to_type = wasm_val_type(to)?;
+        self.local_get(body, src)?;
+        if from.is_integer() {
+            self.normalize_integer(body, from)?;
+        }
+        match (from_type, to_type) {
+            (ValType::I32, ValType::I32) | (ValType::I64, ValType::I64) => {}
+            (ValType::I64, ValType::I32) => {
+                body.instruction(&Instruction::I32WrapI64);
+            }
+            (ValType::I32, ValType::I64) => {
+                body.instruction(if from.is_signed_integer() {
+                    &Instruction::I64ExtendI32S
+                } else {
+                    &Instruction::I64ExtendI32U
+                });
+            }
+            (ValType::F32, ValType::F64) => {
+                body.instruction(&Instruction::F64PromoteF32);
+            }
+            (ValType::F64, ValType::F32) => {
+                body.instruction(&Instruction::F32DemoteF64);
+            }
+            (ValType::I32, ValType::F32) => {
+                body.instruction(if from.is_signed_integer() {
+                    &Instruction::F32ConvertI32S
+                } else {
+                    &Instruction::F32ConvertI32U
+                });
+            }
+            (ValType::I64, ValType::F32) => {
+                body.instruction(if from.is_signed_integer() {
+                    &Instruction::F32ConvertI64S
+                } else {
+                    &Instruction::F32ConvertI64U
+                });
+            }
+            (ValType::I32, ValType::F64) => {
+                body.instruction(if from.is_signed_integer() {
+                    &Instruction::F64ConvertI32S
+                } else {
+                    &Instruction::F64ConvertI32U
+                });
+            }
+            (ValType::I64, ValType::F64) => {
+                body.instruction(if from.is_signed_integer() {
+                    &Instruction::F64ConvertI64S
+                } else {
+                    &Instruction::F64ConvertI64U
+                });
+            }
+            (ValType::F32, ValType::I32) => {
+                body.instruction(if to.is_signed_integer() {
+                    &Instruction::I32TruncF32S
+                } else {
+                    &Instruction::I32TruncF32U
+                });
+            }
+            (ValType::F64, ValType::I32) => {
+                body.instruction(if to.is_signed_integer() {
+                    &Instruction::I32TruncF64S
+                } else {
+                    &Instruction::I32TruncF64U
+                });
+            }
+            (ValType::F32, ValType::I64) => {
+                body.instruction(if to.is_signed_integer() {
+                    &Instruction::I64TruncF32S
+                } else {
+                    &Instruction::I64TruncF32U
+                });
+            }
+            (ValType::F64, ValType::I64) => {
+                body.instruction(if to.is_signed_integer() {
+                    &Instruction::I64TruncF64S
+                } else {
+                    &Instruction::I64TruncF64U
+                });
+            }
+            _ => {
+                return Err(wasm_error(format!(
+                    "cast from `{from}` to `{to}` is unsupported"
+                )))
+            }
+        };
+        if to.is_integer() {
+            self.normalize_integer(body, to)?;
         }
         self.local_set(body, dst)
     }
@@ -2333,8 +2535,13 @@ fn collect_value_types(function: &NirFunction) -> Result<HashMap<ValueId, Ty>, B
                 | Instr::Mul { dst, ty, .. }
                 | Instr::Div { dst, ty, .. }
                 | Instr::Rem { dst, ty, .. }
-                | Instr::Neg { dst, ty, .. } => {
+                | Instr::Neg { dst, ty, .. }
+                | Instr::BitNot { dst, ty, .. }
+                | Instr::Bitwise { dst, ty, .. } => {
                     types.insert(*dst, ty.inner.clone());
+                }
+                Instr::Cast { dst, to_ty, .. } => {
+                    types.insert(*dst, to_ty.inner.clone());
                 }
                 Instr::StructNew { dst, ty, .. }
                 | Instr::EnumNew { dst, ty, .. }

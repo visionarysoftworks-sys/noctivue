@@ -122,6 +122,186 @@ pub trait CodegenBackend {
     ) -> Result<BackendArtifact, BackendError>;
 }
 
+#[cfg(test)]
+mod lowering_tests {
+    use super::*;
+    use crate::hir::types::Ty;
+    use crate::nir::instr::{BitwiseOp, ConstValue, Instr};
+    use crate::nir::module::{Block, NirFunction, NirModule};
+    use crate::nir::types::{BlockId, FuncSig, Mode, NirTy, ValueId};
+
+    fn cast_fixture() -> NirModule {
+        let mut module = NirModule::new();
+        let id = module.new_func_id();
+        let sig = FuncSig::new(Vec::new(), NirTy::native(Ty::Unit), Mode::Native);
+        let mut function = NirFunction::new(id, "main".to_string(), sig, "main".to_string(), false);
+        let mut block = Block::new(BlockId(0));
+        block.add_instr(Instr::Const {
+            dst: ValueId(0),
+            value: ConstValue::Int(255),
+            ty: NirTy::native(Ty::Int8),
+        });
+        block.add_instr(Instr::Cast {
+            dst: ValueId(1),
+            src: ValueId(0),
+            from_ty: NirTy::native(Ty::Int8),
+            to_ty: NirTy::native(Ty::Int),
+        });
+        block.add_instr(Instr::Const {
+            dst: ValueId(2),
+            value: ConstValue::Float(1.5),
+            ty: NirTy::native(Ty::Float32),
+        });
+        block.add_instr(Instr::Cast {
+            dst: ValueId(3),
+            src: ValueId(2),
+            from_ty: NirTy::native(Ty::Float32),
+            to_ty: NirTy::native(Ty::Float),
+        });
+        block.add_instr(Instr::Cast {
+            dst: ValueId(4),
+            src: ValueId(0),
+            from_ty: NirTy::native(Ty::Int8),
+            to_ty: NirTy::native(Ty::Float),
+        });
+        block.add_instr(Instr::Cast {
+            dst: ValueId(5),
+            src: ValueId(2),
+            from_ty: NirTy::native(Ty::Float32),
+            to_ty: NirTy::native(Ty::UInt32),
+        });
+        block.add_instr(Instr::BitNot {
+            dst: ValueId(6),
+            src: ValueId(0),
+            ty: NirTy::native(Ty::Int8),
+        });
+        for (index, op) in [
+            BitwiseOp::And,
+            BitwiseOp::Or,
+            BitwiseOp::Xor,
+            BitwiseOp::Shl,
+            BitwiseOp::Shr,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            block.add_instr(Instr::Bitwise {
+                dst: ValueId(7 + index as u32),
+                op,
+                lhs: ValueId(0),
+                rhs: ValueId(0),
+                ty: NirTy::native(Ty::Int8),
+            });
+        }
+        block.add_instr(Instr::Const {
+            dst: ValueId(12),
+            value: ConstValue::Int(255),
+            ty: NirTy::native(Ty::UInt8),
+        });
+        block.add_instr(Instr::Bitwise {
+            dst: ValueId(13),
+            op: BitwiseOp::Shr,
+            lhs: ValueId(12),
+            rhs: ValueId(12),
+            ty: NirTy::native(Ty::UInt8),
+        });
+        block.add_instr(Instr::Const {
+            dst: ValueId(14),
+            value: ConstValue::Char('A'),
+            ty: NirTy::native(Ty::Char),
+        });
+        block.add_instr(Instr::Cast {
+            dst: ValueId(15),
+            src: ValueId(14),
+            from_ty: NirTy::native(Ty::Char),
+            to_ty: NirTy::native(Ty::Int),
+        });
+        block.add_instr(Instr::Cast {
+            dst: ValueId(16),
+            src: ValueId(1),
+            from_ty: NirTy::native(Ty::Int),
+            to_ty: NirTy::native(Ty::Char),
+        });
+        block.set_terminator(Instr::Return { val: None });
+        function.add_block(block);
+        module.func_by_name.insert("main".to_string(), id);
+        module.functions.push(function);
+        module
+    }
+
+    fn pointer_cast_fixture() -> NirModule {
+        let mut module = NirModule::new();
+        let id = module.new_func_id();
+        let sig = FuncSig::new(Vec::new(), NirTy::native(Ty::Unit), Mode::Native);
+        let mut function = NirFunction::new(id, "main".to_string(), sig, "main".to_string(), false);
+        let pointer = Ty::Pointer(Box::new(Ty::Int), false);
+        let mut block = Block::new(BlockId(0));
+        block.add_instr(Instr::Const {
+            dst: ValueId(0),
+            value: ConstValue::Null,
+            ty: NirTy::native(pointer.clone()),
+        });
+        block.add_instr(Instr::Cast {
+            dst: ValueId(1),
+            src: ValueId(0),
+            from_ty: NirTy::native(pointer.clone()),
+            to_ty: NirTy::native(Ty::Int),
+        });
+        block.add_instr(Instr::Cast {
+            dst: ValueId(2),
+            src: ValueId(1),
+            from_ty: NirTy::native(Ty::Int),
+            to_ty: NirTy::native(pointer),
+        });
+        block.set_terminator(Instr::Return { val: None });
+        function.add_block(block);
+        module.func_by_name.insert("main".to_string(), id);
+        module.functions.push(function);
+        module
+    }
+
+    #[test]
+    fn integer_and_float_casts_lower_for_native_and_wasm_targets() {
+        let module = cast_fixture();
+        let options = BackendOptions::default();
+
+        let llvm_ir = llvm::emit_llvm_ir(&module, &options).expect("emit LLVM IR");
+        assert!(llvm_ir.contains("sext i8"));
+        assert!(llvm_ir.contains("fpext float"));
+        assert!(llvm_ir.contains("sitofp i8"));
+        assert!(llvm_ir.contains("fptoui float"));
+        assert!(llvm_ir.contains("zext i32"));
+        assert!(llvm_ir.contains("trunc i64"));
+        assert!(llvm_ir.contains("xor i8"));
+        assert!(llvm_ir.contains(" and i8 "));
+        assert!(llvm_ir.contains(" or i8 "));
+        assert!(llvm_ir.contains(" xor i8 "));
+        assert!(llvm_ir.contains(" shl i8 "));
+        assert!(llvm_ir.contains(" ashr i8 "));
+        assert!(llvm_ir.contains(" lshr i8 "));
+
+        cranelift::driver::CraneliftBackend
+            .compile(&module, &options)
+            .expect("compile Cranelift casts");
+        let wasm = wasm::WasmBackend
+            .compile(&module, &options)
+            .expect("compile WASM casts");
+        assert!(!wasm.bytes.is_empty());
+    }
+
+    #[test]
+    fn pointer_integer_casts_lower_for_native_backends() {
+        let module = pointer_cast_fixture();
+        let options = BackendOptions::default();
+        let llvm_ir = llvm::emit_llvm_ir(&module, &options).expect("emit pointer-cast LLVM IR");
+        assert!(llvm_ir.contains("ptrtoint ptr"));
+        assert!(llvm_ir.contains("inttoptr i64"));
+        cranelift::driver::CraneliftBackend
+            .compile(&module, &options)
+            .expect("compile Cranelift pointer casts");
+    }
+}
+
 pub(crate) fn is_c_abi_type(ty: &Ty, allow_unit: bool) -> bool {
     match ty {
         ty if ty.is_integer() || ty.is_float() => true,
