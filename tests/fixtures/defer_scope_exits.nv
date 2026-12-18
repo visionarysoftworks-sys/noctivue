@@ -1,0 +1,27 @@
+fn ordered():
+    defer print("a")
+    defer print("b")
+    print("body")
+    return
+
+fn fallthrough():
+    defer print("c")
+    print("tail")
+
+fn repeated():
+    var index = 0
+    while index < 2:
+        defer print("x")
+        index += 1
+        continue
+
+fn broken():
+    while true:
+        defer print("z")
+        break
+
+main():
+    ordered()
+    fallthrough()
+    repeated()
+    broken()

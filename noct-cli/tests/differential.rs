@@ -141,6 +141,14 @@ fn list_append_builtin_matches_interpreter_and_nir_vm() {
 }
 
 #[test]
+fn defer_runs_in_reverse_order_on_return_and_loop_continue() {
+    check_source(
+        "defer_scope_exits",
+        "fn ordered():\n    defer print(\"a\")\n    defer print(\"b\")\n    print(\"body\")\n    return\n\nfn fallthrough():\n    defer print(\"c\")\n    print(\"tail\")\n\nfn repeated():\n    var index = 0\n    while index < 2:\n        defer print(\"x\")\n        index += 1\n        continue\n\nfn broken():\n    while true:\n        defer print(\"z\")\n        break\n\nmain():\n    ordered()\n    fallthrough()\n    repeated()\n    broken()\n",
+    );
+}
+
+#[test]
 fn scalar_casts_match_interpreter_and_nir_vm() {
     check_source(
         "scalar_casts",

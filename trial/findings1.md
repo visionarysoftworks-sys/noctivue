@@ -216,8 +216,12 @@ exists and which initiative it blocks.
 - **Evidence:** FINDINGS.md P1 #24. Reserved keyword, not implemented.
 - **Required work:** Parser, AST `Stmt::Defer`, scope-exit insertion
   in lowering, backends.
-- **Status:** Not implemented; `defer` remains reserved without AST or
-  scope-exit lowering support.
+- **Status:** Implemented for lexical fallthrough, `return`, `break`, and
+  `continue`. NIR lowering emits deferred expressions in reverse
+  registration order, including per-iteration cleanup on loop exits.
+- **Validation:** The interpreter/NIR VM differential regression and a
+  Cranelift native executable regression cover reverse order, function
+  return, normal fallthrough, loop `break`, and loop `continue`.
 
 ### A15. Fixed-size arrays / byte buffers
 

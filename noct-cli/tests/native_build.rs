@@ -126,6 +126,52 @@ fn managed_arc_lifetime_runs_on_available_native_backends() {
 }
 
 #[test]
+fn defer_runs_on_native_scope_exit() {
+    let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("workspace root")
+        .to_path_buf();
+    let fixture = workspace
+        .join("tests")
+        .join("fixtures")
+        .join("defer_scope_exits.nv");
+    let id = COUNTER.fetch_add(1, Ordering::SeqCst);
+    let executable = workspace.join("target").join(format!(
+        "defer-scope-exits-{}-{id}{}",
+        std::process::id(),
+        std::env::consts::EXE_SUFFIX
+    ));
+    let build = run_with_timeout({
+        let mut command = Command::new(noct_bin());
+        command
+            .args(["build", "--backend", "cranelift"])
+            .arg(&fixture)
+            .arg("-o")
+            .arg(&executable);
+        command
+    });
+    if !build.status.success() {
+        let _ = std::fs::remove_file(&executable);
+    }
+    assert!(
+        build.status.success(),
+        "native defer build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+
+    let run = run_with_timeout(Command::new(&executable));
+    let _ = std::fs::remove_file(&executable);
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "native defer program failed:\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout, b"bodybatailcxxz");
+}
+
+#[test]
 fn default_object_output_uses_the_managed_artifact_tree() {
     let id = COUNTER.fetch_add(1, Ordering::SeqCst);
     let dir = std::env::temp_dir().join(format!(

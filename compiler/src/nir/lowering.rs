@@ -30,6 +30,12 @@ pub struct LoweringContext {
     /// Loop-continue target for `continue`: the re-check header for
     /// `while`/`loop`, the increment block for `for`.
     loop_cont: Option<BlockId>,
+    /// Deferred expressions registered in the active lexical statement
+    /// scopes. Each scope runs its expressions in reverse order on exit.
+    defer_scopes: Vec<Vec<TypedExpr>>,
+    /// Defer-scope depth outside each active loop, used by break/continue
+    /// to run only the scopes being exited.
+    loop_defer_depths: Vec<usize>,
 }
 
 impl LoweringContext {
@@ -81,6 +87,8 @@ impl LoweringContext {
             mode: Mode::Native,
             loop_exit: None,
             loop_cont: None,
+            defer_scopes: Vec::new(),
+            loop_defer_depths: Vec::new(),
         }
     }
 
@@ -340,6 +348,7 @@ impl LoweringContext {
         result_ty: &Ty,
         nir_block: &mut crate::nir::module::Block,
     ) -> Option<ValueId> {
+        self.defer_scopes.push(Vec::new());
         // Mirrors the interpreter's eval_body value threading: every
         // statement updates the running value (non-value statements yield
         // Unit; previously the stale prior value leaked through, so a
@@ -394,7 +403,25 @@ impl LoweringContext {
                 }
             }
         }
+        if !nir_block.has_terminator() {
+            let scope_depth = self.defer_scopes.len() - 1;
+            self.emit_defers_from(scope_depth, nir_block);
+        }
+        self.defer_scopes.pop();
         result
+    }
+
+    fn emit_defers_from(&mut self, scope_depth: usize, nir_block: &mut crate::nir::module::Block) {
+        let deferred = self
+            .defer_scopes
+            .iter()
+            .skip(scope_depth)
+            .rev()
+            .flat_map(|scope| scope.iter().rev().cloned())
+            .collect::<Vec<_>>();
+        for expression in deferred {
+            self.lower_expr(&expression, nir_block);
+        }
     }
 
     /// A fresh Unit-valued register (statement-value fallback).
@@ -992,10 +1019,17 @@ impl LoweringContext {
             TypedStmtKind::Expr(expr) => {
                 self.lower_expr(expr, nir_block);
             }
-            TypedStmtKind::Defer(_) => {}
+            TypedStmtKind::Defer(expression) => {
+                if let Some(scope) = self.defer_scopes.last_mut() {
+                    scope.push(expression.clone());
+                }
+            }
             TypedStmtKind::Return(value) => {
-                if let Some(v) = value {
-                    let val = self.lower_expr(v, nir_block);
+                let val = value
+                    .as_ref()
+                    .map(|value| self.lower_expr(value, nir_block));
+                self.emit_defers_from(0, nir_block);
+                if let Some(val) = val {
                     nir_block.set_terminator(Instr::Return { val: Some(val) });
                 } else {
                     nir_block.set_terminator(Instr::Return { val: None });
@@ -1128,7 +1162,9 @@ impl LoweringContext {
                 let mut body_nir_block = crate::nir::module::Block::new(body_block);
                 let prev_exit = self.loop_exit.replace(exit_block);
                 let prev_cont = self.loop_cont.replace(header_block);
+                self.loop_defer_depths.push(self.defer_scopes.len());
                 self.lower_stmts(body, &mut body_nir_block);
+                self.loop_defer_depths.pop();
                 self.loop_exit = prev_exit;
                 self.loop_cont = prev_cont;
                 if !body_nir_block.has_terminator() {
@@ -1186,7 +1222,9 @@ impl LoweringContext {
                 let mut body_nir_block = crate::nir::module::Block::new(body_block);
                 let prev_exit = self.loop_exit.replace(exit_block);
                 let prev_cont = self.loop_cont.replace(header_block);
+                self.loop_defer_depths.push(self.defer_scopes.len());
                 self.lower_stmts(body, &mut body_nir_block);
+                self.loop_defer_depths.pop();
                 self.loop_exit = prev_exit;
                 self.loop_cont = prev_cont;
                 if !body_nir_block.has_terminator() {
@@ -1310,8 +1348,10 @@ impl LoweringContext {
 
                     let prev_exit = self.loop_exit.replace(exit_block);
                     let prev_cont = self.loop_cont.replace(cont_block);
+                    self.loop_defer_depths.push(self.defer_scopes.len());
                     let _body_result =
                         self.lower_stmts_with_result(body, &Ty::Unit, &mut body_nir_block);
+                    self.loop_defer_depths.pop();
                     self.loop_exit = prev_exit;
                     self.loop_cont = prev_cont;
 
@@ -1376,9 +1416,7 @@ impl LoweringContext {
                 let _ = self.lower_match(scrut_val, &scrutinee.ty, arms, &stmt.ty, nir_block);
             }
             TypedStmtKind::Unsafe(body) => {
-                for stmt in body {
-                    self.lower_stmt(stmt, nir_block);
-                }
+                self.lower_stmts(body, nir_block);
             }
             // `break [value]` — evaluate the value for side effects, discard
             // it (loops have no value channel), and jump to the loop exit.
@@ -1389,6 +1427,9 @@ impl LoweringContext {
                 if let Some(v) = value {
                     self.lower_expr(v, nir_block);
                 }
+                if let Some(scope_depth) = self.loop_defer_depths.last().copied() {
+                    self.emit_defers_from(scope_depth, nir_block);
+                }
                 match self.loop_exit {
                     Some(target) => nir_block.set_terminator(Instr::Branch { target }),
                     None => nir_block.set_terminator(Instr::Unreachable),
@@ -1396,10 +1437,15 @@ impl LoweringContext {
             }
             // `continue` — jump to the loop's continue point (re-check
             // header for `while`/`loop`, increment block for `for`).
-            TypedStmtKind::Continue => match self.loop_cont {
-                Some(target) => nir_block.set_terminator(Instr::Branch { target }),
-                None => nir_block.set_terminator(Instr::Unreachable),
-            },
+            TypedStmtKind::Continue => {
+                if let Some(scope_depth) = self.loop_defer_depths.last().copied() {
+                    self.emit_defers_from(scope_depth, nir_block);
+                }
+                match self.loop_cont {
+                    Some(target) => nir_block.set_terminator(Instr::Branch { target }),
+                    None => nir_block.set_terminator(Instr::Unreachable),
+                }
+            }
         }
     }
 
