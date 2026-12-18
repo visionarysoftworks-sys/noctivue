@@ -1,0 +1,15 @@
+managed fn exercise_arc_lifetime() -> String:
+    let original = heap_alloc_builtin(7)
+    let loaded = arc_load_builtin(original)
+    let original_id = arc_id_builtin(original)
+    let retained = arc_retain_builtin(original)
+    let retained_id = arc_id_builtin(retained)
+    arc_release_builtin(original)
+    arc_release_builtin(retained)
+    if loaded == 7 && original_id == retained_id:
+        "managed-lifetime-ok"
+    else:
+        "managed-lifetime-failed"
+
+main():
+    println(exercise_arc_lifetime())

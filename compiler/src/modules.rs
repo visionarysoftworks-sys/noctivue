@@ -1360,6 +1360,7 @@ fn item_span(item: &Item) -> Span {
         Item::Trait(x) => x.span.clone(),
         Item::Impl(x) => x.span.clone(),
         Item::Const(x) => x.span.clone(),
+        Item::Static(x) => x.span.clone(),
         Item::Mod(x) => x.span.clone(),
         Item::ReExport(x) => x.span.clone(),
         Item::ExportAll(x) => x.span.clone(),
@@ -1393,6 +1394,7 @@ fn item_name_of(item: &Item) -> Option<String> {
         Item::Enum(x) => Some(x.name.clone()),
         Item::Trait(x) => Some(x.name.clone()),
         Item::Const(x) => Some(x.name.clone()),
+        Item::Static(x) => Some(x.name.clone()),
         Item::Mod(x) => Some(x.name.clone()),
         Item::Impl(_) => None,
         Item::ReExport(_) => None,
@@ -1472,6 +1474,7 @@ fn item_kind_name(item: &Item) -> &'static str {
         Item::Trait(_) => "trait",
         Item::Impl(_) => "impl block",
         Item::Const(_) => "const",
+        Item::Static(_) => "static",
         Item::Mod(_) => "module",
         Item::ReExport(_) => "re-export",
         Item::ExportAll(_) => "export-all",
@@ -1702,6 +1705,10 @@ fn collect_used_item(item: &Item, used: &mut HashMap<String, Span>) {
             collect_used_type(&c.ty, used);
             collect_used_expr(&c.value, used);
         }
+        Item::Static(s) => {
+            collect_used_type(&s.ty, used);
+            collect_used_expr(&s.value, used);
+        }
         Item::Struct(s) => {
             for f in &s.fields {
                 collect_used_type(&f.ty, used);
@@ -1905,6 +1912,7 @@ fn collect_used_type(ty: &TypeExpr, used: &mut HashMap<String, Span>) {
             }
         }
         TypeExpr::Collection(inner, _) => collect_used_type(inner, used),
+        TypeExpr::FixedArray(inner, _, _) => collect_used_type(inner, used),
         TypeExpr::Pointer(inner, _, _) => collect_used_type(inner, used),
         TypeExpr::Function(params, ret, _) | TypeExpr::CFunction(params, ret, _) => {
             for p in params {
@@ -2095,6 +2103,10 @@ fn rewrite_item(item: &mut Item, aliases: &ModuleAliases) {
             rewrite_type(&mut c.ty, aliases);
             rewrite_expr(&mut c.value, aliases);
         }
+        Item::Static(s) => {
+            rewrite_type(&mut s.ty, aliases);
+            rewrite_expr(&mut s.value, aliases);
+        }
         Item::Struct(s) => {
             for f in &mut s.fields {
                 rewrite_type(&mut f.ty, aliases);
@@ -2177,6 +2189,7 @@ fn rewrite_type(ty: &mut TypeExpr, aliases: &ModuleAliases) {
             }
         }
         TypeExpr::Collection(inner, _) => rewrite_type(inner, aliases),
+        TypeExpr::FixedArray(inner, _, _) => rewrite_type(inner, aliases),
         TypeExpr::Pointer(inner, _, _) => rewrite_type(inner, aliases),
         TypeExpr::Function(params, ret, _) | TypeExpr::CFunction(params, ret, _) => {
             for p in params {

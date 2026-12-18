@@ -1,10 +1,19 @@
 const textDecoder = new TextDecoder("utf-8", { fatal: true });
 const textEncoder = new TextEncoder();
+const semanticTags = new Set([
+  "a", "button", "dialog", "div", "h1", "h2", "img", "input", "li", "progress",
+  "p", "select", "span", "table", "textarea", "th", "ul",
+]);
+const ariaRoles = new Set([
+  "alert", "checkbox", "columnheader", "combobox", "group", "img", "list",
+  "listitem", "menuitem", "progressbar", "radio", "slider", "switch", "tab",
+  "tablist", "textbox", "table",
+]);
+const inputTypes = new Set(["checkbox", "radio", "range", "text", "password"]);
 
 function createBrowserHost(root, status, documentRef) {
   let instance;
   let heapPointer;
-  let refreshCount = 0;
 
   function memory() {
     if (!instance) {
@@ -61,6 +70,18 @@ function createBrowserHost(root, status, documentRef) {
     return descriptorPointer;
   }
 
+  function dispatchNoctivueEvent(kind, first, second, third) {
+    const result = instance.exports.browser_event(
+      BigInt(kind),
+      BigInt(first),
+      BigInt(second),
+      BigInt(third),
+    );
+    if (result !== 0) {
+      throw new Error(`Noctivue GUI event dispatch failed with status ${result}`);
+    }
+  }
+
   function createDashboard(titleHandle, subtitleHandle) {
     const header = documentRef.createElement("header");
     const heading = documentRef.createElement("h1");
@@ -98,22 +119,32 @@ function createBrowserHost(root, status, documentRef) {
     return 0;
   }
 
-  function createButton(id, labelHandle) {
+  function createSemanticWidget(id, tagHandle, roleHandle, nameHandle, labelHandle, inputTypeHandle) {
     if (!Number.isInteger(id) || id < 0) {
       return -1;
     }
-    const button = documentRef.createElement("button");
-    button.id = `noctivue-control-${id}`;
-    button.type = "button";
-    button.textContent = readString(labelHandle);
-    button.addEventListener("click", () => {
-      refreshCount += 1;
-      const result = instance.exports.browser_refresh(refreshCount);
-      if (result !== 0) {
-        throw new Error(`Noctivue refresh callback failed with status ${result}`);
-      }
-    });
-    root.querySelector(".dashboard-actions").append(button);
+    const tag = readString(tagHandle);
+    const role = readString(roleHandle);
+    const name = readString(nameHandle);
+    const label = readString(labelHandle);
+    const inputType = readString(inputTypeHandle);
+    if (!semanticTags.has(tag) || (role !== "" && !ariaRoles.has(role)) ||
+        (inputType !== "" && !inputTypes.has(inputType)) ||
+        (tag === "input" && (inputType === "" || name === "")) ||
+        (tag === "img" && name === "")) {
+      return -1;
+    }
+    const element = documentRef.createElement(tag);
+    element.id = `noctivue-control-${id}`;
+    if (role !== "") element.setAttribute("role", role);
+    if (name !== "") element.setAttribute("aria-label", name);
+    if (tag === "input") element.type = inputType;
+    if (tag === "button") element.type = "button";
+    if (tag !== "input" && tag !== "img") element.textContent = label;
+    if (tag === "button") {
+      element.addEventListener("click", () => dispatchNoctivueEvent(5, id, 0, 0));
+    }
+    root.querySelector(".dashboard-actions").append(element);
     return 0;
   }
 
@@ -121,7 +152,7 @@ function createBrowserHost(root, status, documentRef) {
     "noctivue.host": {
       noctivue_dom_create_dashboard: createDashboard,
       noctivue_dom_create_metric: createMetric,
-      noctivue_dom_create_button: createButton,
+      noctivue_dom_create_semantic_widget: createSemanticWidget,
       noctivue_dom_set_status: (handle) => {
         status.textContent = readString(handle);
         return 0;

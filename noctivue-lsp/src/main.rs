@@ -1372,6 +1372,19 @@ fn append_item_symbols(
                 Some(compiler::ast::type_expr_to_string(&decl.ty)),
                 Vec::new(),
             )),
+            Item::Static(decl) => symbols.push(ast_symbol(
+                text,
+                &decl.name,
+                SymbolKind::VARIABLE,
+                &decl.span,
+                &name_span_in(text, &decl.span, &decl.name),
+                Some(format!(
+                    "static{} {}",
+                    if decl.mutable { " mut" } else { "" },
+                    compiler::ast::type_expr_to_string(&decl.ty)
+                )),
+                Vec::new(),
+            )),
             Item::Mod(decl) => symbols.push(ast_symbol(
                 text,
                 &decl.name,

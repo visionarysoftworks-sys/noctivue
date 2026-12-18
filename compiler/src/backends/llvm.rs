@@ -713,6 +713,53 @@ impl<'a> FunctionEmitter<'a> {
                 self.store(*dst, &ty, &value);
                 Ok(())
             }
+            Instr::HeapAlloc { dst, src, .. } => {
+                let source_ty = self
+                    .types
+                    .get(src)
+                    .ok_or_else(|| llvm_error(format!("value {src} has no inferred type")))?;
+                let (_, value) = self.load(*src)?;
+                let value = self.encode_i64(source_ty, &value)?;
+                let handle = self.temp();
+                self.line(format!(
+                    "  {handle} = call i64 {}(i64 {value})",
+                    llvm_name("noctivue_rt_arc_alloc")
+                ));
+                self.store(*dst, "i64", &handle);
+                Ok(())
+            }
+            Instr::ArcRetain { src } => {
+                let (_, handle) = self.load(*src)?;
+                self.line(format!(
+                    "  call void {}(i64 {handle})",
+                    llvm_name("noctivue_rt_arc_retain")
+                ));
+                Ok(())
+            }
+            Instr::ArcLoad { dst, src, ty } => {
+                let (_, handle) = self.load(*src)?;
+                let packed = self.temp();
+                self.line(format!(
+                    "  {packed} = call i64 {}(i64 {handle})",
+                    llvm_name("noctivue_rt_arc_load")
+                ));
+                let value = self.decode_i64(&ty.inner, &packed)?;
+                self.store(*dst, llvm_ty(&ty.inner)?, &value);
+                Ok(())
+            }
+            Instr::ArcId { dst, src } => {
+                let (_, handle) = self.load(*src)?;
+                self.store(*dst, "i64", &handle);
+                Ok(())
+            }
+            Instr::ArcRelease { src } => {
+                let (_, handle) = self.load(*src)?;
+                self.line(format!(
+                    "  call void {}(i64 {handle})",
+                    llvm_name("noctivue_rt_arc_release")
+                ));
+                Ok(())
+            }
             Instr::Add { dst, lhs, rhs, ty }
             | Instr::Sub { dst, lhs, rhs, ty }
             | Instr::Mul { dst, lhs, rhs, ty }
@@ -1813,11 +1860,25 @@ impl<'a> FunctionEmitter<'a> {
             Ty::Int8 | Ty::UInt8 | Ty::Int16 | Ty::UInt16 | Ty::Int32 | Ty::UInt32 => {
                 self.extend_integer_to_i64(ty, value)
             }
+            Ty::Pointer(_, _) | Ty::Fn(_, _) => {
+                let encoded = self.temp();
+                self.line(format!("  {encoded} = ptrtoint ptr {value} to i64"));
+                Ok(encoded)
+            }
+            Ty::Named(name, args)
+                if (name == "Ptr" && args.len() == 1)
+                    || (name == "CFunction" && matches!(args.as_slice(), [Ty::Fn(_, _)])) =>
+            {
+                let encoded = self.temp();
+                self.line(format!("  {encoded} = ptrtoint ptr {value} to i64"));
+                Ok(encoded)
+            }
             Ty::Int
             | Ty::UInt
             | Ty::String
             | Ty::Named(_, _)
             | Ty::List(_)
+            | Ty::FixedArray(_, _)
             | Ty::Tuple(_)
             | Ty::Option(_)
             | Ty::Result(_, _) => Ok(value.to_string()),
@@ -1853,6 +1914,19 @@ impl<'a> FunctionEmitter<'a> {
             }
             Ty::Int8 | Ty::UInt8 | Ty::Int16 | Ty::UInt16 | Ty::Int32 | Ty::UInt32 => {
                 self.truncate_integer_from_i64(ty, packed)
+            }
+            Ty::Pointer(_, _) | Ty::Fn(_, _) => {
+                let value = self.temp();
+                self.line(format!("  {value} = inttoptr i64 {packed} to ptr"));
+                Ok(value)
+            }
+            Ty::Named(name, args)
+                if (name == "Ptr" && args.len() == 1)
+                    || (name == "CFunction" && matches!(args.as_slice(), [Ty::Fn(_, _)])) =>
+            {
+                let value = self.temp();
+                self.line(format!("  {value} = inttoptr i64 {packed} to ptr"));
+                Ok(value)
             }
             Ty::Int
             | Ty::UInt
@@ -2247,8 +2321,14 @@ fn collect_value_types(function: &NirFunction) -> Result<HashMap<ValueId, Ty>, B
                 Instr::CallIndirect { dst, ret_ty, .. } => {
                     types.insert(*dst, ret_ty.inner.clone());
                 }
-                Instr::StructNew { dst, ty, .. } | Instr::FieldGet { dst, ty, .. } => {
+                Instr::HeapAlloc { dst, ty, .. }
+                | Instr::StructNew { dst, ty, .. }
+                | Instr::FieldGet { dst, ty, .. }
+                | Instr::ArcLoad { dst, ty, .. } => {
                     types.insert(*dst, ty.inner.clone());
+                }
+                Instr::ArcId { dst, .. } => {
+                    types.insert(*dst, Ty::Int);
                 }
                 Instr::ListLen { dst, .. } => {
                     types.insert(*dst, Ty::Int);
@@ -2389,6 +2469,11 @@ fn is_supported(instr: &Instr) -> bool {
         Instr::Const { .. }
             | Instr::LayoutOf { .. }
             | Instr::Move { .. }
+            | Instr::HeapAlloc { .. }
+            | Instr::ArcRetain { .. }
+            | Instr::ArcLoad { .. }
+            | Instr::ArcId { .. }
+            | Instr::ArcRelease { .. }
             | Instr::Add { .. }
             | Instr::Sub { .. }
             | Instr::Mul { .. }
@@ -2829,6 +2914,7 @@ fn llvm_ty(ty: &Ty) -> Result<&'static str, BackendError> {
         | Ty::UInt
         | Ty::String
         | Ty::List(_)
+        | Ty::FixedArray(_, _)
         | Ty::Tuple(_)
         | Ty::Option(_)
         | Ty::Result(_, _) => Ok("i64"),

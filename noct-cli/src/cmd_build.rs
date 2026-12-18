@@ -734,6 +734,17 @@ pub fn run(args: &[String]) -> i32 {
         crate::cmd_run::print_diagnostics_multi(&files, &source, &sink);
         return 1;
     }
+    if !module.native_link_libraries.is_empty() && (emit_object.is_some() || emit_wasm.is_some()) {
+        eprintln!(
+            "noct build: source `#[link]` attributes require a final native executable link and cannot be used with `--emit-object` or `--emit-wasm`"
+        );
+        return 1;
+    }
+    for library in &module.native_link_libraries {
+        if !shim_plan.libraries.contains(library) {
+            shim_plan.libraries.push(library.clone());
+        }
+    }
     // Phase 5/M4: native code has no task runtime yet — compiling a
     // task as a plain function would silently run it inline. Refuse
     // loudly; `noct run` (interpreter) is the task-capable backend.
@@ -2446,6 +2457,33 @@ mod tests {
             "RuntimeRoot(runtime_native::gui_native::noctivue_gui_monotonic_time_ms as *const ()),"
         ));
         assert!(main.contains("std::hint::black_box(&ROOT_GUI_RUNTIME);"));
+        std::fs::remove_dir_all(staging).unwrap();
+    }
+
+    #[test]
+    fn generated_build_script_emits_source_link_libraries() {
+        let id = COUNTER.fetch_add(1, Ordering::SeqCst);
+        let staging = std::env::temp_dir().join(format!(
+            "noctivue-link-library-script-test-{}-{id}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(staging.join("src")).unwrap();
+        let plan = crate::package_shims::NativeShimPlan {
+            libraries: vec!["m".to_string(), "graphics".to_string()],
+            ..Default::default()
+        };
+        write_shim(
+            &staging,
+            &staging.join("module.o"),
+            &[],
+            &plan,
+            "noctivue_link_library_test",
+            false,
+        )
+        .unwrap();
+        let script = std::fs::read_to_string(staging.join("build.rs")).unwrap();
+        assert!(script.contains("cargo:rustc-link-lib={}\", \"m\""));
+        assert!(script.contains("cargo:rustc-link-lib={}\", \"graphics\""));
         std::fs::remove_dir_all(staging).unwrap();
     }
 

@@ -1092,10 +1092,9 @@ impl Vm {
                 rhs,
                 ty,
             } => {
-                let (VmValue::Int(left), VmValue::Int(right)) = (
-                    self.get_value(frame, *lhs)?,
-                    self.get_value(frame, *rhs)?,
-                ) else {
+                let (VmValue::Int(left), VmValue::Int(right)) =
+                    (self.get_value(frame, *lhs)?, self.get_value(frame, *rhs)?)
+                else {
                     return Err(VmError::TypeMismatch(
                         "bitwise operators require integer operands".to_string(),
                     ));
@@ -1115,24 +1114,56 @@ impl Vm {
             Instr::Cast {
                 dst,
                 src,
-                from_ty: _,
+                from_ty,
                 to_ty,
             } => {
                 let value = self.get_value(frame, *src)?;
-                let result = match (value, &to_ty.inner) {
-                    (VmValue::Pointer(address), ty) if ty.is_integer() => {
+                let result = match (value, &from_ty.inner, &to_ty.inner) {
+                    (VmValue::Pointer(address), _, ty) if ty.is_integer() => {
                         VmValue::Int(address as i128)
                     }
-                    (VmValue::Int(value), crate::hir::Ty::Pointer(_, _)) => {
+                    (VmValue::Int(value), _, crate::hir::Ty::Pointer(_, _)) => {
                         VmValue::Pointer(value as usize)
                     }
-                    (VmValue::Pointer(address), crate::hir::Ty::Pointer(_, _)) => {
+                    (VmValue::Pointer(address), _, crate::hir::Ty::Pointer(_, _)) => {
                         VmValue::Pointer(address)
                     }
+                    (VmValue::Char(value), crate::hir::Ty::Char, ty) if ty.is_integer() => {
+                        VmValue::Int(value as u32 as i128)
+                    }
+                    (VmValue::Int(value), source, crate::hir::Ty::Char) if source.is_integer() => {
+                        let scalar = u32::try_from(value).ok().and_then(char::from_u32);
+                        VmValue::Char(scalar.ok_or_else(|| {
+                            VmError::TypeMismatch(format!(
+                                "integer {value} is not a valid Unicode scalar value"
+                            ))
+                        })?)
+                    }
+                    (VmValue::Int(value), source, target)
+                        if source.is_integer() && target.is_integer() =>
+                    {
+                        VmValue::Int(value)
+                    }
+                    (VmValue::Int(value), source, target)
+                        if source.is_integer() && target.is_float() =>
+                    {
+                        VmValue::Float(value as f64)
+                    }
+                    (VmValue::Float(value), source, target)
+                        if source.is_float() && target.is_float() =>
+                    {
+                        VmValue::Float(value)
+                    }
+                    (VmValue::Float(value), source, target)
+                        if source.is_float() && target.is_integer() =>
+                    {
+                        VmValue::Int(value as i128)
+                    }
                     _ => {
-                        return Err(VmError::TypeMismatch(
-                            "unsupported pointer/integer cast".to_string(),
-                        ))
+                        return Err(VmError::TypeMismatch(format!(
+                            "unsupported cast from `{}` to `{}`",
+                            from_ty.inner, to_ty.inner
+                        )))
                     }
                 };
                 frame.locals[dst.0 as usize] = normalize_numeric(result, to_ty);
@@ -1140,11 +1171,7 @@ impl Vm {
             Instr::Const { dst, value, ty } => {
                 frame.locals[dst.0 as usize] = normalize_numeric(self.const_to_value(value)?, ty);
             }
-            Instr::LayoutOf {
-                dst,
-                ty,
-                alignment,
-            } => {
+            Instr::LayoutOf { dst, ty, alignment } => {
                 let (size, align) = crate::nir::layout::type_layout(
                     ty,
                     &self.module.struct_fields,
@@ -1797,10 +1824,10 @@ impl Vm {
                                 )))
                             })?;
                         crate::sqlite::configure_connection(&conn, &path).map_err(|e| {
-                                Box::new(VmValue::String(format!(
-                                    "cannot set WAL mode on `{path}`: {e}"
-                                )))
-                            })?;
+                            Box::new(VmValue::String(format!(
+                                "cannot set WAL mode on `{path}`: {e}"
+                            )))
+                        })?;
                         let mut reg = self.db.borrow_mut();
                         reg.next += 1;
                         let id = reg.next;

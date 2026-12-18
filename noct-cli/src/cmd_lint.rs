@@ -635,6 +635,10 @@ fn collect_item_refs(item: &Item, refs: &mut HashSet<String>) {
             collect_type_refs(&c.ty, refs);
             collect_expr_refs(&c.value, refs);
         }
+        Item::Static(s) => {
+            collect_type_refs(&s.ty, refs);
+            collect_expr_refs(&s.value, refs);
+        }
         Item::Mod(m) => {
             for s in &m.items {
                 collect_stmt_refs(s, refs);
@@ -685,6 +689,7 @@ fn collect_stmt_refs(stmt: &Stmt, refs: &mut HashSet<String>) {
             }
         }
         Stmt::Continue(_) => {}
+        Stmt::Defer(d) => collect_expr_refs(&d.value, refs),
         Stmt::If(i) => {
             collect_expr_refs(&i.condition, refs);
             collect_block_refs(&i.then_block, refs);
@@ -807,6 +812,7 @@ fn collect_type_refs(ty: &TypeExpr, refs: &mut HashSet<String>) {
             }
         }
         TypeExpr::Collection(inner, _) => collect_type_refs(inner, refs),
+        TypeExpr::FixedArray(inner, _, _) => collect_type_refs(inner, refs),
         TypeExpr::Pointer(inner, _, _) => collect_type_refs(inner, refs),
         TypeExpr::Function(params, ret, _) => {
             for p in params {

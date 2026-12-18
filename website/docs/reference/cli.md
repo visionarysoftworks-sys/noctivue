@@ -168,10 +168,18 @@ These are development tools; you do not need them to learn the language.
 |---|---|
 | `noct check` | Validate manifest and lockfile metadata without fetching |
 | `noct add` | Add a dependency |
+| `noct fetch` | Resolve the manifest dependency closure and fetch it into the store |
 | `noct audit` | Show dependency trust rows |
 | `noct publish` | Publish to the registry (dry run) |
 | `noct registry` | Signed registry operations (keys, verify, publish) |
 | `noct cxx-shim` | Generate a C-ABI wrapper from a C++ binding JSON file |
+
+`noct fetch` reads `nestpkg.nvpm` (or every member of a workspace), resolves the
+full transitive registry closure, downloads and verifies it into the shared
+content store, and writes or refreshes `nestpkg.lock` only after every package
+verifies. It never edits the manifest. Without `--index`, it uses
+`NOCT_REGISTRY_INDEX` when set and otherwise the signed production registry
+catalog; a current lock whose packages are already verified works offline.
 
 Package installation and the published registry are still being built. For a
 first project, `run`, `test`, `fmt`, `lint`, `doc`, and `build` are the commands

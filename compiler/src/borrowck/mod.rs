@@ -68,6 +68,7 @@ fn is_copy_eligible(ty: &Ty, copy_structs: &HashSet<String>) -> bool {
             is_copy_eligible(ok, copy_structs) && is_copy_eligible(err, copy_structs)
         }
         Ty::List(_) => false,
+        Ty::FixedArray(inner, _) => is_copy_eligible(inner, copy_structs),
         Ty::Tuple(types) => types.iter().all(|ty| is_copy_eligible(ty, copy_structs)),
         Ty::Named(name, _) => name == "Ptr" || copy_structs.contains(name),
         Ty::Unknown | Ty::Error | Ty::Fn(_, _) => false,
@@ -232,6 +233,7 @@ fn check_stmt(
             merge_branch_states(bindings, &before, &branches);
         }
         TypedStmtKind::Unsafe(body) => check_stmts(body, bindings, copy_structs, sink),
+        TypedStmtKind::Defer(_) => {}
     }
 }
 

@@ -61,7 +61,8 @@ use crate::nir::module::NirModule;
 use crate::nir::types::{BlockId as NirBlockId, FuncId as NirFuncId, ValueId};
 
 use super::abi::{
-    NOCTIVUE_DASHBOARD_ARITH, NOCTIVUE_DASHBOARD_ECHO, NOCTIVUE_RT_ALLOC, NOCTIVUE_RT_CHAR_EQ,
+    NOCTIVUE_DASHBOARD_ARITH, NOCTIVUE_DASHBOARD_ECHO, NOCTIVUE_RT_ALLOC, NOCTIVUE_RT_ARC_ALLOC,
+    NOCTIVUE_RT_ARC_LOAD, NOCTIVUE_RT_ARC_RELEASE, NOCTIVUE_RT_ARC_RETAIN, NOCTIVUE_RT_CHAR_EQ,
     NOCTIVUE_RT_CHECKED_SDIV, NOCTIVUE_RT_CHECKED_SREM, NOCTIVUE_RT_CHECKED_UDIV,
     NOCTIVUE_RT_CHECKED_UREM, NOCTIVUE_RT_ENV_SET, NOCTIVUE_RT_FREM, NOCTIVUE_RT_FS_EXISTS,
     NOCTIVUE_RT_HTTP_SERVER_REGISTER, NOCTIVUE_RT_HTTP_SERVER_SHUTDOWN, NOCTIVUE_RT_IO_WRITE,
@@ -134,6 +135,10 @@ impl From<std::io::Error> for CompileError {
 /// link error later.
 pub struct RtIds {
     pub alloc: ClifFuncId,
+    pub arc_alloc: ClifFuncId,
+    pub arc_retain: ClifFuncId,
+    pub arc_load: ClifFuncId,
+    pub arc_release: ClifFuncId,
     pub list_get: ClifFuncId,
     pub string_char_at: ClifFuncId,
     pub list_append: ClifFuncId,
@@ -538,6 +543,10 @@ fn declare_runtime_imports(
     };
     Ok(RtIds {
         alloc: get(NOCTIVUE_RT_ALLOC),
+        arc_alloc: get(NOCTIVUE_RT_ARC_ALLOC),
+        arc_retain: get(NOCTIVUE_RT_ARC_RETAIN),
+        arc_load: get(NOCTIVUE_RT_ARC_LOAD),
+        arc_release: get(NOCTIVUE_RT_ARC_RELEASE),
         list_get: get(NOCTIVUE_RT_LIST_GET),
         string_char_at: get(NOCTIVUE_RT_STRING_CHAR_AT),
         list_append: get(NOCTIVUE_RT_LIST_APPEND),
@@ -619,6 +628,11 @@ fn is_supported(instr: &Instr) -> bool {
         | Instr::ToString { .. }
         | Instr::Call { .. }
         | Instr::CallIndirect { .. }
+        | Instr::HeapAlloc { .. }
+        | Instr::ArcRetain { .. }
+        | Instr::ArcLoad { .. }
+        | Instr::ArcId { .. }
+        | Instr::ArcRelease { .. }
         | Instr::StructNew { .. }
         | Instr::FieldGet { .. }
         | Instr::FieldSet { .. }
@@ -959,6 +973,12 @@ fn collect_value_types(
                 Instr::Call { dst, ret_ty, .. } => {
                     types.insert(*dst, ret_ty.inner.clone());
                 }
+                Instr::HeapAlloc { dst, ty, .. } | Instr::ArcLoad { dst, ty, .. } => {
+                    types.insert(*dst, ty.inner.clone());
+                }
+                Instr::ArcId { dst, .. } => {
+                    types.insert(*dst, Ty::Int);
+                }
                 Instr::FuncRef { dst, ty, .. } => {
                     types.insert(*dst, ty.inner.clone());
                 }
@@ -1268,6 +1288,10 @@ fn compile_function(
     let rt = if let Some(rt_ids) = rt_ids {
         RtRefs {
             print: Some(obj_module.declare_func_in_func(rt_ids.print, &mut ctx.func)),
+            arc_alloc: Some(obj_module.declare_func_in_func(rt_ids.arc_alloc, &mut ctx.func)),
+            arc_retain: Some(obj_module.declare_func_in_func(rt_ids.arc_retain, &mut ctx.func)),
+            arc_load: Some(obj_module.declare_func_in_func(rt_ids.arc_load, &mut ctx.func)),
+            arc_release: Some(obj_module.declare_func_in_func(rt_ids.arc_release, &mut ctx.func)),
             panic: Some(obj_module.declare_func_in_func(rt_ids.panic, &mut ctx.func)),
             str_from_parts: Some(
                 obj_module.declare_func_in_func(rt_ids.str_from_parts, &mut ctx.func),

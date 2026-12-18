@@ -235,6 +235,7 @@ fn bare_to_function(decl: &BareDecl) -> FunctionDecl {
         body: FunctionBody::Block(decl.body.clone()),
         span: decl.span.clone(),
         extern_abi: None,
+        link_name: None,
         is_c_abi_export: false,
         is_managed: decl.is_managed,
     }

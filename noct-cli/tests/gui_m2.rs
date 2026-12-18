@@ -25,6 +25,29 @@ fn ui_m2_accessibility_contract_example_runs() {
 }
 
 #[test]
+fn ui_m2_web_semantics_contract_runs() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+    let example_dir = root.join("examples").join("ui_m2");
+    let output = Command::new(env!("CARGO_BIN_EXE_noct"))
+        .arg("run")
+        .arg("lib/web_contract.nv")
+        .current_dir(&example_dir)
+        .output()
+        .expect("run UI-M2 web semantics contract example");
+
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "UI-M2 web semantics contract failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "ui-m2 web semantics contract ok\n"
+    );
+}
+
+#[test]
 fn ui_m2_standard_library_contract_runs() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
     let example_dir = root.join("examples").join("ui_m2");

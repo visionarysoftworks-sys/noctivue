@@ -1,0 +1,65 @@
+//! Semantic HTML choices for the DOM-based GUI host.
+
+import gui::widget as widget_api
+
+export struct ElementSemantics:
+    tag: String
+    aria_role: String
+    input_type: String
+
+export fn element_semantics(role: widget_api::AccessibilityRole) -> ElementSemantics:
+    match role:
+        GenericControl: semantics("div", "group", "")
+        StaticText: semantics("span", "", "")
+        HeadingRole: semantics("h1", "", "")
+        EditableText: semantics("input", "textbox", "text")
+        PushButton: semantics("button", "", "")
+        Link: semantics("a", "", "")
+        CheckBoxRole: semantics("input", "checkbox", "checkbox")
+        RadioButtonRole: semantics("input", "radio", "radio")
+        SwitchRole: semantics("button", "switch", "")
+        SliderRole: semantics("input", "slider", "range")
+        ComboBox: semantics("select", "combobox", "")
+        ListRole: semantics("ul", "list", "")
+        ListItemRole: semantics("li", "listitem", "")
+        Table: semantics("table", "table", "")
+        ColumnHeader: semantics("th", "columnheader", "")
+        TabRole: semantics("button", "tab", "")
+        MenuItemRole: semantics("button", "menuitem", "")
+        DialogRole: semantics("dialog", "", "")
+        AlertRole: semantics("div", "alert", "")
+        ProgressIndicator: semantics("progress", "progressbar", "")
+        ImageRole: semantics("img", "img", "")
+
+export fn widget_element_semantics(kind: widget_api::WidgetKind) -> ElementSemantics:
+    match kind:
+        TextField: semantics("input", "textbox", "text")
+        TextArea: semantics("textarea", "textbox", "")
+        PasswordField: semantics("input", "textbox", "password")
+        CheckBoxKind: semantics("input", "checkbox", "checkbox")
+        RadioButtonKind: semantics("input", "radio", "radio")
+        SwitchKind: semantics("button", "switch", "")
+        SliderKind: semantics("input", "slider", "range")
+        Select: semantics("select", "combobox", "")
+        MultiSelect: semantics("select", "combobox", "")
+        HeadingKind: semantics("h1", "", "")
+        Paragraph: semantics("p", "", "")
+        ImageKind: semantics("img", "img", "")
+        Container: semantics("div", "group", "")
+        Row: semantics("div", "group", "")
+        Column: semantics("div", "group", "")
+        ScrollView: semantics("div", "group", "")
+        Modal: semantics("dialog", "", "")
+        DialogKind: semantics("dialog", "", "")
+        ListKind: semantics("ul", "list", "")
+        ListItemKind: semantics("li", "listitem", "")
+        DataTable: semantics("table", "table", "")
+        Tabs: semantics("div", "tablist", "")
+        TabKind: semantics("button", "tab", "")
+        MenuItemKind: semantics("button", "menuitem", "")
+        ProgressBar: semantics("progress", "progressbar", "")
+        AlertKind: semantics("div", "alert", "")
+        _: semantics("div", "group", "")
+
+fn semantics(tag: String, aria_role: String, input_type: String) -> ElementSemantics:
+    ElementSemantics { tag: tag, aria_role: aria_role, input_type: input_type }

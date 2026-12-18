@@ -13,8 +13,17 @@
       :root {
         color-scheme: light;
         font: 16px/1.5 system-ui, sans-serif;
-        color: #172033;
-        background: #f3f5f9;
+        --nv-background: rgb(243, 245, 249);
+        --nv-surface: rgb(255, 255, 255);
+        --nv-foreground: rgb(23, 32, 51);
+        --nv-accent: rgb(49, 87, 200);
+        --nv-border: rgb(213, 219, 231);
+        --nv-spacing-xs: 4px;
+        --nv-spacing-sm: 8px;
+        --nv-spacing-md: 16px;
+        --nv-spacing-lg: 24px;
+        color: var(--nv-foreground);
+        background: var(--nv-background);
       }
 
       body {

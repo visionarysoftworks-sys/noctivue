@@ -246,10 +246,13 @@ The resolver looks in the project's `vendor/` tree, the locked package store,
 and the manifest's `path:` roots. A `vendor/` tree is the offline escape hatch:
 it is committed and reviewed.
 
-Package management is still pre-1.0. `noct add`, `noct get`, `noct check`,
-`noct audit`, and `noct vendor` exist, but the public registry is still
-pre-launch. If a package import does not resolve, check that the dependency is
-declared and vendored or installed; the [CLI reference](/docs/reference/cli)
+Package management is still pre-1.0. `noct add`, `noct fetch`, `noct get`,
+`noct check`, `noct audit`, and `noct vendor` exist, but the public registry is
+still pre-launch. With a manifest, `noct fetch` resolves the dependency closure
+against the signed registry index, verifies and downloads it into the shared
+content store, and writes `nestpkg.lock`; `noct get` then only replays the
+existing lock. If a package import does not resolve, check that the dependency
+is declared and vendored or installed; the [CLI reference](/docs/reference/cli)
 lists the commands and the [Language status](/docs/reference/status) page
 records what is not ready.
 

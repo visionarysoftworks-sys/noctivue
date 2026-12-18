@@ -18,6 +18,15 @@
 pub const NOCTIVUE_RT_PRINT: &str = "noctivue_rt_print";
 /// `noctivue_rt_alloc(bytes: I64) -> I64` — zeroed native aggregate storage.
 pub const NOCTIVUE_RT_ALLOC: &str = "noctivue_rt_alloc";
+/// `noctivue_rt_arc_alloc(value: I64) -> I64` — allocate an ARC header
+/// carrying one machine-word payload and return its opaque handle.
+pub const NOCTIVUE_RT_ARC_ALLOC: &str = "noctivue_rt_arc_alloc";
+/// `noctivue_rt_arc_retain(handle: I64)` — add one strong reference.
+pub const NOCTIVUE_RT_ARC_RETAIN: &str = "noctivue_rt_arc_retain";
+/// `noctivue_rt_arc_load(handle: I64) -> I64` — read a word payload.
+pub const NOCTIVUE_RT_ARC_LOAD: &str = "noctivue_rt_arc_load";
+/// `noctivue_rt_arc_release(handle: I64)` — release one strong reference.
+pub const NOCTIVUE_RT_ARC_RELEASE: &str = "noctivue_rt_arc_release";
 /// `noctivue_rt_list_get(list: I64, index: I64) -> I64` — checked list slot read.
 pub const NOCTIVUE_RT_LIST_GET: &str = "noctivue_rt_list_get";
 /// `noctivue_rt_string_char_at(str: I64, index: I64) -> I32`.
@@ -133,6 +142,14 @@ use cranelift_codegen::ir::Type as ClifType;
 pub const RUNTIME_IMPORTS: &[(&str, &[ClifType], &[ClifType])] = &[
     (NOCTIVUE_RT_PRINT, &[clif_types::I64], &[]),
     (NOCTIVUE_RT_ALLOC, &[clif_types::I64], &[clif_types::I64]),
+    (
+        NOCTIVUE_RT_ARC_ALLOC,
+        &[clif_types::I64],
+        &[clif_types::I64],
+    ),
+    (NOCTIVUE_RT_ARC_RETAIN, &[clif_types::I64], &[]),
+    (NOCTIVUE_RT_ARC_LOAD, &[clif_types::I64], &[clif_types::I64]),
+    (NOCTIVUE_RT_ARC_RELEASE, &[clif_types::I64], &[]),
     (NOCTIVUE_RT_PANIC, &[clif_types::I64, clif_types::I32], &[]),
     (
         NOCTIVUE_RT_STR_FROM_PARTS,

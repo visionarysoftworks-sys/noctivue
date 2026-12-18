@@ -74,6 +74,182 @@ main():
     assert_eq!(first_char.return_ty, Ty::Char);
 }
 
+#[test]
+fn typeck_allows_numeric_and_character_casts() {
+    let source = r#"
+fn conversions(value: Int) -> Char:
+    let narrow = value as UInt8
+    let as_float = narrow as Float32
+    let back_to_int = as_float as Int
+    back_to_int as Char
+
+main():
+    let scalar = 'é' as Int
+    let converted = scalar as Char
+"#;
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(source, &mut sink);
+    let program = parse(&tokens, &mut sink);
+    let program = resolve(program, &mut sink);
+    let module = typecheck(program, &mut sink);
+
+    assert!(
+        !has_errors(&sink),
+        "unexpected cast diagnostics: {:?}",
+        sink.diagnostics()
+    );
+    let conversions = module
+        .functions
+        .iter()
+        .find(|function| function.name == "conversions")
+        .expect("conversions function");
+    assert_eq!(conversions.return_ty, Ty::Char);
+}
+
+#[test]
+fn typeck_rejects_non_numeric_casts() {
+    let source = "main():\n    let invalid = true as Int\n";
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(source, &mut sink);
+    let program = parse(&tokens, &mut sink);
+    let program = resolve(program, &mut sink);
+    let _module = typecheck(program, &mut sink);
+
+    assert!(has_errors(&sink), "Bool casts must remain unsupported");
+}
+
+#[test]
+fn typeck_resolves_trait_methods_for_concrete_receivers() {
+    let source = r#"
+trait ReadValue:
+    fn read() -> Int
+    fn identity(other: Self) -> Self
+
+struct Counter:
+    value: Int
+
+impl ReadValue for Counter:
+    fn read() -> Int:
+        self.value
+    fn identity(other: Counter) -> Counter:
+        other
+
+fn read_counter(counter: Counter) -> Int:
+    counter.identity(counter).read()
+"#;
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(source, &mut sink);
+    let program = parse(&tokens, &mut sink);
+    let program = resolve(program, &mut sink);
+    let module = typecheck(program, &mut sink);
+
+    assert!(
+        !has_errors(&sink),
+        "unexpected trait dispatch diagnostics: {:?}",
+        sink.diagnostics()
+    );
+    assert_eq!(
+        module
+            .functions
+            .iter()
+            .filter(|function| function.name.starts_with("__noct_trait_method_"))
+            .count(),
+        2,
+        "trait impl methods should be emitted as direct-callable functions"
+    );
+}
+
+#[test]
+fn typeck_rejects_trait_method_signature_and_call_mismatches() {
+    let source = r#"
+trait ReadValue:
+    fn read(value: Int) -> Int
+
+struct Counter:
+    value: Int
+
+impl ReadValue for Counter:
+    fn read(value: Bool) -> Int:
+        self.value
+
+fn read_counter(counter: Counter) -> Int:
+    counter.read(true)
+"#;
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(source, &mut sink);
+    let program = parse(&tokens, &mut sink);
+    let program = resolve(program, &mut sink);
+    let _module = typecheck(program, &mut sink);
+
+    assert!(
+        error_codes(&sink).contains(&"E0302".to_string()),
+        "expected impl signature mismatch: {:?}",
+        sink.diagnostics()
+    );
+    assert!(
+        error_codes(&sink).contains(&"E0200".to_string()),
+        "expected trait call argument mismatch: {:?}",
+        sink.diagnostics()
+    );
+}
+
+#[test]
+fn typeck_collects_native_link_libraries_from_extern_declarations() {
+    let source = r#"
+#[link(name = "m")]
+extern "C" fn fabs(value: Float) -> Float
+
+fn main():
+    unsafe:
+        let magnitude = fabs(-3.5)
+"#;
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(source, &mut sink);
+    let program = parse(&tokens, &mut sink);
+    let program = resolve(program, &mut sink);
+    let module = typecheck(program, &mut sink);
+
+    assert!(
+        !has_errors(&sink),
+        "unexpected link attribute diagnostics: {:?}",
+        sink.diagnostics()
+    );
+    assert_eq!(module.native_link_libraries, vec!["m"]);
+    assert!(
+        module
+            .functions
+            .iter()
+            .any(|function| function.name == "fabs" && function.is_extern),
+        "the attributed foreign declaration should remain an extern function"
+    );
+}
+
+#[test]
+fn link_attribute_rejects_non_plain_library_names() {
+    let source = "#[link(name = \"../malicious\")]\nextern \"C\" fn foreign()\n";
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(source, &mut sink);
+    let _program = parse(&tokens, &mut sink);
+
+    assert!(
+        has_errors(&sink),
+        "link names must not allow paths or linker arguments"
+    );
+}
+
+#[test]
+fn link_attribute_requires_an_imported_extern_function() {
+    let source = "#[link(name = \"m\")]\nfn ordinary():\n    return\n";
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(source, &mut sink);
+    let _program = parse(&tokens, &mut sink);
+
+    assert!(
+        has_errors(&sink),
+        "link attributes must not decorate source-defined functions"
+    );
+}
+
 // ─── structs/basic.nv ────────────────────────────────────────────────────────
 
 #[test]
@@ -808,4 +984,47 @@ fn typeck_task_registers_int_handle_and_checks() {
         .expect("task `w` in module");
     assert!(task.is_task, "task flag must be set");
     assert_eq!(task.return_ty, Ty::Unit);
+}
+
+#[test]
+fn typeck_static_defer_fixed_array_and_pointer_arithmetic() {
+    let src = r#"static mut LIMIT: Int = 1
+
+fn main():
+    var xs: [Int; 3] = [1, 2, 3]
+    defer xs[0]
+    var x: Int = 1
+    unsafe:
+        let p: *mut Int = &mut x
+        let q: *mut Int = p + 1
+        let d: Int = p - p
+"#;
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(src, &mut sink);
+    let program = parse(&tokens, &mut sink);
+    let program = resolve(program, &mut sink);
+    let module = typecheck(program, &mut sink);
+    assert!(!has_errors(&sink), "errors: {:?}", sink.diagnostics());
+    assert!(module.statics.iter().any(|s| s.name == "LIMIT"));
+}
+
+#[test]
+fn typeck_capture_closure_and_generic_call_inference() {
+    let src = r#"fn identity<T>(x: T) -> T:
+    x
+
+fn main():
+    let base = 40
+    let f = |x| base + x
+    let v = identity(2)
+"#;
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(src, &mut sink);
+    let program = parse(&tokens, &mut sink);
+    let program = resolve(program, &mut sink);
+    let module = typecheck(program, &mut sink);
+    assert!(!has_errors(&sink), "errors: {:?}", sink.diagnostics());
+    let nir = crate::nir::lower(module);
+    assert!(nir.functions.len() >= 2);
+    assert!(nir.functions.iter().any(|f| f.name.starts_with("__closure_")));
 }

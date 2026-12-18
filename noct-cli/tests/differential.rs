@@ -118,11 +118,61 @@ fn check_source(name: &str, source: &str) {
 }
 
 #[test]
+fn statically_resolved_trait_method_runs_on_both_backends() {
+    let path = workspace_root().join("tests/fixtures/traits/static_dispatch.nv");
+    check_paths("static_trait_dispatch", &path, false);
+
+    let path = path.to_string_lossy().to_string();
+    let output = run_cli(&["run", &path]);
+    assert!(
+        output.status.success(),
+        "trait method execution failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "7");
+}
+
+#[test]
 fn list_append_builtin_matches_interpreter_and_nir_vm() {
     check_source(
         "list_append_builtin",
         "main():\n    let source = [10, 20]\n    let extended = list_append_builtin(source, 30)\n    print(\"{source.length}:{extended.length}:{extended[2]}\")\n",
     );
+}
+
+#[test]
+fn scalar_casts_match_interpreter_and_nir_vm() {
+    check_source(
+        "scalar_casts",
+        "main():\n    let scalar = 'é' as Int\n    let character = scalar as Char\n    let narrowed = 257 as UInt8\n    let widened = narrowed as Float\n    let integer = 12.75 as Int\n    print(\"{scalar}:{character}:{narrowed}:{widened}:{integer}\")\n",
+    );
+}
+
+#[test]
+fn invalid_unicode_scalar_cast_fails_in_both_runtimes() {
+    let path = write_case(
+        "invalid_unicode_scalar_cast",
+        "main():\n    let invalid = 0xD800 as Char\n    print(\"{invalid}\")\n",
+    );
+    let path_str = path.to_string_lossy().to_string();
+    let run = run_cli(&["run", &path_str]);
+    let run_vm = run_cli(&["run-vm", &path_str]);
+    for (backend, output) in [("interpreter", &run), ("NIR VM", &run_vm)] {
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "{backend} must reject surrogate code points"
+        );
+        assert!(
+            output.stdout.is_empty(),
+            "{backend} continued after the invalid cast: {}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+    }
+    let _ = std::fs::remove_file(&path);
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::remove_dir(parent);
+    }
 }
 
 #[test]
@@ -191,7 +241,11 @@ fn missing_parameter_type_reports_one_recoverable_diagnostic() {
     for subcommand in ["run", "run-vm"] {
         let output = run_cli(&[subcommand, &path_str]);
         let stderr = String::from_utf8_lossy(&output.stderr);
-        assert_eq!(output.status.code(), Some(1), "{subcommand} should reject malformed type");
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "{subcommand} should reject malformed type"
+        );
         assert_eq!(
             stderr.matches("FAULT").count(),
             1,

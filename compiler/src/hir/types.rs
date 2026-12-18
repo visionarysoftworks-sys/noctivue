@@ -58,6 +58,8 @@ pub enum Ty {
     // ── Compound ──────────────────────────────────────────────────────────
     /// `[T]` — growable list / array.
     List(Box<Ty>),
+    /// `[T; N]` — fixed-size array.
+    FixedArray(Box<Ty>, usize),
     /// `(A, B, …)` — tuple.
     Tuple(Vec<Ty>),
     /// `(A, B) -> C` — function type.
@@ -163,6 +165,9 @@ impl Ty {
                 a_ok.compatible_with(b_ok) && a_err.compatible_with(b_err)
             }
             (Ty::List(a), Ty::List(b)) => a.compatible_with(b),
+            (Ty::FixedArray(a, alen), Ty::FixedArray(b, blen)) => {
+                alen == blen && a.compatible_with(b)
+            }
             (Ty::Pointer(a, a_mut), Ty::Pointer(b, b_mut)) => {
                 (a.is_unknown() || b.is_unknown() || a_mut == b_mut) && a.compatible_with(b)
             }
@@ -213,6 +218,7 @@ impl std::fmt::Display for Ty {
             Ty::Option(inner) => write!(f, "Option<{inner}>"),
             Ty::Result(ok, err) => write!(f, "Result<{ok}, {err}>"),
             Ty::List(inner) => write!(f, "[{inner}]"),
+            Ty::FixedArray(inner, len) => write!(f, "[{inner}; {len}]"),
             Ty::Tuple(elems) => {
                 write!(f, "(")?;
                 for (i, e) in elems.iter().enumerate() {

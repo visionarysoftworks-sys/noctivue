@@ -314,7 +314,7 @@ fn current_language_symbols_and_keyword_completions_are_exposed() {
     assert!(init.get("error").is_none(), "initialize failed: {init}");
 
     let uri = "file:///c%3A/tmp/current-language.nv";
-    let src = "struct User:\n    name: String\n\ntask refresh():\n    print(\"ready\")\n\nmain():\n    \n";
+    let src = "struct User:\n    name: String\n\nstatic mut counter: Int = 0\n\ntask refresh():\n    print(\"ready\")\n\nmain():\n    \n";
     conn.send(r#"{"jsonrpc":"2.0","method":"initialized","params":{}}"#);
     conn.send(
         &serde_json::json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"languageId":"noctivue","version":1,"text":src}}})
@@ -327,7 +327,7 @@ fn current_language_symbols_and_keyword_completions_are_exposed() {
     let symbols = conn.recv_response(2);
     let symbols = serde_json::to_string(symbols.get("result").unwrap_or(&serde_json::Value::Null))
         .expect("serialize symbols");
-    for needle in ["User", "name", "refresh"] {
+    for needle in ["User", "name", "counter", "static mut Int", "refresh"] {
         assert!(
             symbols.contains(needle),
             "document symbols missing {needle:?}: {symbols}"

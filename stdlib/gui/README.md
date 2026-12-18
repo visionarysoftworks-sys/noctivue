@@ -28,6 +28,7 @@ programs.
 | `images.nv` | Explicit BMP/PNG/JPEG/GIF/TIFF image acquire, draw, and release on Windows |
 | `windows.nv` | Windows-native window, widget drawing, blocking event wait, and controls |
 | `render_offset.nv` | Float render-only translation, independent of integer layout geometry |
+| `text.nv` | Native text measurement and shaping capability facade |
 | `renderer.nv` | Platform-neutral widget-to-draw-command generation |
 | `retained.nv` | Parent-ordered retained nodes with cached layout and draw lists |
 

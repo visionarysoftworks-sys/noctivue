@@ -2,7 +2,14 @@
 
 The Windows entry point is `lib/main.nv`. The browser dashboard is
 `lib/browser.nv`; its widget text and metric values are authored in Noctivue
-and mapped to semantic HTML by `web/host.mjs`.
+and mapped to semantic HTML by `web/host.mjs`. `stdlib/gui/web.nv` provides the
+role-to-element contract (native HTML semantics where available, ARIA roles
+where needed); the host validates element, role, and input-type names before
+creating DOM nodes. The browser example exercises the native button mapping
+and explicit accessible-name forwarding. DOM button clicks are translated
+through the existing `GuiEvent` decoder; the Playwright test verifies an
+Enter-activated button reaches Noctivue as a `ControlActivated` event. Other
+DOM event types are not yet bridged.
 
 Build the browser module from the repository root:
 
@@ -20,8 +27,9 @@ npm ci --prefix examples/wasm_ui_demo
 cargo test -p noct-cli --test wasm_browser_demo ui_m2_browser_dashboard_renders_and_supports_keyboard_refresh -- --ignored --exact
 ```
 
-This is a browser-host proof of concept, not yet the complete managed `libs/ui`
-adapter or a WCAG 2.2 AA certification.
+This is an incremental DOM-target milestone, not yet the complete managed
+`libs/ui` adapter, full widget-tree renderer/design-token CSS, or a WCAG 2.2 AA
+certification.
 
 ## Android portrait preview
 

@@ -1,0 +1,43 @@
+//! Platform-neutral text shaping and measurement facade.
+
+extern "C" fn noctivue_rt_string_to_cstr(value: String) -> Ptr<Char>
+
+extern "C" fn noctivue_rt_cstr_free(value: Ptr<Char>)
+
+extern "C" fn noctivue_gui_text_measure_width(text: Ptr<Char>, font_id: Int32) -> Int
+
+extern "C" fn noctivue_gui_text_measure_height(text: Ptr<Char>, font_id: Int32) -> Int
+
+extern "C" fn noctivue_gui_text_glyph_count(text: Ptr<Char>, font_id: Int32) -> Int
+
+extern "C" fn noctivue_gui_text_shaping_status() -> Int32
+
+export fn shaping_available() -> Bool:
+    var status: Int32 = 0
+    unsafe:
+        status = noctivue_gui_text_shaping_status()
+    status > 0
+
+export fn measure_width(text: String, font_id: Int32) -> Int:
+    var width: Int = 0
+    unsafe:
+        let text_cstr = noctivue_rt_string_to_cstr(text)
+        width = noctivue_gui_text_measure_width(text_cstr, font_id)
+        noctivue_rt_cstr_free(text_cstr)
+    width
+
+export fn measure_height(text: String, font_id: Int32) -> Int:
+    var height: Int = 0
+    unsafe:
+        let text_cstr = noctivue_rt_string_to_cstr(text)
+        height = noctivue_gui_text_measure_height(text_cstr, font_id)
+        noctivue_rt_cstr_free(text_cstr)
+    height
+
+export fn glyph_count(text: String, font_id: Int32) -> Int:
+    var count: Int = 0
+    unsafe:
+        let text_cstr = noctivue_rt_string_to_cstr(text)
+        count = noctivue_gui_text_glyph_count(text_cstr, font_id)
+        noctivue_rt_cstr_free(text_cstr)
+    count

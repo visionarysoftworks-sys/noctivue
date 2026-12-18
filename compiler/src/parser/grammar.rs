@@ -313,21 +313,80 @@ impl<'a> Parser<'a> {
                 self.advance();
                 self.expect(&Token::LBracket)?;
                 let attribute = self.parse_ident()?;
-                self.expect(&Token::LParen)?;
-                let argument = self.parse_ident()?;
-                self.expect(&Token::RParen)?;
-                self.expect(&Token::RBracket)?;
-                if attribute != "repr" || argument != "C" {
-                    self.sink.emit(
-                        Diagnostic::error("only `#[repr(C)]` is supported on struct declarations")
+                let link_name = if attribute == "link" {
+                    self.expect(&Token::LParen)?;
+                    let name_key = self.parse_ident()?;
+                    self.expect(&Token::Eq)?;
+                    let name = match self.peek().clone() {
+                        Token::StringLit(name) => {
+                            self.advance();
+                            name
+                        }
+                        _ => {
+                            self.sink.emit(
+                                Diagnostic::error("expected a string library name in `#[link]`")
+                                    .with_span(self.current_span(), "expected string literal")
+                                    .with_code("E0101"),
+                            );
+                            return None;
+                        }
+                    };
+                    self.expect(&Token::RParen)?;
+                    if name.is_empty()
+                        || !name.bytes().all(|byte| {
+                            byte.is_ascii_alphanumeric()
+                                || matches!(byte, b'_' | b'.' | b'-' | b'+')
+                        })
+                    {
+                        self.sink.emit(
+                            Diagnostic::error(format!(
+                                "native link library `{name}` must be a plain library name"
+                            ))
+                            .with_span(self.current_span(), "invalid library name")
+                            .with_code("E0101"),
+                        );
+                        return None;
+                    }
+                    if name_key != "name" {
+                        self.sink.emit(
+                            Diagnostic::error("`#[link]` only supports the `name` argument")
+                                .with_span(self.current_span(), "unsupported link argument")
+                                .with_code("E0101"),
+                        );
+                        return None;
+                    }
+                    Some(name)
+                } else {
+                    self.expect(&Token::LParen)?;
+                    let argument = self.parse_ident()?;
+                    self.expect(&Token::RParen)?;
+                    if attribute != "repr" || argument != "C" {
+                        self.sink.emit(
+                            Diagnostic::error(
+                                "only `#[repr(C)]` and `#[link(name = \"...\")]` are supported",
+                            )
                             .with_span(self.current_span(), "unsupported attribute")
                             .with_code("E0101"),
-                    );
-                    return None;
-                }
+                        );
+                        return None;
+                    }
+                    None
+                };
+                self.expect(&Token::RBracket)?;
                 self.skip_newlines();
                 let mut item = self.parse_top_decl()?;
-                if !mark_repr_c(&mut item) {
+                if let Some(link_name) = link_name {
+                    if !mark_native_link(&mut item, link_name) {
+                        self.sink.emit(
+                            Diagnostic::error(
+                                "`#[link(name = \"...\")]` can only be applied to an imported `extern \"C\" fn`",
+                            )
+                            .with_span(self.current_span(), "not an imported function")
+                            .with_code("E0101"),
+                        );
+                        return None;
+                    }
+                } else if !mark_repr_c(&mut item) {
                     self.sink.emit(
                         Diagnostic::error("`#[repr(C)]` can only be applied to a struct")
                             .with_span(self.current_span(), "not a struct declaration")
@@ -381,6 +440,7 @@ impl<'a> Parser<'a> {
             Token::Trait => Some(Item::Trait(self.parse_trait_decl()?)),
             Token::Impl => Some(Item::Impl(self.parse_impl_block()?)),
             Token::Const => Some(Item::Const(self.parse_const_decl()?)),
+            Token::Static => Some(Item::Static(self.parse_static_decl()?)),
             Token::Mod => Some(Item::Mod(self.parse_mod_decl()?)),
             // Doc/mod-doc comments: attach to next item (skip for now).
             Token::DocComment(_) | Token::ModDocComment(_) => {
@@ -516,6 +576,7 @@ impl<'a> Parser<'a> {
             body,
             span: Span { start, end },
             extern_abi: None,
+            link_name: None,
             is_c_abi_export: false,
             is_managed: false,
         })
@@ -587,6 +648,7 @@ impl<'a> Parser<'a> {
             body,
             span: Span { start, end },
             extern_abi: (!is_c_abi_export).then_some(abi),
+            link_name: None,
             is_c_abi_export,
             is_managed: false,
         })
@@ -682,6 +744,31 @@ impl<'a> Parser<'a> {
             name,
             ty,
             value,
+            span: Span { start, end },
+        })
+    }
+
+    fn parse_static_decl(&mut self) -> Option<StaticDecl> {
+        let start = self.current_span().start;
+        self.expect(&Token::Static)?;
+        let mutable = if matches!(self.peek(), Token::Ident(name) if name == "mut") {
+            self.advance();
+            true
+        } else {
+            false
+        };
+        let name = self.parse_ident()?;
+        self.expect(&Token::Colon)?;
+        let ty = self.parse_type_expr()?;
+        self.expect(&Token::Eq)?;
+        let value = self.parse_expr()?;
+        let end = self.current_span().start;
+        self.skip_newlines();
+        Some(StaticDecl {
+            name,
+            ty,
+            value,
+            mutable,
             span: Span { start, end },
         })
     }
@@ -1247,6 +1334,17 @@ impl<'a> Parser<'a> {
                 self.skip_newlines();
                 Some(Stmt::Continue(span))
             }
+            Token::Defer => {
+                let start = self.current_span().start;
+                self.advance();
+                let value = self.parse_expr()?;
+                let end = self.current_span().start;
+                self.skip_newlines();
+                Some(Stmt::Defer(DeferStmt {
+                    value,
+                    span: Span { start, end },
+                }))
+            }
             Token::If => self.parse_if_stmt().map(Stmt::If),
             Token::While => self.parse_while_stmt().map(Stmt::While),
             Token::Loop => self.parse_loop_stmt().map(Stmt::Loop),
@@ -1349,6 +1447,7 @@ impl<'a> Parser<'a> {
                 body: FunctionBody::Block(body),
                 span: Span { start, end },
                 extern_abi: None,
+                link_name: None,
                 is_c_abi_export: false,
                 is_managed: false,
             };
@@ -1445,6 +1544,7 @@ impl<'a> Parser<'a> {
             body: FunctionBody::Block(body),
             span: Span { start, end },
             extern_abi: None,
+            link_name: None,
             is_c_abi_export: false,
             is_managed: false,
         };
@@ -2744,9 +2844,35 @@ impl<'a> Parser<'a> {
                 ))
             }
             Token::LBracket => {
-                // `[T]` — collection type
+                // `[T]` or `[T; N]`
                 self.advance();
                 let inner = self.parse_type_expr()?;
+                if self.eat(&Token::Semi) {
+                    let len = match self.peek().clone() {
+                        Token::IntLit(value) => {
+                            self.advance();
+                            usize::try_from(value).ok()
+                        }
+                        _ => None,
+                    };
+                    let len = match len {
+                        Some(len) => len,
+                        None => {
+                            self.sink.emit(
+                                Diagnostic::error("fixed array length must be a non-negative integer literal")
+                                    .with_span(self.current_span(), "invalid fixed array length")
+                                    .with_code("E0101"),
+                            );
+                            0
+                        }
+                    };
+                    self.expect(&Token::RBracket);
+                    return Some(TypeExpr::FixedArray(
+                        Box::new(inner),
+                        len,
+                        Span { start, end: self.current_span().start },
+                    ));
+                }
                 let end = self.current_span().end;
                 self.expect(&Token::RBracket);
                 Some(TypeExpr::Collection(Box::new(inner), Span { start, end }))
@@ -2908,6 +3034,21 @@ fn mark_repr_c(item: &mut Item) -> bool {
             true
         }
         Item::Export(inner) => mark_repr_c(inner),
+        _ => false,
+    }
+}
+
+fn mark_native_link(item: &mut Item, link_name: String) -> bool {
+    match item {
+        Item::Function(function) if function.extern_abi.is_some() => {
+            if function.link_name.is_some() {
+                false
+            } else {
+                function.link_name = Some(link_name);
+                true
+            }
+        }
+        Item::Export(inner) => mark_native_link(inner, link_name),
         _ => false,
     }
 }

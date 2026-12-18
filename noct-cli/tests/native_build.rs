@@ -70,6 +70,62 @@ fn native_list_lowering() {
 }
 
 #[test]
+fn managed_arc_lifetime_runs_on_available_native_backends() {
+    let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("workspace root")
+        .to_path_buf();
+    let fixture = workspace
+        .join("tests")
+        .join("fixtures")
+        .join("managed_arc_lifetime.nv");
+    let clang_available = Command::new("clang")
+        .arg("--version")
+        .output()
+        .is_ok_and(|output| output.status.success());
+
+    for backend in ["cranelift", "llvm"] {
+        if backend == "llvm" && !clang_available {
+            eprintln!("skipping LLVM native ARC regression: clang is unavailable");
+            continue;
+        }
+        let id = COUNTER.fetch_add(1, Ordering::SeqCst);
+        let executable = workspace.join("target").join(format!(
+            "managed-arc-lifetime-{}-{id}{}",
+            std::process::id(),
+            std::env::consts::EXE_SUFFIX
+        ));
+        let build = run_with_timeout({
+            let mut command = Command::new(noct_bin());
+            command
+                .args(["build", "--backend", backend])
+                .arg(&fixture)
+                .arg("-o")
+                .arg(&executable);
+            command
+        });
+        if !build.status.success() {
+            let _ = std::fs::remove_file(&executable);
+        }
+        assert!(
+            build.status.success(),
+            "[{backend}] managed ARC build failed:\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&build.stdout),
+            String::from_utf8_lossy(&build.stderr)
+        );
+        let run = run_with_timeout(Command::new(&executable));
+        let _ = std::fs::remove_file(&executable);
+        assert_eq!(
+            run.status.code(),
+            Some(0),
+            "[{backend}] managed ARC program failed:\n{}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        assert_eq!(run.stdout, b"managed-lifetime-ok\n");
+    }
+}
+
+#[test]
 fn default_object_output_uses_the_managed_artifact_tree() {
     let id = COUNTER.fetch_add(1, Ordering::SeqCst);
     let dir = std::env::temp_dir().join(format!(
@@ -793,6 +849,75 @@ fn native_c_ffi_strlen_round_trip() {
         "10",
         "[native_ffi_strlen] stdout"
     );
+}
+
+#[test]
+fn native_build_links_library_declared_by_source_attribute() {
+    #[cfg(target_os = "windows")]
+    let (source, expected): (&str, Option<&str>) = (
+        "#[link(name = \"kernel32\")]\nextern \"C\" fn GetCurrentProcessId() -> UInt32\n\nfn main():\n    unsafe:\n        print(\"{GetCurrentProcessId()}\")\n",
+        None,
+    );
+    #[cfg(not(target_os = "windows"))]
+    let (source, expected): (&str, Option<&str>) = (
+        "#[link(name = \"m\")]\nextern \"C\" fn fabs(value: Float) -> Float\n\nfn main():\n    unsafe:\n        print(\"{fabs(-3.5)}\")\n",
+        Some("3.5"),
+    );
+    let out = build_and_run("native_link_attribute", source);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "[native_link_attribute] exit: {:?}; stderr: {}",
+        out.status.code(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    if let Some(expected) = expected {
+        assert_eq!(stdout, expected, "[native_link_attribute] stdout");
+    } else {
+        assert!(
+            stdout
+                .trim()
+                .parse::<u32>()
+                .map(|pid| pid > 0)
+                .unwrap_or(false),
+            "[native_link_attribute] expected a process ID, found {stdout:?}"
+        );
+    }
+}
+
+#[test]
+fn native_link_attributes_are_not_dropped_by_object_or_wasm_emission() {
+    let (source, _) = write_case(
+        "native_link_attribute_artifacts",
+        "#[link(name = \"m\")]\nextern \"C\" fn fabs(value: Float) -> Float\n\nfn main():\n    unsafe:\n        print(\"{fabs(-3.5)}\")\n",
+    );
+    for (flag, extension) in [("--emit-object=", "o"), ("--emit-wasm=", "wasm")] {
+        let output_path = source.with_extension(extension);
+        let output = run_with_timeout({
+            let mut command = Command::new(noct_bin());
+            command
+                .arg("build")
+                .arg(&source)
+                .arg(format!("{flag}{}", output_path.display()));
+            command
+        });
+        assert!(
+            !output.status.success(),
+            "link metadata must not be silently lost for {flag}"
+        );
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .contains("source `#[link]` attributes require a final native executable link"),
+            "unexpected diagnostic for {flag}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            !output_path.exists(),
+            "unsupported output should not leave a partial artifact"
+        );
+    }
+    let _ = std::fs::remove_dir_all(source.parent().expect("test source directory"));
 }
 
 // ── Step 2: control-flow build-and-run, mirroring differential.rs's

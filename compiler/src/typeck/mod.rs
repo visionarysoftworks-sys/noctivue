@@ -28,8 +28,8 @@ use crate::ast::{
 use crate::diagnostics::{Diagnostic, DiagnosticSink, Span};
 use crate::hir;
 use crate::hir::items::{
-    Const, Enum, Function, Module, Struct, Trait, TypedArm, TypedExpr, TypedExprKind, TypedInterpPart,
-    TypedLit, TypedPattern, TypedStmt, TypedStmtKind,
+    Const, Enum, Function, Module, Static, Struct, Trait, TypedArm, TypedExpr, TypedExprKind,
+    TypedInterpPart, TypedLit, TypedPattern, TypedStmt, TypedStmtKind,
 };
 use crate::hir::types::{Mode, Ty};
 
@@ -55,6 +55,11 @@ struct TypeChecker<'s> {
     type_defs: HashMap<String, TypeDef>,
     /// Maps trait names to their method signatures.
     trait_defs: HashMap<String, Vec<(String, (Vec<Ty>, Ty))>>,
+    /// Methods with a concrete trait implementation, lowered to direct
+    /// function symbols for statically resolved method calls.
+    trait_impl_methods: Vec<TraitMethodImpl>,
+    /// The concrete receiver currently being checked inside a trait impl.
+    current_self_ty: Option<Ty>,
     /// Maps top-level function names to their signature `Ty::Fn(params, ret)`.
     fn_sigs: HashMap<String, (Vec<Ty>, Ty)>,
     /// Maps top-level constants to their resolved types.
@@ -77,6 +82,51 @@ struct TypeChecker<'s> {
 enum TypeDef {
     Struct(Vec<(String, Ty)>),
     Enum(Vec<(String, Vec<Ty>)>),
+}
+
+#[derive(Clone)]
+struct TraitMethodImpl {
+    trait_name: String,
+    receiver_ty: Ty,
+    method_name: String,
+    function_name: String,
+    params: Vec<Ty>,
+    return_ty: Ty,
+}
+
+fn substitute_trait_self(ty: &Ty, receiver_ty: &Ty) -> Ty {
+    match ty {
+        Ty::Named(name, _) if name == "Self" => receiver_ty.clone(),
+        Ty::Named(name, args) => Ty::Named(
+            name.clone(),
+            args.iter()
+                .map(|arg| substitute_trait_self(arg, receiver_ty))
+                .collect(),
+        ),
+        Ty::Pointer(inner, is_mut) => {
+            Ty::Pointer(Box::new(substitute_trait_self(inner, receiver_ty)), *is_mut)
+        }
+        Ty::Option(inner) => Ty::Option(Box::new(substitute_trait_self(inner, receiver_ty))),
+        Ty::Result(ok, err) => Ty::Result(
+            Box::new(substitute_trait_self(ok, receiver_ty)),
+            Box::new(substitute_trait_self(err, receiver_ty)),
+        ),
+        Ty::List(inner) => Ty::List(Box::new(substitute_trait_self(inner, receiver_ty))),
+        Ty::Tuple(items) => Ty::Tuple(
+            items
+                .iter()
+                .map(|item| substitute_trait_self(item, receiver_ty))
+                .collect(),
+        ),
+        Ty::Fn(params, ret) => Ty::Fn(
+            params
+                .iter()
+                .map(|param| substitute_trait_self(param, receiver_ty))
+                .collect(),
+            Box::new(substitute_trait_self(ret, receiver_ty)),
+        ),
+        primitive => primitive.clone(),
+    }
 }
 
 fn is_c_abi_type(ty: &Ty, allow_unit: bool) -> bool {
@@ -264,6 +314,8 @@ impl<'s> TypeChecker<'s> {
             sink,
             type_defs: HashMap::new(),
             trait_defs: HashMap::new(),
+            trait_impl_methods: Vec::new(),
+            current_self_ty: None,
             fn_sigs: HashMap::new(),
             const_types: HashMap::new(),
             enum_variants: HashMap::new(),
@@ -689,11 +741,23 @@ impl<'s> TypeChecker<'s> {
     // ── Program ───────────────────────────────────────────────────────────────
 
     fn check_program(&mut self, program: Program) -> Module {
+        let mut native_link_libraries = Vec::new();
+        for item in &program.items {
+            if let Item::Function(function) = unwrap_export_ref(item) {
+                if let Some(library) = &function.link_name {
+                    if !native_link_libraries.contains(library) {
+                        native_link_libraries.push(library.clone());
+                    }
+                }
+            }
+        }
+
         // Pass 1: collect all type definitions so forward references work.
         let mut structs: Vec<Struct> = Vec::new();
         let mut enums: Vec<Enum> = Vec::new();
         let mut traits: Vec<Trait> = Vec::new();
         let mut constants: Vec<Const> = Vec::new();
+        let mut statics: Vec<Static> = Vec::new();
 
         for item in &program.items {
             match item {
@@ -767,6 +831,17 @@ impl<'s> TypeChecker<'s> {
                         value,
                     });
                 }
+                Item::Static(s) => {
+                    let ty = self.lower_ty(&s.ty);
+                    let mut env = LocalEnv::new(&[], &Ty::Unit);
+                    let value = self.infer_expr(&s.value, &mut env);
+                    statics.push(Static {
+                        name: s.name.clone(),
+                        ty,
+                        value,
+                        mutable: s.mutable,
+                    });
+                }
                 Item::Mod(_) => {
                     // For M0, modules are passed through without type-checking their contents.
                     // A full implementation would recursively type-check nested items.
@@ -825,6 +900,79 @@ impl<'s> TypeChecker<'s> {
             }
         }
 
+        let mut trait_impl_functions = Vec::new();
+        let mut method_index = 0usize;
+        for item in &program.items {
+            let Item::Impl(impl_block) = item else {
+                continue;
+            };
+            let Some(TypeExpr::Named(trait_name, _, _)) = &impl_block.for_trait else {
+                continue;
+            };
+            let Some(trait_methods) = self.trait_defs.get(trait_name).cloned() else {
+                continue;
+            };
+            let receiver_ty = self.lower_ty(&impl_block.ty);
+            let old_self_ty = self.current_self_ty.replace(receiver_ty.clone());
+            for method in &impl_block.methods {
+                let Some((_, (trait_params, trait_return_ty))) = trait_methods
+                    .iter()
+                    .find(|(name, _)| name == &method.name)
+                else {
+                    continue;
+                };
+                let function_name = loop {
+                    let candidate =
+                        format!("__noct_trait_method_{method_index}_{}", method.name);
+                    method_index += 1;
+                    if !self.fn_sigs.contains_key(&candidate) {
+                        break candidate;
+                    }
+                };
+                let method_params: Vec<Ty> = method
+                    .params
+                    .iter()
+                    .map(|param| self.lower_ty(&param.ty))
+                    .collect();
+                let method_return_ty = method
+                    .return_ty
+                    .as_ref()
+                    .map(|ty| self.lower_ty(ty))
+                    .unwrap_or(Ty::Unit);
+                let mut lowered_params = vec![receiver_ty.clone()];
+                lowered_params.extend(method_params);
+                self.fn_sigs.insert(
+                    function_name.clone(),
+                    (lowered_params, method_return_ty),
+                );
+
+                let mut typed_method = method.clone();
+                typed_method.name = function_name.clone();
+                typed_method.params.insert(
+                    0,
+                    ast::Param {
+                        name: "self".to_string(),
+                        ty: impl_block.ty.clone(),
+                        default: None,
+                        span: impl_block.ty.span(),
+                    },
+                );
+                trait_impl_functions.push((typed_method, receiver_ty.clone()));
+                self.trait_impl_methods.push(TraitMethodImpl {
+                    trait_name: trait_name.clone(),
+                    receiver_ty: receiver_ty.clone(),
+                    method_name: method.name.clone(),
+                    function_name,
+                    params: trait_params
+                        .iter()
+                        .map(|ty| substitute_trait_self(ty, &receiver_ty))
+                        .collect(),
+                    return_ty: substitute_trait_self(trait_return_ty, &receiver_ty),
+                });
+            }
+            self.current_self_ty = old_self_ty;
+        }
+
         // Pass 3: type-check each function body.
         let mut functions: Vec<Function> = Vec::new();
         for item in program.items {
@@ -854,6 +1002,7 @@ impl<'s> TypeChecker<'s> {
                     body: FunctionBody::Block(t.body.clone()),
                     span: t.span.clone(),
                     extern_abi: None,
+                    link_name: None,
                     is_c_abi_export: false,
                     is_managed: false,
                 };
@@ -871,6 +1020,7 @@ impl<'s> TypeChecker<'s> {
                         body: FunctionBody::Block(decl.body.clone()),
                         span: decl.span.clone(),
                         extern_abi: None,
+                        link_name: None,
                         is_c_abi_export: false,
                         is_managed: decl.is_managed,
                     };
@@ -880,13 +1030,22 @@ impl<'s> TypeChecker<'s> {
                 }
             }
         }
+        for (method, receiver_ty) in trait_impl_functions {
+            let old_self_ty = self.current_self_ty.replace(receiver_ty);
+            if let Some(function) = self.check_function(method, false, Mode::Native) {
+                functions.push(function);
+            }
+            self.current_self_ty = old_self_ty;
+        }
 
         Module {
             structs,
             enums,
             traits,
             constants,
+            statics,
             functions,
+            native_link_libraries,
         }
     }
 
@@ -998,16 +1157,16 @@ impl<'s> TypeChecker<'s> {
     }
 
     fn verify_impl_block(&mut self, impl_block: &ast::ImplBlock) {
-        // Check if this is a trait impl (has for_trait)
         if let Some(trait_ty) = &impl_block.for_trait {
             if let TypeExpr::Named(trait_name, _, _) = trait_ty {
-                if let Some(trait_methods) = self.trait_defs.get(trait_name) {
-                    // Verify all trait methods are implemented with matching signatures
+                let receiver_ty = self.lower_ty(&impl_block.ty);
+                let old_self_ty = self.current_self_ty.replace(receiver_ty.clone());
+                if let Some(trait_methods) = self.trait_defs.get(trait_name).cloned() {
                     for (trait_method_name, (trait_params, trait_ret)) in trait_methods {
                         let found = impl_block
                             .methods
                             .iter()
-                            .find(|m| m.name == *trait_method_name);
+                            .find(|method| method.name == trait_method_name);
                         match found {
                             Some(impl_method) => {
                                 let impl_params: Vec<Ty> = impl_method
@@ -1019,7 +1178,12 @@ impl<'s> TypeChecker<'s> {
                                     Some(t) => self.lower_ty(t),
                                     None => Ty::Unit,
                                 };
-                                if impl_params != *trait_params || impl_ret != *trait_ret {
+                                let expected_params: Vec<Ty> = trait_params
+                                    .iter()
+                                    .map(|ty| substitute_trait_self(ty, &receiver_ty))
+                                    .collect();
+                                let expected_ret = substitute_trait_self(&trait_ret, &receiver_ty);
+                                if impl_params != expected_params || impl_ret != expected_ret {
                                     self.sink.emit(
                                         Diagnostic::error(format!(
                                             "method `{}` signature mismatch in impl of trait `{}`",
@@ -1049,6 +1213,7 @@ impl<'s> TypeChecker<'s> {
                             .with_code("E0301"),
                     );
                 }
+                self.current_self_ty = old_self_ty;
             }
         }
         // Inherent impl blocks (no for_trait) are allowed without verification for now
@@ -1059,6 +1224,12 @@ impl<'s> TypeChecker<'s> {
     fn lower_ty(&self, ty: &TypeExpr) -> Ty {
         match ty {
             TypeExpr::Named(name, args, _) => {
+                if name == "Self" && args.is_empty() {
+                    return self
+                        .current_self_ty
+                        .clone()
+                        .unwrap_or_else(|| Ty::Named("Self".to_string(), Vec::new()));
+                }
                 let lowered_args: Vec<Ty> = args.iter().map(|a| self.lower_ty(a)).collect();
                 match name.as_str() {
                     "Int" | "Int64" | "Int128" => Ty::Int,
@@ -1092,6 +1263,9 @@ impl<'s> TypeChecker<'s> {
                 Ty::Tuple(elems.iter().map(|e| self.lower_ty(e)).collect())
             }
             TypeExpr::Collection(inner, _) => Ty::List(Box::new(self.lower_ty(inner))),
+            TypeExpr::FixedArray(inner, len, _) => {
+                Ty::FixedArray(Box::new(self.lower_ty(inner)), *len)
+            }
             TypeExpr::Function(params, ret, _) => {
                 let param_tys: Vec<Ty> = params.iter().map(|p| self.lower_ty(p)).collect();
                 Ty::Fn(param_tys, Box::new(self.lower_ty(ret)))
@@ -1262,6 +1436,11 @@ impl<'s> TypeChecker<'s> {
                 let bind_ty = if let Some(ann) = &ls.ty {
                     let ann_ty = self.lower_ty(ann);
                     coerce_numeric_literal(&mut value_expr, &ann_ty);
+                    if let (Ty::FixedArray(inner, _len), Ty::List(list_inner)) = (&ann_ty, &value_expr.ty) {
+                        if inner.compatible_with(list_inner) {
+                            value_expr.ty = ann_ty.clone();
+                        }
+                    }
                     if !value_expr.ty.compatible_with(&ann_ty) {
                         self.emit_mismatch(&ann_ty, &value_expr.ty, &ls.span, "let binding");
                     }
@@ -1287,6 +1466,11 @@ impl<'s> TypeChecker<'s> {
                 let bind_ty = if let Some(ann) = &vs.ty {
                     let ann_ty = self.lower_ty(ann);
                     coerce_numeric_literal(&mut value_expr, &ann_ty);
+                    if let (Ty::FixedArray(inner, _len), Ty::List(list_inner)) = (&ann_ty, &value_expr.ty) {
+                        if inner.compatible_with(list_inner) {
+                            value_expr.ty = ann_ty.clone();
+                        }
+                    }
                     if !value_expr.ty.compatible_with(&ann_ty) {
                         self.emit_mismatch(&ann_ty, &value_expr.ty, &vs.span, "var binding");
                     }
@@ -1625,6 +1809,7 @@ impl<'s> TypeChecker<'s> {
                     body: FunctionBody::Block(t.body.clone()),
                     span: t.span.clone(),
                     extern_abi: None,
+                    link_name: None,
                     is_c_abi_export: false,
                     is_managed: false,
                 };
@@ -1640,6 +1825,15 @@ impl<'s> TypeChecker<'s> {
                 self.type_defs
                     .insert(hir_s.name.clone(), TypeDef::Struct(hir_s.fields.clone()));
                 None
+            }
+
+            Stmt::Defer(ds) => {
+                let value = self.infer_expr(&ds.value, env);
+                Some(TypedStmt {
+                    ty: Ty::Unit,
+                    kind: TypedStmtKind::Defer(value),
+                    span: ds.span.clone(),
+                })
             }
 
             // ── break / continue ─────────────────────────────────────────
@@ -1955,6 +2149,7 @@ impl<'s> TypeChecker<'s> {
                 let idx = self.infer_expr(&ie.index, env);
                 let elem_ty = match &obj.ty {
                     Ty::List(inner) => *inner.clone(),
+                    Ty::FixedArray(inner, _) => *inner.clone(),
                     Ty::String => Ty::Char,
                     Ty::Tuple(elements) => match &*ie.index {
                         Expr::Literal(Literal::Int(i), _) => usize::try_from(*i)
@@ -2083,6 +2278,14 @@ impl<'s> TypeChecker<'s> {
                     (Ty::Pointer(_, _), Ty::Pointer(_, _)) => compatible_pointer_cast,
                     (Ty::Pointer(_, _), ty) if ty.is_integer() => true,
                     (ty, Ty::Pointer(_, _)) if ty.is_integer() => true,
+                    (source, target)
+                        if (source.is_integer() || source.is_float())
+                            && (target.is_integer() || target.is_float()) =>
+                    {
+                        true
+                    }
+                    (Ty::Char, target) if target.is_integer() => true,
+                    (source, Ty::Char) if source.is_integer() => true,
                     _ => false,
                 };
                 if !valid {
@@ -2333,15 +2536,17 @@ impl<'s> TypeChecker<'s> {
             (Ty::Named(name, args), actual)
                 if args.is_empty() && !matches!(actual, Ty::Unknown | Ty::Error) =>
             {
-                bindings.entry(name.clone()).or_insert_with(|| actual.clone());
+                bindings
+                    .entry(name.clone())
+                    .or_insert_with(|| actual.clone());
             }
-            (Ty::List(expected), Ty::List(actual))
-            | (Ty::Option(expected), Ty::Option(actual)) => {
+            (Ty::List(expected), Ty::List(actual)) | (Ty::Option(expected), Ty::Option(actual)) => {
                 Self::bind_generic_type(bindings, expected, actual);
             }
-            (Ty::Pointer(expected, expected_mut), Ty::Pointer(actual, _))
-                if *expected_mut =>
-            {
+            (Ty::FixedArray(expected, _), Ty::FixedArray(actual, _)) => {
+                Self::bind_generic_type(bindings, expected, actual);
+            }
+            (Ty::Pointer(expected, expected_mut), Ty::Pointer(actual, _)) if *expected_mut => {
                 Self::bind_generic_type(bindings, expected, actual);
             }
             (Ty::Pointer(expected, _), Ty::Pointer(actual, _)) => {
@@ -2369,12 +2574,15 @@ impl<'s> TypeChecker<'s> {
             }
             Ty::Named(name, args) => Ty::Named(
                 name.clone(),
-                args
-                    .iter()
+                args.iter()
                     .map(|arg| Self::substitute_generic_type(arg, bindings))
                     .collect(),
             ),
             Ty::List(inner) => Ty::List(Box::new(Self::substitute_generic_type(inner, bindings))),
+            Ty::FixedArray(inner, len) => Ty::FixedArray(
+                Box::new(Self::substitute_generic_type(inner, bindings)),
+                *len,
+            ),
             Ty::Option(inner) => {
                 Ty::Option(Box::new(Self::substitute_generic_type(inner, bindings)))
             }
@@ -2404,6 +2612,12 @@ impl<'s> TypeChecker<'s> {
     }
 
     fn infer_call(&mut self, call: &ast::CallExpr, env: &mut LocalEnv) -> TypedExpr {
+        if let Expr::Member(member) = call.callee.as_ref() {
+            if let Some(method_call) = self.infer_trait_method_call(call, member, env) {
+                return method_call;
+            }
+        }
+
         if let Expr::Ident(name, _) = call.callee.as_ref() {
             if matches!(name.as_str(), "sizeof" | "alignof") {
                 if call.args.len() != 1 {
@@ -2674,6 +2888,140 @@ impl<'s> TypeChecker<'s> {
         }
     }
 
+    fn infer_trait_method_call(
+        &mut self,
+        call: &ast::CallExpr,
+        member: &ast::MemberExpr,
+        env: &mut LocalEnv,
+    ) -> Option<TypedExpr> {
+        let is_trait_method = self
+            .trait_defs
+            .values()
+            .any(|methods| methods.iter().any(|(name, _)| name == &member.field));
+        if !is_trait_method {
+            return None;
+        }
+
+        let receiver = self.infer_expr(&member.object, env);
+        if receiver.ty.is_error() {
+            return Some(TypedExpr {
+                ty: Ty::Error,
+                kind: TypedExprKind::Ident(member.field.clone()),
+                span: call.span.clone(),
+            });
+        }
+        let candidates: Vec<TraitMethodImpl> = self
+            .trait_impl_methods
+            .iter()
+            .filter(|implementation| {
+                implementation.method_name == member.field
+                    && {
+                        let mut bindings = HashMap::new();
+                        Self::bind_generic_type(
+                            &mut bindings,
+                            &implementation.receiver_ty,
+                            &receiver.ty,
+                        );
+                        let bound_receiver =
+                            Self::substitute_generic_type(&implementation.receiver_ty, &bindings);
+                        bound_receiver.compatible_with(&receiver.ty)
+                    }
+            })
+            .cloned()
+            .collect();
+        if candidates.is_empty() {
+            return None;
+        }
+        if candidates.len() > 1 {
+            let traits = candidates
+                .iter()
+                .map(|candidate| candidate.trait_name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            self.sink.emit(
+                Diagnostic::error(format!(
+                    "trait method `{}` is ambiguous for `{}` (implemented by {traits})",
+                    member.field, receiver.ty
+                ))
+                .with_span(member.span.clone(), "ambiguous trait method")
+                .with_code("E0304"),
+            );
+            return Some(TypedExpr {
+                ty: Ty::Error,
+                kind: TypedExprKind::Ident(member.field.clone()),
+                span: call.span.clone(),
+            });
+        }
+
+        let implementation = &candidates[0];
+        let mut bindings = HashMap::new();
+        Self::bind_generic_type(&mut bindings, &implementation.receiver_ty, &receiver.ty);
+        let implementation_params = implementation
+            .params
+            .iter()
+            .map(|ty| Self::substitute_generic_type(ty, &bindings))
+            .collect::<Vec<_>>();
+        let implementation_return =
+            Self::substitute_generic_type(&implementation.return_ty, &bindings);
+        let mut explicit_args: Vec<TypedExpr> = call
+            .args
+            .iter()
+            .map(|arg| self.infer_expr(&arg.value, env))
+            .collect();
+        if explicit_args.len() != implementation_params.len() {
+            self.sink.emit(
+                Diagnostic::error(format!(
+                    "trait method `{}` expects {} argument(s), found {}",
+                    member.field,
+                    implementation_params.len(),
+                    explicit_args.len()
+                ))
+                .with_span(call.span.clone(), "incorrect trait method argument count")
+                .with_code("E0200"),
+            );
+        } else {
+            for (index, (arg, expected)) in explicit_args
+                .iter_mut()
+                .zip(&implementation_params)
+                .enumerate()
+            {
+                coerce_numeric_literal(arg, expected);
+                if !arg.ty.compatible_with(expected) {
+                    self.sink.emit(
+                        Diagnostic::error(format!(
+                            "argument {} type mismatch for trait method `{}`: expected `{}`, found `{}`",
+                            index + 1,
+                            member.field,
+                            expected,
+                            arg.ty
+                        ))
+                        .with_span(arg.span.clone(), "here")
+                        .with_code("E0200")
+                        .with_types(expected.to_string(), arg.ty.to_string()),
+                    );
+                }
+            }
+        }
+
+        let mut args = Vec::with_capacity(explicit_args.len() + 1);
+        args.push(receiver.clone());
+        args.extend(explicit_args);
+        let mut param_tys = vec![receiver.ty.clone()];
+        param_tys.extend(implementation_params.iter().cloned());
+        Some(TypedExpr {
+            ty: implementation_return.clone(),
+            kind: TypedExprKind::Call {
+                callee: Box::new(TypedExpr {
+                    ty: Ty::Fn(param_tys, Box::new(implementation_return.clone())),
+                    kind: TypedExprKind::Ident(implementation.function_name.clone()),
+                    span: member.span.clone(),
+                }),
+                args,
+            },
+            span: call.span.clone(),
+        })
+    }
+
     // ── Binary op inference ───────────────────────────────────────────────────
 
     /// The payload type `T` of a managed wrapper: `Arc<T>` -> `T`,
@@ -2754,6 +3102,8 @@ impl<'s> TypeChecker<'s> {
             BinOp::Add => {
                 if left.ty == Ty::String && right.ty == Ty::String {
                     Ty::String
+                } else if matches!(left.ty, Ty::Pointer(_, _)) && right.ty.is_integer() {
+                    left.ty.clone()
                 } else if !left.ty.compatible_with(&right.ty) {
                     self.emit_mismatch(&left.ty, &right.ty, &bo.span, "binary operands");
                     left.ty.clone()
@@ -2777,6 +3127,17 @@ impl<'s> TypeChecker<'s> {
                 }
             }
             BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
+                if matches!(&bo.op, BinOp::Sub)
+                    && matches!(left.ty, Ty::Pointer(_, _))
+                    && right.ty.is_integer()
+                {
+                    left.ty.clone()
+                } else if matches!(&bo.op, BinOp::Sub)
+                    && matches!(left.ty, Ty::Pointer(_, _))
+                    && matches!(right.ty, Ty::Pointer(_, _))
+                {
+                    Ty::Int
+                } else {
                 if !left.ty.compatible_with(&right.ty) {
                     self.emit_mismatch(&left.ty, &right.ty, &bo.span, "binary operands");
                 }
@@ -2798,13 +3159,10 @@ impl<'s> TypeChecker<'s> {
                         // Non-numeric — emit but recover with left type.
                         left.ty.clone()
                     }
+                    }
                 }
             }
-            BinOp::BitAnd
-            | BinOp::BitOr
-            | BinOp::BitXor
-            | BinOp::Shl
-            | BinOp::Shr => {
+            BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shl | BinOp::Shr => {
                 if !left.ty.is_integer() && !matches!(left.ty, Ty::Unknown | Ty::Error) {
                     self.sink.emit(
                         Diagnostic::error(format!(

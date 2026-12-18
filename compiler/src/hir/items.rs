@@ -16,7 +16,10 @@ pub struct Module {
     pub enums: Vec<Enum>,
     pub traits: Vec<Trait>,
     pub constants: Vec<Const>,
+    pub statics: Vec<Static>,
     pub functions: Vec<Function>,
+    /// Native libraries requested by `#[link(name = "...")]` attributes.
+    pub native_link_libraries: Vec<String>,
 }
 
 impl Module {
@@ -26,7 +29,9 @@ impl Module {
             enums: Vec::new(),
             traits: Vec::new(),
             constants: Vec::new(),
+            statics: Vec::new(),
             functions: Vec::new(),
+            native_link_libraries: Vec::new(),
         }
     }
 }
@@ -60,6 +65,14 @@ pub struct Const {
     pub name: String,
     pub ty: Ty,
     pub value: TypedExpr,
+}
+
+#[derive(Debug, Clone)]
+pub struct Static {
+    pub name: String,
+    pub ty: Ty,
+    pub value: TypedExpr,
+    pub mutable: bool,
 }
 
 // ── Functions ─────────────────────────────────────────────────────────────────
@@ -171,6 +184,8 @@ pub enum TypedStmtKind {
     /// loop (the loop's condition re-check / index increment, not its body
     /// start). Like `break`, rejected with `E0205` outside a loop.
     Continue,
+    /// `defer expr` — evaluate in reverse at lexical scope exit.
+    Defer(TypedExpr),
 }
 
 // ── Match arms ────────────────────────────────────────────────────────────────

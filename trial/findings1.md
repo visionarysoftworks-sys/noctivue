@@ -60,10 +60,10 @@ exists and which initiative it blocks.
   backends.
 - **Status:** Cranelift and LLVM lower pointer↔integer casts; focused NIR
   coverage compiles Cranelift and verifies LLVM IR contains `ptrtoint` /
-  `inttoptr`. Integer-width and float numeric NIR casts lower in Cranelift,
-  LLVM, and WASM (backend-level compile regression coverage). The source type
-  checker currently exposes pointer/integer casts only; WASM pointer casts
-  remain unsupported because its value model has no native pointers.
+  `inttoptr`. Integer-width and float numeric casts are type-checked and run
+  in the interpreter and NIR VM; Cranelift, LLVM, and WASM have backend
+  regression coverage. WASM pointer casts remain unsupported because its
+  value model has no native pointers.
 - **Validation limitation:** LLVM native object/executable validation was not
   available because `clang` is not installed in this environment.
 
@@ -113,9 +113,11 @@ exists and which initiative it blocks.
 - **Required work:** `Item::Static` AST node, parser, resolver (global
   scope), typeck (mutability), Cranelift (`.data` section), interpreter
   (global environment slot).
-- **Status:** Not implemented in the current source tree. There is no
-  `Item::Static` AST node or parser, resolver, type-checker, interpreter,
-  or backend support.
+- **Status:** Partially implemented: static declarations are parsed and
+  collected in typed HIR, and the interpreter evaluates top-level static
+  initializers. NIR currently treats static names like constant
+  expressions; native backends do not emit mutable global storage, so
+  native reads/writes do not yet provide static-storage semantics.
 
 ### A9. List append / push (language-level method)
 
@@ -135,11 +137,21 @@ exists and which initiative it blocks.
 ### A10. Declarative native linking (`#[link(name = "...")]`)
 
 - **Blocks:** Runtime
-- **Evidence:** Parser accepts only `#[repr(C)]`.
+- **Evidence (original audit):** The parser accepted only `#[repr(C)]`.
 - **Required work:** Parser attribute expansion, codegen link-argument
   emission, package shim integration.
-- **Status:** Not implemented; native imports exist, but source-level link
-  attributes and linker argument propagation remain missing.
+- **Status:** Implemented for standalone imported `extern "C" fn`
+  declarations: `#[link(name = "...")]` accepts plain library names and
+  flows through type checking into the native build shim's
+  `cargo:rustc-link-lib` directives for final native executable builds.
+  Link attributes on other declarations, path-like names, and additional
+  link metadata are rejected; `--emit-object` and `--emit-wasm` reject these
+  attributes because those outputs do not consume native link metadata.
+- **Validation:** `cargo test -p compiler` and
+  `cargo test -p noct-cli --bin noct` pass. The native
+  `native_build_links_library_declared_by_source_attribute` test passes,
+  exercising a system library import end-to-end. Focused CLI tests verify
+  emitted Cargo directives and reject object/WASM-only outputs.
 
 ### A11. Traits and `impl` method resolution
 
@@ -156,8 +168,14 @@ exists and which initiative it blocks.
   `renderer.nv`. User-defined widgets cannot participate in the
   rendering pipeline.
 - **Status:** Partially implemented: trait and impl declarations are
-  collected and signature-checked; trait method dispatch, vtables, and
-  indirect-call lowering are still missing.
+  collected and signature-checked, and concrete receiver calls now use
+  statically resolved direct calls with the receiver passed as a hidden
+  first argument. Generic impls, trait objects/vtables, and indirect-call
+  lowering remain unsupported; this does not yet enable user-defined
+  widgets in the renderer.
+- **Validation:** `cargo test -p compiler typeck_` passes (30 focused
+  type-checker tests), and the focused `noct-cli` differential test passes
+  for both the interpreter and NIR VM.
 
 ### A12. Closures capturing mutable state
 
@@ -225,10 +243,10 @@ exists and which initiative it blocks.
 - **Evidence:** FINDINGS.md P1 #19.
 - **Required work:** Subsumed by A4 (cast expressions) plus typeck
   rules for Char↔Int conversion.
-- **Status:** Numeric and Char↔Int NIR casts lower in Cranelift, LLVM, and
-  WASM; backend-level regressions cover integer widening, Float32→Float,
-  numeric/float conversion, and Char↔Int. Char cast type-checking and NIR VM
-  conversion support remain unimplemented and are not addressed here.
+- **Status:** Numeric casts and Char↔Int casts are type-checked and run in
+  the interpreter and NIR VM; Cranelift, LLVM, and WASM have backend-level
+  regression coverage. Integer-to-Char conversion traps for values that are
+  not valid Unicode scalar values.
 
 ### A18. Process exit with a code
 
@@ -274,9 +292,19 @@ not yet provide.
   for string headers and aggregate records. The managed-mode ARC
   instructions (`ArcRetain`, `ArcRelease`) exist in NIR but are not
   yet lowered to native code.
-- **Status:** Not implemented. Managed NIR allocation/retain/release
-  instructions are not lowered by the native backend, and the runtime does
-  not export reference-counting helpers; strings and aggregates can leak.
+- **Status:** Partially implemented for machine-word payloads. The runtime
+  allocates ARC headers and exports retain, load, and release helpers;
+  Cranelift and LLVM lower allocation, retain, load, release, and identity
+  operations. A native regression exercises load and shared identity across
+  both available backends. This is not recursive ownership: aggregate
+  fields, strings, and referenced allocations are not retained or freed,
+  and weak/unowned operations remain unsupported natively.
+- **Validation:** `cargo test -p runtime-native` passes, and
+  `cargo test -p compiler --test llvm_smoke
+  lowers_managed_arc_lifetime_operations_on_native_backends` passes.
+  The native-build regression passes on available backends; LLVM native
+  execution is skipped because `clang` is unavailable. LLVM IR assertions
+  cover the ARC helper calls and pointer-payload conversion.
 
 ### B3. `noctivue_rt_string_push` UTF-8 correctness
 
@@ -310,8 +338,12 @@ the Rust or Noctivue layers.
   `paint_window()` with Skia canvas operations. Skia handles GPU
   backend selection (Vulkan, Metal, D3D, OpenGL, CPU fallback)
   internally.
-- **Status:** Not implemented. Skia's native dependency and cross-platform
-  toolchain integration remains a substantial blocker.
+- **Status:** Partially implemented behind the opt-in `skia` feature.
+  `gui_skia` translates core paint commands to a Skia canvas, with a
+  feature-enabled raster test. The adapter is not connected to the live
+  Windows or softbuffer surface/event paths, and GPU surface selection is
+  not integrated; those platform renderers still use GDI/softbuffer.
+- **Validation:** `cargo test -p runtime-native --features skia` passes.
 
 ### C2. Text shaping
 
@@ -325,8 +357,11 @@ the Rust or Noctivue layers.
   shaping pipeline (HarfBuzz-based). The decision between rustybuzz
   and Skia's built-in shaping should be made during C1 integration.
   Using Skia's shaping avoids a redundant dependency.
-- **Status:** Contextual shaping remains unavailable pending the Skia text
-  pipeline decision and integration.
+- **Status:** Skia Paragraph shaping and metrics are available behind the
+  opt-in `skia` feature, including multiline layout coverage. The live
+  platform text renderers are not wired to this shaping path, so
+  international text remains unshaped in the actual GUI.
+- **Validation:** `cargo test -p runtime-native --features skia` passes.
 
 ### C3. Scrolling physics engine
 
@@ -365,8 +400,13 @@ the Rust or Noctivue layers.
   keyed by window ID. Update the `extern "C"` ABI to accept a window
   handle parameter. Update `stdlib/gui/application.nv` to support
   multiple windows.
-- **Status:** Not implemented; native backends still use a single-window
-  state model.
+- **Status:** Not implemented. The Windows backend stores one
+  `WindowState` singleton; drawing, controls, resources, event polling, and
+  teardown APIs have no window handle, and `WM_DESTROY` posts thread-wide
+  `WM_QUIT`. Replacing the singleton with a map alone would still misroute
+  callbacks and could terminate the remaining windows. Multi-window support
+  needs coordinated ABI, callback, and event-loop lifecycle changes across
+  the native backends.
 
 ### C6. Accessibility platform bridges
 
@@ -395,10 +435,21 @@ the Rust or Noctivue layers.
   - CSS generation from `stdlib/gui/design.nv` tokens
   - DOM event → Noctivue `GuiEvent` translation
   - ARIA attributes from `AccessibilityRole`
-- **Status:** Expanded DOM widget/ARIA mappings and design-token support.
-- **Validation:** `cargo test -p noct-cli --test wasm_browser_demo
-  ui_m2_browser_dashboard_renders_and_supports_keyboard_refresh -- --ignored
-  --exact` passes (1 test).
+- **Status:** The browser host translates button `click` events to the
+  existing native event code for `ControlActivated`; the Noctivue callback
+  decodes it through `events.decode_native_event` and applies widget
+  interaction updates. Enter activation is covered end-to-end through the
+  browser's synthesized click. Other DOM event payloads, generic widget-tree
+  rendering, and design-token CSS generation remain incomplete.
+- **Validation:** `target\debug\noct.exe build
+  examples\ui_m2\lib\browser.nv --backend wasm
+  --emit-wasm=target\ui-m2-browser.wasm` passes;
+  `node examples\ui_m2\web\tests\browser.cjs
+  target\ui-m2-browser.wasm` passes; and
+  `node --check examples\ui_m2\web\host.mjs` passes. General text-bearing
+  event exports are limited because the compiler rejects `String`
+  parameters in exported C ABIs; generic application event dispatch
+  callbacks also have an unsupported WASM signature.
 
 ### C8. Sub-pixel coordinate support for animation and scrolling
 
@@ -587,14 +638,15 @@ separate from the broader package/reproducibility step.
   interpreter and NIR VM use SQLite busy timeouts for contention.
 - Finished HTTP connection handles are reaped during long-lived serves,
   preventing the server's handle vector from growing with every request.
-  The repeated 16-client × 128-request, two-cycle HTTP load test passed.
-  A Windows working-set sample during that test started at 7.2 MiB, peaked
-  at 53.4 MiB under load, and ended at 19.0 MiB (1,435 samples at an
-  approximately 50 ms interval). The test also verified the live worker and
-  database connection counters returned to zero. This did not reproduce a
-  monotonic leak or identify an allocation cause; the startup-to-final
-  increase is not enough to distinguish allocator/runtime warm-up from
-  retained memory, so no HTTP-server memory fix was made.
+  A 16-client × 128-request, two-cycle HTTP load test passed (4,096 requests,
+  120.71 seconds). Windows samples showed a 52.29 MiB working-set peak,
+  falling to 23.35 MiB after cycle one and 23.77 MiB after cycle two;
+  private bytes fell from 21.42 MiB to 18.04 MiB between quiet points.
+  Handles settled at 78 and threads at 7/6 after the cycles, and live worker
+  and database connection counters returned to zero. This did not reproduce
+  monotonic growth. Heap tracing was unavailable (WPR access denied and WPA
+  unavailable), so retained allocations remain unconfirmed and no
+  HTTP-server memory fix was made.
 - The `run`/`match` interaction is fixed and covered by an interpreter
   regression.
 

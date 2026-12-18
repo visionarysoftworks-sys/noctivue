@@ -199,6 +199,11 @@ fn item_to_json(item: &Item) -> String {
                 json_string(&type_expr_str(&c.ty))
             )
         }
+        Item::Static(s) => format!(
+            "    {{\"kind\": \"Static\", \"name\": {}, \"ty\": {}}}",
+            json_string(&s.name),
+            json_string(&type_expr_str(&s.ty))
+        ),
         Item::Trait(t) => {
             format!(
                 "    {{\"kind\": \"Trait\", \"name\": {}}}",
@@ -346,6 +351,9 @@ pub(crate) fn type_expr_str(ty: &compiler::ast::TypeExpr) -> String {
         }
         compiler::ast::TypeExpr::Collection(inner, _) => {
             format!("[{}]", type_expr_str(inner))
+        }
+        compiler::ast::TypeExpr::FixedArray(inner, len, _) => {
+            format!("[{}; {}]", type_expr_str(inner), len)
         }
         compiler::ast::TypeExpr::Pointer(inner, is_mut, _) => format!(
             "*{} {}",

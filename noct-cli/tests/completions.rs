@@ -64,6 +64,7 @@ const COMMANDS: &[&str] = &[
     "fmt",
     "lint",
     "add",
+    "fetch",
     "audit",
     "publish",
     "doc",

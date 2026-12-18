@@ -101,6 +101,10 @@ pub(crate) fn clif_type_for_with_pointer(ty: &Ty, pointer_type: ClifType) -> Cli
 #[derive(Debug, Clone, Copy)]
 pub struct RtRefs {
     pub alloc: Option<FuncRef>,
+    pub arc_alloc: Option<FuncRef>,
+    pub arc_retain: Option<FuncRef>,
+    pub arc_load: Option<FuncRef>,
+    pub arc_release: Option<FuncRef>,
     pub list_get: Option<FuncRef>,
     pub string_char_at: Option<FuncRef>,
     pub list_append: Option<FuncRef>,
@@ -133,6 +137,10 @@ impl Default for RtRefs {
     fn default() -> Self {
         Self {
             alloc: None,
+            arc_alloc: None,
+            arc_retain: None,
+            arc_load: None,
+            arc_release: None,
             list_get: None,
             string_char_at: None,
             list_append: None,
@@ -461,6 +469,41 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
         Instr::Move { dst, src } => {
             let s = ctx.get(builder, *src);
             ctx.set(builder, *dst, s);
+        }
+
+        Instr::HeapAlloc { dst, src, .. } => {
+            let Some(source_ty) = ctx.value_types.get(src) else {
+                return false;
+            };
+            let value = ctx.get(builder, *src);
+            let Some(value) = store_as_i64(builder, value, source_ty, ctx.pointer_type) else {
+                return false;
+            };
+            let handle = call_one(builder, ctx.rt.arc_alloc, &[value]);
+            ctx.set(builder, *dst, handle);
+        }
+        Instr::ArcRetain { src } => {
+            let handle = ctx.get(builder, *src);
+            call(builder, ctx.rt.arc_retain, &[handle]);
+        }
+        Instr::ArcLoad { dst, src, .. } => {
+            let handle = ctx.get(builder, *src);
+            let bits = call_one(builder, ctx.rt.arc_load, &[handle]);
+            let Some(ty) = ctx.value_types.get(dst) else {
+                return false;
+            };
+            let Some(value) = load_from_i64(builder, bits, ty, ctx.pointer_type) else {
+                return false;
+            };
+            ctx.set(builder, *dst, value);
+        }
+        Instr::ArcId { dst, src } => {
+            let handle = ctx.get(builder, *src);
+            ctx.set(builder, *dst, handle);
+        }
+        Instr::ArcRelease { src } => {
+            let handle = ctx.get(builder, *src);
+            call(builder, ctx.rt.arc_release, &[handle]);
         }
 
         Instr::LayoutOf { dst, ty, alignment } => {
@@ -1275,7 +1318,7 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
         Instr::EarlyReturn { val } => lower_return(builder, ctx, Some(*val)),
 
         // Everything else belongs to a later step — including the
-        // VM-only host-IO builtins and managed-mode operations:
+        // VM-only host-IO builtins and remaining managed-mode operations:
         // the driver's `is_supported` pre-check rejects them with a
         // clean `UnsupportedInstr` naming the instruction, never a
         // silently-skipped call.
@@ -1307,13 +1350,8 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
         | Instr::Unreachable
         | Instr::ClosureNew { .. }
         | Instr::ClosureCall { .. }
-        | Instr::HeapAlloc { .. }
-        | Instr::ArcRetain { .. }
-        | Instr::ArcRelease { .. }
         | Instr::WeakCreate { .. }
         | Instr::WeakLoad { .. }
-        | Instr::ArcLoad { .. }
-        | Instr::ArcId { .. }
         | Instr::UnownedCreate { .. }
         | Instr::UnownedLoad { .. } => {
             return false; // not this category - caller dispatches to Step 2/3/4

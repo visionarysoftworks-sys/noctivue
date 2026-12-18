@@ -503,12 +503,28 @@ impl ScopeStack {
 
     /// Look up a name — innermost scope first.
     fn get(&self, name: &str) -> Option<&Value> {
+        // Captures are reference-like when address-taking first makes a
+        // binding into a shared pointer cell.  Return the binding normally;
+        // pointer cells are consulted by the mutable read paths below.
         for scope in self.scopes.iter().rev() {
             if let Some(v) = scope.get(name) {
                 return Some(v);
             }
         }
         None
+    }
+
+    fn get_live(&self, name: &str) -> Option<Value> {
+        for index in (0..self.scopes.len()).rev() {
+            if let Some(cell) = self.pointer_cells[index].get(name) {
+                return Some(
+                    cell.lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .clone(),
+                );
+            }
+        }
+        self.get(name).cloned()
     }
 
     /// Set a name in the innermost scope (new binding).
@@ -1223,6 +1239,15 @@ impl Interpreter {
         for f in &module.functions {
             self.functions.insert(f.name.clone(), f.clone());
         }
+        for static_value in &module.statics {
+            if let Ok(value) = self.eval_expr(
+                &static_value.value,
+                &mut ScopeStack::new(self.root_scope.clone()),
+                sink,
+            ) {
+                self.root_scope.insert(static_value.name.clone(), value);
+            }
+        }
         {
             let mut scope = ScopeStack::new(self.root_scope.clone());
             for constant in &module.constants {
@@ -1233,10 +1258,31 @@ impl Interpreter {
                     }
                     Err(error) => {
                         sink.emit(
-                            Diagnostic::error(format!("invalid top-level const `{}`: {error:?}", constant.name))
-                                .with_code("E1002"),
+                            Diagnostic::error(format!(
+                                "invalid top-level const `{}`: {error:?}",
+                                constant.name
+                            ))
+                            .with_code("E1002"),
                         );
                         return 1;
+                    }
+                }
+                for static_value in &module.statics {
+                    match self.eval_expr(&static_value.value, &mut scope, sink) {
+                        Ok(value) => {
+                            self.root_scope.insert(static_value.name.clone(), value.clone());
+                            scope.define(static_value.name.clone(), value);
+                        }
+                        Err(error) => {
+                            sink.emit(
+                                Diagnostic::error(format!(
+                                    "invalid top-level static `{}`: {error:?}",
+                                    static_value.name
+                                ))
+                                .with_code("E1002"),
+                            );
+                            return 1;
+                        }
                     }
                 }
             }
@@ -1291,11 +1337,7 @@ impl Interpreter {
 
     /// Add type-checked declarations without resetting or executing earlier
     /// session state.
-    fn load_session_module(
-        &mut self,
-        module: &hir::Module,
-        sink: &mut DiagnosticSink,
-    ) {
+    fn load_session_module(&mut self, module: &hir::Module, sink: &mut DiagnosticSink) {
         for s in &module.structs {
             self.structs.insert(s.name.clone(), s.clone());
         }
@@ -2055,10 +2097,10 @@ impl Interpreter {
                                 )))
                             })?;
                         compiler::sqlite::configure_connection(&conn, path).map_err(|e| {
-                                Box::new(Value::String(format!(
-                                    "cannot set WAL mode on `{path}`: {e}"
-                                )))
-                            })?;
+                            Box::new(Value::String(format!(
+                                "cannot set WAL mode on `{path}`: {e}"
+                            )))
+                        })?;
                         let mut registry = self.db.borrow_mut();
                         registry.next += 1;
                         let id = registry.next;
@@ -3152,8 +3194,25 @@ impl Interpreter {
         sink: &mut DiagnosticSink,
     ) -> std::result::Result<Value, RuntimeError> {
         let mut last = Value::Unit;
+        let mut defers: Vec<compiler::hir::items::TypedExpr> = Vec::new();
         for stmt in stmts {
-            last = self.eval_stmt(stmt, scope, sink)?;
+            if let TypedStmtKind::Defer(value) = &stmt.kind {
+                defers.push(value.clone());
+                continue;
+            }
+            let result = self.eval_stmt(stmt, scope, sink);
+            match result {
+                Ok(value) => last = value,
+                Err(error) => {
+                    for defer in defers.iter().rev() {
+                        let _ = self.eval_expr(defer, scope, sink);
+                    }
+                    return Err(error);
+                }
+            }
+        }
+        for defer in defers.iter().rev() {
+            let _ = self.eval_expr(defer, scope, sink);
         }
         Ok(last)
     }
@@ -3165,6 +3224,7 @@ impl Interpreter {
         sink: &mut DiagnosticSink,
     ) -> std::result::Result<Value, RuntimeError> {
         match &stmt.kind {
+            TypedStmtKind::Defer(_) => Ok(Value::Unit),
             TypedStmtKind::Let { name, value, .. }
             | TypedStmtKind::Var { name, value, .. }
             | TypedStmtKind::Decl { name, value, .. } => {
@@ -3588,8 +3648,8 @@ impl Interpreter {
 
             // ── Identifier lookup ─────────────────────────────────────────
             TypedExprKind::Ident(name) => {
-                if let Some(v) = scope.get(name) {
-                    return Ok(v.clone());
+                if let Some(v) = scope.get_live(name) {
+                    return Ok(v);
                 }
                 // Function reference
                 if self.functions.contains_key(name.as_str()) {
@@ -3785,9 +3845,52 @@ impl Interpreter {
                     (Value::Pointer(pointer), _, compiler::hir::Ty::Pointer(_, _)) => {
                         Ok(Value::Pointer(pointer))
                     }
-                    _ => Err(RuntimeError::Panic(
-                        "unsupported pointer/integer cast".to_string(),
-                    )),
+                    (Value::Char(value), compiler::hir::Ty::Char, ty) if ty.is_integer() => {
+                        Ok(Value::Int(value as u32 as i128))
+                    }
+                    (Value::Int(value), source_ty, compiler::hir::Ty::Char)
+                        if source_ty.is_integer() =>
+                    {
+                        u32::try_from(value)
+                            .ok()
+                            .and_then(char::from_u32)
+                            .map(Value::Char)
+                            .ok_or_else(|| {
+                                RuntimeError::Panic(format!(
+                                    "integer {value} is not a valid Unicode scalar value"
+                                ))
+                            })
+                    }
+                    (Value::Int(value), source_ty, target_ty)
+                        if source_ty.is_integer() && target_ty.is_integer() =>
+                    {
+                        Ok(normalize_fixed_numeric(Value::Int(value), target_ty))
+                    }
+                    (Value::Int(value), source_ty, target_ty)
+                        if source_ty.is_integer() && target_ty.is_float() =>
+                    {
+                        Ok(normalize_fixed_numeric(
+                            Value::Float(value as f64),
+                            target_ty,
+                        ))
+                    }
+                    (Value::Float(value), source_ty, target_ty)
+                        if source_ty.is_float() && target_ty.is_float() =>
+                    {
+                        Ok(normalize_fixed_numeric(Value::Float(value), target_ty))
+                    }
+                    (Value::Float(value), source_ty, target_ty)
+                        if source_ty.is_float() && target_ty.is_integer() =>
+                    {
+                        Ok(normalize_fixed_numeric(
+                            Value::Int(value as i128),
+                            target_ty,
+                        ))
+                    }
+                    _ => Err(RuntimeError::Panic(format!(
+                        "unsupported cast from `{}` to `{}`",
+                        operand.ty, expr.ty
+                    ))),
                 }
             }
 
@@ -4012,6 +4115,12 @@ impl Interpreter {
         match op {
             // ── Arithmetic ────────────────────────────────────────────────
             BinOp::Add => match (lv, rv) {
+                (Value::Pointer(pointer), Value::Int(_offset)) => {
+                    // The interpreter represents pointers to shared variable cells.
+                    // Offset arithmetic preserves the pointee cell; native address
+                    // layout is handled by the lowering/backends.
+                    Ok(Value::Pointer(pointer))
+                }
                 (Value::Int(a), Value::Int(b)) => Ok(normalize_fixed_numeric(
                     Value::Int(a.wrapping_add(b)),
                     &left.ty,
@@ -4032,6 +4141,16 @@ impl Interpreter {
                 _ => Err(RuntimeError::Panic("+: type mismatch".to_string())),
             },
             BinOp::Sub => match (lv, rv) {
+                (Value::Pointer(pointer), Value::Int(_offset)) => {
+                    Ok(Value::Pointer(pointer))
+                }
+                (Value::Pointer(a), Value::Pointer(b)) => {
+                    if std::sync::Arc::ptr_eq(&a, &b) {
+                        Ok(Value::Int(0))
+                    } else {
+                        Ok(Value::Int(1))
+                    }
+                }
                 (Value::Int(a), Value::Int(b)) => Ok(normalize_fixed_numeric(
                     Value::Int(a.wrapping_sub(b)),
                     &left.ty,
@@ -4101,11 +4220,7 @@ impl Interpreter {
                 }
                 _ => Err(RuntimeError::Panic("%: type mismatch".to_string())),
             },
-            BinOp::BitAnd
-            | BinOp::BitOr
-            | BinOp::BitXor
-            | BinOp::Shl
-            | BinOp::Shr => {
+            BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shl | BinOp::Shr => {
                 let (Value::Int(left_value), Value::Int(right_value)) = (lv, rv) else {
                     return Err(RuntimeError::Panic(
                         "bitwise operators require integer operands".to_string(),
@@ -5883,9 +5998,7 @@ mod tests {
 
     #[test]
     fn finished_http_workers_are_reaped_during_long_lived_serves() {
-        let mut workers: Vec<_> = (0..32)
-            .map(|_| std::thread::spawn(|| {}))
-            .collect();
+        let mut workers: Vec<_> = (0..32).map(|_| std::thread::spawn(|| {})).collect();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
         while workers.iter().any(|worker| !worker.is_finished())
             && std::time::Instant::now() < deadline

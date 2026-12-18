@@ -71,12 +71,57 @@ extern "C" fn noctivue_gui_event_error() -> Int32
 
 extern "C" fn noctivue_gui_window_close() -> Int32
 
+extern "C" fn noctivue_gui_window_create(title: Ptr<Char>, width: Int, height: Int) -> Int
+
+extern "C" fn noctivue_gui_window_exists(window_id: Int) -> Int32
+
+extern "C" fn noctivue_gui_window_resize(window_id: Int, width: Int, height: Int) -> Int32
+
+extern "C" fn noctivue_gui_window_close_id(window_id: Int) -> Int32
+
+extern "C" fn noctivue_gui_window_destroy(window_id: Int) -> Int32
+
 export fn open(title: String, width: Int, height: Int) -> Int32:
     var status: Int32 = 0
     unsafe:
         let title_cstr = noctivue_rt_string_to_cstr(title)
         status = noctivue_gui_window_open(title_cstr, width, height)
         noctivue_rt_cstr_free(title_cstr)
+    status
+
+export fn create_window_handle(title: String, width: Int, height: Int) -> Int:
+    var window_id: Int = -87
+    unsafe:
+        let title_cstr = noctivue_rt_string_to_cstr(title)
+        window_id = noctivue_gui_window_create(title_cstr, width, height)
+        noctivue_rt_cstr_free(title_cstr)
+    window_id
+
+export fn window_exists(window_id: Int) -> Bool:
+    var exists: Int32 = 0
+    unsafe:
+        exists = noctivue_gui_window_exists(window_id)
+    exists != 0
+
+export fn resize_window(window_id: Int, width: Int, height: Int) -> Int32:
+    var status: Int32 = -1168
+    unsafe:
+        status = noctivue_gui_window_resize(window_id, width, height)
+    if status != 0:
+        -1168
+    else:
+        0
+
+export fn close_window_handle(window_id: Int) -> Int32:
+    var status: Int32 = -1168
+    unsafe:
+        status = noctivue_gui_window_close_id(window_id)
+    status
+
+export fn destroy_window_handle(window_id: Int) -> Int32:
+    var status: Int32 = -1168
+    unsafe:
+        status = noctivue_gui_window_destroy(window_id)
     status
 
 export fn add_button(id: Int32, x: Int, y: Int, width: Int, height: Int, label: String) -> Int32:

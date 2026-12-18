@@ -1,5 +1,19 @@
 //! App-wide accessibility preferences and focus/name checks.
 
+extern "C" fn noctivue_rt_string_to_cstr(value: String) -> Ptr<Char>
+
+extern "C" fn noctivue_rt_cstr_free(value: Ptr<Char>)
+
+extern "C" fn noctivue_gui_a11y_set_node(window_id: Int, control_id: Int32, role: Int32, name: Ptr<Char>, x: Int, y: Int, width: Int, height: Int) -> Int32
+
+extern "C" fn noctivue_gui_a11y_clear_window(window_id: Int) -> Int32
+
+extern "C" fn noctivue_gui_a11y_get_role(window_id: Int, control_id: Int32) -> Int32
+
+extern "C" fn noctivue_gui_a11y_node_count(window_id: Int) -> Int
+
+extern "C" fn noctivue_gui_a11y_bridge_status() -> Int32
+
 export struct Preferences:
     reduced_motion: Bool
     high_contrast: Bool
@@ -49,3 +63,35 @@ export fn effective_text_scale(prefs: Preferences) -> Int:
         125
     else:
         prefs.text_scale_percent
+
+export fn set_native_node(window_id: Int, control_id: Int32, role: Int32, name: String, x: Int, y: Int, width: Int, height: Int) -> Int32:
+    var status: Int32 = -1
+    unsafe:
+        let name_cstr = noctivue_rt_string_to_cstr(name)
+        status = noctivue_gui_a11y_set_node(window_id, control_id, role, name_cstr, x, y, width, height)
+        noctivue_rt_cstr_free(name_cstr)
+    status
+
+export fn clear_native_window(window_id: Int) -> Int32:
+    var status: Int32 = -1
+    unsafe:
+        status = noctivue_gui_a11y_clear_window(window_id)
+    status
+
+export fn native_role(window_id: Int, control_id: Int32) -> Int32:
+    var role: Int32 = -1168
+    unsafe:
+        role = noctivue_gui_a11y_get_role(window_id, control_id)
+    role
+
+export fn native_node_count(window_id: Int) -> Int:
+    var count: Int = -1
+    unsafe:
+        count = noctivue_gui_a11y_node_count(window_id)
+    count
+
+export fn native_bridge_status() -> Int32:
+    var status: Int32 = -50
+    unsafe:
+        status = noctivue_gui_a11y_bridge_status()
+    status

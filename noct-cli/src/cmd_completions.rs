@@ -65,7 +65,7 @@ const BASH_STUB: &str = r#"# noct shell completion (bash).
 # Completes command names and file paths only; per-command flags are not completed.
 _noct_complete() {
     local cur cmds
-    cmds="run run-vm test ast analyze diagnostics build create fmt lint add audit publish registry doc vendor outdated completions"
+    cmds="run run-vm test ast analyze diagnostics build create fmt lint add fetch audit publish registry doc vendor outdated completions"
     cur="${COMP_WORDS[COMP_CWORD]}"
     if [ "$COMP_CWORD" -eq 1 ]; then
         COMPREPLY=($(compgen -W "$cmds" -- "$cur"))
@@ -81,7 +81,7 @@ const ZSH_STUB: &str = r#"#compdef noct
 # Completes command names and file paths only; per-command flags are not completed.
 _noct() {
     local -a cmds
-    cmds=(run run-vm test ast analyze diagnostics build create fmt lint add audit publish registry doc vendor outdated completions)
+    cmds=(run run-vm test ast analyze diagnostics build create fmt lint add fetch audit publish registry doc vendor outdated completions)
     if (( CURRENT == 2 )); then
         _describe 'noct command' cmds
     else
@@ -93,7 +93,7 @@ compdef _noct noct
 
 const FISH_STUB: &str = r#"# noct shell completion (fish).
 # Completes command names and file paths only; per-command flags are not completed.
-complete -c noct -f -n '__fish_use_subcommand' -a "run run-vm test ast analyze diagnostics build create fmt lint add audit publish registry doc vendor outdated completions"
+complete -c noct -f -n '__fish_use_subcommand' -a "run run-vm test ast analyze diagnostics build create fmt lint add fetch audit publish registry doc vendor outdated completions"
 complete -c noct -F -n 'not __fish_use_subcommand'
 "#;
 
@@ -103,7 +103,7 @@ const POWERSHELL_STUB: &str = r#"# noct shell completion (powershell).
 # through to the shell's default filename completion.)
 Register-ArgumentCompleter -Native -CommandName noct -ScriptBlock {
     param($wordToComplete, $commandAst, $cursorPosition)
-    $cmds = @('run','run-vm','test','ast','analyze','diagnostics','build','create','fmt','lint','add','audit','publish','registry','doc','vendor','outdated','completions')
+    $cmds = @('run','run-vm','test','ast','analyze','diagnostics','build','create','fmt','lint','add','fetch','audit','publish','registry','doc','vendor','outdated','completions')
     if ($commandAst.ToString() -match '^noct\s+\S*\s*$') {
         $cmds | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object {
             [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_)
@@ -115,7 +115,7 @@ Register-ArgumentCompleter -Native -CommandName noct -ScriptBlock {
 const ELVISH_STUB: &str = r#"# noct shell completion (elvish).
 # Completes command names and file paths only; per-command flags are not completed.
 set edit:completion:arg-completer[noct] = {|@words|
-    var cmds = [run run-vm test ast analyze diagnostics build create fmt lint add audit publish registry doc vendor outdated completions]
+    var cmds = [run run-vm test ast analyze diagnostics build create fmt lint add fetch audit publish registry doc vendor outdated completions]
     if (== (count $words) 2) {
         put $@cmds
     } else {

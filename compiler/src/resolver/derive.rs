@@ -75,6 +75,7 @@ fn classify(ty: &TypeExpr) -> FieldKind {
             _ => FieldKind::Unsupported(type_expr_to_string(ty)),
         },
         TypeExpr::Collection(inner, _) => FieldKind::List(Box::new(classify(inner))),
+        TypeExpr::FixedArray(inner, _, _) => FieldKind::List(Box::new(classify(inner))),
         TypeExpr::Pointer(_, _, _) => FieldKind::Unsupported("pointer".to_string()),
         TypeExpr::Tuple(_, _) => FieldKind::Unsupported("tuple".to_string()),
         TypeExpr::Function(_, _, _) | TypeExpr::CFunction(_, _, _) => {
@@ -587,6 +588,7 @@ fn build_to_json(tname: &str, fields: &[(String, FieldKind)], span: &Span) -> Fu
         }),
         span: span.clone(),
         extern_abi: None,
+        link_name: None,
         is_c_abi_export: false,
         is_managed: false,
     }
@@ -975,6 +977,7 @@ fn build_from_json(tname: &str, fields: &[(String, FieldKind)], span: &Span) -> 
         }),
         span: span.clone(),
         extern_abi: None,
+        link_name: None,
         is_c_abi_export: false,
         is_managed: false,
     }

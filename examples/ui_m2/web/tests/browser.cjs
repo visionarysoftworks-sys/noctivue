@@ -78,10 +78,18 @@ async function main() {
 
     const heading = page.getByRole("heading", { name: "Noctivue Operations", level: 1 });
     const metrics = page.getByRole("region", { name: "Key metrics" });
-    const refresh = page.getByRole("button", { name: "Refresh snapshot" });
+    const refresh = page.getByRole("button", { name: "Refresh dashboard snapshot" });
     const status = page.getByRole("status");
+    assert.deepEqual(pageErrors, [], `browser startup should not throw: ${await page.locator("body").innerText()}`);
+    assert.ok(
+      await heading.isVisible(),
+      `dashboard should render before interaction; status: ${await status.textContent()}`,
+    );
     await heading.waitFor();
     assert.ok(await metrics.isVisible());
+    assert.equal(await refresh.evaluate((element) => element.tagName), "BUTTON");
+    assert.equal(await refresh.getAttribute("role"), null, "native button semantics should be preserved");
+    assert.equal(await refresh.getAttribute("aria-label"), "Refresh dashboard snapshot");
     assert.deepEqual(await page.locator(".metric-card h2").allTextContents(), [
       "Revenue",
       "Active users",
@@ -99,7 +107,7 @@ async function main() {
     assert.equal(await refresh.evaluate((element) => element === document.activeElement), true);
     await page.keyboard.press("Enter");
     await page.waitForFunction(
-      () => document.querySelector("#status").textContent === "Snapshot refreshed 1 time.",
+      () => document.querySelector("#status").textContent === "Noctivue received control.activated.",
     );
     await page.setViewportSize({ width: 375, height: 812 });
     assert.equal(

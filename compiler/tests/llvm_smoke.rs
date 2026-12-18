@@ -59,6 +59,49 @@ fn emits_unicode_string_index_runtime_call() {
 }
 
 #[test]
+fn lowers_managed_arc_lifetime_operations_on_native_backends() {
+    let module = lower(
+        "managed fn exercise() -> String:\n    let original = heap_alloc_builtin(7)\n    let loaded = arc_load_builtin(original)\n    let original_id = arc_id_builtin(original)\n    let retained = arc_retain_builtin(original)\n    let retained_id = arc_id_builtin(retained)\n    arc_release_builtin(original)\n    arc_release_builtin(retained)\n    if loaded == 7 && original_id == retained_id:\n        \"managed-lifetime-ok\"\n    else:\n        \"managed-lifetime-failed\"\n\nmain():\n    println(exercise())\n",
+    );
+    assert_eq!(compiler::backends::llvm::support_issue(&module), None);
+
+    let ir = emit_llvm_ir(&module, &BackendOptions::default())
+        .expect("emit LLVM IR for managed ARC operations");
+    assert!(ir.contains("declare i64 @noctivue_rt_arc_alloc(i64)"));
+    assert!(ir.contains("declare void @noctivue_rt_arc_retain(i64)"));
+    assert!(ir.contains("declare i64 @noctivue_rt_arc_load(i64)"));
+    assert!(ir.contains("declare void @noctivue_rt_arc_release(i64)"));
+    assert!(ir.contains("call i64 @noctivue_rt_arc_alloc(i64"));
+    assert!(ir.contains("call void @noctivue_rt_arc_retain(i64"));
+    assert!(ir.contains("call i64 @noctivue_rt_arc_load(i64"));
+    assert!(ir.contains("call void @noctivue_rt_arc_release(i64"));
+
+    let artifact = backends::compile(BackendKind::Cranelift, &module, &BackendOptions::default())
+        .expect("emit Cranelift object for managed ARC operations");
+    assert_eq!(artifact.format, ArtifactFormat::NativeObject);
+    assert!(!artifact.bytes.is_empty());
+}
+
+#[test]
+fn managed_arc_load_round_trips_pointer_payloads() {
+    let module = lower(
+        "managed fn pointer_round_trip() -> String:\n    let pointer: *const Int = null\n    let reference = heap_alloc_builtin(pointer)\n    let loaded = arc_load_builtin(reference)\n    let same = loaded == null\n    arc_release_builtin(reference)\n    if same:\n        \"pointer-round-trip-ok\"\n    else:\n        \"pointer-round-trip-failed\"\n\nmain():\n    println(pointer_round_trip())\n",
+    );
+    assert_eq!(compiler::backends::llvm::support_issue(&module), None);
+
+    let ir = emit_llvm_ir(&module, &BackendOptions::default())
+        .expect("emit LLVM IR for managed pointer payload");
+    assert!(ir.contains("ptrtoint ptr"));
+    assert!(ir.contains("inttoptr i64"));
+    assert!(ir.contains("icmp eq ptr"));
+
+    let artifact = backends::compile(BackendKind::Cranelift, &module, &BackendOptions::default())
+        .expect("emit Cranelift object for managed pointer payload");
+    assert_eq!(artifact.format, ArtifactFormat::NativeObject);
+    assert!(!artifact.bytes.is_empty());
+}
+
+#[test]
 fn emits_null_raw_pointer_constants_as_llvm_null() {
     let module = lower(
         "fn is_null(value: *const Int) -> Bool:\n    value == null\n\nmain():\n    let result = is_null(null)\n",
@@ -279,12 +322,11 @@ fn lowers_question_mark_propagation() {
 }
 
 #[test]
-
 #[test]
 fn emits_sizeof_and_alignof_as_llvm_constants() {
     let module = lower("main() -> Int:\n    sizeof(1) + alignof(1)\n");
-    let ir = emit_llvm_ir(&module, &BackendOptions::default())
-        .expect("emit LLVM layout intrinsics");
+    let ir =
+        emit_llvm_ir(&module, &BackendOptions::default()).expect("emit LLVM layout intrinsics");
     assert!(ir.contains("store i64 8"));
 }
 fn emits_a_native_object_when_clang_is_available() {

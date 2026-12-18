@@ -1,0 +1,24 @@
+import gui::widget as widget
+import gui::web as web
+
+main():
+    let button = web.element_semantics(widget::PushButton)
+    assert(button.tag == "button" && button.aria_role == "", "push buttons should use native button semantics")
+    let edit = web.element_semantics(widget::EditableText)
+    assert(edit.tag == "input" && edit.input_type == "text" && edit.aria_role == "textbox", "editable text should map to an accessible text input")
+    let checkbox = web.element_semantics(widget::CheckBoxRole)
+    assert(checkbox.tag == "input" && checkbox.input_type == "checkbox" && checkbox.aria_role == "checkbox", "checkboxes should use native checkbox semantics")
+    let switch_role = web.element_semantics(widget::SwitchRole)
+    assert(switch_role.tag == "button" && switch_role.aria_role == "switch", "switches should expose the switch role")
+    let heading = web.element_semantics(widget::HeadingRole)
+    assert(heading.tag == "h1", "headings should use a semantic heading element")
+    let image = web.element_semantics(widget::ImageRole)
+    assert(image.tag == "img" && image.aria_role == "img", "images should expose image semantics")
+    let textarea = web.widget_element_semantics(widget::TextArea)
+    assert(textarea.tag == "textarea" && textarea.aria_role == "textbox", "text areas should map to semantic textarea elements")
+    let password = web.widget_element_semantics(widget::PasswordField)
+    assert(password.tag == "input" && password.input_type == "password", "password fields should map to password inputs")
+    let paragraph = web.widget_element_semantics(widget::Paragraph)
+    assert(paragraph.tag == "p", "paragraph widgets should map to paragraph elements")
+    let _role_name = widget.accessibility_role_name(widget::ProgressIndicator)
+    println("ui-m2 web semantics contract ok")

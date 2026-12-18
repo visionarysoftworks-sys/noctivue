@@ -89,6 +89,8 @@ pub enum Item {
     Derive(DeriveDecl),
     /// Constant declaration (`const …`). Always explicit.
     Const(ConstDecl),
+    /// Mutable top-level declaration (`static …`). Always explicit.
+    Static(StaticDecl),
     /// Module declaration (`mod …`).
     Mod(ModDecl),
     /// Re-export of imported items (`export import …`).
@@ -142,6 +144,9 @@ pub struct FunctionDecl {
     pub span: Span,
     /// ABI name for declarations imported from foreign code.
     pub extern_abi: Option<String>,
+    /// Native library requested by a source-level `#[link(name = "...")]`
+    /// attribute on an imported foreign function.
+    pub link_name: Option<String>,
     /// True for a definition explicitly exported through the C ABI.
     pub is_c_abi_export: bool,
     /// True if this function was declared with `managed` prefix
@@ -233,6 +238,15 @@ pub struct ConstDecl {
 }
 
 #[derive(Debug, Clone)]
+pub struct StaticDecl {
+    pub name: String,
+    pub ty: TypeExpr,
+    pub value: Expr,
+    pub mutable: bool,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
 pub struct ModDecl {
     pub name: String,
     pub items: Vec<Stmt>,
@@ -284,6 +298,8 @@ pub enum Stmt {
     Return(ReturnStmt),
     Break(BreakStmt),
     Continue(Span),
+    /// `defer expr` runs when the current lexical scope exits.
+    Defer(DeferStmt),
     If(IfStmt),
     While(WhileStmt),
     Loop(LoopStmt),
@@ -363,6 +379,12 @@ pub struct ReturnStmt {
 #[derive(Debug, Clone)]
 pub struct BreakStmt {
     pub value: Option<Expr>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct DeferStmt {
+    pub value: Expr,
     pub span: Span,
 }
 
@@ -655,6 +677,8 @@ pub enum TypeExpr {
     Tuple(Vec<TypeExpr>, Span),
     /// Collection type `[T]` (TYPE_SYSTEM.md §8).
     Collection(Box<TypeExpr>, Span),
+    /// Fixed-size array `[T; N]`.
+    FixedArray(Box<TypeExpr>, usize, Span),
     /// Function type `(A, B) -> C`.
     Function(Vec<TypeExpr>, Box<TypeExpr>, Span),
     /// C ABI function pointer type `extern "C" fn(A, B) -> C`.
@@ -662,7 +686,6 @@ pub enum TypeExpr {
     /// Raw pointer type `*const T` or `*mut T`.
     /// The `bool` is `true` for `*mut`, `false` for `*const`.
     Pointer(Box<TypeExpr>, bool, Span),
-
 }
 
 impl TypeExpr {
@@ -672,6 +695,7 @@ impl TypeExpr {
             TypeExpr::Pointer(_, _, s) => s.clone(),
             TypeExpr::Tuple(_, s) => s.clone(),
             TypeExpr::Collection(_, s) => s.clone(),
+            TypeExpr::FixedArray(_, _, s) => s.clone(),
             TypeExpr::Function(_, _, s) => s.clone(),
             TypeExpr::CFunction(_, _, s) => s.clone(),
         }
@@ -700,6 +724,9 @@ pub fn type_expr_to_string(ty: &TypeExpr) -> String {
         }
         TypeExpr::Collection(inner, _) => {
             format!("[{}]", type_expr_to_string(inner))
+        }
+        TypeExpr::FixedArray(inner, len, _) => {
+            format!("[{}; {}]", type_expr_to_string(inner), len)
         }
         TypeExpr::Function(params, ret, _) => {
             let param_strs: Vec<String> = params.iter().map(type_expr_to_string).collect();

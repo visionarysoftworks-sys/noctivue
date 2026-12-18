@@ -67,6 +67,7 @@ fn item_name(item: &Item) -> &str {
         Item::Trait(t) => &t.name,
         Item::Impl(_) => "<impl>",
         Item::Const(c) => &c.name,
+        Item::Static(s) => &s.name,
         Item::Export(_) => "<export>",
         Item::ReExport(_) => "<re-export>",
         Item::Mod(m) => &m.name,

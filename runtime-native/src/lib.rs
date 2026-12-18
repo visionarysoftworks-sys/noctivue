@@ -31,16 +31,24 @@
 //! checker (Step 3) and the freestanding profile (M6), not here.
 
 use std::alloc::{alloc, alloc_zeroed, Layout};
+use std::collections::HashSet;
 use std::io::Write;
 use std::slice;
 use std::str;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 pub mod foreign_runtime;
+pub mod gui_accessibility;
 pub mod gui_animation;
 #[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
 pub mod gui_native;
 pub mod gui_render_offset;
 pub mod gui_scroll;
+#[cfg(feature = "skia")]
+pub mod gui_skia;
+pub mod gui_text;
+pub mod gui_window_registry;
 #[cfg(windows)]
 pub mod gui_windows;
 #[cfg(feature = "wasm")]
@@ -49,6 +57,114 @@ pub mod wasm;
 /// Layout of the 16-byte string header: `(data: *const u8, len: usize)`.
 fn header_layout() -> Layout {
     Layout::from_size_align(16, 8).expect("NvStr header layout")
+}
+
+#[repr(C)]
+struct NvArcHeader {
+    strong: AtomicUsize,
+    value: u64,
+}
+
+#[cfg(test)]
+static ARC_OBJECTS: AtomicUsize = AtomicUsize::new(0);
+
+static ARC_HANDLES: OnceLock<Mutex<HashSet<usize>>> = OnceLock::new();
+
+fn arc_handles() -> &'static Mutex<HashSet<usize>> {
+    ARC_HANDLES.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+/// Allocate an ARC object containing one machine-word payload. The payload
+/// representation matches native NIR's boxed-value ABI.
+#[no_mangle]
+pub extern "C" fn noctivue_rt_arc_alloc(value: u64) -> u64 {
+    let handle = Box::into_raw(Box::new(NvArcHeader {
+        strong: AtomicUsize::new(1),
+        value,
+    }));
+    arc_handles()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(handle as usize);
+    #[cfg(test)]
+    ARC_OBJECTS.fetch_add(1, Ordering::Relaxed);
+    handle as usize as u64
+}
+
+/// Add a strong reference to an ARC object returned by
+/// `noctivue_rt_arc_alloc`.
+///
+/// # Safety
+/// `handle` must be a live ARC handle and the caller must own a strong ref.
+#[no_mangle]
+pub unsafe extern "C" fn noctivue_rt_arc_retain(handle: u64) {
+    let header = handle as usize as *mut NvArcHeader;
+    let handles = arc_handles()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if header.is_null() || !handles.contains(&(header as usize)) {
+        eprintln!("noctivue: invalid ARC retain");
+        std::process::exit(1);
+    }
+    if (*header)
+        .strong
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
+            count.checked_add(1).filter(|_| count != 0)
+        })
+        .is_err()
+    {
+        eprintln!("noctivue: invalid ARC retain");
+        std::process::exit(1);
+    }
+}
+
+/// Read the machine-word payload of a live ARC object.
+///
+/// # Safety
+/// `handle` must be a live ARC handle and the caller must own a strong ref.
+#[no_mangle]
+pub unsafe extern "C" fn noctivue_rt_arc_load(handle: u64) -> u64 {
+    let header = handle as usize as *mut NvArcHeader;
+    let handles = arc_handles()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if header.is_null() || !handles.contains(&(header as usize)) {
+        eprintln!("noctivue: invalid ARC load");
+        std::process::exit(1);
+    }
+    (*header).value
+}
+
+/// Release a strong reference, freeing the object after its final owner.
+///
+/// # Safety
+/// `handle` must be a live ARC handle and the caller must own one strong ref.
+#[no_mangle]
+pub unsafe extern "C" fn noctivue_rt_arc_release(handle: u64) {
+    let header = handle as usize as *mut NvArcHeader;
+    let mut handles = arc_handles()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if header.is_null() || !handles.contains(&(header as usize)) {
+        eprintln!("noctivue: invalid ARC release");
+        std::process::exit(1);
+    }
+    let previous = (*header)
+        .strong
+        .fetch_update(Ordering::Release, Ordering::Relaxed, |count| {
+            count.checked_sub(1)
+        });
+    let Ok(previous) = previous else {
+        eprintln!("noctivue: ARC reference count underflow");
+        std::process::exit(1);
+    };
+    if previous == 1 {
+        handles.remove(&(header as usize));
+        std::sync::atomic::fence(Ordering::Acquire);
+        drop(Box::from_raw(header));
+        #[cfg(test)]
+        ARC_OBJECTS.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 /// Allocate a header pointing at `bytes` (which are copied into a fresh
@@ -814,6 +930,28 @@ pub extern "C" fn noctivue_rt_http_server_serve(_server: i64) {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn arc_retain_keeps_payload_alive_until_the_last_release() {
+        let before = ARC_OBJECTS.load(Ordering::Relaxed);
+        unsafe {
+            let handle = noctivue_rt_arc_alloc(0xfeed_beef) as usize as *mut NvArcHeader;
+            assert_eq!(ARC_OBJECTS.load(Ordering::Relaxed), before + 1);
+            assert_eq!((*handle).strong.load(Ordering::Relaxed), 1);
+            assert_eq!((*handle).value, 0xfeed_beef);
+            assert_eq!(noctivue_rt_arc_load(handle as usize as u64), 0xfeed_beef);
+
+            noctivue_rt_arc_retain(handle as usize as u64);
+            assert_eq!((*handle).strong.load(Ordering::Relaxed), 2);
+            noctivue_rt_arc_release(handle as usize as u64);
+            assert_eq!((*handle).strong.load(Ordering::Relaxed), 1);
+            assert_eq!((*handle).value, 0xfeed_beef);
+            assert_eq!(ARC_OBJECTS.load(Ordering::Relaxed), before + 1);
+
+            noctivue_rt_arc_release(handle as usize as u64);
+            assert_eq!(ARC_OBJECTS.load(Ordering::Relaxed), before);
+        }
+    }
 
     #[test]
     fn headers_round_trip() {

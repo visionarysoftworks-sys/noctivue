@@ -1,0 +1,16 @@
+trait ReadValue:
+    fn read() -> Int
+    fn identity(other: Self) -> Self
+
+struct Counter:
+    value: Int
+
+impl ReadValue for Counter:
+    fn read() -> Int:
+        self.value
+    fn identity(other: Counter) -> Counter:
+        other
+
+fn main():
+    let counter = Counter { value: 7 }
+    print("{counter.identity(counter).read()}")

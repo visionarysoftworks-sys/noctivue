@@ -62,6 +62,9 @@ impl LoweringContext {
         for constant in &module.constants {
             const_values.insert(constant.name.clone(), constant.value.clone());
         }
+        for static_value in &module.statics {
+            const_values.insert(static_value.name.clone(), static_value.value.clone());
+        }
 
         LoweringContext {
             module: nir_module,
@@ -667,6 +670,7 @@ impl LoweringContext {
         &mut self,
         name: &str,
         arg_vals: &[ValueId],
+        result_ty: &Ty,
         dst: ValueId,
         nir_block: &mut crate::nir::module::Block,
     ) -> Option<ValueId> {
@@ -682,9 +686,9 @@ impl LoweringContext {
         // also disagreed with the interpreter, which returns the `Arc`
         // while this bound `Unit`.
         //
-        // Type arguments are `Unknown`, matching the typeck signatures in
-        // `typeck::Typeck::new`; the wrapper NAME is what carries the
-        // meaning, and the VM re-derives the value from the heap.
+        // Most managed wrapper types are erased in NIR; `arc_load` keeps
+        // the expression's resolved payload type so native backends can
+        // decode the stored machine word correctly.
         let mode = self.mode;
         let arc_ty = || NirTy::new(Ty::Named("Arc".to_string(), vec![Ty::Unknown]), mode);
         let weak_ty = || NirTy::new(Ty::Named("Weak".to_string(), vec![Ty::Unknown]), mode);
@@ -728,7 +732,7 @@ impl LoweringContext {
             // `Arc<T> -> T`: read through the strong reference.
             "arc_load_builtin" => {
                 let src = self.host_arg(arg_vals, 0, false, nir_block);
-                let ty = NirTy::new(Ty::Unknown, mode);
+                let ty = NirTy::new(result_ty.clone(), mode);
                 nir_block.add_instr(Instr::ArcLoad { dst, src, ty });
                 Some(dst)
             }
@@ -988,6 +992,7 @@ impl LoweringContext {
             TypedStmtKind::Expr(expr) => {
                 self.lower_expr(expr, nir_block);
             }
+            TypedStmtKind::Defer(_) => {}
             TypedStmtKind::Return(value) => {
                 if let Some(v) = value {
                     let val = self.lower_expr(v, nir_block);
@@ -1819,6 +1824,83 @@ impl LoweringContext {
         }
     }
 
+    fn lower_closure(
+        &mut self,
+        params: &[String],
+        body: &TypedExpr,
+        ty: Ty,
+        nir_block: &mut crate::nir::module::Block,
+    ) -> ValueId {
+        let captures: Vec<(String, ValueId)> = self
+            .local_values
+            .iter()
+            .filter(|(name, _)| !params.contains(name))
+            .map(|(name, value)| (name.clone(), *value))
+            .collect();
+
+        let func_id = self.module.new_func_id();
+        let synthetic_name = format!("__closure_{}", func_id.0);
+        let mut param_tys = Vec::new();
+        param_tys.extend(captures.iter().map(|_| NirTy::new(Ty::Unknown, self.mode)));
+        param_tys.extend(params.iter().map(|_| NirTy::new(Ty::Unknown, self.mode)));
+        let ret_ty = NirTy::new(body.ty.clone(), self.mode);
+        let sig = FuncSig::new(param_tys, ret_ty, self.mode);
+
+        let mut closure_block = crate::nir::module::Block::new(self.module.new_block_id());
+        let old_locals = self.local_values.clone();
+        let old_next = self.next_local_index;
+        self.next_local_index = 0;
+        self.local_values.clear();
+        let mut captured_values = Vec::new();
+        for (index, (name, _)) in captures.iter().enumerate() {
+            let dst = ValueId(index as u32);
+            closure_block
+                .params
+                .push((dst, NirTy::new(Ty::Unknown, self.mode)));
+            self.local_values.insert(name.clone(), dst);
+        }
+        for (index, param) in params.iter().enumerate() {
+            let dst = ValueId((captures.len() + index) as u32);
+            closure_block
+                .params
+                .push((dst, NirTy::new(Ty::Unknown, self.mode)));
+            self.local_values.insert(param.clone(), dst);
+        }
+        self.next_local_index = (captures.len() + params.len()) as u32;
+
+        let result = self.lower_expr(body, &mut closure_block);
+        closure_block.set_terminator(Instr::Return { val: Some(result) });
+
+        let mut nir_func = crate::nir::module::NirFunction::new(
+            func_id,
+            synthetic_name.clone(),
+            sig,
+            synthetic_name.clone(),
+            false,
+        );
+        nir_func.add_block(closure_block);
+        self.module.functions.push(nir_func);
+        self.module
+            .func_by_name
+            .insert(synthetic_name.to_string(), func_id);
+
+        self.local_values = old_locals;
+        self.next_local_index = old_next;
+
+        for (_, value) in &captures {
+            captured_values.push(*value);
+        }
+        let dst = ValueId(self.next_local_index);
+        self.next_local_index += 1;
+        nir_block.add_instr(Instr::ClosureNew {
+            dst,
+            func: func_id,
+            captured: captured_values,
+            ty: NirTy::new(ty, self.mode),
+        });
+        dst
+    }
+
     fn lower_expr(
         &mut self,
         expr: &crate::hir::items::TypedExpr,
@@ -2118,7 +2200,7 @@ impl LoweringContext {
                     }
                     // UI-S0 (ARC runtime): managed-mode builtins
                     if let Some(managed) =
-                        self.lower_managed_builtin(name, &arg_vals, dst, nir_block)
+                        self.lower_managed_builtin(name, &arg_vals, &expr.ty, dst, nir_block)
                     {
                         return managed;
                     }
@@ -2801,30 +2883,8 @@ impl LoweringContext {
                 dst
             }
             TypedExprKind::Spread(inner) => self.lower_expr(inner, nir_block),
-            TypedExprKind::Closure { params: _, body: _ } => {
-                // Closure lowering is not implemented: there is no per-closure
-                // synthesized NirFunction and no free-variable capture
-                // analysis yet (NIR.md §6 "closure calling convention: still
-                // Open"). This arm previously aliased `ClosureNew`'s `func`
-                // to whatever function is *currently being lowered*
-                // (`self.current_func`) and always emitted an empty
-                // `captured` — i.e. the closure's own params/body were
-                // silently discarded and `ClosureCall` would re-invoke the
-                // *enclosing* function with the wrong arguments, with no
-                // panic and no `UNRESOLVED` to signal it. That is a silent
-                // wrong-answer, not a scope gap communicated loudly, and it
-                // is the one place this file violated its own §4.1 item 9
-                // discipline (used everywhere else: nested-variant match
-                // subpatterns, `Range`/`RangeInclusive` as a `BinOp`).
-                // Fail loudly until real closure lowering lands: see the
-                // gap-analysis note on this file/line.
-                unimplemented!(
-                    "closure lowering not yet implemented — captures and \
-                     body would be silently discarded (see NIR.md §6); \
-                     needs a synthesized NirFunction per closure literal \
-                     plus free-variable capture analysis before this can \
-                     produce a correct ClosureNew"
-                )
+            TypedExprKind::Closure { params, body } => {
+                self.lower_closure(params, body, expr.ty.clone(), nir_block)
             }
         }
     }

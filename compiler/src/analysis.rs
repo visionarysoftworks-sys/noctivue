@@ -166,12 +166,7 @@ fn apply_graph_diagnostics(
     if let Some(importer) = graph.files.iter().find(|f| f.path == canonical) {
         for import in &program.imports {
             if graph.resolve_import_decl(importer, import).is_some() {
-                let name = import
-                    .alias
-                    .clone()
-                    .or_else(|| import.path.last().cloned())
-                    .unwrap_or_default();
-                if !name.is_empty() {
+                if let Some(name) = import_binding_name(import) {
                     provided.insert(name);
                 }
             }
@@ -212,6 +207,21 @@ fn apply_graph_diagnostics(
             diagnostics.push(d);
         }
     }
+}
+
+/// The local name an import binds: its explicit alias, or the last path
+/// segment. Built-in paths such as `import @ui` bind `ui`, not `@ui` — the
+/// lexer keeps the marker in the path for resolution, but source code refers
+/// to the alias without it.
+fn import_binding_name(import: &crate::ast::ImportDecl) -> Option<String> {
+    if let Some(alias) = &import.alias {
+        return Some(alias.clone());
+    }
+    import
+        .path
+        .last()
+        .map(|last| last.strip_prefix('@').unwrap_or(last).to_string())
+        .filter(|name| !name.is_empty())
 }
 
 /// Extract the `` `name` `` from `unknown identifier \`name\``.
@@ -408,6 +418,12 @@ pub fn collect_definitions(resolved: &Program) -> Vec<Definition> {
                     c.name,
                     crate::ast::type_expr_to_string(&c.ty)
                 ),
+            }),
+            Item::Static(s) => defs.push(Definition {
+                name: s.name.clone(),
+                kind: DefinitionKind::Const,
+                span: s.span.clone(),
+                detail: format!("static {}", s.name),
             }),
             Item::Trait(t) => defs.push(Definition {
                 name: t.name.clone(),
@@ -846,6 +862,7 @@ pub fn find_type_at(
                 }
             }
             TypedStmtKind::Continue => {}
+            TypedStmtKind::Defer(e) => in_expr(e, offset, best),
         }
     }
     let mut best = None;
@@ -863,7 +880,7 @@ pub fn nominal_name_of(ty: &crate::hir::types::Ty) -> Option<String> {
     use crate::hir::types::Ty;
     match ty {
         Ty::Named(name, _) => Some(name.clone()),
-        Ty::Option(inner) | Ty::List(inner) | Ty::Pointer(inner, _) => nominal_name_of(inner),
+        Ty::Option(inner) | Ty::List(inner) | Ty::FixedArray(inner, _) | Ty::Pointer(inner, _) => nominal_name_of(inner),
         Ty::Result(ok, _) => nominal_name_of(ok),
         Ty::Tuple(_) | Ty::Fn(_, _) | Ty::Unit | Ty::Unknown | Ty::Error => None,
         Ty::Int
@@ -1080,12 +1097,7 @@ pub fn find_cross_file_target(
     let importer = graph.files.iter().find(|f| f.path == canonical)?;
     // 1. Import decl bound to this ident.
     for import in &program.imports {
-        let bound = import
-            .alias
-            .clone()
-            .or_else(|| import.path.last().cloned())
-            .unwrap_or_default();
-        if bound == ident {
+        if import_binding_name(import).as_deref() == Some(ident) {
             if let Some((target, item)) = graph.resolve_import_decl(importer, import) {
                 return Some((target, item));
             }
@@ -1217,15 +1229,10 @@ pub fn find_definition_at(
     }
     // 3. Import aliases / module paths (`import dep`, `import a::b as c`).
     for import in &resolved.imports {
-        let bound = import
-            .alias
-            .clone()
-            .or_else(|| import.path.last().cloned())
-            .unwrap_or_default();
-        if bound == ident {
+        if import_binding_name(import).as_deref() == Some(ident.as_str()) {
             let name_span = name_span_in(source, &import.span, &ident);
             return Some(Definition {
-                name: bound.clone(),
+                name: ident,
                 kind: DefinitionKind::Import,
                 span: name_span,
                 detail: format!("import {}", import.path.join("::")),
@@ -1786,6 +1793,7 @@ fn find_hir_member_at(
                 }
             }
             TypedStmtKind::Continue => {}
+            TypedStmtKind::Defer(e) => in_expr(e, source, offset, ident, best),
         }
     }
     let mut best = None;
@@ -1874,6 +1882,7 @@ fn stmt_span_of(stmt: &crate::ast::Stmt) -> Span {
         Stmt::Struct(s) => s.span.clone(),
         Stmt::BareField(f) => f.span.clone(),
         Stmt::Decl(s) => s.span.clone(),
+        Stmt::Defer(s) => s.span.clone(),
     }
 }
 
@@ -3428,6 +3437,41 @@ mod tests {
             bad.iter().any(|c| c == "E0101"),
             "without the root the import must fail to resolve, or this test \
              no longer demonstrates anything: {bad:?}"
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// `import @ui` binds the local name `ui`, not `@ui`. The marker is kept
+    /// in the AST path so the resolver can find built-in packages, but source
+    /// code writes `ui.text(...)`. Single-file LSP analysis must suppress the
+    /// E0201 for that alias just like a normal import alias; otherwise every
+    /// built-in namespaced use is underlined even though `noct run` succeeds.
+    #[test]
+    fn a_builtin_package_import_produces_no_false_editor_diagnostics() {
+        let base = std::env::temp_dir().join(format!(
+            "noct-analysis-builtin-{}-{}",
+            std::process::id(),
+            NEXT_TMP_ID.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+        ));
+        std::fs::create_dir_all(&base).expect("create test project");
+        let main_path = base.join("main.nv");
+        let source = "import @ui\n\nmain():\n    let label: Widget = ui.text(ui.canvas.rect(0, 0, 10, 10), \"hello\")\n    println(label.text)\n";
+        std::fs::write(&main_path, source).expect("write main");
+        let uri = format!(
+            "file:///{}",
+            main_path.to_string_lossy().replace('\\', "/")
+        );
+
+        let result = analyze_file_with_roots(&uri, source, &[]);
+        assert!(
+            result.diagnostics.is_empty(),
+            "built-in alias `ui` must not produce editor diagnostics: {:#?}",
+            result
+                .diagnostics
+                .iter()
+                .map(|d| (d.code.clone(), d.message.clone()))
+                .collect::<Vec<_>>()
         );
 
         let _ = std::fs::remove_dir_all(&base);
