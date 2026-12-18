@@ -9,7 +9,7 @@ use crate::backends::{
     OptimizationLevel, TargetSpec,
 };
 use crate::hir::types::Ty;
-use crate::nir::instr::{CmpOp, ConstValue, Instr};
+use crate::nir::instr::{BitwiseOp, CmpOp, ConstValue, Instr};
 use crate::nir::module::{NirFunction, NirModule};
 use crate::nir::types::{BlockId, FuncId, ValueId};
 use std::collections::{HashMap, HashSet};
@@ -744,6 +744,51 @@ impl<'a> FunctionEmitter<'a> {
                 self.store(*dst, &llvm_ty, &temp);
                 Ok(())
             }
+            Instr::BitNot { dst, src, ty } => {
+                let llvm_ty = llvm_ty(&ty.inner)?;
+                let (_, source) = self.load(*src)?;
+                let value = self.temp();
+                self.line(format!("  {value} = xor {llvm_ty} {source}, -1"));
+                self.store(*dst, llvm_ty, &value);
+                Ok(())
+            }
+            Instr::Bitwise {
+                dst,
+                op,
+                lhs,
+                rhs,
+                ty,
+            } => {
+                let llvm_ty = llvm_ty(&ty.inner)?;
+                let (_, lhs) = self.load(*lhs)?;
+                let (_, rhs) = self.load(*rhs)?;
+                let value = self.temp();
+                let opcode = match op {
+                    BitwiseOp::And => "and",
+                    BitwiseOp::Or => "or",
+                    BitwiseOp::Xor => "xor",
+                    BitwiseOp::Shl => "shl",
+                    BitwiseOp::Shr if ty.inner.is_signed_integer() => "ashr",
+                    BitwiseOp::Shr => "lshr",
+                };
+                let rhs = if matches!(op, BitwiseOp::Shl | BitwiseOp::Shr) {
+                    let width = ty.inner.integer_width().unwrap_or(64);
+                    let masked = self.temp();
+                    self.line(format!("  {masked} = and {llvm_ty} {rhs}, {}", width - 1));
+                    masked
+                } else {
+                    rhs
+                };
+                self.line(format!("  {value} = {opcode} {llvm_ty} {lhs}, {rhs}"));
+                self.store(*dst, llvm_ty, &value);
+                Ok(())
+            }
+            Instr::Cast {
+                dst,
+                src,
+                from_ty,
+                to_ty,
+            } => self.emit_cast(*dst, *src, &from_ty.inner, &to_ty.inner),
             Instr::LayoutOf { dst, ty, alignment } => {
                 let (size, align) =
                     crate::nir::layout::type_layout(ty, self.struct_fields, self.pointer_size)
@@ -930,6 +975,86 @@ impl<'a> FunctionEmitter<'a> {
                 self.store(dst, "i64", &result);
             }
         }
+        Ok(())
+    }
+
+    fn emit_cast(
+        &mut self,
+        dst: ValueId,
+        src: ValueId,
+        from: &Ty,
+        to: &Ty,
+    ) -> Result<(), BackendError> {
+        let source_type = llvm_ty(from)?;
+        let target_type = llvm_ty(to)?;
+        let (_, source) = self.load(src)?;
+        let is_integer = |ty: &Ty| ty.is_integer() || matches!(ty, Ty::Char);
+        let integer_width = |ty: &Ty| ty.integer_width().unwrap_or(32);
+        let value = if from == to
+            || (source_type == target_type
+                && matches!((from, to), (Ty::Pointer(_, _), Ty::Pointer(_, _))))
+        {
+            source
+        } else {
+            let instruction = match (from, to) {
+                (Ty::Pointer(_, _), Ty::Pointer(_, _)) => None,
+                (Ty::Pointer(_, _), ty) if ty.is_integer() => {
+                    Some(format!("ptrtoint ptr {source} to {target_type}"))
+                }
+                (ty, Ty::Pointer(_, _)) if ty.is_integer() => {
+                    Some(format!("inttoptr {source_type} {source} to ptr"))
+                }
+                (from, to) if is_integer(from) && is_integer(to) => {
+                    let from_width = integer_width(from);
+                    let to_width = integer_width(to);
+                    if from_width > to_width {
+                        Some(format!("trunc {source_type} {source} to {target_type}"))
+                    } else if from_width < to_width && from.is_signed_integer() {
+                        Some(format!("sext {source_type} {source} to {target_type}"))
+                    } else if from_width < to_width {
+                        Some(format!("zext {source_type} {source} to {target_type}"))
+                    } else {
+                        None
+                    }
+                }
+                (from, to) if from.is_float() && to.is_float() => {
+                    if matches!(from, Ty::Float32) {
+                        Some(format!("fpext {source_type} {source} to {target_type}"))
+                    } else {
+                        Some(format!("fptrunc {source_type} {source} to {target_type}"))
+                    }
+                }
+                (from, to) if is_integer(from) && to.is_float() => Some(format!(
+                    "{} {source_type} {source} to {target_type}",
+                    if from.is_signed_integer() {
+                        "sitofp"
+                    } else {
+                        "uitofp"
+                    }
+                )),
+                (from, to) if from.is_float() && is_integer(to) => Some(format!(
+                    "{} {source_type} {source} to {target_type}",
+                    if to.is_signed_integer() {
+                        "fptosi"
+                    } else {
+                        "fptoui"
+                    }
+                )),
+                _ => {
+                    return Err(llvm_error(format!(
+                        "cast from `{from}` to `{to}` is not supported"
+                    )))
+                }
+            };
+            if let Some(instruction) = instruction {
+                let result = self.temp();
+                self.line(format!("  {result} = {instruction}"));
+                result
+            } else {
+                source
+            }
+        };
+        self.store(dst, target_type, &value);
         Ok(())
     }
 
@@ -2096,8 +2221,13 @@ fn collect_value_types(function: &NirFunction) -> Result<HashMap<ValueId, Ty>, B
                 | Instr::Mul { dst, ty, .. }
                 | Instr::Div { dst, ty, .. }
                 | Instr::Rem { dst, ty, .. }
-                | Instr::Neg { dst, ty, .. } => {
+                | Instr::Neg { dst, ty, .. }
+                | Instr::BitNot { dst, ty, .. }
+                | Instr::Bitwise { dst, ty, .. } => {
                     types.insert(*dst, ty.inner.clone());
+                }
+                Instr::Cast { dst, to_ty, .. } => {
+                    types.insert(*dst, to_ty.inner.clone());
                 }
                 Instr::Not { dst, .. } => {
                     types.insert(*dst, Ty::Bool);
@@ -2266,6 +2396,9 @@ fn is_supported(instr: &Instr) -> bool {
             | Instr::Rem { .. }
             | Instr::Neg { .. }
             | Instr::Not { .. }
+            | Instr::BitNot { .. }
+            | Instr::Bitwise { .. }
+            | Instr::Cast { .. }
             | Instr::ICmp { .. }
             | Instr::FCmp { .. }
             | Instr::ToString { .. }
