@@ -1314,21 +1314,36 @@ fn fill_rect(
     rect: (i64, i64, i64, i64),
     clip: (i64, i64, i64, i64),
     color: Color,
+    offset: crate::gui_render_offset::RenderOffset,
 ) {
     let Some((x, y, width, height)) = intersect_rect(rect, clip) else {
         return;
     };
-    let left = ((x as f64) * scale).floor().max(0.0) as usize;
-    let top = ((y as f64) * scale).floor().max(0.0) as usize;
-    let right = (((x + width) as f64) * scale).ceil().max(0.0) as usize;
-    let bottom = (((y + height) as f64) * scale).ceil().max(0.0) as usize;
-    let right = right.min(pixel_width);
-    let bottom = bottom.min(pixel_height);
-    let packed = (u32::from(color.0) << 16) | (u32::from(color.1) << 8) | u32::from(color.2);
-    for row in top.min(pixel_height)..bottom {
-        let start = row * pixel_width + left.min(pixel_width);
-        let end = row * pixel_width + right;
-        pixels[start..end].fill(packed);
+    let left = ((x as f64 + offset.x) * scale)
+        .max((clip.0 as f64 + offset.x) * scale)
+        .max(0.0);
+    let top = ((y as f64 + offset.y) * scale)
+        .max((clip.1 as f64 + offset.y) * scale)
+        .max(0.0);
+    let right = (((x + width) as f64 + offset.x) * scale)
+        .min(((clip.0 + clip.2) as f64 + offset.x) * scale)
+        .min(pixel_width as f64);
+    let bottom = (((y + height) as f64 + offset.y) * scale)
+        .min(((clip.1 + clip.3) as f64 + offset.y) * scale)
+        .min(pixel_height as f64);
+    if right <= left || bottom <= top {
+        return;
+    }
+    let packed = Color(color.0, color.1, color.2);
+    for row in top.floor() as usize..bottom.ceil() as usize {
+        let vertical_coverage =
+            (bottom.min(row as f64 + 1.0) - top.max(row as f64)).clamp(0.0, 1.0);
+        for column in left.floor() as usize..right.ceil() as usize {
+            let horizontal_coverage =
+                (right.min(column as f64 + 1.0) - left.max(column as f64)).clamp(0.0, 1.0);
+            let coverage = (vertical_coverage * horizontal_coverage * 255.0).round() as u8;
+            blend_pixel(&mut pixels[row * pixel_width + column], packed, coverage);
+        }
     }
 }
 
@@ -1340,6 +1355,7 @@ fn draw_image(
     rect: (i64, i64, i64, i64),
     clip: (i64, i64, i64, i64),
     image: &RgbaImage,
+    offset: crate::gui_render_offset::RenderOffset,
 ) {
     let (x, y, width, height) = rect;
     let Some((clip_x, clip_y, clip_width, clip_height)) = intersect_rect(rect, clip) else {
@@ -1348,30 +1364,47 @@ fn draw_image(
     if image.width() == 0 || image.height() == 0 {
         return;
     }
-    let origin_x = (x as f64 * scale).floor();
-    let origin_y = (y as f64 * scale).floor();
+    let origin_x = (x as f64 + offset.x) * scale;
+    let origin_y = (y as f64 + offset.y) * scale;
     let scaled_width = width as f64 * scale;
     let scaled_height = height as f64 * scale;
     let left = origin_x
-        .max((clip_x as f64 * scale).ceil())
+        .max((clip_x as f64 + offset.x) * scale)
         .max(0.0)
-        .min(pixel_width as f64) as usize;
+        .min(pixel_width as f64)
+        .floor() as usize;
     let top = origin_y
-        .max((clip_y as f64 * scale).ceil())
+        .max((clip_y as f64 + offset.y) * scale)
         .max(0.0)
-        .min(pixel_height as f64) as usize;
-    let right = (origin_x + scaled_width.ceil())
-        .min(((clip_x + clip_width) as f64 * scale).ceil())
+        .min(pixel_height as f64)
+        .floor() as usize;
+    let right = (origin_x + scaled_width)
+        .min((((clip_x + clip_width) as f64 + offset.x) * scale).ceil())
         .max(0.0)
         .min(pixel_width as f64) as usize;
-    let bottom = (origin_y + scaled_height.ceil())
-        .min(((clip_y + clip_height) as f64 * scale).ceil())
+    let bottom = (origin_y + scaled_height)
+        .min((((clip_y + clip_height) as f64 + offset.y) * scale).ceil())
         .max(0.0)
         .min(pixel_height as f64) as usize;
     for py in top..bottom {
         for px in left..right {
-            let dx = px as f64 - origin_x;
-            let dy = py as f64 - origin_y;
+            let coverage_x = (origin_x + scaled_width)
+                .min(((clip_x + clip_width) as f64 + offset.x) * scale)
+                .min(px as f64 + 1.0)
+                - origin_x
+                    .max((clip_x as f64 + offset.x) * scale)
+                    .max(px as f64);
+            let coverage_y = (origin_y + scaled_height)
+                .min(((clip_y + clip_height) as f64 + offset.y) * scale)
+                .min(py as f64 + 1.0)
+                - origin_y
+                    .max((clip_y as f64 + offset.y) * scale)
+                    .max(py as f64);
+            if coverage_x <= 0.0 || coverage_y <= 0.0 {
+                continue;
+            }
+            let dx = px as f64 + 0.5 - origin_x;
+            let dy = py as f64 + 0.5 - origin_y;
             let sx = (dx / scaled_width * f64::from(image.width()))
                 .floor()
                 .clamp(0.0, f64::from(image.width() - 1)) as u32;
@@ -1380,7 +1413,12 @@ fn draw_image(
                 .clamp(0.0, f64::from(image.height() - 1)) as u32;
             let Rgba([red, green, blue, alpha]) = *image.get_pixel(sx, sy);
             let pixel = &mut pixels[py as usize * pixel_width + px as usize];
-            blend_pixel(pixel, Color(red, green, blue), alpha);
+            let coverage = (coverage_x * coverage_y).clamp(0.0, 1.0);
+            blend_pixel(
+                pixel,
+                Color(red, green, blue),
+                (f64::from(alpha) * coverage).round() as u8,
+            );
         }
     }
 }
@@ -1403,6 +1441,7 @@ fn rasterize(app: &mut App) -> Result<(), i32> {
         app.surface_dimensions = Some((size.width, size.height));
     }
     let scale = app.window.scale_factor();
+    let render_offset = crate::gui_render_offset::current();
     let pixel_width = size.width as usize;
     let pixel_height = size.height as usize;
     let commands = &app.commands;
@@ -1438,6 +1477,7 @@ fn rasterize(app: &mut App) -> Result<(), i32> {
             redraw_bounds,
             (0, 0, logical_width, logical_height),
             background,
+            render_offset,
         );
     }
     let viewport = (0, 0, logical_width, logical_height);
@@ -1464,6 +1504,7 @@ fn rasterize(app: &mut App) -> Result<(), i32> {
                 (*x, *y, *width, *height),
                 clip,
                 *color,
+                render_offset,
             ),
             DrawCommand::Image(x, y, width, height, id) => {
                 if let Some(image) = images.get(id) {
@@ -1475,6 +1516,7 @@ fn rasterize(app: &mut App) -> Result<(), i32> {
                         (*x, *y, *width, *height),
                         clip,
                         image,
+                        render_offset,
                     );
                 }
             }
@@ -1492,6 +1534,7 @@ fn rasterize(app: &mut App) -> Result<(), i32> {
                         *color,
                         font,
                         clip,
+                        render_offset,
                     );
                 }
             }
@@ -1519,6 +1562,7 @@ fn rasterize(app: &mut App) -> Result<(), i32> {
             (control.x, control.y, control.width, control.height),
             control_clip,
             fill,
+            render_offset,
         );
         fill_rect(
             pixels,
@@ -1528,6 +1572,7 @@ fn rasterize(app: &mut App) -> Result<(), i32> {
             (control.x, control.y, control.width, 1),
             control_clip,
             Color(100, 110, 125),
+            render_offset,
         );
         if let Some(font) = fonts.get(&default_font) {
             let text = if control.text_input {
@@ -1549,6 +1594,7 @@ fn rasterize(app: &mut App) -> Result<(), i32> {
                 Color(235, 238, 242),
                 font,
                 control_clip,
+                render_offset,
             );
             if control.text_input
                 && focused_control == Some(*control_id)
@@ -1572,6 +1618,7 @@ fn rasterize(app: &mut App) -> Result<(), i32> {
                         ),
                         control_clip,
                         Color(235, 238, 242),
+                        render_offset,
                     );
                 }
                 let caret_x = text_caret_x(&control, font, scale);
@@ -1587,6 +1634,7 @@ fn rasterize(app: &mut App) -> Result<(), i32> {
                     (caret_x, caret_y, 1, caret_height),
                     control_clip,
                     Color(235, 238, 242),
+                    render_offset,
                 );
             }
         }
@@ -1607,18 +1655,21 @@ fn draw_text_pixels(
     color: Color,
     font: &FontResource,
     clip: (i64, i64, i64, i64),
+    offset: crate::gui_render_offset::RenderOffset,
 ) {
     let px_size = (font.size * scale as f32).max(1.0);
-    let mut pen_x = (x as f64 * scale).round() as i64;
-    let baseline = (baseline as f64 * scale).round() as i64;
+    let mut pen_x = (x as f64 + offset.x) * scale;
+    let baseline = (baseline as f64 + offset.y) * scale;
     let embolden = embolden_pixels(font.weight_delta);
     let lightening = if font.weight_delta < 0 {
         (u32::from(font.weight_delta.unsigned_abs()) * 96 / 800) as u8
     } else {
         0
     };
-    let clip_top = (clip.1 as f64 * scale).ceil() as i64;
-    let clip_bottom = ((clip.1 + clip.3) as f64 * scale).ceil() as i64;
+    let clip_left = ((clip.0 as f64 + offset.x) * scale).max(0.0);
+    let clip_top = ((clip.1 as f64 + offset.y) * scale).max(0.0);
+    let clip_right = (((clip.0 + clip.2) as f64 + offset.x) * scale).min(pixel_width as f64);
+    let clip_bottom = (((clip.1 + clip.3) as f64 + offset.y) * scale).min(pixel_height as f64);
     let mut glyph_cache = font.glyph_cache.borrow_mut();
     for character in text.chars() {
         let key = (px_size.to_bits(), character);
@@ -1628,47 +1679,45 @@ fn draw_text_pixels(
         let (metrics, bitmap) = glyph_cache
             .entry(key)
             .or_insert_with(|| font.font.rasterize(character, px_size));
-        let left = pen_x + i64::from(metrics.xmin);
-        let top = baseline - i64::from(metrics.height as i32) - i64::from(metrics.ymin);
-        let visible_top = top.max(clip_top).max(0);
-        let visible_bottom = top
-            .saturating_add(metrics.height as i64)
-            .min(clip_bottom)
-            .min(pixel_height as i64);
-        if visible_top < visible_bottom {
-            let first_row = (visible_top - top) as usize;
-            let end_row = (visible_bottom - top) as usize;
-            for gy in first_row..end_row {
-                for gx in 0..metrics.width {
-                    let shear = if font.synthetic_italic {
-                        ((metrics.height - gy) as f32 * 0.2).round() as i64
-                    } else {
-                        0
-                    };
-                    let px = left + gx as i64 + shear;
-                    let py = top + gy as i64;
-                    let coverage = (u16::from(bitmap[gy * metrics.width + gx])
-                        * u16::from(255 - lightening)
-                        / 255) as u8;
-                    for extra in 0..=embolden {
-                        let styled_px = px + extra;
-                        if styled_px < 0
-                            || styled_px >= pixel_width as i64
-                            || (styled_px as f64 / scale) < clip.0 as f64
-                            || (styled_px as f64 / scale) >= (clip.0 + clip.2) as f64
-                        {
-                            continue;
+        let left = pen_x + f64::from(metrics.xmin);
+        let top = baseline - f64::from(metrics.height as i32) - f64::from(metrics.ymin);
+        for gy in 0..metrics.height {
+            let glyph_y = top + gy as f64;
+            let first_y = glyph_y.floor().max(clip_top) as usize;
+            let end_y = (glyph_y + 1.0).ceil().min(clip_bottom) as usize;
+            for gx in 0..metrics.width {
+                let shear = if font.synthetic_italic {
+                    ((metrics.height - gy) as f32 * 0.2).round() as f64
+                } else {
+                    0.0
+                };
+                let glyph_x = left + gx as f64 + shear;
+                let coverage = (u16::from(bitmap[gy * metrics.width + gx])
+                    * u16::from(255 - lightening)
+                    / 255) as f64;
+                if coverage == 0.0 {
+                    continue;
+                }
+                for extra in 0..=embolden {
+                    let source_x = glyph_x + extra as f64;
+                    let first_x = source_x.floor().max(clip_left) as usize;
+                    let end_x = (source_x + 1.0).ceil().min(clip_right) as usize;
+                    for py in first_y..end_y {
+                        let vertical_coverage =
+                            (glyph_y + 1.0).min(py as f64 + 1.0) - glyph_y.max(py as f64);
+                        for px in first_x..end_x {
+                            let horizontal_coverage =
+                                (source_x + 1.0).min(px as f64 + 1.0) - source_x.max(px as f64);
+                            let alpha = (coverage * horizontal_coverage * vertical_coverage)
+                                .round()
+                                .clamp(0.0, 255.0) as u8;
+                            blend_pixel(&mut pixels[py * pixel_width + px], color, alpha);
                         }
-                        blend_pixel(
-                            &mut pixels[py as usize * pixel_width + styled_px as usize],
-                            color,
-                            coverage,
-                        );
                     }
                 }
             }
         }
-        pen_x += metrics.advance_width.round() as i64 + embolden;
+        pen_x += f64::from(metrics.advance_width.round()) + embolden as f64;
     }
 }
 
@@ -1733,6 +1782,14 @@ fn with_app<R>(f: impl FnOnce(&mut App) -> Result<R, i32>) -> Result<R, i32> {
         let state = window.as_mut().ok_or(ERROR_INVALID_STATE)?;
         f(&mut state.app)
     })
+}
+
+pub fn render_offset_changed() {
+    let _ = with_app(|app| {
+        app.redraw_region = None;
+        request_redraw(app);
+        Ok(())
+    });
 }
 
 #[no_mangle]
@@ -2467,6 +2524,7 @@ mod tests {
                 Color(255, 255, 255),
                 font,
                 (0, 0, 320, 40),
+                Default::default(),
             );
             pixels
         };
@@ -2485,6 +2543,7 @@ mod tests {
             (0, 0, 4, 4),
             (2, 2, 2, 2),
             Color(255, 0, 0),
+            Default::default(),
         );
         for y in 0..4 {
             for x in 0..4 {
@@ -2505,12 +2564,22 @@ mod tests {
             (0, 0, 1, 1),
             (2, 2, 1, 1),
             Color(255, 0, 0),
+            Default::default(),
         );
         assert!(pixels.iter().all(|pixel| *pixel == 0));
 
         pixels.fill(0);
         let image = RgbaImage::from_pixel(4, 4, Rgba([0, 255, 0, 255]));
-        draw_image(&mut pixels, 4, 4, 1.0, (0, 0, 4, 4), (2, 2, 2, 2), &image);
+        draw_image(
+            &mut pixels,
+            4,
+            4,
+            1.0,
+            (0, 0, 4, 4),
+            (2, 2, 2, 2),
+            &image,
+            Default::default(),
+        );
         for y in 0..4 {
             for x in 0..4 {
                 assert_eq!(
@@ -2522,8 +2591,34 @@ mod tests {
         }
 
         pixels.fill(0);
-        draw_image(&mut pixels, 4, 4, 1.0, (0, 0, 1, 1), (2, 2, 1, 1), &image);
+        draw_image(
+            &mut pixels,
+            4,
+            4,
+            1.0,
+            (0, 0, 1, 1),
+            (2, 2, 1, 1),
+            &image,
+            Default::default(),
+        );
         assert!(pixels.iter().all(|pixel| *pixel == 0));
+    }
+
+    #[test]
+    fn fractional_render_offsets_blend_edges_without_changing_layout_sizes() {
+        let mut pixels = vec![0; 3];
+        fill_rect(
+            &mut pixels,
+            3,
+            1,
+            1.0,
+            (0, 0, 1, 1),
+            (0, 0, 3, 1),
+            Color(255, 0, 0),
+            crate::gui_render_offset::RenderOffset { x: 0.5, y: 0.0 },
+        );
+
+        assert_eq!(pixels, [0x800000, 0x800000, 0]);
     }
 
     #[test]

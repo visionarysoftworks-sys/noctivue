@@ -37,9 +37,10 @@ use std::str;
 
 pub mod foreign_runtime;
 pub mod gui_animation;
-pub mod gui_scroll;
 #[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
 pub mod gui_native;
+pub mod gui_render_offset;
+pub mod gui_scroll;
 #[cfg(windows)]
 pub mod gui_windows;
 #[cfg(feature = "wasm")]

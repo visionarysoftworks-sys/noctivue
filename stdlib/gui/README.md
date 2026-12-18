@@ -27,6 +27,7 @@ programs.
 | `fonts.nv` | Explicit system-font acquire, draw, and release on Windows |
 | `images.nv` | Explicit BMP/PNG/JPEG/GIF/TIFF image acquire, draw, and release on Windows |
 | `windows.nv` | Windows-native window, widget drawing, blocking event wait, and controls |
+| `render_offset.nv` | Float render-only translation, independent of integer layout geometry |
 | `renderer.nv` | Platform-neutral widget-to-draw-command generation |
 | `retained.nv` | Parent-ordered retained nodes with cached layout and draw lists |
 
@@ -98,6 +99,13 @@ The Windows drawing API supports nested `push_clip` / `pop_clip` scopes.
 Unbalanced scopes are explicit frame errors and are never silently discarded.
 Geometry and layout APIs validate rectangles, constrain overflow-prone math,
 and expose checked hit-testing and clipping operations.
+`render_offset.set_render_offset(x, y)` translates native drawing, clipping,
+images, and text by finite logical-coordinate offsets; the values are read at
+render time and do not alter layout, hit testing, or retained bounds. Use
+`clear_render_offset()` to restore the default origin. Offsets are process-wide
+and apply to native GUI rendering on all supported backends. Win32 OS-backed
+controls align to device pixels; the software renderer preserves fractional
+pixel coverage for canvas content.
 The frame model consumes layout invalidation after layout resolution while
 preserving the resulting paint invalidation. Text-input state supports a
 character-indexed caret, insertion, Left/Right/Home/End navigation, and

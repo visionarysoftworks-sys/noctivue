@@ -17,6 +17,15 @@ import gui::responsive as gui_responsive
 import gui::renderer as gui_renderer
 import gui::retained as retained
 import gui::widget as gui_widget
+import gui::render_offset as render_offset
+
+fn render_offset_api_contract(x: Float, y: Float) -> Bool:
+    if render_offset::set_render_offset(x, y):
+        let matches = render_offset::render_offset_x() == x && render_offset::render_offset_y() == y
+        let cleared = render_offset::clear_render_offset()
+        matches && cleared
+    else:
+        false
 
 main():
     let bounds = gui_canvas.rect(0, 0, 100, 40); let widget_panel = gui_widget.panel(bounds)

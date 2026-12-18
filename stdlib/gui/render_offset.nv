@@ -1,0 +1,33 @@
+//! Float translation applied by native renderers without changing layout.
+
+extern "C" fn noctivue_gui_render_set_offset(x: Float, y: Float) -> Int32
+
+extern "C" fn noctivue_gui_render_get_offset_x() -> Float
+
+extern "C" fn noctivue_gui_render_get_offset_y() -> Float
+
+extern "C" fn noctivue_gui_render_clear_offset() -> Int32
+
+export fn set_render_offset(x: Float, y: Float) -> Bool:
+    var status: Int32 = -1
+    unsafe:
+        status = noctivue_gui_render_set_offset(x, y)
+    status == 0
+
+export fn render_offset_x() -> Float:
+    var offset: Float = 0.0
+    unsafe:
+        offset = noctivue_gui_render_get_offset_x()
+    offset
+
+export fn render_offset_y() -> Float:
+    var offset: Float = 0.0
+    unsafe:
+        offset = noctivue_gui_render_get_offset_y()
+    offset
+
+export fn clear_render_offset() -> Bool:
+    var status: Int32 = -1
+    unsafe:
+        status = noctivue_gui_render_clear_offset()
+    status == 0

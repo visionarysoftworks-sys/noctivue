@@ -11,8 +11,8 @@ use windows_sys::Win32::Foundation::{GetLastError, HWND, LPARAM, LRESULT, POINT,
 use windows_sys::Win32::Graphics::Gdi::{
     AddFontResourceExW, BeginPaint, CreateFontW, CreateSolidBrush, DeleteObject, EndPaint,
     FillRect, IntersectClipRect, RemoveFontResourceExW, RestoreDC, SaveDC, ScreenToClient,
-    SelectObject, SetBkMode, SetTextColor, TextOutW, FR_NOT_ENUM, FR_PRIVATE, HDC, HGDIOBJ,
-    PAINTSTRUCT, TRANSPARENT,
+    SelectObject, SetBkMode, SetGraphicsMode, SetTextColor, SetWorldTransform, TextOutW,
+    FR_NOT_ENUM, FR_PRIVATE, GM_ADVANCED, HDC, HGDIOBJ, PAINTSTRUCT, TRANSPARENT, XFORM,
 };
 use windows_sys::Win32::Graphics::Gdi::{InvalidateRect, UpdateWindow};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -562,6 +562,153 @@ fn scaled_rect(left: i64, top: i64, width: i64, height: i64, dpi: u32) -> Result
     )
 }
 
+fn render_scaled_rect(
+    left: i64,
+    top: i64,
+    width: i64,
+    height: i64,
+    dpi: u32,
+    offset: crate::gui_render_offset::RenderOffset,
+) -> Result<RECT, i32> {
+    let mut bounds = scaled_rect(left, top, width, height, dpi)?;
+    let dx = physical_render_offset(offset.x, dpi)?;
+    let dy = physical_render_offset(offset.y, dpi)?;
+    bounds.left = bounds.left.checked_add(dx).ok_or(ERROR_INVALID_PARAMETER)?;
+    bounds.right = bounds
+        .right
+        .checked_add(dx)
+        .ok_or(ERROR_INVALID_PARAMETER)?;
+    bounds.top = bounds.top.checked_add(dy).ok_or(ERROR_INVALID_PARAMETER)?;
+    bounds.bottom = bounds
+        .bottom
+        .checked_add(dy)
+        .ok_or(ERROR_INVALID_PARAMETER)?;
+    Ok(bounds)
+}
+
+fn render_damage_rect(
+    left: i64,
+    top: i64,
+    width: i64,
+    height: i64,
+    dpi: u32,
+    offset: crate::gui_render_offset::RenderOffset,
+) -> Result<RECT, i32> {
+    let bounds = scaled_rect(left, top, width, height, dpi)?;
+    let dx = offset.x * f64::from(dpi) / 96.0;
+    let dy = offset.y * f64::from(dpi) / 96.0;
+    let to_i32 = |coordinate: f64| {
+        if !coordinate.is_finite() || coordinate < i32::MIN as f64 || coordinate > i32::MAX as f64 {
+            Err(ERROR_INVALID_PARAMETER)
+        } else {
+            Ok(coordinate as i32)
+        }
+    };
+    Ok(RECT {
+        left: to_i32((f64::from(bounds.left) + dx).floor())?,
+        top: to_i32((f64::from(bounds.top) + dy).floor())?,
+        right: to_i32((f64::from(bounds.right) + dx).ceil())?,
+        bottom: to_i32((f64::from(bounds.bottom) + dy).ceil())?,
+    })
+}
+
+fn physical_render_offset(value: f64, dpi: u32) -> Result<i32, i32> {
+    if !(48..=768).contains(&dpi) || !value.is_finite() {
+        return Err(ERROR_INVALID_PARAMETER);
+    }
+    let pixels = (value * f64::from(dpi) / 96.0).round();
+    if pixels < i32::MIN as f64 || pixels > i32::MAX as f64 {
+        return Err(ERROR_INVALID_PARAMETER);
+    }
+    Ok(pixels as i32)
+}
+
+fn render_transform(
+    dpi: u32,
+    offset: crate::gui_render_offset::RenderOffset,
+) -> Result<XFORM, i32> {
+    if !(48..=768).contains(&dpi) || !offset.x.is_finite() || !offset.y.is_finite() {
+        return Err(ERROR_INVALID_PARAMETER);
+    }
+    let dx = offset.x * f64::from(dpi) / 96.0;
+    let dy = offset.y * f64::from(dpi) / 96.0;
+    if !dx.is_finite()
+        || !dy.is_finite()
+        || dx.abs() > f32::MAX as f64
+        || dy.abs() > f32::MAX as f64
+    {
+        return Err(ERROR_INVALID_PARAMETER);
+    }
+    Ok(XFORM {
+        eM11: 1.0,
+        eM12: 0.0,
+        eM21: 0.0,
+        eM22: 1.0,
+        eDx: dx as f32,
+        eDy: dy as f32,
+    })
+}
+
+pub fn render_offset_changed() {
+    let offset = crate::gui_render_offset::current();
+    let (hwnd, dpi, controls) = match window_state().lock() {
+        Ok(guard) => match guard.as_ref() {
+            Some(state) if state.open => (
+                state.hwnd as HWND,
+                state.dpi,
+                state
+                    .buttons
+                    .values()
+                    .chain(state.text_inputs.values())
+                    .copied()
+                    .collect::<Vec<_>>(),
+            ),
+            _ => return,
+        },
+        Err(_) => {
+            DRAW_ERROR.store(ERROR_INVALID_STATE, Ordering::Relaxed);
+            return;
+        }
+    };
+    if unsafe { IsWindow(hwnd) } == 0 {
+        return;
+    }
+    for control in controls {
+        let bounds = match render_scaled_rect(
+            control.x,
+            control.y,
+            control.width,
+            control.height,
+            dpi,
+            offset,
+        ) {
+            Ok(bounds) => bounds,
+            Err(error) => {
+                DRAW_ERROR.store(error, Ordering::Relaxed);
+                return;
+            }
+        };
+        if unsafe {
+            SetWindowPos(
+                control.hwnd as HWND,
+                std::ptr::null_mut(),
+                bounds.left,
+                bounds.top,
+                bounds.right - bounds.left,
+                bounds.bottom - bounds.top,
+                SWP_NOACTIVATE | SWP_NOZORDER,
+            )
+        } == 0
+        {
+            DRAW_ERROR.store(win32_error(), Ordering::Relaxed);
+            return;
+        }
+    }
+    if unsafe { InvalidateRect(hwnd, std::ptr::null(), 1) } == 0 {
+        DRAW_ERROR.store(win32_error(), Ordering::Relaxed);
+    }
+}
+
 unsafe fn ensure_per_monitor_dpi_awareness() -> Result<(), i32> {
     if SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) != 0 {
         return Ok(());
@@ -856,12 +1003,13 @@ unsafe extern "system" fn window_proc(
                 return 0;
             }
             for control in controls {
-                let bounds = match scaled_rect(
+                let bounds = match render_scaled_rect(
                     control.x,
                     control.y,
                     control.width,
                     control.height,
                     dpi as u32,
+                    crate::gui_render_offset::current(),
                 ) {
                     Ok(bounds) => bounds,
                     Err(error) => {
@@ -934,7 +1082,31 @@ unsafe fn paint_window(hdc: HDC, damaged: &RECT) {
     let Some((background, commands, dpi, fonts, images)) = snapshot else {
         return;
     };
+    let render_offset = crate::gui_render_offset::current();
     paint_fill(hdc, damaged, background);
+    let saved_dc = SaveDC(hdc);
+    if saved_dc == 0 {
+        DRAW_ERROR.store(win32_error(), Ordering::Relaxed);
+        return;
+    }
+    if SetGraphicsMode(hdc, GM_ADVANCED) == 0 {
+        DRAW_ERROR.store(win32_error(), Ordering::Relaxed);
+        RestoreDC(hdc, saved_dc);
+        return;
+    }
+    let transform = match render_transform(dpi, render_offset) {
+        Ok(transform) => transform,
+        Err(error) => {
+            DRAW_ERROR.store(error, Ordering::Relaxed);
+            RestoreDC(hdc, saved_dc);
+            return;
+        }
+    };
+    if SetWorldTransform(hdc, &transform) == 0 {
+        DRAW_ERROR.store(win32_error(), Ordering::Relaxed);
+        RestoreDC(hdc, saved_dc);
+        return;
+    }
     SetBkMode(hdc, TRANSPARENT as i32);
     for command in commands {
         match command {
@@ -1009,6 +1181,9 @@ unsafe fn paint_window(hdc: HDC, damaged: &RECT) {
                 None => DRAW_ERROR.store(ERROR_INVALID_STATE, Ordering::Relaxed),
             },
         }
+    }
+    if RestoreDC(hdc, saved_dc) == 0 {
+        DRAW_ERROR.store(win32_error(), Ordering::Relaxed);
     }
 }
 
@@ -1281,7 +1456,14 @@ pub unsafe extern "C" fn noctivue_gui_add_button(
         },
         Err(_) => return ERROR_INVALID_STATE,
     };
-    let bounds = match scaled_rect(x, y, width, height, dpi) {
+    let bounds = match render_scaled_rect(
+        x,
+        y,
+        width,
+        height,
+        dpi,
+        crate::gui_render_offset::current(),
+    ) {
         Ok(bounds) => bounds,
         Err(error) => return error,
     };
@@ -1358,7 +1540,14 @@ pub unsafe extern "C" fn noctivue_gui_add_text_input(
         },
         Err(_) => return ERROR_INVALID_STATE,
     };
-    let bounds = match scaled_rect(x, y, width, height, dpi) {
+    let bounds = match render_scaled_rect(
+        x,
+        y,
+        width,
+        height,
+        dpi,
+        crate::gui_render_offset::current(),
+    ) {
         Ok(bounds) => bounds,
         Err(error) => return error,
     };
@@ -1520,7 +1709,14 @@ pub unsafe extern "C" fn noctivue_gui_set_control_bounds(
         Ok(control) => control,
         Err(error) => return error,
     };
-    let bounds = match scaled_rect(x, y, width, height, dpi) {
+    let bounds = match render_scaled_rect(
+        x,
+        y,
+        width,
+        height,
+        dpi,
+        crate::gui_render_offset::current(),
+    ) {
         Ok(bounds) => bounds,
         Err(error) => return error,
     };
@@ -2226,7 +2422,14 @@ pub extern "C" fn noctivue_gui_present_region(x: i64, y: i64, width: i64, height
         Ok(dpi) => dpi,
         Err(error) => return error,
     };
-    let damage = match scaled_rect(x, y, width, height, dpi) {
+    let damage = match render_damage_rect(
+        x,
+        y,
+        width,
+        height,
+        dpi,
+        crate::gui_render_offset::current(),
+    ) {
         Ok(damage) => damage,
         Err(error) => return error,
     };
@@ -2530,6 +2733,53 @@ mod tests {
         );
         assert!(!image.is_null());
         image as isize
+    }
+
+    #[test]
+    fn fractional_render_offsets_translate_physical_bounds_without_resizing() {
+        let bounds = render_scaled_rect(
+            10,
+            20,
+            30,
+            40,
+            192,
+            crate::gui_render_offset::RenderOffset { x: 0.25, y: -0.25 },
+        )
+        .unwrap();
+
+        assert_eq!(
+            (bounds.left, bounds.top, bounds.right, bounds.bottom),
+            (21, 39, 81, 119)
+        );
+    }
+
+    #[test]
+    fn fractional_render_offsets_expand_damage_to_cover_subpixel_edges() {
+        let damage = render_damage_rect(
+            10,
+            20,
+            30,
+            40,
+            192,
+            crate::gui_render_offset::RenderOffset { x: 0.25, y: -0.25 },
+        )
+        .unwrap();
+
+        assert_eq!(
+            (damage.left, damage.top, damage.right, damage.bottom),
+            (20, 39, 81, 120)
+        );
+    }
+
+    #[test]
+    fn fractional_render_offset_builds_a_subpixel_device_transform() {
+        let transform = render_transform(
+            192,
+            crate::gui_render_offset::RenderOffset { x: 0.25, y: -0.375 },
+        )
+        .unwrap();
+
+        assert_eq!((transform.eDx, transform.eDy), (0.5, -0.75));
     }
 
     #[test]
