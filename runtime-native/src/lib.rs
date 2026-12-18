@@ -31,7 +31,7 @@
 //! checker (Step 3) and the freestanding profile (M6), not here.
 
 use std::alloc::{alloc, alloc_zeroed, Layout};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::slice;
 use std::str;
@@ -69,6 +69,33 @@ struct NvArcHeader {
 static ARC_OBJECTS: AtomicUsize = AtomicUsize::new(0);
 
 static ARC_HANDLES: OnceLock<Mutex<HashSet<usize>>> = OnceLock::new();
+static STATIC_VALUES: OnceLock<Mutex<HashMap<u64, u64>>> = OnceLock::new();
+
+fn static_values() -> &'static Mutex<HashMap<u64, u64>> {
+    STATIC_VALUES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+#[no_mangle]
+pub extern "C" fn noctivue_rt_static_load(id: u64) -> u64 {
+    let values = static_values()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    match values.get(&id) {
+        Some(value) => *value,
+        None => {
+            eprintln!("noctivue: static storage read before initialization");
+            std::process::exit(1);
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn noctivue_rt_static_store(id: u64, value: u64) {
+    static_values()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(id, value);
+}
 
 fn arc_handles() -> &'static Mutex<HashSet<usize>> {
     ARC_HANDLES.get_or_init(|| Mutex::new(HashSet::new()))

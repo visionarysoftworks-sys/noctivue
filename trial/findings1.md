@@ -113,11 +113,14 @@ exists and which initiative it blocks.
 - **Required work:** `Item::Static` AST node, parser, resolver (global
   scope), typeck (mutability), Cranelift (`.data` section), interpreter
   (global environment slot).
-- **Status:** Partially implemented: static declarations are parsed and
-  collected in typed HIR, and the interpreter evaluates top-level static
-  initializers. NIR currently treats static names like constant
-  expressions; native backends do not emit mutable global storage, so
-  native reads/writes do not yet provide static-storage semantics.
+- **Status:** Mutable statics now have typed global lookup and assignment
+  checks, persistent interpreter/VM state, and native runtime-backed
+  load/store lowering. Repeated `+=` calls are covered by interpreter/VM
+  differential and Cranelift executable regressions. Storage currently
+  uses a word-value runtime registry rather than target `.data` globals;
+  aggregate storage and WASM lowering remain unsupported. LLVM executable
+  coverage is present but was skipped locally because Clang is unavailable,
+  so LLVM runtime behavior still needs toolchain validation.
 
 ### A9. List append / push (language-level method)
 

@@ -27,6 +27,10 @@ pub const NOCTIVUE_RT_ARC_RETAIN: &str = "noctivue_rt_arc_retain";
 pub const NOCTIVUE_RT_ARC_LOAD: &str = "noctivue_rt_arc_load";
 /// `noctivue_rt_arc_release(handle: I64)` — release one strong reference.
 pub const NOCTIVUE_RT_ARC_RELEASE: &str = "noctivue_rt_arc_release";
+/// `noctivue_rt_static_load(id: I64) -> I64`.
+pub const NOCTIVUE_RT_STATIC_LOAD: &str = "noctivue_rt_static_load";
+/// `noctivue_rt_static_store(id: I64, value: I64)`.
+pub const NOCTIVUE_RT_STATIC_STORE: &str = "noctivue_rt_static_store";
 /// `noctivue_rt_list_get(list: I64, index: I64) -> I64` — checked list slot read.
 pub const NOCTIVUE_RT_LIST_GET: &str = "noctivue_rt_list_get";
 /// `noctivue_rt_string_char_at(str: I64, index: I64) -> I32`.
@@ -150,6 +154,16 @@ pub const RUNTIME_IMPORTS: &[(&str, &[ClifType], &[ClifType])] = &[
     (NOCTIVUE_RT_ARC_RETAIN, &[clif_types::I64], &[]),
     (NOCTIVUE_RT_ARC_LOAD, &[clif_types::I64], &[clif_types::I64]),
     (NOCTIVUE_RT_ARC_RELEASE, &[clif_types::I64], &[]),
+    (
+        NOCTIVUE_RT_STATIC_LOAD,
+        &[clif_types::I64],
+        &[clif_types::I64],
+    ),
+    (
+        NOCTIVUE_RT_STATIC_STORE,
+        &[clif_types::I64, clif_types::I64],
+        &[],
+    ),
     (NOCTIVUE_RT_PANIC, &[clif_types::I64, clif_types::I32], &[]),
     (
         NOCTIVUE_RT_STR_FROM_PARTS,

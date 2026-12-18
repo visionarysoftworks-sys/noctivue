@@ -64,6 +64,9 @@ struct TypeChecker<'s> {
     fn_sigs: HashMap<String, (Vec<Ty>, Ty)>,
     /// Maps top-level constants to their resolved types.
     const_types: HashMap<String, Ty>,
+    /// Maps top-level statics to their declared types and mutability.
+    static_types: HashMap<String, Ty>,
+    mutable_statics: HashSet<String>,
     /// Maps enum variant names to (enum_name, payload_tys) for payload-less variants.
     enum_variants: HashMap<String, (String, Vec<Ty>)>,
     /// Maps payload-bearing enum variant names to their constructor signatures.
@@ -318,6 +321,8 @@ impl<'s> TypeChecker<'s> {
             current_self_ty: None,
             fn_sigs: HashMap::new(),
             const_types: HashMap::new(),
+            static_types: HashMap::new(),
+            mutable_statics: HashSet::new(),
             enum_variants: HashMap::new(),
             enum_payload_variants: HashMap::new(),
             extern_functions: HashSet::new(),
@@ -760,6 +765,16 @@ impl<'s> TypeChecker<'s> {
         let mut statics: Vec<Static> = Vec::new();
 
         for item in &program.items {
+            if let Item::Static(s) = item {
+                let ty = self.lower_ty(&s.ty);
+                self.static_types.insert(s.name.clone(), ty);
+                if s.mutable {
+                    self.mutable_statics.insert(s.name.clone());
+                }
+            }
+        }
+
+        for item in &program.items {
             match item {
                 Item::Struct(s) => {
                     let hir_struct = self.lower_struct(s);
@@ -834,7 +849,11 @@ impl<'s> TypeChecker<'s> {
                 Item::Static(s) => {
                     let ty = self.lower_ty(&s.ty);
                     let mut env = LocalEnv::new(&[], &Ty::Unit);
-                    let value = self.infer_expr(&s.value, &mut env);
+                    let mut value = self.infer_expr(&s.value, &mut env);
+                    coerce_numeric_literal(&mut value, &ty);
+                    if !value.ty.compatible_with(&ty) {
+                        self.emit_mismatch(&ty, &value.ty, &s.span, "static initializer");
+                    }
                     statics.push(Static {
                         name: s.name.clone(),
                         ty,
@@ -1544,6 +1563,20 @@ impl<'s> TypeChecker<'s> {
             // ── assignment ───────────────────────────────────────────────────
             Stmt::Assign(as_) => {
                 let target = self.infer_expr(&as_.target, env);
+                if let TypedExprKind::Ident(name) = &target.kind {
+                    if env.lookup(name).is_none()
+                        && self.static_types.contains_key(name)
+                        && !self.mutable_statics.contains(name)
+                    {
+                        self.sink.emit(
+                            Diagnostic::error(format!(
+                                "cannot assign to immutable static `{name}`"
+                            ))
+                            .with_span(as_.span.clone(), "declare it with `static mut`")
+                            .with_code("E0200"),
+                        );
+                    }
+                }
                 match &target.kind {
                     TypedExprKind::UnaryOp {
                         op: UnaryOp::Deref,
@@ -2084,6 +2117,12 @@ impl<'s> TypeChecker<'s> {
                         span: span.clone(),
                     }
                 } else if let Some(ty) = self.const_types.get(name).cloned() {
+                    TypedExpr {
+                        ty,
+                        kind: TypedExprKind::Ident(name.clone()),
+                        span: span.clone(),
+                    }
+                } else if let Some(ty) = self.static_types.get(name).cloned() {
                     TypedExpr {
                         ty,
                         kind: TypedExprKind::Ident(name.clone()),

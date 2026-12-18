@@ -162,6 +162,10 @@ pub enum Instr {
     ArcRetain { src: ValueId },
     /// `arc_release %src` — decrement refcount
     ArcRelease { src: ValueId },
+    /// `%dst = static_load id, ty` — read module static storage.
+    StaticLoad { dst: ValueId, id: u64, ty: NirTy },
+    /// `static_store id, %src, ty` — write module static storage.
+    StaticStore { id: u64, src: ValueId, ty: NirTy },
     /// `%dst = arc_load %src, ty` — read the value behind a strong
     /// reference. Cannot fail by construction: holding an `Arc` means the
     /// object is alive, so this differs from `unowned_load` (which traps
@@ -589,6 +593,12 @@ impl fmt::Display for Instr {
             }
             Instr::ArcRetain { src } => write!(f, "arc_retain {}", src),
             Instr::ArcRelease { src } => write!(f, "arc_release {}", src),
+            Instr::StaticLoad { dst, id, ty } => {
+                write!(f, "{} = static_load {} : {}", dst, id, ty)
+            }
+            Instr::StaticStore { id, src, ty } => {
+                write!(f, "static_store {}, {} : {}", id, src, ty)
+            }
             Instr::ArcLoad { dst, src, ty } => write!(f, "{} = arc_load {} : {}", dst, src, ty),
             Instr::ArcId { dst, src } => write!(f, "{} = arc_id {}", dst, src),
             Instr::WeakCreate { dst, src, ty } => {

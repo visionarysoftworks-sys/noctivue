@@ -900,6 +900,7 @@ pub struct Vm {
     call_stack: Vec<CallFrame>,
     globals: HashMap<FuncId, VmValue>,
     heap: Vec<VmValue>,
+    static_values: HashMap<u64, VmValue>,
     /// UI-S0: Managed mode (ARC) heap registry
     managed_heap: RefCell<VmHeapRegistry>,
     /// Open SQLite connections by opaque handle id (Phase 5/M4:
@@ -932,6 +933,7 @@ impl Vm {
             call_stack: Vec::new(),
             globals: HashMap::new(),
             heap: Vec::new(),
+            static_values: HashMap::new(),
             managed_heap: RefCell::new(VmHeapRegistry::new()),
             db: RefCell::new(VmDbRegistry::default()),
             rng: RefCell::new(VmRngRegistry::default()),
@@ -1215,6 +1217,18 @@ impl Vm {
             Instr::Move { dst, src } => {
                 let val = self.get_value(frame, *src)?;
                 frame.locals[dst.0 as usize] = val;
+            }
+            Instr::StaticLoad { dst, id, ty } => {
+                let value = self
+                    .static_values
+                    .get(id)
+                    .cloned()
+                    .ok_or(VmError::UninitializedStatic(*id))?;
+                frame.locals[dst.0 as usize] = normalize_numeric(value, ty);
+            }
+            Instr::StaticStore { id, src, ty } => {
+                let value = self.get_value(frame, *src)?;
+                self.static_values.insert(*id, normalize_numeric(value, ty));
             }
             // UI-S0: Managed mode (ARC) instructions
             Instr::HeapAlloc { dst, src, ty: _ } => {
@@ -2693,6 +2707,8 @@ pub enum VmError {
     NoTerminator(BlockId, String),
     #[error("invalid value ID {0:?}")]
     InvalidValueId(ValueId),
+    #[error("static storage {0} was read before initialization")]
+    UninitializedStatic(u64),
     #[error("type mismatch in {0}")]
     TypeMismatch(String),
     #[error("division by zero")]

@@ -240,6 +240,7 @@ fn declared_value_type(instruction: &Instr) -> Option<(ValueId, Ty)> {
         | Instr::CallIndirect {
             dst, ret_ty: ty, ..
         }
+        | Instr::StaticLoad { dst, ty, .. }
         | Instr::ResultOk { dst, ty, .. }
         | Instr::ResultErr { dst, ty, .. }
         | Instr::TryUnwrap { dst, ty, .. }
@@ -306,6 +307,7 @@ fn defined_value(instruction: &Instr) -> Option<ValueId> {
         | Instr::Move { dst, .. }
         | Instr::HeapAlloc { dst, .. }
         | Instr::ArcLoad { dst, .. }
+        | Instr::StaticLoad { dst, .. }
         | Instr::ArcId { dst, .. }
         | Instr::WeakCreate { dst, .. }
         | Instr::WeakLoad { dst, .. }
@@ -354,6 +356,7 @@ fn defined_value(instruction: &Instr) -> Option<ValueId> {
         Instr::Store { .. }
         | Instr::ArcRetain { .. }
         | Instr::ArcRelease { .. }
+        | Instr::StaticStore { .. }
         | Instr::Print { .. }
         | Instr::Sleep { .. }
         | Instr::IoWrite { .. }
@@ -394,6 +397,7 @@ fn used_values(instruction: &Instr) -> Vec<ValueId> {
         | Instr::ArcId { src, .. }
         | Instr::ArcRetain { src }
         | Instr::ArcRelease { src }
+        | Instr::StaticStore { src, .. }
         | Instr::WeakCreate { src, .. }
         | Instr::WeakLoad { src, .. }
         | Instr::UnownedCreate { src, .. }
@@ -485,6 +489,7 @@ fn used_values(instruction: &Instr) -> Vec<ValueId> {
             values
         }
         Instr::Const { .. }
+        | Instr::StaticLoad { .. }
         | Instr::StackAlloc { .. }
         | Instr::LayoutOf { .. }
         | Instr::FuncRef { .. }

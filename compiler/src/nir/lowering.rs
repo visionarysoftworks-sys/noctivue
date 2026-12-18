@@ -14,6 +14,8 @@ pub struct LoweringContext {
     current_block: Option<BlockId>,
     local_values: HashMap<String, ValueId>,
     const_values: HashMap<String, TypedExpr>,
+    static_ids: HashMap<String, u64>,
+    static_values: Vec<(u64, crate::hir::items::Static)>,
     addressed_locals: HashMap<String, ValueId>,
     func_infos: Vec<(String, FuncId, FuncSig)>,
     next_local_index: u32,
@@ -68,9 +70,17 @@ impl LoweringContext {
         for constant in &module.constants {
             const_values.insert(constant.name.clone(), constant.value.clone());
         }
-        for static_value in &module.statics {
-            const_values.insert(static_value.name.clone(), static_value.value.clone());
-        }
+        let static_values = module
+            .statics
+            .iter()
+            .cloned()
+            .enumerate()
+            .map(|(index, static_value)| (index as u64, static_value))
+            .collect::<Vec<_>>();
+        let static_ids = static_values
+            .iter()
+            .map(|(id, static_value)| (static_value.name.clone(), *id))
+            .collect();
 
         LoweringContext {
             module: nir_module,
@@ -79,6 +89,8 @@ impl LoweringContext {
             current_block: None,
             local_values: HashMap::new(),
             const_values,
+            static_ids,
+            static_values,
             addressed_locals: HashMap::new(),
             func_infos: Vec::new(),
             next_local_index: 0,
@@ -302,6 +314,17 @@ impl LoweringContext {
             self.next_local_index += 1;
             self.local_values.insert(param_name.clone(), val);
             block.params.push((val, sig.params[i].clone()));
+        }
+
+        if func.name == "main" {
+            for (id, static_value) in self.static_values.clone() {
+                let value = self.lower_expr(&static_value.value, &mut block);
+                block.add_instr(Instr::StaticStore {
+                    id,
+                    src: value,
+                    ty: NirTy::new(static_value.ty, self.mode),
+                });
+            }
         }
 
         let result = self.lower_stmts_with_result(&func.body, &sig.ret.inner, &mut block);
@@ -1039,6 +1062,23 @@ impl LoweringContext {
                 let value_val = self.lower_expr(value, nir_block);
                 if *op != crate::ast::AssignOp::Eq {
                     if let crate::hir::items::TypedExprKind::Ident(name) = &target.kind {
+                        if let Some(id) = self.static_ids.get(name).copied() {
+                            let current = self.fresh_value();
+                            nir_block.add_instr(Instr::StaticLoad {
+                                dst: current,
+                                id,
+                                ty: NirTy::new(target.ty.clone(), self.mode),
+                            });
+                            let updated = self.lower_compound_value(
+                                op, current, value_val, &target.ty, nir_block,
+                            );
+                            nir_block.add_instr(Instr::StaticStore {
+                                id,
+                                src: updated,
+                                ty: NirTy::new(target.ty.clone(), self.mode),
+                            });
+                            return;
+                        }
                         if let Some(ptr) = self.addressed_locals.get(name).copied() {
                             let current = self.fresh_value();
                             nir_block.add_instr(Instr::Load {
@@ -1099,6 +1139,14 @@ impl LoweringContext {
                         nir_block.add_instr(Instr::Store {
                             val: value_val,
                             ptr,
+                        });
+                        return;
+                    }
+                    if let Some(id) = self.static_ids.get(name).copied() {
+                        nir_block.add_instr(Instr::StaticStore {
+                            id,
+                            src: value_val,
+                            ty: NirTy::new(target.ty.clone(), self.mode),
                         });
                         return;
                     }
@@ -2069,6 +2117,14 @@ impl LoweringContext {
                     } else {
                         val
                     }
+                } else if let Some(id) = self.static_ids.get(name).copied() {
+                    let dst = self.fresh_value();
+                    nir_block.add_instr(Instr::StaticLoad {
+                        dst,
+                        id,
+                        ty: NirTy::new(expr.ty.clone(), self.mode),
+                    });
+                    dst
                 } else if let Some(constant) = self.const_values.get(name).cloned() {
                     self.lower_expr(&constant, nir_block)
                 } else if matches!(&expr.ty, Ty::Fn(_, _))

@@ -70,6 +70,26 @@ fn native_list_lowering() {
 }
 
 #[test]
+fn native_mutable_statics_keep_state_across_calls() {
+    let output = build_and_run(
+        "native_mutable_statics",
+        "static mut counter: Int = 0\n\nfn increment() -> Int:\n    counter += 1\n    counter\n\nmain():\n    print(\"{increment()}:{increment()}\")\n",
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "[native_mutable_statics] exit: {:?}\nstderr:\n{}",
+        output.status.code(),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "1:2",
+        "[native_mutable_statics] stdout"
+    );
+}
+
+#[test]
 fn managed_arc_lifetime_runs_on_available_native_backends() {
     let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()

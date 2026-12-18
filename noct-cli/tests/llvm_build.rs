@@ -136,6 +136,60 @@ fn llvm_backend_builds_and_runs_with_native_runtime() {
 }
 
 #[test]
+fn llvm_mutable_statics_keep_state_across_calls() {
+    let _build_lock = BUILD_LOCK.lock().expect("lock native build fixture");
+    if !clang_available() {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "CI must install Clang to validate LLVM CLI builds"
+        );
+        eprintln!("skipping LLVM mutable static regression: clang is not installed");
+        return;
+    }
+
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!(
+        "noctivue-llvm-statics-{}-{id}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).expect("create temp directory");
+    let source = dir.join("main.nv");
+    let executable = dir.join(format!("llvm-statics{}", std::env::consts::EXE_SUFFIX));
+    std::fs::write(
+        &source,
+        "static mut counter: Int = 0\n\nfn increment() -> Int:\n    counter += 1\n    counter\n\nmain():\n    print(\"{increment()}:{increment()}\")\n",
+    )
+    .expect("write fixture");
+
+    let build = Command::new(PathBuf::from(env!("CARGO_BIN_EXE_noct")))
+        .arg("build")
+        .arg(&source)
+        .arg("--backend")
+        .arg("llvm")
+        .arg("-o")
+        .arg(&executable)
+        .output()
+        .expect("build LLVM static fixture");
+    assert!(
+        build.status.success(),
+        "LLVM mutable static build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+
+    let run = Command::new(&executable)
+        .output()
+        .expect("run LLVM static fixture");
+    assert!(
+        run.status.success(),
+        "LLVM mutable static program failed:\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "1:2");
+    std::fs::remove_dir_all(dir).expect("remove fixture directory");
+}
+
+#[test]
 fn llvm_c_ffi_strlen_round_trip() {
     let _build_lock = BUILD_LOCK.lock().expect("lock native build fixture");
     if !clang_available() {

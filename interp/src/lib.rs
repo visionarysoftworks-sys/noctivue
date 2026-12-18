@@ -470,6 +470,7 @@ pub struct ScopeStack {
 #[derive(Debug, Clone)]
 enum LValueRoot {
     Binding(String),
+    Static(String),
     Pointer(Arc<Mutex<Value>>),
 }
 
@@ -607,6 +608,8 @@ pub struct Interpreter {
     enums: HashMap<String, Enum>,
     /// Global scope containing enum variants and other globals.
     root_scope: HashMap<String, Value>,
+    /// Mutable module statics are shared between function and task scopes.
+    static_values: Arc<Mutex<HashMap<String, Value>>>,
     /// Managed-mode heap registry (UI-S0: ARC runtime).
     /// Interior mutability: eval_builtin only has &self, single-threaded.
     /// Cleared on every `run`.
@@ -1147,6 +1150,7 @@ impl Interpreter {
             structs: HashMap::new(),
             enums: HashMap::new(),
             root_scope: HashMap::new(),
+            static_values: Arc::new(Mutex::new(HashMap::new())),
             heap: RefCell::new(HeapRegistry::new()),
             db: RefCell::new(DbRegistry::default()),
             json_docs: RefCell::new(JsonRegistry::default()),
@@ -1166,6 +1170,7 @@ impl Interpreter {
             structs: self.structs.clone(),
             enums: self.enums.clone(),
             root_scope: self.root_scope.clone(),
+            static_values: self.static_values.clone(),
             heap: RefCell::new(HeapRegistry::new()),
             db: RefCell::new(DbRegistry::default()),
             json_docs: RefCell::new(JsonRegistry::default()),
@@ -1184,6 +1189,10 @@ impl Interpreter {
         self.structs.clear();
         self.enums.clear();
         self.root_scope.clear();
+        self.static_values
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
         // Clear managed-mode heap registry (UI-S0: ARC runtime)
         self.heap.borrow_mut().objects.clear();
         // Reconcile the process-wide open-connection gauge with the
@@ -1239,15 +1248,6 @@ impl Interpreter {
         for f in &module.functions {
             self.functions.insert(f.name.clone(), f.clone());
         }
-        for static_value in &module.statics {
-            if let Ok(value) = self.eval_expr(
-                &static_value.value,
-                &mut ScopeStack::new(self.root_scope.clone()),
-                sink,
-            ) {
-                self.root_scope.insert(static_value.name.clone(), value);
-            }
-        }
         {
             let mut scope = ScopeStack::new(self.root_scope.clone());
             for constant in &module.constants {
@@ -1267,23 +1267,29 @@ impl Interpreter {
                         return 1;
                     }
                 }
-                for static_value in &module.statics {
-                    match self.eval_expr(&static_value.value, &mut scope, sink) {
-                        Ok(value) => {
-                            self.root_scope.insert(static_value.name.clone(), value.clone());
-                            scope.define(static_value.name.clone(), value);
-                        }
-                        Err(error) => {
-                            sink.emit(
-                                Diagnostic::error(format!(
-                                    "invalid top-level static `{}`: {error:?}",
-                                    static_value.name
-                                ))
-                                .with_code("E1002"),
-                            );
-                            return 1;
-                        }
-                    }
+            }
+        }
+        for static_value in &module.statics {
+            match self.eval_expr(
+                &static_value.value,
+                &mut ScopeStack::new(self.root_scope.clone()),
+                sink,
+            ) {
+                Ok(value) => {
+                    self.static_values
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .insert(static_value.name.clone(), value);
+                }
+                Err(error) => {
+                    sink.emit(
+                        Diagnostic::error(format!(
+                            "invalid top-level static `{}`: {error:?}",
+                            static_value.name
+                        ))
+                        .with_code("E1002"),
+                    );
+                    return 1;
                 }
             }
         }
@@ -3393,7 +3399,20 @@ impl Interpreter {
         sink: &mut DiagnosticSink,
     ) -> std::result::Result<(LValueRoot, Vec<LValueStep>), RuntimeError> {
         match &target.kind {
-            TypedExprKind::Ident(name) => Ok((LValueRoot::Binding(name.clone()), Vec::new())),
+            TypedExprKind::Ident(name) => {
+                let is_static = scope.get(name).is_none()
+                    && self
+                        .static_values
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .contains_key(name);
+                let root = if is_static {
+                    LValueRoot::Static(name.clone())
+                } else {
+                    LValueRoot::Binding(name.clone())
+                };
+                Ok((root, Vec::new()))
+            }
             TypedExprKind::Member { object, field } => {
                 let (root, mut path) = self.resolve_lvalue(object, scope, sink)?;
                 path.push(LValueStep::Field(field.clone()));
@@ -3444,6 +3463,17 @@ impl Interpreter {
                     "compound assignment target `{name}` has no current value"
                 ))
             })?,
+            LValueRoot::Static(name) => self
+                .static_values
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(name)
+                .cloned()
+                .ok_or_else(|| {
+                    RuntimeError::Panic(format!(
+                        "compound assignment static `{name}` has no current value"
+                    ))
+                })?,
             LValueRoot::Pointer(pointer) => pointer
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -3493,6 +3523,17 @@ impl Interpreter {
                     "compound assignment target `{name}` has no current value"
                 ))
             })?,
+            LValueRoot::Static(name) => self
+                .static_values
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(name)
+                .cloned()
+                .ok_or_else(|| {
+                    RuntimeError::Panic(format!(
+                        "compound assignment static `{name}` has no current value"
+                    ))
+                })?,
             LValueRoot::Pointer(pointer) => pointer
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -3504,6 +3545,12 @@ impl Interpreter {
                 if !scope.assign(&name, value.clone()) {
                     scope.define(name, value);
                 }
+            }
+            LValueRoot::Static(name) => {
+                self.static_values
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .insert(name, value);
             }
             LValueRoot::Pointer(pointer) => scope.assign_pointer(&pointer, value),
         }
@@ -3520,8 +3567,16 @@ impl Interpreter {
         match &target.kind {
             TypedExprKind::Ident(name) => {
                 if !scope.assign(name, value.clone()) {
-                    // New binding (e.g. first assignment to a var declared elsewhere)
-                    scope.define(name.clone(), value);
+                    let mut statics = self
+                        .static_values
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    if let Some(static_value) = statics.get_mut(name) {
+                        *static_value = value;
+                    } else {
+                        // New binding (e.g. first assignment to a var declared elsewhere)
+                        scope.define(name.clone(), value);
+                    }
                 }
                 Ok(())
             }
@@ -3650,6 +3705,15 @@ impl Interpreter {
             TypedExprKind::Ident(name) => {
                 if let Some(v) = scope.get_live(name) {
                     return Ok(v);
+                }
+                if let Some(value) = self
+                    .static_values
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .get(name)
+                    .cloned()
+                {
+                    return Ok(value);
                 }
                 // Function reference
                 if self.functions.contains_key(name.as_str()) {

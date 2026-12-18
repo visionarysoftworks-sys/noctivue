@@ -752,6 +752,25 @@ impl<'a> FunctionEmitter<'a> {
                 self.store(*dst, "i64", &handle);
                 Ok(())
             }
+            Instr::StaticLoad { dst, id, ty } => {
+                let packed = self.temp();
+                self.line(format!(
+                    "  {packed} = call i64 {}(i64 {id})",
+                    llvm_name("noctivue_rt_static_load")
+                ));
+                let value = self.decode_i64(&ty.inner, &packed)?;
+                self.store(*dst, llvm_ty(&ty.inner)?, &value);
+                Ok(())
+            }
+            Instr::StaticStore { id, src, ty } => {
+                let (_, value) = self.load(*src)?;
+                let packed = self.encode_i64(&ty.inner, &value)?;
+                self.line(format!(
+                    "  call void {}(i64 {id}, i64 {packed})",
+                    llvm_name("noctivue_rt_static_store")
+                ));
+                Ok(())
+            }
             Instr::ArcRelease { src } => {
                 let (_, handle) = self.load(*src)?;
                 self.line(format!(
@@ -2324,7 +2343,8 @@ fn collect_value_types(function: &NirFunction) -> Result<HashMap<ValueId, Ty>, B
                 Instr::HeapAlloc { dst, ty, .. }
                 | Instr::StructNew { dst, ty, .. }
                 | Instr::FieldGet { dst, ty, .. }
-                | Instr::ArcLoad { dst, ty, .. } => {
+                | Instr::ArcLoad { dst, ty, .. }
+                | Instr::StaticLoad { dst, ty, .. } => {
                     types.insert(*dst, ty.inner.clone());
                 }
                 Instr::ArcId { dst, .. } => {
@@ -2473,6 +2493,8 @@ fn is_supported(instr: &Instr) -> bool {
             | Instr::ArcRetain { .. }
             | Instr::ArcLoad { .. }
             | Instr::ArcId { .. }
+            | Instr::StaticLoad { .. }
+            | Instr::StaticStore { .. }
             | Instr::ArcRelease { .. }
             | Instr::Add { .. }
             | Instr::Sub { .. }

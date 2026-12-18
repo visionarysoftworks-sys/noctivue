@@ -1009,6 +1009,24 @@ fn main():
 }
 
 #[test]
+fn typeck_rejects_assignment_to_immutable_static() {
+    let src = "static LIMIT: Int = 1\n\nfn main():\n    LIMIT = 2\n";
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(src, &mut sink);
+    let program = parse(&tokens, &mut sink);
+    let program = resolve(program, &mut sink);
+    typecheck(program, &mut sink);
+    assert!(
+        sink.diagnostics().iter().any(|diagnostic| {
+            diagnostic.code.as_deref() == Some("E0200")
+                && diagnostic.message.contains("immutable static `LIMIT`")
+        }),
+        "assignment to immutable static should be rejected: {:?}",
+        sink.diagnostics()
+    );
+}
+
+#[test]
 fn typeck_capture_closure_and_generic_call_inference() {
     let src = r#"fn identity<T>(x: T) -> T:
     x

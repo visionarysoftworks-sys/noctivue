@@ -67,10 +67,11 @@ use super::abi::{
     NOCTIVUE_RT_CHECKED_UREM, NOCTIVUE_RT_ENV_SET, NOCTIVUE_RT_FREM, NOCTIVUE_RT_FS_EXISTS,
     NOCTIVUE_RT_HTTP_SERVER_REGISTER, NOCTIVUE_RT_HTTP_SERVER_SHUTDOWN, NOCTIVUE_RT_IO_WRITE,
     NOCTIVUE_RT_IO_WRITELN, NOCTIVUE_RT_LIST_APPEND, NOCTIVUE_RT_LIST_GET, NOCTIVUE_RT_LOG_EMIT,
-    NOCTIVUE_RT_PANIC, NOCTIVUE_RT_PRINT, NOCTIVUE_RT_SLEEP_MS, NOCTIVUE_RT_STRING_CHAR_AT,
-    NOCTIVUE_RT_STRING_EQ, NOCTIVUE_RT_STR_CONCAT, NOCTIVUE_RT_STR_FROM_BOOL,
-    NOCTIVUE_RT_STR_FROM_CHAR, NOCTIVUE_RT_STR_FROM_FLOAT, NOCTIVUE_RT_STR_FROM_INT,
-    NOCTIVUE_RT_STR_FROM_PARTS, RUNTIME_IMPORTS,
+    NOCTIVUE_RT_PANIC, NOCTIVUE_RT_PRINT, NOCTIVUE_RT_SLEEP_MS, NOCTIVUE_RT_STATIC_LOAD,
+    NOCTIVUE_RT_STATIC_STORE, NOCTIVUE_RT_STRING_CHAR_AT, NOCTIVUE_RT_STRING_EQ,
+    NOCTIVUE_RT_STR_CONCAT, NOCTIVUE_RT_STR_FROM_BOOL, NOCTIVUE_RT_STR_FROM_CHAR,
+    NOCTIVUE_RT_STR_FROM_FLOAT, NOCTIVUE_RT_STR_FROM_INT, NOCTIVUE_RT_STR_FROM_PARTS,
+    RUNTIME_IMPORTS,
 };
 use super::lower::{
     clif_type_for_opt_with_pointer, clif_type_for_with_pointer, lower_instr, signature_for,
@@ -139,6 +140,8 @@ pub struct RtIds {
     pub arc_retain: ClifFuncId,
     pub arc_load: ClifFuncId,
     pub arc_release: ClifFuncId,
+    pub static_load: ClifFuncId,
+    pub static_store: ClifFuncId,
     pub list_get: ClifFuncId,
     pub string_char_at: ClifFuncId,
     pub list_append: ClifFuncId,
@@ -547,6 +550,8 @@ fn declare_runtime_imports(
         arc_retain: get(NOCTIVUE_RT_ARC_RETAIN),
         arc_load: get(NOCTIVUE_RT_ARC_LOAD),
         arc_release: get(NOCTIVUE_RT_ARC_RELEASE),
+        static_load: get(NOCTIVUE_RT_STATIC_LOAD),
+        static_store: get(NOCTIVUE_RT_STATIC_STORE),
         list_get: get(NOCTIVUE_RT_LIST_GET),
         string_char_at: get(NOCTIVUE_RT_STRING_CHAR_AT),
         list_append: get(NOCTIVUE_RT_LIST_APPEND),
@@ -633,6 +638,8 @@ fn is_supported(instr: &Instr) -> bool {
         | Instr::ArcLoad { .. }
         | Instr::ArcId { .. }
         | Instr::ArcRelease { .. }
+        | Instr::StaticLoad { .. }
+        | Instr::StaticStore { .. }
         | Instr::StructNew { .. }
         | Instr::FieldGet { .. }
         | Instr::FieldSet { .. }
@@ -973,7 +980,9 @@ fn collect_value_types(
                 Instr::Call { dst, ret_ty, .. } => {
                     types.insert(*dst, ret_ty.inner.clone());
                 }
-                Instr::HeapAlloc { dst, ty, .. } | Instr::ArcLoad { dst, ty, .. } => {
+                Instr::HeapAlloc { dst, ty, .. }
+                | Instr::ArcLoad { dst, ty, .. }
+                | Instr::StaticLoad { dst, ty, .. } => {
                     types.insert(*dst, ty.inner.clone());
                 }
                 Instr::ArcId { dst, .. } => {
@@ -1292,6 +1301,8 @@ fn compile_function(
             arc_retain: Some(obj_module.declare_func_in_func(rt_ids.arc_retain, &mut ctx.func)),
             arc_load: Some(obj_module.declare_func_in_func(rt_ids.arc_load, &mut ctx.func)),
             arc_release: Some(obj_module.declare_func_in_func(rt_ids.arc_release, &mut ctx.func)),
+            static_load: Some(obj_module.declare_func_in_func(rt_ids.static_load, &mut ctx.func)),
+            static_store: Some(obj_module.declare_func_in_func(rt_ids.static_store, &mut ctx.func)),
             panic: Some(obj_module.declare_func_in_func(rt_ids.panic, &mut ctx.func)),
             str_from_parts: Some(
                 obj_module.declare_func_in_func(rt_ids.str_from_parts, &mut ctx.func),

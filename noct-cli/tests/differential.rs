@@ -149,6 +149,22 @@ fn defer_runs_in_reverse_order_on_return_and_loop_continue() {
 }
 
 #[test]
+fn mutable_statics_keep_state_across_calls() {
+    let path = write_case(
+        "mutable_statics",
+        "static mut counter: Int = 0\n\nfn increment() -> Int:\n    counter += 1\n    counter\n\nmain():\n    print(\"{increment()}:{increment()}\")\n",
+    );
+    let path_str = path.to_string_lossy().to_string();
+    let run = run_cli(&["run", &path_str]);
+    let run_vm = run_cli(&["run-vm", &path_str]);
+    assert!(run.status.success(), "interpreter failed: {:?}", run.status);
+    assert!(run_vm.status.success(), "NIR VM failed: {:?}", run_vm.status);
+    assert_eq!(run.stdout, b"1:2");
+    assert_eq!(run_vm.stdout, b"1:2");
+    check_paths("mutable_statics", &path, true);
+}
+
+#[test]
 fn scalar_casts_match_interpreter_and_nir_vm() {
     check_source(
         "scalar_casts",

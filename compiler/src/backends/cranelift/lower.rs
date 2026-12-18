@@ -105,6 +105,8 @@ pub struct RtRefs {
     pub arc_retain: Option<FuncRef>,
     pub arc_load: Option<FuncRef>,
     pub arc_release: Option<FuncRef>,
+    pub static_load: Option<FuncRef>,
+    pub static_store: Option<FuncRef>,
     pub list_get: Option<FuncRef>,
     pub string_char_at: Option<FuncRef>,
     pub list_append: Option<FuncRef>,
@@ -141,6 +143,8 @@ impl Default for RtRefs {
             arc_retain: None,
             arc_load: None,
             arc_release: None,
+            static_load: None,
+            static_store: None,
             list_get: None,
             string_char_at: None,
             list_append: None,
@@ -500,6 +504,25 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
         Instr::ArcId { dst, src } => {
             let handle = ctx.get(builder, *src);
             ctx.set(builder, *dst, handle);
+        }
+        Instr::StaticLoad { dst, id, .. } => {
+            let id = builder.ins().iconst(clif_types::I64, *id as i64);
+            let bits = call_one(builder, ctx.rt.static_load, &[id]);
+            let Some(ty) = ctx.value_types.get(dst) else {
+                return false;
+            };
+            let Some(value) = load_from_i64(builder, bits, ty, ctx.pointer_type) else {
+                return false;
+            };
+            ctx.set(builder, *dst, value);
+        }
+        Instr::StaticStore { id, src, ty } => {
+            let id = builder.ins().iconst(clif_types::I64, *id as i64);
+            let value = ctx.get(builder, *src);
+            let Some(bits) = store_as_i64(builder, value, &ty.inner, ctx.pointer_type) else {
+                return false;
+            };
+            call(builder, ctx.rt.static_store, &[id, bits]);
         }
         Instr::ArcRelease { src } => {
             let handle = ctx.get(builder, *src);
