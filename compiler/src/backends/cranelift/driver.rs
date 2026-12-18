@@ -611,6 +611,9 @@ fn is_supported(instr: &Instr) -> bool {
         | Instr::Rem { .. }
         | Instr::Neg { .. }
         | Instr::Not { .. }
+        | Instr::BitNot { .. }
+        | Instr::Bitwise { .. }
+        | Instr::Cast { .. }
         | Instr::ICmp { .. }
         | Instr::FCmp { .. }
         | Instr::ToString { .. }
@@ -942,8 +945,13 @@ fn collect_value_types(
                 | Instr::Mul { dst, ty, .. }
                 | Instr::Div { dst, ty, .. }
                 | Instr::Rem { dst, ty, .. }
-                | Instr::Neg { dst, ty, .. } => {
+                | Instr::Neg { dst, ty, .. }
+                | Instr::BitNot { dst, ty, .. }
+                | Instr::Bitwise { dst, ty, .. } => {
                     types.insert(*dst, ty.inner.clone());
+                }
+                Instr::Cast { dst, to_ty, .. } => {
+                    types.insert(*dst, to_ty.inner.clone());
                 }
                 Instr::Not { dst, .. } | Instr::ICmp { dst, .. } | Instr::FCmp { dst, .. } => {
                     types.insert(*dst, Ty::Bool);

@@ -724,6 +724,88 @@ main():
 }
 
 #[test]
+fn lowers_bitwise_and_pointer_integer_casts_on_native_backends() {
+    let _build_lock = BUILD_LOCK.lock().expect("lock native build fixture");
+    let has_clang = clang_available();
+    assert!(
+        has_clang || std::env::var_os("CI").is_none(),
+        "CI must install Clang to validate LLVM bitwise and cast lowering"
+    );
+
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!(
+        "noctivue-bitwise-casts-{}-{id}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).expect("create temp directory");
+    let source = dir.join("main.nv");
+    std::fs::write(
+        &source,
+        r#"extern "C" export fn cast_address(pointer: *const Int) -> *const Int:
+    unsafe:
+        let address = pointer as Int
+        let restored = address as *const Int
+    restored
+
+fn inverted(value: Int8) -> Int8:
+    ~value
+
+main():
+    let bits = ((13 & 7) | (8 ^ 3)) + ((1 << 3) + ((-16) >> 2)) + (~0)
+    print("{bits}|{inverted(0)}")
+"#,
+    )
+    .expect("write bitwise and cast fixture");
+    let source_path = source.to_string_lossy();
+    let interpreted = Command::new(PathBuf::from(env!("CARGO_BIN_EXE_noct")))
+        .arg("run")
+        .arg(source_path.as_ref())
+        .output()
+        .expect("run bitwise and cast fixture");
+    let vm = Command::new(PathBuf::from(env!("CARGO_BIN_EXE_noct")))
+        .arg("run-vm")
+        .arg(source_path.as_ref())
+        .output()
+        .expect("run bitwise and cast fixture in NIR VM");
+    assert!(
+        interpreted.status.success(),
+        "interpreter failed:\n{}",
+        String::from_utf8_lossy(&interpreted.stderr)
+    );
+    assert_eq!(interpreted.stdout, b"18|-1");
+    assert_eq!(vm.status.code(), interpreted.status.code());
+    assert_eq!(vm.stdout, interpreted.stdout);
+
+    for backend in ["cranelift", "llvm"] {
+        if backend == "llvm" && !has_clang {
+            continue;
+        }
+        let executable = dir.join(format!("{backend}{}", std::env::consts::EXE_SUFFIX));
+        let build = Command::new(PathBuf::from(env!("CARGO_BIN_EXE_noct")))
+            .arg("build")
+            .arg(&source)
+            .arg("--backend")
+            .arg(backend)
+            .arg("-o")
+            .arg(&executable)
+            .output()
+            .expect("build native bitwise and cast fixture");
+        assert!(
+            build.status.success(),
+            "{backend} build failed:\n{}",
+            String::from_utf8_lossy(&build.stderr)
+        );
+        let run = Command::new(&executable)
+            .output()
+            .expect("run native bitwise and cast fixture");
+        assert_eq!(run.status.code(), interpreted.status.code(), "{backend}");
+        assert_eq!(run.stdout, interpreted.stdout, "{backend}");
+    }
+
+    std::fs::remove_dir_all(dir).expect("remove fixture directory");
+}
+
+#[test]
 fn compares_native_and_vm_backends_for_enums_options_and_results() {
     let _build_lock = BUILD_LOCK.lock().expect("lock native build fixture");
     let has_clang = clang_available();

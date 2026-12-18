@@ -23,7 +23,7 @@ fn cli_emits_and_executes_wasm_with_loop_and_exported_function() {
     let wasm = dir.join("main.wasm");
     std::fs::write(
         &source,
-        "fn sum(limit: Int) -> Int:\n    var index = 0\n    var total = 0\n    while index < limit:\n        total = total + index\n        index = index + 1\n    total\n\nextern \"C\" export fn answer() -> Int:\n    sum(5)\n\nextern \"C\" export fn negate(value: Int) -> Int:\n    -value\n\nextern \"C\" export fn add_i8(value: Int8) -> Int8:\n    value + 1\n\nextern \"C\" export fn add_u8(value: UInt8) -> UInt8:\n    value + 1\n\nextern \"C\" export fn is_negative_i8(value: Int8) -> Bool:\n    value < 0\n\nextern \"C\" export fn is_zero_u8(value: UInt8) -> Bool:\n    value == 0\n\nextern \"C\" export fn echo_bool(value: Bool) -> Bool:\n    value\n\nextern \"C\" export fn add_f32(value: Float32) -> Float32:\n    value + 0.25\n\nmain():\n    return\n",
+        "fn sum(limit: Int) -> Int:\n    var index = 0\n    var total = 0\n    while index < limit:\n        total = total + index\n        index = index + 1\n    total\n\nextern \"C\" export fn answer() -> Int:\n    sum(5)\n\nextern \"C\" export fn negate(value: Int) -> Int:\n    -value\n\nextern \"C\" export fn add_i8(value: Int8) -> Int8:\n    value + 1\n\nextern \"C\" export fn add_u8(value: UInt8) -> UInt8:\n    value + 1\n\nextern \"C\" export fn is_negative_i8(value: Int8) -> Bool:\n    value < 0\n\nextern \"C\" export fn is_zero_u8(value: UInt8) -> Bool:\n    value == 0\n\nextern \"C\" export fn echo_bool(value: Bool) -> Bool:\n    value\n\nextern \"C\" export fn add_f32(value: Float32) -> Float32:\n    value + 0.25\n\nextern \"C\" export fn bitwise(value: Int) -> Int:\n    ((value & 7) | (value ^ 3)) + (1 << 3) + ((-16) >> 2) + (~0)\n\nextern \"C\" export fn shift_signed(value: Int8) -> Int8:\n    value >> 2\n\nextern \"C\" export fn shift_unsigned(value: UInt8) -> UInt8:\n    value >> 1\n\nextern \"C\" export fn bit_not(value: Int8) -> Int8:\n    ~value\n\nmain():\n    return\n",
     )
     .expect("write fixture");
 
@@ -51,7 +51,11 @@ WebAssembly.instantiate(fs.readFileSync(process.argv[1]))
         || instance.exports.is_negative_i8(255) !== 1
         || instance.exports.is_zero_u8(256) !== 1
         || instance.exports.echo_bool(2) !== 1
-        || instance.exports.add_f32(3.5) !== 3.75) {
+        || instance.exports.add_f32(3.5) !== 3.75
+        || instance.exports.bitwise(13n) !== 18n
+        || instance.exports.shift_signed(-16) !== -4
+        || instance.exports.shift_unsigned(255) !== 127
+        || instance.exports.bit_not(0) !== -1) {
       process.exitCode = 1;
     }
   })
