@@ -59,6 +59,18 @@
 //! need name resolution (an occurrence in an assignment target is not a write
 //! if it is a field read, and vice versa), so the honest protocol default is
 //! used instead of a guess.
+//!
+//! # Code actions
+//!
+//! Two families, filtered by the request's `context.only` kinds:
+//! - `quickfix` for compiler diagnostics touching the requested range that
+//!   carry a `suggested_fix` (the edit replaces the suggestion span with its
+//!   replacement), and for lint warnings with an autofix in range;
+//! - `source.fixAll.noctivue-lint`, one per document, applying every lint
+//!   autofix at once (right-to-left so earlier edits keep their offsets).
+//!
+//! "Touching the range" is overlap, inclusive at the edges: a cursor sitting
+//! exactly on a diagnostic still selects it. Nothing applies means `[]`.
 
 use std::collections::HashMap;
 
@@ -67,7 +79,7 @@ use compiler::diagnostics::Span;
 use lsp_server::Request;
 use lsp_types::*;
 
-use crate::convert::{line_position, uri_to_fs_path};
+use crate::convert::{diagnostic_to_lsp, line_position, span_to_range, uri_to_fs_path};
 use crate::nestpkg;
 use crate::server::log_message;
 use crate::text::LineIndex;
@@ -386,15 +398,162 @@ impl RequestContext {
     }
 
     pub(crate) fn handle_code_action(&mut self, req: Request) {
-        let _params: CodeActionParams = match serde_json::from_value(req.params) {
+        let params: CodeActionParams = match serde_json::from_value(req.params) {
             Ok(params) => params,
             Err(error) => {
                 self.send_error(req.id, format!("Invalid code action params: {error}"));
                 return;
             }
         };
-        let result: Vec<CodeActionOrCommand> = Vec::new();
-        self.send_value(req.id, result);
+        let actions = self.code_actions(&params);
+        self.send_value(req.id, actions);
+    }
+
+    /// Quick fixes for the diagnostics touching `params.range` (compiler
+    /// suggested fixes and lint autofixes), plus the document-wide lint
+    /// fix-all (see the module docs).
+    fn code_actions(&self, params: &CodeActionParams) -> Vec<CodeActionOrCommand> {
+        let uri = &params.text_document.uri;
+        let Some(text) = self.text_at(uri) else {
+            return Vec::new();
+        };
+        let only = params.context.only.as_deref();
+        let mut actions = Vec::new();
+
+        if kind_requested(only, &CodeActionKind::QUICKFIX) {
+            if let Some(analysis) = self.cached_analysis(uri) {
+                for diagnostic in &analysis.diagnostics {
+                    let Some(fix) = &diagnostic.suggested_fix else {
+                        continue;
+                    };
+                    let fix_range = span_to_range(&analysis.source, &fix.span);
+                    // Anchor on the primary label: that is where the editor
+                    // draws the squiggle the action was invoked on.
+                    let anchor = diagnostic
+                        .labels
+                        .first()
+                        .map(|label| span_to_range(&analysis.source, &label.span))
+                        .unwrap_or_else(|| fix_range.clone());
+                    if !ranges_overlap(&params.range, &anchor) {
+                        continue;
+                    }
+                    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+                        title: fix.message.clone(),
+                        kind: Some(CodeActionKind::QUICKFIX),
+                        diagnostics: Some(vec![diagnostic_to_lsp(
+                            &analysis.source,
+                            uri,
+                            diagnostic,
+                        )]),
+                        edit: Some(workspace_edit(
+                            uri,
+                            vec![TextEdit {
+                                range: fix_range,
+                                new_text: fix.replacement.clone(),
+                            }],
+                        )),
+                        is_preferred: Some(true),
+                        ..Default::default()
+                    }));
+                }
+            }
+        }
+
+        // Lint fixes: one quickfix per warning with an autofix in range, and
+        // the fix-all source action over every autofix of the document.
+        // Manifests and build artifacts are not `.nv` source: the linter has
+        // nothing honest to say about them.
+        let warnings = if nestpkg::is_nestpkg_uri(uri) || crate::server::is_artifact_uri(uri) {
+            Vec::new()
+        } else {
+            crate::lint::lint(uri, &text)
+        };
+        let mut fix_all_edits: Vec<TextEdit> = Vec::new();
+        for warning in &warnings {
+            let Some(fix) = &warning.fix else {
+                continue;
+            };
+            let range = crate::lint::warning_range(&text, warning);
+            let replaced = text.get(fix.start..fix.end).unwrap_or("");
+            fix_all_edits.push(TextEdit {
+                range: range.clone(),
+                new_text: fix.replacement.clone(),
+            });
+            if !kind_requested(only, &CodeActionKind::QUICKFIX)
+                || !ranges_overlap(&params.range, &range)
+            {
+                continue;
+            }
+            actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+                title: format!(
+                    "{}: replace `{replaced}` with `{}`",
+                    warning.rule, fix.replacement
+                ),
+                kind: Some(CodeActionKind::QUICKFIX),
+                diagnostics: Some(vec![crate::lint::warning_to_diagnostic(&text, warning)]),
+                edit: Some(workspace_edit(
+                    uri,
+                    vec![TextEdit {
+                        range,
+                        new_text: fix.replacement.clone(),
+                    }],
+                )),
+                is_preferred: Some(true),
+                ..Default::default()
+            }));
+        }
+        if !fix_all_edits.is_empty() && kind_requested(only, &LINT_FIX_ALL_KIND) {
+            // Right-to-left: a later edit must never shift an earlier one.
+            fix_all_edits.sort_by(|left, right| {
+                right
+                    .range
+                    .start
+                    .cmp(&left.range.start)
+                    .then(right.range.end.cmp(&left.range.end))
+            });
+            actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+                title: "Fix all noctivue lint warnings".to_string(),
+                kind: Some(LINT_FIX_ALL_KIND),
+                edit: Some(workspace_edit(uri, fix_all_edits)),
+                ..Default::default()
+            }));
+        }
+        actions
+    }
+}
+
+/// Server-specific extension of `source.fixAll`: every autofix of one
+/// document at once.
+const LINT_FIX_ALL_KIND: CodeActionKind = CodeActionKind::new("source.fixAll.noctivue-lint");
+
+/// LSP kind matching: a requested kind selects an action when it equals the
+/// action's kind or is an ancestor of it (`quickfix` selects
+/// `quickfix.something`). An absent or empty list selects everything.
+fn kind_requested(only: Option<&[CodeActionKind]>, kind: &CodeActionKind) -> bool {
+    let Some(only) = only else {
+        return true;
+    };
+    only.iter().any(|requested| {
+        let requested = requested.as_str();
+        requested.is_empty()
+            || kind.as_str() == requested
+            || kind
+                .as_str()
+                .strip_prefix(requested)
+                .is_some_and(|rest| rest.starts_with('.'))
+    })
+}
+
+/// Two LSP ranges touch or overlap. Inclusive at the edges: a cursor sitting
+/// at the start of a diagnostic still selects it.
+fn ranges_overlap(a: &Range, b: &Range) -> bool {
+    a.start <= b.end && b.start <= a.end
+}
+
+fn workspace_edit(uri: &Uri, edits: Vec<TextEdit>) -> WorkspaceEdit {
+    WorkspaceEdit {
+        changes: Some(HashMap::from([(uri.clone(), edits)])),
+        ..Default::default()
     }
 }
 

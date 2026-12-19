@@ -24,6 +24,7 @@
 mod convert;
 mod documents;
 mod handlers;
+mod lint;
 mod nestpkg;
 mod server;
 mod store;

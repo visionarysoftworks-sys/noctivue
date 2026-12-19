@@ -163,6 +163,25 @@ impl Shared {
         text: &str,
         generation: u64,
     ) -> Vec<Diagnostic> {
+        self.pipeline_diagnostics(uri, text, Some(generation))
+    }
+
+    /// Analyze a file that is not open (workspace diagnostics): the same
+    /// pipeline as [`Self::document_diagnostics`], but nothing is cached -
+    /// there is no open-document entry to store an analysis for.
+    pub(crate) fn file_diagnostics(&self, uri: &Uri, text: &str) -> Vec<Diagnostic> {
+        self.pipeline_diagnostics(uri, text, None)
+    }
+
+    /// One analysis for both entry points. Compiler diagnostics come first,
+    /// then the linter's warnings in their deterministic (line, rule) order;
+    /// `generation` is `Some` only for open documents.
+    fn pipeline_diagnostics(
+        &self,
+        uri: &Uri,
+        text: &str,
+        generation: Option<u64>,
+    ) -> Vec<Diagnostic> {
         if nestpkg::is_nestpkg_uri(uri) {
             return nestpkg::diagnostics_for_uri(uri, text);
         }
@@ -178,12 +197,15 @@ impl Shared {
             text,
             &workspace::package_roots_for(uri),
         );
-        let diagnostics = result
+        let mut diagnostics: Vec<Diagnostic> = result
             .diagnostics
             .iter()
             .map(|d| diagnostic_to_lsp(&result.source, uri, d))
             .collect();
-        self.store_analysis(uri, generation, Some(result));
+        diagnostics.extend(crate::lint::lint_diagnostics(uri, text));
+        if let Some(generation) = generation {
+            self.store_analysis(uri, generation, Some(result));
+        }
         diagnostics
     }
 
@@ -247,6 +269,11 @@ impl Shared {
 
     pub(crate) fn workspace_diagnostics_enabled(&self) -> bool {
         lock(&self.workspace).workspace_diagnostics_enabled()
+    }
+
+    /// Cap on files per index build and per workspace diagnostic sweep.
+    pub(crate) fn workspace_max_files(&self) -> usize {
+        lock(&self.workspace).workspace_max_files()
     }
 }
 
@@ -475,6 +502,15 @@ impl RequestContext {
         self.shared.document_diagnostics(uri, text, generation)
     }
 
+    /// Diagnostics for a file that is not open (workspace sweep). The
+    /// cancellation check is per file: the caller loops over many.
+    pub(crate) fn file_diagnostics(&self, uri: &Uri, text: &str) -> Vec<Diagnostic> {
+        if self.is_cancelled() {
+            return Vec::new();
+        }
+        self.shared.file_diagnostics(uri, text)
+    }
+
     pub(crate) fn target_source(&self, path: &Path) -> Option<(Uri, String)> {
         self.shared.target_source(path)
     }
@@ -514,6 +550,10 @@ impl RequestContext {
 
     pub(crate) fn workspace_diagnostics_enabled(&self) -> bool {
         self.shared.workspace_diagnostics_enabled()
+    }
+
+    pub(crate) fn workspace_max_files(&self) -> usize {
+        self.shared.workspace_max_files()
     }
 }
 

@@ -196,6 +196,12 @@ impl Workspace {
         self.settings().workspace_diagnostics
     }
 
+    /// Cap on files per index build and per workspace diagnostic sweep
+    /// (default 500, `workspaceMaxFiles`).
+    pub(crate) fn workspace_max_files(&self) -> usize {
+        self.settings().workspace_max_files.unwrap_or(500)
+    }
+
     /// Spawn the background workspace index build (once per server).
     ///
     /// The message loop is never blocked: the thread owns the scan and the
@@ -242,7 +248,7 @@ impl Workspace {
                 excludes.push(pattern.clone());
             }
         }
-        let max_files = self.init_options.workspace_max_files.unwrap_or(500);
+        let max_files = self.workspace_max_files();
         // One cache location: the first folder. The index covers every
         // folder, but a cache path must be chosen, and the first is stable.
         let cache_path = roots
@@ -580,7 +586,7 @@ impl ServerState {
 /// Canonical path, falling back to canonicalizing the parent and keeping the
 /// file name: a deleted file cannot canonicalize itself but must still
 /// compare equal to entries stored while it existed.
-fn normalize_path(path: &Path) -> PathBuf {
+pub(crate) fn normalize_path(path: &Path) -> PathBuf {
     if let Ok(canonical) = path.canonicalize() {
         return canonical;
     }

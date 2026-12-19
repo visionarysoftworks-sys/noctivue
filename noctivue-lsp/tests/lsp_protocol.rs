@@ -2510,3 +2510,259 @@ fn semantic_tokens_delta_decodes_to_the_same_array_as_a_full_request() {
     );
     let _ = child.kill();
 }
+
+// -- Code actions and workspace-wide pull diagnostics -----------------------
+
+/// A compiler error carrying a `suggested_fix` becomes a quickfix whose
+/// workspace edit replaces exactly the suggested span.
+#[test]
+fn code_action_offers_the_compiler_suggested_fix() {
+    let (mut child, mut conn) = spawn_server();
+    initialize(&mut conn);
+    let uri = "file:///c%3A/tmp/quickfix.nv";
+    // `countt` is one edit apart from the in-scope `count`: the type checker
+    // attaches a suggested fix to the unknown-identifier error.
+    let src = "main():\n    let count: Int = 1\n    print(countt)\n";
+    open_document(&mut conn, uri, src, 1);
+    let (line, character) = position_of(src, "countt");
+    let range = serde_json::json!({
+        "start": { "line": line, "character": character },
+        "end": { "line": line, "character": character + "countt".len() as u32 }
+    });
+    let result = request_result(
+        &mut conn,
+        2,
+        "textDocument/codeAction",
+        serde_json::json!({
+            "textDocument": { "uri": uri },
+            "range": range,
+            "context": { "diagnostics": [] }
+        }),
+    );
+    let actions = result.as_array().cloned().unwrap_or_default();
+    let quickfix = actions
+        .iter()
+        .find(|action| action.get("kind") == Some(&serde_json::json!("quickfix")))
+        .unwrap_or_else(|| panic!("no quickfix action: {result}"));
+    let changes = quickfix
+        .pointer("/edit/changes")
+        .and_then(|changes| changes.as_object())
+        .unwrap_or_else(|| panic!("quickfix without workspace edit: {quickfix}"));
+    let (target, edits) = changes.iter().next().expect("one edited document");
+    assert!(target.contains("quickfix.nv"), "edit targets {target}");
+    let edits = edits.as_array().cloned().unwrap_or_default();
+    assert_eq!(edits.len(), 1, "one replacement edit: {quickfix}");
+    assert_eq!(edits[0].get("newText"), Some(&serde_json::json!("count")));
+    assert_eq!(
+        edits[0].get("range"),
+        Some(&range),
+        "the edit must replace exactly the misspelled identifier: {quickfix}"
+    );
+    let _ = child.kill();
+}
+
+const LINT_SRC: &str = concat!(
+    "enum Color:\n",
+    "    Red\n",
+    "    Green\n",
+    "\n",
+    "fn describe(c: Color) -> String:\n",
+    "    match c:\n",
+    "        Red:\n",
+    "            \"red\"\n",
+    "        _:\n",
+    "            \"other\"\n",
+);
+
+/// L-001 (a bare match arm naming a visible variant) surfaces as a pulled
+/// lint warning and as a quickfix replacing the binding with `Red()`; the
+/// document-wide fix-all is offered too and `context.only` filters it.
+#[test]
+fn lint_warnings_appear_in_pull_diagnostics_and_code_actions() {
+    let (mut child, mut conn) = spawn_server();
+    initialize_with_capabilities(
+        &mut conn,
+        serde_json::json!({ "textDocument": { "diagnostic": {} } }),
+    );
+    let uri = "file:///c%3A/tmp/lint.nv";
+    open_document(&mut conn, uri, LINT_SRC, 1);
+
+    // Pull diagnostics merge the linter's warnings after the compiler's.
+    let report = request_result(
+        &mut conn,
+        2,
+        "textDocument/diagnostic",
+        serde_json::json!({ "textDocument": { "uri": uri } }),
+    );
+    let items = report
+        .get("items")
+        .and_then(|items| items.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let lint = items
+        .iter()
+        .find(|item| item.get("source") == Some(&serde_json::json!("noctivue-lint")))
+        .unwrap_or_else(|| panic!("pull report has no lint warning: {report}"));
+    assert_eq!(lint.get("code"), Some(&serde_json::json!("L-001")));
+    assert_eq!(
+        lint.get("severity"),
+        Some(&serde_json::json!(2)),
+        "lint findings are warnings: {lint}"
+    );
+
+    let (line, character) = position_of(LINT_SRC, "Red:");
+    let range = serde_json::json!({
+        "start": { "line": line, "character": character },
+        "end": { "line": line, "character": character + 3 }
+    });
+    let params = |only: serde_json::Value| {
+        serde_json::json!({
+            "textDocument": { "uri": uri },
+            "range": range,
+            "context": { "diagnostics": [], "only": only }
+        })
+    };
+    let result = request_result(
+        &mut conn,
+        3,
+        "textDocument/codeAction",
+        params(serde_json::Value::Null),
+    );
+    let actions = result.as_array().cloned().unwrap_or_default();
+    let lint_quickfix = actions
+        .iter()
+        .find(|action| {
+            action.get("kind") == Some(&serde_json::json!("quickfix"))
+                && serde_json::to_string(action).is_ok_and(|text| text.contains("L-001"))
+        })
+        .unwrap_or_else(|| panic!("no L-001 quickfix: {result}"));
+    let changes = lint_quickfix
+        .pointer("/edit/changes")
+        .and_then(|changes| changes.as_object())
+        .unwrap_or_else(|| panic!("lint quickfix without workspace edit: {lint_quickfix}"));
+    let (_, edits) = changes.iter().next().expect("one edited document");
+    let edits = edits.as_array().cloned().unwrap_or_default();
+    assert_eq!(edits.len(), 1, "one replacement edit: {lint_quickfix}");
+    assert_eq!(edits[0].get("newText"), Some(&serde_json::json!("Red()")));
+    assert_eq!(edits[0].get("range"), Some(&range));
+
+    // The fix-all source action applies every lint autofix of the document.
+    let fix_all = actions
+        .iter()
+        .find(|action| {
+            action.get("kind") == Some(&serde_json::json!("source.fixAll.noctivue-lint"))
+        })
+        .unwrap_or_else(|| panic!("no fix-all action: {result}"));
+    assert!(
+        fix_all.pointer("/edit/changes").is_some(),
+        "fix-all without edits: {fix_all}"
+    );
+
+    // `only` filters: asking for the fix-all kind drops the quickfixes.
+    let result = request_result(
+        &mut conn,
+        4,
+        "textDocument/codeAction",
+        params(serde_json::json!(["source.fixAll.noctivue-lint"])),
+    );
+    let kinds: Vec<&str> = result
+        .as_array()
+        .map(|actions| {
+            actions
+                .iter()
+                .filter_map(|action| action.get("kind").and_then(|kind| kind.as_str()))
+                .collect()
+        })
+        .unwrap_or_default();
+    assert_eq!(
+        kinds,
+        vec!["source.fixAll.noctivue-lint"],
+        "context.only was not honored: {result}"
+    );
+    let _ = child.kill();
+}
+
+/// `workspace/diagnostic` reaches unopened files through the index: an error
+/// in an indexed file that was never opened is streamed as a `$/progress`
+/// batch when the client supplies a partial result token.
+#[test]
+fn workspace_diagnostic_analyzes_unopened_indexed_files_with_progress() {
+    let base = indexed_workspace("workspace-diagnostics");
+    let mathkit_main = base
+        .join("libs")
+        .join("mathkit")
+        .join("lib")
+        .join("main.nv");
+    std::fs::write(
+        &mathkit_main,
+        "export fn double(value: Int) -> Int:\n    value + missing\n",
+    )
+    .expect("write broken mathkit main");
+    let (mut child, mut conn) = spawn_server();
+    initialize_workspace(&mut conn, &base);
+    // The sweep reads the index: wait until it holds the (unopened) file.
+    poll_workspace_symbol(&mut conn, "doub", |result| {
+        result_mentions(result, "double")
+    });
+
+    conn.send(
+        &serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "workspace/diagnostic",
+            "params": { "previousResultIds": [], "partialResultToken": "ws-partial" }
+        })
+        .to_string(),
+    );
+    let (response, seen) = recv_until_response(&mut conn, 2);
+    assert_eq!(
+        response
+            .pointer("/result/items")
+            .and_then(|items| items.as_array())
+            .map(Vec::len),
+        Some(0),
+        "the final report only carries what was not streamed: {response}"
+    );
+    let batches: Vec<serde_json::Value> = seen
+        .iter()
+        .filter(|msg| {
+            msg.get("method") == Some(&serde_json::json!("$/progress"))
+                && msg.pointer("/params/token") == Some(&serde_json::json!("ws-partial"))
+        })
+        .cloned()
+        .collect();
+    assert!(!batches.is_empty(), "no progress batches: {seen:?}");
+    let mut found = false;
+    for batch in &batches {
+        let reports = batch
+            .pointer("/params/value/items")
+            .and_then(|items| items.as_array())
+            .cloned()
+            .unwrap_or_default();
+        for report in reports {
+            let uri = report.get("uri").and_then(|uri| uri.as_str()).unwrap_or("");
+            if !(uri.contains("mathkit") && uri.contains("main.nv")) {
+                continue;
+            }
+            let items = report
+                .get("items")
+                .and_then(|items| items.as_array())
+                .cloned()
+                .unwrap_or_default();
+            assert!(
+                items.iter().any(|item| {
+                    item.get("severity") == Some(&serde_json::json!(1))
+                        && serde_json::to_string(item).is_ok_and(|text| text.contains("missing"))
+                }),
+                "unopened file reported without its error: {report}"
+            );
+            found = true;
+        }
+    }
+    assert!(
+        found,
+        "unopened indexed file missing from the workspace report: {batches:?}"
+    );
+    let _ = child.kill();
+    let _ = std::fs::remove_dir_all(&base);
+}
