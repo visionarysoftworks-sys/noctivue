@@ -25,6 +25,7 @@
 //! stream; all structural meaning is derived by the parser from that stream.
 
 pub mod indent;
+pub mod meta;
 pub mod token;
 
 #[cfg(test)]

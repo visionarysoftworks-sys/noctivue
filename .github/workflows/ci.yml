@@ -179,10 +179,13 @@ jobs:
           cargo run -p compiler --bin gen_syntax_highlighting
           git diff --exit-code -- editors/vscode/syntaxes/noctivue.tmLanguage.json
 
-      # (c) Theme audit gate — audit-theme.js reads ./syntaxes/... relative
-      # to its own directory, so it must run from editors/vscode.
+      # (c) Theme audit gate - TEMPORARY: the extension was archived for the
+      # toolchain rebuild (docs/TOOLCHAIN_REBUILD_PLAN.md), so this audits the
+      # archived reference theme/grammar pair until the Phase 4 rebuild lands
+      # a new extension at editors/vscode. The drift gate above still covers
+      # the production grammar.
       - name: Theme audit
-        working-directory: editors/vscode
+        working-directory: editors/archive/vscode-0.0.15
         run: node audit-theme.js themes/noctivue-dark-color-theme.json
 
       # (d) UI dogfooding gate — exercise the package through the CLI and

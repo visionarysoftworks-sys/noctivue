@@ -1,0 +1,199 @@
+//! Canonical token metadata: the single keyword and operator tables that every
+//! tool needing the language's vocabulary reads.
+//!
+//! Consumers: the TextMate grammar generator
+//! (`compiler/src/tools/gen_syntax_highlighting.rs`), and - as the toolchain is
+//! rebuilt - hover cards, completion and the LSP semantic-token legend.
+//!
+//! This module is a *view* of the language, not a second definition: the unit
+//! tests at the bottom lex every entry through the real lexer, so the table
+//! cannot silently drift from `keyword_or_ident` or the operator scanner.
+
+use super::token::Token;
+
+/// The spec group a keyword belongs to (LANGUAGE_SPEC.md section 7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeywordGroup {
+    /// Section 7.1 core keywords.
+    Core,
+    /// Section 7.2 type/system keywords.
+    Type,
+    /// Section 7.3 memory/concurrency keywords.
+    Memory,
+    /// Section 7.4 reserved-for-future-use keywords.
+    Reserved,
+    /// Literal words (`true`, `false`) - lexed as `BoolLit`, not keywords.
+    Literal,
+}
+
+/// One keyword entry: its spelling and its spec group.
+pub struct Keyword {
+    /// The exact source spelling.
+    pub text: &'static str,
+    /// The spec group (drives scopes and hover categories).
+    pub group: KeywordGroup,
+}
+
+impl Keyword {
+    /// The TextMate scope this keyword is highlighted with.
+    pub fn textmate_scope(&self) -> &'static str {
+        match self.group {
+            KeywordGroup::Core => "keyword.control.noctivue",
+            KeywordGroup::Type => "keyword.other.noctivue",
+            KeywordGroup::Memory => "keyword.other.memory.noctivue",
+            KeywordGroup::Reserved => "keyword.other.reserved.noctivue",
+            KeywordGroup::Literal => "constant.language.noctivue",
+        }
+    }
+}
+
+/// Every keyword and literal word, grouped per LANGUAGE_SPEC.md section 7.
+const KEYWORD_TABLE: &[Keyword] = &[
+    // 7.1 Core keywords.
+    Keyword { text: "as", group: KeywordGroup::Core },
+    Keyword { text: "async", group: KeywordGroup::Core },
+    Keyword { text: "await", group: KeywordGroup::Core },
+    Keyword { text: "break", group: KeywordGroup::Core },
+    Keyword { text: "const", group: KeywordGroup::Core },
+    Keyword { text: "continue", group: KeywordGroup::Core },
+    Keyword { text: "else", group: KeywordGroup::Core },
+    Keyword { text: "export", group: KeywordGroup::Core },
+    Keyword { text: "for", group: KeywordGroup::Core },
+    Keyword { text: "if", group: KeywordGroup::Core },
+    Keyword { text: "import", group: KeywordGroup::Core },
+    Keyword { text: "in", group: KeywordGroup::Core },
+    Keyword { text: "let", group: KeywordGroup::Core },
+    Keyword { text: "loop", group: KeywordGroup::Core },
+    Keyword { text: "match", group: KeywordGroup::Core },
+    Keyword { text: "mod", group: KeywordGroup::Core },
+    Keyword { text: "null", group: KeywordGroup::Core },
+    Keyword { text: "return", group: KeywordGroup::Core },
+    Keyword { text: "use", group: KeywordGroup::Core },
+    Keyword { text: "var", group: KeywordGroup::Core },
+    Keyword { text: "while", group: KeywordGroup::Core },
+    // 7.2 Type/system keywords.
+    Keyword { text: "derive", group: KeywordGroup::Type },
+    Keyword { text: "enum", group: KeywordGroup::Type },
+    Keyword { text: "fn", group: KeywordGroup::Type },
+    Keyword { text: "impl", group: KeywordGroup::Type },
+    Keyword { text: "struct", group: KeywordGroup::Type },
+    Keyword { text: "trait", group: KeywordGroup::Type },
+    Keyword { text: "type", group: KeywordGroup::Type },
+    Keyword { text: "unsafe", group: KeywordGroup::Type },
+    // 7.3 Memory/concurrency keywords.
+    Keyword { text: "owned", group: KeywordGroup::Memory },
+    Keyword { text: "borrow", group: KeywordGroup::Memory },
+    Keyword { text: "managed", group: KeywordGroup::Memory },
+    Keyword { text: "weak", group: KeywordGroup::Memory },
+    Keyword { text: "unowned", group: KeywordGroup::Memory },
+    Keyword { text: "task", group: KeywordGroup::Memory },
+    // 7.4 Reserved-for-future-use keywords.
+    Keyword { text: "actor", group: KeywordGroup::Reserved },
+    Keyword { text: "defer", group: KeywordGroup::Reserved },
+    Keyword { text: "extern", group: KeywordGroup::Reserved },
+    Keyword { text: "macro", group: KeywordGroup::Reserved },
+    Keyword { text: "native", group: KeywordGroup::Reserved },
+    Keyword { text: "operator", group: KeywordGroup::Reserved },
+    Keyword { text: "protocol", group: KeywordGroup::Reserved },
+    Keyword { text: "reflect", group: KeywordGroup::Reserved },
+    Keyword { text: "spawn", group: KeywordGroup::Reserved },
+    Keyword { text: "static", group: KeywordGroup::Reserved },
+    Keyword { text: "where", group: KeywordGroup::Reserved },
+    Keyword { text: "yield", group: KeywordGroup::Reserved },
+    // Boolean literal words (lexed as BoolLit).
+    Keyword { text: "true", group: KeywordGroup::Literal },
+    Keyword { text: "false", group: KeywordGroup::Literal },
+];
+
+/// The keyword table.
+pub fn keywords() -> &'static [Keyword] {
+    KEYWORD_TABLE
+}
+
+/// Operators and punctuation, **longest first**.
+///
+/// TextMate tries patterns in order at each position, so a shorter entry
+/// before a longer one would split `...` into `..` + `.`. The ordering
+/// invariant is enforced by `operators_are_longest_first`.
+pub const OPERATOR_TABLE: &[&str] = &[
+    // Three-character operators.
+    "..=", "...",
+    // Two-character operators.
+    "==", "!=", "<=", ">=", "<<", ">>", "&&", "||", "+=", "-=", "*=", "/=", "%=", "..", "??",
+    "->", "::",
+    // One-character operators and punctuation.
+    "+", "-", "*", "/", "%", "<", ">", "!", "=", "?", ".", ":", ",", ";", "|", "(", ")", "[", "]",
+    "{", "}", "&", "^", "~", "@", "#",
+];
+
+/// The operator table, longest first.
+pub fn operators() -> &'static [&'static str] {
+    OPERATOR_TABLE
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::diagnostics::DiagnosticSink;
+    use crate::lexer::lex;
+
+    /// Lex `text` and return the first token's kind and byte length.
+    fn first_token(text: &str) -> (Token, usize) {
+        let mut sink = DiagnosticSink::new();
+        let tokens = lex(text, &mut sink);
+        assert!(
+            !sink.has_errors(),
+            "lexing {text:?} produced errors: {:?}",
+            sink.diagnostics()
+        );
+        let first = tokens.first().expect("lexer always emits at least EOF");
+        (first.node.clone(), first.span.end - first.span.start)
+    }
+
+    #[test]
+    fn every_keyword_is_recognised_by_the_lexer() {
+        for kw in keywords() {
+            let (token, len) = first_token(kw.text);
+            assert!(
+                !matches!(token, Token::Ident(_) | Token::Eof),
+                "keyword {:?} lexed as {token:?}",
+                kw.text
+            );
+            assert_eq!(len, kw.text.len(), "keyword {:?} not fully consumed", kw.text);
+        }
+    }
+
+    #[test]
+    fn every_operator_is_consumed_as_one_token() {
+        for op in operators() {
+            let (_, len) = first_token(op);
+            assert_eq!(len, op.len(), "operator {op:?} was not consumed whole");
+        }
+    }
+
+    #[test]
+    fn operators_are_longest_first() {
+        for (i, earlier) in OPERATOR_TABLE.iter().enumerate() {
+            for later in OPERATOR_TABLE.iter().skip(i + 1) {
+                assert!(
+                    !later.starts_with(earlier),
+                    "{later:?} must come before its prefix {earlier:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn tables_have_no_duplicates() {
+        let mut seen = Vec::new();
+        for op in OPERATOR_TABLE {
+            assert!(!seen.contains(op), "duplicate operator {op:?}");
+            seen.push(*op);
+        }
+        let mut seen = Vec::new();
+        for kw in KEYWORD_TABLE {
+            assert!(!seen.contains(&kw.text), "duplicate keyword {:?}", kw.text);
+            seen.push(kw.text);
+        }
+    }
+}

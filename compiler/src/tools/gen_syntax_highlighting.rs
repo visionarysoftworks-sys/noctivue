@@ -1,42 +1,19 @@
 //! Generate TextMate grammar (.tmLanguage.json) from compiler's token definitions.
 //! Run with: `cargo run --bin gen_syntax_highlighting`
 
+use compiler::lexer::meta;
 use serde::Serialize;
 use std::fs;
 
 fn main() {
-    // Keywords from lexer/mod.rs: keyword_or_ident()
-    let core_keywords = [
-        "as", "async", "await", "break", "const", "continue", "else", "export", "for", "if",
-        "import", "in", "let", "loop", "match", "mod", "return", "use", "var", "while",
-    ];
-
-    let type_keywords = [
-        "derive", "enum", "fn", "impl", "struct", "trait", "type", "unsafe",
-    ];
-
-    let memory_keywords = ["owned", "borrow", "managed", "weak", "unowned", "task"];
-
-    let reserved_keywords = [
-        "actor", "defer", "extern", "macro", "native", "operator", "protocol", "reflect", "spawn",
-        "static", "where", "yield",
-    ];
-
-    let literals = ["true", "false"];
-
-    // Operators from lexer/token.rs.
-    // NOTE: multi-character operators MUST come before their single-character
-    // prefixes — TextMate tries patterns in order at each position, so `->`
-    // would otherwise tokenize as `-` + `>` and `==` as `=` + `=`.
-    let operators = [
-        "==", "!=", "<=", ">=", "&&", "||", "+=", "-=", "*=", "/=", "%=", "..=", "..", "??", "->",
-        "::", "+", "-", "*", "/", "%", "<", ">", "!", "=", "?", ".", ":", ",", ";", "(", ")", "[",
-        "]", "{", "}",
-    ];
-
     let mut patterns: Vec<Pattern> = Vec::new();
 
-    // 1. Comments
+    // 1. Comments. Doc comments must precede the generic line comment:
+    // TextMate uses the first matching pattern, and `//` matches `///` too.
+    patterns.push(Pattern::simple(
+        "comment.documentation.noctivue",
+        r"///.*$",
+    ));
     patterns.push(Pattern::simple(
         "comment.line.double-slash.noctivue",
         r"//.*$",
@@ -50,7 +27,6 @@ fn main() {
             r"[^*]*\*+([^/*][^*]*\*+)*",
         )],
     ));
-    patterns.push(Pattern::simple("comment.documentation.noctivue", r"///.*$"));
 
     // 2. String literals
     patterns.push(Pattern::complex(
@@ -90,40 +66,16 @@ fn main() {
         r"\b(0x[0-9a-fA-F_]+|0b[01_]+|0o[0-7_]+|\d[\d_]*)\b",
     ));
 
-    // 5. Keywords
-    for kw in &core_keywords {
+    // 5. Keywords and literal words, from the canonical table.
+    for kw in meta::keywords() {
         patterns.push(Pattern::simple(
-            "keyword.control.noctivue",
-            format!(r"\b{}\b", regex::escape(kw)),
-        ));
-    }
-    for kw in &type_keywords {
-        patterns.push(Pattern::simple(
-            "keyword.other.noctivue",
-            format!(r"\b{}\b", regex::escape(kw)),
-        ));
-    }
-    for kw in &memory_keywords {
-        patterns.push(Pattern::simple(
-            "keyword.other.memory.noctivue",
-            format!(r"\b{}\b", regex::escape(kw)),
-        ));
-    }
-    for kw in &reserved_keywords {
-        patterns.push(Pattern::simple(
-            "keyword.other.reserved.noctivue",
-            format!(r"\b{}\b", regex::escape(kw)),
-        ));
-    }
-    for kw in &literals {
-        patterns.push(Pattern::simple(
-            "constant.language.noctivue",
-            format!(r"\b{}\b", regex::escape(kw)),
+            kw.textmate_scope(),
+            format!(r"\b{}\b", regex::escape(kw.text)),
         ));
     }
 
-    // 6. Operators
-    for op in &operators {
+    // 6. Operators and punctuation, longest first (guaranteed by the table).
+    for op in meta::operators() {
         let escaped = regex::escape(op);
         let scope = if [
             "+", "-", "*", "/", "%", "==", "!=", "<", "<=", ">", ">=", "&&", "||", "!",
