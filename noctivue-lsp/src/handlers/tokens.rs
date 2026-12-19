@@ -1,0 +1,324 @@
+//! Semantic-token requests (full and range).
+//!
+//! Boundary: lexes the document with the real compiler frontend and encodes
+//! the tokens in the LSP delta format. Every column/length is UTF-16 code
+//! units via `text::LineIndex`; token kinds come from the compiler lexer, so
+//! highlighting cannot drift from the language.
+
+use lsp_server::Request;
+use lsp_types::*;
+
+use crate::nestpkg;
+use crate::server::ServerState;
+use crate::text::LineIndex;
+
+impl ServerState {
+    pub(crate) fn handle_semantic_tokens(&mut self, req: Request) {
+        let params: SemanticTokensParams = match serde_json::from_value(req.params) {
+            Ok(params) => params,
+            Err(error) => {
+                self.send_error(req.id, format!("Invalid semantic token params: {error}"));
+                return;
+            }
+        };
+        let uri = params.text_document.uri;
+        // nestpkg coloring comes from the TextMate grammar; the `.nv`
+        // lexer would mis-tokenize manifest text, so return empty.
+        let data = self
+            .text_at(&uri)
+            .map(|text| {
+                if nestpkg::is_nestpkg_uri(&uri) {
+                    return Vec::new();
+                }
+                semantic_tokens(text)
+            })
+            .unwrap_or_default();
+        let result = SemanticTokensResult::Tokens(SemanticTokens {
+            result_id: None,
+            data,
+        });
+        self.send_value(req.id, result);
+    }
+
+    pub(crate) fn handle_semantic_tokens_range(&mut self, req: Request) {
+        let params: SemanticTokensRangeParams = match serde_json::from_value(req.params) {
+            Ok(params) => params,
+            Err(error) => {
+                self.send_error(
+                    req.id,
+                    format!("Invalid semantic token range params: {error}"),
+                );
+                return;
+            }
+        };
+        let uri = params.text_document.uri;
+        if nestpkg::is_nestpkg_uri(&uri) {
+            let result = SemanticTokensRangeResult::Tokens(SemanticTokens {
+                result_id: None,
+                data: Vec::new(),
+            });
+            self.send_value(req.id, result);
+            return;
+        }
+        let range = params.range;
+        let data = self
+            .text_at(&uri)
+            .map(|text| semantic_tokens_in_range(text, range))
+            .unwrap_or_default();
+        let result = SemanticTokensRangeResult::Tokens(SemanticTokens {
+            result_id: None,
+            data,
+        });
+        self.send_value(req.id, result);
+    }
+}
+
+struct AbsoluteToken {
+    line: u32,
+    start: u32,
+    length: u32,
+    token_type: u32,
+}
+
+fn absolute_tokens(text: &str) -> Vec<AbsoluteToken> {
+    use compiler::lexer::Token;
+
+    // Lex with the real compiler frontend so token boundaries and kinds are
+    // exact. Anything the lexer cannot classify (operators, punctuation) is
+    // deliberately left without a semantic token so the TextMate grammar
+    // keeps painting it.
+    let mut sink = compiler::diagnostics::DiagnosticSink::new();
+    let spanned = compiler::lexer::lex(text, &mut sink);
+
+    // Line start byte offsets (LF/CRLF aware) for UTF-16 conversion below.
+    let index = LineIndex::new(text);
+
+    let mut tokens = Vec::new();
+    for st in &spanned {
+        let token_type = match &st.node {
+            Token::Indent | Token::Dedent | Token::Newline | Token::Eof => continue,
+            // Core (§7.1), type/system (§7.2), memory (§7.3) and reserved (§7.4)
+            // keywords all render as `keyword` (legend index 4).
+            Token::As
+            | Token::Async
+            | Token::Await
+            | Token::Break
+            | Token::Const
+            | Token::Continue
+            | Token::Else
+            | Token::Export
+            | Token::For
+            | Token::If
+            | Token::Import
+            | Token::In
+            | Token::Let
+            | Token::Loop
+            | Token::Match
+            | Token::Mod
+            | Token::Return
+            | Token::Use
+            | Token::Var
+            | Token::While
+            | Token::Derive
+            | Token::Enum
+            | Token::Fn
+            | Token::Impl
+            | Token::Struct
+            | Token::Trait
+            | Token::Type
+            | Token::Unsafe
+            | Token::Owned
+            | Token::Borrow
+            | Token::Managed
+            | Token::Weak
+            | Token::Unowned
+            | Token::Task
+            | Token::Actor
+            | Token::Defer
+            | Token::Extern
+            | Token::Macro
+            | Token::Native
+            | Token::Operator
+            | Token::Protocol
+            | Token::Reflect
+            | Token::Spawn
+            | Token::Static
+            | Token::Where
+            | Token::Yield
+            | Token::True
+            | Token::False
+            | Token::BoolLit(_) => 4,
+            Token::Ident(name) => {
+                let is_type = name.chars().next().is_some_and(|c| c.is_uppercase());
+                // Function when the identifier is applied: the next non-blank
+                // character on the same line is `(`. Covers both definitions
+                // (`fn add(`) and calls (`println(`/ `obj.method(`).
+                let mut is_call = false;
+                if !is_type {
+                    if let Some(rest) = text.get(st.span.end.min(text.len())..) {
+                        let mut chars = rest.chars();
+                        while matches!(chars.clone().next(), Some(' ' | '\t')) {
+                            chars.next();
+                        }
+                        is_call = matches!(chars.next(), Some('('));
+                    }
+                }
+                if is_call {
+                    2
+                } else if is_type {
+                    1
+                } else {
+                    3
+                }
+            }
+            Token::IntLit(_) | Token::FloatLit(_) => 6,
+            Token::CharLit(_)
+            | Token::StringLit(_)
+            | Token::InterpStart(_)
+            | Token::InterpMiddle(_)
+            | Token::InterpEnd(_) => 5,
+            Token::LineComment(_)
+            | Token::BlockComment(_)
+            | Token::DocComment(_)
+            | Token::ModDocComment(_) => 7,
+            // Operators & punctuation: no semantic token (TextMate paints them).
+            _ => continue,
+        };
+        push_span_fragments(
+            text,
+            &index,
+            st.span.start,
+            st.span.end,
+            token_type,
+            &mut tokens,
+        );
+    }
+    tokens
+}
+
+/// Emit one [`AbsoluteToken`] per line covered by the byte range
+/// `[start, end)`. Semantic tokens must not span lines, so block comments
+/// and multi-line strings are split into per-line fragments.
+///
+/// `AbsoluteToken::start`/`length` are UTF-16 code units relative to the
+/// line start, as the protocol requires; computing them in bytes drifts
+/// highlighting after every non-ASCII character on the line.
+fn push_span_fragments(
+    text: &str,
+    index: &LineIndex,
+    start: usize,
+    end: usize,
+    token_type: u32,
+    out: &mut Vec<AbsoluteToken>,
+) {
+    let start = start.min(text.len());
+    let end = end.min(text.len()).max(start);
+    if end == start {
+        return;
+    }
+    let mut line = index.line_of(start);
+    while let Some(line_start) = index.line_start(line) {
+        if line_start >= end {
+            break;
+        }
+        let Some(line_end) = index.line_content_end(text, line) else {
+            break;
+        };
+        let seg_start = start.max(line_start);
+        let seg_end = end.min(line_end);
+        if seg_end > seg_start {
+            let start_col = index.byte_to_position(text, seg_start).character;
+            let end_col = index.byte_to_position(text, seg_end).character;
+            out.push(AbsoluteToken {
+                line: line as u32,
+                start: start_col,
+                length: end_col.saturating_sub(start_col),
+                token_type,
+            });
+        }
+        line += 1;
+    }
+}
+
+/// Encode absolute tokens as protocol deltas. `start`/`length` are already
+/// UTF-16 code units from [`push_span_fragments`].
+fn encode_tokens(absolute: &[AbsoluteToken]) -> Vec<SemanticToken> {
+    let mut tokens = Vec::with_capacity(absolute.len());
+    let mut previous_line = 0u32;
+    let mut previous_start = 0u32;
+    for (i, tok) in absolute.iter().enumerate() {
+        let (delta_line, delta_start) = if i == 0 {
+            (tok.line, tok.start)
+        } else {
+            let dl = tok.line - previous_line;
+            let ds = if dl == 0 {
+                tok.start - previous_start
+            } else {
+                tok.start
+            };
+            (dl, ds)
+        };
+        tokens.push(SemanticToken {
+            delta_line,
+            delta_start,
+            length: tok.length,
+            token_type: tok.token_type,
+            token_modifiers_bitset: 0,
+        });
+        previous_line = tok.line;
+        previous_start = tok.start;
+    }
+    tokens
+}
+
+fn semantic_tokens(text: &str) -> Vec<SemanticToken> {
+    encode_tokens(&absolute_tokens(text))
+}
+
+fn semantic_tokens_in_range(text: &str, range: Range) -> Vec<SemanticToken> {
+    let all = absolute_tokens(text);
+    let filtered: Vec<AbsoluteToken> = all
+        .into_iter()
+        .filter(|tok| {
+            if tok.line < range.start.line || tok.line > range.end.line {
+                return false;
+            }
+            if tok.line == range.start.line && tok.start + tok.length <= range.start.character {
+                return false;
+            }
+            if tok.line == range.end.line && tok.start >= range.end.character {
+                return false;
+            }
+            true
+        })
+        .collect();
+    encode_tokens(&filtered)
+}
+
+#[cfg(test)]
+mod utf16_tests {
+    use super::*;
+
+    #[test]
+    fn semantic_token_columns_are_utf16_code_units() {
+        let text = "fn f():\n    let s: String = \"😀\" // tail\n";
+        let absolute = absolute_tokens(text);
+        let Some(comment) = absolute.iter().find(|t| t.token_type == 7) else {
+            panic!("no comment token");
+        };
+        let Some(line) = text.lines().nth(1) else {
+            panic!("no second line");
+        };
+        let Some(comment_byte) = line.find("//") else {
+            panic!("no comment marker");
+        };
+        // The emoji is 4 bytes but 2 UTF-16 units, so byte columns and
+        // UTF-16 columns differ by 2 after it.
+        assert_eq!(comment.line, 1);
+        assert_eq!(comment.start, crate::text::utf16_len(&line[..comment_byte]));
+        assert_eq!(
+            comment.length,
+            crate::text::utf16_len(&line[comment_byte..])
+        );
+    }
+}

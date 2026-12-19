@@ -42,7 +42,10 @@ pub fn span_to_position(source: &str, span: &Span) -> Position {
 
 /// Byte-offset [`Span`] → LSP [`Range`].
 pub fn span_to_range(source: &str, span: &Span) -> Range {
-    Range::new(span_to_position(source, span), position_at(source, span.end))
+    Range::new(
+        span_to_position(source, span),
+        position_at(source, span.end),
+    )
 }
 
 /// Convert a compiler [`CompilerDiagnostic`] to an LSP [`Diagnostic`] for `uri`.

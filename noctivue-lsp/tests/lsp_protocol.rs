@@ -398,12 +398,14 @@ fn workspace_manifest_features_are_available_over_stdio() {
 /// and InvalidParams-style errors are acceptable; silence or "method not
 /// found" is not.
 ///
-/// The request list is tied to `ServerState::new` in src/main.rs: when a new
-/// provider is advertised there, add its method + minimal params below. The
-/// test also fails when a capability is advertised but not listed here, and
-/// when a listed capability is no longer advertised, so the two cannot drift
-/// apart silently. `textDocumentSync` is excluded: it advertises
-/// notifications (didOpen/didChange/didClose), not a request method.
+/// The request list is tied to `server_capabilities` in src/server.rs: when a
+/// new provider is advertised there, add its method + minimal params below.
+/// The test also fails when a capability is advertised but not listed here,
+/// and when a listed capability is no longer advertised, so the two cannot
+/// drift apart silently. `textDocumentSync` is excluded: it advertises
+/// notifications (didOpen/didChange/didClose/didSave), not a request method.
+/// `positionEncoding` is excluded too: it negotiates a protocol value, it is
+/// not a request method.
 #[test]
 fn every_advertised_capability_answers_over_stdio() {
     let base = std::env::temp_dir().join(format!("noct-lsp-parity-{}", std::process::id()));
@@ -541,9 +543,10 @@ fn every_advertised_capability_answers_over_stdio() {
     if let Some(advertised) = caps.as_object() {
         for key in advertised.keys() {
             // Notification-only capability groups: `textDocumentSync`
-            // (didOpen/didChange/didClose) and `workspace` (workspace
-            // folders / watched files), not request methods.
-            if key == "textDocumentSync" || key == "workspace" {
+            // (didOpen/didChange/didClose/didSave) and `workspace` (workspace
+            // folders / watched files), plus `positionEncoding` (a negotiated
+            // protocol value), are not request methods.
+            if key == "textDocumentSync" || key == "workspace" || key == "positionEncoding" {
                 continue;
             }
             assert!(
@@ -855,4 +858,178 @@ fn watched_file_delete_removes_symbols_from_index() {
     }
     let _ = child.kill();
     let _ = std::fs::remove_dir_all(&base);
+}
+
+// ── Shell infrastructure: incremental sync, save, lifecycle ────────────────
+
+fn initialize(conn: &mut Conn) {
+    conn.send(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":null,"capabilities":{}}}"#);
+    let init = conn.recv_response(1);
+    assert!(init.get("error").is_none(), "initialize failed: {init}");
+    conn.send(r#"{"jsonrpc":"2.0","method":"initialized","params":{}}"#);
+}
+
+fn next_publish_diagnostics(conn: &mut Conn) -> serde_json::Value {
+    for _ in 0..50 {
+        let msg = conn.recv();
+        if msg.get("method") == Some(&serde_json::json!("textDocument/publishDiagnostics")) {
+            return msg
+                .get("params")
+                .cloned()
+                .unwrap_or(serde_json::Value::Null);
+        }
+    }
+    panic!("no publishDiagnostics received");
+}
+
+fn wait_for_exit(child: &mut std::process::Child) -> std::process::ExitStatus {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(status) = child.try_wait().expect("try_wait") {
+            return status;
+        }
+        assert!(std::time::Instant::now() < deadline, "server did not exit");
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+/// Two ranged changes in ONE `didChange` are applied in order: after them the
+/// call site hovers the renamed `add2` signature.
+#[test]
+fn incremental_did_change_applies_ranged_edits() {
+    let (mut child, mut conn) = spawn_server();
+    initialize(&mut conn);
+    let src = "fn add(a: Int, b: Int) -> Int:\n    a + b\n\nmain():\n    println(add(1, 2))\n";
+    conn.send(
+        &serde_json::json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":URI,"languageId":"noctivue","version":1,"text":src}}})
+            .to_string(),
+    );
+    conn.send(
+        &serde_json::json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{
+            "textDocument":{"uri":URI,"version":2},
+            "contentChanges":[
+                {"range":{"start":{"line":0,"character":3},"end":{"line":0,"character":6}},"text":"add2"},
+                {"range":{"start":{"line":4,"character":12},"end":{"line":4,"character":15}},"text":"add2"}
+            ]
+        }})
+        .to_string(),
+    );
+    conn.send(
+        &serde_json::json!({"jsonrpc":"2.0","id":2,"method":"textDocument/hover","params":{"textDocument":{"uri":URI},"position":{"line":4,"character":13}}})
+            .to_string(),
+    );
+    let hover = conn.recv_response(2);
+    let text = serde_json::to_string(hover.get("result").unwrap_or(&serde_json::Value::Null))
+        .expect("serialize result");
+    assert!(
+        text.contains("fn add2(a: Int, b: Int) -> Int"),
+        "ranged edits were not applied in order: {text}"
+    );
+    let _ = child.kill();
+}
+
+/// `didSave` re-runs analysis against the world on disk: breaking a `path:`
+/// dependency without touching the open document still refreshes its
+/// diagnostics (the cached result is not trusted across saves).
+#[test]
+fn did_save_reanalyzes_after_on_disk_dependency_change() {
+    let base = std::env::temp_dir().join(format!("noct-lsp-save-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let dep_lib = base.join("libs").join("dep").join("lib");
+    std::fs::create_dir_all(&dep_lib).expect("dep lib");
+    let app_lib = base.join("app").join("lib");
+    std::fs::create_dir_all(&app_lib).expect("app lib");
+    let dep_main = dep_lib.join("main.nv");
+    std::fs::write(&dep_main, "export fn helper() -> Int:\n    7\n").expect("dep");
+    std::fs::write(
+        base.join("app").join("nestpkg.nvpm"),
+        "package:\n    name: app\n    version: 0.1.0\n\ndependencies:\n    dep:\n        version: =0.1.0\n        path: ../libs/dep\n",
+    )
+    .expect("manifest");
+    let main_path = app_lib.join("main.nv");
+    let src = "import dep\n\nmain():\n    let n: Int = helper()\n    print(\"{n}\")\n";
+    std::fs::write(&main_path, src).expect("main");
+    let uri = file_uri(&main_path);
+
+    let (mut child, mut conn) = spawn_server();
+    initialize(&mut conn);
+    conn.send(
+        &serde_json::json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"languageId":"noctivue","version":1,"text":src}}})
+            .to_string(),
+    );
+    let before = next_publish_diagnostics(&mut conn);
+    assert_eq!(before.get("version"), Some(&serde_json::json!(1)));
+    let before_count = before
+        .get("diagnostics")
+        .and_then(|diagnostics| diagnostics.as_array())
+        .map_or(0, Vec::len);
+
+    // `helper` disappears from the dependency on disk; the open document is
+    // untouched, so only a save-triggered re-analysis can notice.
+    std::fs::write(&dep_main, "export fn other() -> Int:\n    7\n").expect("rewrite dep");
+    conn.send(
+        &serde_json::json!({"jsonrpc":"2.0","method":"textDocument/didSave","params":{"textDocument":{"uri":uri}}})
+            .to_string(),
+    );
+    let after = next_publish_diagnostics(&mut conn);
+    assert_eq!(after.get("version"), Some(&serde_json::json!(1)));
+    let after_diagnostics = after
+        .get("diagnostics")
+        .and_then(|diagnostics| diagnostics.as_array())
+        .cloned()
+        .unwrap_or_default();
+    assert!(
+        after_diagnostics.len() > before_count,
+        "didSave did not refresh diagnostics: before={before} after={after}"
+    );
+    assert!(
+        serde_json::to_string(&after_diagnostics).is_ok_and(|text| text.contains("helper")),
+        "didSave diagnostics do not mention the vanished symbol: {after}"
+    );
+    let _ = child.kill();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// After `shutdown` a request is answered with InvalidRequest (-32600) and
+/// `exit` terminates the process with code 0.
+#[test]
+fn shutdown_then_request_is_invalid_and_exit_terminates() {
+    let (mut child, mut conn) = spawn_server();
+    initialize(&mut conn);
+    conn.send(r#"{"jsonrpc":"2.0","id":2,"method":"shutdown","params":null}"#);
+    let shutdown = conn.recv_response(2);
+    assert!(
+        shutdown.get("error").is_none(),
+        "shutdown failed: {shutdown}"
+    );
+    assert_eq!(shutdown.get("result"), Some(&serde_json::Value::Null));
+
+    conn.send(
+        &serde_json::json!({"jsonrpc":"2.0","id":3,"method":"textDocument/hover","params":{"textDocument":{"uri":URI},"position":{"line":0,"character":0}}})
+            .to_string(),
+    );
+    let after = conn.recv_response(3);
+    assert_eq!(
+        after.pointer("/error/code"),
+        Some(&serde_json::json!(-32600)),
+        "expected InvalidRequest after shutdown: {after}"
+    );
+
+    conn.send(r#"{"jsonrpc":"2.0","method":"exit","params":null}"#);
+    let status = wait_for_exit(&mut child);
+    assert_eq!(status.code(), Some(0), "exit after shutdown must be 0");
+}
+
+/// `exit` without a preceding `shutdown` terminates with a non-zero code.
+#[test]
+fn exit_without_shutdown_is_nonzero() {
+    let (mut child, mut conn) = spawn_server();
+    initialize(&mut conn);
+    conn.send(r#"{"jsonrpc":"2.0","method":"exit","params":null}"#);
+    let status = wait_for_exit(&mut child);
+    assert_ne!(
+        status.code(),
+        Some(0),
+        "exit without shutdown must be non-zero"
+    );
 }
