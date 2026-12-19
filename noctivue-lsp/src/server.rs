@@ -11,7 +11,9 @@ use std::path::Path;
 
 use anyhow::Result;
 use compiler::analysis::{analyze_file_with_roots, AnalysisResult};
-use lsp_server::{Connection, ErrorCode, Message, Notification, Request, RequestId, Response};
+use lsp_server::{
+    Connection, ErrorCode, Message, Notification, Request, RequestId, Response, ResponseKind,
+};
 use lsp_types::*;
 
 use crate::convert::{diagnostic_to_lsp, fs_path_to_uri};
@@ -27,15 +29,44 @@ use crate::workspace::{self, Workspace};
 /// name in parentheses so old Output-panel filters still match.
 const SERVER_VERSION: &str = "0.0.15-m1-m6";
 
+/// Files the server asks the client to watch (dynamic registration). The
+/// extension registers the same set statically, so a client without dynamic
+/// registration keeps sending `workspace/didChangeWatchedFiles`.
+const WATCHED_FILE_GLOBS: [&str; 4] = [
+    "**/*.nv",
+    "**/*.nvpm",
+    "**/nestpkg.lock",
+    "**/nestpkg.workspace",
+];
+
+/// A server-initiated request whose response is routed by
+/// [`ServerState::handle_response`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PendingRequest {
+    /// `workspace/configuration`: the client's `noctivue` settings section.
+    Configuration,
+    /// `client/registerCapability`: watched-file notifications.
+    WatchedFilesRegistration,
+}
+
 pub(crate) struct ServerState {
     pub(crate) connection: Connection,
     pub(crate) documents: Documents,
     pub(crate) capabilities: ServerCapabilities,
     pub(crate) workspace: Workspace,
-    /// Client capabilities from `initialize`, kept for feature gating in
-    /// later slices.
-    #[allow(dead_code)]
+    /// Client capabilities from `initialize`, kept for feature gating
+    /// (pull diagnostics, `workspace/configuration`, dynamic registration).
     client_capabilities: ClientCapabilities,
+    /// Server-initiated requests awaiting a client response, by id. The
+    /// message loop keeps running while a response is outstanding; it is
+    /// matched (or ignored) when it arrives.
+    pending_requests: Vec<(RequestId, PendingRequest)>,
+    /// Monotonic id source for server-initiated requests. String ids keep
+    /// them visibly distinct from client ids in logs and protocol traces.
+    next_server_request_id: u64,
+    /// The client declared `textDocument.diagnostic`: diagnostics are pulled
+    /// instead of pushed for this session.
+    pull_diagnostics: bool,
     /// Set by the `shutdown` request. Afterwards every request is answered
     /// with `InvalidRequest` and notifications are ignored (except `exit`),
     /// as the protocol requires.
@@ -50,6 +81,9 @@ impl ServerState {
             capabilities: server_capabilities(),
             workspace: Workspace::new(),
             client_capabilities: ClientCapabilities::default(),
+            pending_requests: Vec::new(),
+            next_server_request_id: 0,
+            pull_diagnostics: false,
             shutdown_requested: false,
         }
     }
@@ -80,6 +114,11 @@ impl ServerState {
             }
         }
 
+        // Pull settings / register watchers now that the client is ready.
+        // Both are fire-and-forget requests: the loop below stays
+        // responsive while the client prepares the answers.
+        self.on_initialized();
+
         // Build the workspace index off the message loop (never blocks
         // requests; they use it only once it is ready).
         self.workspace.start_index_build(&self.connection.sender);
@@ -97,7 +136,7 @@ impl ServerState {
             match self.connection.receiver.recv()? {
                 Message::Request(req) => self.handle_request(req)?,
                 Message::Notification(notif) => self.handle_notification(notif)?,
-                Message::Response(_) => {}
+                Message::Response(response) => self.handle_response(response),
             }
         }
     }
@@ -119,7 +158,8 @@ impl ServerState {
 
     /// Keep what later features need from `initialize`: workspace folders,
     /// extension settings and client capabilities. Clients without workspace
-    /// folders (or options) behave exactly as before.
+    /// folders (or options) behave exactly as before; a client without
+    /// `textDocument.diagnostic` keeps the push model.
     #[allow(deprecated)] // `root_uri` is the pre-workspace-folders fallback.
     fn capture_initialize_params(&mut self, params: InitializeParams) {
         let InitializeParams {
@@ -130,8 +170,231 @@ impl ServerState {
             ..
         } = params;
         self.client_capabilities = capabilities;
+        self.pull_diagnostics = self.client_declares_pull_diagnostics();
+        if self.pull_diagnostics {
+            // Advertised only to clients that can pull: a client without
+            // `textDocument.diagnostic` would ignore the capability, and
+            // push diagnostics remain the only channel for it.
+            self.capabilities.diagnostic_provider =
+                Some(DiagnosticServerCapabilities::Options(DiagnosticOptions {
+                    identifier: Some("noctivue".to_string()),
+                    inter_file_dependencies: true,
+                    workspace_diagnostics: true,
+                    work_done_progress_options: WorkDoneProgressOptions::default(),
+                }));
+        }
         self.workspace
             .configure(workspace_folders, root_uri, initialization_options);
+    }
+
+    // ── Client capabilities ────────────────────────────────────────────────
+
+    /// `textDocument.diagnostic` present: the client can pull diagnostics.
+    fn client_declares_pull_diagnostics(&self) -> bool {
+        self.client_capabilities
+            .text_document
+            .as_ref()
+            .is_some_and(|text_document| text_document.diagnostic.is_some())
+    }
+
+    /// The client supports `workspace/configuration` requests.
+    fn client_supports_configuration(&self) -> bool {
+        self.client_capabilities
+            .workspace
+            .as_ref()
+            .and_then(|workspace| workspace.configuration)
+            == Some(true)
+    }
+
+    /// The client supports dynamic registration of watched files.
+    fn client_supports_dynamic_watched_files(&self) -> bool {
+        self.client_capabilities
+            .workspace
+            .as_ref()
+            .and_then(|workspace| workspace.did_change_watched_files.as_ref())
+            .and_then(|watched| watched.dynamic_registration)
+            == Some(true)
+    }
+
+    // ── Server-initiated requests ──────────────────────────────────────────
+
+    /// After `initialized`: pull settings when the client supports
+    /// `workspace/configuration`, and register watched files when it
+    /// supports dynamic registration. Responses are routed later by
+    /// [`Self::handle_response`]; nothing here waits for them.
+    fn on_initialized(&mut self) {
+        if self.client_supports_configuration() {
+            self.request_configuration();
+        }
+        if self.client_supports_dynamic_watched_files() {
+            self.register_watched_files();
+        }
+    }
+
+    fn send_server_request(
+        &mut self,
+        method: &str,
+        params: serde_json::Value,
+        pending: PendingRequest,
+    ) {
+        let id = RequestId::from(format!("noctivue-{}", self.next_server_request_id));
+        self.next_server_request_id += 1;
+        self.pending_requests.push((id.clone(), pending));
+        let _ = self.connection.sender.send(Message::Request(Request {
+            id,
+            method: method.to_string(),
+            params,
+        }));
+    }
+
+    /// Ask the client for the `noctivue` settings section.
+    fn request_configuration(&mut self) {
+        let params = ConfigurationParams {
+            items: vec![ConfigurationItem {
+                scope_uri: None,
+                section: Some("noctivue".to_string()),
+            }],
+        };
+        match serde_json::to_value(params) {
+            Ok(params) => {
+                self.send_server_request(
+                    "workspace/configuration",
+                    params,
+                    PendingRequest::Configuration,
+                );
+            }
+            Err(error) => eprintln!("noctivue-analyzer: configuration request not sent: {error}"),
+        }
+    }
+
+    /// Register the watched-file globs. Only sent when the client declared
+    /// `workspace.didChangeWatchedFiles.dynamicRegistration`; otherwise the
+    /// extension's static watchers (if any) keep sending the notifications.
+    fn register_watched_files(&mut self) {
+        let options = DidChangeWatchedFilesRegistrationOptions {
+            watchers: WATCHED_FILE_GLOBS
+                .iter()
+                .map(|pattern| FileSystemWatcher {
+                    glob_pattern: GlobPattern::String((*pattern).to_string()),
+                    kind: None,
+                })
+                .collect(),
+        };
+        let options = match serde_json::to_value(options) {
+            Ok(options) => options,
+            Err(error) => {
+                eprintln!("noctivue-analyzer: watched-file registration not sent: {error}");
+                return;
+            }
+        };
+        let params = RegistrationParams {
+            registrations: vec![Registration {
+                id: "noctivue-watched-files".to_string(),
+                method: "workspace/didChangeWatchedFiles".to_string(),
+                register_options: Some(options),
+            }],
+        };
+        match serde_json::to_value(params) {
+            Ok(params) => {
+                self.send_server_request(
+                    "client/registerCapability",
+                    params,
+                    PendingRequest::WatchedFilesRegistration,
+                );
+            }
+            Err(error) => {
+                eprintln!("noctivue-analyzer: watched-file registration not sent: {error}")
+            }
+        }
+    }
+
+    /// Route a client response to the server-initiated request that sent it.
+    ///
+    /// Unknown ids are ignored (a response may arrive for a request this
+    /// server no longer tracks). Errors never abort the server: they are
+    /// logged and the previous settings/registration state is kept.
+    fn handle_response(&mut self, response: Response) {
+        let Some(position) = self
+            .pending_requests
+            .iter()
+            .position(|(id, _)| *id == response.id)
+        else {
+            return;
+        };
+        let (_, pending) = self.pending_requests.remove(position);
+        match (pending, response.response_kind) {
+            (PendingRequest::Configuration, ResponseKind::Ok { result }) => {
+                // Exactly one section was asked for: the answer is a
+                // one-element array. Anything else keeps the old settings.
+                let section = result
+                    .as_array()
+                    .and_then(|values| values.first())
+                    .cloned()
+                    .unwrap_or(serde_json::Value::Null);
+                self.apply_settings(&section);
+            }
+            (PendingRequest::Configuration, ResponseKind::Err { error }) => {
+                log_message(
+                    &self.connection.sender,
+                    2,
+                    format!(
+                        "workspace/configuration failed: {} (keeping current settings)",
+                        error.message
+                    ),
+                );
+            }
+            (PendingRequest::WatchedFilesRegistration, ResponseKind::Ok { .. }) => {}
+            (PendingRequest::WatchedFilesRegistration, ResponseKind::Err { error }) => {
+                log_message(
+                    &self.connection.sender,
+                    2,
+                    format!(
+                        "watched-file registration failed: {} (the client may still send changes)",
+                        error.message
+                    ),
+                );
+            }
+        }
+    }
+
+    /// Apply a settings object and acknowledge it in the Output panel.
+    fn apply_settings(&mut self, settings: &serde_json::Value) {
+        self.workspace.apply_settings(settings);
+        log_message(
+            &self.connection.sender,
+            3,
+            format!(
+                "noctivue settings applied: {}",
+                self.workspace.settings_summary()
+            ),
+        );
+    }
+
+    /// Settings changed on the client. Clients that support
+    /// `workspace/configuration` are asked again (the notification payload is
+    /// only a hint); for everyone else the payload itself is applied, with
+    /// the `noctivue` section unwrapped when present.
+    fn handle_did_change_configuration(&mut self, notif: Notification) {
+        let params: DidChangeConfigurationParams = match serde_json::from_value(notif.params) {
+            Ok(params) => params,
+            Err(error) => {
+                eprintln!("Failed to parse didChangeConfiguration params: {error}");
+                return;
+            }
+        };
+        if self.client_supports_configuration() {
+            self.request_configuration();
+            return;
+        }
+        if params.settings.is_null() {
+            return;
+        }
+        let section = params
+            .settings
+            .get("noctivue")
+            .cloned()
+            .unwrap_or(params.settings);
+        self.apply_settings(&section);
     }
 
     fn handle_request(&mut self, req: Request) -> Result<()> {
@@ -161,6 +424,8 @@ impl ServerState {
             "shutdown" => self.handle_shutdown(req),
             "textDocument/signatureHelp" => self.handle_signature_help(req),
             "textDocument/codeAction" => self.handle_code_action(req),
+            "textDocument/diagnostic" => self.handle_document_diagnostic(req),
+            "workspace/diagnostic" => self.handle_workspace_diagnostic(req),
             _ => self.send_error_code(
                 req.id,
                 ErrorCode::MethodNotFound,
@@ -187,6 +452,7 @@ impl ServerState {
             "textDocument/didChange" => self.handle_did_change(notif),
             "textDocument/didClose" => self.handle_did_close(notif),
             "textDocument/didSave" => self.handle_did_save(notif),
+            "workspace/didChangeConfiguration" => self.handle_did_change_configuration(notif),
             "workspace/didChangeWatchedFiles" => self.handle_did_change_watched_files(notif),
             "workspace/didChangeWorkspaceFolders" => {
                 self.handle_did_change_workspace_folders(notif)
@@ -234,6 +500,23 @@ impl ServerState {
             )));
     }
 
+    /// `$/progress` notification for a client-provided token (partial
+    /// results, work-done progress). A serialization failure is dropped: the
+    /// final response still carries the request's real result.
+    pub(crate) fn send_progress<T: serde::Serialize>(&self, token: ProgressToken, value: T) {
+        let Ok(value) = serde_json::to_value(value) else {
+            return;
+        };
+        let params = serde_json::json!({ "token": token, "value": value });
+        let _ = self
+            .connection
+            .sender
+            .send(Message::Notification(Notification::new(
+                "$/progress".to_string(),
+                params,
+            )));
+    }
+
     // ── Shared analysis / document helpers ─────────────────────────────────
 
     pub(crate) fn text_at(&self, uri: &Uri) -> Option<&str> {
@@ -260,33 +543,40 @@ impl ServerState {
         Some(analysis)
     }
 
-    /// Re-run the pipeline for `text` and publish its diagnostics. The result
-    /// also refreshes the per-document analysis cache.
-    pub(crate) fn analyze_and_publish(&mut self, uri: &Uri, version: i32, text: &str) {
+    /// Run the shared analysis pipeline for one document without publishing:
+    /// refreshes the cached analysis and returns the LSP diagnostics. Push
+    /// (`analyze_and_publish`) and pull (`textDocument/diagnostic`,
+    /// `workspace/diagnostic`) both go through here, so they can never
+    /// disagree about what the compiler said.
+    pub(crate) fn document_diagnostics(&mut self, uri: &Uri, text: &str) -> Vec<Diagnostic> {
         if nestpkg::is_nestpkg_uri(uri) {
-            let diagnostics = nestpkg::diagnostics_for_uri(uri, text);
-            self.publish_diagnostics(uri, Some(version), diagnostics);
-            return;
+            return nestpkg::diagnostics_for_uri(uri, text);
         }
         if is_artifact_uri(uri) {
             // Build artifacts ride the `.nv` language (hover, completion,
             // symbols all work on dumps) but never get diagnostics: they are
             // generated, so error squiggles would be noise
             // (STYLE_GUIDE.md §6.7).
-            self.publish_diagnostics(uri, Some(version), Vec::new());
-            return;
+            return Vec::new();
         }
         let result = analyze_file_with_roots(
             workspace::analysis_path(uri),
             text,
             &workspace::package_roots_for(uri),
         );
-        let diagnostics: Vec<Diagnostic> = result
+        let diagnostics = result
             .diagnostics
             .iter()
             .map(|d| diagnostic_to_lsp(&result.source, uri, d))
             .collect();
         self.documents.set_analysis(uri, Some(result));
+        diagnostics
+    }
+
+    /// Re-run the pipeline for `text` and publish its diagnostics. The result
+    /// also refreshes the per-document analysis cache.
+    pub(crate) fn analyze_and_publish(&mut self, uri: &Uri, version: i32, text: &str) {
+        let diagnostics = self.document_diagnostics(uri, text);
         self.publish_diagnostics(uri, Some(version), diagnostics);
     }
 
@@ -296,6 +586,12 @@ impl ServerState {
         version: Option<i32>,
         diagnostics: Vec<Diagnostic>,
     ) {
+        // A pull-capable client owns the diagnostic lifecycle (LSP guidance:
+        // do not mix push and pull for the same documents). Analysis still
+        // runs above, so the cached result stays warm for pull requests.
+        if self.pull_diagnostics {
+            return;
+        }
         let params = PublishDiagnosticsParams {
             uri: uri.clone(),
             diagnostics,
@@ -443,5 +739,48 @@ mod artifact_tests {
         assert!(!is_artifact_uri(&uri("file:///p/main.nv")));
         assert!(!is_artifact_uri(&uri("file:///p/nvc.rs")));
         assert!(!is_artifact_uri(&uri("file:///p/anvir.nv")));
+    }
+}
+
+#[cfg(test)]
+mod configuration_tests {
+    use super::*;
+
+    #[test]
+    fn inline_configuration_is_applied_without_workspace_configuration_support() {
+        let (connection, client) = Connection::memory();
+        let mut server = ServerState::new(connection);
+        server.handle_did_change_configuration(Notification::new(
+            "workspace/didChangeConfiguration".to_string(),
+            serde_json::json!({
+                "settings": {
+                    "noctivue": { "workspaceDiagnostics": false, "workspaceMaxFiles": 9 }
+                }
+            }),
+        ));
+        assert!(!server.workspace.workspace_diagnostics_enabled());
+        assert_eq!(server.workspace.settings().workspace_max_files, Some(9));
+        // The acknowledgement is a log message: didChangeConfiguration is a
+        // notification, so there is nothing to respond to.
+        match client.receiver.try_recv() {
+            Ok(Message::Notification(notification)) => {
+                assert_eq!(notification.method, "window/logMessage");
+            }
+            other => panic!("expected a log notification, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn null_configuration_payload_keeps_current_settings() {
+        let (connection, _client) = Connection::memory();
+        let mut server = ServerState::new(connection);
+        server.workspace.apply_settings(&serde_json::json!({
+            "workspaceMaxFiles": 12
+        }));
+        server.handle_did_change_configuration(Notification::new(
+            "workspace/didChangeConfiguration".to_string(),
+            serde_json::json!({ "settings": null }),
+        ));
+        assert_eq!(server.workspace.settings().workspace_max_files, Some(12));
     }
 }

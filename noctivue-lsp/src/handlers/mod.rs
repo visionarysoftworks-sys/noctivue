@@ -7,6 +7,7 @@
 //! in `convert`.
 
 pub(crate) mod completion;
+pub(crate) mod diagnostics;
 pub(crate) mod editing;
 pub(crate) mod nav;
 pub(crate) mod signatures;

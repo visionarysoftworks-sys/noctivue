@@ -78,6 +78,16 @@ fn hover_over_stdio_returns_section_ordered_card() {
     conn.send(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":null,"capabilities":{}}}"#);
     let init = conn.recv_response(1);
     assert!(init.get("error").is_none(), "initialize failed: {init}");
+    // Pull diagnostics are advertised only to clients that declare
+    // `textDocument.diagnostic`; this client declares nothing.
+    let caps = init
+        .pointer("/result/capabilities")
+        .cloned()
+        .unwrap_or_default();
+    assert!(
+        caps.get("diagnosticProvider").is_none(),
+        "pull diagnostics advertised without client support: {caps}"
+    );
 
     conn.send(r#"{"jsonrpc":"2.0","method":"initialized","params":{}}"#);
     conn.send(
@@ -1032,4 +1042,432 @@ fn exit_without_shutdown_is_nonzero() {
         Some(0),
         "exit without shutdown must be non-zero"
     );
+}
+
+// ── Configuration, dynamic registration and pull diagnostics ───────────────
+
+const BROKEN_SRC: &str =
+    "fn add(a: Int, b: Int) -> Int:\n    a + missing\n\nmain():\n    println(add(1, 2))\n";
+
+/// `initialize` with explicit client capabilities, then `initialized`.
+/// Returns what the server advertised.
+fn initialize_with_capabilities(
+    conn: &mut Conn,
+    capabilities: serde_json::Value,
+) -> serde_json::Value {
+    conn.send(
+        &serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": { "processId": null, "capabilities": capabilities }
+        })
+        .to_string(),
+    );
+    let init = conn.recv_response(1);
+    assert!(init.get("error").is_none(), "initialize failed: {init}");
+    conn.send(r#"{"jsonrpc":"2.0","method":"initialized","params":{}}"#);
+    init.pointer("/result/capabilities")
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn open_document(conn: &mut Conn, uri: &str, text: &str, version: i64) {
+    conn.send(
+        &serde_json::json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didOpen",
+            "params": {
+                "textDocument": {
+                    "uri": uri,
+                    "languageId": "noctivue",
+                    "version": version,
+                    "text": text
+                }
+            }
+        })
+        .to_string(),
+    );
+}
+
+/// Read messages until the server's request for `method` arrives, answer it
+/// with `result`, and return the request's params.
+fn answer_server_request(
+    conn: &mut Conn,
+    method: &str,
+    result: serde_json::Value,
+) -> serde_json::Value {
+    for _ in 0..100 {
+        let msg = conn.recv();
+        let is_request = msg.get("id").is_some() && msg.get("method").is_some();
+        if is_request && msg.get("method") == Some(&serde_json::json!(method)) {
+            let id = msg.get("id").cloned().unwrap_or(serde_json::Value::Null);
+            conn.send(
+                &serde_json::json!({ "jsonrpc": "2.0", "id": id, "result": result }).to_string(),
+            );
+            return msg
+                .get("params")
+                .cloned()
+                .unwrap_or(serde_json::Value::Null);
+        }
+    }
+    panic!("server never sent a {method} request");
+}
+
+/// Read until the response to `id`, returning it plus every message seen
+/// before it (notifications and server-initiated requests).
+fn recv_until_response(conn: &mut Conn, id: u64) -> (serde_json::Value, Vec<serde_json::Value>) {
+    let mut seen = Vec::new();
+    for _ in 0..200 {
+        let msg = conn.recv();
+        if msg.get("method").is_none() && msg.get("id") == Some(&serde_json::json!(id)) {
+            return (msg, seen);
+        }
+        seen.push(msg);
+    }
+    panic!("no response {id} after 200 messages");
+}
+
+#[test]
+fn pull_diagnostics_match_the_compiler_for_a_broken_document() {
+    let (mut child, mut conn) = spawn_server();
+    let capabilities = initialize_with_capabilities(
+        &mut conn,
+        serde_json::json!({
+            "workspace": { "configuration": true },
+            "textDocument": { "diagnostic": {} }
+        }),
+    );
+    assert!(
+        capabilities.get("diagnosticProvider").is_some(),
+        "pull-capable client did not get diagnosticProvider: {capabilities}"
+    );
+    // `initialized` triggers the settings pull for the "noctivue" section.
+    let configuration = answer_server_request(
+        &mut conn,
+        "workspace/configuration",
+        serde_json::json!([{}]),
+    );
+    assert_eq!(
+        configuration.pointer("/items/0/section"),
+        Some(&serde_json::json!("noctivue")),
+        "configuration request did not ask for the noctivue section: {configuration}"
+    );
+
+    let uri = "file:///c%3A/tmp/pull.nv";
+    open_document(&mut conn, uri, BROKEN_SRC, 1);
+    conn.send(
+        &serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "textDocument/diagnostic",
+            "params": { "textDocument": { "uri": uri } }
+        })
+        .to_string(),
+    );
+    let response = conn.recv_response(2);
+    let report = response.get("result").cloned().unwrap_or_default();
+    assert_eq!(
+        report.get("kind"),
+        Some(&serde_json::json!("full")),
+        "not a full report: {report}"
+    );
+    assert_eq!(
+        report.get("resultId"),
+        Some(&serde_json::json!("1")),
+        "resultId must be the document version: {report}"
+    );
+
+    // The items must be exactly what the compiler reports for the same text
+    // at the same path (the URI the server was given).
+    let expected = compiler::analysis::analyze_file_with_roots("c:/tmp/pull.nv", BROKEN_SRC, &[]);
+    let mut expected: Vec<String> = expected
+        .diagnostics
+        .iter()
+        .map(|diagnostic| diagnostic.message.clone())
+        .collect();
+    let mut actual: Vec<String> = report
+        .get("items")
+        .and_then(|items| items.as_array())
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    item.get("message")
+                        .and_then(|message| message.as_str())
+                        .map(str::to_string)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    assert!(
+        !expected.is_empty(),
+        "the broken source produced no compiler diagnostics"
+    );
+    expected.sort();
+    actual.sort();
+    assert_eq!(
+        actual, expected,
+        "pull report does not match the compiler: {report}"
+    );
+    let _ = child.kill();
+}
+
+#[test]
+fn workspace_diagnostic_reports_open_documents_and_honors_partial_result_token() {
+    let (mut child, mut conn) = spawn_server();
+    initialize_with_capabilities(
+        &mut conn,
+        serde_json::json!({ "textDocument": { "diagnostic": {} } }),
+    );
+    let broken_uri = "file:///c%3A/tmp/ws-broken.nv";
+    let clean_uri = "file:///c%3A/tmp/ws-clean.nv";
+    open_document(&mut conn, broken_uri, BROKEN_SRC, 3);
+    open_document(
+        &mut conn,
+        clean_uri,
+        "fn ok() -> Int:\n    1\n\nmain():\n    let n: Int = ok()\n    print(\"{n}\")\n",
+        1,
+    );
+
+    conn.send(
+        &serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "workspace/diagnostic",
+            "params": { "previousResultIds": [] }
+        })
+        .to_string(),
+    );
+    let response = conn.recv_response(2);
+    let items = response
+        .pointer("/result/items")
+        .and_then(|items| items.as_array())
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(items.len(), 2, "one report per open document: {response}");
+    let uris: Vec<&str> = items
+        .iter()
+        .filter_map(|item| item.get("uri").and_then(|uri| uri.as_str()))
+        .collect();
+    assert!(
+        uris.contains(&broken_uri) && uris.contains(&clean_uri),
+        "missing documents: {response}"
+    );
+    assert!(
+        items
+            .iter()
+            .all(|item| item.get("kind") == Some(&serde_json::json!("full"))),
+        "workspace reports must be full: {response}"
+    );
+    let broken = items
+        .iter()
+        .find(|item| item.get("uri") == Some(&serde_json::json!(broken_uri)))
+        .expect("broken document report");
+    assert_eq!(broken.get("version"), Some(&serde_json::json!(3)));
+    assert_eq!(broken.get("resultId"), Some(&serde_json::json!("3")));
+    assert!(
+        broken
+            .get("items")
+            .and_then(|items| items.as_array())
+            .is_some_and(|items| !items.is_empty()),
+        "broken document reported no diagnostics: {broken}"
+    );
+    let clean = items
+        .iter()
+        .find(|item| item.get("uri") == Some(&serde_json::json!(clean_uri)))
+        .expect("clean document report");
+    assert_eq!(
+        clean
+            .get("items")
+            .and_then(|items| items.as_array())
+            .map(Vec::len),
+        Some(0),
+        "clean document has diagnostics: {clean}"
+    );
+
+    // With a partialResultToken the reports stream as $/progress and the
+    // final response carries only the remainder (nothing here).
+    conn.send(
+        &serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "workspace/diagnostic",
+            "params": { "previousResultIds": [], "partialResultToken": "partial-1" }
+        })
+        .to_string(),
+    );
+    let (response, seen) = recv_until_response(&mut conn, 3);
+    assert_eq!(
+        response
+            .pointer("/result/items")
+            .and_then(|items| items.as_array())
+            .map(Vec::len),
+        Some(0),
+        "final report must only carry the remaining items: {response}"
+    );
+    let batch = seen
+        .iter()
+        .find(|msg| {
+            msg.get("method") == Some(&serde_json::json!("$/progress"))
+                && msg.pointer("/params/token") == Some(&serde_json::json!("partial-1"))
+        })
+        .unwrap_or_else(|| panic!("no $/progress batch for the partial token: {seen:?}"));
+    assert_eq!(
+        batch
+            .pointer("/params/value/items")
+            .and_then(|items| items.as_array())
+            .map(Vec::len),
+        Some(2),
+        "partial batch should carry every report: {batch}"
+    );
+    let _ = child.kill();
+}
+
+#[test]
+fn watched_files_are_dynamically_registered_only_when_supported() {
+    let (mut child, mut conn) = spawn_server();
+    initialize_with_capabilities(
+        &mut conn,
+        serde_json::json!({
+            "workspace": { "didChangeWatchedFiles": { "dynamicRegistration": true } }
+        }),
+    );
+    let params = answer_server_request(
+        &mut conn,
+        "client/registerCapability",
+        serde_json::Value::Null,
+    );
+    let registrations = params
+        .get("registrations")
+        .and_then(|registrations| registrations.as_array())
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(
+        registrations.len(),
+        1,
+        "one registration expected: {params}"
+    );
+    let registration = &registrations[0];
+    assert_eq!(
+        registration.get("method"),
+        Some(&serde_json::json!("workspace/didChangeWatchedFiles"))
+    );
+    let patterns: Vec<&str> = registration
+        .pointer("/registerOptions/watchers")
+        .and_then(|watchers| watchers.as_array())
+        .map(|watchers| {
+            watchers
+                .iter()
+                .filter_map(|watcher| watcher.get("globPattern").and_then(|glob| glob.as_str()))
+                .collect()
+        })
+        .unwrap_or_default();
+    assert_eq!(
+        patterns,
+        vec![
+            "**/*.nv",
+            "**/*.nvpm",
+            "**/nestpkg.lock",
+            "**/nestpkg.workspace"
+        ],
+        "registered watchers drifted: {params}"
+    );
+
+    // The loop stays responsive after the registration response.
+    conn.send(r#"{"jsonrpc":"2.0","id":2,"method":"workspace/symbol","params":{"query":"x"}}"#);
+    let response = conn.recv_response(2);
+    assert!(
+        response.get("error").is_none(),
+        "server did not stay responsive: {response}"
+    );
+
+    // A client without the capability gets no registration request.
+    let (mut child2, mut conn2) = spawn_server();
+    initialize_with_capabilities(&mut conn2, serde_json::json!({}));
+    conn2.send(r#"{"jsonrpc":"2.0","id":9,"method":"workspace/symbol","params":{"query":"x"}}"#);
+    let (response, seen) = recv_until_response(&mut conn2, 9);
+    assert!(response.get("error").is_none());
+    assert!(
+        seen.iter()
+            .all(|msg| msg.get("method") != Some(&serde_json::json!("client/registerCapability"))),
+        "registered watched files without client support: {seen:?}"
+    );
+    let _ = child.kill();
+    let _ = child2.kill();
+}
+
+#[test]
+fn configuration_is_pulled_and_applied_from_the_client() {
+    let (mut child, mut conn) = spawn_server();
+    initialize_with_capabilities(
+        &mut conn,
+        serde_json::json!({
+            "workspace": { "configuration": true },
+            "textDocument": { "diagnostic": {} }
+        }),
+    );
+    answer_server_request(
+        &mut conn,
+        "workspace/configuration",
+        serde_json::json!([{}]),
+    );
+
+    let uri = "file:///c%3A/tmp/configured.nv";
+    open_document(&mut conn, uri, BROKEN_SRC, 1);
+
+    // Baseline: workspace diagnostics are on by default.
+    conn.send(
+        &serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "workspace/diagnostic",
+            "params": { "previousResultIds": [] }
+        })
+        .to_string(),
+    );
+    let response = conn.recv_response(2);
+    assert_eq!(
+        response
+            .pointer("/result/items")
+            .and_then(|items| items.as_array())
+            .map(Vec::len),
+        Some(1),
+        "baseline workspace report missing: {response}"
+    );
+
+    // A configuration change makes the server pull the section again.
+    conn.send(
+        &serde_json::json!({
+            "jsonrpc": "2.0",
+            "method": "workspace/didChangeConfiguration",
+            "params": { "settings": {} }
+        })
+        .to_string(),
+    );
+    answer_server_request(
+        &mut conn,
+        "workspace/configuration",
+        serde_json::json!([{ "workspaceDiagnostics": false, "workspaceMaxFiles": 7 }]),
+    );
+
+    conn.send(
+        &serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "workspace/diagnostic",
+            "params": { "previousResultIds": [] }
+        })
+        .to_string(),
+    );
+    let response = conn.recv_response(3);
+    assert_eq!(
+        response
+            .pointer("/result/items")
+            .and_then(|items| items.as_array())
+            .map(Vec::len),
+        Some(0),
+        "workspaceDiagnostics=false was not applied: {response}"
+    );
+    let _ = child.kill();
 }

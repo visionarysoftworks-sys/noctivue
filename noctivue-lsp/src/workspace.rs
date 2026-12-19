@@ -1,11 +1,21 @@
-//! Workspace-scoped state: folders, initialization settings, watched files
-//! and the workspace-symbol index lifecycle.
+//! Workspace-scoped state: folders, settings, watched files and the
+//! workspace-symbol index lifecycle.
 //!
 //! Boundary: everything that depends on *where the project is* rather than on
 //! one open document. The index build runs on a background thread and
 //! publishes through a generation-guarded slot, so the single-threaded
 //! message loop only ever `try_lock`s it. Per-document re-analysis triggered
 //! by watched-file events is delegated back to [`ServerState`].
+//!
+//! Settings arrive from `initializationOptions` during `initialize` and are
+//! replaced later by `workspace/configuration` responses (or an inline
+//! `workspace/didChangeConfiguration` payload when the client cannot pull
+//! configuration). What a change affects, and when:
+//! - `workspaceDiagnostics` gates `workspace/diagnostic` at request time, so
+//!   it takes effect immediately.
+//! - `workspaceFeatures`, `workspaceMaxFiles` and `workspaceExclude` are read
+//!   when an index build starts; they apply to the *next* rebuild (a folder
+//!   change, or a server restart), not to the index already in memory.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -27,23 +37,24 @@ struct IndexSlot {
     index: Option<noct_index::Index>,
 }
 
-/// Subset of the client's `initializationOptions` this server reads.
+/// Subset of the client's settings object this server reads.
 ///
 /// The VS Code extension sends `workspaceFeatures`, `workspaceDiagnostics`,
-/// `workspaceMaxFiles` and `workspaceExclude`. Absent keys keep the
-/// historical defaults: workspace features on, a 500-file cap and no user
-/// excludes.
+/// `workspaceMaxFiles` and `workspaceExclude` (the `noctivue` configuration
+/// section). Absent keys keep the historical defaults: workspace features
+/// on, a 500-file cap and no user excludes. The same parser handles
+/// `initializationOptions` and later `workspace/configuration` responses, so
+/// both sources cannot drift apart.
 #[derive(Debug, Clone)]
-struct WorkspaceInitOptions {
-    /// Gate for workspace indexing (and later, workspace diagnostics).
-    workspace_features: bool,
-    /// Kept for the diagnostics slices; this slice only indexes symbols.
-    #[allow(dead_code)]
-    workspace_diagnostics: bool,
+pub(crate) struct WorkspaceInitOptions {
+    /// Gate for workspace indexing (and workspace diagnostics).
+    pub(crate) workspace_features: bool,
+    /// Gate for `workspace/diagnostic` (read per request: immediate).
+    pub(crate) workspace_diagnostics: bool,
     /// Cap on files per index build; `None` means the 500 default.
-    workspace_max_files: Option<usize>,
+    pub(crate) workspace_max_files: Option<usize>,
     /// Extra directory-name excludes on top of the index defaults.
-    workspace_exclude: Vec<String>,
+    pub(crate) workspace_exclude: Vec<String>,
 }
 
 impl Default for WorkspaceInitOptions {
@@ -81,6 +92,17 @@ impl WorkspaceInitOptions {
                 .collect();
         }
         options
+    }
+
+    /// One-line rendering for the `window/logMessage` acknowledgement.
+    fn summary(&self) -> String {
+        let max_files = self
+            .workspace_max_files
+            .map_or_else(|| "default(500)".to_string(), |max| max.to_string());
+        format!(
+            "workspaceFeatures={}, workspaceDiagnostics={}, workspaceMaxFiles={}, workspaceExclude={:?}",
+            self.workspace_features, self.workspace_diagnostics, max_files, self.workspace_exclude
+        )
     }
 }
 
@@ -135,6 +157,33 @@ impl Workspace {
                 }
             }
         }
+    }
+
+    /// Replace the settings from a `workspace/configuration` response (or
+    /// an inline `workspace/didChangeConfiguration` payload).
+    ///
+    /// Replace, not merge: the client answers with the whole `noctivue`
+    /// section, so a key it dropped is a key the user reset to its default.
+    /// See the module docs for which settings act immediately and which wait
+    /// for the next index rebuild.
+    pub(crate) fn apply_settings(&mut self, value: &serde_json::Value) {
+        self.init_options = WorkspaceInitOptions::parse(Some(value));
+    }
+
+    /// The settings currently in force (tests and request-time gates).
+    pub(crate) fn settings(&self) -> &WorkspaceInitOptions {
+        &self.init_options
+    }
+
+    /// One-line settings summary for the log acknowledgement.
+    pub(crate) fn settings_summary(&self) -> String {
+        self.init_options.summary()
+    }
+
+    /// Whether `workspace/diagnostic` should report anything. Read per
+    /// request, so a settings change applies immediately.
+    pub(crate) fn workspace_diagnostics_enabled(&self) -> bool {
+        self.settings().workspace_diagnostics
     }
 
     /// Spawn the background workspace index build (once per server).
@@ -545,5 +594,30 @@ mod workspace_index_tests {
             parsed.workspace_exclude,
             vec!["dist".to_string(), ".cache".to_string()]
         );
+    }
+
+    #[test]
+    fn applied_settings_replace_the_previous_section_and_gate_workspace_diagnostics() {
+        let mut workspace = Workspace::new();
+        assert!(workspace.workspace_diagnostics_enabled());
+
+        workspace.apply_settings(&serde_json::json!({
+            "workspaceFeatures": false,
+            "workspaceDiagnostics": false,
+            "workspaceMaxFiles": 7,
+            "workspaceExclude": ["dist"]
+        }));
+        assert!(!workspace.settings().workspace_features);
+        assert!(!workspace.workspace_diagnostics_enabled());
+        assert_eq!(workspace.settings().workspace_max_files, Some(7));
+        assert!(workspace
+            .settings_summary()
+            .contains("workspaceDiagnostics=false"));
+
+        // A later answer is the whole section: dropped keys reset to default.
+        workspace.apply_settings(&serde_json::json!({ "workspaceDiagnostics": true }));
+        assert!(workspace.workspace_diagnostics_enabled());
+        assert_eq!(workspace.settings().workspace_max_files, None);
+        assert!(workspace.settings().workspace_features);
     }
 }
