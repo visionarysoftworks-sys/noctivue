@@ -1,0 +1,119 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Nestpkg",
+  "scopeName": "source.nestpkg",
+  "fileTypes": ["nvpm"],
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#strings" },
+    { "include": "#section-keys" },
+    { "include": "#keys" },
+    { "include": "#sequence" },
+    { "include": "#hashes" },
+    { "include": "#booleans" },
+    { "include": "#tiers" },
+    { "include": "#numbers" },
+    { "include": "#punctuation" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "match": "#.*$",
+          "name": "comment.line.number-sign.nestpkg"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "begin": "\"",
+          "end": "(\"|$)",
+          "name": "string.quoted.double.nestpkg",
+          "patterns": [
+            {
+              "match": "\\\\[\"\\\\n]",
+              "name": "constant.character.escape.nestpkg"
+            }
+          ]
+        }
+      ]
+    },
+    "section-keys": {
+      "patterns": [
+        {
+          "match": "^([A-Za-z0-9_][A-Za-z0-9_.-]*)(:)(?=\\s|$)",
+          "captures": {
+            "1": { "name": "entity.name.section.nestpkg" },
+            "2": { "name": "punctuation.separator.key-value.nestpkg" }
+          }
+        }
+      ]
+    },
+    "keys": {
+      "patterns": [
+        {
+          "match": "^\\s+([A-Za-z0-9_][A-Za-z0-9_.-]*)(:)(?=\\s|$)",
+          "captures": {
+            "1": { "name": "entity.name.tag.nestpkg" },
+            "2": { "name": "punctuation.separator.key-value.nestpkg" }
+          }
+        }
+      ]
+    },
+    "sequence": {
+      "patterns": [
+        {
+          "match": "^\\s*(-)(?=\\s)",
+          "captures": {
+            "1": { "name": "punctuation.definition.sequence.nestpkg" }
+          }
+        }
+      ]
+    },
+    "hashes": {
+      "patterns": [
+        {
+          "match": "\\bsha256:[0-9a-fA-F]{64}\\b",
+          "name": "constant.other.hash.nestpkg"
+        }
+      ]
+    },
+    "booleans": {
+      "patterns": [
+        {
+          "match": "\\b(true|false)\\b",
+          "name": "constant.language.boolean.nestpkg"
+        }
+      ]
+    },
+    "tiers": {
+      "patterns": [
+        {
+          "match": "\\b(native|c-shim|cxx-shim|wasm-component|foreign-runtime)\\b",
+          "name": "constant.language.tier.nestpkg"
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "match": "\\b\\d+\\.\\d+\\.\\d+\\b",
+          "name": "constant.numeric.version.nestpkg"
+        },
+        {
+          "match": "\\b\\d+\\b",
+          "name": "constant.numeric.integer.nestpkg"
+        }
+      ]
+    },
+    "punctuation": {
+      "patterns": [
+        {
+          "match": "[{}]",
+          "name": "punctuation.definition.block.nestpkg"
+        }
+      ]
+    }
+  }
+}
