@@ -16,10 +16,10 @@ use lsp_types::*;
 
 use crate::convert::{hover_to_lsp, identifier_at, line_position, span_to_range, uri_to_fs_path};
 use crate::nestpkg;
-use crate::server::ServerState;
+use crate::worker::RequestContext;
 use crate::workspace::package_roots_for;
 
-impl ServerState {
+impl RequestContext {
     pub(crate) fn handle_hover(&mut self, req: Request) {
         let params: HoverParams = match serde_json::from_value(req.params) {
             Ok(params) => params,
@@ -34,7 +34,7 @@ impl ServerState {
         if nestpkg::is_nestpkg_uri(&uri) {
             let result = self
                 .text_at(&uri)
-                .and_then(|text| nestpkg::get_hover(&uri, text, position));
+                .and_then(|text| nestpkg::get_hover(&uri, &text, position));
             self.send_value(req.id, result);
             return;
         }
@@ -339,10 +339,10 @@ impl ServerState {
         let Some(text) = self.text_at(uri) else {
             return Vec::new();
         };
-        let Some(name) = identifier_at(text, position) else {
+        let Some(name) = identifier_at(&text, position) else {
             return Vec::new();
         };
-        match self.workspace.index_definitions(&name, &from) {
+        match self.index_definitions(&name, &from) {
             Some(symbols) => symbols
                 .iter()
                 .filter_map(|symbol| self.location_for_symbol(symbol))

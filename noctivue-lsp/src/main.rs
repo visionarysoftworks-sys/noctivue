@@ -5,11 +5,15 @@
 //! script compatibility).
 //!
 //! Module map (TOOLCHAIN_REBUILD_PLAN.md §4.6):
-//! - [`server`] - `ServerState`, capabilities, dispatch, shutdown/exit.
-//! - [`documents`] - open documents, incremental text sync, analysis cache.
+//! - [`server`] - `ServerState`, capabilities, dispatch, shutdown/exit and
+//!   the concurrency/lock model.
+//! - [`worker`] - shared document/workspace state and the per-request worker
+//!   context (analysis off the message loop, cancellation, one response).
+//! - [`documents`] - open documents, incremental text sync, analysis cache
+//!   with per-document generations.
 //! - [`workspace`] - workspace folders, settings, watched files, index.
 //! - [`handlers`] - one module per feature group (nav, completion, symbols,
-//!   editing, tokens, signatures).
+//!   editing, tokens, signatures), each `impl RequestContext`.
 //! - [`convert`] - compiler-native values ↔ LSP types; [`text`] - UTF-16
 //!   line indexing; [`nestpkg`] - nestpkg language servicing; [`store`] -
 //!   content-store location.
@@ -24,6 +28,7 @@ mod nestpkg;
 mod server;
 mod store;
 mod text;
+mod worker;
 mod workspace;
 
 use anyhow::Result;

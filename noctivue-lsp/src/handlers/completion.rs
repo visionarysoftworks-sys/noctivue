@@ -9,9 +9,9 @@ use lsp_types::*;
 
 use crate::convert::completion_to_lsp;
 use crate::nestpkg;
-use crate::server::ServerState;
+use crate::worker::RequestContext;
 
-impl ServerState {
+impl RequestContext {
     pub(crate) fn handle_completion(&mut self, req: Request) {
         let params: CompletionParams = match serde_json::from_value(req.params) {
             Ok(params) => params,
@@ -26,7 +26,7 @@ impl ServerState {
         if nestpkg::is_nestpkg_uri(&uri) {
             let result = self
                 .text_at(&uri)
-                .map(|text| nestpkg::get_completions(&uri, text, position))
+                .map(|text| nestpkg::get_completions(&uri, &text, position))
                 .unwrap_or_default();
             self.send_value(req.id, result);
             return;

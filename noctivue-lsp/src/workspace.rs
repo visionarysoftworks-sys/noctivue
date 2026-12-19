@@ -3,9 +3,9 @@
 //!
 //! Boundary: everything that depends on *where the project is* rather than on
 //! one open document. The index build runs on a background thread and
-//! publishes through a generation-guarded slot, so the single-threaded
-//! message loop only ever `try_lock`s it. Per-document re-analysis triggered
-//! by watched-file events is delegated back to [`ServerState`].
+//! publishes through a generation-guarded slot, so the message loop and the
+//! request workers only ever `try_lock` it. Per-document re-analysis
+//! triggered by watched-file events is delegated back to [`ServerState`].
 //!
 //! Settings arrive from `initializationOptions` during `initialize` and are
 //! replaced later by `workspace/configuration` responses (or an inline
@@ -26,6 +26,7 @@ use lsp_types::*;
 use crate::convert::{fs_path_to_uri, uri_to_fs_path};
 use crate::server::{log_message, ServerState};
 use crate::store::store_root;
+use crate::worker::lock;
 
 /// Shared workspace-index slot with a monotonic generation guard.
 ///
@@ -445,18 +446,30 @@ impl ServerState {
                 return;
             }
         };
-        let affected = self.workspace.apply_watched_changes(params.changes);
-        let open_affected: Vec<(Uri, i32, String)> = affected
-            .iter()
-            .filter_map(|path| {
-                let uri: Uri = fs_path_to_uri(path).parse().ok()?;
-                let document = self.documents.get(&uri)?;
-                Some((uri, document.version(), document.text().to_string()))
-            })
-            .collect();
-        for (uri, version, text) in open_affected {
-            self.documents.set_analysis(&uri, None);
-            self.analyze_and_publish(&uri, version, &text);
+        // Workspace lock for the index reconciliation, then documents lock
+        // for the affected open files: never both at once.
+        let affected = lock(&self.shared.workspace).apply_watched_changes(params.changes);
+        let open_affected: Vec<(Uri, i32, String, u64)> = {
+            let mut documents = lock(&self.shared.documents);
+            affected
+                .iter()
+                .filter_map(|path| {
+                    let uri: Uri = fs_path_to_uri(path).parse().ok()?;
+                    // The world changed under these documents: drop their
+                    // cached analysis and supersede in-flight analyses.
+                    let generation = documents.invalidate(&uri)?;
+                    let document = documents.get(&uri)?;
+                    Some((
+                        uri,
+                        document.version(),
+                        document.text().to_string(),
+                        generation,
+                    ))
+                })
+                .collect()
+        };
+        for (uri, version, text, generation) in open_affected {
+            self.spawn_push_analysis(uri, version, text, generation, false);
         }
     }
 
@@ -468,8 +481,7 @@ impl ServerState {
                 return;
             }
         };
-        self.workspace
-            .change_folders(params.event, &self.connection.sender);
+        lock(&self.shared.workspace).change_folders(params.event, &self.connection.sender);
     }
 }
 

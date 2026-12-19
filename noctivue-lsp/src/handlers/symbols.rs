@@ -10,9 +10,9 @@ use lsp_types::*;
 
 use crate::convert::span_to_range;
 use crate::nestpkg;
-use crate::server::ServerState;
+use crate::worker::RequestContext;
 
-impl ServerState {
+impl RequestContext {
     pub(crate) fn handle_document_symbols(&mut self, req: Request) {
         let params: DocumentSymbolParams = match serde_json::from_value(req.params) {
             Ok(params) => params,
@@ -26,9 +26,9 @@ impl ServerState {
             .text_at(&uri)
             .map(|text| {
                 if nestpkg::is_nestpkg_uri(&uri) {
-                    return nestpkg::document_symbols(&uri, text);
+                    return nestpkg::document_symbols(&uri, &text);
                 }
-                document_symbols(text)
+                document_symbols(&text)
             })
             .unwrap_or_default();
         self.send_value(req.id, result);
@@ -44,7 +44,7 @@ impl ServerState {
         };
         let query = params.query;
         let mut result = Vec::new();
-        match self.workspace.index_symbols(&query) {
+        match self.index_symbols(&query) {
             // Index-backed: covers files that were never opened.
             Some(symbols) => {
                 for symbol in &symbols {
@@ -56,15 +56,15 @@ impl ServerState {
             // Index not ready yet: keep the open-document scan.
             None => {
                 let query = query.to_lowercase();
-                for (uri, document) in self.documents.iter() {
-                    for symbol in document_symbols_for_uri(uri, document.text()) {
+                for snapshot in self.open_snapshots() {
+                    for symbol in document_symbols_for_uri(&snapshot.uri, &snapshot.text) {
                         if symbol.name.to_lowercase().contains(&query) {
                             result.push(SymbolInformation {
                                 name: symbol.name,
                                 kind: symbol.kind,
                                 tags: None,
                                 deprecated: None,
-                                location: Location::new(uri.clone(), symbol.range),
+                                location: Location::new(snapshot.uri.clone(), symbol.range),
                                 container_name: None,
                             });
                         }

@@ -1,15 +1,27 @@
 //! Open-document state and text synchronization.
 //!
-//! Boundary: owns the open-document map - text, version and the cached
-//! analysis for each URI - and applies `didOpen`/`didChange`/`didClose`/
-//! `didSave`. The analysis pipeline itself is the compiler frontend; the
-//! publish step is a [`ServerState`] helper in `server.rs`.
+//! Boundary: owns the open-document map - text, version, analysis generation
+//! and the cached analysis for each URI - and applies `didOpen`/`didChange`/
+//! `didClose`/`didSave`. The analysis pipeline itself is the compiler
+//! frontend; the publish step is a [`ServerState`] helper in `server.rs`.
 //!
 //! Sync is incremental: `didChange` carries an ordered list of changes, each
 //! optionally scoped by a UTF-16 range in the text produced by the previous
 //! change ([`apply_content_changes`] via [`LineIndex`]). A change without a
 //! range replaces the whole document, which is exactly what a FULL-sync
 //! client sends - so both kinds of client work.
+//!
+//! # Analysis generations
+//!
+//! Analysis runs on worker threads ([`crate::worker`]), so a result computed
+//! for an older text can finish *after* a newer edit arrived. Every open
+//! document carries a server-assigned, globally monotonic `generation`,
+//! bumped on open and on every change/invalidation. A worker may only write
+//! the analysis cache (or publish push diagnostics) through
+//! [`Documents::set_analysis_if_current`] with the generation it snapshotted:
+//! a stale result is dropped instead of overwriting a newer one. The counter
+//! is global, not per document, so closing and reopening the same URI cannot
+//! resurrect an in-flight result with a recycled generation.
 
 use std::collections::HashMap;
 
@@ -22,12 +34,14 @@ use lsp_types::{
 
 use crate::server::ServerState;
 use crate::text::LineIndex;
+use crate::worker::lock;
 
-/// One open document: the client's current text, its version, and the
-/// analysis computed for that version (if any).
+/// One open document: the client's current text, its version, its analysis
+/// generation, and the analysis computed for that generation (if any).
 pub(crate) struct OpenDocument {
     text: String,
     version: i32,
+    generation: u64,
     /// `None` for nestpkg manifests/locks and `.nvir`/`.nvc` artifacts,
     /// which ride different pipelines (or none).
     analysis: Option<AnalysisResult>,
@@ -42,50 +56,100 @@ impl OpenDocument {
         self.version
     }
 
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
+    }
+
     pub(crate) fn analysis(&self) -> Option<&AnalysisResult> {
         self.analysis.as_ref()
     }
 }
 
+/// Owned copy of one open document, taken under the documents lock so a
+/// worker can keep working without holding it.
+#[derive(Clone)]
+pub(crate) struct DocumentSnapshot {
+    pub(crate) uri: Uri,
+    pub(crate) text: String,
+    pub(crate) version: i32,
+    pub(crate) generation: u64,
+    pub(crate) analysis: Option<AnalysisResult>,
+}
+
 /// All documents the client currently has open.
 pub(crate) struct Documents {
     open: HashMap<Uri, OpenDocument>,
+    /// Monotonic generation source shared by every document (see the module
+    /// docs for why it is not per document).
+    next_generation: u64,
 }
 
 impl Documents {
     pub(crate) fn new() -> Self {
         Self {
             open: HashMap::new(),
+            next_generation: 0,
         }
     }
 
-    pub(crate) fn open(&mut self, uri: Uri, text: String, version: i32) {
+    /// Assign a fresh generation. Called before any borrow of `open` so a
+    /// missing document only wastes a number, never a generation.
+    fn fresh_generation(&mut self) -> u64 {
+        self.next_generation += 1;
+        self.next_generation
+    }
+
+    /// Track a newly opened document. Returns its analysis generation.
+    pub(crate) fn open(&mut self, uri: Uri, text: String, version: i32) -> u64 {
+        let generation = self.fresh_generation();
         self.open.insert(
             uri,
             OpenDocument {
                 text,
                 version,
+                generation,
                 analysis: None,
             },
         );
+        generation
     }
 
-    /// Apply one `didChange` batch. Returns `false` when the document was
+    /// Apply one `didChange` batch. Returns `None` when the document was
     /// never opened: incremental ranges cannot be applied without a base
     /// text, so the edit is dropped (the client violated the protocol).
+    /// Otherwise the analysis cache is invalidated and the new generation
+    /// is returned: any in-flight analysis of the old text is now stale.
     pub(crate) fn change(
         &mut self,
         uri: &Uri,
         version: i32,
         changes: &[TextDocumentContentChangeEvent],
-    ) -> bool {
-        let Some(document) = self.open.get_mut(uri) else {
-            return false;
-        };
+    ) -> Option<u64> {
+        if !self.open.contains_key(uri) {
+            return None;
+        }
+        let generation = self.fresh_generation();
+        let document = self.open.get_mut(uri)?;
         document.text = apply_content_changes(&document.text, changes);
         document.version = version;
         document.analysis = None;
-        true
+        document.generation = generation;
+        Some(generation)
+    }
+
+    /// Bump the generation after an out-of-band change (`didSave`, watched
+    /// files): the text may be unchanged but the world it resolves against
+    /// is not, so the cached analysis is dropped too. Returns the new
+    /// generation, or `None` when the document is not open.
+    pub(crate) fn invalidate(&mut self, uri: &Uri) -> Option<u64> {
+        if !self.open.contains_key(uri) {
+            return None;
+        }
+        let generation = self.fresh_generation();
+        let document = self.open.get_mut(uri)?;
+        document.analysis = None;
+        document.generation = generation;
+        Some(generation)
     }
 
     pub(crate) fn close(&mut self, uri: &Uri) {
@@ -100,18 +164,51 @@ impl Documents {
         self.get(uri).map(OpenDocument::text)
     }
 
-    pub(crate) fn analysis(&self, uri: &Uri) -> Option<&AnalysisResult> {
-        self.get(uri)?.analysis()
+    pub(crate) fn generation(&self, uri: &Uri) -> Option<u64> {
+        self.get(uri).map(OpenDocument::generation)
     }
 
-    pub(crate) fn set_analysis(&mut self, uri: &Uri, analysis: Option<AnalysisResult>) {
-        if let Some(document) = self.open.get_mut(uri) {
-            document.analysis = analysis;
+    /// Store `analysis` only when `generation` is still the document's
+    /// current one. Returns whether it was stored; a `false` means a newer
+    /// edit superseded the result and it must be discarded.
+    pub(crate) fn set_analysis_if_current(
+        &mut self,
+        uri: &Uri,
+        generation: u64,
+        analysis: Option<AnalysisResult>,
+    ) -> bool {
+        let Some(document) = self.open.get_mut(uri) else {
+            return false;
+        };
+        if document.generation != generation {
+            return false;
         }
+        document.analysis = analysis;
+        true
     }
 
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (&Uri, &OpenDocument)> {
-        self.open.iter()
+    pub(crate) fn snapshot(&self, uri: &Uri) -> Option<DocumentSnapshot> {
+        let document = self.get(uri)?;
+        Some(DocumentSnapshot {
+            uri: uri.clone(),
+            text: document.text().to_string(),
+            version: document.version(),
+            generation: document.generation(),
+            analysis: document.analysis().cloned(),
+        })
+    }
+
+    pub(crate) fn snapshots(&self) -> Vec<DocumentSnapshot> {
+        self.open
+            .iter()
+            .map(|(uri, document)| DocumentSnapshot {
+                uri: uri.clone(),
+                text: document.text().to_string(),
+                version: document.version(),
+                generation: document.generation(),
+                analysis: document.analysis().cloned(),
+            })
+            .collect()
     }
 }
 
@@ -164,8 +261,12 @@ impl ServerState {
         let uri = params.text_document.uri;
         let version = params.text_document.version;
         let text = params.text_document.text;
-        self.documents.open(uri.clone(), text.clone(), version);
-        self.analyze_and_publish(&uri, version, &text);
+        let generation = {
+            let mut documents = lock(&self.shared.documents);
+            documents.open(uri.clone(), text.clone(), version)
+        };
+        // Open is not debounced: the first diagnostics should not wait.
+        self.spawn_push_analysis(uri, version, text, generation, false);
     }
 
     pub(crate) fn handle_did_change(&mut self, notif: Notification) {
@@ -178,19 +279,26 @@ impl ServerState {
         };
         let uri = params.text_document.uri;
         let version = params.text_document.version;
-        if !self
-            .documents
-            .change(&uri, version, &params.content_changes)
-        {
+        let changed = {
+            let mut documents = lock(&self.shared.documents);
+            // `change` invalidates the cached analysis and bumps the
+            // generation: an in-flight push for the old text can no longer
+            // publish or write the cache.
+            documents
+                .change(&uri, version, &params.content_changes)
+                .and_then(|generation| {
+                    let text = documents.get(&uri)?.text().to_string();
+                    Some((text, generation))
+                })
+        };
+        let Some((text, generation)) = changed else {
             eprintln!(
                 "didChange for a document that was never opened: {}",
                 uri.as_str()
             );
             return;
-        }
-        if let Some(text) = self.documents.text(&uri).map(str::to_owned) {
-            self.analyze_and_publish(&uri, version, &text);
-        }
+        };
+        self.spawn_push_analysis(uri, version, text, generation, true);
     }
 
     pub(crate) fn handle_did_close(&mut self, notif: Notification) {
@@ -202,7 +310,7 @@ impl ServerState {
             }
         };
         let uri = params.text_document.uri;
-        self.documents.close(&uri);
+        lock(&self.shared.documents).close(&uri);
         self.publish_diagnostics(&uri, None, Vec::new());
     }
 
@@ -221,12 +329,17 @@ impl ServerState {
             }
         };
         let uri = params.text_document.uri;
-        let Some(document) = self.documents.get(&uri) else {
+        let saved = {
+            let mut documents = lock(&self.shared.documents);
+            documents.invalidate(&uri).and_then(|generation| {
+                let document = documents.get(&uri)?;
+                Some((document.version(), document.text().to_string(), generation))
+            })
+        };
+        let Some((version, text, generation)) = saved else {
             return;
         };
-        let version = document.version();
-        let text = document.text().to_string();
-        self.analyze_and_publish(&uri, version, &text);
+        self.spawn_push_analysis(uri, version, text, generation, false);
     }
 }
 
@@ -298,5 +411,68 @@ mod tests {
     #[test]
     fn empty_batch_keeps_text() {
         assert_eq!(apply_content_changes("abc", &[]), "abc");
+    }
+
+    fn uri() -> Uri {
+        "file:///t.nv".parse().unwrap()
+    }
+
+    fn analysis() -> AnalysisResult {
+        compiler::analysis::analyze_file_with_roots("t.nv", "fn f():\n    1\n", &[])
+    }
+
+    /// The generation guard is what keeps a slow worker from publishing or
+    /// caching the analysis of superseded text: once `didChange` bumped the
+    /// generation, the old result must be rejected.
+    #[test]
+    fn stale_analysis_is_rejected_after_a_change() {
+        let mut documents = Documents::new();
+        let first = documents.open(uri(), "fn f():\n    1\n".to_string(), 1);
+        assert!(documents.set_analysis_if_current(&uri(), first, Some(analysis())));
+        assert!(documents
+            .snapshot(&uri())
+            .is_some_and(|s| s.analysis.is_some()));
+
+        let second = documents
+            .change(&uri(), 2, &[change(None, "fn f():\n    2\n")])
+            .expect("open document changes");
+        assert_ne!(first, second, "a change must bump the generation");
+        // The change already cleared the cache; the stale write is refused.
+        assert!(!documents.set_analysis_if_current(&uri(), first, Some(analysis())));
+        assert!(documents
+            .snapshot(&uri())
+            .is_some_and(|s| s.analysis.is_none()));
+        assert!(documents.set_analysis_if_current(&uri(), second, Some(analysis())));
+    }
+
+    /// A close + reopen must never let an in-flight result for the old
+    /// document land in the new one: generations are global, not per URI.
+    #[test]
+    fn reopen_gets_a_fresh_generation() {
+        let mut documents = Documents::new();
+        let first = documents.open(uri(), "a".to_string(), 1);
+        documents.close(&uri());
+        let second = documents.open(uri(), "b".to_string(), 1);
+        assert_ne!(first, second);
+        assert!(!documents.set_analysis_if_current(&uri(), first, Some(analysis())));
+        assert!(documents.set_analysis_if_current(&uri(), second, Some(analysis())));
+    }
+
+    /// `invalidate` (didSave / watched files) drops the cache but keeps the
+    /// text and version.
+    #[test]
+    fn invalidate_keeps_text_and_drops_analysis() {
+        let mut documents = Documents::new();
+        let first = documents.open(uri(), "abc".to_string(), 7);
+        assert!(documents.set_analysis_if_current(&uri(), first, Some(analysis())));
+        let second = documents.invalidate(&uri()).expect("open document");
+        assert_ne!(first, second);
+        let snapshot = documents.snapshot(&uri()).expect("still open");
+        assert_eq!(snapshot.text, "abc");
+        assert_eq!(snapshot.version, 7);
+        assert!(snapshot.analysis.is_none());
+        assert!(documents
+            .invalidate(&"file:///other.nv".parse().unwrap())
+            .is_none());
     }
 }

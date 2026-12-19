@@ -2,24 +2,54 @@
 //! dispatch and the `shutdown`/`exit` lifecycle.
 //!
 //! Boundary: this module owns the connection, the dispatch tables and the
-//! analysis/publish helpers every handler shares. It implements no language
-//! feature itself - `handlers/*` does. Document state lives in
-//! [`crate::documents`], workspace-scoped state in [`crate::workspace`];
-//! handlers reach both through the `pub(crate)` fields of [`ServerState`].
+//! push-diagnostics scheduling. It implements no language feature itself -
+//! `handlers/*` does. Document state lives in [`crate::documents`],
+//! workspace-scoped state in [`crate::workspace`]; both are reached through
+//! the shared state defined in [`crate::worker`].
+//!
+//! # Concurrency model
+//!
+//! The message loop never runs analysis. Analysis-bearing requests (hover,
+//! definition, completion, symbols, diagnostics, … - the list is
+//! [`RequestContext::is_worker_request`]) are dispatched to one worker thread
+//! each; push diagnostics for `didOpen`/`didChange`/`didSave`/watched files
+//! run on their own short-lived threads too. Workers get everything they
+//! need at dispatch time: the shared document/workspace state behind
+//! `Arc<Mutex<…>>`, a clone of the connection sender, and their own
+//! cancellation flag. Notifications stay on the loop and mutate shared state
+//! in channel order, so a request dispatched after a `didChange` already
+//! sees the new text.
+//!
+//! # Locks
+//!
+//! Long-lived locks: [`Shared::documents`] and [`Shared::workspace`]. Rules:
+//! - The two are never held at the same time; take what you need, copy it
+//!   out, release, then take the other.
+//! - The workspace index slot (inside [`Workspace`]) is only ever taken with
+//!   `try_lock` by the loop and workers, so a finishing background index
+//!   build can never block them.
+//! - The cancellation registry is a leaf lock: taken only by the loop and by
+//!   the final response send, never while holding another lock.
+//! - No lock is held across a full analysis: workers copy text out of the
+//!   document under the documents lock, analyze outside it, and re-take the
+//!   lock only to store the result if its analysis generation is still
+//!   current.
+//!
+//! Every request answers exactly once: the worker's response guard ignores
+//! later sends, substitutes `RequestCanceled` when the request was cancelled
+//! by response time, and the loop answers anything that produced nothing.
 
-use std::path::Path;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
-use compiler::analysis::{analyze_file_with_roots, AnalysisResult};
 use lsp_server::{
     Connection, ErrorCode, Message, Notification, Request, RequestId, Response, ResponseKind,
 };
 use lsp_types::*;
 
-use crate::convert::{diagnostic_to_lsp, fs_path_to_uri};
-use crate::documents::Documents;
-use crate::nestpkg;
-use crate::workspace::{self, Workspace};
+use crate::worker::{lock, RequestContext, Shared};
 
 /// Bump on every behavior-changing server release so the
 /// `window/logMessage` beacon in the client's Output panel identifies the
@@ -39,6 +69,11 @@ const WATCHED_FILE_GLOBS: [&str; 4] = [
     "**/nestpkg.workspace",
 ];
 
+/// Debounce for push analysis after `didChange`: a newer change bumps the
+/// document generation, so the waiting worker exits instead of analyzing
+/// text that is already superseded. Open/save are not debounced.
+const PUSH_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(150);
+
 /// A server-initiated request whose response is routed by
 /// [`ServerState::handle_response`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,9 +86,9 @@ enum PendingRequest {
 
 pub(crate) struct ServerState {
     pub(crate) connection: Connection,
-    pub(crate) documents: Documents,
+    /// Document + workspace state shared with the request workers.
+    pub(crate) shared: Arc<Shared>,
     pub(crate) capabilities: ServerCapabilities,
-    pub(crate) workspace: Workspace,
     /// Client capabilities from `initialize`, kept for feature gating
     /// (pull diagnostics, `workspace/configuration`, dynamic registration).
     client_capabilities: ClientCapabilities,
@@ -71,20 +106,23 @@ pub(crate) struct ServerState {
     /// with `InvalidRequest` and notifications are ignored (except `exit`),
     /// as the protocol requires.
     shutdown_requested: bool,
+    /// In-flight request ids → their cancellation flag. `$/cancelRequest`
+    /// flips the flag; the worker removes the entry when it responds.
+    cancellations: Arc<Mutex<HashMap<RequestId, Arc<AtomicBool>>>>,
 }
 
 impl ServerState {
     pub(crate) fn new(connection: Connection) -> Self {
         Self {
             connection,
-            documents: Documents::new(),
+            shared: Arc::new(Shared::new()),
             capabilities: server_capabilities(),
-            workspace: Workspace::new(),
             client_capabilities: ClientCapabilities::default(),
             pending_requests: Vec::new(),
             next_server_request_id: 0,
             pull_diagnostics: false,
             shutdown_requested: false,
+            cancellations: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -121,7 +159,7 @@ impl ServerState {
 
         // Build the workspace index off the message loop (never blocks
         // requests; they use it only once it is ready).
-        self.workspace.start_index_build(&self.connection.sender);
+        lock(&self.shared.workspace).start_index_build(&self.connection.sender);
 
         // Version beacon: proves in the client's Output panel exactly which
         // engine binary is answering requests. Engine name first, binary in
@@ -183,8 +221,7 @@ impl ServerState {
                     work_done_progress_options: WorkDoneProgressOptions::default(),
                 }));
         }
-        self.workspace
-            .configure(workspace_folders, root_uri, initialization_options);
+        lock(&self.shared.workspace).configure(workspace_folders, root_uri, initialization_options);
     }
 
     // ── Client capabilities ────────────────────────────────────────────────
@@ -359,14 +396,15 @@ impl ServerState {
 
     /// Apply a settings object and acknowledge it in the Output panel.
     fn apply_settings(&mut self, settings: &serde_json::Value) {
-        self.workspace.apply_settings(settings);
+        let summary = {
+            let mut workspace = lock(&self.shared.workspace);
+            workspace.apply_settings(settings);
+            workspace.settings_summary()
+        };
         log_message(
             &self.connection.sender,
             3,
-            format!(
-                "noctivue settings applied: {}",
-                self.workspace.settings_summary()
-            ),
+            format!("noctivue settings applied: {summary}"),
         );
     }
 
@@ -409,23 +447,8 @@ impl ServerState {
             return Ok(());
         }
         match req.method.as_str() {
-            "textDocument/hover" => self.handle_hover(req),
-            "textDocument/definition" => self.handle_definition(req),
-            "textDocument/typeDefinition" => self.handle_type_definition(req),
-            "textDocument/implementation" => self.handle_implementation(req),
-            "textDocument/completion" => self.handle_completion(req),
-            "textDocument/references" => self.handle_references(req),
-            "textDocument/rename" => self.handle_rename(req),
-            "textDocument/documentSymbol" => self.handle_document_symbols(req),
-            "workspace/symbol" => self.handle_workspace_symbols(req),
-            "textDocument/formatting" => self.handle_formatting(req),
-            "textDocument/semanticTokens/full" => self.handle_semantic_tokens(req),
-            "textDocument/semanticTokens/range" => self.handle_semantic_tokens_range(req),
             "shutdown" => self.handle_shutdown(req),
-            "textDocument/signatureHelp" => self.handle_signature_help(req),
-            "textDocument/codeAction" => self.handle_code_action(req),
-            "textDocument/diagnostic" => self.handle_document_diagnostic(req),
-            "workspace/diagnostic" => self.handle_workspace_diagnostic(req),
+            method if RequestContext::is_worker_request(method) => self.spawn_request(req),
             _ => self.send_error_code(
                 req.id,
                 ErrorCode::MethodNotFound,
@@ -433,6 +456,114 @@ impl ServerState {
             ),
         }
         Ok(())
+    }
+
+    /// Dispatch one request to a worker thread. The loop never runs
+    /// analysis; it only registers the id for cancellation and hands the
+    /// worker the shared state.
+    fn spawn_request(&mut self, req: Request) {
+        let id = req.id.clone();
+        let cancel = Arc::new(AtomicBool::new(false));
+        {
+            let mut registry = lock(&self.cancellations);
+            registry.insert(id.clone(), Arc::clone(&cancel));
+        }
+        let responded = Arc::new(AtomicBool::new(false));
+        let context = RequestContext::new(
+            self.connection.sender.clone(),
+            Arc::clone(&self.shared),
+            Arc::clone(&self.cancellations),
+            Arc::clone(&cancel),
+            Arc::clone(&responded),
+        );
+        // The fallback answers a request whose handler panicked: without it
+        // the client would wait forever for a response.
+        let fallback_sender = self.connection.sender.clone();
+        let fallback_registry = Arc::clone(&self.cancellations);
+        let fallback_id = id;
+        std::thread::spawn(move || {
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                context.run(req);
+            }));
+            if outcome.is_err() && !responded.swap(true, Ordering::SeqCst) {
+                let _ = fallback_sender.send(Message::Response(Response::new_err(
+                    fallback_id.clone(),
+                    ErrorCode::InternalError as i32,
+                    "request handler panicked".to_string(),
+                )));
+                lock(&fallback_registry).remove(&fallback_id);
+            }
+        });
+    }
+
+    /// `$/cancelRequest`: flip the flag of a known in-flight request. An
+    /// unknown id is ignored (the request may have raced to completion).
+    fn handle_cancel_request(&mut self, notif: Notification) {
+        let Ok(params) = serde_json::from_value::<CancelParams>(notif.params) else {
+            return;
+        };
+        let id = match params.id {
+            NumberOrString::Number(number) => RequestId::from(number),
+            NumberOrString::String(string) => RequestId::from(string),
+        };
+        let flag = {
+            let registry = lock(&self.cancellations);
+            registry.get(&id).cloned()
+        };
+        if let Some(flag) = flag {
+            flag.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// Analyze `text` for `uri` in the background and publish the result
+    /// only if its generation is still the document's current one.
+    ///
+    /// `debounce` is used for `didChange`: the worker waits briefly before
+    /// spending CPU, and a newer change (which bumped the generation) makes
+    /// it exit without analyzing at all. Open/save run immediately.
+    pub(crate) fn spawn_push_analysis(
+        &self,
+        uri: Uri,
+        version: i32,
+        text: String,
+        generation: u64,
+        debounce: bool,
+    ) {
+        let shared = Arc::clone(&self.shared);
+        let sender = self.connection.sender.clone();
+        let pull_diagnostics = self.pull_diagnostics;
+        std::thread::spawn(move || {
+            if debounce {
+                std::thread::sleep(PUSH_DEBOUNCE);
+            }
+            if shared.generation(&uri) != Some(generation) {
+                return; // superseded while waiting
+            }
+            let diagnostics = shared.document_diagnostics(&uri, &text, generation);
+            if pull_diagnostics {
+                // Pull-capable clients own the diagnostic lifecycle; the
+                // analysis above still keeps the cache warm for them.
+                return;
+            }
+            let params = PublishDiagnosticsParams {
+                uri: uri.clone(),
+                diagnostics,
+                version: Some(version),
+            };
+            let Ok(value) = serde_json::to_value(params) else {
+                return;
+            };
+            // Check-and-send under the documents lock: a `didChange` that
+            // would supersede this result cannot slip in between.
+            let documents = lock(&shared.documents);
+            if documents.generation(&uri) != Some(generation) {
+                return;
+            }
+            let _ = sender.send(Message::Notification(Notification::new(
+                "textDocument/publishDiagnostics".to_string(),
+                value,
+            )));
+        });
     }
 
     fn handle_notification(&mut self, notif: Notification) -> Result<()> {
@@ -457,6 +588,7 @@ impl ServerState {
             "workspace/didChangeWorkspaceFolders" => {
                 self.handle_did_change_workspace_folders(notif)
             }
+            "$/cancelRequest" => self.handle_cancel_request(notif),
             _ => {}
         }
         Ok(())
@@ -476,19 +608,6 @@ impl ServerState {
             .send(Message::Response(Response::new_ok(id, value)));
     }
 
-    /// Serialize a handler result. A serialization failure is answered as a
-    /// proper error response instead of panicking the server.
-    pub(crate) fn send_value<T: serde::Serialize>(&self, id: RequestId, value: T) {
-        match serde_json::to_value(value) {
-            Ok(value) => self.send_ok(id, value),
-            Err(error) => self.send_error(id, format!("failed to encode response: {error}")),
-        }
-    }
-
-    pub(crate) fn send_error(&self, id: RequestId, message: String) {
-        self.send_error_code(id, ErrorCode::InternalError, message);
-    }
-
     pub(crate) fn send_error_code(&self, id: RequestId, code: ErrorCode, message: String) {
         let _ = self
             .connection
@@ -498,86 +617,6 @@ impl ServerState {
                 code as i32,
                 message,
             )));
-    }
-
-    /// `$/progress` notification for a client-provided token (partial
-    /// results, work-done progress). A serialization failure is dropped: the
-    /// final response still carries the request's real result.
-    pub(crate) fn send_progress<T: serde::Serialize>(&self, token: ProgressToken, value: T) {
-        let Ok(value) = serde_json::to_value(value) else {
-            return;
-        };
-        let params = serde_json::json!({ "token": token, "value": value });
-        let _ = self
-            .connection
-            .sender
-            .send(Message::Notification(Notification::new(
-                "$/progress".to_string(),
-                params,
-            )));
-    }
-
-    // ── Shared analysis / document helpers ─────────────────────────────────
-
-    pub(crate) fn text_at(&self, uri: &Uri) -> Option<&str> {
-        self.documents.text(uri)
-    }
-
-    /// Shared pipeline result for hover/definition/completion: the analysis
-    /// cached at the last open/change, recomputed on demand only when the
-    /// document was never analyzed (e.g. a request racing didOpen).
-    pub(crate) fn cached_analysis(&mut self, uri: &Uri) -> Option<AnalysisResult> {
-        if let Some(analysis) = self.documents.analysis(uri) {
-            return Some(analysis.clone());
-        }
-        let text = self.documents.text(uri)?.to_string();
-        if nestpkg::is_nestpkg_uri(uri) || is_artifact_uri(uri) {
-            return None;
-        }
-        let analysis = analyze_file_with_roots(
-            workspace::analysis_path(uri),
-            &text,
-            &workspace::package_roots_for(uri),
-        );
-        self.documents.set_analysis(uri, Some(analysis.clone()));
-        Some(analysis)
-    }
-
-    /// Run the shared analysis pipeline for one document without publishing:
-    /// refreshes the cached analysis and returns the LSP diagnostics. Push
-    /// (`analyze_and_publish`) and pull (`textDocument/diagnostic`,
-    /// `workspace/diagnostic`) both go through here, so they can never
-    /// disagree about what the compiler said.
-    pub(crate) fn document_diagnostics(&mut self, uri: &Uri, text: &str) -> Vec<Diagnostic> {
-        if nestpkg::is_nestpkg_uri(uri) {
-            return nestpkg::diagnostics_for_uri(uri, text);
-        }
-        if is_artifact_uri(uri) {
-            // Build artifacts ride the `.nv` language (hover, completion,
-            // symbols all work on dumps) but never get diagnostics: they are
-            // generated, so error squiggles would be noise
-            // (STYLE_GUIDE.md §6.7).
-            return Vec::new();
-        }
-        let result = analyze_file_with_roots(
-            workspace::analysis_path(uri),
-            text,
-            &workspace::package_roots_for(uri),
-        );
-        let diagnostics = result
-            .diagnostics
-            .iter()
-            .map(|d| diagnostic_to_lsp(&result.source, uri, d))
-            .collect();
-        self.documents.set_analysis(uri, Some(result));
-        diagnostics
-    }
-
-    /// Re-run the pipeline for `text` and publish its diagnostics. The result
-    /// also refreshes the per-document analysis cache.
-    pub(crate) fn analyze_and_publish(&mut self, uri: &Uri, version: i32, text: &str) {
-        let diagnostics = self.document_diagnostics(uri, text);
-        self.publish_diagnostics(uri, Some(version), diagnostics);
     }
 
     pub(crate) fn publish_diagnostics(
@@ -609,16 +648,6 @@ impl ServerState {
             }
             Err(error) => eprintln!("noctivue-analyzer: diagnostics not published: {error}"),
         }
-    }
-
-    /// Target file URI + text: open-document state wins, else disk.
-    pub(crate) fn target_source(&self, path: &Path) -> Option<(Uri, String)> {
-        let uri: Uri = fs_path_to_uri(path).parse().ok()?;
-        if let Some(doc) = self.documents.get(&uri) {
-            return Some((uri, doc.text().to_string()));
-        }
-        let text = std::fs::read_to_string(path).ok()?;
-        Some((uri, text))
     }
 }
 
@@ -758,8 +787,13 @@ mod configuration_tests {
                 }
             }),
         ));
-        assert!(!server.workspace.workspace_diagnostics_enabled());
-        assert_eq!(server.workspace.settings().workspace_max_files, Some(9));
+        assert!(!lock(&server.shared.workspace).workspace_diagnostics_enabled());
+        assert_eq!(
+            lock(&server.shared.workspace)
+                .settings()
+                .workspace_max_files,
+            Some(9)
+        );
         // The acknowledgement is a log message: didChangeConfiguration is a
         // notification, so there is nothing to respond to.
         match client.receiver.try_recv() {
@@ -774,13 +808,57 @@ mod configuration_tests {
     fn null_configuration_payload_keeps_current_settings() {
         let (connection, _client) = Connection::memory();
         let mut server = ServerState::new(connection);
-        server.workspace.apply_settings(&serde_json::json!({
+        lock(&server.shared.workspace).apply_settings(&serde_json::json!({
             "workspaceMaxFiles": 12
         }));
         server.handle_did_change_configuration(Notification::new(
             "workspace/didChangeConfiguration".to_string(),
             serde_json::json!({ "settings": null }),
         ));
-        assert_eq!(server.workspace.settings().workspace_max_files, Some(12));
+        assert_eq!(
+            lock(&server.shared.workspace)
+                .settings()
+                .workspace_max_files,
+            Some(12)
+        );
+    }
+
+    fn cancel(server: &mut ServerState, id: serde_json::Value) {
+        server.handle_cancel_request(Notification::new(
+            "$/cancelRequest".to_string(),
+            serde_json::json!({ "id": id }),
+        ));
+    }
+
+    #[test]
+    fn cancel_flags_only_known_request_ids() {
+        let (connection, _client) = Connection::memory();
+        let mut server = ServerState::new(connection);
+
+        // Unknown id: ignored, nothing is registered for it.
+        cancel(&mut server, serde_json::json!(42));
+        assert!(lock(&server.cancellations).is_empty());
+
+        // Known id: its flag flips; other entries are untouched.
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let untouched = Arc::new(AtomicBool::new(false));
+        {
+            let mut registry = lock(&server.cancellations);
+            registry.insert(RequestId::from(7), Arc::clone(&cancelled));
+            registry.insert(RequestId::from(8), Arc::clone(&untouched));
+        }
+        cancel(&mut server, serde_json::json!(7));
+        assert!(cancelled.load(Ordering::SeqCst));
+        assert!(!untouched.load(Ordering::SeqCst));
+
+        // String ids are distinct from numeric ones.
+        cancel(&mut server, serde_json::json!("7"));
+        assert!(lock(&server.cancellations).contains_key(&RequestId::from(7)));
+
+        // Malformed params are ignored, never fatal.
+        server.handle_cancel_request(Notification::new(
+            "$/cancelRequest".to_string(),
+            serde_json::json!({ "id": null }),
+        ));
     }
 }

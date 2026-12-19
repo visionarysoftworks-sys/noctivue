@@ -12,10 +12,10 @@ use lsp_server::Request;
 use lsp_types::*;
 
 use crate::nestpkg;
-use crate::server::ServerState;
 use crate::text::LineIndex;
+use crate::worker::RequestContext;
 
-impl ServerState {
+impl RequestContext {
     pub(crate) fn handle_references(&mut self, req: Request) {
         let params: ReferenceParams = match serde_json::from_value(req.params) {
             Ok(params) => params,
@@ -29,8 +29,8 @@ impl ServerState {
         let result = self
             .text_at(&uri)
             .map(|text| {
-                let word = word_at(text, position);
-                occurrences(text, &word)
+                let word = word_at(&text, position);
+                occurrences(&text, &word)
                     .into_iter()
                     .map(|range| Location::new(uri.clone(), range))
                     .collect::<Vec<_>>()
@@ -49,8 +49,8 @@ impl ServerState {
         };
         let uri = params.text_document_position.text_document.uri;
         let result = self.text_at(&uri).map(|text| {
-            let old = word_at(text, params.text_document_position.position);
-            let edits = occurrences(text, &old)
+            let old = word_at(&text, params.text_document_position.position);
+            let edits = occurrences(&text, &old)
                 .into_iter()
                 .map(|range| TextEdit {
                     range,
@@ -78,7 +78,7 @@ impl ServerState {
             .text_at(&uri)
             .map(|text| {
                 if nestpkg::is_nestpkg_uri(&uri) {
-                    return nestpkg::formatting(&uri, text);
+                    return nestpkg::formatting(&uri, &text);
                 }
                 let formatted = text
                     .lines()
@@ -87,7 +87,7 @@ impl ServerState {
                     .join("\n")
                     + "\n";
                 vec![TextEdit {
-                    range: full_range(text),
+                    range: full_range(&text),
                     new_text: formatted,
                 }]
             })

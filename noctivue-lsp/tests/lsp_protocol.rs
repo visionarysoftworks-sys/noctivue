@@ -1090,6 +1090,20 @@ fn open_document(conn: &mut Conn, uri: &str, text: &str, version: i64) {
     );
 }
 
+fn change_document(conn: &mut Conn, uri: &str, text: &str, version: i64) {
+    conn.send(
+        &serde_json::json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didChange",
+            "params": {
+                "textDocument": { "uri": uri, "version": version },
+                "contentChanges": [{ "text": text }]
+            }
+        })
+        .to_string(),
+    );
+}
+
 /// Read messages until the server's request for `method` arrives, answer it
 /// with `result`, and return the request's params.
 fn answer_server_request(
@@ -1468,6 +1482,288 @@ fn configuration_is_pulled_and_applied_from_the_client() {
             .map(Vec::len),
         Some(0),
         "workspaceDiagnostics=false was not applied: {response}"
+    );
+    let _ = child.kill();
+}
+
+// ── Concurrency, cancellation and superseded analysis ─────────────────────
+
+fn hover(conn: &mut Conn, id: u64, uri: &str, line: u32, character: u32) {
+    conn.send(
+        &serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "textDocument/hover",
+            "params": {
+                "textDocument": { "uri": uri },
+                "position": { "line": line, "character": character }
+            }
+        })
+        .to_string(),
+    );
+}
+
+fn cancel(conn: &mut Conn, id: serde_json::Value) {
+    conn.send(
+        &serde_json::json!({
+            "jsonrpc": "2.0",
+            "method": "$/cancelRequest",
+            "params": { "id": id }
+        })
+        .to_string(),
+    );
+}
+
+/// (a) A burst of analysis requests interleaved with a `didChange` is
+/// answered exactly once per id, with a result or an error - never silence,
+/// never a duplicate. The last hover sees the newest text.
+#[test]
+fn concurrent_requests_interleaved_with_change_answer_each_id_once() {
+    let (mut child, mut conn) = spawn_server();
+    initialize(&mut conn);
+    open_document(&mut conn, URI, SRC, 1);
+
+    let td = serde_json::json!({ "uri": URI });
+    let pos = serde_json::json!({ "line": 5, "character": 12 });
+    let range = serde_json::json!({
+        "start": { "line": 0, "character": 0 },
+        "end": { "line": 6, "character": 0 }
+    });
+    let requests: Vec<(&str, serde_json::Value)> = vec![
+        (
+            "textDocument/hover",
+            serde_json::json!({ "textDocument": td, "position": pos }),
+        ),
+        (
+            "textDocument/documentSymbol",
+            serde_json::json!({ "textDocument": td }),
+        ),
+        (
+            "textDocument/completion",
+            serde_json::json!({ "textDocument": td, "position": pos }),
+        ),
+        (
+            "textDocument/semanticTokens/full",
+            serde_json::json!({ "textDocument": td }),
+        ),
+        (
+            "textDocument/formatting",
+            serde_json::json!({
+                "textDocument": td,
+                "options": { "tabSize": 4, "insertSpaces": true }
+            }),
+        ),
+        (
+            "textDocument/references",
+            serde_json::json!({
+                "textDocument": td,
+                "position": pos,
+                "context": { "includeDeclaration": true }
+            }),
+        ),
+        (
+            "textDocument/definition",
+            serde_json::json!({ "textDocument": td, "position": pos }),
+        ),
+        (
+            "textDocument/codeAction",
+            serde_json::json!({
+                "textDocument": td,
+                "range": range,
+                "context": { "diagnostics": [] }
+            }),
+        ),
+    ];
+
+    let mut ids: Vec<u64> = Vec::new();
+    for (i, (method, params)) in requests.iter().enumerate() {
+        let id = 100 + i as u64;
+        ids.push(id);
+        conn.send(
+            &serde_json::json!({
+                "jsonrpc": "2.0", "id": id, "method": method, "params": params
+            })
+            .to_string(),
+        );
+    }
+    // Interleaved change: the loop applies it while the workers above run.
+    change_document(&mut conn, URI, &SRC.replace("add", "add2"), 2);
+    for (i, (method, params)) in requests.iter().enumerate() {
+        let id = 200 + i as u64;
+        ids.push(id);
+        conn.send(
+            &serde_json::json!({
+                "jsonrpc": "2.0", "id": id, "method": method, "params": params
+            })
+            .to_string(),
+        );
+    }
+
+    let mut seen: std::collections::HashMap<u64, usize> = std::collections::HashMap::new();
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while seen.len() < ids.len() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "timed out waiting for responses: {seen:?}"
+        );
+        let msg = conn.recv();
+        let Some(id) = msg.get("id").and_then(|id| id.as_u64()) else {
+            continue;
+        };
+        if !ids.contains(&id) {
+            continue;
+        }
+        assert!(
+            msg.get("result").is_some() || msg.get("error").is_some(),
+            "response without result or error: {msg}"
+        );
+        *seen.entry(id).or_default() += 1;
+    }
+    for id in &ids {
+        assert_eq!(
+            seen.get(id),
+            Some(&1),
+            "id {id} was not answered exactly once: {seen:?}"
+        );
+    }
+
+    // Nothing may arrive twice afterwards either (checked while waiting for
+    // the final hover).
+    hover(&mut conn, 300, URI, 5, 12);
+    let (response, trailing) = recv_until_response(&mut conn, 300);
+    assert!(
+        trailing.iter().all(|msg| {
+            msg.get("id")
+                .and_then(|id| id.as_u64())
+                .is_none_or(|id| !ids.contains(&id))
+        }),
+        "duplicate response after all ids were answered: {trailing:?}"
+    );
+    let result = serde_json::to_string(response.get("result").unwrap_or(&serde_json::Value::Null))
+        .unwrap_or_default();
+    assert!(
+        result.contains("fn add2(a: Int, b: Int) -> Int"),
+        "hover after the change is stale: {result}"
+    );
+    let _ = child.kill();
+}
+
+/// (b) A request cancelled while it runs answers exactly once: either
+/// `RequestCanceled` (-32800) or a valid result if it raced to completion.
+/// A later request proves the loop kept serving.
+#[test]
+fn cancelled_request_answers_exactly_once() {
+    let (mut child, mut conn) = spawn_server();
+    initialize(&mut conn);
+    // Big enough that the analysis is still running when the cancel lands.
+    let mut big = String::new();
+    for i in 0..800 {
+        big.push_str(&format!("fn f{i}(a: Int) -> Int:\n    a + {i}\n\n"));
+    }
+    big.push_str("main():\n    let n: Int = f0(1)\n    print(\"{n}\")\n");
+    open_document(&mut conn, URI, &big, 1);
+
+    hover(&mut conn, 50, URI, 1600, 12);
+    cancel(&mut conn, serde_json::json!(50));
+    hover(&mut conn, 51, URI, 1600, 12);
+
+    let mut responses: std::collections::HashMap<u64, Vec<serde_json::Value>> =
+        std::collections::HashMap::new();
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !(responses.contains_key(&50) && responses.contains_key(&51)) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "timed out waiting for responses: {responses:?}"
+        );
+        let msg = conn.recv();
+        let Some(id) = msg.get("id").and_then(|id| id.as_u64()) else {
+            continue;
+        };
+        if id == 50 || id == 51 {
+            responses.entry(id).or_default().push(msg);
+        }
+    }
+    let cancelled = &responses[&50];
+    assert_eq!(
+        cancelled.len(),
+        1,
+        "cancelled request answered {cancelled:?}"
+    );
+    if let Some(error) = cancelled[0].get("error") {
+        assert_eq!(
+            error.get("code"),
+            Some(&serde_json::json!(-32800)),
+            "unexpected cancellation error: {}",
+            cancelled[0]
+        );
+    } else {
+        assert!(
+            cancelled[0].get("result").is_some(),
+            "cancelled request answered neither result nor error: {}",
+            cancelled[0]
+        );
+    }
+    let follow_up = &responses[&51];
+    assert_eq!(follow_up.len(), 1, "follow-up answered {follow_up:?}");
+    assert!(
+        follow_up[0].get("error").is_none(),
+        "follow-up failed: {}",
+        follow_up[0]
+    );
+    let _ = child.kill();
+}
+
+/// (c) Rapid changes supersede in-flight analyses: publishes are ordered and
+/// the last one is the newest version (the generation guard drops stale
+/// results before they can be sent).
+#[test]
+fn rapid_changes_publish_only_the_newest_version() {
+    let (mut child, mut conn) = spawn_server();
+    initialize(&mut conn);
+    open_document(&mut conn, URI, SRC, 1);
+    change_document(&mut conn, URI, &SRC.replace("add", "add2"), 2);
+    change_document(&mut conn, URI, &SRC.replace("add", "add3"), 3);
+
+    let mut versions: Vec<i64> = Vec::new();
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no diagnostics for the newest version: {versions:?}"
+        );
+        let msg = conn.recv();
+        if msg.get("method") != Some(&serde_json::json!("textDocument/publishDiagnostics")) {
+            continue;
+        }
+        let version = msg
+            .pointer("/params/version")
+            .and_then(|version| version.as_i64())
+            .expect("publishDiagnostics without a version");
+        versions.push(version);
+        if version == 3 {
+            break;
+        }
+    }
+    assert!(
+        versions.windows(2).all(|pair| pair[0] < pair[1]),
+        "diagnostics published out of order: {versions:?}"
+    );
+    assert_eq!(versions.last(), Some(&3));
+    let _ = child.kill();
+}
+
+/// (d) `$/cancelRequest` for an id the server does not know is ignored.
+#[test]
+fn cancel_for_unknown_id_is_ignored() {
+    let (mut child, mut conn) = spawn_server();
+    initialize(&mut conn);
+    cancel(&mut conn, serde_json::json!(424242));
+    cancel(&mut conn, serde_json::json!("never-sent"));
+    hover(&mut conn, 60, URI, 0, 0);
+    let response = conn.recv_response(60);
+    assert!(
+        response.get("error").is_none(),
+        "unknown cancel broke the next request: {response}"
     );
     let _ = child.kill();
 }

@@ -6,9 +6,9 @@
 use lsp_server::Request;
 use lsp_types::*;
 
-use crate::server::ServerState;
+use crate::worker::RequestContext;
 
-impl ServerState {
+impl RequestContext {
     pub(crate) fn handle_signature_help(&mut self, req: Request) {
         let params: SignatureHelpParams = match serde_json::from_value(req.params) {
             Ok(params) => params,
@@ -19,7 +19,7 @@ impl ServerState {
         };
         let uri = params.text_document_position_params.text_document.uri;
         let result = self.text_at(&uri).and_then(|text| {
-            let prefix = text_before(text, params.text_document_position_params.position);
+            let prefix = text_before(&text, params.text_document_position_params.position);
             let name = prefix.rsplit_once('(')?.1.split_whitespace().last()?;
             let signatures = [
                 ("print(value: String)", "Prints without a trailing newline."),

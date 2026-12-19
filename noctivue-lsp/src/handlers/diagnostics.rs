@@ -7,8 +7,8 @@
 //! Semantics (LSP 3.17 pull model):
 //! - `textDocument/diagnostic` returns a FULL report whose `resultId` is the
 //!   open document's version as a string. `previousResultId` is accepted but
-//!   never answered with `unchanged`: a pull re-runs the pipeline (the worker
-//!   slice will make caching by version cheap), and claiming "unchanged" for
+//!   never answered with `unchanged`: a pull re-runs the pipeline (per-version
+//!   result caching is a later optimization), and claiming "unchanged" for
 //!   a version we did not compare could hide new diagnostics.
 //! - Only open documents are analyzed. A document the server does not track
 //!   has no text or version, so it yields an empty full report - the same
@@ -25,9 +25,9 @@
 use lsp_server::Request;
 use lsp_types::*;
 
-use crate::server::ServerState;
+use crate::worker::RequestContext;
 
-impl ServerState {
+impl RequestContext {
     pub(crate) fn handle_document_diagnostic(&mut self, req: Request) {
         let params: DocumentDiagnosticParams = match serde_json::from_value(req.params) {
             Ok(params) => params,
@@ -55,9 +55,13 @@ impl ServerState {
         match params.partial_result_params.partial_result_token {
             // Stream the one bounded batch, then an empty final report: the
             // client accumulates partial results and the spec says the final
-            // result carries only what was not reported yet.
+            // result carries only what was not reported yet. A cancelled
+            // request sends no partial batch: its single response is the
+            // cancellation error.
             Some(token) => {
-                self.send_progress(token, WorkspaceDiagnosticReportPartialResult { items });
+                if !self.is_cancelled() {
+                    self.send_progress(token, WorkspaceDiagnosticReportPartialResult { items });
+                }
                 self.send_value(
                     req.id,
                     WorkspaceDiagnosticReportResult::Report(WorkspaceDiagnosticReport::default()),
@@ -72,46 +76,48 @@ impl ServerState {
 
     /// One full report for `uri` (see the module docs for the semantics).
     fn document_diagnostic_report(&mut self, uri: &Uri) -> DocumentDiagnosticReport {
-        let Some(document) = self.documents.get(uri) else {
+        let Some(snapshot) = self.document_snapshot(uri) else {
             return full_report(None, Vec::new());
         };
-        let version = document.version();
-        let text = document.text().to_string();
-        let diagnostics = self.document_diagnostics(uri, &text);
-        full_report(Some(version.to_string()), diagnostics)
+        let diagnostics = self.document_diagnostics(uri, &snapshot.text, snapshot.generation);
+        full_report(Some(snapshot.version.to_string()), diagnostics)
     }
 
     /// Full reports for every open document, or none when the client turned
     /// workspace diagnostics off (`workspaceDiagnostics` setting).
     ///
-    /// Bound: open documents only. Analyzing every indexed file would run
-    /// the whole pipeline once per file on the message loop, and the index
-    /// stores symbols, not analyses, so there is nothing cached to reuse for
-    /// unopened files yet; the analysis worker slice lifts this. Files with a
-    /// cached analysis are open documents by construction (the cache lives in
-    /// their open-document entry), so they are already included.
+    /// Bound: open documents only. The request runs on a worker, so it never
+    /// blocks the loop, but the index stores symbols, not analyses, so there
+    /// is nothing cached to reuse for unopened files yet - index-backed
+    /// workspace diagnostics is a later slice. Files with a cached analysis
+    /// are open documents by construction (the cache lives in their
+    /// open-document entry), so they are already included.
     fn workspace_diagnostic_items(&mut self) -> Vec<WorkspaceDocumentDiagnosticReport> {
-        if !self.workspace.workspace_diagnostics_enabled() {
+        if !self.workspace_diagnostics_enabled() {
             return Vec::new();
         }
-        let open: Vec<(Uri, i32, String)> = self
-            .documents
-            .iter()
-            .map(|(uri, document)| (uri.clone(), document.version(), document.text().to_string()))
-            .collect();
-        open.into_iter()
-            .map(|(uri, version, text)| {
-                let diagnostics = self.document_diagnostics(&uri, &text);
-                WorkspaceDocumentDiagnosticReport::Full(WorkspaceFullDocumentDiagnosticReport {
-                    uri,
-                    version: Some(i64::from(version)),
+        let mut items = Vec::new();
+        for snapshot in self.open_snapshots() {
+            // Coarse cancellation stage between documents: the compiler
+            // call for one document is not interruptible, but the loop over
+            // the workspace is.
+            if self.is_cancelled() {
+                break;
+            }
+            let diagnostics =
+                self.document_diagnostics(&snapshot.uri, &snapshot.text, snapshot.generation);
+            items.push(WorkspaceDocumentDiagnosticReport::Full(
+                WorkspaceFullDocumentDiagnosticReport {
+                    uri: snapshot.uri,
+                    version: Some(i64::from(snapshot.version)),
                     full_document_diagnostic_report: FullDocumentDiagnosticReport {
-                        result_id: Some(version.to_string()),
+                        result_id: Some(snapshot.version.to_string()),
                         items: diagnostics,
                     },
-                })
-            })
-            .collect()
+                },
+            ));
+        }
+        items
     }
 }
 

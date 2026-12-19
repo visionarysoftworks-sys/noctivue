@@ -9,10 +9,10 @@ use lsp_server::Request;
 use lsp_types::*;
 
 use crate::nestpkg;
-use crate::server::ServerState;
 use crate::text::LineIndex;
+use crate::worker::RequestContext;
 
-impl ServerState {
+impl RequestContext {
     pub(crate) fn handle_semantic_tokens(&mut self, req: Request) {
         let params: SemanticTokensParams = match serde_json::from_value(req.params) {
             Ok(params) => params,
@@ -30,7 +30,7 @@ impl ServerState {
                 if nestpkg::is_nestpkg_uri(&uri) {
                     return Vec::new();
                 }
-                semantic_tokens(text)
+                semantic_tokens(&text)
             })
             .unwrap_or_default();
         let result = SemanticTokensResult::Tokens(SemanticTokens {
@@ -63,7 +63,7 @@ impl ServerState {
         let range = params.range;
         let data = self
             .text_at(&uri)
-            .map(|text| semantic_tokens_in_range(text, range))
+            .map(|text| semantic_tokens_in_range(&text, range))
             .unwrap_or_default();
         let result = SemanticTokensRangeResult::Tokens(SemanticTokens {
             result_id: None,
