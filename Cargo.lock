@@ -364,7 +364,6 @@ dependencies = [
  "cranelift-frontend 0.135.1",
  "cranelift-module",
  "cranelift-object",
- "lsp-types",
  "regex",
  "rusqlite",
  "serde",

@@ -39,6 +39,10 @@ pub struct ModuleGraph {
     /// items survive linking — that promotion is what lets the stdlib carry
     /// no `export` annotations, unlike an ordinary dependency.
     stdlib_root: Option<PathBuf>,
+    /// In-memory source overrides keyed by canonical path. Used by editor
+    /// analysis so unsaved buffers still link against their imports instead
+    /// of the stale file on disk. Consumed while loading (`visit`).
+    source_overrides: HashMap<PathBuf, String>,
     diagnostics: Vec<(PathBuf, Diagnostic)>,
 }
 
@@ -69,8 +73,26 @@ impl ModuleGraph {
         package_roots: &[PathBuf],
         generated_roots: &[(PathBuf, String)],
     ) -> Result<Self, String> {
+        Self::load_with_overrides(roots, package_roots, generated_roots, &[])
+    }
+
+    /// [`ModuleGraph::load_with_sources`] with in-memory overrides for
+    /// on-disk roots. The graph loader and its diagnostics use the override
+    /// source for those paths, so unsaved editor buffers get the same
+    /// import resolution and type checking as the saved project.
+    pub fn load_with_overrides(
+        roots: &[PathBuf],
+        package_roots: &[PathBuf],
+        generated_roots: &[(PathBuf, String)],
+        source_overrides: &[(PathBuf, String)],
+    ) -> Result<Self, String> {
         let entry_roots: HashSet<PathBuf> =
             roots.iter().filter_map(|p| canonical(p).ok()).collect();
+        let mut overrides = HashMap::new();
+        for (path, source) in source_overrides {
+            let key = canonical(path).unwrap_or_else(|_| path.clone());
+            overrides.insert(key, source.clone());
+        }
         let mut graph = ModuleGraph {
             files: Vec::new(),
             roots: entry_roots.clone(),
@@ -78,6 +100,7 @@ impl ModuleGraph {
             diagnostics: Vec::new(),
             package_roots: package_roots.to_vec(),
             stdlib_root: stdlib_root(),
+            source_overrides: overrides,
         };
         let mut states = HashMap::<PathBuf, Visit>::new();
         for root in roots {
@@ -867,8 +890,11 @@ impl ModuleGraph {
                 self.roots.insert(path.to_path_buf());
             }
         }
-        let source = std::fs::read_to_string(path)
-            .map_err(|e| format!("cannot read `{}`: {e}", path.display()))?;
+        let source = match self.source_overrides.get(path) {
+            Some(source) => source.clone(),
+            None => std::fs::read_to_string(path)
+                .map_err(|e| format!("cannot read `{}`: {e}", path.display()))?,
+        };
         let mut local_sink = DiagnosticSink::new();
         let tokens = lexer::lex(&source, &mut local_sink);
         let program = parser::parse(&tokens, &mut local_sink);

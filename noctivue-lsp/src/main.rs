@@ -15,17 +15,21 @@ use std::collections::HashMap;
 
 use anyhow::Result;
 use compiler::analysis::{
-    analyze_file_with_roots, collect_impl_spans, definition_name_span, diagnostic_to_lsp,
-    find_cross_file_target, find_definition_at, find_item_span, find_trait_context, find_type_at,
-    fs_path_to_uri, get_completions, get_hover, hover_cross_file_at, identifier_at, name_span_in,
-    nominal_name_of, parse_resolved, span_to_range, uri_to_fs_path, AnalysisResult,
+    analyze_file_with_roots, collect_impl_spans, definition_name_span, find_cross_file_target,
+    find_definition_at, find_item_span, find_trait_context, find_type_at, get_completions,
+    get_hover, hover_cross_file_at, name_span_in, nominal_name_of, parse_resolved, AnalysisResult,
 };
 use lsp_server::{Connection, Message, Notification, Request, Response};
 use lsp_types::*;
 
+mod convert;
 mod nestpkg;
 mod text;
 
+use convert::{
+    completion_to_lsp, diagnostic_to_lsp, fs_path_to_uri, hover_to_lsp, identifier_at,
+    line_position, span_to_range, uri_to_fs_path,
+};
 use text::LineIndex;
 
 /// Bump on every behavior-changing server release so the `window/logMessage`
@@ -294,7 +298,7 @@ impl ServerState {
             self.publish_diagnostics(uri, Some(version), Vec::new());
             return;
         }
-        let result = analyze_file_with_roots(uri.to_string(), text, &package_roots_for(uri));
+        let result = analyze_file_with_roots(analysis_path(uri), text, &package_roots_for(uri));
         let diagnostics: Vec<Diagnostic> = result
             .diagnostics
             .iter()
@@ -319,7 +323,7 @@ impl ServerState {
         if nestpkg::is_nestpkg_uri(uri) || is_artifact_uri(uri) {
             return None;
         }
-        let analysis = analyze_file_with_roots(uri.to_string(), &text, &package_roots_for(uri));
+        let analysis = analyze_file_with_roots(analysis_path(uri), &text, &package_roots_for(uri));
         if let Some(doc) = self.documents.get_mut(uri) {
             doc.analysis = Some(analysis.clone());
         }
@@ -377,6 +381,7 @@ impl ServerState {
                 .next()
                 .unwrap_or("untitled.nv")
                 .to_string();
+            let position = line_position(position);
             get_hover(
                 &analysis.resolved,
                 &analysis.typed,
@@ -385,14 +390,16 @@ impl ServerState {
                 &label,
             )
             .or_else(|| {
+                let disk = uri_to_fs_path(uri.as_str())?;
                 hover_cross_file_at(
-                    uri.as_str(),
+                    &disk,
                     &analysis.resolved,
                     &analysis.source,
                     position,
                     &package_roots_for(&uri),
                 )
             })
+            .map(|hover| hover_to_lsp(&analysis.source, hover))
         });
 
         self.connection
@@ -442,7 +449,7 @@ impl ServerState {
                 &analysis.resolved,
                 &analysis.typed,
                 &analysis.source,
-                position,
+                line_position(position),
             );
             let ident = identifier_at(&text, position);
             // Cross-file first for imports and unknown names; same-file
@@ -507,8 +514,8 @@ impl ServerState {
             let roots = package_roots_for(&uri);
             let text = analysis.source.clone();
             // Expression type first (`user.name` → field type).
-            let mut nominal =
-                find_type_at(&analysis.typed, &text, position).and_then(|ty| nominal_name_of(&ty));
+            let mut nominal = find_type_at(&analysis.typed, &text, line_position(position))
+                .and_then(|ty| nominal_name_of(&ty));
             // Fallback: cursor on a type name itself (`User` in `-> User`).
             if nominal.is_none() {
                 if let Some(ident) = identifier_at(&text, position) {
@@ -574,7 +581,7 @@ impl ServerState {
                 let text = analysis.source.clone();
                 let ident = identifier_at(&text, position).unwrap_or_default();
                 let Some((trait_name, method)) =
-                    find_trait_context(&analysis.resolved, &text, position, &ident)
+                    find_trait_context(&analysis.resolved, &text, line_position(position), &ident)
                 else {
                     return Vec::new();
                 };
@@ -700,9 +707,14 @@ impl ServerState {
                 )));
             return;
         }
-        let result = self
+        let result: Vec<CompletionItem> = self
             .cached_analysis(&uri)
-            .map(|analysis| get_completions(&analysis.resolved, &analysis.source, position))
+            .map(|analysis| {
+                get_completions(&analysis.resolved)
+                    .into_iter()
+                    .map(completion_to_lsp)
+                    .collect()
+            })
             .unwrap_or_default();
 
         self.connection
@@ -1079,6 +1091,13 @@ fn is_artifact_uri(uri: &Uri) -> bool {
     let s = uri.as_str();
     let path = s.split('?').next().unwrap_or(s);
     path.ends_with(".nvir") || path.ends_with(".nvc")
+}
+
+/// The compiler analyzes filesystem paths; LSP talks in URIs.
+fn analysis_path(uri: &Uri) -> String {
+    uri_to_fs_path(uri.as_str())
+        .map(|path| path.to_string_lossy().into_owned())
+        .unwrap_or_else(|| uri.to_string())
 }
 
 /// Package roots for the module graph, derived from the file's own

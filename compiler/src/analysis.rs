@@ -6,14 +6,13 @@
 //! and completions.
 
 use crate::ast::{Item, Program};
-use crate::diagnostics::{Diagnostic, DiagnosticSink, Severity, Span};
+use crate::diagnostics::{Diagnostic, DiagnosticSink, Span};
 use crate::hir::Module;
 use crate::lexer::lex;
 use crate::modules::ModuleGraph;
 use crate::parser::parse;
 use crate::resolver::resolve;
 use crate::typeck::typecheck;
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 /// Result of analyzing a single source file.
@@ -37,6 +36,9 @@ pub struct AnalysisResult {
 ///
 /// This is the primary entry point for LSP server and other tooling.
 /// It runs: lex → parse → resolve → typecheck, collecting diagnostics at each stage.
+///
+/// `file_path` is a filesystem path, not a URI: the LSP crate converts
+/// `file://` URIs before calling (protocol conversions live there).
 ///
 /// Import-aware layer: the pipeline above is single-file, so flat
 /// uses of linked modules surface here as `E0201 unknown identifier`
@@ -103,8 +105,8 @@ fn analyze_with_graph(
 
     let mut diagnostics = sink.take();
     match graph {
-        Some(graph) => apply_graph_diagnostics(&file_path, &ast, &mut diagnostics, graph),
-        None => apply_module_graph_diagnostics(&file_path, &ast, &mut diagnostics, package_roots),
+        Some(graph) => apply_graph_diagnostics(&file_path, source, &mut diagnostics, graph),
+        None => apply_module_graph_diagnostics(&file_path, source, &mut diagnostics, package_roots),
     }
 
     AnalysisResult {
@@ -122,91 +124,128 @@ fn analyze_with_graph(
 /// the single-file diagnostics unchanged.
 fn apply_module_graph_diagnostics(
     file_path: &str,
-    program: &Program,
+    source: &str,
     diagnostics: &mut Vec<Diagnostic>,
     package_roots: &[std::path::PathBuf],
 ) {
-    let Some(disk) = uri_to_fs_path(file_path) else {
-        return;
-    };
+    let disk = PathBuf::from(file_path);
     if !disk.is_file() {
         return;
     }
-    let Ok(graph) = ModuleGraph::load_with(std::slice::from_ref(&disk), package_roots) else {
+    // Hand the buffer into the loader so unsaved edits participate in import
+    // resolution and linking exactly like the saved file would.
+    let overrides = [(disk.clone(), source.to_string())];
+    let Ok(graph) = ModuleGraph::load_with_overrides(
+        std::slice::from_ref(&disk),
+        package_roots,
+        &[],
+        &overrides,
+    ) else {
         return;
     };
-    apply_graph_diagnostics(file_path, program, diagnostics, &graph);
+    apply_graph_diagnostics(file_path, source, diagnostics, &graph);
 }
 
 /// The cross-file half of [`analyze_file_with_roots`], against a graph the
 /// caller already has (see [`analyze_file_with_graph`]).
+///
+/// Diagnostics come from the same linked pipeline `noct diagnostics` and
+/// `noct build` use, restricted to spans in this file. Single-file
+/// typechecking cannot see imported types or functions: it emits false
+/// `E0201` on every qualified path (`ui::widget`), then cascades unknown
+/// variants and unbound match-arm names because the scrutinee collapsed to
+/// an error type. Filtering only the first `E0201` left those cascades red.
 fn apply_graph_diagnostics(
     file_path: &str,
-    program: &Program,
+    source: &str,
     diagnostics: &mut Vec<Diagnostic>,
     graph: &ModuleGraph,
 ) {
-    let Some(disk) = uri_to_fs_path(file_path) else {
+    let disk = PathBuf::from(file_path);
+    let canonical = disk.canonicalize().unwrap_or(disk);
+    let Some(file) = graph.files.iter().find(|f| f.path == canonical) else {
         return;
     };
-    let canonical = disk.canonicalize().unwrap_or(disk);
-    // Names the linked program provides: E0201s for these are an
-    // artifact of single-file analysis, not real errors.
-    let mut provided: HashSet<String> = graph
-        .files
-        .iter()
-        .flat_map(|f| graph.exported_names(&f.path))
+    let base = file.base;
+    let local_len = file.source.len();
+
+    let (joined, _) = graph.joined_source();
+    let mut linked_sink = DiagnosticSink::new();
+    let tokens = lex(&joined, &mut linked_sink);
+    let program = parse(&tokens, &mut linked_sink);
+    let program = graph.link(program);
+    let program = resolve(program, &mut linked_sink);
+    let _ = typecheck(program, &mut linked_sink);
+
+    let mut current: Vec<Diagnostic> = linked_sink
+        .take()
+        .into_iter()
+        .filter_map(|diag| map_joined_diagnostic(diag, base, local_len))
         .collect();
-    // Alias (or module) names of imports that resolve: `v.foo()`
-    // flags the alias object `v` in single-file analysis, but the
-    // linker rewrites it to the flattened `foo()` before typeck —
-    // so suppress the alias exactly when its import resolves.
-    // Unresolved imports keep both their E0101 and the follow-on
-    // E0201s (genuinely broken, must stay visible).
-    if let Some(importer) = graph.files.iter().find(|f| f.path == canonical) {
-        for import in &program.imports {
-            if graph.resolve_import_decl(importer, import).is_some() {
-                if let Some(name) = import_binding_name(import) {
-                    provided.insert(name);
-                }
-            }
+    // Import-resolution and private-use diagnostics are computed while the
+    // graph loads and already carry file-local spans.
+    for diag in graph.diagnostics_for(&canonical) {
+        if !current.iter().any(|existing| same_diagnostic(existing, &diag)) {
+            current.push(diag);
         }
     }
-    if !provided.is_empty() {
-        diagnostics.retain(|d| {
-            if d.code.as_deref() != Some("E0201") {
-                return true;
-            }
-            match ident_in_message(&d.message) {
-                Some(name) => !provided.contains(name),
-                None => true,
-            }
-        });
+    if local_len != source.len() {
+        // The caller owns the source text; when a cached graph was built from
+        // disk, keep its diagnostics in the graph's own coordinates only if
+        // it matches. A mismatch should not silently shift spans.
+        return;
     }
-    // This file's own graph diagnostics (deduped against identical
-    // single-file ones, e.g. parse errors reported by both).
-    let seen: HashSet<(Option<String>, String, usize, usize)> = diagnostics
-        .iter()
-        .map(|d| {
-            (
-                d.code.clone(),
-                d.message.clone(),
-                d.labels.first().map(|l| l.span.start).unwrap_or(0),
-                d.labels.first().map(|l| l.span.end).unwrap_or(0),
-            )
-        })
-        .collect();
-    for d in graph.diagnostics_for(&canonical) {
-        let key = (
-            d.code.clone(),
-            d.message.clone(),
-            d.labels.first().map(|l| l.span.start).unwrap_or(0),
-            d.labels.first().map(|l| l.span.end).unwrap_or(0),
-        );
-        if !seen.contains(&key) {
-            diagnostics.push(d);
+    *diagnostics = current;
+}
+
+fn span_starts_in_file(span: &Span, base: usize, end: usize) -> bool {
+    span.start >= base && span.start <= end
+}
+
+fn rebase_span(mut span: Span, base: usize, local_len: usize) -> Span {
+    span.start = span.start.saturating_sub(base).min(local_len);
+    span.end = span.end.saturating_sub(base).min(local_len);
+    if span.end < span.start {
+        span.end = span.start;
+    }
+    span
+}
+
+fn map_joined_diagnostic(
+    mut diagnostic: Diagnostic,
+    base: usize,
+    local_len: usize,
+) -> Option<Diagnostic> {
+    let end = base.saturating_add(local_len);
+    if diagnostic.labels.is_empty() {
+        return Some(diagnostic);
+    }
+    if !span_starts_in_file(&diagnostic.labels[0].span, base, end) {
+        return None;
+    }
+    let mut labels = Vec::with_capacity(diagnostic.labels.len());
+    for mut label in diagnostic.labels {
+        if span_starts_in_file(&label.span, base, end) {
+            label.span = rebase_span(label.span, base, local_len);
+            labels.push(label);
         }
     }
+    diagnostic.labels = labels;
+    if let Some(fix) = &mut diagnostic.suggested_fix {
+        if span_starts_in_file(&fix.span, base, end) {
+            fix.span = rebase_span(fix.span.clone(), base, local_len);
+        } else {
+            diagnostic.suggested_fix = None;
+        }
+    }
+    Some(diagnostic)
+}
+
+fn same_diagnostic(left: &Diagnostic, right: &Diagnostic) -> bool {
+    left.code == right.code
+        && left.severity == right.severity
+        && left.message == right.message
+        && left.labels.first().map(|l| &l.span) == right.labels.first().map(|l| &l.span)
 }
 
 /// The local name an import binds: its explicit alias, or the last path
@@ -224,129 +263,12 @@ fn import_binding_name(import: &crate::ast::ImportDecl) -> Option<String> {
         .filter(|name| !name.is_empty())
 }
 
-/// Extract the `` `name` `` from `unknown identifier \`name\``.
-fn ident_in_message(message: &str) -> Option<&str> {
-    let start = message.find('`')?;
-    let rest = &message[start + 1..];
-    let end = rest.find('`')?;
-    Some(&rest[..end])
-}
-
-/// Map an LSP URI (or plain path) to a filesystem path.
-/// Handles `file://` prefixes and `%XX` escapes; returns `None`
-/// when the input cannot name a file.
-pub fn uri_to_fs_path(uri: &str) -> Option<PathBuf> {
-    let s = uri.strip_prefix("file://").unwrap_or(uri);
-    let mut bytes: Vec<u8> = Vec::with_capacity(s.len());
-    let mut it = s.as_bytes().iter();
-    while let Some(&b) = it.next() {
-        if b == b'%' {
-            let hi = *it.next()?;
-            let lo = *it.next()?;
-            let hex = |c: u8| (c as char).to_digit(16);
-            bytes.push(((hex(hi)? << 4) | hex(lo)?) as u8);
-        } else {
-            bytes.push(b);
-        }
-    }
-    let decoded = String::from_utf8(bytes).ok()?;
-    // Windows `file:///C:/...` carries one leading slash too many;
-    // Unix `/home/...` must keep its own.
-    let trimmed = decoded.strip_prefix('/').unwrap_or(&decoded);
-    let path = if trimmed.len() >= 2
-        && trimmed.as_bytes()[0].is_ascii_alphabetic()
-        && &trimmed[1..2] == ":"
-    {
-        PathBuf::from(trimmed)
-    } else {
-        PathBuf::from(&decoded)
-    };
-    Some(path)
-}
-
-/// Convert a byte-offset [`Span`] to an LSP [`Position`] (0-based line/character).
-pub fn span_to_position(source: &str, span: &Span) -> lsp_types::Position {
-    let start_pos = byte_offset_to_position(source, span.start);
-    lsp_types::Position::new(start_pos.line as u32, start_pos.character as u32)
-}
-
-/// Convert a byte-offset [`Span`] to an LSP [`Range`].
-pub fn span_to_range(source: &str, span: &Span) -> lsp_types::Range {
-    let start = byte_offset_to_position(source, span.start);
-    let end = byte_offset_to_position(source, span.end);
-    lsp_types::Range::new(
-        lsp_types::Position::new(start.line as u32, start.character as u32),
-        lsp_types::Position::new(end.line as u32, end.character as u32),
-    )
-}
-
-/// Convert a compiler [`Diagnostic`] to an LSP [`Diagnostic`].
-/// Convert a compiler [`Diagnostic`] to an LSP [`Diagnostic`] for `uri`.
-///
-/// Secondary labels become `relatedInformation` pointing at the same
-/// document (compiler labels are same-file — never `file://dummy`).
-pub fn diagnostic_to_lsp(
-    source: &str,
-    uri: &lsp_types::Uri,
-    diag: &Diagnostic,
-) -> lsp_types::Diagnostic {
-    let severity = match diag.severity {
-        Severity::Error => lsp_types::DiagnosticSeverity::ERROR,
-        Severity::Warning => lsp_types::DiagnosticSeverity::WARNING,
-        Severity::Note => lsp_types::DiagnosticSeverity::INFORMATION,
-        Severity::Help => lsp_types::DiagnosticSeverity::HINT,
-    };
-
-    let range = if let Some(label) = diag.labels.first() {
-        span_to_range(source, &label.span)
-    } else {
-        // Fallback: entire file
-        lsp_types::Range::new(
-            lsp_types::Position::new(0, 0),
-            lsp_types::Position::new(0, 0),
-        )
-    };
-
-    let code = diag.code.clone().map(lsp_types::NumberOrString::String);
-
-    // Related information (additional labels beyond the first)
-    let related: Option<Vec<lsp_types::DiagnosticRelatedInformation>> = if diag.labels.len() > 1 {
-        Some(
-            diag.labels
-                .iter()
-                .skip(1)
-                .map(|label| lsp_types::DiagnosticRelatedInformation {
-                    location: lsp_types::Location {
-                        uri: uri.clone(),
-                        range: span_to_range(source, &label.span),
-                    },
-                    message: label.message.clone(),
-                })
-                .collect(),
-        )
-    } else {
-        None
-    };
-
-    let tags = None; // Could add Deprecated/Unnecessary tags if needed
-
-    lsp_types::Diagnostic::new(
-        range,
-        Some(severity),
-        code,
-        Some("noctivue".to_string()),
-        diag.message.clone(),
-        related,
-        tags,
-    )
-}
-
 /// Internal: convert byte offset to (line, character) position.
 /// Both line and character are 0-based. Character counts LSP UTF-16 code
 /// units (spec §3.17), not bytes or scalar values: `é`/CJK are 1 unit,
 /// emoji are 2. Byte/char counting desyncs every hover, goto, and
 /// diagnostic on non-ASCII lines (LANGUAGE_SPEC.md §1 identifiers).
-fn byte_offset_to_position(source: &str, offset: usize) -> BytePosition {
+pub fn byte_offset_to_position(source: &str, offset: usize) -> LinePosition {
     let offset = offset.min(source.len());
     let mut line = 0;
     let mut line_start = 0;
@@ -363,13 +285,22 @@ fn byte_offset_to_position(source: &str, offset: usize) -> BytePosition {
         .chars()
         .map(|c| c.len_utf16())
         .sum();
-    BytePosition { line, character }
+    LinePosition { line, character }
 }
 
-#[derive(Debug)]
-struct BytePosition {
-    line: usize,
-    character: usize,
+/// A 0-based line/character position whose character counts UTF-16 code
+/// units (the LSP position encoding), kept protocol-neutral so the compiler
+/// frontend does not depend on editor protocol types.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LinePosition {
+    pub line: usize,
+    pub character: usize,
+}
+
+impl LinePosition {
+    pub fn new(line: usize, character: usize) -> Self {
+        Self { line, character }
+    }
 }
 
 /// Find all definitions in the resolved AST for go-to-definition and completions.
@@ -583,21 +514,8 @@ pub fn definition_name_span(source: &str, def: &Definition) -> Span {
     }
 }
 
-/// Filesystem path → `file://` URI (forward slashes; `C:\` → `file:///C:/`).
-pub fn fs_path_to_uri(path: &Path) -> String {
-    let mut s = path.to_string_lossy().replace('\\', "/");
-    // UNC / already-absolute-Unix stay as-is; drive letters need the
-    // extra slash (`file:///C:/...`).
-    if s.len() >= 2 && s.as_bytes()[1] == b':' {
-        s = format!("/{s}");
-    } else if !s.starts_with('/') {
-        s = format!("/{s}");
-    }
-    format!("file://{s}")
-}
-
 /// Identifier under the cursor as a string (`None` on whitespace/unknown).
-pub fn identifier_at(source: &str, position: lsp_types::Position) -> Option<String> {
+pub fn identifier_at(source: &str, position: LinePosition) -> Option<String> {
     let offset = position_to_byte_offset(source, position);
     extract_identifier_at(source, offset)
 }
@@ -708,7 +626,7 @@ pub fn find_item_span(program: &Program, name: &str) -> Option<(DefinitionKind, 
 pub fn find_type_at(
     typed: &Module,
     source: &str,
-    position: lsp_types::Position,
+    position: LinePosition,
 ) -> Option<crate::hir::types::Ty> {
     use crate::hir::items::{TypedExpr, TypedStmt, TypedStmtKind};
     let offset = position_to_byte_offset(source, position);
@@ -907,7 +825,7 @@ pub fn nominal_name_of(ty: &crate::hir::types::Ty) -> Option<String> {
 pub fn find_trait_context(
     resolved: &Program,
     source: &str,
-    position: lsp_types::Position,
+    position: LinePosition,
     ident: &str,
 ) -> Option<(String, Option<String>)> {
     let offset = position_to_byte_offset(source, position);
@@ -1007,13 +925,12 @@ pub fn collect_impl_spans(
 /// unresolvable, or unreadable — this is a fallback, and a fallback that
 /// guesses is worse than silence.
 pub fn hover_cross_file_at(
-    current_uri: &str,
+    current_path: &Path,
     program: &Program,
     source: &str,
-    position: lsp_types::Position,
+    position: LinePosition,
     package_roots: &[PathBuf],
-) -> Option<lsp_types::Hover> {
-    let disk = uri_to_fs_path(current_uri)?;
+) -> Option<Hover> {
     let offset = position_to_byte_offset(source, position);
     let ident = extract_identifier_at(source, offset)?;
     // Local first: a shadowing local owns the name, and this function
@@ -1023,7 +940,8 @@ pub fn hover_cross_file_at(
     if find_local_definition_at(program, source, offset, &ident).is_some() {
         return None;
     }
-    let (target_path, item_name) = find_cross_file_target(&disk, program, &ident, package_roots)?;
+    let (target_path, item_name) =
+        find_cross_file_target(current_path, program, &ident, package_roots)?;
     let name = item_name?;
     let target_source = std::fs::read_to_string(&target_path).ok()?;
     let mut sink = DiagnosticSink::new();
@@ -1062,9 +980,9 @@ pub fn hover_cross_file_at(
     ))
 }
 
-/// The LSP range of the identifier under the cursor: its byte span in the
+/// The span of the identifier under the cursor: its byte range in the
 /// CURRENT file, so the editor underlines the use, not the definition.
-fn identifier_range_at(source: &str, offset: usize, ident: &str) -> Option<lsp_types::Range> {
+fn identifier_range_at(source: &str, offset: usize, ident: &str) -> Option<Span> {
     let start = source[..offset.min(source.len())]
         .rfind(|c: char| !(c.is_alphanumeric() || c == '_'))
         .map(|i| i + 1)
@@ -1076,12 +994,7 @@ fn identifier_range_at(source: &str, offset: usize, ident: &str) -> Option<lsp_t
         return None;
     }
     let end = start + ident.len();
-    let s = byte_offset_to_position(source, start);
-    let e = byte_offset_to_position(source, end);
-    Some(lsp_types::Range {
-        start: lsp_types::Position::new(s.line as u32, s.character as u32),
-        end: lsp_types::Position::new(e.line as u32, e.character as u32),
-    })
+    Some(Span { start, end })
 }
 
 pub fn find_cross_file_target(
@@ -1138,7 +1051,7 @@ pub fn find_definition_at(
     resolved: &Program,
     typed: &Module,
     source: &str,
-    position: lsp_types::Position,
+    position: LinePosition,
 ) -> Option<Definition> {
     let offset = position_to_byte_offset(source, position);
     let ident = extract_identifier_at(source, offset)?;
@@ -2067,12 +1980,12 @@ fn span_contains(span: &Span, offset: usize) -> bool {
     span.start <= offset && offset < span.end
 }
 
-/// Convert LSP Position (UTF-16 code units) to byte offset.
+/// Convert a [`LinePosition`] (UTF-16 code units) to a byte offset.
 /// Overshooting a short line clamps to the line end (never into the next
 /// line); mid-character offsets snap to the character start.
-fn position_to_byte_offset(source: &str, position: lsp_types::Position) -> usize {
-    let want_line = position.line as usize;
-    let want_col = position.character as usize;
+pub fn position_to_byte_offset(source: &str, position: LinePosition) -> usize {
+    let want_line = position.line;
+    let want_col = position.character;
     let mut line = 0;
     let mut line_start = 0usize;
     for (i, ch) in source.char_indices() {
@@ -2100,38 +2013,58 @@ fn position_to_byte_offset(source: &str, position: lsp_types::Position) -> usize
     source.len()
 }
 
-/// Get completions at a position.
-pub fn get_completions(
-    resolved: &Program,
-    _source: &str,
-    _position: lsp_types::Position,
-) -> Vec<lsp_types::CompletionItem> {
+/// A completion entry, protocol-neutral: the LSP crate maps
+/// [`CompletionKind`] onto its `CompletionItemKind`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompletionItem {
+    pub label: String,
+    pub kind: CompletionKind,
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompletionKind {
+    Struct,
+    Function,
+    Enum,
+    Const,
+    Trait,
+    Component,
+    Module,
+    Variable,
+    Import,
+    Field,
+    Variant,
+    Method,
+    Keyword,
+}
+
+/// Get completions for a resolved program.
+pub fn get_completions(resolved: &Program) -> Vec<CompletionItem> {
     let mut items = Vec::new();
     let definitions = collect_definitions(resolved);
     for def in definitions {
         let kind = match def.kind {
-            DefinitionKind::Struct => lsp_types::CompletionItemKind::STRUCT,
-            DefinitionKind::Function => lsp_types::CompletionItemKind::FUNCTION,
-            DefinitionKind::Enum => lsp_types::CompletionItemKind::ENUM,
-            DefinitionKind::Const => lsp_types::CompletionItemKind::CONSTANT,
-            DefinitionKind::Trait => lsp_types::CompletionItemKind::INTERFACE,
-            DefinitionKind::Component => lsp_types::CompletionItemKind::CLASS,
-            DefinitionKind::Module => lsp_types::CompletionItemKind::MODULE,
+            DefinitionKind::Struct => CompletionKind::Struct,
+            DefinitionKind::Function => CompletionKind::Function,
+            DefinitionKind::Enum => CompletionKind::Enum,
+            DefinitionKind::Const => CompletionKind::Const,
+            DefinitionKind::Trait => CompletionKind::Trait,
+            DefinitionKind::Component => CompletionKind::Component,
+            DefinitionKind::Module => CompletionKind::Module,
             DefinitionKind::Local
             | DefinitionKind::Param
             | DefinitionKind::ForBinding
-            | DefinitionKind::PatternBinding => lsp_types::CompletionItemKind::VARIABLE,
-            DefinitionKind::Import => lsp_types::CompletionItemKind::MODULE,
-            DefinitionKind::Field => lsp_types::CompletionItemKind::FIELD,
-            DefinitionKind::Variant => lsp_types::CompletionItemKind::ENUM_MEMBER,
-            DefinitionKind::Method => lsp_types::CompletionItemKind::METHOD,
+            | DefinitionKind::PatternBinding => CompletionKind::Variable,
+            DefinitionKind::Import => CompletionKind::Import,
+            DefinitionKind::Field => CompletionKind::Field,
+            DefinitionKind::Variant => CompletionKind::Variant,
+            DefinitionKind::Method => CompletionKind::Method,
         };
-        items.push(lsp_types::CompletionItem {
+        items.push(CompletionItem {
             label: def.name,
-            kind: Some(kind),
+            kind,
             detail: Some(def.detail),
-            documentation: None,
-            ..Default::default()
         });
     }
     // Keep this aligned with the lexer keyword table. Reserved words are
@@ -2143,11 +2076,10 @@ pub fn get_completions(
         "borrow", "managed", "weak", "unowned", "task", "actor", "defer", "extern", "macro",
         "native", "operator", "protocol", "reflect", "spawn", "static", "where", "yield",
     ] {
-        items.push(lsp_types::CompletionItem {
+        items.push(CompletionItem {
             label: (*kw).to_string(),
-            kind: Some(lsp_types::CompletionItemKind::KEYWORD),
+            kind: CompletionKind::Keyword,
             detail: Some("keyword".to_string()),
-            ..Default::default()
         });
     }
     items
@@ -2161,9 +2093,9 @@ pub fn get_hover(
     resolved: &Program,
     typed: &Module,
     source: &str,
-    position: lsp_types::Position,
+    position: LinePosition,
     file_label: &str,
-) -> Option<lsp_types::Hover> {
+) -> Option<Hover> {
     let offset = position_to_byte_offset(source, position);
     get_hover_for_identifier(resolved, typed, source, offset, file_label)
 }
@@ -2181,7 +2113,15 @@ struct HoverInfo {
     docs: Option<String>,
 }
 
-fn render_hover(info: HoverInfo, range: Option<lsp_types::Range>) -> lsp_types::Hover {
+/// A hover card, protocol-neutral: markdown contents plus the source span
+/// the editor should underline. The LSP crate wraps this in its `Hover`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hover {
+    pub contents: String,
+    pub range: Option<Span>,
+}
+
+fn render_hover(info: HoverInfo, range: Option<Span>) -> Hover {
     let mut md = format!("```noctivue\n{}\n```", info.signature);
     if let Some(ty) = info.ty {
         md.push_str(&format!("\n\nType: {ty}"));
@@ -2190,11 +2130,8 @@ fn render_hover(info: HoverInfo, range: Option<lsp_types::Range>) -> lsp_types::
     if let Some(docs) = info.docs {
         md.push_str(&format!("\n\n{docs}"));
     }
-    lsp_types::Hover {
-        contents: lsp_types::HoverContents::Markup(lsp_types::MarkupContent {
-            kind: lsp_types::MarkupKind::Markdown,
-            value: md,
-        }),
+    Hover {
+        contents: md,
         range,
     }
 }
@@ -2207,8 +2144,8 @@ fn hover_for_definition(
     source: &str,
     def: &Definition,
     file_label: &str,
-) -> lsp_types::Hover {
-    let range = Some(span_to_range(source, &def.span));
+) -> Hover {
+    let range = Some(def.span.clone());
     let docs = doc_comment_for(source, def.span.start);
     let (signature, ty) = match def.kind {
         DefinitionKind::Field => {
@@ -2485,7 +2422,7 @@ fn get_hover_for_identifier(
     source: &str,
     offset: usize,
     file_label: &str,
-) -> Option<lsp_types::Hover> {
+) -> Option<Hover> {
     // Extract the identifier at the cursor position
     let ident = extract_identifier_at(source, offset)?;
 
@@ -2600,7 +2537,7 @@ fn get_hover_for_identifier(
             }
             _ => continue,
         };
-        return Some(render_hover(info, Some(span_to_range(source, &span))));
+        return Some(render_hover(info, Some(span)));
     }
 
     // Legacy unscoped HIR fallback: catches bindings the scope walk misses
@@ -2653,7 +2590,7 @@ fn hover_for_scope_local(
     offset: usize,
     ident: &str,
     file_label: &str,
-) -> Option<lsp_types::Hover> {
+) -> Option<Hover> {
     let def = find_local_definition_at(resolved, source, offset, ident)?;
     match def.kind {
         DefinitionKind::Param => {
@@ -2986,7 +2923,7 @@ fn hir_type_for_name(typed: &Module, ident: &str) -> Option<String> {
 }
 
 /// Get hover for local variables/parameters from typed HIR (simplified - no span)
-fn get_hover_for_local(typed: &Module, ident: &str, file_label: &str) -> Option<lsp_types::Hover> {
+fn get_hover_for_local(typed: &Module, ident: &str, file_label: &str) -> Option<Hover> {
     for func in &typed.functions {
         for stmt in &func.body {
             if let Some(local_hover) = find_local_in_stmt(stmt, ident, file_label) {
@@ -3063,7 +3000,7 @@ fn find_local_in_stmt(
     stmt: &crate::hir::items::TypedStmt,
     ident: &str,
     file_label: &str,
-) -> Option<lsp_types::Hover> {
+) -> Option<Hover> {
     use crate::hir::items::TypedStmtKind;
 
     match &stmt.kind {
@@ -3130,9 +3067,23 @@ fn find_local_in_stmt(
 
 // ── Inlay hints ──────────────────────────────────────────────────────────────
 
+/// One inlay hint, protocol-neutral: the zero-width span where the label
+/// is rendered plus the label text and its kind.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InlayHint {
+    pub position: Span,
+    pub label: String,
+    pub kind: InlayHintKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InlayHintKind {
+    Type,
+}
+
 /// Type hints for unannotated `let`/`var` bindings, for the LSP inlay
 /// hint request. An explicit source annotation produces no hint.
-pub fn inlay_hints(typed: &Module, source: &str) -> Vec<lsp_types::InlayHint> {
+pub fn inlay_hints(typed: &Module, source: &str) -> Vec<InlayHint> {
     let mut hints = Vec::new();
     for function in &typed.functions {
         collect_inlay_hints(&function.body, source, &mut hints);
@@ -3143,7 +3094,7 @@ pub fn inlay_hints(typed: &Module, source: &str) -> Vec<lsp_types::InlayHint> {
 fn collect_inlay_hints(
     statements: &[crate::hir::items::TypedStmt],
     source: &str,
-    hints: &mut Vec<lsp_types::InlayHint>,
+    hints: &mut Vec<InlayHint>,
 ) {
     use crate::hir::items::TypedStmtKind;
     for stmt in statements {
@@ -3182,7 +3133,7 @@ fn push_type_hint(
     ty: &crate::hir::Ty,
     value: &crate::hir::items::TypedExpr,
     source: &str,
-    hints: &mut Vec<lsp_types::InlayHint>,
+    hints: &mut Vec<InlayHint>,
 ) {
     if matches!(ty, crate::hir::Ty::Unknown | crate::hir::Ty::Unit) {
         return;
@@ -3202,29 +3153,20 @@ fn push_type_hint(
     {
         return;
     }
-    let position = span_to_range(
-        source,
-        &crate::diagnostics::Span {
+    hints.push(InlayHint {
+        position: Span {
             start: name_end,
             end: name_end,
         },
-    )
-    .start;
-    hints.push(lsp_types::InlayHint {
-        position,
-        label: lsp_types::InlayHintLabel::String(format!(": {ty}")),
-        kind: Some(lsp_types::InlayHintKind::TYPE),
-        text_edits: None,
-        tooltip: None,
-        padding_left: Some(false),
-        padding_right: Some(true),
-        data: None,
+        label: format!(": {ty}"),
+        kind: InlayHintKind::Type,
     });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::diagnostics::Severity;
 
     /// Distinguishes concurrent tests' scratch directories.
     static NEXT_TMP_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -3238,13 +3180,10 @@ mod tests {
             &a.resolved,
             &a.typed,
             source,
-            lsp_types::Position::new(line, character),
+            LinePosition::new(line as usize, character as usize),
             &label,
         )?;
-        match h.contents {
-            lsp_types::HoverContents::Markup(m) => Some(m.value),
-            _ => None,
-        }
+        Some(h.contents)
     }
 
     #[test]
@@ -3345,13 +3284,10 @@ mod tests {
             &a.resolved,
             &a.typed,
             "actor:\n    x = 1\n",
-            lsp_types::Position::new(0, 2),
+            LinePosition::new(0, 2),
             &label,
         );
-        let text = match h.expect("expected hover on reserved word").contents {
-            lsp_types::HoverContents::Markup(m) => m.value,
-            _ => panic!("expected markup"),
-        };
+        let text = h.expect("expected hover on reserved word").contents;
         assert!(text.contains("Reserved word"), "got: {text}");
         assert!(
             text.contains("Declared in keyword (reserved)."),
@@ -3407,7 +3343,7 @@ mod tests {
         let main_path = app.join("lib").join("main.nv");
         let source = "import dep\n\nmain():\n    let n: Int = helper()\n    print(\"{n}\")\n";
         std::fs::write(&main_path, source).expect("write main");
-        let uri = format!("file:///{}", main_path.to_string_lossy().replace('\\', "/"));
+        let path = main_path.to_string_lossy().to_string();
 
         let error_codes = |result: &AnalysisResult| -> Vec<String> {
             result
@@ -3418,7 +3354,7 @@ mod tests {
                 .collect()
         };
 
-        let with_roots = analyze_file_with_roots(&uri, source, &[libs.clone()]);
+        let with_roots = analyze_file_with_roots(&path, source, &[libs.clone()]);
         let good = error_codes(&with_roots);
         assert!(
             !good.iter().any(|c| c == "E0101"),
@@ -3431,7 +3367,7 @@ mod tests {
 
         // Without the root the import cannot resolve, which is what makes
         // this a real regression test rather than a vacuous one.
-        let without = analyze_file(&uri, source);
+        let without = analyze_file(&path, source);
         let bad = error_codes(&without);
         assert!(
             bad.iter().any(|c| c == "E0101"),
@@ -3458,12 +3394,9 @@ mod tests {
         let main_path = base.join("main.nv");
         let source = "import @ui\n\nmain():\n    let label: Widget = ui.text(ui.canvas.rect(0, 0, 10, 10), \"hello\")\n    println(label.text)\n";
         std::fs::write(&main_path, source).expect("write main");
-        let uri = format!(
-            "file:///{}",
-            main_path.to_string_lossy().replace('\\', "/")
-        );
+        let path = main_path.to_string_lossy().to_string();
 
-        let result = analyze_file_with_roots(&uri, source, &[]);
+        let result = analyze_file_with_roots(&path, source, &[]);
         assert!(
             result.diagnostics.is_empty(),
             "built-in alias `ui` must not produce editor diagnostics: {:#?}",
@@ -3477,6 +3410,113 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    /// The linked pipeline must also see qualified paths (`ui::widget`,
+    /// `d::Point`, `ui::make_text_command`). Filtering only flat alias E0201s
+    /// left these red and cascaded unknown enum variants / unbound match
+    /// bindings because the single-file scrutinee type collapsed to `?`.
+    #[test]
+    fn qualified_imported_paths_produce_no_false_editor_diagnostics() {
+        let base = std::env::temp_dir().join(format!(
+            "noct-analysis-qualified-{}-{}",
+            std::process::id(),
+            NEXT_TMP_ID.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+        ));
+        let libs = base.join("libs");
+        let dep_lib = libs.join("dep").join("lib");
+        std::fs::create_dir_all(&dep_lib).expect("create dep lib");
+        let app = base.join("app");
+        std::fs::create_dir_all(app.join("lib")).expect("create app lib");
+
+        std::fs::write(
+            dep_lib.join("main.nv"),
+            "export struct Point:\n    x: Int\n    y: Int\n\nexport enum Choice:\n    Yes(Point)\n    No\n\nexport fn choose(flag: Bool) -> Choice:\n    if flag:\n        Yes(Point { x: 1, y: 2 })\n    else:\n        No\n",
+        )
+        .expect("write dep");
+        std::fs::write(
+            app.join("nestpkg.nvpm"),
+            "package:\n    name: app\n    version: 0.1.0\n\ndependencies:\n    dep:\n        version: =0.1.0\n        path: ../libs/dep\n",
+        )
+        .expect("write manifest");
+        let main_path = app.join("lib").join("main.nv");
+        let source = "import dep as d\n\nfn point_x(point: d::Point) -> Int:\n    point.x\n\nfn choice_x(flag: Bool) -> Int:\n    match d::choose(flag):\n        Yes(point):\n            point_x(point)\n        No:\n            0\n\nmain():\n    let n = choice_x(true)\n    println(\"{n}\")\n";
+        std::fs::write(&main_path, source).expect("write main");
+        let path = main_path.to_string_lossy().to_string();
+
+        let result = analyze_file_with_roots(&path, source, &[libs]);
+        assert!(
+            result.diagnostics.is_empty(),
+            "qualified imported paths must not produce editor diagnostics: {:#?}",
+            result
+                .diagnostics
+                .iter()
+                .map(|d| (d.code.clone(), d.message.clone()))
+                .collect::<Vec<_>>()
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn qualified_builtin_package_paths_produce_no_false_editor_diagnostics() {
+        let base = std::env::temp_dir().join(format!(
+            "noct-analysis-builtin-qualified-{}-{}",
+            std::process::id(),
+            NEXT_TMP_ID.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+        ));
+        std::fs::create_dir_all(&base).expect("create test project");
+        let main_path = base.join("main.nv");
+        let source = "import @ui\n\nfn slider_model() -> Result<ui::widget::Widget, String>:\n    match ui::widget.slider(ui::canvas.rect(0, 0, 10, 10), \"\", 0, 10, 5):\n        Err(error):\n            Err(error)\n        Ok(widget):\n            Ok(ui::widget.with_accessible_name(widget, \"scale\"))\n\nmain():\n    match slider_model():\n        Err(error):\n            println(\"{error}\")\n        Ok(widget):\n            println(ui::widget.accessibility_name(widget))\n";
+        std::fs::write(&main_path, source).expect("write main");
+        let path = main_path.to_string_lossy().to_string();
+
+        let result = analyze_file_with_roots(&path, source, &[]);
+        assert!(
+            result.diagnostics.is_empty(),
+            "qualified built-in paths must not produce editor diagnostics: {:#?}",
+            result
+                .diagnostics
+                .iter()
+                .map(|d| (d.code.clone(), d.message.clone()))
+                .collect::<Vec<_>>()
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Using the graph-linked pipeline must not turn the editor into a
+    /// rubber stamp: names that really do not resolve anywhere stay red.
+    #[test]
+    fn unresolved_qualified_paths_still_report_e0201() {
+        let base = std::env::temp_dir().join(format!(
+            "noct-analysis-unresolved-qualified-{}-{}",
+            std::process::id(),
+            NEXT_TMP_ID.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+        ));
+        std::fs::create_dir_all(&base).expect("create test project");
+        let main_path = base.join("main.nv");
+        let source = "import @ui\n\nmain():\n    ui::does_not_exist()\n    totally_missing_name()\n";
+        std::fs::write(&main_path, source).expect("write main");
+        let path = main_path.to_string_lossy().to_string();
+
+        let result = analyze_file_with_roots(&path, source, &[]);
+        let unknown: Vec<&str> = result
+            .diagnostics
+            .iter()
+            .filter(|d| d.code.as_deref() == Some("E0201"))
+            .map(|d| d.message.as_str())
+            .collect();
+        assert!(
+            unknown.iter().any(|m| m.contains("does_not_exist")),
+            "unresolved qualified name must still report E0201: {unknown:#?}"
+        );
+        assert!(
+            unknown.iter().any(|m| m.contains("totally_missing_name")),
+            "unresolved bare name must still report E0201: {unknown:#?}"
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     // ── noctivue-analyzer P0: usage → definition + name-only spans ──
 
     fn goto_at(source: &str, line: u32, character: u32) -> Option<Definition> {
@@ -3485,7 +3525,7 @@ mod tests {
             &a.resolved,
             &a.typed,
             source,
-            lsp_types::Position::new(line, character),
+            LinePosition::new(line as usize, character as usize),
         )
     }
 
@@ -3592,10 +3632,7 @@ mod tests {
         }
         for off in bounds {
             let pos = byte_offset_to_position(src, off);
-            let back = position_to_byte_offset(
-                src,
-                lsp_types::Position::new(pos.line as u32, pos.character as u32),
-            );
+            let back = position_to_byte_offset(src, LinePosition::new(pos.line, pos.character));
             assert_eq!(back, off, "round trip failed at byte {off}");
         }
         // Spot values: `é` ends byte 3 but is character 2 on line 0.
@@ -3616,18 +3653,6 @@ mod tests {
         let def = goto_needle(src, "café", 1).expect("goto on café use");
         assert_eq!(def.kind, DefinitionKind::Local);
         assert_eq!(text_of(src, &def.span), "café");
-    }
-
-    #[test]
-    fn diagnostic_related_info_points_at_document_uri() {
-        let uri: lsp_types::Uri = "file:///test.nv".parse().unwrap();
-        let diag = crate::diagnostics::Diagnostic::error("two labels")
-            .with_span(Span { start: 0, end: 1 }, "first")
-            .with_span(Span { start: 2, end: 3 }, "second");
-        let lsp = diagnostic_to_lsp("ab\ncd", &uri, &diag);
-        let related = lsp.related_information.expect("related info");
-        assert_eq!(related.len(), 1);
-        assert_eq!(related[0].location.uri.as_str(), "file:///test.nv");
     }
 
     #[test]
@@ -3677,7 +3702,7 @@ mod tests {
             &a.resolved,
             &a.typed,
             source,
-            lsp_types::Position::new(line, character),
+            LinePosition::new(line as usize, character as usize),
         )
     }
 
@@ -3732,14 +3757,11 @@ mod tests {
             &a.resolved,
             &a.typed,
             STRUCT_DEMO,
-            lsp_types::Position::new(line, character),
+            LinePosition::new(line as usize, character as usize),
             &label,
         )
         .expect("hover on user.name");
-        let text = match h.contents {
-            lsp_types::HoverContents::Markup(m) => m.value,
-            _ => panic!("markup"),
-        };
+        let text = h.contents;
         assert!(text.contains("User.name"), "got: {text}");
         assert!(text.contains("String"), "got: {text}");
     }
@@ -3768,7 +3790,7 @@ mod tests {
         let ty = find_type_at(
             &a.typed,
             STRUCT_DEMO,
-            lsp_types::Position::new(line, character),
+            LinePosition::new(line as usize, character as usize),
         )
         .expect("type at user use");
         assert_eq!(nominal_name_of(&ty), Some("User".to_string()));
@@ -3820,9 +3842,9 @@ mod tests {
         // Cursor on trait member def (line 1, `name`).
         let off = nth_offset(src, "name", 0) + 1;
         let prefix = &src[..off];
-        let pos = lsp_types::Position::new(
-            prefix.bytes().filter(|b| *b == b'\n').count() as u32,
-            prefix.rsplit('\n').next().unwrap_or("").len() as u32,
+        let pos = LinePosition::new(
+            prefix.bytes().filter(|b| *b == b'\n').count(),
+            prefix.rsplit('\n').next().unwrap_or("").len(),
         );
         let (trait_name, method) =
             find_trait_context(&program, src, pos, "name").expect("trait ctx");
@@ -3846,14 +3868,11 @@ mod tests {
             &a.resolved,
             &a.typed,
             src,
-            lsp_types::Position::new(line, character),
+            LinePosition::new(line as usize, character as usize),
             &label,
         )
         .expect("hover on North");
-        let text = match h.contents {
-            lsp_types::HoverContents::Markup(m) => m.value,
-            _ => panic!("markup"),
-        };
+        let text = h.contents;
         assert!(text.contains("Direction::North"), "got: {text}");
     }
 
@@ -3884,35 +3903,29 @@ mod tests {
         let main_path = app.join("lib").join("main.nv");
         let source = "import dep\n\nmain():\n    let n: Int = helper()\n    print(\"{n}\")\n";
         std::fs::write(&main_path, source).expect("write main");
-        let uri = format!("file:///{}", main_path.to_string_lossy().replace('\\', "/"));
 
-        let a = analyze_file_with_roots(&uri, source, &[libs.clone()]);
+        let a = analyze_file_with_roots(&main_path.to_string_lossy(), source, &[libs.clone()]);
         // Line 3 (0-based), inside `helper`.
-        let pos = lsp_types::Position::new(3, 22);
+        let pos = LinePosition::new(3, 22);
         let single = get_hover(&a.resolved, &a.typed, source, pos, "main.nv");
         assert!(
             single.is_none(),
             "single-file hover must not answer for an import (it would be a guess)"
         );
-        let cross = hover_cross_file_at(&uri, &a.resolved, source, pos, &[libs])
+        let cross = hover_cross_file_at(&main_path, &a.resolved, source, pos, &[libs])
             .expect("cross-file hover must answer for a resolvable import");
-        let lsp_types::HoverContents::Markup(markup) = cross.contents else {
-            panic!("hover must be markdown");
-        };
+        let markup = cross.contents;
         assert!(
-            markup.value.contains("fn helper(...)"),
-            "the card must carry the signature, got: {}",
-            markup.value
+            markup.contains("fn helper(...)"),
+            "the card must carry the signature, got: {markup}"
         );
         assert!(
-            markup.value.contains("main.nv (imported)"),
-            "the card must name the defining file, got: {}",
-            markup.value
+            markup.contains("main.nv (imported)"),
+            "the card must name the defining file, got: {markup}"
         );
         assert!(
-            markup.value.contains("Adds one."),
-            "the card must carry the target's doc comment, got: {}",
-            markup.value
+            markup.contains("Adds one."),
+            "the card must carry the target's doc comment, got: {markup}"
         );
 
         let _ = std::fs::remove_dir_all(&base);
@@ -3921,12 +3934,10 @@ mod tests {
     #[test]
     fn inlay_hints_only_for_unannotated_bindings() {
         let source = "main():\n    let x = 1\n    let y: Int = 2\n";
-        let result = analyze_file("file:///test.nv", source);
+        let result = analyze_file("test.nv", source);
         let hints = inlay_hints(&result.typed, source);
         assert_eq!(hints.len(), 1, "one unannotated binding: {hints:?}");
-        assert!(matches!(
-            &hints[0].label,
-            lsp_types::InlayHintLabel::String(text) if text == ": Int"
-        ));
+        assert_eq!(hints[0].label, ": Int");
+        assert_eq!(hints[0].kind, InlayHintKind::Type);
     }
 }
