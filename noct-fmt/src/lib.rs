@@ -611,6 +611,16 @@ fn print_item(item: &Item, level: usize, cx: &mut Cx, suffix: &str) -> Vec<Strin
             ),
             level,
         )],
+        Item::Static(s) => vec![indent_lines(
+            &format!(
+                "static {}{}: {} = {}",
+                if s.mutable { "mut " } else { "" },
+                s.name,
+                print_type(&s.ty),
+                print_expr(&s.value)
+            ),
+            level,
+        )],
         Item::Mod(m) => {
             let mut v = vec![indent_lines(&format!("mod {}:", m.name), level)];
             v.extend(print_stmts(&m.items, level + 1, cx));
@@ -671,6 +681,7 @@ fn item_span(item: &Item) -> compiler::diagnostics::Span {
         Item::ExportAll(e) => e.span.clone(),
         Item::ExportAllExcept(e) => e.span.clone(),
         Item::Export(inner) => item_span(inner),
+        Item::Static(s) => s.span.clone(),
     }
 }
 
@@ -921,6 +932,7 @@ fn print_stmt(stmt: &Stmt, level: usize, cx: &mut Cx, suffix: &str) -> StmtLines
             None => format!("{pad}break"),
         }),
         Stmt::Continue(_) => lines.push(format!("{pad}continue")),
+        Stmt::Defer(d) => lines.push(format!("{pad}defer {}", print_expr(&d.value))),
         Stmt::If(i) => {
             joinable = false;
             lines.push(format!("{pad}if {}:", print_expr(&i.condition)));
@@ -1019,6 +1031,7 @@ fn stmt_span(stmt: &Stmt) -> compiler::diagnostics::Span {
         Stmt::Return(r) => r.span.clone(),
         Stmt::Break(b) => b.span.clone(),
         Stmt::Continue(s) => s.clone(),
+        Stmt::Defer(d) => d.span.clone(),
         Stmt::If(i) => i.span.clone(),
         Stmt::While(w) => w.span.clone(),
         Stmt::Loop(l) => l.span.clone(),
@@ -1292,7 +1305,7 @@ fn print_expr(e: &Expr) -> String {
             let mut out = String::from("\"");
             for part in &s.parts {
                 match part {
-                    InterpPart::Literal(text) => out.push_str(&escape_double(text, true)),
+                    InterpPart::Literal(text) => out.push_str(&escape_string(text)),
                     InterpPart::Expr(e) => {
                         out.push('{');
                         out.push_str(&print_expr(e));
@@ -1427,6 +1440,7 @@ fn print_type(ty: &TypeExpr) -> String {
             format!("({})", parts.join(", "))
         }
         TypeExpr::Collection(inner, _) => format!("[{}]", print_type(inner)),
+        TypeExpr::FixedArray(inner, len, _) => format!("[{}; {}]", print_type(inner), len),
         TypeExpr::Pointer(inner, is_mut, _) => format!(
             "*{} {}",
             if *is_mut { "mut" } else { "const" },
@@ -1458,14 +1472,16 @@ fn print_literal(lit: &Literal) -> String {
         Literal::Float(f) => format!("{f:?}"),
         Literal::Bool(b) => b.to_string(),
         Literal::Char(c) => format!("'{}'", escape_char(*c)),
-        Literal::String(s) => format!("\"{}\"", escape_double(s, false)),
+        Literal::String(s) => format!("\"{}\"", escape_string(s)),
         Literal::Null => "null".to_string(),
     }
 }
 
-/// Escape for `"` strings; `interp` additionally escapes braces
-/// (`\{`/`\}` — the lexer's brace escapes, NOT doubled braces).
-fn escape_double(s: &str, interp: bool) -> String {
+/// Escape for `"` strings. Braces always become `\{`/`\}` (the lexer's brace
+/// escapes, NOT doubled braces): an unescaped `{` in a string starts
+/// interpolation, so a literal brace must always be escaped - for plain
+/// literals and interpolation text alike.
+fn escape_string(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
         match c {
@@ -1475,8 +1491,8 @@ fn escape_double(s: &str, interp: bool) -> String {
             '\\' => out.push_str("\\\\"),
             '"' => out.push_str("\\\""),
             '\0' => out.push_str("\\0"),
-            '{' if interp => out.push_str("\\{"),
-            '}' if interp => out.push_str("\\}"),
+            '{' => out.push_str("\\{"),
+            '}' => out.push_str("\\}"),
             c if (c as u32) < 0x20 => out.push_str(&format!("\\u{{{:x}}}", c as u32)),
             c => out.push(c),
         }
@@ -1659,6 +1675,7 @@ fn ast_eq_stmt(a: &Stmt, b: &Stmt) -> bool {
             _ => false,
         },
         (Stmt::Continue(_), Stmt::Continue(_)) => true,
+        (Stmt::Defer(x), Stmt::Defer(y)) => ast_eq_expr(&x.value, &y.value),
         (Stmt::If(x), Stmt::If(y)) => {
             ast_eq_expr(&x.condition, &y.condition)
                 && ast_eq_block(&x.then_block, &y.then_block)
@@ -1882,8 +1899,26 @@ mod tests {
     }
 
     #[test]
+    fn v2_round_trips_defer_statements() {
+        // Regression: the equivalence gate used to have no `Defer` arm and
+        // reported every defer-containing program as a mismatch.
+        let src = "fn f():\n    defer print(\"a\")\n    defer print(\"b\")\n    print(\"body\")\n";
+        let out = format_v2(src).expect("format");
+        assert_eq!(out, src);
+    }
+
+    #[test]
     fn v2_round_trips_pointer_cast_and_bitwise_syntax() {
         let src = "fn bitwise(value: Int) -> Int:\n    ~value & 3 | 2 ^ 1 << 2\n\nfn pointer() -> *const Int:\n    null\n\nfn cast(value: Int) -> Int32:\n    value as Int32\n";
+        let out = format_v2(src).expect("format");
+        assert_eq!(out, src);
+    }
+
+    #[test]
+    fn v2_escapes_literal_braces_in_strings() {
+        // Regression: a plain string literal containing braces was printed
+        // with bare `{`/`}`, so it reparsed as string interpolation.
+        let src = "fn f() -> String:\n    \"Clock \\{ now \\}\"\n";
         let out = format_v2(src).expect("format");
         assert_eq!(out, src);
     }

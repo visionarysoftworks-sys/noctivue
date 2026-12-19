@@ -20,6 +20,7 @@
 //! | `noct doc`            | 4     | stdout per file |
 //! | `noct vendor`         | 4     | offline copy of the lock closure |
 //! | `noct get`            | 4+6a  | fetch the locked closure into the store |
+//! | `noct fetch`          | 4+6a  | resolve manifest closure + fetch into the store |
 //! | `noct clean`          | 4+6a  | reclaim workspace artifacts; global caches are opt-in |
 //! | `noct cxx-shim`       | 7     | generate a C ABI shim from JSON bindings |
 //! | `noct outdated`       | 4     | index comparison, informational |
@@ -29,6 +30,7 @@ mod advisory;
 mod app_assets;
 mod artifacts;
 mod build_graph;
+mod closure;
 mod cmd_add;
 mod cmd_analyze;
 mod cmd_ast;
@@ -41,6 +43,7 @@ mod cmd_create;
 mod cmd_cxx_shim;
 mod cmd_diagnostics;
 mod cmd_doc;
+mod cmd_fetch;
 mod cmd_fmt;
 mod cmd_get;
 mod cmd_lint;
@@ -53,7 +56,6 @@ mod cmd_run_vm;
 mod cmd_test;
 mod cmd_vendor;
 mod cxx_shim;
-mod fmt_v2;
 mod foreign_runtime;
 mod manifest;
 mod package_shims;
@@ -127,6 +129,7 @@ fn main() {
         Some("add") => {
             workspace::dispatch("add", &args[2..]).unwrap_or_else(|| cmd_add::run(&args[2..]))
         }
+        Some("fetch") => cmd_fetch::run(&args[2..]),
         Some("audit") => cmd_audit::run(&args[2..]),
         Some("publish") => cmd_publish::run(&args[2..]),
         Some("registry") => cmd_registry::run(&args[2..]),
@@ -180,6 +183,7 @@ COMMANDS:
     fmt          [Phase 4] Run the official formatter
     lint         [Phase 4] Run the official linter
     add          [Phase 4] Add a dependency
+    fetch        [Phase 4] Resolve and fetch the manifest dependency closure
     audit        [Phase 4] Show dependency trust rows
     publish      [Phase 4] Publish to the package registry (dry run)
     registry     [Phase 4] Signed registry operations (keys, verify, publish)

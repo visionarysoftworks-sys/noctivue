@@ -1,0 +1,12 @@
+[package]
+name = "noct-fmt"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "The official Noctivue formatter - AST printer with equivalence gates"
+
+[dependencies]
+compiler = { path = "../compiler" }

@@ -4,7 +4,7 @@ use image::{DynamicImage, ImageEncoder, ImageFormat, RgbaImage};
 use std::io::Cursor;
 use std::path::{Component, Path};
 
-const DEFAULT_ICON: &[u8] = include_bytes!("../../editors/vscode/icons/noctivue.png");
+const DEFAULT_ICON: &[u8] = include_bytes!("../assets/app-icons/noctivue.png");
 const DEFAULT_ASSETS: &[(&str, &[u8])] = &[
     (
         "app-icons/noctivue.png",

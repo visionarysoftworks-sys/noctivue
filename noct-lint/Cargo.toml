@@ -1,0 +1,12 @@
+[package]
+name = "noct-lint"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "The official Noctivue linter - rule registry and checks"
+
+[dependencies]
+compiler = { path = "../compiler" }

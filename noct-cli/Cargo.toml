@@ -14,6 +14,8 @@ path = "src/main.rs"
 
 [dependencies]
 compiler = { path = "../compiler" }
+noct-fmt = { path = "../noct-fmt" }
+noct-lint = { path = "../noct-lint" }
 ed25519-dalek = "3.0.0"
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 interp    = { path = "../interp" }

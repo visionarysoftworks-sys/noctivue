@@ -5,6 +5,8 @@ members = [
     "interp",
     "nestpkg",
     "noct-cli",
+    "noct-fmt",
+    "noct-lint",
     "noctivue-lsp",
     "runtime-native",
 ]
