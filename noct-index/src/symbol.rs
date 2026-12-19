@@ -14,9 +14,14 @@ use compiler::ast::{
     Program, StaticDecl, Stmt, StructDecl, TaskDecl, TraitDecl, TypeExpr,
 };
 use compiler::diagnostics::Span;
+use serde::{Deserialize, Serialize};
 
 /// What a [`Symbol`] declares.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+///
+/// The serde representation uses the same kebab-case names as
+/// [`SymbolKind::as_str`], so persisted snapshots stay readable and stable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum SymbolKind {
     /// A function (`fn`, or an unclassified bare declaration that looks like one).
     Function,

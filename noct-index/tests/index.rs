@@ -266,6 +266,158 @@ fn builds_and_queries_are_deterministic() {
     assert_eq!(left, right);
 }
 
+// ── Persistence and incremental reconcile ──────────────────────────────────
+
+fn symbol_keys(index: &Index) -> Vec<(PathBuf, usize, usize, String)> {
+    index
+        .symbols("")
+        .iter()
+        .map(|symbol| {
+            (
+                symbol.path.clone(),
+                symbol.span.start,
+                symbol.span.end,
+                symbol.name.clone(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn save_and_load_round_trip_preserves_queries() {
+    let (index, _) = build();
+    let dir = temp_workspace("persist");
+    let cache = dir.join(".noct").join("index-v1.json");
+
+    index.save_to(&cache).expect("save index snapshot");
+    let loaded = Index::load_from(&cache)
+        .expect("load index snapshot")
+        .expect("snapshot is present and valid");
+
+    assert_eq!(symbol_keys(&loaded), symbol_keys(&index));
+    for path in index.files().iter().map(|entry| entry.path.clone()) {
+        assert_eq!(loaded.file(&path), index.file(&path), "entry {path:?}");
+    }
+    let app = package_file("app", "main.nv");
+    assert_eq!(loaded.definition("greet", &app).len(), 1);
+    assert_eq!(
+        loaded.importers(&package_file("mathkit", "shapes.nv")),
+        index.importers(&package_file("mathkit", "shapes.nv"))
+    );
+
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn load_treats_corrupt_and_unknown_snapshots_as_cache_miss() {
+    let dir = temp_workspace("corrupt");
+    fs::create_dir_all(&dir).expect("create temp dir");
+    let cache = dir.join("index-v1.json");
+
+    assert!(
+        Index::load_from(&cache)
+            .expect("missing file is not an error")
+            .is_none(),
+        "a missing cache is a miss"
+    );
+
+    fs::write(&cache, "{ this is not json").expect("write corrupt cache");
+    assert!(
+        Index::load_from(&cache)
+            .expect("invalid JSON is not an error")
+            .is_none(),
+        "invalid JSON is a miss"
+    );
+
+    fs::write(
+        &cache,
+        r#"{"schema":999,"options_fingerprint":"","files":[]}"#,
+    )
+    .expect("write unknown schema");
+    assert!(
+        Index::load_from(&cache)
+            .expect("unknown schema is not an error")
+            .is_none(),
+        "an unknown schema is a miss"
+    );
+
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn reconcile_reparses_only_changed_file_and_drops_deleted() {
+    let workspace = temp_workspace("reconcile");
+    copy_dir(&ws_root(), &workspace);
+    let options = options_for(&workspace);
+    let (mut index, _) = Index::build(&options).expect("build copied workspace");
+
+    let shapes = canonical(&workspace.join("packages/mathkit/lib/shapes.nv"));
+    let format = canonical(&workspace.join("packages/textkit/lib/format.nv"));
+    let math_main = canonical(&workspace.join("packages/mathkit/lib/main.nv"));
+    let app_main = canonical(&workspace.join("packages/app/lib/main.nv"));
+
+    let mut source = fs::read_to_string(&shapes).expect("read shapes");
+    source.push_str("\n/// Extra helper.\nexport fn extra() -> Int:\n    1\n");
+    fs::write(&shapes, source).expect("write shapes");
+    fs::remove_file(&format).expect("delete format");
+
+    let report = index.reconcile(&options).expect("reconcile");
+    assert_eq!(report.files_reparsed, 1, "only shapes changed");
+    assert_eq!(report.files_indexed, 3, "the deleted file is dropped");
+    assert_eq!(report.files_skipped, 0);
+    assert!(!report.truncated);
+
+    let extra = index.definition("extra", &math_main);
+    assert_eq!(extra.len(), 1);
+    assert_eq!(extra[0].path, shapes);
+    assert!(index.file(&format).is_none(), "deleted file left behind");
+    assert!(
+        index.definition("greet", &app_main).is_empty(),
+        "symbols of a deleted file must not resolve"
+    );
+
+    fs::remove_dir_all(&workspace).ok();
+}
+
+#[test]
+fn reconcile_with_unchanged_files_reports_no_changes() {
+    let (mut index, built) = build();
+    let report = index
+        .reconcile(&options())
+        .expect("reconcile unchanged workspace");
+    assert_eq!(report.files_reparsed, 0, "nothing was re-parsed");
+    assert_eq!(report.files_indexed, built.files_indexed);
+    assert_eq!(report.files_skipped, 0);
+    assert!(!report.truncated);
+}
+
+#[test]
+fn remove_file_returns_importers_and_drops_symbols() {
+    let workspace = temp_workspace("remove");
+    copy_dir(&ws_root(), &workspace);
+    let (mut index, _) = Index::build(&options_for(&workspace)).expect("build copied workspace");
+
+    let shapes = canonical(&workspace.join("packages/mathkit/lib/shapes.nv"));
+    let math_main = canonical(&workspace.join("packages/mathkit/lib/main.nv"));
+    let app_main = canonical(&workspace.join("packages/app/lib/main.nv"));
+
+    assert_eq!(index.definition("Point", &app_main).len(), 1);
+    assert_eq!(index.remove_file(&shapes), vec![math_main.clone()]);
+    assert!(index.file(&shapes).is_none());
+    assert!(index.symbols("Poi").is_empty());
+    assert!(
+        index.definition("Point", &app_main).is_empty(),
+        "removed symbols must not resolve"
+    );
+    assert_eq!(index.importers(&shapes), vec![math_main.as_path()]);
+    assert!(
+        index.remove_file(&shapes).is_empty(),
+        "removing a missing path is a no-op"
+    );
+
+    fs::remove_dir_all(&workspace).ok();
+}
+
 // ── Temp workspace helpers ──────────────────────────────────────────────────
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);

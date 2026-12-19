@@ -13,12 +13,13 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use compiler::ast::Program;
-use compiler::diagnostics::DiagnosticSink;
+use compiler::ast::{ImportDecl, Program};
+use compiler::diagnostics::{DiagnosticSink, Span};
 use compiler::modules::ModuleGraph;
 use compiler::{lexer, parser};
 
 use crate::discover;
+use crate::persist::{self, Snapshot};
 use crate::symbol::{extract_symbols, symbol_order, Symbol};
 
 /// Options for one index build.
@@ -68,6 +69,10 @@ pub struct BuildReport {
     pub files_skipped: usize,
     /// True when `max_files` dropped at least one discovered file.
     pub truncated: bool,
+    /// Number of files whose entry was parsed from source: every stored file
+    /// for a fresh [`Index::build`], only new or content-changed files for
+    /// [`Index::reconcile`]. Zero means reconcile reused every stored entry.
+    pub files_reparsed: usize,
 }
 
 /// One import declaration as written in a file.
@@ -107,6 +112,9 @@ pub struct Index {
     /// Last known import resolutions, keyed by (importer, import path).
     /// Consulted by [`Index::update_file`], which never reloads the graph.
     resolutions: HashMap<(PathBuf, Vec<String>), Option<PathBuf>>,
+    /// Fingerprint of the [`IndexOptions`] last used to build or reconcile
+    /// this index; stored in snapshots as advisory metadata.
+    options_fingerprint: String,
 }
 
 impl Index {
@@ -185,7 +193,9 @@ impl Index {
             files_indexed: index.files.len(),
             files_skipped,
             truncated,
+            files_reparsed: index.files.len(),
         };
+        index.options_fingerprint = persist::options_fingerprint(options);
         Ok((index, report))
     }
 
@@ -402,6 +412,231 @@ impl Index {
         }
         result
     }
+
+    /// Remove one file from the index.
+    ///
+    /// The file's entry and its own `(importer, import path)` resolutions are
+    /// dropped; import edges *pointing at* it are kept so [`Index::update_file`]
+    /// can still resolve them if the file comes back. Returns the files that
+    /// directly imported it, ordered by path, so callers can re-check them.
+    ///
+    /// Idempotent: removing a path that is not indexed returns an empty
+    /// vector and changes nothing.
+    pub fn remove_file(&mut self, path: &Path) -> Vec<PathBuf> {
+        let key = canonical_key(path);
+        if !self.files.contains_key(&key) {
+            return Vec::new();
+        }
+        let importers: Vec<PathBuf> = self
+            .importers(&key)
+            .into_iter()
+            .map(Path::to_path_buf)
+            .collect();
+        self.files.remove(&key);
+        self.resolutions.retain(|(importer, _), _| importer != &key);
+        importers
+    }
+
+    /// Write a versioned snapshot of this index to `path`.
+    ///
+    /// Parent directories are created. The write is atomic: a sibling temp
+    /// file is written first and renamed over `path` (on Windows an existing
+    /// target is removed just before the rename, since rename cannot replace).
+    ///
+    /// # Errors
+    ///
+    /// Serialization fails when a path is not valid UTF-8 (JSON strings are);
+    /// I/O failures name the path involved.
+    pub fn save_to(&self, path: &Path) -> Result<(), String> {
+        let snapshot = Snapshot {
+            schema: persist::SCHEMA_VERSION,
+            options_fingerprint: self.options_fingerprint.clone(),
+            files: self
+                .files
+                .values()
+                .map(persist::FileSnapshot::from_entry)
+                .collect(),
+        };
+        let json = serde_json::to_string(&snapshot)
+            .map_err(|error| format!("cannot serialize index: {error}"))?;
+        if let Some(parent) = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+        {
+            fs::create_dir_all(parent)
+                .map_err(|error| format!("cannot create `{}`: {error}", parent.display()))?;
+        }
+        let temp = temp_path(path);
+        fs::write(&temp, json)
+            .map_err(|error| format!("cannot write `{}`: {error}", temp.display()))?;
+        match fs::rename(&temp, path) {
+            Ok(()) => Ok(()),
+            Err(_) if path.exists() => {
+                fs::remove_file(path)
+                    .map_err(|error| format!("cannot replace `{}`: {error}", path.display()))?;
+                fs::rename(&temp, path).map_err(|error| {
+                    let _ = fs::remove_file(&temp);
+                    format!("cannot write `{}`: {error}", path.display())
+                })
+            }
+            Err(error) => {
+                let _ = fs::remove_file(&temp);
+                Err(format!("cannot write `{}`: {error}", path.display()))
+            }
+        }
+    }
+
+    /// Read a snapshot written by [`Index::save_to`].
+    ///
+    /// Returns `Ok(None)` - never an error - when the file is missing,
+    /// unreadable, not valid JSON, or carries an unknown schema: a cache that
+    /// cannot be understood is simply a cache miss. On success the file
+    /// entries and the derived resolution map are rebuilt; call
+    /// [`Index::reconcile`] to bring the result in line with the workspace.
+    pub fn load_from(path: &Path) -> Result<Option<Index>, String> {
+        let text = match fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(_) => return Ok(None),
+        };
+        let snapshot: Snapshot = match serde_json::from_str(&text) {
+            Ok(snapshot) => snapshot,
+            Err(_) => return Ok(None),
+        };
+        if snapshot.schema != persist::SCHEMA_VERSION {
+            return Ok(None);
+        }
+        let mut index = Index::new();
+        index.options_fingerprint = snapshot.options_fingerprint;
+        for file in snapshot.files {
+            let entry = file.to_entry();
+            index.files.insert(entry.path.clone(), entry);
+        }
+        index.rebuild_resolutions();
+        Ok(Some(index))
+    }
+
+    /// Bring the index in line with the files currently on disk.
+    ///
+    /// Every discovered file is re-read and hashed; entries whose FNV content
+    /// hash is unchanged are reused verbatim (no parse). Changed and new files
+    /// are parsed again, files that no longer exist (or are no longer
+    /// discovered) are dropped, and then every import edge is re-resolved
+    /// through one [`ModuleGraph`] load - exactly what [`Index::build`] does.
+    ///
+    /// This is the incremental start-up path:
+    /// `Index::load_from(cache)?.map(|index| index.reconcile(&options))`.
+    ///
+    /// # Errors
+    ///
+    /// Same as [`Index::build`]: a configured root that cannot be read.
+    pub fn reconcile(&mut self, options: &IndexOptions) -> Result<BuildReport, String> {
+        let discovered = discover::discover_files(&options.roots, &options.excludes)?;
+        let truncated = discovered.len() > options.max_files;
+        let mut files_skipped = discovered.len().saturating_sub(options.max_files);
+        let indexed_paths: Vec<PathBuf> = discovered.into_iter().take(options.max_files).collect();
+
+        let mut sources: Vec<(PathBuf, String)> = Vec::new();
+        for path in indexed_paths {
+            match fs::read_to_string(&path) {
+                Ok(source) => sources.push((path, source)),
+                Err(_) => files_skipped += 1,
+            }
+        }
+
+        // Files that vanished (or fell outside the scan) leave the index.
+        let discovered_set: BTreeSet<PathBuf> =
+            sources.iter().map(|(path, _)| path.clone()).collect();
+        self.files.retain(|path, _| discovered_set.contains(path));
+
+        // Reuse entries whose content hash is unchanged; re-parse the rest.
+        let mut files_reparsed = 0usize;
+        for (path, source) in &sources {
+            let hash = content_hash(source.as_bytes());
+            if self
+                .files
+                .get(path)
+                .is_some_and(|entry| entry.content_hash == hash)
+            {
+                continue;
+            }
+            let program = parse_source(source);
+            let symbols = extract_symbols(path, source, &program);
+            let imports = program
+                .imports
+                .iter()
+                .map(|import| ImportEdge {
+                    path: import.path.clone(),
+                    alias: import.alias.clone(),
+                    resolved: None,
+                })
+                .collect();
+            self.files.insert(
+                path.clone(),
+                FileEntry {
+                    path: path.clone(),
+                    content_hash: hash,
+                    package_root: package_root_for(path),
+                    symbols,
+                    imports,
+                },
+            );
+            files_reparsed += 1;
+        }
+
+        // One graph load re-resolves every import edge, same as `build`.
+        let roots: Vec<PathBuf> = sources.iter().map(|(path, _)| path.clone()).collect();
+        let graph = if sources.is_empty() {
+            None
+        } else {
+            ModuleGraph::load_with(&roots, &options.package_roots).ok()
+        };
+        let mut resolutions: HashMap<(PathBuf, Vec<String>), Option<PathBuf>> = HashMap::new();
+        for entry in self.files.values_mut() {
+            let file_path = entry.path.clone();
+            let module = graph
+                .as_ref()
+                .and_then(|graph| graph.files.iter().find(|file| file.path == file_path));
+            for edge in &mut entry.imports {
+                let import = ImportDecl {
+                    path: edge.path.clone(),
+                    alias: edge.alias.clone(),
+                    span: Span { start: 0, end: 0 },
+                };
+                edge.resolved = match (graph.as_ref(), module) {
+                    (Some(graph), Some(module)) => graph
+                        .resolve_import_decl(module, &import)
+                        .map(|(target, _item)| target),
+                    _ => None,
+                };
+                resolutions.insert(
+                    (file_path.clone(), edge.path.clone()),
+                    edge.resolved.clone(),
+                );
+            }
+        }
+        self.resolutions = resolutions;
+        self.options_fingerprint = persist::options_fingerprint(options);
+
+        Ok(BuildReport {
+            files_indexed: self.files.len(),
+            files_skipped,
+            truncated,
+            files_reparsed,
+        })
+    }
+
+    /// Rebuild the resolution map from the stored import edges.
+    fn rebuild_resolutions(&mut self) {
+        self.resolutions.clear();
+        for entry in self.files.values() {
+            for edge in &entry.imports {
+                self.resolutions.insert(
+                    (entry.path.clone(), edge.path.clone()),
+                    edge.resolved.clone(),
+                );
+            }
+        }
+    }
 }
 
 /// Lex and parse one file. Diagnostics are intentionally discarded: the index
@@ -414,7 +649,7 @@ fn parse_source(source: &str) -> Program {
 }
 
 /// FNV-1a 64-bit hash of the source bytes.
-fn content_hash(bytes: &[u8]) -> u64 {
+pub(crate) fn content_hash(bytes: &[u8]) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in bytes {
         hash ^= u64::from(*byte);
@@ -435,10 +670,29 @@ fn package_root_for(path: &Path) -> Option<PathBuf> {
     None
 }
 
-/// Canonical form used as the index key, falling back to the path as given.
+/// Canonical form used as the index key.
+///
+/// Falls back to canonicalizing the parent directory and keeping the file
+/// name: a deleted file cannot be canonicalized itself, but the entry stored
+/// while it existed must still be findable by [`Index::remove_file`].
 fn canonical_key(path: &Path) -> PathBuf {
-    match fs::canonicalize(path) {
-        Ok(path) => path,
-        Err(_) => path.to_path_buf(),
+    if let Ok(canonical) = fs::canonicalize(path) {
+        return canonical;
     }
+    if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
+        if let Ok(parent) = fs::canonicalize(parent) {
+            return parent.join(name);
+        }
+    }
+    path.to_path_buf()
+}
+
+/// Sibling temp path for the atomic snapshot write, unique per process.
+fn temp_path(path: &Path) -> PathBuf {
+    let mut name = path
+        .file_name()
+        .map(|name| name.to_os_string())
+        .unwrap_or_default();
+    name.push(format!(".{}.tmp", std::process::id()));
+    path.with_file_name(name)
 }

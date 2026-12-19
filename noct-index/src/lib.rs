@@ -23,6 +23,7 @@
 
 mod discover;
 mod index;
+mod persist;
 mod symbol;
 
 pub use index::{BuildReport, FileEntry, ImportEdge, Index, IndexOptions};

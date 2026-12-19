@@ -58,6 +58,16 @@ struct OpenDocument {
     analysis: Option<AnalysisResult>,
 }
 
+/// Shared workspace-index slot with a monotonic generation guard.
+///
+/// Background builds increment `generation` before starting and may only
+/// publish when the slot still carries their generation. A workspace-folder
+/// change therefore supersedes an in-flight build instead of racing it.
+struct IndexSlot {
+    generation: u64,
+    index: Option<noct_index::Index>,
+}
+
 /// Subset of the client's `initializationOptions` this server reads.
 ///
 /// The VS Code extension sends `workspaceFeatures`, `workspaceDiagnostics`,
@@ -130,7 +140,7 @@ struct ServerState {
     client_capabilities: ClientCapabilities,
     /// Workspace symbol index, built in the background on `initialized`.
     /// `None` until a build finishes; requests never wait on the build.
-    shared: Arc<Mutex<Option<noct_index::Index>>>,
+    shared: Arc<Mutex<IndexSlot>>,
     /// Whether the background build was already started (one per server).
     index_build_started: bool,
 }
@@ -198,7 +208,10 @@ impl ServerState {
             workspace_folders: Vec::new(),
             init_options: WorkspaceInitOptions::default(),
             client_capabilities: ClientCapabilities::default(),
-            shared: Arc::new(Mutex::new(None)),
+            shared: Arc::new(Mutex::new(IndexSlot {
+                generation: 0,
+                index: None,
+            })),
             index_build_started: false,
         }
     }
@@ -313,7 +326,7 @@ impl ServerState {
         }
     }
 
-    /// Spawn the background workspace index build (once).
+    /// Spawn the background workspace index build (once per server).
     ///
     /// The message loop is never blocked: the thread owns the scan and the
     /// index appears in `shared` when it finishes. With no workspace folders
@@ -327,7 +340,20 @@ impl ServerState {
             return;
         }
         self.index_build_started = true;
+        self.spawn_index_build();
+    }
 
+    /// Rebuild the workspace index on a background thread.
+    ///
+    /// Used by `initialized` (cold start) and by workspace-folder changes.
+    /// On start-up the per-workspace cache is loaded and reconciled instead
+    /// of a cold build when it exists; the result is written back afterwards.
+    /// Only the newest generation may publish, so a stale build cannot
+    /// overwrite a newer one.
+    fn spawn_index_build(&mut self) {
+        if !self.init_options.workspace_features {
+            return;
+        }
         let roots: Vec<PathBuf> = self
             .workspace_folders
             .iter()
@@ -351,6 +377,19 @@ impl ServerState {
             }
         }
         let max_files = self.init_options.workspace_max_files.unwrap_or(500);
+        // One cache location: the first folder. The index covers every
+        // folder, but a cache path must be chosen, and the first is stable.
+        let cache_path = roots
+            .first()
+            .map(|root| root.join(".noct").join("index-v1.json"));
+
+        let generation = {
+            let Ok(mut slot) = self.shared.lock() else {
+                return;
+            };
+            slot.generation += 1;
+            slot.generation
+        };
 
         let shared = Arc::clone(&self.shared);
         let sender = self.connection.sender.clone();
@@ -361,26 +400,64 @@ impl ServerState {
                 excludes,
                 max_files,
             };
-            match noct_index::Index::build(&options) {
+            // Incremental start-up path: load the last snapshot and reconcile
+            // it against the folders. Anything unreadable is a cache miss.
+            let cached = cache_path
+                .as_deref()
+                .and_then(|path| noct_index::Index::load_from(path).ok().flatten());
+            let mut from_cache = cached.is_some();
+            let result = match cached {
+                Some(mut index) => match index.reconcile(&options) {
+                    Ok(report) => Ok((index, report)),
+                    Err(error) => {
+                        log_message(
+                            &sender,
+                            2,
+                            format!("workspace index cache unusable ({error}); rebuilding"),
+                        );
+                        from_cache = false;
+                        noct_index::Index::build(&options)
+                    }
+                },
+                None => noct_index::Index::build(&options),
+            };
+            match result {
                 Ok((index, report)) => {
-                    if let Ok(mut slot) = shared.lock() {
-                        *slot = Some(index);
+                    let Ok(mut slot) = shared.lock() else {
+                        return;
+                    };
+                    if slot.generation != generation {
+                        return; // superseded by a newer workspace-folder change
+                    }
+                    slot.index = Some(index);
+                    // Persist for the next start-up. Done under the slot lock
+                    // from a background thread: the message loop only
+                    // try_locks, so it is never blocked by the write.
+                    if let Some(path) = &cache_path {
+                        if let Some(index) = slot.index.as_ref() {
+                            if let Err(error) = index.save_to(path) {
+                                log_message(
+                                    &sender,
+                                    2,
+                                    format!("workspace index cache not saved: {error}"),
+                                );
+                            }
+                        }
                     }
                     let suffix = if report.truncated {
                         format!(" (truncated at {max_files}; raise workspaceMaxFiles)")
                     } else {
                         String::new()
                     };
-                    let _ = sender.send(Message::Notification(Notification::new(
-                        "window/logMessage".to_string(),
-                        serde_json::json!({
-                            "type": 3,
-                            "message": format!(
-                                "workspace index ready: {} file(s) indexed, {} skipped{}",
-                                report.files_indexed, report.files_skipped, suffix
-                            ),
-                        }),
-                    )));
+                    let cache_note = if from_cache { " (from cache)" } else { "" };
+                    log_message(
+                        &sender,
+                        3,
+                        format!(
+                            "workspace index ready: {} file(s) indexed, {} skipped{}{}",
+                            report.files_indexed, report.files_skipped, suffix, cache_note
+                        ),
+                    );
                 }
                 Err(error) => {
                     eprintln!("noctivue-analyzer: workspace index build failed: {error}");
@@ -497,14 +574,9 @@ impl ServerState {
     /// watchers for `*.nv`, `*.nvpm`, `nestpkg.lock` and `nestpkg.workspace`).
     ///
     /// Changed/created `.nv` files under an indexed workspace folder are
-    /// re-read into the index; the returned reverse dependencies are then
-    /// re-analyzed when they are open, so a cached analysis cannot outlive an
-    /// edit made outside the editor.
-    ///
-    /// Deleted files are deliberately ignored: the index has no remove API
-    /// (a stale entry can only over-report symbols) and a rebuild is out of
-    /// scope for this slice. A deleted open document still clears its
-    /// diagnostics through `didClose`.
+    /// re-read into the index; deleted ones are removed. The returned
+    /// (reverse) dependencies are then re-analyzed when they are open, so a
+    /// cached analysis cannot outlive an edit made outside the editor.
     fn handle_did_change_watched_files(&mut self, notif: Notification) {
         let params: DidChangeWatchedFilesParams = match serde_json::from_value(notif.params) {
             Ok(params) => params,
@@ -535,7 +607,7 @@ impl ServerState {
             let Ok(mut guard) = self.shared.try_lock() else {
                 return; // a build is finishing; the next notification catches up
             };
-            let Some(index) = guard.as_mut() else {
+            let Some(index) = guard.index.as_mut() else {
                 return;
             };
             for (change, path) in nv_changes {
@@ -543,8 +615,11 @@ impl ServerState {
                     FileChangeType::CREATED | FileChangeType::CHANGED => {
                         affected.extend(index.update_file(&path));
                     }
-                    // No remove API: see the doc comment above.
-                    FileChangeType::DELETED => {}
+                    FileChangeType::DELETED => {
+                        // Direct importers are returned so open ones can be
+                        // re-analyzed below against the shrunken index.
+                        affected.extend(index.remove_file(&path));
+                    }
                     _ => {}
                 }
             }
@@ -568,9 +643,10 @@ impl ServerState {
         }
     }
 
-    /// Keep the workspace folder list current. The index is intentionally NOT
-    /// rebuilt here: a rebuild is a follow-up slice, and the existing index
-    /// stays usable (it may just miss newly added folders until restart).
+    /// Keep the workspace folder list current and rebuild the index in the
+    /// background: added folders bring new files, removed ones must stop
+    /// being indexed. The generation guard makes an in-flight older build a
+    /// no-op when it finishes late.
     fn handle_did_change_workspace_folders(&mut self, notif: Notification) {
         let params: DidChangeWorkspaceFoldersParams = match serde_json::from_value(notif.params) {
             Ok(params) => params,
@@ -579,6 +655,11 @@ impl ServerState {
                 return;
             }
         };
+        let before: Vec<Uri> = self
+            .workspace_folders
+            .iter()
+            .map(|(uri, _)| uri.clone())
+            .collect();
         for removed in params.event.removed {
             self.workspace_folders
                 .retain(|(uri, _)| *uri != removed.uri);
@@ -594,6 +675,14 @@ impl ServerState {
             if let Some(path) = uri_to_fs_path(added.uri.as_str()) {
                 self.workspace_folders.push((added.uri, path));
             }
+        }
+        let after: Vec<Uri> = self
+            .workspace_folders
+            .iter()
+            .map(|(uri, _)| uri.clone())
+            .collect();
+        if before != after {
+            self.spawn_index_build();
         }
     }
 
@@ -649,7 +738,7 @@ impl ServerState {
     /// analysis or I/O ever happens under it.
     fn index_symbols(&self, query: &str) -> Option<Vec<noct_index::Symbol>> {
         let guard = self.shared.try_lock().ok()?;
-        let index = guard.as_ref()?;
+        let index = guard.index.as_ref()?;
         Some(index.symbols(query).into_iter().cloned().collect())
     }
 
@@ -657,7 +746,7 @@ impl ServerState {
     /// index's import closure (`None` when the index is not ready).
     fn index_definitions(&self, name: &str, from: &Path) -> Option<Vec<noct_index::Symbol>> {
         let guard = self.shared.try_lock().ok()?;
-        let index = guard.as_ref()?;
+        let index = guard.index.as_ref()?;
         Some(index.definition(name, from).into_iter().cloned().collect())
     }
 
@@ -705,11 +794,12 @@ impl ServerState {
 
     /// Whether `path` lies under one of the indexed workspace folders.
     /// Canonicalized so a client's URI spelling and the index's canonical
-    /// entries compare equal on Windows.
+    /// entries compare equal on Windows. A path that no longer exists (a
+    /// deleted file) is normalized through its parent directory instead.
     fn is_under_indexed_root(&self, path: &Path) -> bool {
-        let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        let canonical = normalize_path(path);
         self.workspace_folders.iter().any(|(_, root)| {
-            let root = root.canonicalize().unwrap_or_else(|_| root.clone());
+            let root = normalize_path(root);
             canonical.starts_with(root)
         })
     }
@@ -1511,6 +1601,29 @@ fn is_artifact_uri(uri: &Uri) -> bool {
     let s = uri.as_str();
     let path = s.split('?').next().unwrap_or(s);
     path.ends_with(".nvir") || path.ends_with(".nvc")
+}
+
+/// Fire-and-forget `window/logMessage` notification.
+fn log_message(sender: &crossbeam_channel::Sender<Message>, typ: i64, message: String) {
+    let _ = sender.send(Message::Notification(Notification::new(
+        "window/logMessage".to_string(),
+        serde_json::json!({ "type": typ, "message": message }),
+    )));
+}
+
+/// Canonical path, falling back to canonicalizing the parent and keeping the
+/// file name: a deleted file cannot canonicalize itself but must still
+/// compare equal to entries stored while it existed.
+fn normalize_path(path: &Path) -> PathBuf {
+    if let Ok(canonical) = path.canonicalize() {
+        return canonical;
+    }
+    if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
+        if let Ok(parent) = parent.canonicalize() {
+            return parent.join(name);
+        }
+    }
+    path.to_path_buf()
 }
 
 /// The compiler analyzes filesystem paths; LSP talks in URIs.

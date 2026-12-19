@@ -805,3 +805,54 @@ fn watched_file_change_updates_index() {
     let _ = child.kill();
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn watched_file_delete_removes_symbols_from_index() {
+    let base = indexed_workspace("watched-delete");
+    let mathkit_main = base
+        .join("libs")
+        .join("mathkit")
+        .join("lib")
+        .join("main.nv");
+    let (mut child, mut conn) = spawn_server();
+    initialize_workspace(&mut conn, &base);
+    poll_workspace_symbol(&mut conn, "doub", |result| {
+        result_mentions(result, "double")
+    });
+    // The index is saved for the next start-up once it is readable.
+    assert!(
+        base.join(".noct").join("index-v1.json").is_file(),
+        "index cache was not written"
+    );
+
+    std::fs::remove_file(&mathkit_main).expect("delete mathkit main");
+
+    // The notification may race the tail of the build (`try_lock` gives up);
+    // resend it until the index reflects the deletion.
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let mut id = 2000u64;
+    loop {
+        conn.send(
+            &serde_json::json!({
+                "jsonrpc": "2.0",
+                "method": "workspace/didChangeWatchedFiles",
+                "params": {
+                    "changes": [{ "uri": file_uri(&mathkit_main), "type": 3 }]
+                }
+            })
+            .to_string(),
+        );
+        let result = workspace_symbol(&mut conn, id, "doub");
+        if !result_mentions(&result, "double") {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "deleted file still indexed: {result}"
+        );
+        id += 1;
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let _ = child.kill();
+    let _ = std::fs::remove_dir_all(&base);
+}
