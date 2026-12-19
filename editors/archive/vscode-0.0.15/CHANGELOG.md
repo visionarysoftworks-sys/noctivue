@@ -3,6 +3,41 @@
 These notes describe the local development releases of the Noctivue
 VS Code extension.
 
+## 0.0.15
+
+### Updated
+
+- `vscode-languageclient` 8 → 12 (VS Code `^1.91`), `tsconfig` uses
+  Node16 module resolution.
+- `activationEvents` now includes `workspaceContains` patterns, so the
+  language server starts in a Noctivue workspace with no open file.
+- Workspace diagnostics settings: `noctivue.diagnostics.workspace.enabled`,
+  `.maxFiles`, and `.exclude`, forwarded to the server (which scans the
+  workspace on startup and keeps closed-file diagnostics).
+- `Noctivue: Recheck Workspace` command.
+- Formatting now uses the official Noctivue v2 formatter through the
+  language server (the formatter moved into the shared compiler crate).
+- The server is resolved from `noctivue.lsp.serverPath`, a platform-specific
+  bundled binary (`bin/<platform>/`), a development `target/`, or a previous
+  download; otherwise the extension offers to download it or open the path
+  setting. `noctivue.lsp.serverDownloadUrl` controls the download URL.
+- The server also provides quick-fix code actions, selection ranges,
+  semantic-token deltas, import document links, and AST-backed
+  signature help.
+- Commands `Noctivue: Restart Language Server` and `Noctivue: Show
+  Output` are contributed to the Command Palette.
+- `configurationDefaults` now uses real configuration IDs
+  (`files.exclude`, `search.exclude`, `files.watcherExclude`).
+- Declared `extensionKind`, workspace-trust capabilities, and
+  `noctivue.trace.server`.
+- `noctivue.lsp.workspaceFeatures` is forwarded in
+  `initializationOptions`; settings changes are synchronized to the
+  server.
+
+### Requires
+
+- A `noctivue-lsp` binary from this release or later.
+
 ## 0.0.14
 
 ### Added

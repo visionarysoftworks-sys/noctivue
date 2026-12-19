@@ -33,22 +33,29 @@ integration — all in this one extension.
 
 ## Requirements
 
-The editing features (diagnostics, hover, completions) are provided by
-the `noctivue-lsp` server binary, which is built from the Noctivue
-repository and is **not** bundled in this extension:
+The editing features (diagnostics, hover, completions, and the rest) are
+provided by the `noctivue-lsp` server binary. The extension looks for it in
+this order:
+
+1. `noctivue.lsp.serverPath` (explicit override)
+2. `bin/<platform>/noctivue-lsp[.exe]` inside the installed extension
+   (platform-specific VSIX)
+3. `target/release` then `target/debug` in a development checkout
+4. A server previously downloaded into the extension's global storage
+5. Otherwise, a prompt to download it or set the path
+
+To build and bundle the server into a platform-specific VSIX:
 
 ```text
 cargo build --release -p noctivue-lsp
+cd editors/vscode
+npm install
+npm run package:platform
 ```
 
-Then point the extension at it (Settings → search `noctivue`):
-
-```json
-"noctivue.lsp.serverPath": "E:\\Projects\\Noctivue\\0.0.1\\target\\release\\noctivue-lsp.exe"
-```
-
-Syntax highlighting, the theme, snippets, and file icons work with no
-setup.
+`noctivue.lsp.serverDownloadUrl` controls the first-run download
+(placeholders `{version}`, `{platform}`, `{exe}`). Syntax highlighting, the
+theme, snippets, and file icons work with no setup.
 
 ## Extension Settings
 
@@ -56,6 +63,13 @@ setup.
 |---|---|---|
 | `noctivue.lsp.enabled` | `true` | Enable the Noctivue language server |
 | `noctivue.lsp.serverPath` | `""` (auto-detect) | Path to the `noctivue-lsp` binary |
+| `noctivue.lsp.serverDownloadUrl` | GitHub releases template | URL used when no server is bundled or configured (`{version}`, `{platform}`, `{exe}`) |
+| `noctivue.lsp.workspaceFeatures` | `true` | Enable workspace-aware semantic tokens, symbols, references, rename, formatting, and signature help |
+| `noctivue.diagnostics.workspace.enabled` | `true` | Analyze every Noctivue file in the workspace at startup and keep diagnostics for closed files |
+| `noctivue.diagnostics.workspace.maxFiles` | `500` | Maximum files analyzed by one workspace scan |
+| `noctivue.diagnostics.workspace.exclude` | `[]` | Directory names or path fragments skipped by the scan |
+| `noctivue.excludeFetchedDependencies` | `true` | Keep `.noct/` out of the Explorer, search, and file watching |
+| `noctivue.trace.server` | `"off"` | Trace LSP communication (`off`, `messages`, `verbose`) |
 
 ## Commands
 
@@ -63,11 +77,12 @@ setup.
 |---|---|
 | `Noctivue: Restart Language Server` (`noctivue.restartServer`) | Restart the LSP server |
 | `Noctivue: Show Output` (`noctivue.showOutput`) | Open the language-server output channel |
+| `Noctivue: Recheck Workspace` (`noctivue.recheckWorkspace`) | Re-run the workspace analysis |
 
 ## Release Notes
 
 The detailed extension changelog is in
-[`CHANGELOG.md`](./CHANGELOG.md).
+[`CHANGELOG.md`](https://github.com/noctivue/noctivue/blob/HEAD/CHANGELOG.md).
 
 ### 0.0.9
 

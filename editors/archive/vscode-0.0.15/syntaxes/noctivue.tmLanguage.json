@@ -305,6 +305,10 @@
       "match": "%="
     },
     {
+      "name": "punctuation.separator.noctivue",
+      "match": "\\.\\.\\."
+    },
+    {
       "name": "keyword.operator.range.noctivue",
       "match": "\\.\\.="
     },
@@ -323,6 +327,10 @@
     {
       "name": "punctuation.separator.noctivue",
       "match": "::"
+    },
+    {
+      "name": "punctuation.separator.noctivue",
+      "match": "\\|"
     },
     {
       "name": "keyword.operator.arithmetic.noctivue",
@@ -403,6 +411,14 @@
     {
       "name": "punctuation.separator.noctivue",
       "match": "\\}"
+    },
+    {
+      "name": "punctuation.separator.noctivue",
+      "match": "@"
+    },
+    {
+      "name": "punctuation.separator.noctivue",
+      "match": "\\#"
     },
     {
       "name": "entity.name.function.noctivue",

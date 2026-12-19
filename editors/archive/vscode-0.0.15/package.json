@@ -2,10 +2,20 @@
   "name": "noctivue",
   "displayName": "Noctivue",
   "description": "Language support for Noctivue source and nestpkg package, lock, and workspace manifests",
-  "version": "0.0.14",
+  "version": "0.0.15",
   "publisher": "noctivue",
   "engines": {
-    "vscode": "^1.80.0"
+    "vscode": "^1.91.0"
+  },
+  "extensionKind": [
+    "workspace"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "The Noctivue language server runs as a local process and reads workspace files."
+    },
+    "virtualWorkspaces": false
   },
   "categories": [
     "Programming Languages"
@@ -25,21 +35,22 @@
   },
   "activationEvents": [
     "onLanguage:noctivue",
-    "onLanguage:nestpkg"
+    "onLanguage:nestpkg",
+    "workspaceContains:**/*.nv",
+    "workspaceContains:**/nestpkg.nvpm",
+    "workspaceContains:**/nestpkg.workspace"
   ],
   "main": "./out/extension.js",
   "contributes": {
     "configurationDefaults": {
-      ".noct/**": {
-        "files.exclude": {
-          ".noct": true
-        },
-        "search.exclude": {
-          ".noct": true
-        },
-        "files.watcherExclude": {
-          ".noct/**": true
-        }
+      "files.exclude": {
+        ".noct": true
+      },
+      "search.exclude": {
+        ".noct": true
+      },
+      "files.watcherExclude": {
+        ".noct/**": true
       }
     },
     "languages": [
@@ -81,6 +92,23 @@
         }
       }
     ],
+    "commands": [
+      {
+        "command": "noctivue.restartServer",
+        "title": "Restart Language Server",
+        "category": "Noctivue"
+      },
+      {
+        "command": "noctivue.showOutput",
+        "title": "Show Output",
+        "category": "Noctivue"
+      },
+      {
+        "command": "noctivue.recheckWorkspace",
+        "title": "Recheck Workspace",
+        "category": "Noctivue"
+      }
+    ],
     "grammars": [
       {
         "language": "noctivue",
@@ -118,17 +146,51 @@
         "noctivue.lsp.serverPath": {
           "type": "string",
           "default": "",
-          "description": "Path to the noctivue-lsp binary (empty = use bundled)"
+          "description": "Path to the noctivue-lsp binary (empty = use the bundled server, a downloaded server, or prompt)"
+        },
+        "noctivue.lsp.serverDownloadUrl": {
+          "type": "string",
+          "default": "https://github.com/noctivue/noctivue/releases/download/v{version}/noctivue-lsp-{platform}{exe}",
+          "description": "URL used when no server is bundled or configured. Placeholders: {version}, {platform} (e.g. win32-x64), {exe}."
         },
         "noctivue.lsp.workspaceFeatures": {
           "type": "boolean",
           "default": true,
           "description": "Enable workspace-aware semantic tokens, symbols, references, rename, formatting, and signature help"
         },
+        "noctivue.trace.server": {
+          "type": "string",
+          "enum": [
+            "off",
+            "messages",
+            "verbose"
+          ],
+          "default": "off",
+          "description": "Traces the communication between VS Code and the Noctivue language server."
+        },
         "noctivue.excludeFetchedDependencies": {
           "type": "boolean",
           "default": true,
           "description": "Keep .noct/ (fetched dependency trees, caches, build output) out of the Explorer, search, and file watching, so dependency sources are not indexed or diagnosed as your own. Turn off to manage .noct excludes yourself"
+        },
+        "noctivue.diagnostics.workspace.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Analyze every Noctivue file in the workspace at startup and keep diagnostics for closed files"
+        },
+        "noctivue.diagnostics.workspace.maxFiles": {
+          "type": "number",
+          "default": 500,
+          "minimum": 1,
+          "description": "Maximum number of workspace files analyzed by one scan. Raise for very large projects"
+        },
+        "noctivue.diagnostics.workspace.exclude": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Directory names or path fragments skipped by the workspace scan (target, node_modules, and vendor are always skipped)"
         }
       }
     }
@@ -136,17 +198,19 @@
   "scripts": {
     "vscode:prepublish": "npm run compile",
     "compile": "tsc --noEmit -p ./ && node esbuild.js && node copy-grammar.js",
-    "watch": "node esbuild.js watch"
+    "watch": "node esbuild.js watch",
+    "bundle:server": "node bundle-server.js",
+    "package:platform": "npm run compile && npm run bundle:server && node package.js"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",
-    "@types/vscode": "^1.80.0",
+    "@types/vscode": "^1.91.0",
     "@vscode/vsce": "^3.9.2",
     "esbuild": "^0.28.2",
     "typescript": "^5.0.0",
-    "vscode-languageclient": "^8.0.0"
+    "vscode-languageclient": "^12.0.0"
   },
   "dependencies": {
-    "vscode-languageclient": "^8.0.0"
+    "vscode-languageclient": "^12.0.0"
   }
 }
