@@ -5,7 +5,7 @@
 //! dispatch, document tracking).
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{ChildStdin, ChildStdout, Command, Stdio};
 use std::time::Duration;
 
@@ -540,7 +540,10 @@ fn every_advertised_capability_answers_over_stdio() {
     // Every advertised request capability must be covered...
     if let Some(advertised) = caps.as_object() {
         for key in advertised.keys() {
-            if key == "textDocumentSync" {
+            // Notification-only capability groups: `textDocumentSync`
+            // (didOpen/didChange/didClose) and `workspace` (workspace
+            // folders / watched files), not request methods.
+            if key == "textDocumentSync" || key == "workspace" {
                 continue;
             }
             assert!(
@@ -577,6 +580,228 @@ fn every_advertised_capability_answers_over_stdio() {
             );
         }
     }
+    let _ = child.kill();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// ── Workspace index ─────────────────────────────────────────────────────────
+
+/// Temp workspace: a root manifest declares both packages by path, plus
+/// `mathkit` and `app` packages. `app` imports `mathkit` while its OWN
+/// manifest declares no dependency, so the module graph (which reads the
+/// nearest manifest) cannot resolve the import - only the workspace index
+/// (built from the root folder) can.
+fn indexed_workspace(label: &str) -> PathBuf {
+    let base = std::env::temp_dir().join(format!("noct-lsp-index-{label}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(base.join("libs").join("mathkit").join("lib")).expect("mathkit dir");
+    std::fs::create_dir_all(base.join("apps").join("app").join("lib")).expect("app dir");
+    std::fs::write(
+        base.join("nestpkg.nvpm"),
+        "package:\n    name: ws_root\n    version: 0.0.1\n\ndependencies:\n    mathkit:\n        version: =0.0.1\n        path: libs/mathkit\n    app:\n        version: =0.0.1\n        path: apps/app\n",
+    )
+    .expect("root manifest");
+    std::fs::write(
+        base.join("libs").join("mathkit").join("nestpkg.nvpm"),
+        "package:\n    name: mathkit\n    version: 0.0.1\n",
+    )
+    .expect("mathkit manifest");
+    std::fs::write(
+        base.join("apps").join("app").join("nestpkg.nvpm"),
+        "package:\n    name: app\n    version: 0.0.1\n",
+    )
+    .expect("app manifest");
+    std::fs::write(
+        base.join("libs")
+            .join("mathkit")
+            .join("lib")
+            .join("main.nv"),
+        "export fn double(value: Int) -> Int:\n    value * 2\n",
+    )
+    .expect("mathkit main");
+    std::fs::write(
+        base.join("apps").join("app").join("lib").join("main.nv"),
+        "import mathkit\n\nmain():\n    let n: Int = double(2)\n    print(\"{n}\")\n",
+    )
+    .expect("app main");
+    base
+}
+
+fn file_uri(path: &Path) -> String {
+    format!("file:///{}", path.to_string_lossy().replace('\\', "/"))
+}
+
+/// `initialize` with one workspace folder, then `initialized`.
+fn initialize_workspace(conn: &mut Conn, folder: &Path) {
+    conn.send(
+        &serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "processId": null,
+                "capabilities": {},
+                "workspaceFolders": [{ "uri": file_uri(folder), "name": "workspace" }],
+            }
+        })
+        .to_string(),
+    );
+    let init = conn.recv_response(1);
+    assert!(init.get("error").is_none(), "initialize failed: {init}");
+    conn.send(r#"{"jsonrpc":"2.0","method":"initialized","params":{}}"#);
+}
+
+fn workspace_symbol(conn: &mut Conn, id: u64, query: &str) -> serde_json::Value {
+    conn.send(
+        &serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "workspace/symbol",
+            "params": { "query": query }
+        })
+        .to_string(),
+    );
+    conn.recv_response(id)
+        .get("result")
+        .cloned()
+        .unwrap_or(serde_json::Value::Null)
+}
+
+/// The index is built on a background thread, so poll instead of sleeping
+/// blindly: every 25 ms, bounded at 5 s.
+fn poll_workspace_symbol(
+    conn: &mut Conn,
+    query: &str,
+    mut predicate: impl FnMut(&serde_json::Value) -> bool,
+) -> serde_json::Value {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let mut id = 1000u64;
+    loop {
+        let result = workspace_symbol(conn, id, query);
+        if predicate(&result) {
+            return result;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "workspace/symbol never reflected the index for {query:?}: {result}"
+        );
+        id += 1;
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+fn result_mentions(result: &serde_json::Value, needle: &str) -> bool {
+    serde_json::to_string(result).is_ok_and(|text| text.contains(needle))
+}
+
+#[test]
+fn workspace_symbol_returns_unopened_file_symbol_from_index() {
+    let base = indexed_workspace("symbols");
+    let (mut child, mut conn) = spawn_server();
+    initialize_workspace(&mut conn, &base);
+    // mathkit's file is never opened: only the index can answer.
+    let result = poll_workspace_symbol(&mut conn, "doub", |result| {
+        result_mentions(result, "double") && result_mentions(result, "mathkit")
+    });
+    assert!(
+        result_mentions(&result, "main.nv"),
+        "symbol lost its file location: {result}"
+    );
+    let _ = child.kill();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn definition_falls_back_to_index_across_packages() {
+    let base = indexed_workspace("definition");
+    let app_main = base.join("apps").join("app").join("lib").join("main.nv");
+    let src = std::fs::read_to_string(&app_main).expect("read app main");
+    let (mut child, mut conn) = spawn_server();
+    initialize_workspace(&mut conn, &base);
+    // The fallback can only resolve once the index is ready.
+    poll_workspace_symbol(&mut conn, "doub", |result| {
+        result_mentions(result, "double")
+    });
+
+    conn.send(
+        &serde_json::json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didOpen",
+            "params": {
+                "textDocument": {
+                    "uri": file_uri(&app_main),
+                    "languageId": "noctivue",
+                    "version": 1,
+                    "text": src
+                }
+            }
+        })
+        .to_string(),
+    );
+    // `double` in `let n: Int = double(2)` (0-based line 3, char 19).
+    conn.send(
+        &serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "textDocument/definition",
+            "params": {
+                "textDocument": { "uri": file_uri(&app_main) },
+                "position": { "line": 3, "character": 19 }
+            }
+        })
+        .to_string(),
+    );
+    let response = conn.recv_response(2);
+    let result = response
+        .get("result")
+        .cloned()
+        .unwrap_or(serde_json::Value::Null);
+    let text = serde_json::to_string(&result).unwrap_or_default();
+    assert!(
+        text.contains("mathkit") && text.contains("main.nv"),
+        "index fallback missed mathkit's main.nv: {text}"
+    );
+    let _ = child.kill();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn watched_file_change_updates_index() {
+    let base = indexed_workspace("watched");
+    let mathkit_main = base
+        .join("libs")
+        .join("mathkit")
+        .join("lib")
+        .join("main.nv");
+    let (mut child, mut conn) = spawn_server();
+    initialize_workspace(&mut conn, &base);
+    poll_workspace_symbol(&mut conn, "doub", |result| {
+        result_mentions(result, "double")
+    });
+
+    let mut source = std::fs::read_to_string(&mathkit_main).expect("read mathkit main");
+    source.push_str("\nexport fn triple(value: Int) -> Int:\n    value * 3\n");
+    std::fs::write(&mathkit_main, source).expect("write mathkit main");
+
+    conn.send(
+        &serde_json::json!({
+            "jsonrpc": "2.0",
+            "method": "workspace/didChangeWatchedFiles",
+            "params": {
+                "changes": [{ "uri": file_uri(&mathkit_main), "type": 2 }]
+            }
+        })
+        .to_string(),
+    );
+    // The notification is handled in order, but the index update takes a
+    // brief lock: poll instead of assuming one request is enough.
+    let result = poll_workspace_symbol(&mut conn, "triple", |result| {
+        result_mentions(result, "triple")
+    });
+    assert!(
+        result_mentions(&result, "mathkit"),
+        "triple not attributed to mathkit: {result}"
+    );
     let _ = child.kill();
     let _ = std::fs::remove_dir_all(&base);
 }

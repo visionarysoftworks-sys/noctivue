@@ -12,6 +12,8 @@
 //! - DidOpen / DidChange / DidClose notifications
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 use compiler::analysis::{
@@ -24,12 +26,14 @@ use lsp_types::*;
 
 mod convert;
 mod nestpkg;
+mod store;
 mod text;
 
 use convert::{
     completion_to_lsp, diagnostic_to_lsp, fs_path_to_uri, hover_to_lsp, identifier_at,
     line_position, span_to_range, uri_to_fs_path,
 };
+use store::store_root;
 use text::LineIndex;
 
 /// Bump on every behavior-changing server release so the `window/logMessage`
@@ -54,10 +58,81 @@ struct OpenDocument {
     analysis: Option<AnalysisResult>,
 }
 
+/// Subset of the client's `initializationOptions` this server reads.
+///
+/// The VS Code extension sends `workspaceFeatures`, `workspaceDiagnostics`,
+/// `workspaceMaxFiles` and `workspaceExclude`. Absent keys keep the
+/// historical defaults: workspace features on, a 500-file cap and no user
+/// excludes.
+#[derive(Debug, Clone)]
+struct WorkspaceInitOptions {
+    /// Gate for workspace indexing (and later, workspace diagnostics).
+    workspace_features: bool,
+    /// Kept for the diagnostics slices; this slice only indexes symbols.
+    #[allow(dead_code)]
+    workspace_diagnostics: bool,
+    /// Cap on files per index build; `None` means the 500 default.
+    workspace_max_files: Option<usize>,
+    /// Extra directory-name excludes on top of the index defaults.
+    workspace_exclude: Vec<String>,
+}
+
+impl Default for WorkspaceInitOptions {
+    fn default() -> Self {
+        Self {
+            workspace_features: true,
+            workspace_diagnostics: true,
+            workspace_max_files: None,
+            workspace_exclude: Vec::new(),
+        }
+    }
+}
+
+impl WorkspaceInitOptions {
+    /// Read the option object; a missing or malformed value yields defaults
+    /// (never an error - the server must start regardless).
+    fn parse(value: Option<&serde_json::Value>) -> Self {
+        let mut options = Self::default();
+        let Some(object) = value.and_then(|value| value.as_object()) else {
+            return options;
+        };
+        if let Some(enabled) = object.get("workspaceFeatures").and_then(|v| v.as_bool()) {
+            options.workspace_features = enabled;
+        }
+        if let Some(enabled) = object.get("workspaceDiagnostics").and_then(|v| v.as_bool()) {
+            options.workspace_diagnostics = enabled;
+        }
+        if let Some(max) = object.get("workspaceMaxFiles").and_then(|v| v.as_u64()) {
+            options.workspace_max_files = Some(max as usize);
+        }
+        if let Some(excludes) = object.get("workspaceExclude").and_then(|v| v.as_array()) {
+            options.workspace_exclude = excludes
+                .iter()
+                .filter_map(|value| value.as_str().map(str::to_string))
+                .collect();
+        }
+        options
+    }
+}
+
 struct ServerState {
     connection: Connection,
     documents: HashMap<Uri, OpenDocument>,
     capabilities: ServerCapabilities,
+    /// Workspace folders from `initialize` / `workspaceFolders` changes, as
+    /// (client URI, filesystem path).
+    workspace_folders: Vec<(Uri, PathBuf)>,
+    /// Client-provided initialization options (extension settings).
+    init_options: WorkspaceInitOptions,
+    /// Client capabilities from `initialize`, kept for feature gating in
+    /// later slices; this slice only needs workspace folders.
+    #[allow(dead_code)]
+    client_capabilities: ClientCapabilities,
+    /// Workspace symbol index, built in the background on `initialized`.
+    /// `None` until a build finishes; requests never wait on the build.
+    shared: Arc<Mutex<Option<noct_index::Index>>>,
+    /// Whether the background build was already started (one per server).
+    index_build_started: bool,
 }
 
 impl ServerState {
@@ -105,18 +180,33 @@ impl ServerState {
                 work_done_progress_options: Default::default(),
             }),
             code_action_provider: Some(CodeActionProviderCapability::Simple(true)),
+            // Workspace folders are captured from `initialize` and kept in
+            // sync through `workspace/didChangeWorkspaceFolders`.
+            workspace: Some(WorkspaceServerCapabilities {
+                workspace_folders: Some(WorkspaceFoldersServerCapabilities {
+                    supported: Some(true),
+                    change_notifications: Some(OneOf::Left(true)),
+                }),
+                file_operations: None,
+            }),
             ..Default::default()
         };
         Self {
             connection,
             documents: HashMap::new(),
             capabilities,
+            workspace_folders: Vec::new(),
+            init_options: WorkspaceInitOptions::default(),
+            client_capabilities: ClientCapabilities::default(),
+            shared: Arc::new(Mutex::new(None)),
+            index_build_started: false,
         }
     }
 
     fn run(&mut self) -> Result<()> {
         // Wait for initialize request
-        let (_init_params, init_id) = self.wait_for_initialize()?;
+        let (init_params, init_id) = self.wait_for_initialize()?;
+        self.capture_initialize_params(init_params);
 
         let init_response = InitializeResult {
             capabilities: self.capabilities.clone(),
@@ -142,6 +232,10 @@ impl ServerState {
                 }
             }
         }
+
+        // Build the workspace index off the message loop (never blocks
+        // requests; they use it only once it is ready).
+        self.start_index_build();
 
         // Version beacon: proves in the client's Output panel exactly which
         // engine binary is answering requests. Engine name first, binary in
@@ -185,6 +279,116 @@ impl ServerState {
         }
     }
 
+    /// Keep what later features need from `initialize`: workspace folders,
+    /// extension settings and client capabilities. Clients without workspace
+    /// folders (or options) behave exactly as before.
+    #[allow(deprecated)] // `root_uri` is the pre-workspace-folders fallback.
+    fn capture_initialize_params(&mut self, params: InitializeParams) {
+        let InitializeParams {
+            workspace_folders,
+            root_uri,
+            initialization_options,
+            capabilities,
+            ..
+        } = params;
+
+        self.init_options = WorkspaceInitOptions::parse(initialization_options.as_ref());
+        self.client_capabilities = capabilities;
+
+        self.workspace_folders = workspace_folders
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|folder| {
+                let path = uri_to_fs_path(folder.uri.as_str())?;
+                Some((folder.uri, path))
+            })
+            .collect();
+        // Older clients send only the single root URI; treat it as one folder.
+        if self.workspace_folders.is_empty() {
+            if let Some(root_uri) = root_uri {
+                if let Some(path) = uri_to_fs_path(root_uri.as_str()) {
+                    self.workspace_folders.push((root_uri, path));
+                }
+            }
+        }
+    }
+
+    /// Spawn the background workspace index build (once).
+    ///
+    /// The message loop is never blocked: the thread owns the scan and the
+    /// index appears in `shared` when it finishes. With no workspace folders
+    /// (or workspace features disabled) nothing is built and open documents
+    /// keep working as before.
+    fn start_index_build(&mut self) {
+        if self.index_build_started
+            || self.workspace_folders.is_empty()
+            || !self.init_options.workspace_features
+        {
+            return;
+        }
+        self.index_build_started = true;
+
+        let roots: Vec<PathBuf> = self
+            .workspace_folders
+            .iter()
+            .map(|(_, path)| path.clone())
+            .collect();
+        let mut package_roots = vec![store_root()];
+        for root in &roots {
+            if let Some(manifest_dir) = nearest_manifest_dir(root) {
+                for path_root in path_dependency_roots(&manifest_dir) {
+                    if !package_roots.contains(&path_root) {
+                        package_roots.push(path_root);
+                    }
+                }
+            }
+        }
+
+        let mut excludes = noct_index::IndexOptions::default().excludes;
+        for pattern in &self.init_options.workspace_exclude {
+            if !pattern.is_empty() && !excludes.contains(pattern) {
+                excludes.push(pattern.clone());
+            }
+        }
+        let max_files = self.init_options.workspace_max_files.unwrap_or(500);
+
+        let shared = Arc::clone(&self.shared);
+        let sender = self.connection.sender.clone();
+        std::thread::spawn(move || {
+            let options = noct_index::IndexOptions {
+                roots,
+                package_roots,
+                excludes,
+                max_files,
+            };
+            match noct_index::Index::build(&options) {
+                Ok((index, report)) => {
+                    if let Ok(mut slot) = shared.lock() {
+                        *slot = Some(index);
+                    }
+                    let suffix = if report.truncated {
+                        format!(" (truncated at {max_files}; raise workspaceMaxFiles)")
+                    } else {
+                        String::new()
+                    };
+                    let _ = sender.send(Message::Notification(Notification::new(
+                        "window/logMessage".to_string(),
+                        serde_json::json!({
+                            "type": 3,
+                            "message": format!(
+                                "workspace index ready: {} file(s) indexed, {} skipped{}",
+                                report.files_indexed, report.files_skipped, suffix
+                            ),
+                        }),
+                    )));
+                }
+                Err(error) => {
+                    eprintln!("noctivue-analyzer: workspace index build failed: {error}");
+                }
+            }
+        });
+    }
+
     fn handle_request(&mut self, req: Request) -> Result<()> {
         match req.method.as_str() {
             "textDocument/hover" => self.handle_hover(req),
@@ -220,6 +424,10 @@ impl ServerState {
             "textDocument/didOpen" => self.handle_did_open(notif),
             "textDocument/didChange" => self.handle_did_change(notif),
             "textDocument/didClose" => self.handle_did_close(notif),
+            "workspace/didChangeWatchedFiles" => self.handle_did_change_watched_files(notif),
+            "workspace/didChangeWorkspaceFolders" => {
+                self.handle_did_change_workspace_folders(notif)
+            }
             "exit" => std::process::exit(0),
             _ => {}
         }
@@ -285,6 +493,110 @@ impl ServerState {
         self.publish_diagnostics(&params.text_document.uri, None, vec![]);
     }
 
+    /// Watched-file notifications from the client (the extension registers
+    /// watchers for `*.nv`, `*.nvpm`, `nestpkg.lock` and `nestpkg.workspace`).
+    ///
+    /// Changed/created `.nv` files under an indexed workspace folder are
+    /// re-read into the index; the returned reverse dependencies are then
+    /// re-analyzed when they are open, so a cached analysis cannot outlive an
+    /// edit made outside the editor.
+    ///
+    /// Deleted files are deliberately ignored: the index has no remove API
+    /// (a stale entry can only over-report symbols) and a rebuild is out of
+    /// scope for this slice. A deleted open document still clears its
+    /// diagnostics through `didClose`.
+    fn handle_did_change_watched_files(&mut self, notif: Notification) {
+        let params: DidChangeWatchedFilesParams = match serde_json::from_value(notif.params) {
+            Ok(params) => params,
+            Err(error) => {
+                eprintln!("Failed to parse didChangeWatchedFiles params: {error}");
+                return;
+            }
+        };
+
+        // Filter before locking: root checks touch the filesystem.
+        let mut nv_changes: Vec<(FileChangeType, PathBuf)> = Vec::new();
+        for event in params.changes {
+            let Some(path) = uri_to_fs_path(event.uri.as_str()) else {
+                continue;
+            };
+            if path.extension().and_then(|extension| extension.to_str()) != Some("nv") {
+                continue;
+            }
+            if !self.is_under_indexed_root(&path) {
+                continue;
+            }
+            nv_changes.push((event.typ, path));
+        }
+
+        // Brief lock only; analysis happens after it is released.
+        let mut affected: Vec<PathBuf> = Vec::new();
+        {
+            let Ok(mut guard) = self.shared.try_lock() else {
+                return; // a build is finishing; the next notification catches up
+            };
+            let Some(index) = guard.as_mut() else {
+                return;
+            };
+            for (change, path) in nv_changes {
+                match change {
+                    FileChangeType::CREATED | FileChangeType::CHANGED => {
+                        affected.extend(index.update_file(&path));
+                    }
+                    // No remove API: see the doc comment above.
+                    FileChangeType::DELETED => {}
+                    _ => {}
+                }
+            }
+        }
+
+        affected.sort();
+        affected.dedup();
+        let open_affected: Vec<(Uri, i32, String)> = affected
+            .iter()
+            .filter_map(|path| {
+                let uri: Uri = fs_path_to_uri(path).parse().ok()?;
+                let doc = self.documents.get(&uri)?;
+                Some((uri, doc.version, doc.text.clone()))
+            })
+            .collect();
+        for (uri, version, text) in open_affected {
+            if let Some(doc) = self.documents.get_mut(&uri) {
+                doc.analysis = None;
+            }
+            self.analyze_and_publish(&uri, version, &text);
+        }
+    }
+
+    /// Keep the workspace folder list current. The index is intentionally NOT
+    /// rebuilt here: a rebuild is a follow-up slice, and the existing index
+    /// stays usable (it may just miss newly added folders until restart).
+    fn handle_did_change_workspace_folders(&mut self, notif: Notification) {
+        let params: DidChangeWorkspaceFoldersParams = match serde_json::from_value(notif.params) {
+            Ok(params) => params,
+            Err(error) => {
+                eprintln!("Failed to parse didChangeWorkspaceFolders params: {error}");
+                return;
+            }
+        };
+        for removed in params.event.removed {
+            self.workspace_folders
+                .retain(|(uri, _)| *uri != removed.uri);
+        }
+        for added in params.event.added {
+            if self
+                .workspace_folders
+                .iter()
+                .any(|(uri, _)| *uri == added.uri)
+            {
+                continue;
+            }
+            if let Some(path) = uri_to_fs_path(added.uri.as_str()) {
+                self.workspace_folders.push((added.uri, path));
+            }
+        }
+    }
+
     fn analyze_and_publish(&mut self, uri: &Uri, version: i32, text: &str) {
         if nestpkg::is_nestpkg_uri(uri) {
             self.publish_diagnostics(uri, Some(version), nestpkg::diagnostics_for_uri(uri, text));
@@ -328,6 +640,78 @@ impl ServerState {
             doc.analysis = Some(analysis.clone());
         }
         Some(analysis)
+    }
+
+    /// Symbols for `query` from the index, or `None` while the background
+    /// build is still running (callers then use their old fallback).
+    ///
+    /// The lock is released before the returned symbols are converted: no
+    /// analysis or I/O ever happens under it.
+    fn index_symbols(&self, query: &str) -> Option<Vec<noct_index::Symbol>> {
+        let guard = self.shared.try_lock().ok()?;
+        let index = guard.as_ref()?;
+        Some(index.symbols(query).into_iter().cloned().collect())
+    }
+
+    /// Candidate definitions for `name` visible from `from` through the
+    /// index's import closure (`None` when the index is not ready).
+    fn index_definitions(&self, name: &str, from: &Path) -> Option<Vec<noct_index::Symbol>> {
+        let guard = self.shared.try_lock().ok()?;
+        let index = guard.as_ref()?;
+        Some(index.definition(name, from).into_iter().cloned().collect())
+    }
+
+    /// LSP location for one index symbol. The range covers the declared name
+    /// when it can be found in the file, else the whole declaration.
+    fn location_for_symbol(&self, symbol: &noct_index::Symbol) -> Option<Location> {
+        let (uri, text) = self.target_source(&symbol.path)?;
+        let range = span_to_range(&text, &name_span_in(&text, &symbol.span, &symbol.name));
+        Some(Location::new(uri, range))
+    }
+
+    #[allow(deprecated)] // `SymbolInformation::deprecated` has no replacement yet here.
+    fn symbol_information(&self, symbol: &noct_index::Symbol) -> Option<SymbolInformation> {
+        Some(SymbolInformation {
+            name: symbol.name.clone(),
+            kind: index_symbol_kind(symbol.kind),
+            tags: None,
+            deprecated: None,
+            location: self.location_for_symbol(symbol)?,
+            container_name: symbol.container.clone(),
+        })
+    }
+
+    /// Definition fallback for the open document at `uri`: resolve the word
+    /// under the cursor through the index's import closure. Empty when the
+    /// index is absent or knows nothing.
+    fn index_definition_locations(&self, uri: &Uri, position: Position) -> Vec<Location> {
+        let Some(from) = uri_to_fs_path(uri.as_str()) else {
+            return Vec::new();
+        };
+        let Some(text) = self.text_at(uri) else {
+            return Vec::new();
+        };
+        let Some(name) = identifier_at(text, position) else {
+            return Vec::new();
+        };
+        match self.index_definitions(&name, &from) {
+            Some(symbols) => symbols
+                .iter()
+                .filter_map(|symbol| self.location_for_symbol(symbol))
+                .collect(),
+            None => Vec::new(),
+        }
+    }
+
+    /// Whether `path` lies under one of the indexed workspace folders.
+    /// Canonicalized so a client's URI spelling and the index's canonical
+    /// entries compare equal on Windows.
+    fn is_under_indexed_root(&self, path: &Path) -> bool {
+        let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        self.workspace_folders.iter().any(|(_, root)| {
+            let root = root.canonicalize().unwrap_or_else(|_| root.clone());
+            canonical.starts_with(root)
+        })
     }
 
     fn publish_diagnostics(&self, uri: &Uri, version: Option<i32>, diagnostics: Vec<Diagnostic>) {
@@ -478,12 +862,25 @@ impl ServerState {
             None
         });
 
-        self.connection
+        // Index fallback: the graph could not see the target (for example a
+        // package only reachable through the workspace index), but the index
+        // may know the name through its import edges.
+        let value = match result {
+            Some(location) => serde_json::to_value(location),
+            None => {
+                let locations = self.index_definition_locations(&uri, position);
+                if locations.is_empty() {
+                    Ok(serde_json::Value::Null)
+                } else {
+                    serde_json::to_value(locations)
+                }
+            }
+        }
+        .unwrap_or(serde_json::Value::Null);
+        let _ = self
+            .connection
             .sender
-            .send(Message::Response(Response::new_ok(
-                req.id,
-                serde_json::to_value(result).unwrap(),
-            )));
+            .send(Message::Response(Response::new_ok(req.id, value)));
     }
 
     fn handle_type_definition(&mut self, req: Request) {
@@ -541,13 +938,24 @@ impl ServerState {
             }
             self.cross_file_location(&uri, &analysis.resolved, &name, &roots)
         });
+        // Index fallback, same contract as definition: only when the graph
+        // found nothing.
+        let value = match result {
+            Some(location) => serde_json::to_value(location),
+            None => {
+                let locations = self.index_definition_locations(&uri, position);
+                if locations.is_empty() {
+                    Ok(serde_json::Value::Null)
+                } else {
+                    serde_json::to_value(locations)
+                }
+            }
+        }
+        .unwrap_or(serde_json::Value::Null);
         let _ = self
             .connection
             .sender
-            .send(Message::Response(Response::new_ok(
-                req.id,
-                serde_json::to_value(result).unwrap(),
-            )));
+            .send(Message::Response(Response::new_ok(req.id, value)));
     }
 
     fn handle_implementation(&mut self, req: Request) {
@@ -836,29 +1244,41 @@ impl ServerState {
                 return;
             }
         };
-        let query = params.query.to_lowercase();
+        let query = params.query;
         let mut result = Vec::new();
-        for (uri, doc) in &self.documents {
-            for symbol in document_symbols_for_uri(uri, &doc.text) {
-                if symbol.name.to_lowercase().contains(&query) {
-                    result.push(SymbolInformation {
-                        name: symbol.name,
-                        kind: symbol.kind,
-                        tags: None,
-                        deprecated: None,
-                        location: Location::new(uri.clone(), symbol.range),
-                        container_name: None,
-                    });
+        match self.index_symbols(&query) {
+            // Index-backed: covers files that were never opened.
+            Some(symbols) => {
+                for symbol in &symbols {
+                    if let Some(info) = self.symbol_information(symbol) {
+                        result.push(info);
+                    }
+                }
+            }
+            // Index not ready yet: keep the open-document scan.
+            None => {
+                let query = query.to_lowercase();
+                for (uri, doc) in &self.documents {
+                    for symbol in document_symbols_for_uri(uri, &doc.text) {
+                        if symbol.name.to_lowercase().contains(&query) {
+                            result.push(SymbolInformation {
+                                name: symbol.name,
+                                kind: symbol.kind,
+                                tags: None,
+                                deprecated: None,
+                                location: Location::new(uri.clone(), symbol.range),
+                                container_name: None,
+                            });
+                        }
+                    }
                 }
             }
         }
+        let value = serde_json::to_value(result).unwrap_or(serde_json::Value::Null);
         let _ = self
             .connection
             .sender
-            .send(Message::Response(Response::new_ok(
-                req.id,
-                serde_json::to_value(result).unwrap(),
-            )));
+            .send(Message::Response(Response::new_ok(req.id, value)));
     }
 
     fn handle_formatting(&mut self, req: Request) {
@@ -1120,33 +1540,45 @@ fn analysis_path(uri: &Uri) -> String {
 ///   the editor; `noct get` (or a committed `vendor/`) avoids it.
 /// - Path dependencies are read from the nearest `nestpkg.nvpm`, walking
 ///   up from the file, which is the same project the CLI resolves against.
-fn package_roots_for(uri: &Uri) -> Vec<std::path::PathBuf> {
+fn package_roots_for(uri: &Uri) -> Vec<PathBuf> {
     let Some(disk) = uri_to_fs_path(uri.as_str()) else {
         return Vec::new();
     };
-    let mut dir = disk.parent().map(|p| p.to_path_buf());
-    let mut manifest_dir = None;
-    while let Some(d) = dir.clone() {
-        let candidate = d.join("nestpkg.nvpm");
-        if candidate.is_file() {
-            manifest_dir = Some(d);
-            break;
-        }
-        dir = d.parent().map(|p| p.to_path_buf());
-    }
-    let Some(manifest_dir) = manifest_dir else {
+    let Some(parent) = disk.parent() else {
         return Vec::new();
     };
+    let Some(manifest_dir) = nearest_manifest_dir(parent) else {
+        return Vec::new();
+    };
+    path_dependency_roots(&manifest_dir)
+}
+
+/// Nearest ancestor directory (inclusive) containing `nestpkg.nvpm`.
+fn nearest_manifest_dir(start: &Path) -> Option<PathBuf> {
+    let mut dir = Some(start.to_path_buf());
+    while let Some(d) = dir {
+        if d.join("nestpkg.nvpm").is_file() {
+            return Some(d);
+        }
+        dir = d.parent().map(Path::to_path_buf);
+    }
+    None
+}
+
+/// Directories holding each declared `path:` dependency of the manifest in
+/// `manifest_dir`.
+///
+/// The resolver's roots hold packages, so the containing directory is handed
+/// over: it finds `<root>/<pkg>/lib/…` by listing them. A malformed manifest
+/// contributes nothing (reporting it is the manifest language's job).
+fn path_dependency_roots(manifest_dir: &Path) -> Vec<PathBuf> {
     let Ok(text) = std::fs::read_to_string(manifest_dir.join("nestpkg.nvpm")) else {
         return Vec::new();
     };
     let Ok(manifest) = ::nestpkg::parse_manifest(&text) else {
-        // A malformed manifest is the manifest language's job to report,
-        // not this function's: returning no roots degrades to the old
-        // single-file behaviour instead of inventing errors.
         return Vec::new();
     };
-    let mut roots: Vec<std::path::PathBuf> = Vec::new();
+    let mut roots: Vec<PathBuf> = Vec::new();
     for dep in manifest
         .dependencies
         .iter()
@@ -1156,8 +1588,6 @@ fn package_roots_for(uri: &Uri) -> Vec<std::path::PathBuf> {
             continue;
         };
         let dir = manifest_dir.join(rel);
-        // The resolver's roots hold packages, so hand over the containing
-        // directory: it finds `<root>/<pkg>/lib/…` by listing them.
         if let Some(parent) = dir.parent() {
             let parent = parent.to_path_buf();
             if parent.is_dir() && !roots.contains(&parent) {
@@ -1166,6 +1596,27 @@ fn package_roots_for(uri: &Uri) -> Vec<std::path::PathBuf> {
         }
     }
     roots
+}
+
+/// Index symbol kind → LSP symbol kind (workspace symbols).
+fn index_symbol_kind(kind: noct_index::SymbolKind) -> SymbolKind {
+    use noct_index::SymbolKind as IndexKind;
+    match kind {
+        IndexKind::Function => SymbolKind::FUNCTION,
+        IndexKind::Task => SymbolKind::EVENT,
+        IndexKind::Struct => SymbolKind::STRUCT,
+        IndexKind::Field => SymbolKind::FIELD,
+        IndexKind::Enum => SymbolKind::ENUM,
+        IndexKind::Variant => SymbolKind::ENUM_MEMBER,
+        IndexKind::Trait => SymbolKind::INTERFACE,
+        IndexKind::Method => SymbolKind::METHOD,
+        IndexKind::Impl => SymbolKind::OBJECT,
+        IndexKind::Const => SymbolKind::CONSTANT,
+        IndexKind::Static => SymbolKind::VARIABLE,
+        IndexKind::Mod => SymbolKind::MODULE,
+        IndexKind::Import | IndexKind::ReExport => SymbolKind::MODULE,
+        IndexKind::Other => SymbolKind::OBJECT,
+    }
 }
 
 fn occurrences(text: &str, word: &str) -> Vec<Range> {
@@ -1686,6 +2137,52 @@ fn main() -> Result<()> {
     let result = server.run();
     io_threads.join().unwrap();
     result
+}
+
+#[cfg(test)]
+mod workspace_index_tests {
+    use super::*;
+
+    #[test]
+    fn initialization_options_default_when_absent_and_parse_when_present() {
+        let defaults = WorkspaceInitOptions::parse(None);
+        assert!(defaults.workspace_features);
+        assert_eq!(defaults.workspace_max_files, None);
+        assert!(defaults.workspace_exclude.is_empty());
+
+        let value = serde_json::json!({
+            "workspaceFeatures": false,
+            "workspaceMaxFiles": 42,
+            "workspaceExclude": ["dist", ".cache"]
+        });
+        let parsed = WorkspaceInitOptions::parse(Some(&value));
+        assert!(!parsed.workspace_features);
+        assert_eq!(parsed.workspace_max_files, Some(42));
+        assert_eq!(
+            parsed.workspace_exclude,
+            vec!["dist".to_string(), ".cache".to_string()]
+        );
+    }
+
+    #[test]
+    fn index_symbol_kinds_map_to_lsp_kinds() {
+        assert_eq!(
+            index_symbol_kind(noct_index::SymbolKind::Struct),
+            SymbolKind::STRUCT
+        );
+        assert_eq!(
+            index_symbol_kind(noct_index::SymbolKind::Variant),
+            SymbolKind::ENUM_MEMBER
+        );
+        assert_eq!(
+            index_symbol_kind(noct_index::SymbolKind::Trait),
+            SymbolKind::INTERFACE
+        );
+        assert_eq!(
+            index_symbol_kind(noct_index::SymbolKind::Import),
+            SymbolKind::MODULE
+        );
+    }
 }
 
 #[cfg(test)]
