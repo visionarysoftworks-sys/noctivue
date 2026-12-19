@@ -1,12 +1,31 @@
 //! Editing requests: references, rename, formatting (full/range/on-type),
 //! document highlight and code actions.
 //!
-//! Boundary: text-range operations on the open document. References and
-//! rename are deliberately same-file word matches for now (cross-file goes
-//! through the index in a later slice). `.nv` formatting is the real `noct-fmt`
-//! v2 AST printer (never partial: a refusal answers `null`); nestpkg files
-//! keep their canonical `serialize_*` formatting. Every position/range
-//! conversion goes through `text::LineIndex` (UTF-16).
+//! Boundary: text-range operations on the open document. `.nv` formatting is
+//! the real `noct-fmt` v2 AST printer (never partial: a refusal answers
+//! `null`); nestpkg files keep their canonical `serialize_*` formatting.
+//! Every position/range conversion goes through `text::LineIndex` (UTF-16).
+//!
+//! # References and rename
+//!
+//! When the workspace index is ready, the symbol at the cursor is resolved
+//! with `index.definition` and the files searched are the defining ones plus
+//! every file that transitively imports one - the same import closure the
+//! compiler links. Hits are whole-word occurrences of the word; occurrences
+//! inside comments and string/char literals are excluded by lexing the file
+//! with `compiler::lexer` and dropping tokens whose span covers the hit
+//! (best effort: interpolation expressions are still searched, and a file
+//! that fails to lex cleanly keeps only its word boundaries as a filter).
+//! `includeDeclaration` (references) controls whether the declaration
+//! occurrence is reported; rename always renames the declaration too.
+//!
+//! Fallbacks, stated rather than hidden:
+//! - Index not ready: references keep the same-document word scan.
+//! - Index not ready and rename: a local-scope binding (`let`, parameter,
+//!   for/match binding) is renamed in-document - it cannot escape the file -
+//!   and anything else is refused with `null` (a cross-file symbol renamed
+//!   in one file would be wrong). The reason is logged to the Output panel.
+//! - `prepareRename` validates that the cursor is on a word.
 //!
 //! # Range formatting
 //!
@@ -43,9 +62,12 @@
 
 use std::collections::HashMap;
 
+use compiler::analysis::{find_definition_at, DefinitionKind};
+use compiler::diagnostics::Span;
 use lsp_server::Request;
 use lsp_types::*;
 
+use crate::convert::{line_position, uri_to_fs_path};
 use crate::nestpkg;
 use crate::server::log_message;
 use crate::text::LineIndex;
@@ -62,17 +84,52 @@ impl RequestContext {
         };
         let uri = params.text_document_position.text_document.uri;
         let position = params.text_document_position.position;
-        let result = self
-            .text_at(&uri)
-            .map(|text| {
-                let word = word_at(&text, position);
-                occurrences(&text, &word)
-                    .into_iter()
-                    .map(|range| Location::new(uri.clone(), range))
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
+        let include_declaration = params.context.include_declaration;
+        let result = match self.text_at(&uri) {
+            Some(text) => self.reference_locations(&uri, &text, position, include_declaration),
+            None => Vec::new(),
+        };
         self.send_value(req.id, result);
+    }
+
+    /// Index-backed references; same-document when the index is not ready.
+    fn reference_locations(
+        &self,
+        uri: &Uri,
+        text: &str,
+        position: Position,
+        include_declaration: bool,
+    ) -> Vec<Location> {
+        let word = word_at(text, position);
+        if word.is_empty() {
+            return Vec::new();
+        }
+        if let Some(from) = uri_to_fs_path(uri.as_str()) {
+            if let Some(scope) = self.index_reference_scope(&word, &from) {
+                if !scope.files.is_empty() {
+                    let mut locations = Vec::new();
+                    for path in &scope.files {
+                        let Some((target_uri, source)) = self.target_source(path) else {
+                            continue;
+                        };
+                        let excluded = if include_declaration {
+                            Vec::new()
+                        } else {
+                            declaration_spans(&scope.definitions, path, &source)
+                        };
+                        for range in reference_ranges(&source, &word, &excluded) {
+                            locations.push(Location::new(target_uri.clone(), range));
+                        }
+                    }
+                    return locations;
+                }
+            }
+        }
+        // Same-document fallback (index not ready, or no declaration known).
+        occurrences(text, &word)
+            .into_iter()
+            .map(|range| Location::new(uri.clone(), range))
+            .collect()
     }
 
     pub(crate) fn handle_rename(&mut self, req: Request) {
@@ -84,21 +141,106 @@ impl RequestContext {
             }
         };
         let uri = params.text_document_position.text_document.uri;
-        let result = self.text_at(&uri).map(|text| {
-            let old = word_at(&text, params.text_document_position.position);
-            let edits = occurrences(&text, &old)
-                .into_iter()
-                .map(|range| TextEdit {
-                    range,
-                    new_text: params.new_name.clone(),
-                })
-                .collect();
-            WorkspaceEdit {
-                changes: Some(HashMap::from([(uri.clone(), edits)])),
-                ..Default::default()
+        let position = params.text_document_position.position;
+        let result = self.rename_workspace_edit(&uri, position, &params.new_name);
+        self.send_value(req.id, result);
+    }
+
+    pub(crate) fn handle_prepare_rename(&mut self, req: Request) {
+        let params: TextDocumentPositionParams = match serde_json::from_value(req.params) {
+            Ok(params) => params,
+            Err(error) => {
+                self.send_error(req.id, format!("Invalid prepareRename params: {error}"));
+                return;
             }
+        };
+        let uri = params.text_document.uri;
+        let result = self.text_at(&uri).and_then(|text| {
+            let (word, start, end) = word_span_at(&text, params.position)?;
+            if word.is_empty() {
+                return None;
+            }
+            Some(PrepareRenameResponse::Range(
+                LineIndex::new(&text).byte_range_to_range(&text, start, end),
+            ))
         });
         self.send_value(req.id, result);
+    }
+
+    /// Cross-file rename from the reference set, or an in-document rename
+    /// when the name is a local binding. `None` (with a logged reason) when
+    /// neither can be guaranteed.
+    // `WorkspaceEdit.changes` is keyed by `Uri`, whose protocol type has
+    // interior mutability; the map never mutates a key in place.
+    #[allow(clippy::mutable_key_type)]
+    fn rename_workspace_edit(
+        &self,
+        uri: &Uri,
+        position: Position,
+        new_name: &str,
+    ) -> Option<WorkspaceEdit> {
+        let text = self.text_at(uri)?;
+        let word = word_at(&text, position);
+        if word.is_empty() {
+            return None;
+        }
+        // A local-scope binding cannot be referenced from another file: the
+        // same-document rename is exact, and it must not be widened by a
+        // same-named top-level symbol the index would report.
+        if let Some(analysis) = self.cached_analysis(uri) {
+            if let Some(definition) = find_definition_at(
+                &analysis.resolved,
+                &analysis.typed,
+                &analysis.source,
+                line_position(position),
+            ) {
+                if matches!(
+                    definition.kind,
+                    DefinitionKind::Local
+                        | DefinitionKind::Param
+                        | DefinitionKind::ForBinding
+                        | DefinitionKind::PatternBinding
+                ) {
+                    return Some(single_file_edit(uri, &text, &word, new_name));
+                }
+            }
+        }
+        if let Some(from) = uri_to_fs_path(uri.as_str()) {
+            if let Some(scope) = self.index_reference_scope(&word, &from) {
+                if !scope.files.is_empty() {
+                    let mut changes: HashMap<Uri, Vec<TextEdit>> = HashMap::new();
+                    for path in &scope.files {
+                        let Some((target_uri, source)) = self.target_source(path) else {
+                            continue;
+                        };
+                        let edits: Vec<TextEdit> = reference_ranges(&source, &word, &[])
+                            .into_iter()
+                            .map(|range| TextEdit {
+                                range,
+                                new_text: new_name.to_string(),
+                            })
+                            .collect();
+                        if !edits.is_empty() {
+                            changes.entry(target_uri).or_default().extend(edits);
+                        }
+                    }
+                    if !changes.is_empty() {
+                        return Some(WorkspaceEdit {
+                            changes: Some(changes),
+                            ..Default::default()
+                        });
+                    }
+                }
+            }
+        }
+        log_message(
+            &self.sender,
+            2,
+            format!(
+                "rename refused for `{word}`: workspace index not ready and the symbol is not file-local"
+            ),
+        );
+        None
     }
 
     pub(crate) fn handle_formatting(&mut self, req: Request) {
@@ -256,17 +398,15 @@ impl RequestContext {
     }
 }
 
-/// Word (ASCII identifier run) under an LSP position.
+/// Word (ASCII identifier run) under an LSP position, with its byte span.
 ///
 /// The position is UTF-16 based, so it must be converted to a byte offset
 /// first: treating `position.character` as a byte index panics on lines
 /// with non-ASCII text before the cursor (e.g. `café`). A position past
-/// the last line yields an empty word.
-fn word_at(text: &str, position: Position) -> String {
+/// the last line yields `None`.
+fn word_span_at(text: &str, position: Position) -> Option<(String, usize, usize)> {
     let index = LineIndex::new(text);
-    let Some(byte) = index.position_to_byte(text, position) else {
-        return String::new();
-    };
+    let byte = index.position_to_byte(text, position)?;
     let bytes = text.as_bytes();
     let mut start = byte;
     let mut end = byte;
@@ -276,7 +416,110 @@ fn word_at(text: &str, position: Position) -> String {
     while end < bytes.len() && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_') {
         end += 1;
     }
-    text.get(start..end).unwrap_or("").to_string()
+    Some((text.get(start..end).unwrap_or("").to_string(), start, end))
+}
+
+fn word_at(text: &str, position: Position) -> String {
+    word_span_at(text, position)
+        .map(|(word, _, _)| word)
+        .unwrap_or_default()
+}
+
+/// Whole-word occurrences of `word` as byte spans.
+fn occurrence_spans(text: &str, word: &str) -> Vec<(usize, usize)> {
+    if word.is_empty() {
+        return Vec::new();
+    }
+    text.match_indices(word)
+        .filter(|(offset, _)| {
+            let before = text[..*offset].chars().next_back();
+            let after = text[*offset + word.len()..].chars().next();
+            before.is_none_or(|c| !c.is_alphanumeric() && c != '_')
+                && after.is_none_or(|c| !c.is_alphanumeric() && c != '_')
+        })
+        .map(|(offset, found)| (offset, offset + found.len()))
+        .collect()
+}
+
+/// Spans of comments and string/char literal tokens (see the module docs:
+/// best-effort exclusion).
+fn ignored_spans(text: &str) -> Vec<Span> {
+    use compiler::lexer::Token;
+    let mut sink = compiler::diagnostics::DiagnosticSink::new();
+    let tokens = compiler::lexer::lex(text, &mut sink);
+    tokens
+        .into_iter()
+        .filter(|token| {
+            matches!(
+                token.node,
+                Token::LineComment(_)
+                    | Token::BlockComment(_)
+                    | Token::DocComment(_)
+                    | Token::ModDocComment(_)
+                    | Token::StringLit(_)
+                    | Token::CharLit(_)
+                    | Token::InterpStart(_)
+                    | Token::InterpMiddle(_)
+                    | Token::InterpEnd(_)
+            )
+        })
+        .map(|token| token.span)
+        .collect()
+}
+
+/// Whole-word ranges of `word`, excluding hits inside comments/strings and
+/// inside `excluded` (declaration name spans).
+fn reference_ranges(text: &str, word: &str, excluded: &[Span]) -> Vec<Range> {
+    let mut ignored = ignored_spans(text);
+    ignored.extend_from_slice(excluded);
+    occurrence_spans(text, word)
+        .into_iter()
+        .filter(|(start, _)| {
+            !ignored
+                .iter()
+                .any(|span| span.start <= *start && *start < span.end)
+        })
+        .map(|(start, end)| Range::new(position_at(text, start), position_at(text, end)))
+        .collect()
+}
+
+/// Declaration occurrences of the resolved symbols in `path`: the whole-word
+/// occurrence of the symbol's name inside its declaration span.
+fn declaration_spans(
+    definitions: &[noct_index::Symbol],
+    path: &std::path::Path,
+    text: &str,
+) -> Vec<Span> {
+    definitions
+        .iter()
+        .filter(|symbol| symbol.path == path)
+        .filter(|symbol| {
+            !symbol.name.is_empty() && symbol.name.chars().all(|c| c.is_alphanumeric() || c == '_')
+        })
+        .map(|symbol| compiler::analysis::name_span_in(text, &symbol.span, &symbol.name))
+        .collect()
+}
+
+/// The same-document rename edit for a local binding.
+fn single_file_edit(uri: &Uri, text: &str, word: &str, new_name: &str) -> WorkspaceEdit {
+    let edits = occurrences(text, word)
+        .into_iter()
+        .map(|range| TextEdit {
+            range,
+            new_text: new_name.to_string(),
+        })
+        .collect();
+    WorkspaceEdit {
+        changes: Some(HashMap::from([(uri.clone(), edits)])),
+        ..Default::default()
+    }
+}
+
+fn occurrences(text: &str, word: &str) -> Vec<Range> {
+    occurrence_spans(text, word)
+        .into_iter()
+        .map(|(start, end)| Range::new(position_at(text, start), position_at(text, end)))
+        .collect()
 }
 
 /// Byte offset → LSP position (UTF-16 code units, not bytes/chars).
@@ -421,26 +664,6 @@ fn on_type_edits(text: &str, position: Position, ch: &str) -> Option<Vec<TextEdi
         ),
         new_text: desired,
     }])
-}
-
-fn occurrences(text: &str, word: &str) -> Vec<Range> {
-    if word.is_empty() {
-        return Vec::new();
-    }
-    text.match_indices(word)
-        .filter(|(offset, _)| {
-            let before = text[..*offset].chars().next_back();
-            let after = text[*offset + word.len()..].chars().next();
-            before.map_or(true, |c| !c.is_alphanumeric() && c != '_')
-                && after.map_or(true, |c| !c.is_alphanumeric() && c != '_')
-        })
-        .map(|(offset, found)| {
-            Range::new(
-                position_at(text, offset),
-                position_at(text, offset + found.len()),
-            )
-        })
-        .collect()
 }
 
 #[cfg(test)]

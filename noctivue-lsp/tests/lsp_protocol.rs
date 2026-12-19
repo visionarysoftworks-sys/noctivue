@@ -506,6 +506,11 @@ fn every_advertised_capability_answers_over_stdio() {
             serde_json::json!({ "textDocument": td, "position": pos, "newName": "add2" }),
         ),
         (
+            "renameProvider",
+            "textDocument/prepareRename",
+            serde_json::json!({ "textDocument": td, "position": pos }),
+        ),
+        (
             "documentSymbolProvider",
             "textDocument/documentSymbol",
             serde_json::json!({ "textDocument": td }),
@@ -905,6 +910,307 @@ fn watched_file_delete_removes_symbols_from_index() {
         id += 1;
         std::thread::sleep(Duration::from_millis(25));
     }
+    let _ = child.kill();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// ── Context-sensitive features over the index ──────────────────────────────
+
+/// Two-package workspace for the context-sensitive tests: `mathkit` declares
+/// a struct, an enum, a trait and functions; `app` imports it while its OWN
+/// manifest declares nothing, so only the workspace index can see across the
+/// package boundary (same shape as `indexed_workspace`).
+fn feature_workspace(label: &str, app_source: &str) -> PathBuf {
+    let base =
+        std::env::temp_dir().join(format!("noct-lsp-feature-{label}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(base.join("libs").join("mathkit").join("lib")).expect("mathkit dir");
+    std::fs::create_dir_all(base.join("apps").join("app").join("lib")).expect("app dir");
+    std::fs::write(
+        base.join("nestpkg.nvpm"),
+        "package:\n    name: ws_root\n    version: 0.0.1\n\ndependencies:\n    mathkit:\n        version: =0.0.1\n        path: libs/mathkit\n    app:\n        version: =0.0.1\n        path: apps/app\n",
+    )
+    .expect("root manifest");
+    std::fs::write(
+        base.join("libs").join("mathkit").join("nestpkg.nvpm"),
+        "package:\n    name: mathkit\n    version: 0.0.1\n",
+    )
+    .expect("mathkit manifest");
+    std::fs::write(
+        base.join("apps").join("app").join("nestpkg.nvpm"),
+        "package:\n    name: app\n    version: 0.0.1\n",
+    )
+    .expect("app manifest");
+    std::fs::write(
+        base.join("libs")
+            .join("mathkit")
+            .join("lib")
+            .join("main.nv"),
+        concat!(
+            "export struct Point:\n",
+            "    x: Int\n",
+            "    y: Int\n",
+            "\n",
+            "export enum Shape:\n",
+            "    Circle(Int)\n",
+            "    Square(Int, Int)\n",
+            "\n",
+            "export trait Area:\n",
+            "    area(self) -> Int\n",
+            "\n",
+            "export fn combine(first: Int, second: Int) -> Int:\n",
+            "    first + second\n",
+            "\n",
+            "export fn double(value: Int) -> Int:\n",
+            "    value * 2\n",
+        ),
+    )
+    .expect("mathkit main");
+    std::fs::write(app_main_path(&base), app_source).expect("app main");
+    base
+}
+
+fn app_main_path(base: &Path) -> PathBuf {
+    base.join("apps").join("app").join("lib").join("main.nv")
+}
+
+/// (line, UTF-16 character) of the start of `needle` in `text`.
+fn position_of(text: &str, needle: &str) -> (u32, u32) {
+    let offset = text.find(needle).expect("needle in text");
+    let before = &text[..offset];
+    let line = before.matches('\n').count() as u32;
+    let line_start = before.rfind('\n').map(|i| i + 1).unwrap_or(0);
+    let character = before[line_start..].encode_utf16().count() as u32;
+    (line, character)
+}
+
+/// One request/response round trip, returning the result.
+fn request_result(
+    conn: &mut Conn,
+    id: u64,
+    method: &str,
+    params: serde_json::Value,
+) -> serde_json::Value {
+    conn.send(
+        &serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": method,
+            "params": params
+        })
+        .to_string(),
+    );
+    conn.recv_response(id)
+        .get("result")
+        .cloned()
+        .unwrap_or(serde_json::Value::Null)
+}
+
+#[test]
+fn completion_after_member_access_lists_struct_fields() {
+    let app = "import mathkit\n\nmain():\n    let p: Point = Point { x: 1, y: 2 }\n    p.\n";
+    let base = feature_workspace("completion", app);
+    let (mut child, mut conn) = spawn_server();
+    initialize_workspace(&mut conn, &base);
+    // The struct lives in another package: wait until the index holds it.
+    poll_workspace_symbol(&mut conn, "Poin", |result| result_mentions(result, "Point"));
+    let uri = file_uri(&app_main_path(&base));
+    open_document(&mut conn, &uri, app, 1);
+    let (line, character) = position_of(app, "p.\n");
+    let result = request_result(
+        &mut conn,
+        2,
+        "textDocument/completion",
+        serde_json::json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": line, "character": character + 2 }
+        }),
+    );
+    let text = serde_json::to_string(&result).unwrap_or_default();
+    for field in ["\"label\":\"x\"", "\"label\":\"y\""] {
+        assert!(
+            text.contains(field),
+            "member completion missing {field}: {text}"
+        );
+    }
+    let _ = child.kill();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn import_path_completion_lists_indexed_packages() {
+    let app = "import \n\nmain():\n    print(\"hi\")\n";
+    let base = feature_workspace("imports", app);
+    let (mut child, mut conn) = spawn_server();
+    initialize_workspace(&mut conn, &base);
+    poll_workspace_symbol(&mut conn, "doub", |result| {
+        result_mentions(result, "double")
+    });
+    let uri = file_uri(&app_main_path(&base));
+    open_document(&mut conn, &uri, app, 1);
+    let result = request_result(
+        &mut conn,
+        8,
+        "textDocument/completion",
+        serde_json::json!({
+            "textDocument": { "uri": uri },
+            // Right after `import `.
+            "position": { "line": 0, "character": 7 }
+        }),
+    );
+    let text = serde_json::to_string(&result).unwrap_or_default();
+    assert!(
+        text.contains("mathkit"),
+        "import completion missing the indexed package: {text}"
+    );
+    let _ = child.kill();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn signature_help_resolves_a_cross_file_call_and_active_parameter() {
+    let app = "import mathkit\n\nmain():\n    let n: Int = combine(1, 2)\n    print(\"{n}\")\n";
+    let base = feature_workspace("signature", app);
+    let (mut child, mut conn) = spawn_server();
+    initialize_workspace(&mut conn, &base);
+    poll_workspace_symbol(&mut conn, "comb", |result| {
+        result_mentions(result, "combine")
+    });
+    let uri = file_uri(&app_main_path(&base));
+    open_document(&mut conn, &uri, app, 1);
+    let (line, character) = position_of(app, "combine(1,");
+    let result = request_result(
+        &mut conn,
+        3,
+        "textDocument/signatureHelp",
+        serde_json::json!({
+            "textDocument": { "uri": uri },
+            // Right after the comma: the second parameter is active.
+            "position": { "line": line, "character": character + "combine(1,".len() as u32 }
+        }),
+    );
+    assert_eq!(
+        result.pointer("/signatures/0/label"),
+        Some(&serde_json::json!(
+            "combine(first: Int, second: Int) -> Int"
+        )),
+        "signature label: {result}"
+    );
+    assert_eq!(
+        result.get("activeParameter"),
+        Some(&serde_json::json!(1)),
+        "active parameter: {result}"
+    );
+    let _ = child.kill();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn references_on_imported_symbol_span_both_files() {
+    let app = "import mathkit\n\nmain():\n    let n: Int = double(2)\n    print(\"{n}\")\n";
+    let base = feature_workspace("references", app);
+    let (mut child, mut conn) = spawn_server();
+    initialize_workspace(&mut conn, &base);
+    poll_workspace_symbol(&mut conn, "doub", |result| {
+        result_mentions(result, "double")
+    });
+    let uri = file_uri(&app_main_path(&base));
+    open_document(&mut conn, &uri, app, 1);
+    let (line, character) = position_of(app, "double");
+    let references = |conn: &mut Conn, id: u64, include_declaration: bool| {
+        request_result(
+            conn,
+            id,
+            "textDocument/references",
+            serde_json::json!({
+                "textDocument": { "uri": uri },
+                "position": { "line": line, "character": character },
+                "context": { "includeDeclaration": include_declaration }
+            }),
+        )
+    };
+    let result = references(&mut conn, 4, true);
+    let locations = result.as_array().cloned().unwrap_or_default();
+    assert_eq!(
+        locations.len(),
+        2,
+        "expected declaration + use, got: {result}"
+    );
+    let uris: Vec<String> = locations
+        .iter()
+        .filter_map(|location| {
+            location
+                .get("uri")
+                .and_then(|u| u.as_str())
+                .map(str::to_string)
+        })
+        .collect();
+    assert!(
+        uris.iter().any(|u| u.contains("mathkit")),
+        "declaration file missing: {result}"
+    );
+    assert!(
+        uris.iter().any(|u| u.contains("apps")),
+        "importing file missing: {result}"
+    );
+    // Without the declaration only the importing file remains.
+    let result = references(&mut conn, 5, false);
+    let text = serde_json::to_string(&result).unwrap_or_default();
+    assert!(
+        !text.contains("mathkit"),
+        "declaration reported despite includeDeclaration=false: {text}"
+    );
+    assert!(text.contains("apps"), "use lost: {text}");
+    let _ = child.kill();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn rename_of_imported_symbol_touches_both_files() {
+    let app = "import mathkit\n\nmain():\n    let n: Int = double(2)\n    print(\"{n}\")\n";
+    let base = feature_workspace("rename", app);
+    let (mut child, mut conn) = spawn_server();
+    initialize_workspace(&mut conn, &base);
+    poll_workspace_symbol(&mut conn, "doub", |result| {
+        result_mentions(result, "double")
+    });
+    let uri = file_uri(&app_main_path(&base));
+    open_document(&mut conn, &uri, app, 1);
+    let (line, character) = position_of(app, "double");
+    let position = serde_json::json!({ "line": line, "character": character });
+    let prepared = request_result(
+        &mut conn,
+        6,
+        "textDocument/prepareRename",
+        serde_json::json!({ "textDocument": { "uri": uri }, "position": position }),
+    );
+    assert!(
+        prepared.get("start").is_some() && prepared.get("end").is_some(),
+        "prepareRename did not validate the word: {prepared}"
+    );
+    let result = request_result(
+        &mut conn,
+        7,
+        "textDocument/rename",
+        serde_json::json!({
+            "textDocument": { "uri": uri },
+            "position": position,
+            "newName": "twice"
+        }),
+    );
+    let changes = result
+        .get("changes")
+        .cloned()
+        .unwrap_or(serde_json::Value::Null);
+    let text = serde_json::to_string(&changes).unwrap_or_default();
+    assert!(
+        text.contains("mathkit") && text.contains("apps"),
+        "rename did not touch both files: {text}"
+    );
+    assert!(
+        text.matches("\"newText\":\"twice\"").count() >= 2,
+        "rename edits missing: {text}"
+    );
     let _ = child.kill();
     let _ = std::fs::remove_dir_all(&base);
 }

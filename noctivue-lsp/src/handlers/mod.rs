@@ -6,6 +6,7 @@
 //! `documents`, workspace state in `workspace`, and protocol value conversion
 //! in `convert`.
 
+pub(crate) mod ast_util;
 pub(crate) mod completion;
 pub(crate) mod diagnostics;
 pub(crate) mod editing;

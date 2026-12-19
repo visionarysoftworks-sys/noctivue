@@ -219,6 +219,32 @@ impl Shared {
         lock(&self.workspace).index_definitions(name, from)
     }
 
+    /// Members reachable through `type_name` from the index (`None` while a
+    /// build runs).
+    pub(crate) fn index_members_for_type(
+        &self,
+        type_name: &str,
+    ) -> Option<Vec<noct_index::Symbol>> {
+        lock(&self.workspace).index_members_for_type(type_name)
+    }
+
+    /// Indexed files as `(path, package root)` (`None` while a build runs).
+    pub(crate) fn index_file_paths(
+        &self,
+    ) -> Option<Vec<(std::path::PathBuf, Option<std::path::PathBuf>)>> {
+        lock(&self.workspace).index_file_paths()
+    }
+
+    /// Reference/rename file scope for `name` from `from` (`None` while a
+    /// build runs).
+    pub(crate) fn index_reference_scope(
+        &self,
+        name: &str,
+        from: &Path,
+    ) -> Option<workspace::ReferenceScope> {
+        lock(&self.workspace).index_reference_scope(name, from)
+    }
+
     pub(crate) fn workspace_diagnostics_enabled(&self) -> bool {
         lock(&self.workspace).workspace_diagnostics_enabled()
     }
@@ -263,6 +289,7 @@ impl RequestContext {
                 | "textDocument/completion"
                 | "textDocument/references"
                 | "textDocument/rename"
+                | "textDocument/prepareRename"
                 | "textDocument/documentSymbol"
                 | "textDocument/documentHighlight"
                 | "textDocument/foldingRange"
@@ -307,6 +334,7 @@ impl RequestContext {
             "textDocument/completion" => self.handle_completion(req),
             "textDocument/references" => self.handle_references(req),
             "textDocument/rename" => self.handle_rename(req),
+            "textDocument/prepareRename" => self.handle_prepare_rename(req),
             "textDocument/documentSymbol" => self.handle_document_symbols(req),
             "textDocument/documentHighlight" => self.handle_document_highlight(req),
             "textDocument/foldingRange" => self.handle_folding_ranges(req),
@@ -461,6 +489,27 @@ impl RequestContext {
         from: &Path,
     ) -> Option<Vec<noct_index::Symbol>> {
         self.shared.index_definitions(name, from)
+    }
+
+    pub(crate) fn index_members_for_type(
+        &self,
+        type_name: &str,
+    ) -> Option<Vec<noct_index::Symbol>> {
+        self.shared.index_members_for_type(type_name)
+    }
+
+    pub(crate) fn index_file_paths(
+        &self,
+    ) -> Option<Vec<(std::path::PathBuf, Option<std::path::PathBuf>)>> {
+        self.shared.index_file_paths()
+    }
+
+    pub(crate) fn index_reference_scope(
+        &self,
+        name: &str,
+        from: &Path,
+    ) -> Option<workspace::ReferenceScope> {
+        self.shared.index_reference_scope(name, from)
     }
 
     pub(crate) fn workspace_diagnostics_enabled(&self) -> bool {

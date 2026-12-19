@@ -38,6 +38,15 @@ struct IndexSlot {
     index: Option<noct_index::Index>,
 }
 
+/// What a cross-file reference / rename search needs from the index, copied
+/// out so the workspace lock is released before any file is read.
+pub(crate) struct ReferenceScope {
+    /// Symbols declaring the name (deterministic order, same file first).
+    pub(crate) definitions: Vec<noct_index::Symbol>,
+    /// Defining files plus every file that transitively imports one.
+    pub(crate) files: Vec<PathBuf>,
+}
+
 /// Subset of the client's settings object this server reads.
 ///
 /// The VS Code extension sends `workspaceFeatures`, `workspaceDiagnostics`,
@@ -432,6 +441,89 @@ impl Workspace {
         let guard = self.index.try_lock().ok()?;
         let index = guard.index.as_ref()?;
         Some(index.definition(name, from).into_iter().cloned().collect())
+    }
+
+    /// Members reachable through `type_name`, or `None` while the index is
+    /// not ready: the type's own members (struct fields, enum variants,
+    /// impl methods, trait members) plus the members of every trait it
+    /// implements (`impl Trait for Type`).
+    pub(crate) fn index_members_for_type(
+        &self,
+        type_name: &str,
+    ) -> Option<Vec<noct_index::Symbol>> {
+        let guard = self.index.try_lock().ok()?;
+        let index = guard.index.as_ref()?;
+        let mut members: Vec<noct_index::Symbol> =
+            index.members(type_name).into_iter().cloned().collect();
+        for symbol in index.symbols("impl ") {
+            let Some(rest) = symbol.name.strip_prefix("impl ") else {
+                continue;
+            };
+            let Some((trait_name, target)) = rest.split_once(" for ") else {
+                continue;
+            };
+            if target.trim() != type_name {
+                continue;
+            }
+            members.extend(index.members(trait_name).into_iter().cloned());
+        }
+        members.sort_by(|a, b| {
+            a.name
+                .cmp(&b.name)
+                .then(a.kind.cmp(&b.kind))
+                .then(a.container.cmp(&b.container))
+                .then(a.span.start.cmp(&b.span.start))
+        });
+        members.dedup_by(|a, b| {
+            a.name == b.name && a.kind == b.kind && a.container == b.container && a.span == b.span
+        });
+        Some(members)
+    }
+
+    /// Every indexed file as `(path, package root)`, or `None` while the
+    /// index is not ready. Import-path completion derives module paths from
+    /// these (bounded: only files the index actually holds).
+    pub(crate) fn index_file_paths(&self) -> Option<Vec<(PathBuf, Option<PathBuf>)>> {
+        let guard = self.index.try_lock().ok()?;
+        let index = guard.index.as_ref()?;
+        Some(
+            index
+                .files()
+                .into_iter()
+                .map(|file| (file.path.clone(), file.package_root.clone()))
+                .collect(),
+        )
+    }
+
+    /// Files relevant to references/rename of `name` from `from`: the files
+    /// that declare it plus every file that transitively imports one of
+    /// them (`None` while the index is not ready). Empty `files` means the
+    /// index knows no declaration - callers keep their same-document
+    /// fallback.
+    pub(crate) fn index_reference_scope(&self, name: &str, from: &Path) -> Option<ReferenceScope> {
+        let guard = self.index.try_lock().ok()?;
+        let index = guard.index.as_ref()?;
+        let definitions: Vec<noct_index::Symbol> =
+            index.definition(name, from).into_iter().cloned().collect();
+        let mut files: std::collections::BTreeSet<PathBuf> = std::collections::BTreeSet::new();
+        let mut frontier: Vec<PathBuf> = Vec::new();
+        for definition in &definitions {
+            if files.insert(definition.path.clone()) {
+                frontier.push(definition.path.clone());
+            }
+        }
+        while let Some(path) = frontier.pop() {
+            for importer in index.importers(&path) {
+                let importer = importer.to_path_buf();
+                if files.insert(importer.clone()) {
+                    frontier.push(importer);
+                }
+            }
+        }
+        Some(ReferenceScope {
+            definitions,
+            files: files.into_iter().collect(),
+        })
     }
 }
 

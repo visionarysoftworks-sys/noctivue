@@ -690,11 +690,22 @@ fn server_capabilities() -> ServerCapabilities {
         implementation_provider: Some(ImplementationProviderCapability::Simple(true)),
         completion_provider: Some(CompletionOptions {
             resolve_provider: Some(false),
-            trigger_characters: Some(vec![".".to_string(), ":".to_string(), "(".to_string()]),
+            trigger_characters: Some(vec![
+                ".".to_string(),
+                ":".to_string(),
+                "(".to_string(),
+                "@".to_string(),
+                "/".to_string(),
+            ]),
             ..Default::default()
         }),
         references_provider: Some(OneOf::Left(true)),
-        rename_provider: Some(OneOf::Left(true)),
+        // `prepareRename` validates the word under the cursor before the
+        // client asks for the edit (see `handlers::editing`).
+        rename_provider: Some(OneOf::Right(RenameOptions {
+            prepare_provider: Some(true),
+            work_done_progress_options: Default::default(),
+        })),
         document_symbol_provider: Some(OneOf::Left(true)),
         workspace_symbol_provider: Some(OneOf::Left(true)),
         document_formatting_provider: Some(OneOf::Left(true)),
