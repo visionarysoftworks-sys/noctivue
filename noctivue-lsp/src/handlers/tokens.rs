@@ -1,9 +1,20 @@
-//! Semantic-token requests (full and range).
+//! Semantic-token requests (full, delta and range).
 //!
 //! Boundary: lexes the document with the real compiler frontend and encodes
 //! the tokens in the LSP delta format. Every column/length is UTF-16 code
 //! units via `text::LineIndex`; token kinds come from the compiler lexer, so
 //! highlighting cannot drift from the language.
+//!
+//! # Delta
+//!
+//! `textDocument/semanticTokens/full` answers carry a `resultId` naming that
+//! exact token array (document version + content hash). The last array per
+//! document is cached in [`Shared`]; `…/full/delta` diffs the current array
+//! against the cached one when `previousResultId` matches it (prefix/suffix
+//! trim → one `SemanticTokensEdit`, offsets in the flattened 5-u32-per-token
+//! stream) and answers a full result otherwise. Ids are per-document (the
+//! cache is keyed by URI) and version-aware (a stale id never matches text
+//! from another version).
 
 use lsp_server::Request;
 use lsp_types::*;
@@ -24,19 +35,72 @@ impl RequestContext {
         let uri = params.text_document.uri;
         // nestpkg coloring comes from the TextMate grammar; the `.nv`
         // lexer would mis-tokenize manifest text, so return empty.
-        let data = self
-            .text_at(&uri)
-            .map(|text| {
-                if nestpkg::is_nestpkg_uri(&uri) {
-                    return Vec::new();
-                }
-                semantic_tokens(&text)
-            })
-            .unwrap_or_default();
+        if nestpkg::is_nestpkg_uri(&uri) {
+            self.send_value(req.id, empty_tokens());
+            return;
+        }
+        let Some(snapshot) = self.document_snapshot(&uri) else {
+            self.send_value(req.id, empty_tokens());
+            return;
+        };
+        let data = semantic_tokens(&snapshot.text);
+        let result_id = result_id_for(snapshot.version, &data);
+        // This array becomes the base of the next delta request.
+        self.shared
+            .store_semantic_tokens(uri, result_id.clone(), data.clone());
         let result = SemanticTokensResult::Tokens(SemanticTokens {
-            result_id: None,
+            result_id: Some(result_id),
             data,
         });
+        self.send_value(req.id, result);
+    }
+
+    pub(crate) fn handle_semantic_tokens_delta(&mut self, req: Request) {
+        let params: SemanticTokensDeltaParams = match serde_json::from_value(req.params) {
+            Ok(params) => params,
+            Err(error) => {
+                self.send_error(
+                    req.id,
+                    format!("Invalid semantic token delta params: {error}"),
+                );
+                return;
+            }
+        };
+        let uri = params.text_document.uri;
+        let previous_result_id = params.previous_result_id;
+        if nestpkg::is_nestpkg_uri(&uri) {
+            self.send_value(
+                req.id,
+                SemanticTokensFullDeltaResult::Tokens(empty_semantic_tokens()),
+            );
+            return;
+        }
+        let Some(snapshot) = self.document_snapshot(&uri) else {
+            self.send_value(
+                req.id,
+                SemanticTokensFullDeltaResult::Tokens(empty_semantic_tokens()),
+            );
+            return;
+        };
+        let data = semantic_tokens(&snapshot.text);
+        let result_id = result_id_for(snapshot.version, &data);
+        // Read the base BEFORE replacing the cache with this result.
+        let previous = self
+            .shared
+            .cached_semantic_tokens(&uri, &previous_result_id);
+        self.shared
+            .store_semantic_tokens(uri, result_id.clone(), data.clone());
+        let result = match previous {
+            Some(previous) => SemanticTokensFullDeltaResult::TokensDelta(SemanticTokensDelta {
+                result_id: Some(result_id),
+                edits: delta_edits(&previous, &data),
+            }),
+            // Unknown/stale base: a full result is always a valid answer.
+            None => SemanticTokensFullDeltaResult::Tokens(SemanticTokens {
+                result_id: Some(result_id),
+                data,
+            }),
+        };
         self.send_value(req.id, result);
     }
 
@@ -273,6 +337,72 @@ fn encode_tokens(absolute: &[AbsoluteToken]) -> Vec<SemanticToken> {
 
 fn semantic_tokens(text: &str) -> Vec<SemanticToken> {
     encode_tokens(&absolute_tokens(text))
+}
+
+fn empty_semantic_tokens() -> SemanticTokens {
+    SemanticTokens {
+        result_id: None,
+        data: Vec::new(),
+    }
+}
+
+fn empty_tokens() -> SemanticTokensResult {
+    SemanticTokensResult::Tokens(empty_semantic_tokens())
+}
+
+/// Result id naming one exact token array: the document version it was
+/// computed from plus an FNV-1a hash of the encoded fields. Per-document by
+/// construction (the cache is keyed by URI) and version-aware (a stale id
+/// from another version hashes differently or carries another version).
+fn result_id_for(version: i32, data: &[SemanticToken]) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for token in data {
+        for value in [
+            token.delta_line,
+            token.delta_start,
+            token.length,
+            token.token_type,
+            token.token_modifiers_bitset,
+        ] {
+            for byte in value.to_le_bytes() {
+                hash ^= u64::from(byte);
+                hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        }
+    }
+    format!("v{version}-{hash:016x}")
+}
+
+/// One prefix/suffix edit turning `previous` into `current`. Offsets are in
+/// the flattened stream (5 u32 per token), as the protocol requires.
+fn delta_edits(previous: &[SemanticToken], current: &[SemanticToken]) -> Vec<SemanticTokensEdit> {
+    let prefix = previous
+        .iter()
+        .zip(current.iter())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let max_suffix = previous.len().min(current.len()).saturating_sub(prefix);
+    let suffix = previous
+        .iter()
+        .rev()
+        .zip(current.iter().rev())
+        .take(max_suffix)
+        .take_while(|(a, b)| a == b)
+        .count();
+    let delete_count = previous.len() - prefix - suffix;
+    let inserted: Vec<SemanticToken> = current[prefix..current.len() - suffix].to_vec();
+    if delete_count == 0 && inserted.is_empty() {
+        return Vec::new();
+    }
+    vec![SemanticTokensEdit {
+        start: (prefix * 5) as u32,
+        delete_count: (delete_count * 5) as u32,
+        data: if inserted.is_empty() {
+            None
+        } else {
+            Some(inserted)
+        },
+    }]
 }
 
 fn semantic_tokens_in_range(text: &str, range: Range) -> Vec<SemanticToken> {

@@ -524,9 +524,48 @@ fn every_advertised_capability_answers_over_stdio() {
             }),
         ),
         (
+            "documentRangeFormattingProvider",
+            "textDocument/rangeFormatting",
+            serde_json::json!({
+                "textDocument": td,
+                "range": range,
+                "options": { "tabSize": 4, "insertSpaces": true }
+            }),
+        ),
+        (
+            "documentOnTypeFormattingProvider",
+            "textDocument/onTypeFormatting",
+            serde_json::json!({
+                "textDocument": td,
+                "position": pos,
+                "ch": "\n",
+                "options": { "tabSize": 4, "insertSpaces": true }
+            }),
+        ),
+        (
+            "foldingRangeProvider",
+            "textDocument/foldingRange",
+            serde_json::json!({ "textDocument": td }),
+        ),
+        (
+            "selectionRangeProvider",
+            "textDocument/selectionRange",
+            serde_json::json!({ "textDocument": td, "positions": [pos] }),
+        ),
+        (
+            "documentHighlightProvider",
+            "textDocument/documentHighlight",
+            serde_json::json!({ "textDocument": td, "position": pos }),
+        ),
+        (
             "semanticTokensProvider",
             "textDocument/semanticTokens/full",
             serde_json::json!({ "textDocument": td }),
+        ),
+        (
+            "semanticTokensProvider",
+            "textDocument/semanticTokens/full/delta",
+            serde_json::json!({ "textDocument": td, "previousResultId": "none" }),
         ),
         (
             "semanticTokensProvider",
@@ -1764,6 +1803,404 @@ fn cancel_for_unknown_id_is_ignored() {
     assert!(
         response.get("error").is_none(),
         "unknown cancel broke the next request: {response}"
+    );
+    let _ = child.kill();
+}
+
+// -- Structural editor features (formatting, folds, selection, highlight,
+//    semantic-token delta) -------------------------------------------------
+
+fn request(conn: &mut Conn, id: u64, method: &str, params: serde_json::Value) {
+    conn.send(
+        &serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": method,
+            "params": params
+        })
+        .to_string(),
+    );
+}
+
+fn result_of(response: &serde_json::Value) -> serde_json::Value {
+    response
+        .get("result")
+        .cloned()
+        .unwrap_or(serde_json::Value::Null)
+}
+
+fn format_options() -> serde_json::Value {
+    serde_json::json!({ "tabSize": 4, "insertSpaces": true })
+}
+
+#[test]
+fn formatting_returns_edits_for_unformatted_input_and_null_when_refused() {
+    let (mut child, mut conn) = spawn_server();
+    initialize(&mut conn);
+    let uri = "file:///c%3A/tmp/formatting.nv";
+    // Parseable but unformatted: dense spacing and extra blank lines.
+    open_document(
+        &mut conn,
+        uri,
+        "fn add(a: Int, b: Int) -> Int:\n    a+b\n\n\n",
+        1,
+    );
+    request(
+        &mut conn,
+        2,
+        "textDocument/formatting",
+        serde_json::json!({ "textDocument": { "uri": uri }, "options": format_options() }),
+    );
+    let response = conn.recv_response(2);
+    let edits = result_of(&response).as_array().cloned().unwrap_or_default();
+    assert_eq!(
+        edits.len(),
+        1,
+        "expected one full-document edit: {response}"
+    );
+    assert_eq!(
+        edits[0].pointer("/range/start"),
+        Some(&serde_json::json!({ "line": 0, "character": 0 })),
+        "edit is not full-document: {response}"
+    );
+    let new_text = edits[0]
+        .get("newText")
+        .and_then(|text| text.as_str())
+        .unwrap_or("");
+    assert!(
+        new_text.contains("    a + b"),
+        "formatter output missing the padded statement: {new_text:?}"
+    );
+
+    // Refused input (tab indentation is a loud `noct fmt` refusal): null,
+    // never a partial edit.
+    change_document(&mut conn, uri, "fn f():\n\ta\n", 2);
+    request(
+        &mut conn,
+        3,
+        "textDocument/formatting",
+        serde_json::json!({ "textDocument": { "uri": uri }, "options": format_options() }),
+    );
+    let response = conn.recv_response(3);
+    assert_eq!(
+        response.get("result"),
+        Some(&serde_json::Value::Null),
+        "a refused document must answer null: {response}"
+    );
+    let _ = child.kill();
+}
+
+#[test]
+fn on_type_formatting_indents_after_a_colon_block_and_dedents_braces() {
+    let (mut child, mut conn) = spawn_server();
+    initialize(&mut conn);
+    let uri = "file:///c%3A/tmp/on-type.nv";
+    open_document(&mut conn, uri, "fn outer():\n    if ready:\n\n", 1);
+    // Fresh empty line after `if ready:`: one level deeper than the `if`.
+    request(
+        &mut conn,
+        2,
+        "textDocument/onTypeFormatting",
+        serde_json::json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": 2, "character": 0 },
+            "ch": "\n",
+            "options": format_options()
+        }),
+    );
+    let response = conn.recv_response(2);
+    let edits = result_of(&response).as_array().cloned().unwrap_or_default();
+    assert_eq!(edits.len(), 1, "expected one indent edit: {response}");
+    assert_eq!(
+        edits[0].get("newText"),
+        Some(&serde_json::json!("        "))
+    );
+    assert_eq!(
+        edits[0].pointer("/range/start"),
+        Some(&serde_json::json!({ "line": 2, "character": 0 }))
+    );
+    assert_eq!(
+        edits[0].pointer("/range/end"),
+        Some(&serde_json::json!({ "line": 2, "character": 0 }))
+    );
+
+    // `}` on an over-indented line dedents to the matching opener (`if`, 4).
+    change_document(
+        &mut conn,
+        uri,
+        "fn outer():\n    if ready:\n        run()\n        }\n",
+        2,
+    );
+    request(
+        &mut conn,
+        3,
+        "textDocument/onTypeFormatting",
+        serde_json::json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": 3, "character": 9 },
+            "ch": "}",
+            "options": format_options()
+        }),
+    );
+    let response = conn.recv_response(3);
+    let edits = result_of(&response).as_array().cloned().unwrap_or_default();
+    assert_eq!(edits.len(), 1, "expected one dedent edit: {response}");
+    assert_eq!(edits[0].get("newText"), Some(&serde_json::json!("    ")));
+    assert_eq!(
+        edits[0].pointer("/range/start"),
+        Some(&serde_json::json!({ "line": 3, "character": 0 }))
+    );
+    assert_eq!(
+        edits[0].pointer("/range/end"),
+        Some(&serde_json::json!({ "line": 3, "character": 8 }))
+    );
+    let _ = child.kill();
+}
+
+#[test]
+fn folding_ranges_cover_a_function_with_a_nested_if() {
+    let (mut child, mut conn) = spawn_server();
+    initialize(&mut conn);
+    let uri = "file:///c%3A/tmp/folding.nv";
+    open_document(
+        &mut conn,
+        uri,
+        "fn outer(x: Int) -> Int:\n    if x > 0:\n        return x\n    return 0\n",
+        1,
+    );
+    request(
+        &mut conn,
+        2,
+        "textDocument/foldingRange",
+        serde_json::json!({ "textDocument": { "uri": uri } }),
+    );
+    let response = conn.recv_response(2);
+    let ranges = result_of(&response).as_array().cloned().unwrap_or_default();
+    let deepest_end = |start: u64| {
+        ranges
+            .iter()
+            .filter(|range| range.get("startLine") == Some(&serde_json::json!(start)))
+            .filter_map(|range| range.get("endLine").and_then(|end| end.as_u64()))
+            .max()
+    };
+    assert!(
+        deepest_end(0).is_some_and(|end| end >= 3),
+        "no fold for the function body: {ranges:?}"
+    );
+    assert!(
+        deepest_end(1).is_some_and(|end| end >= 2),
+        "no fold for the nested if body: {ranges:?}"
+    );
+    assert!(
+        ranges
+            .iter()
+            .any(|range| range.get("kind") == Some(&serde_json::json!("region"))),
+        "AST folds must be regions: {ranges:?}"
+    );
+    // Deterministic order: sorted by (startLine, endLine).
+    let mut sorted = ranges.clone();
+    sorted.sort_by_key(|range| {
+        (
+            range.get("startLine").and_then(|v| v.as_u64()),
+            range.get("endLine").and_then(|v| v.as_u64()),
+        )
+    });
+    assert_eq!(ranges, sorted, "folding ranges are not ordered");
+    let _ = child.kill();
+}
+
+fn position_less_than(a: &serde_json::Value, b: &serde_json::Value) -> bool {
+    let key = |p: &serde_json::Value| {
+        (
+            p.get("line").and_then(|v| v.as_u64()),
+            p.get("character").and_then(|v| v.as_u64()),
+        )
+    };
+    key(a) <= key(b)
+}
+
+fn range_contains(outer: &serde_json::Value, inner: &serde_json::Value) -> bool {
+    position_less_than(&outer["start"], &inner["start"])
+        && position_less_than(&inner["end"], &outer["end"])
+}
+
+#[test]
+fn selection_range_chains_from_a_call_out_to_the_file() {
+    let (mut child, mut conn) = spawn_server();
+    initialize(&mut conn);
+    let uri = "file:///c%3A/tmp/selection.nv";
+    let src = "fn add(a: Int, b: Int) -> Int:\n    a + b\n\nmain():\n    println(add(1, 2))\n";
+    open_document(&mut conn, uri, src, 1);
+    // Inside `add(1, 2)` on the last code line.
+    let position = serde_json::json!({ "line": 4, "character": 16 });
+    request(
+        &mut conn,
+        2,
+        "textDocument/selectionRange",
+        serde_json::json!({ "textDocument": { "uri": uri }, "positions": [position] }),
+    );
+    let response = conn.recv_response(2);
+    let chains = result_of(&response).as_array().cloned().unwrap_or_default();
+    assert_eq!(chains.len(), 1, "one chain per position: {response}");
+    let mut node = chains[0].clone();
+    let innermost = node
+        .get("range")
+        .cloned()
+        .unwrap_or(serde_json::Value::Null);
+    assert!(
+        range_contains(
+            &innermost,
+            &serde_json::json!({ "start": position, "end": position })
+        ),
+        "innermost range does not contain the position: {innermost}"
+    );
+    let mut depth = 0;
+    while let Some(parent) = node.get("parent").cloned() {
+        let child = node
+            .get("range")
+            .cloned()
+            .unwrap_or(serde_json::Value::Null);
+        let parent_range = parent.get("range").cloned().unwrap_or_default();
+        assert!(
+            range_contains(&parent_range, &child),
+            "parent {parent_range} does not contain child {child}"
+        );
+        node = parent;
+        depth += 1;
+    }
+    assert!(depth >= 3, "chain too shallow: {depth}");
+    assert_eq!(
+        node.get("range").and_then(|r| r.get("end")),
+        Some(&serde_json::json!({ "line": 5, "character": 0 })),
+        "chain must end at the whole file"
+    );
+    let _ = child.kill();
+}
+
+#[test]
+fn document_highlight_returns_every_whole_word_occurrence() {
+    let (mut child, mut conn) = spawn_server();
+    initialize(&mut conn);
+    let uri = "file:///c%3A/tmp/highlight.nv";
+    open_document(
+        &mut conn,
+        uri,
+        "fn clamp(value: Int) -> Int:\n    let copy: Int = value\n    value + copy\n",
+        1,
+    );
+    // `value` in `let copy: Int = value` (line 1, column 22).
+    request(
+        &mut conn,
+        2,
+        "textDocument/documentHighlight",
+        serde_json::json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": 1, "character": 22 }
+        }),
+    );
+    let response = conn.recv_response(2);
+    let highlights = result_of(&response).as_array().cloned().unwrap_or_default();
+    let starts: Vec<(u64, u64)> = highlights
+        .iter()
+        .filter_map(|highlight| {
+            Some((
+                highlight.pointer("/range/start/line")?.as_u64()?,
+                highlight.pointer("/range/start/character")?.as_u64()?,
+            ))
+        })
+        .collect();
+    assert_eq!(
+        starts,
+        vec![(0, 9), (1, 20), (2, 4)],
+        "occurrences drifted: {highlights:?}"
+    );
+    assert!(
+        highlights
+            .iter()
+            .all(|highlight| highlight.get("kind") == Some(&serde_json::json!(1))),
+        "highlights must be kind Text (1): {highlights:?}"
+    );
+    let _ = child.kill();
+}
+
+fn flat_token_data(value: &serde_json::Value) -> Vec<u64> {
+    value
+        .as_array()
+        .map(|items| items.iter().filter_map(|item| item.as_u64()).collect())
+        .unwrap_or_default()
+}
+
+/// Apply `SemanticTokensEdit`s (offsets in the flattened 5-u32-per-token
+/// stream) to a previous token array.
+fn apply_semantic_edits(mut data: Vec<u64>, edits: &serde_json::Value) -> Vec<u64> {
+    for edit in edits.as_array().cloned().unwrap_or_default() {
+        let start = edit.get("start").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+        let delete = edit
+            .get("deleteCount")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0) as usize;
+        let inserted = edit.get("data").map(flat_token_data).unwrap_or_default();
+        data.splice(start..start + delete, inserted);
+    }
+    data
+}
+
+#[test]
+fn semantic_tokens_delta_decodes_to_the_same_array_as_a_full_request() {
+    let (mut child, mut conn) = spawn_server();
+    initialize(&mut conn);
+    let uri = "file:///c%3A/tmp/delta.nv";
+    let src = "fn add(a: Int, b: Int) -> Int:\n    a + b\n\nmain():\n    println(add(1, 2))\n";
+    open_document(&mut conn, uri, src, 1);
+    let text_document = serde_json::json!({ "uri": uri });
+
+    request(
+        &mut conn,
+        2,
+        "textDocument/semanticTokens/full",
+        serde_json::json!({ "textDocument": text_document }),
+    );
+    let full = conn.recv_response(2);
+    let result_id = full
+        .pointer("/result/resultId")
+        .and_then(|id| id.as_str())
+        .unwrap_or_else(|| panic!("full result without a result id: {full}"))
+        .to_string();
+    let before = flat_token_data(
+        full.pointer("/result/data")
+            .unwrap_or(&serde_json::Value::Null),
+    );
+    assert!(!before.is_empty(), "no semantic tokens: {full}");
+
+    // A small rename: the token array shifts by one token length.
+    change_document(&mut conn, uri, &src.replace("add", "add2"), 2);
+    request(
+        &mut conn,
+        3,
+        "textDocument/semanticTokens/full/delta",
+        serde_json::json!({ "textDocument": text_document, "previousResultId": result_id }),
+    );
+    let delta = conn.recv_response(3);
+    let edits = delta
+        .pointer("/result/edits")
+        .unwrap_or_else(|| panic!("expected delta edits for a known base: {delta}"));
+    let applied = apply_semantic_edits(before, edits);
+
+    request(
+        &mut conn,
+        4,
+        "textDocument/semanticTokens/full",
+        serde_json::json!({ "textDocument": text_document }),
+    );
+    let full_after = conn.recv_response(4);
+    let after = flat_token_data(
+        full_after
+            .pointer("/result/data")
+            .unwrap_or(&serde_json::Value::Null),
+    );
+    assert_eq!(
+        applied, after,
+        "delta edits do not decode to the full array"
     );
     let _ = child.kill();
 }

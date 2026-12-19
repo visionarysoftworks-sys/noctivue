@@ -1910,6 +1910,7 @@ dependencies = [
  "lsp-server",
  "lsp-types",
  "nestpkg",
+ "noct-fmt",
  "noct-index",
  "serde",
  "serde_json",

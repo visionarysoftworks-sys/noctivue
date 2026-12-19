@@ -47,10 +47,22 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// The last encoded semantic-token array of one document: the base a
+/// `textDocument/semanticTokens/full/delta` request diffs against.
+pub(crate) struct CachedSemanticTokens {
+    /// Names this exact array (document version + content hash), so a delta
+    /// request only ever matches the result it was computed from.
+    pub(crate) result_id: String,
+    pub(crate) data: Vec<SemanticToken>,
+}
+
 /// State shared between the message loop and the worker threads.
 pub(crate) struct Shared {
     pub(crate) documents: Mutex<Documents>,
     pub(crate) workspace: Mutex<Workspace>,
+    /// Semantic-token delta base per document. A leaf lock like the others:
+    /// short critical sections, never held across analysis.
+    pub(crate) semantic_tokens: Mutex<HashMap<Uri, CachedSemanticTokens>>,
 }
 
 impl Shared {
@@ -58,7 +70,34 @@ impl Shared {
         Self {
             documents: Mutex::new(Documents::new()),
             workspace: Mutex::new(Workspace::new()),
+            semantic_tokens: Mutex::new(HashMap::new()),
         }
+    }
+
+    // ── Semantic tokens ────────────────────────────────────────────────────
+
+    /// The cached token array for `uri`, only when `result_id` names it.
+    pub(crate) fn cached_semantic_tokens(
+        &self,
+        uri: &Uri,
+        result_id: &str,
+    ) -> Option<Vec<SemanticToken>> {
+        let cache = lock(&self.semantic_tokens);
+        let entry = cache.get(uri)?;
+        (entry.result_id == result_id).then(|| entry.data.clone())
+    }
+
+    pub(crate) fn store_semantic_tokens(
+        &self,
+        uri: Uri,
+        result_id: String,
+        data: Vec<SemanticToken>,
+    ) {
+        lock(&self.semantic_tokens).insert(uri, CachedSemanticTokens { result_id, data });
+    }
+
+    pub(crate) fn clear_semantic_tokens(&self, uri: &Uri) {
+        lock(&self.semantic_tokens).remove(uri);
     }
 
     // ── Documents ──────────────────────────────────────────────────────────
@@ -225,9 +264,15 @@ impl RequestContext {
                 | "textDocument/references"
                 | "textDocument/rename"
                 | "textDocument/documentSymbol"
+                | "textDocument/documentHighlight"
+                | "textDocument/foldingRange"
+                | "textDocument/selectionRange"
                 | "workspace/symbol"
                 | "textDocument/formatting"
+                | "textDocument/rangeFormatting"
+                | "textDocument/onTypeFormatting"
                 | "textDocument/semanticTokens/full"
+                | "textDocument/semanticTokens/full/delta"
                 | "textDocument/semanticTokens/range"
                 | "textDocument/signatureHelp"
                 | "textDocument/codeAction"
@@ -263,9 +308,15 @@ impl RequestContext {
             "textDocument/references" => self.handle_references(req),
             "textDocument/rename" => self.handle_rename(req),
             "textDocument/documentSymbol" => self.handle_document_symbols(req),
+            "textDocument/documentHighlight" => self.handle_document_highlight(req),
+            "textDocument/foldingRange" => self.handle_folding_ranges(req),
+            "textDocument/selectionRange" => self.handle_selection_ranges(req),
             "workspace/symbol" => self.handle_workspace_symbols(req),
             "textDocument/formatting" => self.handle_formatting(req),
+            "textDocument/rangeFormatting" => self.handle_range_formatting(req),
+            "textDocument/onTypeFormatting" => self.handle_on_type_formatting(req),
             "textDocument/semanticTokens/full" => self.handle_semantic_tokens(req),
+            "textDocument/semanticTokens/full/delta" => self.handle_semantic_tokens_delta(req),
             "textDocument/semanticTokens/range" => self.handle_semantic_tokens_range(req),
             "textDocument/signatureHelp" => self.handle_signature_help(req),
             "textDocument/codeAction" => self.handle_code_action(req),

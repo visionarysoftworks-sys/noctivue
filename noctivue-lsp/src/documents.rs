@@ -311,6 +311,8 @@ impl ServerState {
         };
         let uri = params.text_document.uri;
         lock(&self.shared.documents).close(&uri);
+        // A reopened document starts a new delta lineage.
+        self.shared.clear_semantic_tokens(&uri);
         self.publish_diagnostics(&uri, None, Vec::new());
     }
 
