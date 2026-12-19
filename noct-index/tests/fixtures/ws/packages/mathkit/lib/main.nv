@@ -1,0 +1,10 @@
+//! Math utilities package entry.
+
+import mathkit::shapes
+
+/// Double a value.
+export fn double(value: Int) -> Int:
+    value * 2
+
+fn private_double(value: Int) -> Int:
+    double(value)

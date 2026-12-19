@@ -1877,6 +1877,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "noct-index"
+version = "0.0.1"
+dependencies = [
+ "compiler",
+]
+
+[[package]]
 name = "noct-lint"
 version = "0.0.1"
 dependencies = [

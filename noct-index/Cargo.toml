@@ -1,0 +1,12 @@
+[package]
+name = "noct-index"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Workspace symbol index for Noctivue - per-file AST symbols and import edges"
+
+[dependencies]
+compiler = { path = "../compiler" }

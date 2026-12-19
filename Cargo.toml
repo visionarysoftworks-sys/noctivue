@@ -6,6 +6,7 @@ members = [
     "nestpkg",
     "noct-cli",
     "noct-fmt",
+    "noct-index",
     "noct-lint",
     "noctivue-lsp",
     "runtime-native",

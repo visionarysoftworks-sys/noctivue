@@ -1,0 +1,5 @@
+//! Text formatting helpers.
+
+/// Greet a name.
+export fn greet(name: String) -> String:
+    name
