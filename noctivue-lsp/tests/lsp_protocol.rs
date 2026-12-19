@@ -391,3 +391,192 @@ fn workspace_manifest_features_are_available_over_stdio() {
     );
     let _ = child.kill();
 }
+
+/// Every capability advertised by `initialize` must have a working request
+/// handler over stdio: no advertised method may answer MethodNotFound
+/// (-32601). This is a parity scaffold, not a semantics test - null results
+/// and InvalidParams-style errors are acceptable; silence or "method not
+/// found" is not.
+///
+/// The request list is tied to `ServerState::new` in src/main.rs: when a new
+/// provider is advertised there, add its method + minimal params below. The
+/// test also fails when a capability is advertised but not listed here, and
+/// when a listed capability is no longer advertised, so the two cannot drift
+/// apart silently. `textDocumentSync` is excluded: it advertises
+/// notifications (didOpen/didChange/didClose), not a request method.
+#[test]
+fn every_advertised_capability_answers_over_stdio() {
+    let base = std::env::temp_dir().join(format!("noct-lsp-parity-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let lib = base.join("lib");
+    std::fs::create_dir_all(&lib).expect("workspace lib dir");
+    let src = "fn add(a: Int, b: Int) -> Int:\n    a + b\n\nmain():\n    let n: Int = add(1, 2)\n    println(\"{n}\")\n";
+    let main_path = lib.join("main.nv");
+    std::fs::write(&main_path, src).expect("write main.nv");
+    let file_uri = format!("file:///{}", main_path.to_string_lossy().replace('\\', "/"));
+    let folder_uri = format!("file:///{}", base.to_string_lossy().replace('\\', "/"));
+
+    let (mut child, mut conn) = spawn_server();
+    conn.send(
+        &serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "processId": null,
+                "capabilities": {},
+                "workspaceFolders": [{"uri": folder_uri, "name": "parity"}],
+            }
+        })
+        .to_string(),
+    );
+    let init = conn.recv_response(1);
+    assert!(init.get("error").is_none(), "initialize failed: {init}");
+    let caps = init
+        .get("result")
+        .and_then(|r| r.get("capabilities"))
+        .cloned()
+        .unwrap_or_default();
+
+    conn.send(r#"{"jsonrpc":"2.0","method":"initialized","params":{}}"#);
+    conn.send(
+        &serde_json::json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":file_uri,"languageId":"noctivue","version":1,"text":src}}})
+            .to_string(),
+    );
+
+    let td = serde_json::json!({ "uri": file_uri });
+    // On the `add` call in `let n: Int = add(1, 2)` (0-based line 4, col 17).
+    let pos = serde_json::json!({ "line": 4, "character": 17 });
+    let range = serde_json::json!({
+        "start": { "line": 0, "character": 0 },
+        "end": { "line": 6, "character": 0 }
+    });
+
+    // (advertised capability key, method, minimal well-formed params).
+    let requests: Vec<(&str, &str, serde_json::Value)> = vec![
+        (
+            "hoverProvider",
+            "textDocument/hover",
+            serde_json::json!({ "textDocument": td, "position": pos }),
+        ),
+        (
+            "definitionProvider",
+            "textDocument/definition",
+            serde_json::json!({ "textDocument": td, "position": pos }),
+        ),
+        (
+            "typeDefinitionProvider",
+            "textDocument/typeDefinition",
+            serde_json::json!({ "textDocument": td, "position": pos }),
+        ),
+        (
+            "implementationProvider",
+            "textDocument/implementation",
+            serde_json::json!({ "textDocument": td, "position": pos }),
+        ),
+        (
+            "completionProvider",
+            "textDocument/completion",
+            serde_json::json!({ "textDocument": td, "position": pos }),
+        ),
+        (
+            "referencesProvider",
+            "textDocument/references",
+            serde_json::json!({
+                "textDocument": td,
+                "position": pos,
+                "context": { "includeDeclaration": true }
+            }),
+        ),
+        (
+            "renameProvider",
+            "textDocument/rename",
+            serde_json::json!({ "textDocument": td, "position": pos, "newName": "add2" }),
+        ),
+        (
+            "documentSymbolProvider",
+            "textDocument/documentSymbol",
+            serde_json::json!({ "textDocument": td }),
+        ),
+        (
+            "workspaceSymbolProvider",
+            "workspace/symbol",
+            serde_json::json!({ "query": "add" }),
+        ),
+        (
+            "documentFormattingProvider",
+            "textDocument/formatting",
+            serde_json::json!({
+                "textDocument": td,
+                "options": { "tabSize": 4, "insertSpaces": true }
+            }),
+        ),
+        (
+            "semanticTokensProvider",
+            "textDocument/semanticTokens/full",
+            serde_json::json!({ "textDocument": td }),
+        ),
+        (
+            "semanticTokensProvider",
+            "textDocument/semanticTokens/range",
+            serde_json::json!({ "textDocument": td, "range": range }),
+        ),
+        (
+            "signatureHelpProvider",
+            "textDocument/signatureHelp",
+            serde_json::json!({ "textDocument": td, "position": { "line": 5, "character": 12 } }),
+        ),
+        (
+            "codeActionProvider",
+            "textDocument/codeAction",
+            serde_json::json!({
+                "textDocument": td,
+                "range": range,
+                "context": { "diagnostics": [] }
+            }),
+        ),
+    ];
+
+    // Every advertised request capability must be covered...
+    if let Some(advertised) = caps.as_object() {
+        for key in advertised.keys() {
+            if key == "textDocumentSync" {
+                continue;
+            }
+            assert!(
+                requests.iter().any(|(cap, _, _)| cap == key),
+                "capability {key} is advertised by ServerState::new but has no parity request"
+            );
+        }
+    }
+    // ...and every listed capability must still be advertised.
+    for (cap, method, _) in &requests {
+        assert!(
+            caps.get(*cap).is_some_and(|v| !v.is_null()),
+            "parity request {method} targets {cap}, which is not advertised: {caps}"
+        );
+    }
+
+    for (i, (_cap, method, params)) in requests.iter().enumerate() {
+        let id = 100 + i as u64;
+        conn.send(
+            &serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "method": method,
+                "params": params
+            })
+            .to_string(),
+        );
+        let response = conn.recv_response(id);
+        if let Some(error) = response.get("error") {
+            assert_ne!(
+                error.get("code").and_then(|c| c.as_i64()),
+                Some(-32601),
+                "advertised method {method} answered MethodNotFound: {response}"
+            );
+        }
+    }
+    let _ = child.kill();
+    let _ = std::fs::remove_dir_all(&base);
+}

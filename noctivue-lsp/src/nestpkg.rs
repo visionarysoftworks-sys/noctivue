@@ -23,6 +23,8 @@ use lsp_types::*;
 
 use nestpkg::{parse_lockfile, parse_manifest, parse_workspace_manifest};
 
+use crate::text::{utf16_len, LineIndex};
+
 // ── URI routing ─────────────────────────────────────────────────────────────
 
 /// Any `*.nvpm` file is a manifest. In practice this is `nestpkg.nvpm`,
@@ -58,11 +60,9 @@ fn range_for_error_line(text: &str, line_1based: usize) -> Range {
         return Range::new(Position::new(0, 0), Position::new(0, 0));
     }
     let idx = line_1based - 1;
-    let len = text
-        .lines()
-        .nth(idx)
-        .map(|l| l.chars().count() as u32)
-        .unwrap_or(0);
+    // LSP columns are UTF-16 code units, not chars: `é` is one unit but
+    // two bytes, an emoji two units but four bytes.
+    let len = LineIndex::new(text).line_utf16_len(text, idx);
     Range::new(Position::new(idx as u32, 0), Position::new(idx as u32, len))
 }
 
@@ -501,7 +501,7 @@ fn workspace_document_symbols(text: &str) -> Vec<DocumentSymbol> {
         let indent = line_indent(line);
         let range = Range::new(
             Position::new(idx as u32, indent as u32),
-            Position::new(idx as u32, line.chars().count() as u32),
+            Position::new(idx as u32, utf16_len(line)),
         );
         if indent == 0 && trimmed == "workspace:" {
             workspace_range = Some(range);
@@ -599,7 +599,7 @@ fn document_symbols_for_package(text: &str, is_lock: bool) -> Vec<DocumentSymbol
             flush(&mut current_section, &mut children, &mut out);
             let range = Range::new(
                 Position::new(idx as u32, 0),
-                Position::new(idx as u32, line.chars().count() as u32),
+                Position::new(idx as u32, utf16_len(line)),
             );
             current_section = Some((trimmed.trim_end_matches(':').to_string(), range));
         } else if indent == 4 && !trimmed.starts_with("- ") && trimmed.contains(':') {
@@ -619,7 +619,7 @@ fn document_symbols_for_package(text: &str, is_lock: bool) -> Vec<DocumentSymbol
             let _ = is_lock;
             let range = Range::new(
                 Position::new(idx as u32, indent as u32),
-                Position::new(idx as u32, line.chars().count() as u32),
+                Position::new(idx as u32, utf16_len(line)),
             );
             children.push(DocumentSymbol {
                 name: name.to_string(),
@@ -640,17 +640,7 @@ fn document_symbols_for_package(text: &str, is_lock: bool) -> Vec<DocumentSymbol
 // ── Formatting ──────────────────────────────────────────────────────────────
 
 fn full_range(text: &str) -> Range {
-    let mut line = 0u32;
-    let mut character = 0u32;
-    for ch in text.chars() {
-        if ch == '\n' {
-            line += 1;
-            character = 0;
-        } else if ch != '\r' {
-            character += 1;
-        }
-    }
-    Range::new(Position::new(0, 0), Position::new(line, character))
+    LineIndex::new(text).byte_range_to_range(text, 0, text.len())
 }
 
 fn safe_normalize(text: &str) -> String {

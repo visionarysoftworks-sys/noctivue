@@ -24,6 +24,9 @@ use lsp_server::{Connection, Message, Notification, Request, Response};
 use lsp_types::*;
 
 mod nestpkg;
+mod text;
+
+use text::LineIndex;
 
 /// Bump on every behavior-changing server release so the `window/logMessage`
 /// beacon in the client's Output panel identifies the running binary.
@@ -1035,37 +1038,36 @@ fn text_before(text: &str, position: Position) -> String {
         .join("\n")
 }
 
+/// Word (ASCII identifier run) under an LSP position.
+///
+/// The position is UTF-16 based, so it must be converted to a byte offset
+/// first: treating `position.character` as a byte index panics on lines
+/// with non-ASCII text before the cursor (e.g. `café`). A position past
+/// the last line yields an empty word.
 fn word_at(text: &str, position: Position) -> String {
-    let line = text.lines().nth(position.line as usize).unwrap_or("");
-    let col = position.character as usize;
-    let bytes = line.as_bytes();
-    let mut start = col.min(bytes.len());
-    let mut end = start;
+    let index = LineIndex::new(text);
+    let Some(byte) = index.position_to_byte(text, position) else {
+        return String::new();
+    };
+    let bytes = text.as_bytes();
+    let mut start = byte;
+    let mut end = byte;
     while start > 0 && (bytes[start - 1].is_ascii_alphanumeric() || bytes[start - 1] == b'_') {
         start -= 1;
     }
     while end < bytes.len() && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_') {
         end += 1;
     }
-    line[start..end].to_string()
+    text.get(start..end).unwrap_or("").to_string()
 }
 
 /// Byte offset → LSP position (UTF-16 code units, not bytes/chars).
 fn position_at(text: &str, offset: usize) -> Position {
-    let prefix = &text[..offset.min(text.len())];
-    let line = prefix.bytes().filter(|b| *b == b'\n').count() as u32;
-    let character: usize = prefix
-        .rsplit('\n')
-        .next()
-        .unwrap_or("")
-        .chars()
-        .map(|c| c.len_utf16())
-        .sum();
-    Position::new(line, character as u32)
+    LineIndex::new(text).byte_to_position(text, offset)
 }
 
 fn full_range(text: &str) -> Range {
-    Range::new(Position::new(0, 0), position_at(text, text.len()))
+    LineIndex::new(text).byte_range_to_range(text, 0, text.len())
 }
 
 /// Build artifacts (`.nvc`) and IR dumps (`.nvir`) share the `.nv`
@@ -1454,13 +1456,8 @@ fn absolute_tokens(text: &str) -> Vec<AbsoluteToken> {
     let mut sink = compiler::diagnostics::DiagnosticSink::new();
     let spanned = compiler::lexer::lex(text, &mut sink);
 
-    // Byte offset of the start of every line.
-    let mut line_starts = vec![0usize];
-    for (i, b) in text.bytes().enumerate() {
-        if b == b'\n' {
-            line_starts.push(i + 1);
-        }
-    }
+    // Line start byte offsets (LF/CRLF aware) for UTF-16 conversion below.
+    let index = LineIndex::new(text);
 
     let mut tokens = Vec::new();
     for st in &spanned {
@@ -1555,7 +1552,7 @@ fn absolute_tokens(text: &str) -> Vec<AbsoluteToken> {
         };
         push_span_fragments(
             text,
-            &line_starts,
+            &index,
             st.span.start,
             st.span.end,
             token_type,
@@ -1568,9 +1565,13 @@ fn absolute_tokens(text: &str) -> Vec<AbsoluteToken> {
 /// Emit one [`AbsoluteToken`] per line covered by the byte range
 /// `[start, end)`. Semantic tokens must not span lines, so block comments
 /// and multi-line strings are split into per-line fragments.
+///
+/// `AbsoluteToken::start`/`length` are UTF-16 code units relative to the
+/// line start, as the protocol requires; computing them in bytes drifts
+/// highlighting after every non-ASCII character on the line.
 fn push_span_fragments(
     text: &str,
-    line_starts: &[usize],
+    index: &LineIndex,
     start: usize,
     end: usize,
     token_type: u32,
@@ -1581,20 +1582,23 @@ fn push_span_fragments(
     if end == start {
         return;
     }
-    let mut line = line_starts.partition_point(|&s| s <= start) - 1;
-    while line < line_starts.len() && line_starts[line] < end {
-        let line_end = if line + 1 < line_starts.len() {
-            line_starts[line + 1] - 1 // exclude the '\n'
-        } else {
-            text.len()
+    let mut line = index.line_of(start);
+    while let Some(line_start) = index.line_start(line) {
+        if line_start >= end {
+            break;
+        }
+        let Some(line_end) = index.line_content_end(text, line) else {
+            break;
         };
-        let seg_start = start.max(line_starts[line]);
+        let seg_start = start.max(line_start);
         let seg_end = end.min(line_end);
         if seg_end > seg_start {
+            let start_col = index.byte_to_position(text, seg_start).character;
+            let end_col = index.byte_to_position(text, seg_end).character;
             out.push(AbsoluteToken {
                 line: line as u32,
-                start: (seg_start - line_starts[line]) as u32,
-                length: (seg_end - seg_start) as u32,
+                start: start_col,
+                length: end_col.saturating_sub(start_col),
                 token_type,
             });
         }
@@ -1602,6 +1606,8 @@ fn push_span_fragments(
     }
 }
 
+/// Encode absolute tokens as protocol deltas. `start`/`length` are already
+/// UTF-16 code units from [`push_span_fragments`].
 fn encode_tokens(absolute: &[AbsoluteToken]) -> Vec<SemanticToken> {
     let mut tokens = Vec::with_capacity(absolute.len());
     let mut previous_line = 0u32;
@@ -1684,5 +1690,42 @@ mod artifact_tests {
         assert!(!is_artifact_uri(&uri("file:///p/main.nv")));
         assert!(!is_artifact_uri(&uri("file:///p/nvc.rs")));
         assert!(!is_artifact_uri(&uri("file:///p/anvir.nv")));
+    }
+}
+
+#[cfg(test)]
+mod utf16_tests {
+    use super::*;
+
+    #[test]
+    fn word_at_converts_utf16_columns_to_bytes() {
+        // `😀` is 2 UTF-16 units but 4 bytes. A byte-index implementation
+        // panics when the column lands inside it (columns 4 and 6 here).
+        let text = "// 😀 add\n";
+        assert_eq!(word_at(text, Position::new(0, 4)), "");
+        assert_eq!(word_at(text, Position::new(0, 6)), "add");
+    }
+
+    #[test]
+    fn semantic_token_columns_are_utf16_code_units() {
+        let text = "fn f():\n    let s: String = \"😀\" // tail\n";
+        let absolute = absolute_tokens(text);
+        let Some(comment) = absolute.iter().find(|t| t.token_type == 7) else {
+            panic!("no comment token");
+        };
+        let Some(line) = text.lines().nth(1) else {
+            panic!("no second line");
+        };
+        let Some(comment_byte) = line.find("//") else {
+            panic!("no comment marker");
+        };
+        // The emoji is 4 bytes but 2 UTF-16 units, so byte columns and
+        // UTF-16 columns differ by 2 after it.
+        assert_eq!(comment.line, 1);
+        assert_eq!(comment.start, crate::text::utf16_len(&line[..comment_byte]));
+        assert_eq!(
+            comment.length,
+            crate::text::utf16_len(&line[comment_byte..])
+        );
     }
 }
