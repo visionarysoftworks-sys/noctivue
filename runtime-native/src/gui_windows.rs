@@ -17,8 +17,6 @@ thread_local! {
 const SKIA_DEFAULT_FONT: i32 = 0;
 
 use windows_sys::Win32::Foundation::{GetLastError, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-#[cfg(any(not(feature = "skia"), test))]
-use windows_sys::Win32::Graphics::Gdi::{CreateSolidBrush, FillRect, XFORM};
 #[cfg(not(feature = "skia"))]
 use windows_sys::Win32::Graphics::Gdi::GM_ADVANCED;
 use windows_sys::Win32::Graphics::Gdi::{
@@ -26,14 +24,16 @@ use windows_sys::Win32::Graphics::Gdi::{
     ScreenToClient, FR_NOT_ENUM, FR_PRIVATE, HDC, HGDIOBJ, PAINTSTRUCT,
 };
 #[cfg(any(not(feature = "skia"), test))]
+use windows_sys::Win32::Graphics::Gdi::{CreateSolidBrush, FillRect, XFORM};
+#[cfg(any(not(feature = "skia"), test))]
 #[cfg(not(feature = "skia"))]
 use windows_sys::Win32::Graphics::Gdi::{IntersectClipRect, RestoreDC, SaveDC};
+use windows_sys::Win32::Graphics::Gdi::{InvalidateRect, UpdateWindow};
 #[cfg(not(feature = "skia"))]
 use windows_sys::Win32::Graphics::Gdi::{
     SelectObject, SetBkMode, SetGraphicsMode, SetTextColor, SetWorldTransform, TextOutW,
     TRANSPARENT,
 };
-use windows_sys::Win32::Graphics::Gdi::{InvalidateRect, UpdateWindow};
 #[cfg(feature = "skia")]
 use windows_sys::Win32::Graphics::Gdi::{
     SetDIBitsToDevice, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
@@ -131,6 +131,7 @@ const EVENT_POINTER_DOWN: i32 = 21;
 const EVENT_POINTER_UP: i32 = 22;
 const EVENT_POINTER_CANCELLED: i32 = 23;
 const EVENT_POINTER_WHEEL: i32 = 24;
+const EVENT_ANIMATION_FRAME: i32 = 25;
 
 const WINDOW_CLASS: &[u16] = &[
     b'N' as u16,
@@ -309,6 +310,7 @@ enum NativeEvent {
     PointerUp(i32, i32, i32),
     PointerCancelled,
     PointerWheel(i32, i32, i32),
+    AnimationFrame,
 }
 
 impl NativeEvent {
@@ -330,6 +332,7 @@ impl NativeEvent {
             Self::PointerUp(_, _, _) => EVENT_POINTER_UP,
             Self::PointerCancelled => EVENT_POINTER_CANCELLED,
             Self::PointerWheel(_, _, _) => EVENT_POINTER_WHEEL,
+            Self::AnimationFrame => EVENT_ANIMATION_FRAME,
         }
     }
 
@@ -348,7 +351,8 @@ impl NativeEvent {
             | Self::WindowClosed
             | Self::TextInput(_)
             | Self::ImeComposition(_)
-            | Self::PointerCancelled => [0, 0, 0],
+            | Self::PointerCancelled
+            | Self::AnimationFrame => [0, 0, 0],
         };
         match index {
             0..=2 => Some(values[index as usize]),
@@ -382,6 +386,8 @@ struct WindowState {
     pending_high_surrogate: Option<u16>,
     event_error: Option<i32>,
     pointer_captured: bool,
+    animation_running: bool,
+    last_animation_tick: Instant,
 }
 
 static WINDOW: OnceLock<Mutex<Option<WindowState>>> = OnceLock::new();
@@ -409,6 +415,56 @@ fn update_window_state(update: impl FnOnce(&mut WindowState)) {
 
 fn set_window_event_error(error: i32) {
     update_window_state(|state| state.event_error = Some(error));
+}
+
+fn pump_animations() -> i32 {
+    let active = crate::gui_animation::noctivue_gui_animation_has_active();
+    if active < 0 {
+        set_window_event_error(ERROR_INVALID_STATE);
+        return ERROR_INVALID_STATE;
+    }
+
+    let mut guard = match window_state().lock() {
+        Ok(guard) => guard,
+        Err(_) => {
+            record_dispatch_error(ERROR_INVALID_STATE);
+            return ERROR_INVALID_STATE;
+        }
+    };
+    let Some(state) = guard.as_mut().filter(|state| state.open) else {
+        return 0;
+    };
+    if active == 0 {
+        state.animation_running = false;
+        return 0;
+    }
+
+    let now = Instant::now();
+    if !state.animation_running {
+        state.animation_running = true;
+        state.last_animation_tick = now;
+        return 0;
+    }
+
+    let elapsed = now.duration_since(state.last_animation_tick).as_secs_f64();
+    state.last_animation_tick = now;
+    if elapsed == 0.0 {
+        return 0;
+    }
+    if crate::gui_animation::noctivue_gui_animation_tick_all(elapsed) != 0 {
+        state.event_error = Some(ERROR_INVALID_STATE);
+        return ERROR_INVALID_STATE;
+    }
+    enqueue_event(state, NativeEvent::AnimationFrame);
+
+    let active = crate::gui_animation::noctivue_gui_animation_has_active();
+    if active < 0 {
+        state.event_error = Some(ERROR_INVALID_STATE);
+        ERROR_INVALID_STATE
+    } else {
+        state.animation_running = active != 0;
+        0
+    }
 }
 
 fn key_name(key: i32) -> String {
@@ -1815,6 +1871,8 @@ pub unsafe extern "C" fn noctivue_gui_window_open(
                 pending_high_surrogate: None,
                 event_error: None,
                 pointer_captured: false,
+                animation_running: false,
+                last_animation_tick: Instant::now(),
             });
             if let Some(state) = guard.as_mut() {
                 enqueue_event(state, NativeEvent::WindowOpened);
@@ -3195,6 +3253,9 @@ unsafe fn present_with_damage(damage: Option<RECT>) -> i32 {
 /// negative Win32 error code when polling fails.
 #[no_mangle]
 pub unsafe extern "C" fn noctivue_gui_poll_event() -> i64 {
+    if pump_animations() != 0 {
+        return -i64::from(ERROR_INVALID_STATE);
+    }
     let mut message: MSG = std::mem::zeroed();
     while PeekMessageW(&mut message, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
         if message.message == WM_QUIT {
@@ -3261,12 +3322,31 @@ pub unsafe extern "C" fn noctivue_gui_poll_event() -> i64 {
 /// Block until the UI thread has a Win32 message to dispatch.
 #[no_mangle]
 pub unsafe extern "C" fn noctivue_gui_wait_message() -> i32 {
+    let active = crate::gui_animation::noctivue_gui_animation_has_active();
+    if active < 0 {
+        return ERROR_INVALID_STATE;
+    }
     let is_open = match window_state().lock() {
         Ok(guard) => guard.as_ref().is_some_and(|state| state.open),
         Err(_) => return ERROR_INVALID_STATE,
     };
     if !is_open {
         return ERROR_INVALID_STATE;
+    }
+    if active != 0 {
+        match MsgWaitForMultipleObjectsEx(0, std::ptr::null(), 16, QS_ALLINPUT, MWMO_INPUTAVAILABLE)
+        {
+            0 | 258 => return pump_animations(),
+            u32::MAX => {
+                let error = GetLastError() as i32;
+                return if error == 0 {
+                    ERROR_INVALID_STATE
+                } else {
+                    error
+                };
+            }
+            _ => return ERROR_INVALID_STATE,
+        }
     }
     if WaitMessage() == 0 {
         let error = GetLastError() as i32;
@@ -3285,6 +3365,10 @@ pub unsafe extern "C" fn noctivue_gui_wait_message_timeout(timeout_ms: i64) -> i
     if !(0..=1000).contains(&timeout_ms) {
         return -ERROR_INVALID_PARAMETER;
     }
+    let active = crate::gui_animation::noctivue_gui_animation_has_active();
+    if active < 0 {
+        return -ERROR_INVALID_STATE;
+    }
     let is_open = match window_state().lock() {
         Ok(guard) => guard.as_ref().is_some_and(|state| state.open),
         Err(_) => return -ERROR_INVALID_STATE,
@@ -3295,11 +3379,15 @@ pub unsafe extern "C" fn noctivue_gui_wait_message_timeout(timeout_ms: i64) -> i
     match MsgWaitForMultipleObjectsEx(
         0,
         std::ptr::null(),
-        timeout_ms as u32,
+        if active != 0 {
+            (timeout_ms as u32).min(16)
+        } else {
+            timeout_ms as u32
+        },
         QS_ALLINPUT,
         MWMO_INPUTAVAILABLE,
     ) {
-        0 | 258 => 0,
+        0 | 258 => pump_animations(),
         u32::MAX => {
             let error = GetLastError() as i32;
             -if error == 0 {
@@ -3458,7 +3546,16 @@ mod tests {
             pending_high_surrogate: None,
             event_error: None,
             pointer_captured: false,
+            animation_running: false,
+            last_animation_tick: Instant::now(),
         }
+    }
+
+    #[test]
+    fn animation_frame_uses_the_shared_native_event_code() {
+        let event = NativeEvent::AnimationFrame;
+        assert_eq!(event.kind(), 25);
+        assert_eq!(event.value(0), Some(0));
     }
 
     unsafe fn test_gdiplus_image() -> isize {

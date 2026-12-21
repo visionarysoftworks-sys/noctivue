@@ -7,6 +7,7 @@ export enum WindowEvent:
     Closed()
     Resized(WindowSize)
     ScaleChanged(Int)
+    AnimationFrame()
 
 export enum PointerButton:
     PointerPrimary()
@@ -51,6 +52,7 @@ fn window_event_name(event: WindowEvent) -> String:
         Closed: "window.closed"
         Resized(size): "window.resized"
         ScaleChanged(dpi): "window.scale_changed"
+        AnimationFrame: "window.animation_frame"
 
 fn input_event_name(event: InputEvent) -> String:
     match event:
@@ -83,6 +85,7 @@ export fn decode_native_event(kind: Int, first: Int, second: Int, third: Int, te
         22: decode_pointer_up(first, second, third)
         23: Ok(Input(PointerCancelled))
         24: Ok(Input(PointerWheel(first, second, third)))
+        25: Ok(Window(AnimationFrame))
         _: Err("unknown native GUI event kind")
 
 fn decode_pointer_down(x: Int, y: Int, button_id: Int) -> Result<GuiEvent, String>:

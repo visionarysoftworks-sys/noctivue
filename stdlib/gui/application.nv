@@ -275,6 +275,7 @@ fn event_requires_repaint(event: GuiEvent) -> Bool:
         Window(window_event):
             match window_event:
                 ScaleChanged(_): true
+                AnimationFrame: true
                 _: false
         _:
             false

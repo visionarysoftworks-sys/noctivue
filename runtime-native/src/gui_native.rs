@@ -83,6 +83,7 @@ const EVENT_POINTER_DOWN: i32 = 21;
 const EVENT_POINTER_UP: i32 = 22;
 const EVENT_POINTER_CANCELLED: i32 = 23;
 const EVENT_POINTER_WHEEL: i32 = 24;
+const EVENT_ANIMATION_FRAME: i32 = 25;
 
 static GUI_EPOCH: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
 
@@ -150,6 +151,7 @@ enum NativeEvent {
     PointerUp(i32, i32, i32),
     PointerCancelled,
     PointerWheel(i32, i32, i32),
+    AnimationFrame,
 }
 
 impl NativeEvent {
@@ -171,6 +173,7 @@ impl NativeEvent {
             Self::PointerUp(_, _, _) => EVENT_POINTER_UP,
             Self::PointerCancelled => EVENT_POINTER_CANCELLED,
             Self::PointerWheel(_, _, _) => EVENT_POINTER_WHEEL,
+            Self::AnimationFrame => EVENT_ANIMATION_FRAME,
         }
     }
 
@@ -189,7 +192,8 @@ impl NativeEvent {
             | Self::WindowClosed
             | Self::TextInput(_)
             | Self::ImeComposition(_)
-            | Self::PointerCancelled => [0, 0, 0],
+            | Self::PointerCancelled
+            | Self::AnimationFrame => [0, 0, 0],
         }
     }
 
@@ -266,6 +270,8 @@ struct App {
     pointer_captured: bool,
     pressed_control: Option<i32>,
     redraw_pending: bool,
+    animation_running: bool,
+    last_animation_tick: Instant,
     cursor: (i32, i32),
     cursor_physical: (f64, f64),
     active_touch: Option<u64>,
@@ -966,12 +972,46 @@ fn handle_pointer_button(app: &mut App, x: i32, y: i32, button: i32, state: Elem
 
 fn pump(state: &mut WindowState, timeout: Option<Duration>) {
     let WindowState { event_loop, app } = state;
+    let active = crate::gui_animation::noctivue_gui_animation_has_active();
+    if active < 0 {
+        app.event_error = Some(ERROR_INVALID_STATE);
+        return;
+    }
+    let active = active != 0;
+    if active && !app.animation_running {
+        app.animation_running = true;
+        app.last_animation_tick = Instant::now();
+    }
+    let frame_interval = Duration::from_millis(16);
+    let timeout = if active {
+        Some(timeout.map_or(frame_interval, |timeout| timeout.min(frame_interval)))
+    } else {
+        timeout
+    };
     let status = event_loop.pump_app_events(timeout, app);
     if let winit::platform::pump_events::PumpStatus::Exit(code) = status {
         if code != 0 {
             record_dispatch_error(code);
         }
         close_app(app);
+    }
+    if active && app.open {
+        let now = Instant::now();
+        let elapsed = now.duration_since(app.last_animation_tick).as_secs_f64();
+        app.last_animation_tick = now;
+        if elapsed > 0.0 {
+            if crate::gui_animation::noctivue_gui_animation_tick_all(elapsed) != 0 {
+                app.event_error = Some(ERROR_INVALID_STATE);
+            } else {
+                enqueue_event(app, NativeEvent::AnimationFrame);
+                let active = crate::gui_animation::noctivue_gui_animation_has_active();
+                if active < 0 {
+                    app.event_error = Some(ERROR_INVALID_STATE);
+                } else {
+                    app.animation_running = active != 0;
+                }
+            }
+        }
     }
 }
 
@@ -1329,6 +1369,8 @@ fn open_app(title: &str, width: i64, height: i64) -> Result<WindowState, i32> {
         cursor_physical: (0.0, 0.0),
         active_touch: None,
         redraw_pending: false,
+        animation_running: false,
+        last_animation_tick: Instant::now(),
         dpi,
         logical_width,
         logical_height,

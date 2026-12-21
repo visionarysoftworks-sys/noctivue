@@ -227,13 +227,21 @@ pub extern "C" fn noctivue_gui_a11y_node_count(window_id: i64) -> i64 {
 
 #[no_mangle]
 pub extern "C" fn noctivue_gui_a11y_bridge_status() -> i32 {
-    #[cfg(all(feature = "a11y", any(target_os = "linux", target_os = "windows")))]
+    #[cfg(all(feature = "a11y", target_os = "linux"))]
     {
         0
     }
-    #[cfg(not(all(feature = "a11y", any(target_os = "linux", target_os = "windows"))))]
+    #[cfg(not(all(feature = "a11y", target_os = "linux")))]
     {
         -50
+    }
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod platform_tests {
+    #[test]
+    fn bridge_status_does_not_claim_a_missing_windows_tree_provider() {
+        assert_eq!(super::noctivue_gui_a11y_bridge_status(), -50);
     }
 }
 

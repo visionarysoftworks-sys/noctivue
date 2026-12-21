@@ -1,11 +1,17 @@
 import @ui
 import gui::application as application_api
 import gui::accessibility as accessibility_api
+import gui::events as events_api
 
 fn main():
     let app = application_api::application("accessibility smoke")
     assert(app.running, "GUI application module is available through the UI engine")
     assert(native_role_code(PushButton) == 4, "native widget roles are exposed")
+    match events_api::decode_native_event(25, 0, 0, 0, ""):
+        Ok(Window(AnimationFrame)):
+            assert(true, "native animation frames are decoded as window events")
+        _:
+            assert(false, "native animation frame event kind is recognized")
     let event = GestureEvent {
     code: 4,
     value0: 10.0,

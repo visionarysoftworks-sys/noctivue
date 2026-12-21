@@ -163,6 +163,10 @@ fn animations() -> &'static Mutex<HashMap<i32, Animation>> {
     ANIMATIONS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+fn has_active_animation(registry: &HashMap<i32, Animation>) -> bool {
+    registry.values().any(|animation| !animation.complete)
+}
+
 #[no_mangle]
 pub extern "C" fn noctivue_gui_animation_create(
     from: f64,
@@ -279,6 +283,14 @@ pub extern "C" fn noctivue_gui_animation_tick_all(seconds: f64) -> i32 {
 }
 
 #[no_mangle]
+pub extern "C" fn noctivue_gui_animation_has_active() -> i32 {
+    match animations().lock() {
+        Ok(registry) => i32::from(has_active_animation(&registry)),
+        Err(_) => -1,
+    }
+}
+
+#[no_mangle]
 pub extern "C" fn noctivue_gui_animation_value(id: i32) -> f64 {
     match animations().lock() {
         Ok(registry) => registry
@@ -322,6 +334,15 @@ pub extern "C" fn noctivue_gui_animation_destroy(id: i32) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scheduler_reports_only_incomplete_animations_as_active() {
+        let mut registry = HashMap::new();
+        registry.insert(1, Animation::new(0.0, 1.0, 100, 0, false));
+        assert!(has_active_animation(&registry));
+        registry.get_mut(&1).unwrap().tick(0.1);
+        assert!(!has_active_animation(&registry));
+    }
 
     #[test]
     fn scheduler_interpolates_and_finishes_at_target() {
