@@ -74,6 +74,13 @@ fn main() {
         ));
     }
 
+    // 5b. Package imports (`@ui`, `@std`): one distinct namespace token,
+    // before operators so the `@` punctuation rule does not split it.
+    patterns.push(Pattern::simple(
+        "entity.name.namespace.noctivue",
+        r"@[a-zA-Z_][a-zA-Z0-9_-]*",
+    ));
+
     // 6. Operators and punctuation, longest first (guaranteed by the table).
     for op in meta::operators() {
         let escaped = regex::escape(op);
@@ -102,8 +109,17 @@ fn main() {
     }
 
     // 7. Identifiers (types start with uppercase, functions/variables lowercase).
-    // NOTE: the function-call pattern comes first so `name(` tokenizes as a
-    // function, not a plain variable — TextMate uses the first match in order.
+    // NOTE: member patterns come before the free-function pattern, and it
+    // comes before the variable pattern: TextMate uses the first match in
+    // order and Oniguruma supports the one-character lookbehind used for `.`.
+    patterns.push(Pattern::simple(
+        "entity.name.function.method.noctivue",
+        r"(?<=\.)[a-z_][a-zA-Z0-9_]*\b(?=\()",
+    ));
+    patterns.push(Pattern::simple(
+        "variable.other.property.noctivue",
+        r"(?<=\.)[a-z_][a-zA-Z0-9_]*\b",
+    ));
     patterns.push(Pattern::simple(
         "entity.name.function.noctivue",
         r"\b[a-z_][a-zA-Z0-9_]*\b(?=\()",

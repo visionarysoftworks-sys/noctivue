@@ -94,6 +94,13 @@
         "path": "./syntaxes/nestpkg.tmLanguage.json"
       }
     ],
+    "themes": [
+      {
+        "label": "Noctivue Dark",
+        "uiTheme": "vs-dark",
+        "path": "./themes/noctivue-dark-color-theme.json"
+      }
+    ],
     "snippets": [
       {
         "language": "noctivue",
@@ -166,13 +173,29 @@
     "vscode:prepublish": "npm run compile",
     "compile": "npm run check && npm run bundle",
     "check": "tsc --noEmit",
+    "compile-tests": "tsc -p . --outDir out-test",
     "bundle": "node esbuild.js",
-    "watch": "node esbuild.js --watch"
+    "watch": "node esbuild.js --watch",
+    "lint": "eslint src",
+    "audit-theme": "node tools/audit-theme.js",
+    "test": "npm run compile-tests && npm run bundle && node ./out-test/test/runTest.js",
+    "bundle:server": "node bundle-server.js",
+    "package": "node package.js",
+    "package:platform": "npm run compile && npm run bundle:server && node package.js"
   },
   "devDependencies": {
+    "@eslint/js": "^9.0.0",
+    "@types/mocha": "^10.0.0",
     "@types/node": "^20.0.0",
     "@types/vscode": "~1.91.0",
+    "@typescript-eslint/eslint-plugin": "^8.0.0",
+    "@typescript-eslint/parser": "^8.0.0",
+    "@vscode/test-electron": "^4.0.0",
+    "@vscode/vsce": "^3.0.0",
     "esbuild": "^0.28.2",
+    "eslint": "^9.0.0",
+    "globals": "^15.0.0",
+    "mocha": "^10.0.0",
     "typescript": "^5.0.0",
     "vscode-languageclient": "^12.0.0"
   }

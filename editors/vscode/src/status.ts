@@ -15,6 +15,7 @@ const PRESENTATION: Record<ServerStatus, { icon: string; tooltip: string }> = {
 
 export class StatusBar implements vscode.Disposable {
   private readonly item: vscode.StatusBarItem;
+  private current: ServerStatus = 'stopped';
 
   constructor() {
     this.item = vscode.window.createStatusBarItem(
@@ -27,7 +28,13 @@ export class StatusBar implements vscode.Disposable {
     this.set('stopped');
   }
 
+  /** The last status shown; read by the extension API for tests. */
+  get state(): ServerStatus {
+    return this.current;
+  }
+
   set(status: ServerStatus): void {
+    this.current = status;
     const { icon, tooltip } = PRESENTATION[status];
     this.item.text = `${icon} Noctivue`;
     this.item.tooltip = `${tooltip} - click to show the output`;

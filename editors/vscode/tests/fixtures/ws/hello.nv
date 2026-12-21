@@ -1,0 +1,7 @@
+/// Entry point for the extension smoke test.
+fn greet(name: String) -> String:
+    "Hello, {name}!"
+
+main():
+    let count = 2
+    print(greet("Noctivue"))

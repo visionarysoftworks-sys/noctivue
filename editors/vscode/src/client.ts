@@ -33,7 +33,7 @@ import {
   toServerSettings
 } from './config';
 import { resolveServer } from './server';
-import { StatusBar } from './status';
+import { ServerStatus, StatusBar } from './status';
 
 /** Both languages, file and untitled schemes. */
 const DOCUMENT_SELECTOR: Array<{ scheme: string; language: string }> = [
@@ -74,6 +74,11 @@ export class NoctivueClient implements vscode.Disposable {
     private readonly status: StatusBar
   ) {
     this.disposables.push(onDidChangeSettings((event) => void this.onSettingsChanged(event)));
+  }
+
+  /** Current server state (the same value the status bar shows). */
+  state(): ServerStatus {
+    return this.status.state;
   }
 
   start(): Promise<void> {
