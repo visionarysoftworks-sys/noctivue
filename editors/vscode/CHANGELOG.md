@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 (unreleased)
+## 0.1.1
 
 Complete rebuild of the extension against the current language server:
 
@@ -41,3 +41,14 @@ Complete rebuild of the extension against the current language server:
 
 The old M1 extension (`0.0.15`) is archived under `editors/archive/`; only
 its icons were reused.
+
+### Contrast
+
+- Theme colors raised to WCAG levels after a full contrast audit: line
+  numbers `#465366` -> `#5d6c82` (3.62:1), focus border `#2b3a4d` ->
+  `#52627a` (3.12:1), widget/suggest/hover/panel borders `#1f2937` ->
+  `#52627a` (3.12:1), comments and punctuation `#6b7f8a` -> `#7c8aa0`
+  (5.52:1). Whitespace markers stay deliberately subtle (1.49:1).
+- Every text/semantic token now clears 4.5:1 on the editor, widget and
+  sidebar backgrounds; the white-looking tokens (editor text, active line
+  number, terminal) range from 12.17:1 to 15.49:1.
