@@ -26,6 +26,12 @@ export enum DrawCommand:
     ImageCommand(Int32, Rect)
     PushClip(Rect)
     PopClip()
+    RoundRect(Rect, Int, Color)
+    StrokeRect(Rect, Int, Int, Color)
+    LinearGradient(Rect, Color, Color, Bool, Int)
+    DropShadow(Rect, Int, Int, Int, Int, Color)
+    SvgPath(Point, String, Color, Int)
+    BackdropBlur(Rect, Int, Int)
 
 export fn rgb(red: Int, green: Int, blue: Int) -> Color:
     Color { red: red, green: green, blue: blue, alpha: 255 }
@@ -50,6 +56,18 @@ fn translate_command_y(command: DrawCommand, offset: Int) -> DrawCommand:
         PushClip(bounds):
             PushClip(rect(bounds.origin.x, bounds.origin.y + offset, bounds.width, bounds.height))
         PopClip: PopClip
+        RoundRect(bounds, radius, color):
+            RoundRect(rect(bounds.origin.x, bounds.origin.y + offset, bounds.width, bounds.height), radius, color)
+        StrokeRect(bounds, radius, stroke, color):
+            StrokeRect(rect(bounds.origin.x, bounds.origin.y + offset, bounds.width, bounds.height), radius, stroke, color)
+        LinearGradient(bounds, from, to, vertical, radius):
+            LinearGradient(rect(bounds.origin.x, bounds.origin.y + offset, bounds.width, bounds.height), from, to, vertical, radius)
+        DropShadow(bounds, radius, blur, dx, dy, color):
+            DropShadow(rect(bounds.origin.x, bounds.origin.y + offset, bounds.width, bounds.height), radius, blur, dx, dy, color)
+        SvgPath(origin, path, color, stroke):
+            SvgPath(point(origin.x, origin.y + offset), path, color, stroke)
+        BackdropBlur(bounds, radius, sigma):
+            BackdropBlur(rect(bounds.origin.x, bounds.origin.y + offset, bounds.width, bounds.height), radius, sigma)
 
 export fn translate_commands_y(commands: [DrawCommand], start: Int, end: Int, offset: Int) -> [DrawCommand]:
     if offset == 0:

@@ -8,14 +8,62 @@ extern "C" fn noctivue_gui_scroll_set_metrics(id: Int32, content_extent: Float, 
 
 extern "C" fn noctivue_gui_scroll_by(id: Int32, delta: Float, seconds: Float) -> Int32
 
+extern "C" fn noctivue_gui_scroll_fling(id: Int32, velocity: Float) -> Int32
+
 extern "C" fn noctivue_gui_scroll_tick(id: Int32, seconds: Float) -> Int32
 
 extern "C" fn noctivue_gui_scroll_offset(id: Int32) -> Float
 
 extern "C" fn noctivue_gui_scroll_velocity(id: Int32) -> Float
 
+extern "C" fn noctivue_gui_scroll_is_valid(id: Int32) -> Int32
+
+extern "C" fn noctivue_gui_scroll_set_profile(id: Int32, profile: Int32) -> Int32
+
+extern "C" fn noctivue_gui_scroll2d_create(parent_id: Int32, content_width: Float, content_height: Float, viewport_width: Float, viewport_height: Float) -> Int32
+
+extern "C" fn noctivue_gui_scroll2d_destroy(id: Int32) -> Int32
+
+extern "C" fn noctivue_gui_scroll2d_set_metrics(id: Int32, content_width: Float, content_height: Float, viewport_width: Float, viewport_height: Float) -> Int32
+
+extern "C" fn noctivue_gui_scroll2d_set_profile(id: Int32, profile: Int32) -> Int32
+
+extern "C" fn noctivue_gui_scroll2d_by(id: Int32, dx: Float, dy: Float, seconds: Float) -> Int32
+
+extern "C" fn noctivue_gui_scroll2d_tick(id: Int32, seconds: Float) -> Int32
+
+extern "C" fn noctivue_gui_scroll2d_fling(id: Int32, vx: Float, vy: Float) -> Int32
+
+extern "C" fn noctivue_gui_scroll2d_offset_x(id: Int32) -> Float
+
+extern "C" fn noctivue_gui_scroll2d_offset_y(id: Int32) -> Float
+
+extern "C" fn noctivue_gui_scroll2d_velocity_x(id: Int32) -> Float
+
+extern "C" fn noctivue_gui_scroll2d_velocity_y(id: Int32) -> Float
+
+extern "C" fn noctivue_gui_scroll2d_is_valid(id: Int32) -> Int32
+
 export struct ScrollView:
     id: Int32
+
+export struct ScrollView2D:
+    id: Int32
+
+export enum ScrollProfile:
+    Default()
+    Apple()
+    Android()
+    Windows()
+    Linux()
+
+fn scroll_profile_code(profile: ScrollProfile) -> Int32:
+    match profile:
+        Default(): 0
+        Apple(): 1
+        Android(): 2
+        Windows(): 3
+        Linux(): 4
 
 export fn create_scroll_view(content_extent: Float, viewport_extent: Float) -> Result<ScrollView, String>:
     var id: Int32 = -1
@@ -53,6 +101,12 @@ export fn scroll_by(view: ScrollView, delta: Float, seconds: Float) -> Bool:
         status = noctivue_gui_scroll_by(view.id, delta, seconds)
     status == 0
 
+export fn fling_scroll(view: ScrollView, velocity: Float) -> Bool:
+    var status: Int32 = -1
+    unsafe:
+        status = noctivue_gui_scroll_fling(view.id, velocity)
+    status == 0
+
 export fn tick_scroll(view: ScrollView, seconds: Float) -> Bool:
     var status: Int32 = -1
     unsafe:
@@ -60,7 +114,10 @@ export fn tick_scroll(view: ScrollView, seconds: Float) -> Bool:
     status == 0
 
 export fn scroll_offset(view: ScrollView) -> Result<Float, String>:
-    if view.id <= 0:
+    var valid: Int32 = 0
+    unsafe:
+        valid = noctivue_gui_scroll_is_valid(view.id)
+    if valid != 1:
         Err("invalid scroll view")
     else:
         var offset: Float = 0.0
@@ -69,10 +126,121 @@ export fn scroll_offset(view: ScrollView) -> Result<Float, String>:
         Ok(offset)
 
 export fn scroll_velocity(view: ScrollView) -> Result<Float, String>:
-    if view.id <= 0:
+    var valid: Int32 = 0
+    unsafe:
+        valid = noctivue_gui_scroll_is_valid(view.id)
+    if valid != 1:
         Err("invalid scroll view")
     else:
         var velocity: Float = 0.0
         unsafe:
             velocity = noctivue_gui_scroll_velocity(view.id)
+        Ok(velocity)
+
+export fn set_scroll_profile(view: ScrollView, profile: ScrollProfile) -> Bool:
+    var status: Int32 = -1
+    unsafe:
+        status = noctivue_gui_scroll_set_profile(view.id, scroll_profile_code(profile))
+    status == 0
+
+export fn create_scroll_view_2d(content_width: Float, content_height: Float, viewport_width: Float, viewport_height: Float) -> Result<ScrollView2D, String>:
+    var id: Int32 = -1
+    unsafe:
+        id = noctivue_gui_scroll2d_create(0, content_width, content_height, viewport_width, viewport_height)
+    if id <= 0:
+        Err("scroll view extents must be finite and non-negative")
+    else:
+        Ok(ScrollView2D { id: id })
+
+export fn create_nested_scroll_view_2d(parent: ScrollView2D, content_width: Float, content_height: Float, viewport_width: Float, viewport_height: Float) -> Result<ScrollView2D, String>:
+    var id: Int32 = -1
+    unsafe:
+        id = noctivue_gui_scroll2d_create(parent.id, content_width, content_height, viewport_width, viewport_height)
+    if id <= 0:
+        Err("parent scroll view is invalid or extents are invalid")
+    else:
+        Ok(ScrollView2D { id: id })
+
+export fn destroy_scroll_view_2d(view: ScrollView2D) -> Bool:
+    var status: Int32 = -1
+    unsafe:
+        status = noctivue_gui_scroll2d_destroy(view.id)
+    status == 0
+
+export fn set_scroll_metrics_2d(view: ScrollView2D, content_width: Float, content_height: Float, viewport_width: Float, viewport_height: Float) -> Bool:
+    var status: Int32 = -1
+    unsafe:
+        status = noctivue_gui_scroll2d_set_metrics(view.id, content_width, content_height, viewport_width, viewport_height)
+    status == 0
+
+export fn set_scroll_profile_2d(view: ScrollView2D, profile: ScrollProfile) -> Bool:
+    var status: Int32 = -1
+    unsafe:
+        status = noctivue_gui_scroll2d_set_profile(view.id, scroll_profile_code(profile))
+    status == 0
+
+export fn scroll_by_2d(view: ScrollView2D, dx: Float, dy: Float, seconds: Float) -> Bool:
+    var status: Int32 = -1
+    unsafe:
+        status = noctivue_gui_scroll2d_by(view.id, dx, dy, seconds)
+    status == 0
+
+export fn tick_scroll_2d(view: ScrollView2D, seconds: Float) -> Bool:
+    var status: Int32 = -1
+    unsafe:
+        status = noctivue_gui_scroll2d_tick(view.id, seconds)
+    status == 0
+
+export fn fling_scroll_2d(view: ScrollView2D, velocity_x: Float, velocity_y: Float) -> Bool:
+    var status: Int32 = -1
+    unsafe:
+        status = noctivue_gui_scroll2d_fling(view.id, velocity_x, velocity_y)
+    status == 0
+
+export fn scroll_offset_x(view: ScrollView2D) -> Result<Float, String>:
+    var valid: Int32 = 0
+    unsafe:
+        valid = noctivue_gui_scroll2d_is_valid(view.id)
+    if valid != 1:
+        Err("invalid scroll view")
+    else:
+        var offset: Float = 0.0
+        unsafe:
+            offset = noctivue_gui_scroll2d_offset_x(view.id)
+        Ok(offset)
+
+export fn scroll_offset_y(view: ScrollView2D) -> Result<Float, String>:
+    var valid: Int32 = 0
+    unsafe:
+        valid = noctivue_gui_scroll2d_is_valid(view.id)
+    if valid != 1:
+        Err("invalid scroll view")
+    else:
+        var offset: Float = 0.0
+        unsafe:
+            offset = noctivue_gui_scroll2d_offset_y(view.id)
+        Ok(offset)
+
+export fn scroll_velocity_x(view: ScrollView2D) -> Result<Float, String>:
+    var valid: Int32 = 0
+    unsafe:
+        valid = noctivue_gui_scroll2d_is_valid(view.id)
+    if valid != 1:
+        Err("invalid scroll view")
+    else:
+        var velocity: Float = 0.0
+        unsafe:
+            velocity = noctivue_gui_scroll2d_velocity_x(view.id)
+        Ok(velocity)
+
+export fn scroll_velocity_y(view: ScrollView2D) -> Result<Float, String>:
+    var valid: Int32 = 0
+    unsafe:
+        valid = noctivue_gui_scroll2d_is_valid(view.id)
+    if valid != 1:
+        Err("invalid scroll view")
+    else:
+        var velocity: Float = 0.0
+        unsafe:
+            velocity = noctivue_gui_scroll2d_velocity_y(view.id)
         Ok(velocity)

@@ -7,9 +7,9 @@ import gui::widget as widget_api
 import gui::widget_interaction as widget_interaction_api
 
 export fn should_close(event: GuiEvent) -> Bool:
-    events_api::is_closed(event)
+    is_closed(event)
 
-export fn dispatch_event(event: GuiEvent, widgets: [widget_api::Widget], on_event: (GuiEvent, [widget_api::Widget]) -> Result<[widget_api::Widget], String>) -> Result<Option<[widget_api::Widget]>, String>:
+export fn dispatch_event(event: GuiEvent, widgets: [Widget], on_event: (GuiEvent, [Widget]) -> Result<[Widget], String>) -> Result<Option<[Widget]>, String>:
     if should_close(event):
         Ok(None)
     else:
@@ -18,7 +18,7 @@ export fn dispatch_event(event: GuiEvent, widgets: [widget_api::Widget], on_even
             Err(error): Err(error)
             Ok(updated_widgets): Ok(Some(updated_widgets))
 
-export fn dispatch_retained_event(event: GuiEvent, tree: retained_api::RetainedTree, on_event: (GuiEvent, retained_api::RetainedTree) -> Result<retained_api::RetainedTree, String>) -> Result<Option<retained_api::RetainedTree>, String>:
+export fn dispatch_retained_event(event: GuiEvent, tree: RetainedTree, on_event: (GuiEvent, RetainedTree) -> Result<RetainedTree, String>) -> Result<Option<RetainedTree>, String>:
     if should_close(event):
         Ok(None)
     else:
