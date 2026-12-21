@@ -7,14 +7,37 @@ use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+#[cfg(feature = "skia")]
+thread_local! {
+    static SKIA: std::cell::RefCell<crate::skia_backend::SkiaRenderer> =
+        std::cell::RefCell::new(crate::skia_backend::SkiaRenderer::new());
+}
+
+#[cfg(feature = "skia")]
+const SKIA_DEFAULT_FONT: i32 = 0;
+
 use windows_sys::Win32::Foundation::{GetLastError, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+#[cfg(not(feature = "skia"))]
+use windows_sys::Win32::Graphics::Gdi::GM_ADVANCED;
 use windows_sys::Win32::Graphics::Gdi::{
-    AddFontResourceExW, BeginPaint, CreateFontW, CreateSolidBrush, DeleteObject, EndPaint,
-    FillRect, IntersectClipRect, RemoveFontResourceExW, RestoreDC, SaveDC, ScreenToClient,
-    SelectObject, SetBkMode, SetGraphicsMode, SetTextColor, SetWorldTransform, TextOutW,
-    FR_NOT_ENUM, FR_PRIVATE, GM_ADVANCED, HDC, HGDIOBJ, PAINTSTRUCT, TRANSPARENT, XFORM,
+    AddFontResourceExW, BeginPaint, CreateFontW, DeleteObject, EndPaint, RemoveFontResourceExW,
+    ScreenToClient, FR_NOT_ENUM, FR_PRIVATE, HDC, HGDIOBJ, PAINTSTRUCT,
 };
+#[cfg(any(not(feature = "skia"), test))]
+use windows_sys::Win32::Graphics::Gdi::{CreateSolidBrush, FillRect, XFORM};
+#[cfg(any(not(feature = "skia"), test))]
+#[cfg(not(feature = "skia"))]
+use windows_sys::Win32::Graphics::Gdi::{IntersectClipRect, RestoreDC, SaveDC};
 use windows_sys::Win32::Graphics::Gdi::{InvalidateRect, UpdateWindow};
+#[cfg(not(feature = "skia"))]
+use windows_sys::Win32::Graphics::Gdi::{
+    SelectObject, SetBkMode, SetGraphicsMode, SetTextColor, SetWorldTransform, TextOutW,
+    TRANSPARENT,
+};
+#[cfg(feature = "skia")]
+use windows_sys::Win32::Graphics::Gdi::{
+    SetDIBitsToDevice, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
+};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::HiDpi::{
     AreDpiAwarenessContextsEqual, GetDpiForSystem, GetDpiForWindow, GetThreadDpiAwarenessContext,
@@ -65,7 +88,9 @@ extern "system" {
         output: *const c_void,
     ) -> i32;
     fn GdipLoadImageFromFile(filename: *const u16, image: *mut *mut c_void) -> i32;
+    #[cfg(not(feature = "skia"))]
     fn GdipCreateFromHDC(hdc: HDC, graphics: *mut *mut c_void) -> i32;
+    #[cfg(not(feature = "skia"))]
     fn GdipDrawImageRectI(
         graphics: *mut c_void,
         image: *mut c_void,
@@ -74,6 +99,7 @@ extern "system" {
         width: i32,
         height: i32,
     ) -> i32;
+    #[cfg(not(feature = "skia"))]
     fn GdipDeleteGraphics(graphics: *mut c_void) -> i32;
     fn GdipGetImageWidth(image: *mut c_void, width: *mut u32) -> i32;
     fn GdipGetImageHeight(image: *mut c_void, height: *mut u32) -> i32;
@@ -105,6 +131,7 @@ const EVENT_POINTER_DOWN: i32 = 21;
 const EVENT_POINTER_UP: i32 = 22;
 const EVENT_POINTER_CANCELLED: i32 = 23;
 const EVENT_POINTER_WHEEL: i32 = 24;
+const EVENT_ANIMATION_FRAME: i32 = 25;
 
 const WINDOW_CLASS: &[u16] = &[
     b'N' as u16,
@@ -153,11 +180,25 @@ struct NativeControl {
 struct FontResource {
     handle: isize,
     private_path: Option<Vec<u16>>,
+    #[cfg(feature = "skia")]
+    spec: SkiaFontSpec,
 }
 
-#[derive(Clone, Copy)]
+#[cfg(feature = "skia")]
+#[derive(Clone)]
+struct SkiaFontSpec {
+    family: String,
+    size: i64,
+    weight: i64,
+    italic: bool,
+    file: Option<String>,
+}
+
+#[derive(Clone)]
 struct ImageResource {
     handle: isize,
+    #[cfg(feature = "skia")]
+    encoded: Vec<u8>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -196,6 +237,59 @@ enum DrawCommand {
         height: i64,
         image_id: i32,
     },
+    RoundRect {
+        x: i64,
+        y: i64,
+        width: i64,
+        height: i64,
+        radius: i64,
+        color: [u8; 4],
+    },
+    Stroke {
+        x: i64,
+        y: i64,
+        width: i64,
+        height: i64,
+        radius: i64,
+        stroke: i64,
+        color: [u8; 4],
+    },
+    Gradient {
+        x: i64,
+        y: i64,
+        width: i64,
+        height: i64,
+        from: [u8; 4],
+        to: [u8; 4],
+        vertical: bool,
+        radius: i64,
+    },
+    Shadow {
+        x: i64,
+        y: i64,
+        width: i64,
+        height: i64,
+        radius: i64,
+        blur: i64,
+        dx: i64,
+        dy: i64,
+        color: [u8; 4],
+    },
+    Path {
+        x: i64,
+        y: i64,
+        path: String,
+        color: [u8; 4],
+        stroke: i64,
+    },
+    BackdropBlur {
+        x: i64,
+        y: i64,
+        width: i64,
+        height: i64,
+        radius: i64,
+        sigma: i64,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -216,6 +310,7 @@ enum NativeEvent {
     PointerUp(i32, i32, i32),
     PointerCancelled,
     PointerWheel(i32, i32, i32),
+    AnimationFrame,
 }
 
 impl NativeEvent {
@@ -237,6 +332,7 @@ impl NativeEvent {
             Self::PointerUp(_, _, _) => EVENT_POINTER_UP,
             Self::PointerCancelled => EVENT_POINTER_CANCELLED,
             Self::PointerWheel(_, _, _) => EVENT_POINTER_WHEEL,
+            Self::AnimationFrame => EVENT_ANIMATION_FRAME,
         }
     }
 
@@ -255,7 +351,8 @@ impl NativeEvent {
             | Self::WindowClosed
             | Self::TextInput(_)
             | Self::ImeComposition(_)
-            | Self::PointerCancelled => [0, 0, 0],
+            | Self::PointerCancelled
+            | Self::AnimationFrame => [0, 0, 0],
         };
         match index {
             0..=2 => Some(values[index as usize]),
@@ -289,6 +386,8 @@ struct WindowState {
     pending_high_surrogate: Option<u16>,
     event_error: Option<i32>,
     pointer_captured: bool,
+    animation_running: bool,
+    last_animation_tick: Instant,
 }
 
 static WINDOW: OnceLock<Mutex<Option<WindowState>>> = OnceLock::new();
@@ -316,6 +415,56 @@ fn update_window_state(update: impl FnOnce(&mut WindowState)) {
 
 fn set_window_event_error(error: i32) {
     update_window_state(|state| state.event_error = Some(error));
+}
+
+fn pump_animations() -> i32 {
+    let active = crate::gui_animation::noctivue_gui_animation_has_active();
+    if active < 0 {
+        set_window_event_error(ERROR_INVALID_STATE);
+        return ERROR_INVALID_STATE;
+    }
+
+    let mut guard = match window_state().lock() {
+        Ok(guard) => guard,
+        Err(_) => {
+            record_dispatch_error(ERROR_INVALID_STATE);
+            return ERROR_INVALID_STATE;
+        }
+    };
+    let Some(state) = guard.as_mut().filter(|state| state.open) else {
+        return 0;
+    };
+    if active == 0 {
+        state.animation_running = false;
+        return 0;
+    }
+
+    let now = Instant::now();
+    if !state.animation_running {
+        state.animation_running = true;
+        state.last_animation_tick = now;
+        return 0;
+    }
+
+    let elapsed = now.duration_since(state.last_animation_tick).as_secs_f64();
+    state.last_animation_tick = now;
+    if elapsed == 0.0 {
+        return 0;
+    }
+    if crate::gui_animation::noctivue_gui_animation_tick_all(elapsed) != 0 {
+        state.event_error = Some(ERROR_INVALID_STATE);
+        return ERROR_INVALID_STATE;
+    }
+    enqueue_event(state, NativeEvent::AnimationFrame);
+
+    let active = crate::gui_animation::noctivue_gui_animation_has_active();
+    if active < 0 {
+        state.event_error = Some(ERROR_INVALID_STATE);
+        ERROR_INVALID_STATE
+    } else {
+        state.animation_running = active != 0;
+        0
+    }
 }
 
 fn key_name(key: i32) -> String {
@@ -396,7 +545,17 @@ unsafe fn destroy_owned_resources(
     fonts: HashMap<i32, FontResource>,
     images: HashMap<i32, ImageResource>,
 ) {
-    for (_, font) in fonts {
+    for (id, font) in fonts {
+        #[cfg(not(feature = "skia"))]
+        let _ = id;
+        #[cfg(feature = "skia")]
+        SKIA.with(|renderer| {
+            if let Ok(mut renderer) = renderer.try_borrow_mut() {
+                renderer.unregister_font(id);
+            } else {
+                record_dispatch_error(ERROR_INVALID_STATE);
+            }
+        });
         if DeleteObject(font.handle as HGDIOBJ) == 0 {
             record_dispatch_error(win32_error());
         }
@@ -407,7 +566,17 @@ unsafe fn destroy_owned_resources(
             }
         }
     }
-    for (_, image) in images {
+    for (id, image) in images {
+        #[cfg(not(feature = "skia"))]
+        let _ = id;
+        #[cfg(feature = "skia")]
+        SKIA.with(|renderer| {
+            if let Ok(mut renderer) = renderer.try_borrow_mut() {
+                renderer.unregister_image(id);
+            } else {
+                record_dispatch_error(ERROR_INVALID_STATE);
+            }
+        });
         if GdipDisposeImage(image.handle as *mut c_void) != 0 {
             record_dispatch_error(ERROR_INVALID_STATE);
         }
@@ -510,6 +679,7 @@ fn color(red: i64, green: i64, blue: i64) -> Result<Color, i32> {
     })
 }
 
+#[cfg(any(not(feature = "skia"), test))]
 fn color_ref(value: Color) -> u32 {
     u32::from(value.red) | (u32::from(value.green) << 8) | (u32::from(value.blue) << 16)
 }
@@ -623,6 +793,7 @@ fn physical_render_offset(value: f64, dpi: u32) -> Result<i32, i32> {
     Ok(pixels as i32)
 }
 
+#[cfg(any(not(feature = "skia"), test))]
 fn render_transform(
     dpi: u32,
     offset: crate::gui_render_offset::RenderOffset,
@@ -725,6 +896,7 @@ unsafe fn ensure_per_monitor_dpi_awareness() -> Result<(), i32> {
     }
 }
 
+#[cfg(any(not(feature = "skia"), test))]
 unsafe fn paint_fill(hdc: HDC, bounds: &RECT, fill: Color) -> bool {
     let brush = CreateSolidBrush(color_ref(fill));
     if brush.is_null() {
@@ -782,6 +954,9 @@ unsafe extern "system" fn window_proc(
         WM_PAINT => {
             let mut paint: PAINTSTRUCT = std::mem::zeroed();
             let hdc = BeginPaint(hwnd, &mut paint);
+            #[cfg(feature = "skia")]
+            paint_window_skia(hdc, hwnd, &paint.rcPaint);
+            #[cfg(not(feature = "skia"))]
             paint_window(hdc, &paint.rcPaint);
             EndPaint(hwnd, &paint);
             0
@@ -1063,6 +1238,7 @@ unsafe extern "system" fn window_proc(
     }
 }
 
+#[cfg(not(feature = "skia"))]
 unsafe fn paint_window(hdc: HDC, damaged: &RECT) {
     let snapshot = match window_state().lock() {
         Ok(guard) => guard.as_ref().map(|state| {
@@ -1180,6 +1356,14 @@ unsafe fn paint_window(hdc: HDC, damaged: &RECT) {
                 },
                 None => DRAW_ERROR.store(ERROR_INVALID_STATE, Ordering::Relaxed),
             },
+            DrawCommand::RoundRect { .. }
+            | DrawCommand::Stroke { .. }
+            | DrawCommand::Gradient { .. }
+            | DrawCommand::Shadow { .. }
+            | DrawCommand::Path { .. }
+            | DrawCommand::BackdropBlur { .. } => {
+                DRAW_ERROR.store(ERROR_NOT_SUPPORTED, Ordering::Relaxed)
+            }
         }
     }
     if RestoreDC(hdc, saved_dc) == 0 {
@@ -1187,6 +1371,290 @@ unsafe fn paint_window(hdc: HDC, damaged: &RECT) {
     }
 }
 
+#[cfg(feature = "skia")]
+fn skia_register_font(
+    renderer: &mut crate::skia_backend::SkiaRenderer,
+    id: i32,
+    spec: &SkiaFontSpec,
+) -> Result<(), i32> {
+    if renderer.has_font(id) {
+        return Ok(());
+    }
+    let registered = if let Some(file) = &spec.file {
+        let data = std::fs::read(file).map_err(|_| ERROR_NOT_SUPPORTED)?;
+        renderer.register_font(
+            id,
+            &data,
+            0,
+            spec.size as f32,
+            spec.weight as i32,
+            spec.italic,
+        )
+    } else {
+        renderer.register_system_font(
+            id,
+            &spec.family,
+            spec.size as f32,
+            spec.weight as i32,
+            spec.italic,
+        )
+    };
+    registered.map_err(|_| ERROR_NOT_SUPPORTED)
+}
+
+#[cfg(feature = "skia")]
+unsafe fn paint_window_skia(hdc: HDC, hwnd: HWND, damaged: &RECT) {
+    use crate::skia_backend::Op;
+
+    let snapshot = match window_state().lock() {
+        Ok(guard) => guard.as_ref().map(|state| {
+            (
+                state.background,
+                state.commands.clone(),
+                state.dpi,
+                state.fonts.clone(),
+                state.images.clone(),
+            )
+        }),
+        Err(_) => {
+            DRAW_ERROR.store(ERROR_INVALID_STATE, Ordering::Relaxed);
+            return;
+        }
+    };
+    let Some((background, commands, dpi, fonts, images)) = snapshot else {
+        return;
+    };
+    let mut client: RECT = std::mem::zeroed();
+    if GetClientRect(hwnd, &mut client) == 0 {
+        DRAW_ERROR.store(win32_error(), Ordering::Relaxed);
+        return;
+    }
+    let (width, height) = (
+        (client.right - client.left).max(1),
+        (client.bottom - client.top).max(1),
+    );
+    let scale = f64::from(dpi) / 96.0;
+    let (left, top) = (damaged.left.clamp(0, width), damaged.top.clamp(0, height));
+    let (right, bottom) = (
+        damaged.right.clamp(left, width),
+        damaged.bottom.clamp(top, height),
+    );
+    if right <= left || bottom <= top {
+        return;
+    }
+    let dirty = (
+        (f64::from(left) / scale).floor() as i64,
+        (f64::from(top) / scale).floor() as i64,
+        (f64::from(right) / scale).ceil() as i64 - (f64::from(left) / scale).floor() as i64,
+        (f64::from(bottom) / scale).ceil() as i64 - (f64::from(top) / scale).floor() as i64,
+    );
+    let result = SKIA.with(|cell| {
+        let mut renderer = cell.try_borrow_mut().map_err(|_| ERROR_INVALID_STATE)?;
+        if !renderer.has_font(SKIA_DEFAULT_FONT) {
+            let default = SkiaFontSpec {
+                family: String::from("Segoe UI"),
+                size: 12,
+                weight: 400,
+                italic: false,
+                file: None,
+            };
+            skia_register_font(&mut renderer, SKIA_DEFAULT_FONT, &default)?;
+        }
+        for (id, font) in &fonts {
+            skia_register_font(&mut renderer, *id, &font.spec)?;
+        }
+        for (id, image) in &images {
+            if !renderer.has_image(*id)
+                && renderer
+                    .register_image_encoded(*id, &image.encoded)
+                    .is_none()
+            {
+                return Err(ERROR_INVALID_STATE);
+            }
+        }
+        let ops: Vec<Op<'_>> = commands
+            .iter()
+            .filter_map(|command| match command {
+                DrawCommand::PushClip {
+                    x,
+                    y,
+                    width,
+                    height,
+                } => Some(Op::PushClip((*x, *y, *width, *height))),
+                DrawCommand::PopClip => Some(Op::PopClip),
+                DrawCommand::FillRect {
+                    x,
+                    y,
+                    width,
+                    height,
+                    color,
+                } => Some(Op::FillRect(
+                    (*x, *y, *width, *height),
+                    [color.red, color.green, color.blue],
+                )),
+                DrawCommand::Text { x, y, text, color } => Some(Op::TextTop {
+                    x: *x,
+                    y: *y,
+                    text,
+                    color: [color.red, color.green, color.blue],
+                    font: SKIA_DEFAULT_FONT,
+                }),
+                DrawCommand::TextWithFont {
+                    x,
+                    y,
+                    text,
+                    color,
+                    font_id,
+                } => Some(Op::TextTop {
+                    x: *x,
+                    y: *y,
+                    text,
+                    color: [color.red, color.green, color.blue],
+                    font: *font_id,
+                }),
+                DrawCommand::Image {
+                    x,
+                    y,
+                    width,
+                    height,
+                    image_id,
+                } => Some(Op::Image((*x, *y, *width, *height), *image_id)),
+                DrawCommand::RoundRect {
+                    x,
+                    y,
+                    width,
+                    height,
+                    radius,
+                    color,
+                } => Some(Op::RoundRect {
+                    rect: (*x, *y, *width, *height),
+                    radius: *radius as f32,
+                    color: *color,
+                }),
+                DrawCommand::Stroke {
+                    x,
+                    y,
+                    width,
+                    height,
+                    radius,
+                    stroke,
+                    color,
+                } => Some(Op::Stroke {
+                    rect: (*x, *y, *width, *height),
+                    radius: *radius as f32,
+                    width: *stroke as f32,
+                    color: *color,
+                }),
+                DrawCommand::Gradient {
+                    x,
+                    y,
+                    width,
+                    height,
+                    from,
+                    to,
+                    vertical,
+                    radius,
+                } => Some(Op::Gradient {
+                    rect: (*x, *y, *width, *height),
+                    from: *from,
+                    to: *to,
+                    vertical: *vertical,
+                    radius: *radius as f32,
+                }),
+                DrawCommand::Shadow {
+                    x,
+                    y,
+                    width,
+                    height,
+                    radius,
+                    blur,
+                    dx,
+                    dy,
+                    color,
+                } => Some(Op::Shadow {
+                    rect: (*x, *y, *width, *height),
+                    radius: *radius as f32,
+                    blur: *blur as f32,
+                    dx: *dx as f32,
+                    dy: *dy as f32,
+                    color: *color,
+                }),
+                DrawCommand::Path {
+                    x,
+                    y,
+                    path,
+                    color,
+                    stroke,
+                } => Some(Op::Path {
+                    x: *x,
+                    y: *y,
+                    svg: path,
+                    color: *color,
+                    stroke_width: *stroke as f32,
+                }),
+                DrawCommand::BackdropBlur {
+                    x,
+                    y,
+                    width,
+                    height,
+                    radius,
+                    sigma,
+                } => Some(Op::BackdropBlur {
+                    rect: (*x, *y, *width, *height),
+                    radius: *radius as f32,
+                    sigma: *sigma as f32,
+                }),
+            })
+            .collect();
+        let offset = crate::gui_render_offset::current();
+        renderer
+            .render_raster_with_offset(
+                width as u32,
+                height as u32,
+                &ops,
+                scale,
+                [background.red, background.green, background.blue],
+                Some(dirty),
+                (offset.x, offset.y),
+            )
+            .map_err(|_| ERROR_INVALID_STATE)?;
+        let (w, h) = (right - left, bottom - top);
+        let mut pixels = vec![0u32; (w as usize) * (h as usize)];
+        renderer
+            .read_xrgb_rect(left, top, w, h, &mut pixels)
+            .map_err(|_| ERROR_INVALID_STATE)?;
+        let mut info: BITMAPINFO = std::mem::zeroed();
+        info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+        info.bmiHeader.biWidth = w;
+        info.bmiHeader.biHeight = -h;
+        info.bmiHeader.biPlanes = 1;
+        info.bmiHeader.biBitCount = 32;
+        info.bmiHeader.biCompression = BI_RGB;
+        if SetDIBitsToDevice(
+            hdc,
+            left,
+            top,
+            w as u32,
+            h as u32,
+            0,
+            0,
+            0,
+            h as u32,
+            pixels.as_ptr() as *const c_void,
+            &info,
+            DIB_RGB_COLORS,
+        ) == 0
+        {
+            return Err(win32_error());
+        }
+        Ok(())
+    });
+    if let Err(error) = result {
+        DRAW_ERROR.store(error, Ordering::Relaxed);
+    }
+}
+
+#[cfg(not(feature = "skia"))]
 unsafe fn paint_image(hdc: HDC, bounds: RECT, image: &ImageResource) {
     let mut graphics = std::ptr::null_mut();
     if GdipCreateFromHDC(hdc, &mut graphics) != 0 || graphics.is_null() {
@@ -1209,6 +1677,7 @@ unsafe fn paint_image(hdc: HDC, bounds: RECT, image: &ImageResource) {
     }
 }
 
+#[cfg(not(feature = "skia"))]
 unsafe fn paint_text(
     hdc: HDC,
     logical_x: i64,
@@ -1402,6 +1871,8 @@ pub unsafe extern "C" fn noctivue_gui_window_open(
                 pending_high_surrogate: None,
                 event_error: None,
                 pointer_captured: false,
+                animation_running: false,
+                last_animation_tick: Instant::now(),
             });
             if let Some(state) = guard.as_mut() {
                 enqueue_event(state, NativeEvent::WindowOpened);
@@ -1775,6 +2246,14 @@ unsafe fn create_font_resource(
     {
         return -ERROR_INVALID_PARAMETER;
     }
+    #[cfg(feature = "skia")]
+    let skia_spec = SkiaFontSpec {
+        family: family.to_owned(),
+        size,
+        weight,
+        italic: italic == 1,
+        file: private_file.map(str::to_owned),
+    };
     let private_path = match private_file {
         Some(path) => {
             let extension = std::path::Path::new(path)
@@ -1855,6 +2334,8 @@ unsafe fn create_font_resource(
                     FontResource {
                         handle: font as isize,
                         private_path: private_path.clone(),
+                        #[cfg(feature = "skia")]
+                        spec: skia_spec,
                     },
                 );
                 id
@@ -1960,6 +2441,19 @@ pub unsafe extern "C" fn noctivue_gui_font_release(id: i32) -> i32 {
                 let Some(font) = state.fonts.get(&id).cloned() else {
                     return ERROR_INVALID_PARAMETER;
                 };
+                #[cfg(feature = "skia")]
+                {
+                    let error = SKIA.with(|renderer| match renderer.try_borrow_mut() {
+                        Ok(mut renderer) => {
+                            renderer.unregister_font(id);
+                            0
+                        }
+                        Err(_) => ERROR_INVALID_STATE,
+                    });
+                    if error != 0 {
+                        return error;
+                    }
+                }
                 if DeleteObject(font.handle as HGDIOBJ) == 0 {
                     return win32_error();
                 }
@@ -2059,6 +2553,11 @@ pub unsafe extern "C" fn noctivue_gui_image_load(path: *const u8) -> i32 {
     let Some(path) = path.to_str() else {
         return -ERROR_INVALID_PARAMETER;
     };
+    #[cfg(feature = "skia")]
+    let encoded = match std::fs::read(path) {
+        Ok(encoded) => encoded,
+        Err(_) => return -ERROR_INVALID_STATE,
+    };
     let image = match load_gdiplus_image(path) {
         Ok(image) => image,
         Err(error) => return -error,
@@ -2075,7 +2574,14 @@ pub unsafe extern "C" fn noctivue_gui_image_load(path: *const u8) -> i32 {
     match window_state().lock() {
         Ok(mut guard) => match guard.as_mut() {
             Some(state) if state.open => {
-                state.images.insert(id, ImageResource { handle: image });
+                state.images.insert(
+                    id,
+                    ImageResource {
+                        handle: image,
+                        #[cfg(feature = "skia")]
+                        encoded,
+                    },
+                );
                 id
             }
             _ => {
@@ -2113,9 +2619,22 @@ pub unsafe extern "C" fn noctivue_gui_image_release(id: i32) -> i32 {
                 if referenced_by_current || referenced_by_cache {
                     return ERROR_INVALID_STATE;
                 }
-                let Some(image) = state.images.get(&id).copied() else {
+                let Some(image) = state.images.get(&id).cloned() else {
                     return ERROR_INVALID_PARAMETER;
                 };
+                #[cfg(feature = "skia")]
+                {
+                    let error = SKIA.with(|renderer| match renderer.try_borrow_mut() {
+                        Ok(mut renderer) => {
+                            renderer.unregister_image(id);
+                            0
+                        }
+                        Err(_) => ERROR_INVALID_STATE,
+                    });
+                    if error != 0 {
+                        return error;
+                    }
+                }
                 if GdipDisposeImage(image.handle as *mut c_void) != 0 {
                     return ERROR_INVALID_STATE;
                 }
@@ -2313,6 +2832,262 @@ pub extern "C" fn noctivue_gui_fill_rect(
     }
 }
 
+fn valid_rgba(red: i64, green: i64, blue: i64, alpha: i64) -> Option<[u8; 4]> {
+    [red, green, blue, alpha]
+        .iter()
+        .all(|value| (0..=255).contains(value))
+        .then_some([red as u8, green as u8, blue as u8, alpha as u8])
+}
+
+fn append_skia_command(command: DrawCommand) -> i32 {
+    #[cfg(feature = "skia")]
+    {
+        return match window_state().lock() {
+            Ok(mut guard) => match guard.as_mut() {
+                Some(state) if state.open => {
+                    state.commands.push(command);
+                    0
+                }
+                _ => ERROR_INVALID_STATE,
+            },
+            Err(_) => ERROR_INVALID_STATE,
+        };
+    }
+    #[cfg(not(feature = "skia"))]
+    {
+        let _ = command;
+        ERROR_NOT_SUPPORTED
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn noctivue_gui_round_rect(
+    x: i64,
+    y: i64,
+    width: i64,
+    height: i64,
+    radius: i64,
+    red: i64,
+    green: i64,
+    blue: i64,
+    alpha: i64,
+) -> i32 {
+    let Some(color) = valid_rgba(red, green, blue, alpha) else {
+        return ERROR_INVALID_PARAMETER;
+    };
+    let dpi = match current_window_dpi() {
+        Ok(dpi) => dpi,
+        Err(error) => return error,
+    };
+    if scaled_rect(x, y, width, height, dpi).is_err()
+        || radius < 0
+        || radius > width.min(height) / 2
+    {
+        return ERROR_INVALID_PARAMETER;
+    }
+    append_skia_command(DrawCommand::RoundRect {
+        x,
+        y,
+        width,
+        height,
+        radius,
+        color,
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn noctivue_gui_stroke_rect(
+    x: i64,
+    y: i64,
+    width: i64,
+    height: i64,
+    radius: i64,
+    stroke: i64,
+    red: i64,
+    green: i64,
+    blue: i64,
+    alpha: i64,
+) -> i32 {
+    let Some(color) = valid_rgba(red, green, blue, alpha) else {
+        return ERROR_INVALID_PARAMETER;
+    };
+    let dpi = match current_window_dpi() {
+        Ok(dpi) => dpi,
+        Err(error) => return error,
+    };
+    if scaled_rect(x, y, width, height, dpi).is_err()
+        || radius < 0
+        || radius > width.min(height) / 2
+        || stroke <= 0
+        || stroke > width.min(height)
+    {
+        return ERROR_INVALID_PARAMETER;
+    }
+    append_skia_command(DrawCommand::Stroke {
+        x,
+        y,
+        width,
+        height,
+        radius,
+        stroke,
+        color,
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn noctivue_gui_linear_gradient(
+    x: i64,
+    y: i64,
+    width: i64,
+    height: i64,
+    from_red: i64,
+    from_green: i64,
+    from_blue: i64,
+    from_alpha: i64,
+    to_red: i64,
+    to_green: i64,
+    to_blue: i64,
+    to_alpha: i64,
+    vertical: i32,
+    radius: i64,
+) -> i32 {
+    let Some(from) = valid_rgba(from_red, from_green, from_blue, from_alpha) else {
+        return ERROR_INVALID_PARAMETER;
+    };
+    let Some(to) = valid_rgba(to_red, to_green, to_blue, to_alpha) else {
+        return ERROR_INVALID_PARAMETER;
+    };
+    let dpi = match current_window_dpi() {
+        Ok(dpi) => dpi,
+        Err(error) => return error,
+    };
+    if scaled_rect(x, y, width, height, dpi).is_err()
+        || !(0..=1).contains(&vertical)
+        || radius < 0
+        || radius > width.min(height) / 2
+    {
+        return ERROR_INVALID_PARAMETER;
+    }
+    append_skia_command(DrawCommand::Gradient {
+        x,
+        y,
+        width,
+        height,
+        from,
+        to,
+        vertical: vertical != 0,
+        radius,
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn noctivue_gui_drop_shadow(
+    x: i64,
+    y: i64,
+    width: i64,
+    height: i64,
+    radius: i64,
+    blur: i64,
+    dx: i64,
+    dy: i64,
+    red: i64,
+    green: i64,
+    blue: i64,
+    alpha: i64,
+) -> i32 {
+    let Some(color) = valid_rgba(red, green, blue, alpha) else {
+        return ERROR_INVALID_PARAMETER;
+    };
+    let dpi = match current_window_dpi() {
+        Ok(dpi) => dpi,
+        Err(error) => return error,
+    };
+    if scaled_rect(x, y, width, height, dpi).is_err()
+        || radius < 0
+        || radius > width.min(height) / 2
+        || !(0..=256).contains(&blur)
+        || !(-1_000_000..=1_000_000).contains(&dx)
+        || !(-1_000_000..=1_000_000).contains(&dy)
+    {
+        return ERROR_INVALID_PARAMETER;
+    }
+    append_skia_command(DrawCommand::Shadow {
+        x,
+        y,
+        width,
+        height,
+        radius,
+        blur,
+        dx,
+        dy,
+        color,
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn noctivue_gui_draw_svg_path(
+    x: i64,
+    y: i64,
+    path: *const u8,
+    red: i64,
+    green: i64,
+    blue: i64,
+    alpha: i64,
+    stroke: i64,
+) -> i32 {
+    let Some(color) = valid_rgba(red, green, blue, alpha) else {
+        return ERROR_INVALID_PARAMETER;
+    };
+    if !(0..=1_000).contains(&stroke) {
+        return ERROR_INVALID_PARAMETER;
+    }
+    if !(-1_000_000..=1_000_000).contains(&x) || !(-1_000_000..=1_000_000).contains(&y) {
+        return ERROR_INVALID_PARAMETER;
+    }
+    let path = match read_cstr(path) {
+        Ok(path) if !path.is_empty() && path.len() <= 1_000_000 => path,
+        Ok(_) => return ERROR_INVALID_PARAMETER,
+        Err(error) => return error,
+    };
+    append_skia_command(DrawCommand::Path {
+        x,
+        y,
+        path,
+        color,
+        stroke,
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn noctivue_gui_backdrop_blur(
+    x: i64,
+    y: i64,
+    width: i64,
+    height: i64,
+    radius: i64,
+    sigma: i64,
+) -> i32 {
+    let dpi = match current_window_dpi() {
+        Ok(dpi) => dpi,
+        Err(error) => return error,
+    };
+    if scaled_rect(x, y, width, height, dpi).is_err()
+        || radius < 0
+        || radius > width.min(height) / 2
+        || !(0..=64).contains(&sigma)
+    {
+        return ERROR_INVALID_PARAMETER;
+    }
+    append_skia_command(DrawCommand::BackdropBlur {
+        x,
+        y,
+        width,
+        height,
+        radius,
+        sigma,
+    })
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn noctivue_gui_draw_text(
     x: i64,
@@ -2478,6 +3253,9 @@ unsafe fn present_with_damage(damage: Option<RECT>) -> i32 {
 /// negative Win32 error code when polling fails.
 #[no_mangle]
 pub unsafe extern "C" fn noctivue_gui_poll_event() -> i64 {
+    if pump_animations() != 0 {
+        return -i64::from(ERROR_INVALID_STATE);
+    }
     let mut message: MSG = std::mem::zeroed();
     while PeekMessageW(&mut message, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
         if message.message == WM_QUIT {
@@ -2544,12 +3322,31 @@ pub unsafe extern "C" fn noctivue_gui_poll_event() -> i64 {
 /// Block until the UI thread has a Win32 message to dispatch.
 #[no_mangle]
 pub unsafe extern "C" fn noctivue_gui_wait_message() -> i32 {
+    let active = crate::gui_animation::noctivue_gui_animation_has_active();
+    if active < 0 {
+        return ERROR_INVALID_STATE;
+    }
     let is_open = match window_state().lock() {
         Ok(guard) => guard.as_ref().is_some_and(|state| state.open),
         Err(_) => return ERROR_INVALID_STATE,
     };
     if !is_open {
         return ERROR_INVALID_STATE;
+    }
+    if active != 0 {
+        match MsgWaitForMultipleObjectsEx(0, std::ptr::null(), 16, QS_ALLINPUT, MWMO_INPUTAVAILABLE)
+        {
+            0 | 258 => return pump_animations(),
+            u32::MAX => {
+                let error = GetLastError() as i32;
+                return if error == 0 {
+                    ERROR_INVALID_STATE
+                } else {
+                    error
+                };
+            }
+            _ => return ERROR_INVALID_STATE,
+        }
     }
     if WaitMessage() == 0 {
         let error = GetLastError() as i32;
@@ -2568,6 +3365,10 @@ pub unsafe extern "C" fn noctivue_gui_wait_message_timeout(timeout_ms: i64) -> i
     if !(0..=1000).contains(&timeout_ms) {
         return -ERROR_INVALID_PARAMETER;
     }
+    let active = crate::gui_animation::noctivue_gui_animation_has_active();
+    if active < 0 {
+        return -ERROR_INVALID_STATE;
+    }
     let is_open = match window_state().lock() {
         Ok(guard) => guard.as_ref().is_some_and(|state| state.open),
         Err(_) => return -ERROR_INVALID_STATE,
@@ -2578,11 +3379,15 @@ pub unsafe extern "C" fn noctivue_gui_wait_message_timeout(timeout_ms: i64) -> i
     match MsgWaitForMultipleObjectsEx(
         0,
         std::ptr::null(),
-        timeout_ms as u32,
+        if active != 0 {
+            (timeout_ms as u32).min(16)
+        } else {
+            timeout_ms as u32
+        },
         QS_ALLINPUT,
         MWMO_INPUTAVAILABLE,
     ) {
-        0 | 258 => 0,
+        0 | 258 => pump_animations(),
         u32::MAX => {
             let error = GetLastError() as i32;
             -if error == 0 {
@@ -2683,6 +3488,26 @@ mod tests {
         ReleaseDC, SelectObject, BITMAP, HBITMAP,
     };
 
+    #[test]
+    fn skia_ffi_rejects_invalid_colors_without_a_window() {
+        assert_eq!(
+            noctivue_gui_round_rect(0, 0, 20, 10, 2, 0, 0, 0, 256),
+            ERROR_INVALID_PARAMETER
+        );
+        assert_eq!(
+            noctivue_gui_linear_gradient(0, 0, 20, 10, 0, 0, 0, 255, 0, 0, 0, -1, 0, 0),
+            ERROR_INVALID_PARAMETER
+        );
+        assert_eq!(
+            noctivue_gui_drop_shadow(0, 0, 20, 10, 2, 10, 0, 0, 0, 0, 0, 256),
+            ERROR_INVALID_PARAMETER
+        );
+        assert_eq!(
+            unsafe { noctivue_gui_draw_svg_path(0, 0, std::ptr::null(), 0, 0, 0, 255, -1) },
+            ERROR_INVALID_PARAMETER
+        );
+    }
+
     static WINDOW_TEST_LOCK: Mutex<()> = Mutex::new(());
 
     fn test_window_state() -> WindowState {
@@ -2721,7 +3546,16 @@ mod tests {
             pending_high_surrogate: None,
             event_error: None,
             pointer_captured: false,
+            animation_running: false,
+            last_animation_tick: Instant::now(),
         }
+    }
+
+    #[test]
+    fn animation_frame_uses_the_shared_native_event_code() {
+        let event = NativeEvent::AnimationFrame;
+        assert_eq!(event.kind(), 25);
+        assert_eq!(event.value(0), Some(0));
     }
 
     unsafe fn test_gdiplus_image() -> isize {
@@ -2944,7 +3778,14 @@ mod tests {
                 .as_mut()
                 .unwrap()
                 .images
-                .insert(image_id, ImageResource { handle: image });
+                .insert(
+                    image_id,
+                    ImageResource {
+                        handle: image,
+                        #[cfg(feature = "skia")]
+                        encoded: Vec::new(),
+                    },
+                );
 
             assert_eq!(noctivue_gui_draw_image(image_id, 0, 0, 12, 8), 0);
             assert_eq!(
@@ -3056,6 +3897,14 @@ mod tests {
                 FontResource {
                     handle: font as isize,
                     private_path: None,
+                    #[cfg(feature = "skia")]
+                    spec: SkiaFontSpec {
+                        family: String::from("Arial"),
+                        size: 12,
+                        weight: 400,
+                        italic: false,
+                        file: None,
+                    },
                 },
             );
             let mut images = HashMap::new();
@@ -3063,6 +3912,8 @@ mod tests {
                 1,
                 ImageResource {
                     handle: test_gdiplus_image(),
+                    #[cfg(feature = "skia")]
+                    encoded: Vec::new(),
                 },
             );
             destroy_owned_resources(fonts, images);

@@ -1,0 +1,211 @@
+//! Platform-neutral pointer gesture recognition.
+
+extern "C" fn noctivue_gui_gesture_create(profile: Int32) -> Int32
+
+extern "C" fn noctivue_gui_gesture_destroy(id: Int32) -> Int32
+
+extern "C" fn noctivue_gui_gesture_is_valid(id: Int32) -> Int32
+
+extern "C" fn noctivue_gui_gesture_set_option(id: Int32, key: Int32, value: Float) -> Int32
+
+extern "C" fn noctivue_gui_gesture_pointer(id: Int32, pointer_id: Int32, phase: Int32, kind: Int32, x: Float, y: Float, time_ms: Float) -> Int32
+
+extern "C" fn noctivue_gui_gesture_tick(id: Int32, time_ms: Float) -> Int32
+
+extern "C" fn noctivue_gui_gesture_next_deadline(id: Int32) -> Float
+
+extern "C" fn noctivue_gui_gesture_poll(id: Int32) -> Int32
+
+extern "C" fn noctivue_gui_gesture_value(id: Int32, index: Int32) -> Float
+
+extern "C" fn noctivue_gui_gesture_drive_scroll2d(gesture_id: Int32, scroll_id: Int32) -> Int32
+
+export struct GestureRecognizer:
+    id: Int32
+
+export struct GestureEvent:
+    code: Int32
+    value0: Float
+    value1: Float
+    value2: Float
+    value3: Float
+    value4: Float
+    value5: Float
+
+export enum GestureProfile:
+    Default()
+    Apple()
+    Android()
+    Windows()
+    Linux()
+
+export enum GestureKind:
+    Tap()
+    LongPress()
+    PanStart()
+    PanUpdate()
+    PanEnd()
+    PinchStart()
+    PinchUpdate()
+    PinchEnd()
+    TwoFingerTap()
+
+export enum PointerPhase:
+    Down()
+    Move()
+    Up()
+    Cancel()
+
+export enum PointerKind:
+    Touch()
+    Mouse()
+    Pen()
+
+export enum GestureOption:
+    TouchSlop()
+    MouseSlop()
+    LongPressMilliseconds()
+    DoubleTapMilliseconds()
+    DoubleTapSlop()
+    MinimumFlingVelocity()
+    MaximumFlingVelocity()
+    VelocityWindowMilliseconds()
+    PinchSlop()
+    RotationSlop()
+    RotationEnabled()
+    WaitForDoubleTap()
+
+fn profile_code(profile: GestureProfile) -> Int32:
+    match profile:
+        Default(): 0
+        Apple(): 1
+        Android(): 2
+        Windows(): 3
+        Linux(): 4
+
+fn phase_code(phase: PointerPhase) -> Int32:
+    match phase:
+        Down(): 0
+        Move(): 1
+        Up(): 2
+        Cancel(): 3
+
+fn pointer_kind_code(kind: PointerKind) -> Int32:
+    match kind:
+        Touch(): 0
+        Mouse(): 1
+        Pen(): 2
+
+fn option_code(option: GestureOption) -> Int32:
+    match option:
+        TouchSlop(): 0
+        MouseSlop(): 1
+        LongPressMilliseconds(): 2
+        DoubleTapMilliseconds(): 3
+        DoubleTapSlop(): 4
+        MinimumFlingVelocity(): 5
+        MaximumFlingVelocity(): 6
+        VelocityWindowMilliseconds(): 7
+        PinchSlop(): 8
+        RotationSlop(): 9
+        RotationEnabled(): 10
+        WaitForDoubleTap(): 11
+
+export fn gesture_kind(event: GestureEvent) -> GestureKind:
+    match event.code:
+        1: Tap
+        2: LongPress
+        3: PanStart
+        4: PanUpdate
+        5: PanEnd
+        6: PinchStart
+        7: PinchUpdate
+        8: PinchEnd
+        _: TwoFingerTap
+
+export fn create_gesture_recognizer(profile: GestureProfile) -> Result<GestureRecognizer, String>:
+    var id: Int32 = -1
+    unsafe:
+        id = noctivue_gui_gesture_create(profile_code(profile))
+    if id <= 0:
+        Err("could not create gesture recognizer")
+    else:
+        Ok(GestureRecognizer { id: id })
+
+export fn destroy_gesture_recognizer(recognizer: GestureRecognizer) -> Bool:
+    var status: Int32 = -1
+    unsafe:
+        status = noctivue_gui_gesture_destroy(recognizer.id)
+    status == 0
+
+export fn set_gesture_option(recognizer: GestureRecognizer, option: GestureOption, value: Float) -> Bool:
+    var status: Int32 = -1
+    unsafe:
+        status = noctivue_gui_gesture_set_option(recognizer.id, option_code(option), value)
+    status == 0
+
+export fn feed_pointer(recognizer: GestureRecognizer, pointer_id: Int32, phase: PointerPhase, kind: PointerKind, x: Float, y: Float, time_ms: Float) -> Bool:
+    var status: Int32 = -1
+    unsafe:
+        status = noctivue_gui_gesture_pointer(recognizer.id, pointer_id, phase_code(phase), pointer_kind_code(kind), x, y, time_ms)
+    status == 0
+
+export fn tick_gestures(recognizer: GestureRecognizer, time_ms: Float) -> Bool:
+    var status: Int32 = -1
+    unsafe:
+        status = noctivue_gui_gesture_tick(recognizer.id, time_ms)
+    status == 0
+
+export fn next_gesture_deadline(recognizer: GestureRecognizer) -> Result<Float, String>:
+    var valid: Int32 = 0
+    unsafe:
+        valid = noctivue_gui_gesture_is_valid(recognizer.id)
+    if valid != 1:
+        Err("invalid gesture recognizer")
+    else:
+        var deadline: Float = 0.0
+        unsafe:
+            deadline = noctivue_gui_gesture_next_deadline(recognizer.id)
+        Ok(deadline)
+
+export fn poll_gesture(recognizer: GestureRecognizer) -> Result<Option<GestureEvent>, String>:
+    var code: Int32 = -1
+    unsafe:
+        code = noctivue_gui_gesture_poll(recognizer.id)
+    if code < 0:
+        Err("invalid gesture recognizer")
+    else:
+        if code == 0:
+            Ok(None)
+        else:
+            var value0: Float = 0.0
+            var value1: Float = 0.0
+            var value2: Float = 0.0
+            var value3: Float = 0.0
+            var value4: Float = 0.0
+            var value5: Float = 0.0
+            unsafe:
+                value0 = noctivue_gui_gesture_value(recognizer.id, 0)
+                value1 = noctivue_gui_gesture_value(recognizer.id, 1)
+                value2 = noctivue_gui_gesture_value(recognizer.id, 2)
+                value3 = noctivue_gui_gesture_value(recognizer.id, 3)
+                value4 = noctivue_gui_gesture_value(recognizer.id, 4)
+                value5 = noctivue_gui_gesture_value(recognizer.id, 5)
+            Ok(Some(GestureEvent {
+    code: code,
+    value0: value0,
+    value1: value1,
+    value2: value2,
+    value3: value3,
+    value4: value4,
+    value5: value5,
+}))
+
+export fn drive_scroll_2d(recognizer: GestureRecognizer, scroll_id: Int32) -> Result<Int32, String>:
+    var status: Int32 = -1
+    unsafe:
+        status = noctivue_gui_gesture_drive_scroll2d(recognizer.id, scroll_id)
+    if status < 0:
+        Err("gesture recognizer or 2D scroll view is invalid")
+    else:
+        Ok(status)

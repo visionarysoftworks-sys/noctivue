@@ -45,7 +45,7 @@ export fn checked_multiply(first: Int, second: Int) -> Result<Int, String>:
                 else:
                     Ok(first * second)
 
-export fn rect_edges(area: canvas::Rect) -> Result<RectEdges, String>:
+export fn rect_edges(area: Rect) -> Result<RectEdges, String>:
     if area.width < 0 || area.height < 0:
         Err("rectangle dimensions cannot be negative")
     else:
@@ -64,12 +64,12 @@ export fn rect_edges(area: canvas::Rect) -> Result<RectEdges, String>:
 },
 )
 
-export fn valid_rect(area: canvas::Rect) -> Bool:
+export fn valid_rect(area: Rect) -> Bool:
     match rect_edges(area):
         Ok(_): true
         Err(_): false
 
-export fn valid_hit_rect(area: canvas::Rect) -> Bool:
+export fn valid_hit_rect(area: Rect) -> Bool:
     area.width > 0 && area.height > 0 && valid_rect(area)
 
 export fn checked_subtract(first: Int, second: Int) -> Result<Int, String>:

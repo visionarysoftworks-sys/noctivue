@@ -1,4 +1,9 @@
 node_modules/
 out/
 bin/
+.vscode-test/
+out-test/
+tests/fixtures/ws/.vscode/
+tests/fixtures/ws/.noct/
 *.vsix
+*.log

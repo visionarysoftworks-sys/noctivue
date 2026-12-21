@@ -265,6 +265,10 @@
       "match": "\\bfalse\\b"
     },
     {
+      "name": "entity.name.namespace.noctivue",
+      "match": "@[a-zA-Z_][a-zA-Z0-9_-]*"
+    },
+    {
       "name": "keyword.operator.range.noctivue",
       "match": "\\.\\.="
     },
@@ -443,6 +447,14 @@
     {
       "name": "punctuation.separator.noctivue",
       "match": "\\#"
+    },
+    {
+      "name": "entity.name.function.method.noctivue",
+      "match": "(?<=\\.)[a-z_][a-zA-Z0-9_]*\\b(?=\\()"
+    },
+    {
+      "name": "variable.other.property.noctivue",
+      "match": "(?<=\\.)[a-z_][a-zA-Z0-9_]*\\b"
     },
     {
       "name": "entity.name.function.noctivue",

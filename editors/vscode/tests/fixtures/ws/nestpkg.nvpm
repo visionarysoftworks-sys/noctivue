@@ -1,0 +1,4 @@
+package:
+    name: fixture_ws
+    version: 0.1.0
+    description: Scratch workspace for the Noctivue extension smoke tests.

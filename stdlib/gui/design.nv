@@ -15,15 +15,15 @@ export enum Emphasis:
     Destructive()
 
 export struct DesignTokens:
-    background: canvas::Color
-    surface: canvas::Color
-    foreground: canvas::Color
-    muted: canvas::Color
-    accent: canvas::Color
-    border: canvas::Color
-    danger: canvas::Color
-    success: canvas::Color
-    warning: canvas::Color
+    background: Color
+    surface: Color
+    foreground: Color
+    muted: Color
+    accent: Color
+    border: Color
+    danger: Color
+    success: Color
+    warning: Color
     spacing_xs: Int
     spacing_sm: Int
     spacing_md: Int
@@ -41,10 +41,10 @@ export struct DesignTokens:
     font_family: String
 
 export struct WidgetStyle:
-    background: canvas::Color
-    foreground: canvas::Color
-    border: canvas::Color
-    padding: layout::Insets
+    background: Color
+    foreground: Color
+    border: Color
+    padding: Insets
     text_size: Int
     corner_radius: Int
     elevation: Int

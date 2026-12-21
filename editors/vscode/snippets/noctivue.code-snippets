@@ -1,0 +1,52 @@
+{
+  "Noctivue function": {
+    "prefix": "fn",
+    "body": ["fn ${1:name}(${2:param}: ${3:Type}) -> ${4:ReturnType}:", "    ${0}"],
+    "description": "Function declaration"
+  },
+  "Noctivue struct": {
+    "prefix": "struct",
+    "body": ["struct ${1:Name}:", "    ${2:field}: ${3:Type}"],
+    "description": "Struct declaration"
+  },
+  "Noctivue enum": {
+    "prefix": "enum",
+    "body": ["enum ${1:Name}:", "    ${2:Variant}"],
+    "description": "Enum declaration"
+  },
+  "Noctivue main": {
+    "prefix": "main",
+    "body": ["main():", "    ${0}"],
+    "description": "Main entry point"
+  },
+  "Noctivue task": {
+    "prefix": "task",
+    "body": ["task ${1:name}(${2:param}: ${3:Type}):", "    ${0}"],
+    "description": "Task declaration"
+  },
+  "Noctivue trait": {
+    "prefix": "trait",
+    "body": ["trait ${1:Name}:", "    ${2:member}(${3}): ${4:ReturnType}"],
+    "description": "Trait declaration"
+  },
+  "Noctivue impl": {
+    "prefix": "impl",
+    "body": ["impl ${1:Type}${2: for ${3:Trait}}:", "    ${0}"],
+    "description": "Impl block (inherent or for a trait)"
+  },
+  "Noctivue match": {
+    "prefix": "match",
+    "body": ["match ${1:value}:", "    ${2:Pattern}: ${3}", "    ${4:Other}: ${0}"],
+    "description": "Match expression"
+  },
+  "Noctivue derive": {
+    "prefix": "derive",
+    "body": ["derive ${1:Serialize} for ${2:Type}:", "    ${0}"],
+    "description": "Derive declaration"
+  },
+  "Noctivue import std": {
+    "prefix": "import @std",
+    "body": ["import @std/${1:module}${2: as ${3:alias}}"],
+    "description": "Import a standard-library module"
+  }
+}
