@@ -10,6 +10,7 @@ members = [
     "noct-lint",
     "noctivue-lsp",
     "runtime-native",
+    "noctivue-web",
 ]
 
 [workspace.package]

@@ -14,6 +14,9 @@ pub struct AccessibilityNode {
     pub y: i64,
     pub width: i64,
     pub height: i64,
+    pub disabled: bool,
+    pub checked: Option<bool>,
+    pub selected: bool,
 }
 
 static NODES: OnceLock<Mutex<HashMap<(i64, i32), AccessibilityNode>>> = OnceLock::new();
@@ -35,6 +38,17 @@ pub fn get(window_id: i64, control_id: i32) -> Option<AccessibilityNode> {
         .and_then(|registry| registry.get(&(window_id, control_id)).cloned())
 }
 
+pub fn for_window(window_id: i64) -> Result<Vec<AccessibilityNode>, ()> {
+    let registry = nodes().lock().map_err(|_| ())?;
+    let mut result: Vec<_> = registry
+        .values()
+        .filter(|node| node.window_id == window_id)
+        .cloned()
+        .collect();
+    result.sort_by_key(|node| node.control_id);
+    Ok(result)
+}
+
 pub fn clear_window(window_id: i64) {
     if let Ok(mut registry) = nodes().lock() {
         registry.retain(|(owner, _), _| *owner != window_id);
@@ -52,6 +66,15 @@ pub unsafe extern "C" fn noctivue_gui_a11y_set_node(
     width: i64,
     height: i64,
 ) -> i32 {
+    if window_id <= 0
+        || control_id <= 0
+        || width < 0
+        || height < 0
+        || x.checked_add(width).is_none()
+        || y.checked_add(height).is_none()
+    {
+        return -87;
+    }
     let name = unsafe { crate::read_str(name) }.to_string();
     set(AccessibilityNode {
         window_id,
@@ -62,6 +85,52 @@ pub unsafe extern "C" fn noctivue_gui_a11y_set_node(
         y,
         width,
         height,
+        disabled: false,
+        checked: None,
+        selected: false,
+    });
+    0
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn noctivue_gui_a11y_set_node_state(
+    window_id: i64,
+    control_id: i32,
+    role: i32,
+    name: *const u8,
+    x: i64,
+    y: i64,
+    width: i64,
+    height: i64,
+    disabled: i32,
+    checked: i32,
+    selected: i32,
+) -> i32 {
+    if window_id <= 0
+        || control_id <= 0
+        || width < 0
+        || height < 0
+        || x.checked_add(width).is_none()
+        || y.checked_add(height).is_none()
+        || !(0..=1).contains(&disabled)
+        || !(-1..=1).contains(&checked)
+        || !(0..=1).contains(&selected)
+    {
+        return -87;
+    }
+    let name = unsafe { crate::read_str(name) }.to_string();
+    set(AccessibilityNode {
+        window_id,
+        control_id,
+        role,
+        name,
+        x,
+        y,
+        width,
+        height,
+        disabled: disabled != 0,
+        checked: (checked >= 0).then_some(checked != 0),
+        selected: selected != 0,
     });
     0
 }
@@ -94,9 +163,14 @@ pub extern "C" fn noctivue_gui_a11y_node_count(window_id: i64) -> i64 {
 
 #[no_mangle]
 pub extern "C" fn noctivue_gui_a11y_bridge_status() -> i32 {
-    // The registry is intentionally available on every target, but no native
-    // UIA/AT-SPI/AccessibilityService provider is attached yet.
-    -50
+    #[cfg(all(feature = "a11y", any(target_os = "linux", target_os = "windows")))]
+    {
+        0
+    }
+    #[cfg(not(all(feature = "a11y", any(target_os = "linux", target_os = "windows"))))]
+    {
+        -50
+    }
 }
 
 #[cfg(test)]
@@ -116,6 +190,9 @@ mod tests {
             y: 2,
             width: 30,
             height: 10,
+            disabled: false,
+            checked: None,
+            selected: false,
         });
         set(AccessibilityNode {
             window_id: 92,
@@ -126,11 +203,88 @@ mod tests {
             y: 2,
             width: 30,
             height: 10,
+            disabled: false,
+            checked: None,
+            selected: false,
         });
         assert_eq!(get(91, 7).unwrap().name, "Save");
         assert_eq!(get(92, 7).unwrap().name, "Open");
         assert_eq!(noctivue_gui_a11y_node_count(91), 1);
         clear_window(91);
         clear_window(92);
+    }
+
+    #[test]
+    fn window_node_listing_is_stable_and_validates_geometry() {
+        clear_window(93);
+        set(AccessibilityNode {
+            window_id: 93,
+            control_id: 8,
+            role: 1,
+            name: "Second".to_string(),
+            x: 0,
+            y: 0,
+            width: 10,
+            height: 10,
+            disabled: false,
+            checked: None,
+            selected: false,
+        });
+        set(AccessibilityNode {
+            window_id: 93,
+            control_id: 3,
+            role: 1,
+            name: "First".to_string(),
+            x: 0,
+            y: 0,
+            width: 10,
+            height: 10,
+            disabled: false,
+            checked: None,
+            selected: false,
+        });
+        let nodes = for_window(93).unwrap();
+        assert_eq!(
+            nodes.iter().map(|node| node.control_id).collect::<Vec<_>>(),
+            [3, 8]
+        );
+        clear_window(93);
+        assert_eq!(
+            unsafe { noctivue_gui_a11y_set_node(93, 1, 1, std::ptr::null(), i64::MAX, 0, 1, 1,) },
+            -87
+        );
+    }
+
+    #[test]
+    fn stateful_nodes_preserve_accessibility_states_and_reject_invalid_values() {
+        clear_window(94);
+        let name_bytes = b"Save";
+        let name =
+            unsafe { crate::noctivue_rt_str_from_parts(name_bytes.as_ptr(), name_bytes.len()) };
+        assert_eq!(
+            unsafe { noctivue_gui_a11y_set_node_state(94, 5, 4, name, 1, 2, 30, 10, 1, 0, 1,) },
+            0
+        );
+        assert_eq!(
+            get(94, 5),
+            Some(AccessibilityNode {
+                window_id: 94,
+                control_id: 5,
+                role: 4,
+                name: "Save".to_string(),
+                x: 1,
+                y: 2,
+                width: 30,
+                height: 10,
+                disabled: true,
+                checked: Some(false),
+                selected: true,
+            })
+        );
+        assert_eq!(
+            unsafe { noctivue_gui_a11y_set_node_state(94, 5, 4, name, 1, 2, 30, 10, 0, 2, 0,) },
+            -87
+        );
+        clear_window(94);
     }
 }

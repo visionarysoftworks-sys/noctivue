@@ -20,7 +20,9 @@ use std::time::{Duration, Instant};
 use fontdb::{Database as FontDatabase, Family as FontFamily, Query as FontQuery};
 use fontdb::{Stretch as FontStretch, Style as FontStyle, Weight as FontWeight};
 use fontdue::{Font, FontSettings};
-use image::{Rgba, RgbaImage};
+#[cfg(any(not(feature = "skia"), test))]
+use image::Rgba;
+use image::RgbaImage;
 use softbuffer::{Context, Surface};
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
@@ -33,7 +35,30 @@ use winit::platform::android::EventLoopBuilderExtAndroid;
 use winit::platform::pump_events::EventLoopExtPumpEvents;
 use winit::window::{Window, WindowAttributes, WindowId};
 
+#[cfg(all(feature = "a11y", any(target_os = "linux", target_os = "windows")))]
+enum GuiUserEvent {
+    AccessKit(accesskit_winit::Event),
+}
+
+#[cfg(all(feature = "a11y", any(target_os = "linux", target_os = "windows")))]
+impl From<accesskit_winit::Event> for GuiUserEvent {
+    fn from(event: accesskit_winit::Event) -> Self {
+        Self::AccessKit(event)
+    }
+}
+
+#[cfg(not(all(feature = "a11y", any(target_os = "linux", target_os = "windows"))))]
+type GuiUserEvent = ();
+
+#[cfg(feature = "skia")]
+thread_local! {
+    static SKIA: RefCell<crate::skia_backend::SkiaRenderer> =
+        RefCell::new(crate::skia_backend::SkiaRenderer::new());
+}
+
 const ERROR_INVALID_PARAMETER: i32 = 87;
+#[cfg(not(feature = "skia"))]
+const ERROR_NOT_SUPPORTED: i32 = 50;
 const ERROR_ALREADY_EXISTS: i32 = 183;
 const ERROR_INVALID_STATE: i32 = 5023;
 const ERROR_EVENT_QUEUE_OVERFLOW: i32 = 1816;
@@ -99,6 +124,12 @@ enum DrawCommand {
     FillRect(i64, i64, i64, i64, Color),
     Text(i64, i64, String, Color, Option<i32>),
     Image(i64, i64, i64, i64, i32),
+    RoundRect(i64, i64, i64, i64, i64, [u8; 4]),
+    Stroke(i64, i64, i64, i64, i64, i64, [u8; 4]),
+    Gradient(i64, i64, i64, i64, [u8; 4], [u8; 4], bool, i64),
+    Shadow(i64, i64, i64, i64, i64, i64, i64, i64, [u8; 4]),
+    Path(i64, i64, String, [u8; 4], i64),
+    BackdropBlur(i64, i64, i64, i64, i64, i64),
 }
 
 #[derive(Clone, Debug)]
@@ -175,8 +206,18 @@ struct FontResource {
     font: Font,
     size: f32,
     weight_delta: i16,
+    #[cfg(any(not(feature = "skia"), test))]
     synthetic_italic: bool,
+    #[cfg(any(not(feature = "skia"), test))]
     glyph_cache: RefCell<HashMap<(u32, char), (fontdue::Metrics, Vec<u8>)>>,
+    #[cfg(feature = "skia")]
+    skia_data: Vec<u8>,
+    #[cfg(feature = "skia")]
+    skia_collection_index: u32,
+    #[cfg(feature = "skia")]
+    skia_weight: i32,
+    #[cfg(feature = "skia")]
+    skia_italic: bool,
 }
 
 #[derive(Clone)]
@@ -235,10 +276,14 @@ struct App {
     next_image_id: i32,
     redraw_region: Option<(i64, i64, i64, i64)>,
     default_font: i32,
+    #[cfg(all(feature = "a11y", any(target_os = "linux", target_os = "windows")))]
+    accesskit_adapter: Option<accesskit_winit::Adapter>,
+    #[cfg(all(feature = "a11y", any(target_os = "linux", target_os = "windows")))]
+    accessibility_focus: Option<i32>,
 }
 
 struct WindowState {
-    event_loop: EventLoop<()>,
+    event_loop: EventLoop<GuiUserEvent>,
     app: App,
 }
 
@@ -248,6 +293,10 @@ struct WindowBootstrap {
     context: Option<Context<Arc<Window>>>,
     surface: Option<Surface<Arc<Window>, Arc<Window>>>,
     error: Option<i32>,
+    #[cfg(all(feature = "a11y", any(target_os = "linux", target_os = "windows")))]
+    accesskit_proxy: winit::event_loop::EventLoopProxy<GuiUserEvent>,
+    #[cfg(all(feature = "a11y", any(target_os = "linux", target_os = "windows")))]
+    accesskit_adapter: Option<accesskit_winit::Adapter>,
 }
 
 thread_local! {
@@ -299,6 +348,7 @@ fn valid_rect(x: i64, y: i64, width: i64, height: i64) -> bool {
         && height <= 1_000_000
 }
 
+#[cfg(any(not(feature = "skia"), test))]
 fn intersect_rect(
     first: (i64, i64, i64, i64),
     second: (i64, i64, i64, i64),
@@ -970,6 +1020,18 @@ fn pump_until_frame_or_timeout(state: &mut WindowState, timeout: Duration) {
 fn close_app(app: &mut App) {
     if app.open {
         app.open = false;
+        #[cfg(feature = "skia")]
+        SKIA.with(|cell| match cell.try_borrow_mut() {
+            Ok(mut renderer) => {
+                for id in app.fonts.keys() {
+                    renderer.unregister_font(*id);
+                }
+                for id in app.images.keys() {
+                    renderer.unregister_image(*id);
+                }
+            }
+            Err(_) => app.event_error = Some(ERROR_INVALID_STATE),
+        });
         enqueue_event(app, NativeEvent::WindowClosed);
     }
 }
@@ -1012,16 +1074,19 @@ fn load_font_from_database(
     let id = database.query(&query).ok_or(ERROR_NOT_FOUND)?;
     let face = database.face(id).ok_or(ERROR_NOT_FOUND)?;
     let weight_delta = (weight - i64::from(face.weight.0)).clamp(-800, 800) as i16;
+    #[cfg(any(not(feature = "skia"), test))]
     let synthetic_italic = italic == 1 && face.style == FontStyle::Normal;
-    let font = database
+    let (font, _font_data, _collection_index) = database
         .with_face_data(id, |data, collection_index| {
+            let font_data = data.to_vec();
             Font::from_bytes(
-                data.to_vec(),
+                font_data.clone(),
                 FontSettings {
                     collection_index,
                     ..FontSettings::default()
                 },
             )
+            .map(|font| (font, font_data, collection_index))
         })
         .ok_or(ERROR_NOT_FOUND)?
         .map_err(|_| ERROR_INVALID_PARAMETER)?;
@@ -1029,8 +1094,18 @@ fn load_font_from_database(
         font,
         size: size as f32,
         weight_delta,
+        #[cfg(any(not(feature = "skia"), test))]
         synthetic_italic,
+        #[cfg(any(not(feature = "skia"), test))]
         glyph_cache: RefCell::new(HashMap::new()),
+        #[cfg(feature = "skia")]
+        skia_data: _font_data,
+        #[cfg(feature = "skia")]
+        skia_collection_index: _collection_index,
+        #[cfg(feature = "skia")]
+        skia_weight: weight as i32,
+        #[cfg(feature = "skia")]
+        skia_italic: italic == 1,
     })
 }
 
@@ -1169,18 +1244,33 @@ fn open_app(title: &str, width: i64, height: i64) -> Result<WindowState, i32> {
         builder.with_android_app(android_app);
         builder.build().map_err(|_| ERROR_INVALID_STATE)?
     };
-    #[cfg(not(target_os = "android"))]
+    #[cfg(all(feature = "a11y", any(target_os = "linux", target_os = "windows")))]
+    let mut event_loop = EventLoop::<GuiUserEvent>::with_user_event()
+        .build()
+        .map_err(|_| ERROR_INVALID_STATE)?;
+    #[cfg(not(any(
+        target_os = "android",
+        all(feature = "a11y", any(target_os = "linux", target_os = "windows"))
+    )))]
     let mut event_loop = EventLoop::new().map_err(|_| ERROR_INVALID_STATE)?;
     event_loop.set_control_flow(ControlFlow::Wait);
     let attributes: WindowAttributes = Window::default_attributes()
         .with_title(title)
         .with_inner_size(LogicalSize::new(width as f64, height as f64));
+    #[cfg(all(feature = "a11y", any(target_os = "linux", target_os = "windows")))]
+    let attributes = attributes.with_visible(false);
+    #[cfg(all(feature = "a11y", any(target_os = "linux", target_os = "windows")))]
+    let accesskit_proxy = event_loop.create_proxy();
     let mut bootstrap = WindowBootstrap {
         attributes,
         window: None,
         context: None,
         surface: None,
         error: None,
+        #[cfg(all(feature = "a11y", any(target_os = "linux", target_os = "windows")))]
+        accesskit_proxy,
+        #[cfg(all(feature = "a11y", any(target_os = "linux", target_os = "windows")))]
+        accesskit_adapter: None,
     };
     let startup_deadline = Instant::now() + Duration::from_secs(5);
     while bootstrap.window.is_none()
@@ -1247,13 +1337,17 @@ fn open_app(title: &str, width: i64, height: i64) -> Result<WindowState, i32> {
         redraw_region: None,
         default_font: 1,
         pressed_control: None,
+        #[cfg(all(feature = "a11y", any(target_os = "linux", target_os = "windows")))]
+        accesskit_adapter: bootstrap.accesskit_adapter,
+        #[cfg(all(feature = "a11y", any(target_os = "linux", target_os = "windows")))]
+        accessibility_focus: None,
     };
     request_redraw(&mut app);
     enqueue_event(&mut app, NativeEvent::WindowOpened);
     Ok(WindowState { event_loop, app })
 }
 
-impl winit::application::ApplicationHandler for WindowBootstrap {
+impl winit::application::ApplicationHandler<GuiUserEvent> for WindowBootstrap {
     fn resumed(&mut self, event_loop: &winit::event_loop::ActiveEventLoop) {
         if self.window.is_some() {
             return;
@@ -1280,6 +1374,15 @@ impl winit::application::ApplicationHandler for WindowBootstrap {
                 return;
             }
         };
+        #[cfg(all(feature = "a11y", any(target_os = "linux", target_os = "windows")))]
+        {
+            self.accesskit_adapter = Some(accesskit_winit::Adapter::with_event_loop_proxy(
+                event_loop,
+                &window,
+                self.accesskit_proxy.clone(),
+            ));
+            window.set_visible(true);
+        }
         self.window = Some(window);
         self.context = Some(context);
         self.surface = Some(surface);
@@ -1294,6 +1397,7 @@ impl winit::application::ApplicationHandler for WindowBootstrap {
     }
 }
 
+#[cfg(any(not(feature = "skia"), test))]
 fn blend_pixel(pixel: &mut u32, color: Color, alpha: u8) {
     if alpha == 0 {
         return;
@@ -1306,6 +1410,7 @@ fn blend_pixel(pixel: &mut u32, color: Color, alpha: u8) {
     *pixel = (red << 16) | (green << 8) | blue;
 }
 
+#[cfg(any(not(feature = "skia"), test))]
 fn fill_rect(
     pixels: &mut [u32],
     pixel_width: usize,
@@ -1347,6 +1452,7 @@ fn fill_rect(
     }
 }
 
+#[cfg(any(not(feature = "skia"), test))]
 fn draw_image(
     pixels: &mut [u32],
     pixel_width: usize,
@@ -1435,19 +1541,18 @@ fn rasterize(app: &mut App) -> Result<(), i32> {
         return Err(ERROR_INVALID_PARAMETER);
     };
     let dimensions_changed = app.surface_dimensions != Some((size.width, size.height));
-    let surface = app.surface.as_mut().ok_or(ERROR_INVALID_STATE)?;
     if dimensions_changed {
-        surface.resize(width, height).map_err(|_| ERROR_IO)?;
+        app.surface
+            .as_mut()
+            .ok_or(ERROR_INVALID_STATE)?
+            .resize(width, height)
+            .map_err(|_| ERROR_IO)?;
         app.surface_dimensions = Some((size.width, size.height));
     }
     let scale = app.window.scale_factor();
     let render_offset = crate::gui_render_offset::current();
     let pixel_width = size.width as usize;
     let pixel_height = size.height as usize;
-    let commands = &app.commands;
-    let images = &app.images;
-    let controls = &app.controls;
-    let background = app.background;
     let redraw_region = if dimensions_changed {
         None
     } else {
@@ -1455,195 +1560,427 @@ fn rasterize(app: &mut App) -> Result<(), i32> {
     };
     let redraw_bounds =
         redraw_region.unwrap_or((0, 0, app.logical_width as i64, app.logical_height as i64));
-    let default_font = app.default_font;
-    let focused_control = app.focused_control;
+    #[cfg(not(feature = "skia"))]
     let logical_width = app.logical_width as i64;
+    #[cfg(not(feature = "skia"))]
     let logical_height = app.logical_height as i64;
-    let fonts = &app.fonts;
+    #[cfg(not(feature = "skia"))]
+    let background = app.background;
+    #[cfg(not(feature = "skia"))]
     let packed =
         (u32::from(background.0) << 16) | (u32::from(background.1) << 8) | u32::from(background.2);
     if dimensions_changed {
         app.backing_pixels.resize(pixel_width * pixel_height, 0);
     }
-    let pixels = &mut app.backing_pixels;
-    if redraw_region.is_none() {
-        pixels.fill(packed);
-    } else {
-        fill_rect(
-            pixels,
-            pixel_width,
-            pixel_height,
-            scale,
-            redraw_bounds,
-            (0, 0, logical_width, logical_height),
-            background,
-            render_offset,
-        );
-    }
-    let viewport = (0, 0, logical_width, logical_height);
-    let mut clip_stack = vec![intersect_rect(viewport, redraw_bounds).unwrap_or((0, 0, 0, 0))];
-    for command in commands {
-        let clip = *clip_stack
-            .last()
-            .unwrap_or(&(0, 0, logical_width, logical_height));
-        match command {
-            DrawCommand::PushClip(x, y, width, height) => {
-                let next = intersect_rect((*x, *y, *width, *height), clip).unwrap_or((0, 0, 0, 0));
-                clip_stack.push(next);
-            }
-            DrawCommand::PopClip => {
-                if clip_stack.len() > 1 {
-                    clip_stack.pop();
-                }
-            }
-            DrawCommand::FillRect(x, y, width, height, color) => fill_rect(
-                pixels,
-                pixel_width,
-                pixel_height,
-                scale,
-                (*x, *y, *width, *height),
-                clip,
-                *color,
-                render_offset,
-            ),
-            DrawCommand::Image(x, y, width, height, id) => {
-                if let Some(image) = images.get(id) {
-                    draw_image(
-                        pixels,
-                        pixel_width,
-                        pixel_height,
-                        scale,
-                        (*x, *y, *width, *height),
-                        clip,
-                        image,
-                        render_offset,
-                    );
-                }
-            }
-            DrawCommand::Text(x, y, text, color, font_id) => {
-                let id = (*font_id).unwrap_or(default_font);
-                if let Some(font) = fonts.get(&id) {
-                    draw_text_pixels(
-                        pixels,
-                        pixel_width,
-                        pixel_height,
-                        scale,
-                        *x,
-                        *y,
-                        text,
-                        *color,
-                        font,
-                        clip,
-                        render_offset,
-                    );
-                }
-            }
-        }
-    }
-    for (control_id, control) in controls {
-        if !control.visible {
-            continue;
-        }
-        let control_clip = intersect_rect(
-            (control.x, control.y, control.width, control.height),
-            redraw_bounds,
-        )
-        .unwrap_or((0, 0, 0, 0));
-        let fill = if control.enabled {
-            Color(48, 52, 60)
+    #[cfg(feature = "skia")]
+    render_skia(
+        app,
+        size.width,
+        size.height,
+        scale,
+        Some(redraw_bounds),
+        (render_offset.x, render_offset.y),
+    )?;
+
+    #[cfg(not(feature = "skia"))]
+    {
+        let commands = &app.commands;
+        let images = &app.images;
+        let controls = &app.controls;
+        let default_font = app.default_font;
+        let focused_control = app.focused_control;
+        let fonts = &app.fonts;
+        let pixels = &mut app.backing_pixels;
+        if redraw_region.is_none() {
+            pixels.fill(packed);
         } else {
-            Color(36, 38, 42)
-        };
-        fill_rect(
-            pixels,
-            pixel_width,
-            pixel_height,
-            scale,
-            (control.x, control.y, control.width, control.height),
-            control_clip,
-            fill,
-            render_offset,
-        );
-        fill_rect(
-            pixels,
-            pixel_width,
-            pixel_height,
-            scale,
-            (control.x, control.y, control.width, 1),
-            control_clip,
-            Color(100, 110, 125),
-            render_offset,
-        );
-        if let Some(font) = fonts.get(&default_font) {
-            let text = if control.text_input {
-                displayed_text(&control)
-            } else {
-                control.label.clone()
-            };
-            let baseline = control
-                .y
-                .saturating_add(((control.height + font.size as i64) / 2).min(control.height));
-            draw_text_pixels(
+            fill_rect(
                 pixels,
                 pixel_width,
                 pixel_height,
                 scale,
-                control.x.saturating_add(6),
-                baseline,
-                &text,
-                Color(235, 238, 242),
-                font,
-                control_clip,
+                redraw_bounds,
+                (0, 0, logical_width, logical_height),
+                background,
                 render_offset,
             );
-            if control.text_input
-                && focused_control == Some(*control_id)
-                && (control.composition.is_empty() || control.composition_cursor.is_some())
-            {
-                if !control.composition.is_empty() {
-                    let composition_width = (text_advance_pixels(font, &control.composition, scale)
-                        / scale)
-                        .ceil()
-                        .max(1.0) as i64;
+        }
+        let viewport = (0, 0, logical_width, logical_height);
+        let mut clip_stack = vec![intersect_rect(viewport, redraw_bounds).unwrap_or((0, 0, 0, 0))];
+        for command in commands {
+            let clip = *clip_stack
+                .last()
+                .unwrap_or(&(0, 0, logical_width, logical_height));
+            match command {
+                DrawCommand::PushClip(x, y, width, height) => {
+                    let next =
+                        intersect_rect((*x, *y, *width, *height), clip).unwrap_or((0, 0, 0, 0));
+                    clip_stack.push(next);
+                }
+                DrawCommand::PopClip => {
+                    if clip_stack.len() > 1 {
+                        clip_stack.pop();
+                    }
+                }
+                DrawCommand::FillRect(x, y, width, height, color) => fill_rect(
+                    pixels,
+                    pixel_width,
+                    pixel_height,
+                    scale,
+                    (*x, *y, *width, *height),
+                    clip,
+                    *color,
+                    render_offset,
+                ),
+                DrawCommand::Image(x, y, width, height, id) => {
+                    if let Some(image) = images.get(id) {
+                        draw_image(
+                            pixels,
+                            pixel_width,
+                            pixel_height,
+                            scale,
+                            (*x, *y, *width, *height),
+                            clip,
+                            image,
+                            render_offset,
+                        );
+                    }
+                }
+                DrawCommand::Text(x, y, text, color, font_id) => {
+                    let id = (*font_id).unwrap_or(default_font);
+                    if let Some(font) = fonts.get(&id) {
+                        draw_text_pixels(
+                            pixels,
+                            pixel_width,
+                            pixel_height,
+                            scale,
+                            *x,
+                            *y,
+                            text,
+                            *color,
+                            font,
+                            clip,
+                            render_offset,
+                        );
+                    }
+                }
+                DrawCommand::RoundRect(..)
+                | DrawCommand::Stroke(..)
+                | DrawCommand::Gradient(..)
+                | DrawCommand::Shadow(..)
+                | DrawCommand::Path(..)
+                | DrawCommand::BackdropBlur(..) => return Err(ERROR_NOT_SUPPORTED),
+            }
+        }
+        for (control_id, control) in controls {
+            if !control.visible {
+                continue;
+            }
+            let control_clip = intersect_rect(
+                (control.x, control.y, control.width, control.height),
+                redraw_bounds,
+            )
+            .unwrap_or((0, 0, 0, 0));
+            let fill = if control.enabled {
+                Color(48, 52, 60)
+            } else {
+                Color(36, 38, 42)
+            };
+            fill_rect(
+                pixels,
+                pixel_width,
+                pixel_height,
+                scale,
+                (control.x, control.y, control.width, control.height),
+                control_clip,
+                fill,
+                render_offset,
+            );
+            fill_rect(
+                pixels,
+                pixel_width,
+                pixel_height,
+                scale,
+                (control.x, control.y, control.width, 1),
+                control_clip,
+                Color(100, 110, 125),
+                render_offset,
+            );
+            if let Some(font) = fonts.get(&default_font) {
+                let text = if control.text_input {
+                    displayed_text(&control)
+                } else {
+                    control.label.clone()
+                };
+                let baseline = control
+                    .y
+                    .saturating_add(((control.height + font.size as i64) / 2).min(control.height));
+                draw_text_pixels(
+                    pixels,
+                    pixel_width,
+                    pixel_height,
+                    scale,
+                    control.x.saturating_add(6),
+                    baseline,
+                    &text,
+                    Color(235, 238, 242),
+                    font,
+                    control_clip,
+                    render_offset,
+                );
+                if control.text_input
+                    && focused_control == Some(*control_id)
+                    && (control.composition.is_empty() || control.composition_cursor.is_some())
+                {
+                    if !control.composition.is_empty() {
+                        let composition_width =
+                            (text_advance_pixels(font, &control.composition, scale) / scale)
+                                .ceil()
+                                .max(1.0) as i64;
+                        fill_rect(
+                            pixels,
+                            pixel_width,
+                            pixel_height,
+                            scale,
+                            (
+                                text_caret_x(&control, font, scale),
+                                baseline.saturating_add(2),
+                                composition_width,
+                                1,
+                            ),
+                            control_clip,
+                            Color(235, 238, 242),
+                            render_offset,
+                        );
+                    }
+                    let caret_x = text_caret_x(&control, font, scale);
+                    let caret_height = control.height.saturating_sub(6).max(1);
+                    let caret_y = control
+                        .y
+                        .saturating_add((control.height - caret_height) / 2);
                     fill_rect(
                         pixels,
                         pixel_width,
                         pixel_height,
                         scale,
-                        (
-                            text_caret_x(&control, font, scale),
-                            baseline.saturating_add(2),
-                            composition_width,
-                            1,
-                        ),
+                        (caret_x, caret_y, 1, caret_height),
                         control_clip,
                         Color(235, 238, 242),
                         render_offset,
                     );
                 }
-                let caret_x = text_caret_x(&control, font, scale);
-                let caret_height = control.height.saturating_sub(6).max(1);
-                let caret_y = control
-                    .y
-                    .saturating_add((control.height - caret_height) / 2);
-                fill_rect(
-                    pixels,
-                    pixel_width,
-                    pixel_height,
-                    scale,
-                    (caret_x, caret_y, 1, caret_height),
-                    control_clip,
-                    Color(235, 238, 242),
-                    render_offset,
-                );
             }
         }
     }
+    let pixels = &app.backing_pixels;
+    let surface = app.surface.as_mut().ok_or(ERROR_INVALID_STATE)?;
     let mut buffer = surface.buffer_mut().map_err(|_| ERROR_IO)?;
     buffer.copy_from_slice(pixels.as_slice());
     buffer.present().map_err(|_| ERROR_IO)
 }
 
+#[cfg(feature = "skia")]
+fn render_skia(
+    app: &mut App,
+    width: u32,
+    height: u32,
+    scale: f64,
+    dirty: Option<(i64, i64, i64, i64)>,
+    offset: (f64, f64),
+) -> Result<(), i32> {
+    use crate::skia_backend::Op;
+
+    SKIA.with(|cell| {
+        let mut renderer = cell.try_borrow_mut().map_err(|_| ERROR_INVALID_STATE)?;
+        for (id, font) in &app.fonts {
+            if !renderer.has_font(*id) {
+                renderer
+                    .register_font(
+                        *id,
+                        &font.skia_data,
+                        font.skia_collection_index,
+                        font.size,
+                        font.skia_weight,
+                        font.skia_italic,
+                    )
+                    .map_err(|_| ERROR_INVALID_STATE)?;
+            }
+        }
+        for (id, image) in &app.images {
+            if !renderer.has_image(*id)
+                && !renderer.register_image_rgba(*id, image.width(), image.height(), image.as_raw())
+            {
+                return Err(ERROR_INVALID_STATE);
+            }
+        }
+
+        let mut ops = Vec::with_capacity(app.commands.len() + app.controls.len() * 6 + 1);
+        for command in &app.commands {
+            match command {
+                DrawCommand::PushClip(x, y, width, height) => {
+                    ops.push(Op::PushClip((*x, *y, *width, *height)));
+                }
+                DrawCommand::PopClip => ops.push(Op::PopClip),
+                DrawCommand::FillRect(x, y, width, height, color) => {
+                    ops.push(Op::FillRect(
+                        (*x, *y, *width, *height),
+                        [color.0, color.1, color.2],
+                    ));
+                }
+                DrawCommand::Image(x, y, width, height, id) => {
+                    ops.push(Op::Image((*x, *y, *width, *height), *id));
+                }
+                DrawCommand::RoundRect(x, y, width, height, radius, color) => {
+                    ops.push(Op::RoundRect {
+                        rect: (*x, *y, *width, *height),
+                        radius: *radius as f32,
+                        color: *color,
+                    });
+                }
+                DrawCommand::Stroke(x, y, width, height, radius, stroke, color) => {
+                    ops.push(Op::Stroke {
+                        rect: (*x, *y, *width, *height),
+                        radius: *radius as f32,
+                        width: *stroke as f32,
+                        color: *color,
+                    });
+                }
+                DrawCommand::Gradient(x, y, width, height, from, to, vertical, radius) => {
+                    ops.push(Op::Gradient {
+                        rect: (*x, *y, *width, *height),
+                        from: *from,
+                        to: *to,
+                        vertical: *vertical,
+                        radius: *radius as f32,
+                    });
+                }
+                DrawCommand::Shadow(x, y, width, height, radius, blur, dx, dy, color) => {
+                    ops.push(Op::Shadow {
+                        rect: (*x, *y, *width, *height),
+                        radius: *radius as f32,
+                        blur: *blur as f32,
+                        dx: *dx as f32,
+                        dy: *dy as f32,
+                        color: *color,
+                    });
+                }
+                DrawCommand::Path(x, y, path, color, stroke) => ops.push(Op::Path {
+                    x: *x,
+                    y: *y,
+                    svg: path,
+                    color: *color,
+                    stroke_width: *stroke as f32,
+                }),
+                DrawCommand::BackdropBlur(x, y, width, height, radius, sigma) => {
+                    ops.push(Op::BackdropBlur {
+                        rect: (*x, *y, *width, *height),
+                        radius: *radius as f32,
+                        sigma: *sigma as f32,
+                    });
+                }
+                DrawCommand::Text(x, y, text, color, font_id) => {
+                    ops.push(Op::Text {
+                        x: *x,
+                        baseline: *y,
+                        text,
+                        color: [color.0, color.1, color.2],
+                        font: font_id.unwrap_or(app.default_font),
+                    });
+                }
+            }
+        }
+
+        let labels: Vec<String> = app
+            .controls
+            .iter()
+            .map(|(_, control)| {
+                if control.text_input {
+                    displayed_text(control)
+                } else {
+                    control.label.clone()
+                }
+            })
+            .collect();
+        let viewport = (0, 0, app.logical_width as i64, app.logical_height as i64);
+        ops.insert(0, Op::PushClip(viewport));
+        for ((control_id, control), text) in app.controls.iter().zip(&labels) {
+            if !control.visible {
+                continue;
+            }
+            let bounds = (control.x, control.y, control.width, control.height);
+            ops.push(Op::PushClip(bounds));
+            let fill = if control.enabled {
+                [48, 52, 60]
+            } else {
+                [36, 38, 42]
+            };
+            ops.push(Op::FillRect(bounds, fill));
+            ops.push(Op::FillRect(
+                (control.x, control.y, control.width, 1),
+                [100, 110, 125],
+            ));
+            if let Some(font) = app.fonts.get(&app.default_font) {
+                let baseline = control
+                    .y
+                    .saturating_add(((control.height + font.size as i64) / 2).min(control.height));
+                ops.push(Op::Text {
+                    x: control.x.saturating_add(6),
+                    baseline,
+                    text,
+                    color: [235, 238, 242],
+                    font: app.default_font,
+                });
+                if control.text_input
+                    && app.focused_control == Some(*control_id)
+                    && (control.composition.is_empty() || control.composition_cursor.is_some())
+                {
+                    if !control.composition.is_empty() {
+                        let composition_width =
+                            (text_advance_pixels(font, &control.composition, scale) / scale)
+                                .ceil()
+                                .max(1.0) as i64;
+                        ops.push(Op::FillRect(
+                            (
+                                text_caret_x(control, font, scale),
+                                baseline.saturating_add(2),
+                                composition_width,
+                                1,
+                            ),
+                            [235, 238, 242],
+                        ));
+                    }
+                    let caret_height = control.height.saturating_sub(6).max(1);
+                    let caret_y = control
+                        .y
+                        .saturating_add((control.height - caret_height) / 2);
+                    ops.push(Op::FillRect(
+                        (text_caret_x(control, font, scale), caret_y, 1, caret_height),
+                        [235, 238, 242],
+                    ));
+                }
+            }
+            ops.push(Op::PopClip);
+        }
+        ops.push(Op::PopClip);
+
+        renderer
+            .render_raster_with_offset(
+                width,
+                height,
+                &ops,
+                scale,
+                [app.background.0, app.background.1, app.background.2],
+                dirty,
+                offset,
+            )
+            .map_err(|_| ERROR_INVALID_STATE)?;
+        renderer
+            .read_xrgb(&mut app.backing_pixels)
+            .map_err(|_| ERROR_INVALID_STATE)
+    })
+}
+
+#[cfg(any(not(feature = "skia"), test))]
 fn draw_text_pixels(
     pixels: &mut [u32],
     pixel_width: usize,
@@ -1721,7 +2058,154 @@ fn draw_text_pixels(
     }
 }
 
-impl winit::application::ApplicationHandler for App {
+#[cfg(all(feature = "a11y", any(target_os = "linux", target_os = "windows")))]
+fn accesskit_tree_update(app: &App) -> Result<accesskit::TreeUpdate, i32> {
+    use crate::gui_a11y::{A11yNode, A11yRole, A11yTree};
+
+    fn role_from_code(code: i32) -> Option<A11yRole> {
+        Some(match code {
+            0 => A11yRole::Group,
+            1 => A11yRole::Label,
+            2 => A11yRole::Heading,
+            3 => A11yRole::TextInput,
+            4 => A11yRole::Button,
+            5 => A11yRole::Link,
+            6 => A11yRole::CheckBox,
+            7 => A11yRole::RadioButton,
+            8 => A11yRole::Switch,
+            9 => A11yRole::Slider,
+            10 => A11yRole::ComboBox,
+            11 => A11yRole::List,
+            12 => A11yRole::ListItem,
+            13 => A11yRole::Table,
+            14 => A11yRole::ColumnHeader,
+            15 => A11yRole::Tab,
+            16 => A11yRole::MenuItem,
+            17 => A11yRole::Dialog,
+            18 => A11yRole::Alert,
+            19 => A11yRole::ProgressIndicator,
+            20 => A11yRole::Image,
+            21 => A11yRole::PasswordInput,
+            _ => return None,
+        })
+    }
+
+    let registered = crate::gui_accessibility::for_window(1).map_err(|_| ERROR_INVALID_STATE)?;
+    let root_bounds = (
+        0.0,
+        0.0,
+        f64::from(app.logical_width),
+        f64::from(app.logical_height),
+    );
+    let mut children = Vec::new();
+    for (id, control) in &app.controls {
+        if !control.visible {
+            continue;
+        }
+        let semantic = registered.iter().find(|node| node.control_id == *id);
+        let role = semantic
+            .and_then(|node| role_from_code(node.role))
+            .unwrap_or(if control.text_input {
+                A11yRole::TextInput
+            } else {
+                A11yRole::Button
+            });
+        let name = semantic
+            .map(|node| node.name.clone())
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| control.label.clone());
+        let bounds = semantic
+            .map(|node| {
+                (
+                    node.x as f64,
+                    node.y as f64,
+                    node.width as f64,
+                    node.height as f64,
+                )
+            })
+            .unwrap_or((
+                control.x as f64,
+                control.y as f64,
+                control.width as f64,
+                control.height as f64,
+            ));
+        children.push(A11yNode {
+            id: *id as u64 + 1,
+            role,
+            name,
+            value: None,
+            bounds: Some(bounds),
+            disabled: semantic.map_or(!control.enabled, |node| node.disabled || !control.enabled),
+            checked: semantic.and_then(|node| node.checked),
+            selected: semantic.is_some_and(|node| node.selected),
+            heading_level: None,
+            caret: None,
+            children: Vec::new(),
+        });
+    }
+
+    for node in registered
+        .iter()
+        .filter(|node| !app.controls.iter().any(|(id, _)| *id == node.control_id))
+    {
+        let Some(role) = role_from_code(node.role) else {
+            continue;
+        };
+        children.push(A11yNode {
+            id: node.control_id as u64 + 1,
+            role,
+            name: node.name.clone(),
+            value: None,
+            bounds: Some((
+                node.x as f64,
+                node.y as f64,
+                node.width as f64,
+                node.height as f64,
+            )),
+            disabled: node.disabled,
+            checked: node.checked,
+            selected: node.selected,
+            heading_level: None,
+            caret: None,
+            children: Vec::new(),
+        });
+    }
+    let tree = A11yTree {
+        root: A11yNode {
+            id: 0,
+            role: A11yRole::Window,
+            name: app.window.title(),
+            value: None,
+            bounds: Some(root_bounds),
+            disabled: false,
+            checked: None,
+            selected: false,
+            heading_level: None,
+            caret: None,
+            children,
+        },
+    };
+    let focus = app
+        .focused_control
+        .or(app.accessibility_focus)
+        .filter(|id| *id >= 0)
+        .map(|id| id as u64 + 1);
+    Ok(crate::gui_a11y::kit::to_tree_update(&tree, focus))
+}
+
+#[cfg(all(feature = "a11y", any(target_os = "linux", target_os = "windows")))]
+fn update_accesskit(app: &mut App) {
+    match accesskit_tree_update(app) {
+        Ok(update) => {
+            if let Some(adapter) = &mut app.accesskit_adapter {
+                adapter.update_if_active(|| update);
+            }
+        }
+        Err(error) => app.event_error = Some(error),
+    }
+}
+
+impl winit::application::ApplicationHandler<GuiUserEvent> for App {
     fn resumed(&mut self, _event_loop: &winit::event_loop::ActiveEventLoop) {
         #[cfg(target_os = "android")]
         {
@@ -1754,15 +2238,99 @@ impl winit::application::ApplicationHandler for App {
         if window_id != self.window.id() {
             return;
         }
+        #[cfg(all(feature = "a11y", any(target_os = "linux", target_os = "windows")))]
+        if let Some(adapter) = &mut self.accesskit_adapter {
+            adapter.process_event(&self.window, &event);
+        }
         if matches!(event, WindowEvent::RedrawRequested) {
             if let Err(error) = rasterize(self) {
                 self.event_error = Some(error);
             }
             self.redraw_pending = false;
             self.redraw_region = None;
+            #[cfg(all(feature = "a11y", any(target_os = "linux", target_os = "windows")))]
+            update_accesskit(self);
             return;
         }
+        #[cfg(all(feature = "a11y", any(target_os = "linux", target_os = "windows")))]
+        let update_accessibility = matches!(
+            &event,
+            WindowEvent::Resized(_)
+                | WindowEvent::ScaleFactorChanged { .. }
+                | WindowEvent::MouseInput { .. }
+                | WindowEvent::Touch(_)
+                | WindowEvent::KeyboardInput { .. }
+                | WindowEvent::Ime(_)
+                | WindowEvent::Focused(_)
+        );
         handle_window_event(self, event);
+        #[cfg(all(feature = "a11y", any(target_os = "linux", target_os = "windows")))]
+        if update_accessibility {
+            update_accesskit(self);
+        }
+    }
+
+    #[cfg(all(feature = "a11y", any(target_os = "linux", target_os = "windows")))]
+    fn user_event(
+        &mut self,
+        _event_loop: &winit::event_loop::ActiveEventLoop,
+        event: GuiUserEvent,
+    ) {
+        let GuiUserEvent::AccessKit(event) = event;
+        if event.window_id != self.window.id() {
+            return;
+        }
+        match event.window_event {
+            accesskit_winit::WindowEvent::InitialTreeRequested => update_accesskit(self),
+            accesskit_winit::WindowEvent::ActionRequested(request) => {
+                let Some(control_id) = request.target_node.0.checked_sub(1) else {
+                    return;
+                };
+                let Ok(control_id) = i32::try_from(control_id) else {
+                    return;
+                };
+                let control = self.controls.iter().find(|(id, _)| *id == control_id);
+                let control_available =
+                    control.is_some_and(|(_, control)| control.enabled && control.visible);
+                let control_is_text_input = control.is_some_and(|(_, control)| control.text_input);
+                let registered = crate::gui_accessibility::get(1, control_id);
+                let registered_available = registered.as_ref().is_some_and(|node| {
+                    !node.disabled && matches!(node.role, 3..=10 | 15..=16 | 21)
+                });
+                if request.action == accesskit::Action::Click {
+                    if control_available || registered_available {
+                        enqueue_event(self, NativeEvent::ControlActivated(control_id));
+                    }
+                } else if request.action == accesskit::Action::Focus {
+                    if control_available || registered_available {
+                        self.accessibility_focus = Some(control_id);
+                        if control_is_text_input {
+                            set_focused_control(self, Some(control_id));
+                        }
+                    }
+                } else if request.action == accesskit::Action::SetValue {
+                    if let Some(accesskit::ActionData::Value(value)) = request.data {
+                        if let Some((_, control)) =
+                            self.controls.iter_mut().find(|(id, control)| {
+                                *id == control_id
+                                    && control.text_input
+                                    && control.enabled
+                                    && control.visible
+                            })
+                        {
+                            control.value = value.to_string();
+                            control.caret = control.value.chars().count();
+                            control.composition.clear();
+                            control.composition_cursor = None;
+                            enqueue_event(self, NativeEvent::ControlChanged(control_id));
+                            request_redraw(self);
+                        }
+                    }
+                }
+                update_accesskit(self);
+            }
+            accesskit_winit::WindowEvent::AccessibilityDeactivated => {}
+        }
     }
 }
 
@@ -1780,7 +2348,10 @@ fn with_app<R>(f: impl FnOnce(&mut App) -> Result<R, i32>) -> Result<R, i32> {
     WINDOW.with(|window| {
         let mut window = window.try_borrow_mut().map_err(|_| ERROR_INVALID_STATE)?;
         let state = window.as_mut().ok_or(ERROR_INVALID_STATE)?;
-        f(&mut state.app)
+        let result = f(&mut state.app)?;
+        #[cfg(all(feature = "a11y", any(target_os = "linux", target_os = "windows")))]
+        update_accesskit(&mut state.app);
+        Ok(result)
     })
 }
 
@@ -2063,9 +2634,17 @@ pub unsafe extern "C" fn noctivue_gui_font_create_bundled(
 #[no_mangle]
 pub extern "C" fn noctivue_gui_font_release(id: i32) -> i32 {
     with_app(|app| {
-        if id == app.default_font || app.fonts.remove(&id).is_none() {
+        if id == app.default_font || !app.fonts.contains_key(&id) {
             return Err(ERROR_NOT_FOUND);
         }
+        #[cfg(feature = "skia")]
+        SKIA.with(|cell| {
+            cell.try_borrow_mut()
+                .map_err(|_| ERROR_INVALID_STATE)?
+                .unregister_font(id);
+            Ok::<(), i32>(())
+        })?;
+        app.fonts.remove(&id);
         Ok(())
     })
     .map_or_else(|error| -error, |_| 0)
@@ -2095,8 +2674,21 @@ pub unsafe extern "C" fn noctivue_gui_image_load(path: *const u8) -> i32 {
 
 #[no_mangle]
 pub extern "C" fn noctivue_gui_image_release(id: i32) -> i32 {
-    with_app(|app| app.images.remove(&id).map(|_| ()).ok_or(ERROR_NOT_FOUND))
-        .map_or_else(|error| -error, |_| 0)
+    with_app(|app| {
+        if !app.images.contains_key(&id) {
+            return Err(ERROR_NOT_FOUND);
+        }
+        #[cfg(feature = "skia")]
+        SKIA.with(|cell| {
+            cell.try_borrow_mut()
+                .map_err(|_| ERROR_INVALID_STATE)?
+                .unregister_image(id);
+            Ok::<(), i32>(())
+        })?;
+        app.images.remove(&id);
+        Ok(())
+    })
+    .map_or_else(|error| -error, |_| 0)
 }
 
 #[no_mangle]
@@ -2188,6 +2780,202 @@ pub extern "C" fn noctivue_gui_fill_rect(
         Ok(())
     })
     .map_or_else(|error| -error, |_| 0)
+}
+
+fn valid_rgba(red: i64, green: i64, blue: i64, alpha: i64) -> Option<[u8; 4]> {
+    [red, green, blue, alpha]
+        .iter()
+        .all(|value| (0..=255).contains(value))
+        .then_some([red as u8, green as u8, blue as u8, alpha as u8])
+}
+
+fn push_skia_command(command: DrawCommand) -> i32 {
+    #[cfg(feature = "skia")]
+    {
+        return with_app(|app| {
+            app.commands.push(command);
+            Ok(())
+        })
+        .map_or_else(|error| -error, |_| 0);
+    }
+    #[cfg(not(feature = "skia"))]
+    {
+        let _ = command;
+        -ERROR_NOT_SUPPORTED
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn noctivue_gui_round_rect(
+    x: i64,
+    y: i64,
+    width: i64,
+    height: i64,
+    radius: i64,
+    red: i64,
+    green: i64,
+    blue: i64,
+    alpha: i64,
+) -> i32 {
+    let Some(color) = valid_rgba(red, green, blue, alpha) else {
+        return -ERROR_INVALID_PARAMETER;
+    };
+    if !valid_rect(x, y, width, height) || radius < 0 || radius > width.min(height) / 2 {
+        return -ERROR_INVALID_PARAMETER;
+    }
+    push_skia_command(DrawCommand::RoundRect(x, y, width, height, radius, color))
+}
+
+#[no_mangle]
+pub extern "C" fn noctivue_gui_stroke_rect(
+    x: i64,
+    y: i64,
+    width: i64,
+    height: i64,
+    radius: i64,
+    stroke: i64,
+    red: i64,
+    green: i64,
+    blue: i64,
+    alpha: i64,
+) -> i32 {
+    let Some(color) = valid_rgba(red, green, blue, alpha) else {
+        return -ERROR_INVALID_PARAMETER;
+    };
+    if !valid_rect(x, y, width, height)
+        || radius < 0
+        || radius > width.min(height) / 2
+        || stroke <= 0
+        || stroke > width.min(height)
+    {
+        return -ERROR_INVALID_PARAMETER;
+    }
+    push_skia_command(DrawCommand::Stroke(
+        x, y, width, height, radius, stroke, color,
+    ))
+}
+
+#[no_mangle]
+pub extern "C" fn noctivue_gui_linear_gradient(
+    x: i64,
+    y: i64,
+    width: i64,
+    height: i64,
+    from_red: i64,
+    from_green: i64,
+    from_blue: i64,
+    from_alpha: i64,
+    to_red: i64,
+    to_green: i64,
+    to_blue: i64,
+    to_alpha: i64,
+    vertical: i32,
+    radius: i64,
+) -> i32 {
+    let Some(from) = valid_rgba(from_red, from_green, from_blue, from_alpha) else {
+        return -ERROR_INVALID_PARAMETER;
+    };
+    let Some(to) = valid_rgba(to_red, to_green, to_blue, to_alpha) else {
+        return -ERROR_INVALID_PARAMETER;
+    };
+    if !valid_rect(x, y, width, height)
+        || !(0..=1).contains(&vertical)
+        || radius < 0
+        || radius > width.min(height) / 2
+    {
+        return -ERROR_INVALID_PARAMETER;
+    }
+    push_skia_command(DrawCommand::Gradient(
+        x,
+        y,
+        width,
+        height,
+        from,
+        to,
+        vertical != 0,
+        radius,
+    ))
+}
+
+#[no_mangle]
+pub extern "C" fn noctivue_gui_drop_shadow(
+    x: i64,
+    y: i64,
+    width: i64,
+    height: i64,
+    radius: i64,
+    blur: i64,
+    dx: i64,
+    dy: i64,
+    red: i64,
+    green: i64,
+    blue: i64,
+    alpha: i64,
+) -> i32 {
+    let Some(color) = valid_rgba(red, green, blue, alpha) else {
+        return -ERROR_INVALID_PARAMETER;
+    };
+    if !valid_rect(x, y, width, height)
+        || radius < 0
+        || radius > width.min(height) / 2
+        || !(0..=256).contains(&blur)
+        || !(-1_000_000..=1_000_000).contains(&dx)
+        || !(-1_000_000..=1_000_000).contains(&dy)
+    {
+        return -ERROR_INVALID_PARAMETER;
+    }
+    push_skia_command(DrawCommand::Shadow(
+        x, y, width, height, radius, blur, dx, dy, color,
+    ))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn noctivue_gui_draw_svg_path(
+    x: i64,
+    y: i64,
+    path: *const u8,
+    red: i64,
+    green: i64,
+    blue: i64,
+    alpha: i64,
+    stroke: i64,
+) -> i32 {
+    let Some(color) = valid_rgba(red, green, blue, alpha) else {
+        return -ERROR_INVALID_PARAMETER;
+    };
+    if !(0..=1_000).contains(&stroke) {
+        return -ERROR_INVALID_PARAMETER;
+    }
+    if !(-1_000_000..=1_000_000).contains(&x) || !(-1_000_000..=1_000_000).contains(&y) {
+        return -ERROR_INVALID_PARAMETER;
+    }
+    let path = match read_c_string(path) {
+        Ok(path) if !path.is_empty() && path.len() <= 1_000_000 => path,
+        Ok(_) => return -ERROR_INVALID_PARAMETER,
+        Err(error) => return -error,
+    };
+    push_skia_command(DrawCommand::Path(x, y, path, color, stroke))
+}
+
+#[no_mangle]
+pub extern "C" fn noctivue_gui_backdrop_blur(
+    x: i64,
+    y: i64,
+    width: i64,
+    height: i64,
+    radius: i64,
+    sigma: i64,
+) -> i32 {
+    if !valid_rect(x, y, width, height)
+        || radius < 0
+        || radius > width.min(height) / 2
+        || !(0..=64).contains(&sigma)
+    {
+        return -ERROR_INVALID_PARAMETER;
+    }
+    push_skia_command(DrawCommand::BackdropBlur(
+        x, y, width, height, radius, sigma,
+    ))
 }
 
 unsafe fn add_text(
@@ -2430,6 +3218,34 @@ pub extern "C" fn noctivue_gui_window_close() -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skia_ffi_rejects_invalid_draw_parameters_before_queueing() {
+        assert_eq!(
+            noctivue_gui_round_rect(0, 0, 20, 10, 6, 255, 0, 0, 255),
+            -ERROR_INVALID_PARAMETER
+        );
+        assert_eq!(
+            noctivue_gui_stroke_rect(0, 0, 20, 10, 2, 0, 0, 0, 0, 255),
+            -ERROR_INVALID_PARAMETER
+        );
+        assert_eq!(
+            noctivue_gui_linear_gradient(0, 0, 20, 10, 0, 0, 0, 255, 255, 255, 255, 255, 2, 0),
+            -ERROR_INVALID_PARAMETER
+        );
+        assert_eq!(
+            noctivue_gui_drop_shadow(0, 0, 20, 10, 2, 10, 0, 0, 0, 0, 0, 256),
+            -ERROR_INVALID_PARAMETER
+        );
+        assert_eq!(
+            unsafe { noctivue_gui_draw_svg_path(0, 0, std::ptr::null(), 0, 0, 0, 255, 0) },
+            -ERROR_INVALID_PARAMETER
+        );
+        assert_eq!(
+            noctivue_gui_backdrop_blur(0, 0, 20, 10, 2, 65),
+            -ERROR_INVALID_PARAMETER
+        );
+    }
 
     #[test]
     fn validates_rectangles_without_overflow() {

@@ -5,29 +5,29 @@ import gui::geometry as geometry
 
 export struct HitRegion:
     id: Int
-    bounds: canvas::Rect
+    bounds: Rect
     z_index: Int
     enabled: Bool
 
-export fn contains(bounds: canvas::Rect, x: Int, y: Int) -> Bool:
+export fn contains(bounds: Rect, x: Int, y: Int) -> Bool:
     match contains_checked(bounds, x, y):
         Ok(result): result
         Err(_): false
 
-export fn contains_checked(bounds: canvas::Rect, x: Int, y: Int) -> Result<Bool, String>:
-    if !geometry::valid_hit_rect(bounds):
+export fn contains_checked(bounds: Rect, x: Int, y: Int) -> Result<Bool, String>:
+    if !valid_hit_rect(bounds):
         Err("hit-test bounds must be a non-empty valid rectangle")
     else:
-        match geometry::rect_edges(bounds):
+        match rect_edges(bounds):
             Err(error): Err(error)
             Ok(edges):
                 Ok(x >= edges.left && y >= edges.top && x < edges.right && y < edges.bottom)
 
-export fn intersection(first: canvas::Rect, second: canvas::Rect) -> Result<canvas::Rect, String>:
-    match geometry::rect_edges(first):
+export fn intersection(first: Rect, second: Rect) -> Result<Rect, String>:
+    match rect_edges(first):
         Err(error): Err(error)
         Ok(first_edges):
-            match geometry::rect_edges(second):
+            match rect_edges(second):
                 Err(error): Err(error)
                 Ok(second_edges):
                     var left = first_edges.left; var top = first_edges.top
@@ -77,7 +77,7 @@ export fn logical_to_physical(value: Int, dpi: Int) -> Result<Int, String>:
     if dpi < 48 || dpi > 768:
         Err("DPI must be between 48 and 768")
     else:
-        match geometry::checked_multiply(value, dpi):
+        match checked_multiply(value, dpi):
             Ok(scaled): Ok(scaled / 96)
             Err(error): Err(error)
 
@@ -85,6 +85,6 @@ export fn physical_to_logical(value: Int, dpi: Int) -> Result<Int, String>:
     if dpi < 48 || dpi > 768:
         Err("DPI must be between 48 and 768")
     else:
-        match geometry::checked_multiply(value, 96):
+        match checked_multiply(value, 96):
             Ok(scaled): Ok(scaled / dpi)
             Err(error): Err(error)
