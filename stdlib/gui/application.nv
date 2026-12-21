@@ -106,14 +106,18 @@ fn render_retained(tree: retained_api::RetainedTree, width: Int, height: Int, ba
             match retained_api::build_retained_draw_list(layout_tree):
                 Err(error): Err(error)
                 Ok(frame):
-                    if frame.full_repaint || !frame.has_damage:
-                        match windows_api::render_draw_commands(frame.commands, width, height, background):
-                            Err(error): Err(error)
-                            Ok(_): Ok(frame.tree)
+                    let accessibility_status = register_retained_accessibility_nodes(frame.tree)
+                    if accessibility_status != 0:
+                        Err("GUI accessibility registration failed ({accessibility_status})")
                     else:
-                        match windows_api::render_draw_commands_in_region(frame.commands, width, height, background, frame.damage):
-                            Err(error): Err(error)
-                            Ok(_): Ok(frame.tree)
+                        if frame.full_repaint || !frame.has_damage:
+                            match windows_api::render_draw_commands(frame.commands, width, height, background):
+                                Err(error): Err(error)
+                                Ok(_): Ok(frame.tree)
+                        else:
+                            match windows_api::render_draw_commands_in_region(frame.commands, width, height, background, frame.damage):
+                                Err(error): Err(error)
+                                Ok(_): Ok(frame.tree)
 
 fn render_widget_list(widgets: [widget_api::Widget], width: Int, height: Int, background: canvas::Color) -> Result<Bool, String>:
     let accessibility_status = register_accessibility_nodes(widgets)
@@ -161,7 +165,7 @@ fn native_role_for_widget(widget: widget_api::Widget) -> accessibility_api::Nati
                 ProgressIndicator: accessibility_api::ProgressIndicator
                 ImageRole: accessibility_api::Image
 
-fn register_widget_accessibility(control_id: Int32, widget: widget_api::Widget) -> Int32:
+fn register_widget_accessibility(control_id: Int, parent_id: Int, widget: widget_api::Widget) -> Int32:
     var checked: Option<Bool> = None
     match widget.role:
         CheckBoxRole:
@@ -172,9 +176,10 @@ fn register_widget_accessibility(control_id: Int32, widget: widget_api::Widget) 
             checked = Some(widget.state.checked)
         _:
             checked = None
-    accessibility_api::set_native_widget(
+    accessibility_api::set_native_tree_widget(
     1,
     control_id,
+    parent_id,
     native_role_for_widget(widget),
     widget_api::accessibility_name(widget),
     widget.bounds.origin.x,
@@ -187,15 +192,33 @@ fn register_widget_accessibility(control_id: Int32, widget: widget_api::Widget) 
 )
 
 fn register_accessibility_nodes(widgets: [widget_api::Widget]) -> Int32:
-    var status = accessibility_api::clear_native_window(1); var control_id: Int32 = 0
+    var status = accessibility_api::clear_native_window(1); var control_id: Int = 0
     for widget in widgets:
         if status == 0:
-            if control_id == 2147483647:
-                status = -1
-            else:
-                control_id = control_id + 1
-                if widget.state.visible:
-                    status = register_widget_accessibility(control_id, widget)
+            control_id = control_id + 1
+            if widget.state.visible:
+                status = register_widget_accessibility(control_id, 0, widget)
+    status
+
+fn retained_node_is_visible(nodes: [retained_api::RetainedNode], node: retained_api::RetainedNode) -> Bool:
+    var visible = node.widget.state.visible; var parent_id = node.parent_id
+    var remaining = nodes.length
+    while parent_id != 0 && visible && remaining > 0:
+        var found_parent = false
+        for parent in nodes:
+            if parent.id == parent_id:
+                found_parent = true; visible = parent.widget.state.visible
+                parent_id = parent.parent_id
+        if !found_parent:
+            visible = false
+        remaining = remaining - 1
+    visible
+
+fn register_retained_accessibility_nodes(tree: retained_api::RetainedTree) -> Int32:
+    var status = accessibility_api::clear_native_window(1)
+    for node in tree.nodes:
+        if status == 0 && retained_node_is_visible(tree.nodes, node):
+            status = register_widget_accessibility(node.id, node.parent_id, node.widget)
     status
 
 fn run_retained_loop(tree: retained_api::RetainedTree, width: Int, height: Int, background: canvas::Color, on_event: (GuiEvent, retained_api::RetainedTree) -> Result<retained_api::RetainedTree, String>) -> Result<Bool, String>:

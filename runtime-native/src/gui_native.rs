@@ -2061,6 +2061,30 @@ fn draw_text_pixels(
 #[cfg(all(feature = "a11y", any(target_os = "linux", target_os = "windows")))]
 fn accesskit_tree_update(app: &App) -> Result<accesskit::TreeUpdate, i32> {
     use crate::gui_a11y::{A11yNode, A11yRole, A11yTree};
+    use std::collections::HashMap;
+
+    fn build_children(
+        parent_id: i32,
+        parent_ids: &HashMap<i32, i32>,
+        nodes: &mut HashMap<i32, A11yNode>,
+        depth: usize,
+    ) -> Result<Vec<A11yNode>, i32> {
+        if depth > 256 {
+            return Err(ERROR_INVALID_STATE);
+        }
+        let mut child_ids: Vec<i32> = parent_ids
+            .iter()
+            .filter_map(|(id, parent)| (*parent == parent_id).then_some(*id))
+            .collect();
+        child_ids.sort_unstable();
+        let mut children = Vec::with_capacity(child_ids.len());
+        for id in child_ids {
+            let mut node = nodes.remove(&id).ok_or(ERROR_INVALID_STATE)?;
+            node.children = build_children(id, parent_ids, nodes, depth + 1)?;
+            children.push(node);
+        }
+        Ok(children)
+    }
 
     fn role_from_code(code: i32) -> Option<A11yRole> {
         Some(match code {
@@ -2097,12 +2121,14 @@ fn accesskit_tree_update(app: &App) -> Result<accesskit::TreeUpdate, i32> {
         f64::from(app.logical_width),
         f64::from(app.logical_height),
     );
-    let mut children = Vec::new();
+    let mut nodes = HashMap::new();
+    let mut parent_ids = HashMap::new();
     for (id, control) in &app.controls {
         if !control.visible {
             continue;
         }
         let semantic = registered.iter().find(|node| node.control_id == *id);
+        parent_ids.insert(*id, semantic.map_or(0, |node| node.parent_id));
         let role = semantic
             .and_then(|node| role_from_code(node.role))
             .unwrap_or(if control.text_input {
@@ -2129,19 +2155,23 @@ fn accesskit_tree_update(app: &App) -> Result<accesskit::TreeUpdate, i32> {
                 control.width as f64,
                 control.height as f64,
             ));
-        children.push(A11yNode {
-            id: *id as u64 + 1,
-            role,
-            name,
-            value: None,
-            bounds: Some(bounds),
-            disabled: semantic.map_or(!control.enabled, |node| node.disabled || !control.enabled),
-            checked: semantic.and_then(|node| node.checked),
-            selected: semantic.is_some_and(|node| node.selected),
-            heading_level: None,
-            caret: None,
-            children: Vec::new(),
-        });
+        nodes.insert(
+            *id,
+            A11yNode {
+                id: *id as u64 + 1,
+                role,
+                name,
+                value: None,
+                bounds: Some(bounds),
+                disabled: semantic
+                    .map_or(!control.enabled, |node| node.disabled || !control.enabled),
+                checked: semantic.and_then(|node| node.checked),
+                selected: semantic.is_some_and(|node| node.selected),
+                heading_level: None,
+                caret: None,
+                children: Vec::new(),
+            },
+        );
     }
 
     for node in registered
@@ -2151,24 +2181,38 @@ fn accesskit_tree_update(app: &App) -> Result<accesskit::TreeUpdate, i32> {
         let Some(role) = role_from_code(node.role) else {
             continue;
         };
-        children.push(A11yNode {
-            id: node.control_id as u64 + 1,
-            role,
-            name: node.name.clone(),
-            value: None,
-            bounds: Some((
-                node.x as f64,
-                node.y as f64,
-                node.width as f64,
-                node.height as f64,
-            )),
-            disabled: node.disabled,
-            checked: node.checked,
-            selected: node.selected,
-            heading_level: None,
-            caret: None,
-            children: Vec::new(),
-        });
+        parent_ids.insert(node.control_id, node.parent_id);
+        nodes.insert(
+            node.control_id,
+            A11yNode {
+                id: node.control_id as u64 + 1,
+                role,
+                name: node.name.clone(),
+                value: None,
+                bounds: Some((
+                    node.x as f64,
+                    node.y as f64,
+                    node.width as f64,
+                    node.height as f64,
+                )),
+                disabled: node.disabled,
+                checked: node.checked,
+                selected: node.selected,
+                heading_level: None,
+                caret: None,
+                children: Vec::new(),
+            },
+        );
+    }
+    if parent_ids
+        .values()
+        .any(|parent_id| *parent_id > 0 && !nodes.contains_key(parent_id))
+    {
+        return Err(ERROR_INVALID_STATE);
+    }
+    let children = build_children(0, &parent_ids, &mut nodes, 0)?;
+    if !nodes.is_empty() {
+        return Err(ERROR_INVALID_STATE);
     }
     let tree = A11yTree {
         root: A11yNode {

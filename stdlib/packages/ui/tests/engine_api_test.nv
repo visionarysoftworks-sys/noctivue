@@ -1,9 +1,11 @@
 import @ui
 import gui::application as application_api
+import gui::accessibility as accessibility_api
 
 fn main():
     let app = application_api::application("accessibility smoke")
     assert(app.running, "GUI application module is available through the UI engine")
+    assert(native_role_code(PushButton) == 4, "native widget roles are exposed")
     let event = GestureEvent {
     code: 4,
     value0: 10.0,

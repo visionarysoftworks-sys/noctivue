@@ -8,6 +8,7 @@ use std::sync::OnceLock;
 pub struct AccessibilityNode {
     pub window_id: i64,
     pub control_id: i32,
+    pub parent_id: i32,
     pub role: i32,
     pub name: String,
     pub x: i64,
@@ -79,6 +80,7 @@ pub unsafe extern "C" fn noctivue_gui_a11y_set_node(
     set(AccessibilityNode {
         window_id,
         control_id,
+        parent_id: 0,
         role,
         name,
         x,
@@ -122,6 +124,7 @@ pub unsafe extern "C" fn noctivue_gui_a11y_set_node_state(
     set(AccessibilityNode {
         window_id,
         control_id,
+        parent_id: 0,
         role,
         name,
         x,
@@ -132,6 +135,67 @@ pub unsafe extern "C" fn noctivue_gui_a11y_set_node_state(
         checked: (checked >= 0).then_some(checked != 0),
         selected: selected != 0,
     });
+    0
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn noctivue_gui_a11y_set_tree_node_state(
+    window_id: i64,
+    control_id: i64,
+    parent_id: i64,
+    role: i32,
+    name: *const u8,
+    x: i64,
+    y: i64,
+    width: i64,
+    height: i64,
+    disabled: i32,
+    checked: i32,
+    selected: i32,
+) -> i32 {
+    let (Ok(control_id), Ok(parent_id)) = (i32::try_from(control_id), i32::try_from(parent_id))
+    else {
+        return -87;
+    };
+    if window_id <= 0
+        || control_id <= 0
+        || parent_id < 0
+        || control_id == parent_id
+        || width < 0
+        || height < 0
+        || x.checked_add(width).is_none()
+        || y.checked_add(height).is_none()
+        || !(0..=1).contains(&disabled)
+        || !(-1..=1).contains(&checked)
+        || !(0..=1).contains(&selected)
+    {
+        return -87;
+    }
+
+    let name = unsafe { crate::read_str(name) }.to_string();
+    let Ok(mut registry) = nodes().lock() else {
+        return -50;
+    };
+    if parent_id > 0 && !registry.contains_key(&(window_id, parent_id)) {
+        return -1168;
+    }
+    registry.insert(
+        (window_id, control_id),
+        AccessibilityNode {
+            window_id,
+            control_id,
+            parent_id,
+            role,
+            name,
+            x,
+            y,
+            width,
+            height,
+            disabled: disabled != 0,
+            checked: (checked >= 0).then_some(checked != 0),
+            selected: selected != 0,
+        },
+    );
     0
 }
 
@@ -184,6 +248,7 @@ mod tests {
         set(AccessibilityNode {
             window_id: 91,
             control_id: 7,
+            parent_id: 0,
             role: 1,
             name: "Save".to_string(),
             x: 1,
@@ -197,6 +262,7 @@ mod tests {
         set(AccessibilityNode {
             window_id: 92,
             control_id: 7,
+            parent_id: 0,
             role: 2,
             name: "Open".to_string(),
             x: 1,
@@ -220,6 +286,7 @@ mod tests {
         set(AccessibilityNode {
             window_id: 93,
             control_id: 8,
+            parent_id: 0,
             role: 1,
             name: "Second".to_string(),
             x: 0,
@@ -233,6 +300,7 @@ mod tests {
         set(AccessibilityNode {
             window_id: 93,
             control_id: 3,
+            parent_id: 0,
             role: 1,
             name: "First".to_string(),
             x: 0,
@@ -270,6 +338,7 @@ mod tests {
             Some(AccessibilityNode {
                 window_id: 94,
                 control_id: 5,
+                parent_id: 0,
                 role: 4,
                 name: "Save".to_string(),
                 x: 1,
@@ -286,5 +355,33 @@ mod tests {
             -87
         );
         clear_window(94);
+    }
+
+    #[test]
+    fn tree_nodes_require_an_existing_parent_and_keep_hierarchy() {
+        clear_window(95);
+        let name_bytes = b"Child";
+        let name =
+            unsafe { crate::noctivue_rt_str_from_parts(name_bytes.as_ptr(), name_bytes.len()) };
+        assert_eq!(
+            unsafe {
+                noctivue_gui_a11y_set_tree_node_state(95, 2, 1, 4, name, 0, 0, 10, 10, 0, -1, 0)
+            },
+            -1168
+        );
+        assert_eq!(
+            unsafe {
+                noctivue_gui_a11y_set_tree_node_state(95, 1, 0, 0, name, 0, 0, 20, 20, 0, -1, 0)
+            },
+            0
+        );
+        assert_eq!(
+            unsafe {
+                noctivue_gui_a11y_set_tree_node_state(95, 2, 1, 4, name, 0, 0, 10, 10, 0, -1, 0)
+            },
+            0
+        );
+        assert_eq!(get(95, 2).unwrap().parent_id, 1);
+        clear_window(95);
     }
 }

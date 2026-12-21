@@ -8,6 +8,8 @@ extern "C" fn noctivue_gui_a11y_set_node(window_id: Int, control_id: Int32, role
 
 extern "C" fn noctivue_gui_a11y_set_node_state(window_id: Int, control_id: Int32, role: Int32, name: Ptr<Char>, x: Int, y: Int, width: Int, height: Int, disabled: Int32, checked: Int32, selected: Int32) -> Int32
 
+extern "C" fn noctivue_gui_a11y_set_tree_node_state(window_id: Int, control_id: Int, parent_id: Int, role: Int32, name: Ptr<Char>, x: Int, y: Int, width: Int, height: Int, disabled: Int32, checked: Int32, selected: Int32) -> Int32
+
 extern "C" fn noctivue_gui_a11y_clear_window(window_id: Int) -> Int32
 
 extern "C" fn noctivue_gui_a11y_get_role(window_id: Int, control_id: Int32) -> Int32
@@ -147,6 +149,40 @@ export fn set_native_widget(window_id: Int, control_id: Int32, role: NativeRole,
         status = noctivue_gui_a11y_set_node_state(
     window_id,
     control_id,
+    native_role_code(role),
+    name_cstr,
+    x,
+    y,
+    width,
+    height,
+    disabled_code,
+    checked_code,
+    selected_code,
+)
+        noctivue_rt_cstr_free(name_cstr)
+    status
+
+export fn set_native_tree_widget(window_id: Int, control_id: Int, parent_id: Int, role: NativeRole, name: String, x: Int, y: Int, width: Int, height: Int, disabled: Bool, checked: Option<Bool>, selected: Bool) -> Int32:
+    var status: Int32 = -1; var checked_code: Int32 = -1; var disabled_code: Int32 = 0
+    var selected_code: Int32 = 0
+    if disabled:
+        disabled_code = 1
+    if selected:
+        selected_code = 1
+    match checked:
+        Some(value):
+            if value:
+                checked_code = 1
+            else:
+                checked_code = 0
+        None:
+            checked_code = -1
+    unsafe:
+        let name_cstr = noctivue_rt_string_to_cstr(name)
+        status = noctivue_gui_a11y_set_tree_node_state(
+    window_id,
+    control_id,
+    parent_id,
     native_role_code(role),
     name_cstr,
     x,
