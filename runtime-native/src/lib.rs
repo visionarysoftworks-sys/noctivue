@@ -41,12 +41,18 @@ use std::sync::{Mutex, OnceLock};
 pub mod foreign_runtime;
 pub mod gui_accessibility;
 pub mod gui_animation;
+pub mod gui_a11y;
+pub mod gui_gesture;
 #[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
 pub mod gui_native;
 pub mod gui_render_offset;
 pub mod gui_scroll;
+pub mod gui_web;
+pub mod scroll_tune;
 #[cfg(feature = "skia")]
 pub mod gui_skia;
+#[cfg(feature = "skia")]
+pub mod skia_backend;
 pub mod gui_text;
 pub mod gui_window_registry;
 #[cfg(windows)]

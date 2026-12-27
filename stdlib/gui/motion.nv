@@ -2,6 +2,10 @@
 
 extern "C" fn noctivue_gui_animation_create(from: Float, to: Float, duration_millis: Int, easing: Int32, reduced_motion: Int32) -> Int32
 
+extern "C" fn noctivue_gui_animation_create_bezier(from: Float, to: Float, duration_millis: Int, x1: Float, y1: Float, x2: Float, y2: Float, reduced_motion: Int32) -> Int32
+
+extern "C" fn noctivue_gui_animation_create_spring(from: Float, to: Float, stiffness: Float, damping_ratio: Float, reduced_motion: Int32) -> Int32
+
 extern "C" fn noctivue_gui_animation_tick_all(seconds: Float) -> Int32
 
 extern "C" fn noctivue_gui_animation_value(id: Int32) -> Float
@@ -81,6 +85,24 @@ export fn animate(from: Float, to: Float, spec: MotionSpec, prefs: MotionPrefere
         id = noctivue_gui_animation_create(from, to, effective_duration(spec, prefs), easing_code(spec.easing), reduced_motion_code(prefs))
     if id <= 0:
         Err("animation parameters must be finite and duration non-negative")
+    else:
+        Ok(Animation { id: id })
+
+export fn animate_bezier(from: Float, to: Float, spec: MotionSpec, prefs: MotionPreferences, x1: Float, y1: Float, x2: Float, y2: Float) -> Result<Animation, String>:
+    var id: Int32 = -1
+    unsafe:
+        id = noctivue_gui_animation_create_bezier(from, to, effective_duration(spec, prefs), x1, y1, x2, y2, reduced_motion_code(prefs))
+    if id <= 0:
+        Err("animation values must be finite and bezier x coordinates must be between zero and one")
+    else:
+        Ok(Animation { id: id })
+
+export fn animate_spring(from: Float, to: Float, stiffness: Float, damping_ratio: Float, prefs: MotionPreferences) -> Result<Animation, String>:
+    var id: Int32 = -1
+    unsafe:
+        id = noctivue_gui_animation_create_spring(from, to, stiffness, damping_ratio, reduced_motion_code(prefs))
+    if id <= 0:
+        Err("spring values must be finite and stiffness and damping ratio must be positive")
     else:
         Ok(Animation { id: id })
 

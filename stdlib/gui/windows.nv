@@ -27,7 +27,11 @@ extern "C" fn noctivue_gui_text_input_value(id: Int32) -> String
 
 extern "C" fn noctivue_gui_text_input_error() -> Int32
 
-extern "C" fn noctivue_gui_font_create(family: Ptr<Char>, size: Int, weight: Int, italic: Int32) -> Int32
+extern "C" fn noctivue_gui_font_create(
+    family: Ptr<Char>, 
+    size: Int, 
+    weight: Int, 
+    italic: Int32) -> Int32
 
 extern "C" fn noctivue_gui_font_create_bundled(family: Ptr<Char>, path: Ptr<Char>, size: Int, weight: Int, italic: Int32) -> Int32
 
@@ -46,6 +50,18 @@ extern "C" fn noctivue_gui_push_clip(x: Int, y: Int, width: Int, height: Int) ->
 extern "C" fn noctivue_gui_pop_clip() -> Int32
 
 extern "C" fn noctivue_gui_fill_rect(x: Int, y: Int, width: Int, height: Int, red: Int, green: Int, blue: Int) -> Int32
+
+extern "C" fn noctivue_gui_round_rect(x: Int, y: Int, width: Int, height: Int, radius: Int, red: Int, green: Int, blue: Int, alpha: Int) -> Int32
+
+extern "C" fn noctivue_gui_stroke_rect(x: Int, y: Int, width: Int, height: Int, radius: Int, stroke: Int, red: Int, green: Int, blue: Int, alpha: Int) -> Int32
+
+extern "C" fn noctivue_gui_linear_gradient(x: Int, y: Int, width: Int, height: Int, from_red: Int, from_green: Int, from_blue: Int, from_alpha: Int, to_red: Int, to_green: Int, to_blue: Int, to_alpha: Int, vertical: Int32, radius: Int) -> Int32
+
+extern "C" fn noctivue_gui_drop_shadow(x: Int, y: Int, width: Int, height: Int, radius: Int, blur: Int, dx: Int, dy: Int, red: Int, green: Int, blue: Int, alpha: Int) -> Int32
+
+extern "C" fn noctivue_gui_draw_svg_path(x: Int, y: Int, path: Ptr<Char>, red: Int, green: Int, blue: Int, alpha: Int, stroke: Int) -> Int32
+
+extern "C" fn noctivue_gui_backdrop_blur(x: Int, y: Int, width: Int, height: Int, radius: Int, sigma: Int) -> Int32
 
 extern "C" fn noctivue_gui_draw_text(x: Int, y: Int, text: Ptr<Char>, red: Int, green: Int, blue: Int) -> Int32
 
@@ -266,6 +282,62 @@ export fn fill_rect(x: Int, y: Int, width: Int, height: Int, red: Int, green: In
         status = noctivue_gui_fill_rect(x, y, width, height, red, green, blue)
     status
 
+export fn round_rect(area: canvas::Rect, radius: Int, color: canvas::Color) -> Int32:
+    var status: Int32 = -1
+    unsafe:
+        status = noctivue_gui_round_rect(
+            area.origin.x, area.origin.y, area.width, area.height, radius,
+            color.red, color.green, color.blue, color.alpha,
+        )
+    status
+
+export fn stroke_rect(area: canvas::Rect, radius: Int, stroke: Int, color: canvas::Color) -> Int32:
+    var status: Int32 = -1
+    unsafe:
+        status = noctivue_gui_stroke_rect(
+            area.origin.x, area.origin.y, area.width, area.height, radius, stroke,
+            color.red, color.green, color.blue, color.alpha,
+        )
+    status
+
+export fn linear_gradient(area: canvas::Rect, from: canvas::Color, to: canvas::Color, vertical: Bool, radius: Int) -> Int32:
+    var native_vertical: Int32 = 0
+    if vertical:
+        native_vertical = 1
+    var status: Int32 = -1
+    unsafe:
+        status = noctivue_gui_linear_gradient(
+            area.origin.x, area.origin.y, area.width, area.height,
+            from.red, from.green, from.blue, from.alpha,
+            to.red, to.green, to.blue, to.alpha, native_vertical, radius,
+        )
+    status
+
+export fn drop_shadow(area: canvas::Rect, radius: Int, blur: Int, dx: Int, dy: Int, color: canvas::Color) -> Int32:
+    var status: Int32 = -1
+    unsafe:
+        status = noctivue_gui_drop_shadow(
+            area.origin.x, area.origin.y, area.width, area.height, radius, blur, dx, dy,
+            color.red, color.green, color.blue, color.alpha,
+        )
+    status
+
+export fn draw_svg_path(origin: canvas::Point, path: String, color: canvas::Color, stroke: Int) -> Int32:
+    var status: Int32 = -1
+    unsafe:
+        let path_cstr = noctivue_rt_string_to_cstr(path)
+        status = noctivue_gui_draw_svg_path(
+            origin.x, origin.y, path_cstr, color.red, color.green, color.blue, color.alpha, stroke,
+        )
+        noctivue_rt_cstr_free(path_cstr)
+    status
+
+export fn backdrop_blur(area: canvas::Rect, radius: Int, sigma: Int) -> Int32:
+    var status: Int32 = -1
+    unsafe:
+        status = noctivue_gui_backdrop_blur(area.origin.x, area.origin.y, area.width, area.height, radius, sigma)
+    status
+
 export fn draw_text(x: Int, y: Int, text: String, red: Int, green: Int, blue: Int) -> Int32:
     var status: Int32 = 0
     unsafe:
@@ -446,6 +518,18 @@ fn render_draw_commands_with_damage(commands: [canvas::DrawCommand], width: Int,
                             status = -1
                         else:
                             status = draw_image(image_id, area.origin.x, area.origin.y, area.width, area.height)
+                    RoundRect(area, radius, color):
+                        status = round_rect(area, radius, color)
+                    StrokeRect(area, radius, stroke, color):
+                        status = stroke_rect(area, radius, stroke, color)
+                    LinearGradient(area, from, to, vertical, radius):
+                        status = linear_gradient(area, from, to, vertical, radius)
+                    DropShadow(area, radius, blur, dx, dy, color):
+                        status = drop_shadow(area, radius, blur, dx, dy, color)
+                    SvgPath(origin, path, color, stroke):
+                        status = draw_svg_path(origin, path, color, stroke)
+                    BackdropBlur(area, radius, sigma):
+                        status = backdrop_blur(area, radius, sigma)
                     PushClip(area):
                         if !geometry::valid_hit_rect(area):
                             status = -1

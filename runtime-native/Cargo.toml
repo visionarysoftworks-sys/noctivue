@@ -17,7 +17,10 @@ crate-type = ["staticlib", "rlib"]
 [dependencies]
 serde_json = "1.0"
 wasmtime = { version = "=51.0.0", optional = true, default-features = false, features = ["component-model", "cranelift", "runtime", "std"] }
-skia-safe = { version = "0.87", optional = true, default-features = false, features = ["binary-cache", "embed-icudtl", "gl", "pdf", "textlayout"] }
+skia-safe = { version = "0.159.0", optional = true, features = ["textlayout"] }
+glutin = { version = "0.32", default-features = false, features = ["egl", "x11", "wayland"], optional = true }
+accesskit = { version = "0.25.2", optional = true }
+accesskit_winit = { version = "0.34.3", default-features = false, features = ["rwh_06", "accesskit_unix", "async-io"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Input_Ime", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
@@ -40,3 +43,6 @@ winit = { version = "0.30.12", default-features = false, features = ["rwh_06", "
 default = []
 wasm = ["dep:wasmtime"]
 skia = ["dep:skia-safe"]
+skia-gl = ["skia", "skia-safe/gl", "dep:glutin"]
+accesskit = ["dep:accesskit"]
+a11y = ["accesskit", "dep:accesskit_winit"]

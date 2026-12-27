@@ -1,6 +1,7 @@
 //! Managed application lifecycle and event dispatch for GUI programs.
 
 import gui::application_state as state_api
+import gui::accessibility as accessibility_api
 import gui::canvas as canvas
 import gui::retained as retained_api
 import gui::renderer as renderer_api
@@ -115,15 +116,16 @@ fn render_retained(tree: retained_api::RetainedTree, width: Int, height: Int, ba
                             Ok(_): Ok(frame.tree)
 
 fn render_widget_list(widgets: [widget_api::Widget], width: Int, height: Int, background: canvas::Color) -> Result<Bool, String>:
-    var commands: [canvas::DrawCommand] = []
-    var failure = ""
-    var failed = false
+    let accessibility_status = register_accessibility_nodes(widgets)
+    var commands: [canvas::DrawCommand] = []; var failure = ""
+    var failed = accessibility_status != 0
+    if failed:
+        failure = "GUI accessibility registration failed ({accessibility_status})"
     for widget in widgets:
         if !failed:
             match renderer_api::commands_for_widget(widget):
                 Err(error):
-                    failure = error
-                    failed = true
+                    failure = error; failed = true
                 Ok(widget_commands):
                     for command in widget_commands:
                         commands = list_append_builtin(commands, command)
@@ -132,17 +134,77 @@ fn render_widget_list(widgets: [widget_api::Widget], width: Int, height: Int, ba
     else:
         windows_api::render_draw_commands(commands, width, height, background)
 
+fn native_role_for_widget(widget: widget_api::Widget) -> accessibility_api::NativeRole:
+    match widget.kind:
+        PasswordField: accessibility_api::PasswordInput
+        _:
+            match widget.role:
+                GenericControl: accessibility_api::GenericControl
+                StaticText: accessibility_api::StaticText
+                HeadingRole: accessibility_api::Heading
+                EditableText: accessibility_api::EditableText
+                PushButton: accessibility_api::PushButton
+                Link: accessibility_api::Link
+                CheckBoxRole: accessibility_api::CheckBox
+                RadioButtonRole: accessibility_api::RadioButton
+                SwitchRole: accessibility_api::Switch
+                SliderRole: accessibility_api::Slider
+                ComboBox: accessibility_api::ComboBox
+                ListRole: accessibility_api::List
+                ListItemRole: accessibility_api::ListItem
+                Table: accessibility_api::Table
+                ColumnHeader: accessibility_api::ColumnHeader
+                TabRole: accessibility_api::Tab
+                MenuItemRole: accessibility_api::MenuItem
+                DialogRole: accessibility_api::Dialog
+                AlertRole: accessibility_api::Alert
+                ProgressIndicator: accessibility_api::ProgressIndicator
+                ImageRole: accessibility_api::Image
+
+fn register_widget_accessibility(control_id: Int32, widget: widget_api::Widget) -> Int32:
+    var checked: Option<Bool> = None
+    match widget.role:
+        CheckBoxRole:
+            checked = Some(widget.state.checked)
+        RadioButtonRole:
+            checked = Some(widget.state.checked)
+        SwitchRole:
+            checked = Some(widget.state.checked)
+        _:
+            checked = None
+    accessibility_api::set_native_widget(
+    1,
+    control_id,
+    native_role_for_widget(widget),
+    widget_api::accessibility_name(widget),
+    widget.bounds.origin.x,
+    widget.bounds.origin.y,
+    widget.bounds.width,
+    widget.bounds.height,
+    !widget.enabled,
+    checked,
+    widget.state.selected_index >= 0,
+)
+
+fn register_accessibility_nodes(widgets: [widget_api::Widget]) -> Int32:
+    var status = accessibility_api::clear_native_window(1); var control_id: Int32 = 0
+    for widget in widgets:
+        if status == 0:
+            if control_id == 2147483647:
+                status = -1
+            else:
+                control_id = control_id + 1
+                if widget.state.visible:
+                    status = register_widget_accessibility(control_id, widget)
+    status
+
 fn run_retained_loop(tree: retained_api::RetainedTree, width: Int, height: Int, background: canvas::Color, on_event: (GuiEvent, retained_api::RetainedTree) -> Result<retained_api::RetainedTree, String>) -> Result<Bool, String>:
-    var current_tree = tree
-    var current_width = width
-    var current_height = height
-    var running = true
-    var failure = ""
+    var current_tree = tree; var current_width = width; var current_height = height
+    var running = true; var failure = ""
     while running:
         match windows_api::wait_event():
             Err(error):
-                failure = error
-                running = false
+                failure = error; running = false
             Ok(next):
                 match next:
                     None:
@@ -150,8 +212,7 @@ fn run_retained_loop(tree: retained_api::RetainedTree, width: Int, height: Int, 
                     Some(event):
                         match dispatch_retained_event(event, current_tree, on_event):
                             Err(error):
-                                failure = error
-                                running = false
+                                failure = error; running = false
                             Ok(updated):
                                 match updated:
                                     None:
@@ -164,15 +225,13 @@ fn run_retained_loop(tree: retained_api::RetainedTree, width: Int, height: Int, 
                                         if event_requires_repaint(event) || retained_api::frame_needs_render(updated_tree, root_area):
                                             match render_retained(updated_tree, next_width, next_height, background):
                                                 Err(error):
-                                                    failure = error
-                                                    running = false
+                                                    failure = error; running = false
                                                 Ok(rendered_tree):
                                                     current_tree = rendered_tree
                                                     current_width = next_width
                                                     current_height = next_height
                                         else:
-                                            current_tree = updated_tree
-                                            current_width = next_width
+                                            current_tree = updated_tree; current_width = next_width
                                             current_height = next_height
     if failure != "":
         Err(failure)
@@ -198,16 +257,12 @@ fn event_requires_repaint(event: GuiEvent) -> Bool:
             false
 
 fn run_handler_loop(widgets: [widget_api::Widget], width: Int, height: Int, background: canvas::Color, on_event: (GuiEvent, [widget_api::Widget]) -> Result<[widget_api::Widget], String>) -> Result<Bool, String>:
-    var current_widgets = widgets
-    var current_width = width
-    var current_height = height
-    var running = true
-    var failure = ""
+    var current_widgets = widgets; var current_width = width; var current_height = height
+    var running = true; var failure = ""
     while running:
         match windows_api::wait_event():
             Err(error):
-                failure = error
-                running = false
+                failure = error; running = false
             Ok(next):
                 match next:
                     None:
@@ -215,8 +270,7 @@ fn run_handler_loop(widgets: [widget_api::Widget], width: Int, height: Int, back
                     Some(event):
                         match dispatch_event(event, current_widgets, on_event):
                             Err(error):
-                                failure = error
-                                running = false
+                                failure = error; running = false
                             Ok(updated):
                                 match updated:
                                     None:
@@ -228,8 +282,7 @@ fn run_handler_loop(widgets: [widget_api::Widget], width: Int, height: Int, back
                                         current_height = dimensions.height
                                         match render_widget_list(current_widgets, current_width, current_height, background):
                                             Err(error):
-                                                failure = error
-                                                running = false
+                                                failure = error; running = false
                                             Ok(_):
                                                 running = true
     if failure != "":
@@ -238,13 +291,11 @@ fn run_handler_loop(widgets: [widget_api::Widget], width: Int, height: Int, back
         Ok(true)
 
 fn wait_until_closed() -> Result<Bool, String>:
-    var running = true
-    var failure = ""
+    var running = true; var failure = ""
     while running:
         match windows_api::wait_event():
             Err(error):
-                failure = error
-                running = false
+                failure = error; running = false
             Ok(next):
                 match next:
                     None:

@@ -1,0 +1,9 @@
+{
+  "name": "noctivue-web",
+  "version": "0.0.1",
+  "type": "module",
+  "private": true,
+  "description": "Browser target for the Noctivue UI engine: WASM core + CanvasKit (Skia) renderer.",
+  "scripts": { "test": "node test/web_test.mjs" },
+  "dependencies": { "canvaskit-wasm": "^0.40.0" }
+}

@@ -1,0 +1,18 @@
+[package]
+name = "noctivue-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Noctivue UI engine core for the browser (WebAssembly): DOM/ARIA target, accessibility audit, animation, scrolling."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[features]
+# Declared so the shared a11y module compiles warning-free; the AccessKit
+# conversion is native-only and stays off here.
+accesskit = []

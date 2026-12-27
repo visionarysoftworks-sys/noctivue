@@ -13,6 +13,7 @@ import gui::events as events
 import gui::feedback as feedback
 import gui::fonts as fonts
 import gui::forms as forms
+import gui::gesture as gesture
 import gui::geometry as geometry
 import gui::hit_test as hit_test
 import gui::images as images

@@ -26,7 +26,7 @@ export struct DrawBatchKey:
     clip_id: Int
     texture_id: Int
 
-fn phase_code(phase: FramePhase) -> Int:
+export fn phase_code(phase: FramePhase) -> Int:
     match phase:
         FrameIdle: 0
         FrameCollectingEvents: 1
@@ -36,7 +36,7 @@ fn phase_code(phase: FramePhase) -> Int:
         FrameDrawListBuilt: 5
         FramePresented: 6
 
-fn phase_is(phase: FramePhase, expected: FramePhase) -> Bool:
+export fn phase_is(phase: FramePhase, expected: FramePhase) -> Bool:
     phase_code(phase) == phase_code(expected)
 
 export fn clean() -> DirtyFlags:

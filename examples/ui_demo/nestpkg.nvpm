@@ -6,6 +6,5 @@ package:
     x-repository: https://github.com/visionarysoftworks-sys/noctivue
 
 dependencies:
-    ui:
-        version: =0.1.0
-        path: ../../libs/ui
+    gui_accessibility_tree: =0.0.2
+    gui_button: =0.0.1

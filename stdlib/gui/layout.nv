@@ -52,7 +52,7 @@ export fn constrain_rect(area: Rect, constraints: BoxConstraints) -> Result<Rect
     if !valid_box_constraints(constraints):
         Err("invalid box constraints")
     else:
-        if !geometry::valid_rect(area):
+        if !valid_rect(area):
             Err("layout area is not a valid rectangle")
         else:
             var width = area.width; var height = area.height
@@ -67,14 +67,14 @@ export fn constrain_rect(area: Rect, constraints: BoxConstraints) -> Result<Rect
             Ok(Rect { origin: area.origin, width: width, height: height })
 
 export fn linear_slot(area: Rect, direction: LayoutDirection, gap: Int, count: Int, index: Int) -> Result<Rect, String>:
-    if !geometry::valid_rect(area) || gap < 0 || count <= 0 || index < 0 || index >= count:
+    if !valid_rect(area) || gap < 0 || count <= 0 || index < 0 || index >= count:
         Err("invalid linear layout slot")
     else:
-        match geometry::checked_multiply(gap, count - 1):
+        match checked_multiply(gap, count - 1):
             Err(error): Err(error)
             Ok(total_gap):
                 if is_horizontal(direction):
-                    match geometry::checked_subtract(area.width, total_gap):
+                    match checked_subtract(area.width, total_gap):
                         Err(error): Err(error)
                         Ok(available):
                             if available < 0:
@@ -84,19 +84,19 @@ export fn linear_slot(area: Rect, direction: LayoutDirection, gap: Int, count: I
                                 var width = base
                                 if index < remainder:
                                     width = width + 1
-                                match geometry::checked_multiply(index, base):
+                                match checked_multiply(index, base):
                                     Err(error): Err(error)
                                     Ok(base_offset):
-                                        match geometry::checked_multiply(index, gap):
+                                        match checked_multiply(index, gap):
                                             Err(error): Err(error)
                                             Ok(gap_offset):
-                                                match geometry::checked_add(base_offset, gap_offset):
+                                                match checked_add(base_offset, gap_offset):
                                                     Err(error): Err(error)
                                                     Ok(offset):
-                                                        match geometry::checked_add(area.origin.x, offset):
+                                                        match checked_add(area.origin.x, offset):
                                                             Err(error): Err(error)
                                                             Ok(x):
-                                                                match geometry::checked_add(x, width):
+                                                                match checked_add(x, width):
                                                                     Err(error): Err(error)
                                                                     Ok(_):
                                                                         Ok(
@@ -107,7 +107,7 @@ export fn linear_slot(area: Rect, direction: LayoutDirection, gap: Int, count: I
 },
 )
                 else:
-                    match geometry::checked_subtract(area.height, total_gap):
+                    match checked_subtract(area.height, total_gap):
                         Err(error): Err(error)
                         Ok(available):
                             if available < 0:
@@ -117,19 +117,19 @@ export fn linear_slot(area: Rect, direction: LayoutDirection, gap: Int, count: I
                                 var height = base
                                 if index < remainder:
                                     height = height + 1
-                                match geometry::checked_multiply(index, base):
+                                match checked_multiply(index, base):
                                     Err(error): Err(error)
                                     Ok(base_offset):
-                                        match geometry::checked_multiply(index, gap):
+                                        match checked_multiply(index, gap):
                                             Err(error): Err(error)
                                             Ok(gap_offset):
-                                                match geometry::checked_add(base_offset, gap_offset):
+                                                match checked_add(base_offset, gap_offset):
                                                     Err(error): Err(error)
                                                     Ok(offset):
-                                                        match geometry::checked_add(area.origin.y, offset):
+                                                        match checked_add(area.origin.y, offset):
                                                             Err(error): Err(error)
                                                             Ok(y):
-                                                                match geometry::checked_add(y, height):
+                                                                match checked_add(y, height):
                                                                     Err(error): Err(error)
                                                                     Ok(_):
                                                                         Ok(
@@ -151,10 +151,10 @@ export fn flex_size(available: Int, preferred: Int, minimum: Int, maximum: Int, 
                 if total_grow_weight == 0:
                     Ok(preferred)
                 else:
-                    match geometry::checked_multiply(available - preferred, grow_weight):
+                    match checked_multiply(available - preferred, grow_weight):
                         Err(error): Err(error)
                         Ok(weighted_growth):
-                            match geometry::checked_add(preferred, weighted_growth / total_grow_weight):
+                            match checked_add(preferred, weighted_growth / total_grow_weight):
                                 Err(error): Err(error)
                                 Ok(candidate):
                                     if candidate > maximum:
@@ -165,10 +165,10 @@ export fn flex_size(available: Int, preferred: Int, minimum: Int, maximum: Int, 
                 if total_shrink_weight == 0:
                     Ok(preferred)
                 else:
-                    match geometry::checked_multiply(preferred - available, shrink_weight):
+                    match checked_multiply(preferred - available, shrink_weight):
                         Err(error): Err(error)
                         Ok(weighted_shrink):
-                            match geometry::checked_subtract(preferred, weighted_shrink / total_shrink_weight):
+                            match checked_subtract(preferred, weighted_shrink / total_shrink_weight):
                                 Err(error): Err(error)
                                 Ok(candidate):
                                     if candidate < minimum:
@@ -183,25 +183,25 @@ export fn vertical_layout(padding: Int, gap: Int) -> LayoutSpec:
     LayoutSpec { direction: Vertical, padding: insets(padding), gap: gap }
 
 export fn inset_rect(area: Rect, padding: Insets) -> Result<Rect, String>:
-    if !geometry::valid_rect(area) || !valid_insets(padding):
+    if !valid_rect(area) || !valid_insets(padding):
         Err("invalid rectangle or inset padding")
     else:
-        match geometry::checked_add(area.origin.x, padding.left):
+        match checked_add(area.origin.x, padding.left):
             Err(error): Err(error)
             Ok(x):
-                match geometry::checked_add(area.origin.y, padding.top):
+                match checked_add(area.origin.y, padding.top):
                     Err(error): Err(error)
                     Ok(y):
-                        match geometry::checked_subtract(area.width, padding.left):
+                        match checked_subtract(area.width, padding.left):
                             Err(error): Err(error)
                             Ok(width_after_left):
-                                match geometry::checked_subtract(width_after_left, padding.right):
+                                match checked_subtract(width_after_left, padding.right):
                                     Err(error): Err(error)
                                     Ok(width):
-                                        match geometry::checked_subtract(area.height, padding.top):
+                                        match checked_subtract(area.height, padding.top):
                                             Err(error): Err(error)
                                             Ok(height_after_top):
-                                                match geometry::checked_subtract(height_after_top, padding.bottom):
+                                                match checked_subtract(height_after_top, padding.bottom):
                                                     Err(error): Err(error)
                                                     Ok(height):
                                                         var final_width = width; var final_height = height

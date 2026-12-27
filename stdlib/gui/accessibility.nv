@@ -6,6 +6,8 @@ extern "C" fn noctivue_rt_cstr_free(value: Ptr<Char>)
 
 extern "C" fn noctivue_gui_a11y_set_node(window_id: Int, control_id: Int32, role: Int32, name: Ptr<Char>, x: Int, y: Int, width: Int, height: Int) -> Int32
 
+extern "C" fn noctivue_gui_a11y_set_node_state(window_id: Int, control_id: Int32, role: Int32, name: Ptr<Char>, x: Int, y: Int, width: Int, height: Int, disabled: Int32, checked: Int32, selected: Int32) -> Int32
+
 extern "C" fn noctivue_gui_a11y_clear_window(window_id: Int) -> Int32
 
 extern "C" fn noctivue_gui_a11y_get_role(window_id: Int, control_id: Int32) -> Int32
@@ -27,6 +29,30 @@ export struct FocusTarget:
     visible: Bool
     focusable: Bool
     named: Bool
+
+export enum NativeRole:
+    GenericControl()
+    StaticText()
+    Heading()
+    EditableText()
+    PushButton()
+    Link()
+    CheckBox()
+    RadioButton()
+    Switch()
+    Slider()
+    ComboBox()
+    List()
+    ListItem()
+    Table()
+    ColumnHeader()
+    Tab()
+    MenuItem()
+    Dialog()
+    Alert()
+    ProgressIndicator()
+    Image()
+    PasswordInput()
 
 export fn accessibility_preferences(reduced_motion: Bool, high_contrast: Bool, keyboard_navigation: Bool, text_scale_percent: Int) -> Preferences:
     var scale = text_scale_percent
@@ -64,11 +90,73 @@ export fn effective_text_scale(prefs: Preferences) -> Int:
     else:
         prefs.text_scale_percent
 
+// The current native host exposes its single window as id 1.
 export fn set_native_node(window_id: Int, control_id: Int32, role: Int32, name: String, x: Int, y: Int, width: Int, height: Int) -> Int32:
     var status: Int32 = -1
     unsafe:
         let name_cstr = noctivue_rt_string_to_cstr(name)
         status = noctivue_gui_a11y_set_node(window_id, control_id, role, name_cstr, x, y, width, height)
+        noctivue_rt_cstr_free(name_cstr)
+    status
+
+export fn native_role_code(role: NativeRole) -> Int32:
+    match role:
+        GenericControl(): 0
+        StaticText(): 1
+        Heading(): 2
+        EditableText(): 3
+        PushButton(): 4
+        Link(): 5
+        CheckBox(): 6
+        RadioButton(): 7
+        Switch(): 8
+        Slider(): 9
+        ComboBox(): 10
+        List(): 11
+        ListItem(): 12
+        Table(): 13
+        ColumnHeader(): 14
+        Tab(): 15
+        MenuItem(): 16
+        Dialog(): 17
+        Alert(): 18
+        ProgressIndicator(): 19
+        Image(): 20
+        PasswordInput(): 21
+
+export fn set_native_node_with_role(window_id: Int, control_id: Int32, role: NativeRole, name: String, x: Int, y: Int, width: Int, height: Int) -> Int32:
+    set_native_node(window_id, control_id, native_role_code(role), name, x, y, width, height)
+
+export fn set_native_widget(window_id: Int, control_id: Int32, role: NativeRole, name: String, x: Int, y: Int, width: Int, height: Int, disabled: Bool, checked: Option<Bool>, selected: Bool) -> Int32:
+    var status: Int32 = -1; var checked_code: Int32 = -1; var disabled_code: Int32 = 0
+    var selected_code: Int32 = 0
+    if disabled:
+        disabled_code = 1
+    if selected:
+        selected_code = 1
+    match checked:
+        Some(value):
+            if value:
+                checked_code = 1
+            else:
+                checked_code = 0
+        None:
+            checked_code = -1
+    unsafe:
+        let name_cstr = noctivue_rt_string_to_cstr(name)
+        status = noctivue_gui_a11y_set_node_state(
+    window_id,
+    control_id,
+    native_role_code(role),
+    name_cstr,
+    x,
+    y,
+    width,
+    height,
+    disabled_code,
+    checked_code,
+    selected_code,
+)
         noctivue_rt_cstr_free(name_cstr)
     status
 
