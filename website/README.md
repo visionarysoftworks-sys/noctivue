@@ -4,7 +4,7 @@ The official, learner-facing documentation for Noctivue, built with
 [Docusaurus](https://docusaurus.io/).
 
 The site is published at
-<https://visionarysoftworks-sys.github.io/noctivue/>.
+<https://noctivue-docs.netlify.app>.
 
 ## Local development
 
@@ -14,7 +14,7 @@ npm install
 npm run start
 ```
 
-`npm run start` serves the site at <http://localhost:3000/noctivue/> with live
+`npm run start` serves the site at <http://localhost:3000/> with live
 reload.
 
 ## Build
