@@ -136,12 +136,49 @@ This is valid and produces the same type as `struct Point:`. **Prefer writing
 and it matches the way these docs talk about types. The concise form exists for
 code that has already established its conventions.
 
+## Methods through traits
+
+`impl Trait for Type` blocks add methods that can be called with `.` on a
+value; inside the method, `self` refers to the receiver:
+
+```nv
+trait Sum:
+    fn sum() -> Int
+
+struct Point:
+    x: Int
+    y: Int
+
+impl Sum for Point:
+    fn sum() -> Int:
+        self.x + self.y
+
+main():
+    let p = Point { x: 1, y: 2 }
+    println("{p.sum()}")
+```
+
+Output:
+
+```text
+3
+```
+
+The [Traits and impl](/docs/language/traits-and-impl) chapter covers trait
+declarations, multiple methods, and bounds.
+
 ## Current limits
 
-- **No struct update spread.** `Point { ...p, x: 9 }` is not supported. Build the
-  new value by naming every field: `Point { x: 9, y: p.y }`.
-- **No methods yet.** `impl` blocks with methods and trait-based calls do not
-  work in this build. Write free functions that take the struct as a parameter:
+- **No struct update spread.** `Point { ...p, x: 9 }` is not supported (it
+  fails with `undefined name Point.y`). Build the new value by naming every
+  field: `Point { x: 9, y: p.y }`.
+- **No inherent methods.** An `impl Point:` block does not register methods
+  in this build; use a trait implementation or a free function.
+- **One trait implementation at a time.** If two structs implement the same
+  trait, calls fail as ambiguous; use distinct traits or free functions.
+
+Free functions that take the struct as a parameter are always the safe
+fallback:
 
 ```nv
 struct Point:
@@ -162,7 +199,8 @@ Output:
 3
 ```
 
-The [Language status](/docs/reference/status) page tracks methods and traits.
+The [What Noctivue can't do yet](/docs/reference/gaps) page tracks these gaps
+and their workarounds.
 
 ## Next
 

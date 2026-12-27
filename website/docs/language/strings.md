@@ -143,8 +143,10 @@ true
 ## String methods are not ready
 
 Method calls such as `.to_uppercase()`, `.contains()`, and `.starts_with()` are
-not available in the current build. Use concatenation, interpolation, equality,
-and indexing. If you need a helper, write a function and call it:
+not available in the current build; they fail at run time with errors such as
+`undefined name String.contains`. Slicing (`word[1..3]`) also fails at run time
+with `invalid index operation`. Use concatenation, interpolation, equality,
+indexing, and small helper functions:
 
 ```nv
 fn shout(text: String) -> String:
@@ -160,8 +162,9 @@ Output:
 hello!
 ```
 
-The [Language status](/docs/reference/status) page tracks the standard library
-work.
+The [What Noctivue can't do yet](/docs/reference/gaps) page lists these gaps
+and their workarounds; the [Language status](/docs/reference/status) page tracks
+the standard library work.
 
 ## Next
 

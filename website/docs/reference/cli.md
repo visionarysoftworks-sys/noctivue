@@ -34,7 +34,9 @@ noct run hello.nv
 noct run tests/main_test.nv
 ```
 
-This uses the Phase 1 interpreter.
+This uses the Phase 1 interpreter and is the default runner for these docs.
+It cannot call foreign C functions; build a native executable with
+`noct build` for [C interop](/docs/language/c-interop).
 
 ## `noct run-vm`
 
@@ -46,7 +48,8 @@ noct run-vm lib/main.nv
 ```
 
 Useful when comparing interpreter and VM behavior. For learning the language,
-`noct run` is the default.
+`noct run` is the default. Fixed-array indexing is not implemented in the VM
+yet; use `noct run` for programs with `[T; N]` arrays.
 
 ## `noct test`
 
@@ -83,7 +86,9 @@ Built ...\.noct\artifacts\debug\host\cranelift\executable\hello_app\main.exe
 copied bundled assets to ...\.noct\artifacts\debug\host\cranelift\executable\hello_app\assets
 ```
 
-The executable does not need the `noct` toolchain at runtime.
+The executable does not need the `noct` toolchain at runtime. A native build
+is also what makes [foreign C calls](/docs/language/c-interop) usable; the
+interpreter used by `noct run` cannot call them.
 
 ## `noct create`
 

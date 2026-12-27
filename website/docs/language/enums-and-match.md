@@ -115,7 +115,9 @@ let label = match shape:
     _: "other"
 ```
 
-Use a function:
+Use a function, or assign inside an indented arm block when the `match` is not
+the function's final statement. The [gaps page](/docs/reference/gaps) records
+this limit.
 
 ```nv
 enum Shape:

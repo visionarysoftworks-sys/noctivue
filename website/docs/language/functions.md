@@ -145,11 +145,59 @@ Output:
 Use named arguments when the names add information. Use positional arguments
 when the call is obvious.
 
-:::note Default values are not available yet
-Parameters with defaults (`greeting: String = "Hello"`) are in the grammar but
-not usable in this build; calls must supply every argument. See
-[Language status](/docs/reference/status).
+:::note Default values are not applied yet
+Parameters with defaults (`greeting: String = "Hello"`) parse, but calls must
+still supply every argument in this build. See
+[What Noctivue can't do yet](/docs/reference/gaps).
 :::
+
+## Function values and closures
+
+Functions are values. A parameter typed `(Int) -> Int` accepts both named
+functions and anonymous closures written with vertical bars:
+
+```nv
+fn apply(f: (Int) -> Int, x: Int) -> Int:
+    f(x)
+
+main():
+    let base = 10
+    let add = |x| x + base
+    println("{add(5)} {apply(|n| n * 3, 4)}")
+```
+
+Output:
+
+```text
+15 12
+```
+
+A closure captures the value a name has when the closure is created.
+Closure parameters are untyped (the type comes from how the closure is used),
+and zero-parameter closures are not written with `||` yet. The
+[Generics and closures](/docs/language/generics-and-closures) chapter covers
+both in detail.
+
+## Generic functions
+
+Put a type parameter in angle brackets after the name; calls infer it:
+
+```nv
+fn identity<T>(x: T) -> T:
+    x
+
+main():
+    println("{identity(2)} {identity("hi")}")
+```
+
+Output:
+
+```text
+2 hi
+```
+
+See [Generics and closures](/docs/language/generics-and-closures) for generic
+structs and bounds.
 
 ## Call before definition
 
@@ -220,7 +268,8 @@ fn label_for(score: Int) -> String:
 The guard version stays readable because each check does exactly one thing. The
 `if` conditions compare two names, so the body is indented; inline bodies work
 best when the condition ends in a literal, like `if n < 0: return "negative"`.
-The [Language status](/docs/reference/status) page records the current limit.
+If the condition ends in a bare name, wrap it in parentheses:
+`if (n < limit): return "negative"`.
 
 ## `main` is just a function
 

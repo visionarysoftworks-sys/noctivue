@@ -82,15 +82,24 @@ Output:
 total=15
 ```
 
-The loop body must be a block:
+The loop body is usually an indented block. A single inline statement after
+the colon works for a range or list literal (see
+[Control flow](/docs/language/control-flow)):
 
 ```nv
-for value in values:
-    println("{value}")
+main():
+    for n in 1..4: print("{n}")
+    println("")
 ```
 
-An inline body (`for value in values: println(...)`) is not accepted in the
-current parser.
+Output:
+
+```text
+123
+```
+
+For a variable list (`for item in items: print(item)`), use a block; the inline
+form is rejected today.
 
 You can also iterate a list literal directly:
 
@@ -135,19 +144,70 @@ Output:
 2 items, total=8
 ```
 
+## Growing a list
+
+`push(value)` appends to a list declared with `var`:
+
+```nv
+main():
+    var values = [1, 2]
+    values.push(3)
+    values.push(4)
+    println("{values.length} {values[0]} {values[3]}")
+```
+
+Output:
+
+```text
+4 1 4
+```
+
+`push` requires a mutable local binding declared with `var`. Calling it on a
+`let` list is rejected with `list.push requires a mutable local binding
+declared with var`.
+
+## Fixed-size arrays
+
+A fixed array has the type `[T; N]` and stores exactly `N` values inline:
+
+```nv
+main():
+    var xs: [Int; 3] = [1, 2, 3]
+    xs[1] = 9
+    var total = 0
+    for x in xs:
+        total = total + x
+    println("{xs[0]} {xs[1]} {xs[2]} {total} {sizeof(xs)}")
+```
+
+Output on a 64-bit target:
+
+```text
+1 9 3 13 24
+```
+
+Fixed arrays support literal construction, index read and write, iteration,
+and parameters typed `[T; N]`. Use `sizeof(xs)` for the byte size; there is no
+`.length` field on a fixed array today, because the length is already part of
+its type. Fixed-array indexing is not implemented in the NIR VM yet
+(`noct run-vm` reports `VM error: type mismatch in list_index`); use
+`noct run`.
+
 ## What is not available yet
 
-The collection methods you may expect from other languages are **not usable** in
-the current build:
+The list methods you may expect from other languages are **not usable** in the
+current build:
 
 ```nv
 // Does not produce a usable list today
 let doubled = values.map(|n| n * 2)
 let evens = values.filter(|n| n % 2 == 0)
+values.sort(|a, b| a - b)
 ```
 
-Both parse but return no value, so there is nothing to print or iterate. Write
-the loop explicitly instead:
+These calls parse and pass the checker, but fail at run time with errors such
+as `undefined name __list_map__` and `undefined name __list_sort__`. Write the
+loop explicitly instead:
 
 ```nv
 main():
@@ -165,9 +225,11 @@ Output:
 even total=6
 ```
 
-There is also no documented append operation yet. Build the literal you need, or
-compute a new total from the values you have. The
-[Language status](/docs/reference/status) page records the gap.
+`.first`, `.last`, and `.reduce` are rejected as unknown list methods, and
+slicing a list (`values[1..3]`) fails at run time with
+`invalid index operation`. Use indexing, `.length`, and explicit loops. The
+[What Noctivue can't do yet](/docs/reference/gaps) page lists these gaps and
+their workarounds.
 
 ## Next
 

@@ -36,7 +36,8 @@ different dialect.
 - **Three density levels.** Minimal, compact, and expanded forms exist for the
   constructs where all three make sense.
 - **Values you can model with.** Structs, enums, matching, `Option`, and
-  `Result` are part of the core language.
+  `Result` are part of the core language, alongside lists, fixed arrays,
+  tuples, generics, traits, and explicit `unsafe` pointers where needed.
 - **A small, honest toolchain.** `noct run`, `noct test`, `noct fmt`,
   `noct lint`, `noct build`, and `noct doc`.
 
@@ -49,8 +50,9 @@ package ecosystem are still being built, and the version you can run today is
 That has one important consequence for these docs: **every example here is
 written against behavior that the current build actually has.** If a feature is
 planned but not usable yet, it is not taught as if it worked. The
-[Language status](/docs/reference/status) page lists the gaps and the workaround
-for each one.
+[Language status](/docs/reference/status) page lists what works and what does
+not, and [What Noctivue can't do yet](/docs/reference/gaps) compares the
+remaining gaps with other languages and gives a workaround for each one.
 
 :::caution A note for early readers
 Some syntax in the internal specifications is ahead of the interpreter. This
@@ -64,11 +66,11 @@ a gap closes, the docs page changes with it.
    first file, and create a project.
 2. **[Language](/docs/language/writing-styles)** — learn the language from the
    writing styles inward: values, functions, control flow, collections, data
-   types, errors, and modules.
+   types, errors, generics, traits, pointers, statics, and modules.
 3. **[Guides](/docs/guides/program-that-grows)** — one program that grows from
    a single line into a small multi-file application.
-4. **[Reference](/docs/reference/syntax)** — the cheat sheet, the CLI, and the
-   current status of the language.
+4. **[Reference](/docs/reference/syntax)** — the cheat sheet, the CLI, the
+   current status of the language, and its known gaps.
 
 ## Two details that surprise everyone
 

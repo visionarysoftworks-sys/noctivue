@@ -19,6 +19,14 @@ compiler infer them, and annotate when the type is part of the point.
 | `String` | `"hello"` | double quotes; supports interpolation |
 | `Char` | `'a'` | single quotes; exactly one character |
 
+The language also recognizes sized numeric names such as `UInt8`, `UInt32`,
+`UInt`, `Float32`, and `Float64`. `Int` and `Float` are the everyday 64-bit
+types; the sized names are useful with casts and C-layout structs.
+
+`null` is available for raw pointer types, not as a general missing value. Use
+`Option<T>` for values that may be absent; see
+[Pointers and unsafe](/docs/language/pointers-and-unsafe).
+
 ```nv
 main():
     let pi: Float = 3.5
@@ -113,6 +121,35 @@ Output:
 ```text
 0
 ```
+
+Other types you can annotate with include fixed arrays (`[Int; 3]`), tuples
+(`(Int, String)`), function types (`(Int) -> Int`), and raw pointer types
+(`*const Int`, `*mut Int`). See [Collections](/docs/language/collections),
+[Pointers and unsafe](/docs/language/pointers-and-unsafe), and
+[Generics and closures](/docs/language/generics-and-closures).
+
+## Tuples
+
+A tuple groups fixed positions with possibly different types:
+
+```nv
+fn pair() -> (Int, String):
+    (1, "a")
+
+main():
+    let p: (Int, String) = pair()
+    println("{p.0} {p.1} {p[0]} {p[1]}")
+```
+
+Output:
+
+```text
+1 a 1 a
+```
+
+Read tuple elements by position with `.0`/`.1` or `[0]`/`[1]`. Tuple
+destructuring (`let (a, b) = pair`) is not supported yet; bind the tuple and
+read its elements.
 
 ## Changing a value
 
@@ -210,6 +247,10 @@ Noctivue does not enforce naming, but the project's style guide recommends:
 | Functions | snake_case | `calculate_total`, `load_user` |
 | Variables | snake_case | `user_count`, `is_active` |
 | Constants | SCREAMING_CASE | `MAX_CONNECTIONS` |
+
+Top-level constants use `const NAME: Type = value`, and mutable globals use
+`static mut NAME: Type = value`; see
+[Statics, constants, and defer](/docs/language/statics-and-defer).
 
 ## Next
 

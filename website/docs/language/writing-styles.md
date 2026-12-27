@@ -144,7 +144,7 @@ non-negative
 An inline body parses cleanly when the condition ends in a literal or a
 parenthesized expression. Today, `if n < limit: return 0` misreads the colon
 after `limit`. Write `if (n < limit): return 0`, or indent the body. The
-[Language status](/docs/reference/status) page tracks the fix.
+[gaps page](/docs/reference/gaps) records this limit.
 :::
 
 It is legal. It is not always kind to the next reader. The expanded version of
@@ -340,26 +340,31 @@ Not every construct has every level yet. This is the current support matrix:
 | Function body | yes (single expression) | yes | yes | yes |
 | `if` / `else` | — | yes | yes | yes |
 | `while` | — | yes | yes | yes |
-| `for` | — | **no** | yes | yes |
+| `for` | — | partial (ranges and literals) | yes | yes |
 | `match` | — | arms may be inline expressions | yes | — |
 | Block | — | semicolons | indentation | yes |
 
-Two limits are worth memorizing:
-
-**`for` needs a block.** Its body cannot be a single inline statement:
+`for` supports an inline body when the iterable is a range or a list literal:
 
 ```nv
-// Not supported today:
-for item in items: print(item)
-
-// Write it this way:
-for item in items:
-    print(item)
+main():
+    for n in 1..4: print("{n}")
+    println("")
 ```
 
-**`match` is a statement, not an expression.** You cannot assign its result to
-a variable. Put it at the end of a function and let the arm values become the
-return value, or print inside each arm.
+Output:
+
+```text
+123
+```
+
+With a variable iterable, keep the indented block; `for item in items: print(item)`
+is rejected in the current parser.
+
+The remaining limit to memorize is that **`match` is a statement, not an
+expression.** You cannot assign its result to a variable. Put it at the end of
+a function and let the arm values become the return value, or print inside each
+arm.
 
 ```nv
 fn label(n: Int) -> String:
@@ -368,7 +373,9 @@ fn label(n: Int) -> String:
         _: "many"
 ```
 
-The [Language status](/docs/reference/status) page tracks both limits.
+If an arm needs several statements, use an indented block arm. See
+[Enums and matching](/docs/language/enums-and-match) and
+[What Noctivue can't do yet](/docs/reference/gaps) for the full list.
 
 ## Which size should you use?
 

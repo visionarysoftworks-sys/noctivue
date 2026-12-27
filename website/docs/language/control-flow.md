@@ -73,6 +73,14 @@ non-negative
 Use compact `if` for guards and one-line decisions. Expand it as soon as either
 branch needs more than one statement.
 
+:::note Conditions ending in a bare name
+An inline body after a condition that ends in a name can be misread as call
+sugar: `if n < limit: return "small"` is rejected in this build. Wrap the
+condition in parentheses (`if (n < limit): return "small"`) or use an
+indented body. Conditions ending in a literal, like `if n > 0: println(...)`,
+work directly.
+:::
+
 ### `if` as a function result
 
 At the end of a function, an `if`/`else` can produce the return value:
@@ -107,7 +115,8 @@ let label = if x > 0: "positive" else: "non-positive"
 ```
 
 Put the decision in a function that returns the value, or assign inside each
-branch:
+branch. The [gaps page](/docs/reference/gaps) records this limit and the
+workarounds.
 
 ```nv
 main():
@@ -146,7 +155,8 @@ Output:
 liftoff
 ```
 
-A compact `while` works for a single statement:
+A compact `while` works for a single statement (wrap a condition that ends in a
+name in parentheses):
 
 ```nv
 main():
@@ -207,7 +217,9 @@ Output:
 4
 ```
 
-Both work inside `while` and `loop` as well.
+Both work inside `while` and `loop` as well. Deferred statements (`defer`) also
+run when `break` or `continue` leaves the current scope; see
+[Statics, constants, and defer](/docs/language/statics-and-defer).
 
 ## `for`
 
@@ -233,23 +245,31 @@ hello, Linus
 
 The range `1..4` is exclusive; `1..=3` includes the end.
 
-`for` currently requires an indented block or a braced block. A single inline
-statement is not accepted:
+`for` also accepts a single inline statement after the colon when the iterable
+is a range or a list literal:
 
 ```nv
-// Not supported today
-for n in 1..4: print("{n}")
-
-// Write it this way
-for n in 1..4:
-    print("{n}")
+main():
+    for n in 1..4: print("{n}")
+    println("")
 ```
+
+Output:
+
+```text
+123
+```
+
+With a variable iterable (`for item in items: print(item)`), the inline form is
+rejected today; use an indented or braced block for more than one statement, or
+when iterating a variable.
 
 ## Matching values
 
 `match` chooses an arm based on the shape of a value. It is a statement, and
-each arm can be an inline expression or an indented block. The full treatment
-lives in [Enums and matching](/docs/language/enums-and-match).
+each arm can be an inline expression or an indented block; you cannot assign a
+`match` to a variable yet. The full treatment lives in
+[Enums and matching](/docs/language/enums-and-match).
 
 ```nv
 fn label(n: Int) -> String:

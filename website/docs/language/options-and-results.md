@@ -79,7 +79,8 @@ found 20
 ### No `if let` yet
 
 Other languages let you write `if let Some(value) = maybe:`. Noctivue does not
-support that today. Use `match` or `??` instead.
+support that today; the condition must be `Bool`. Use `match` or `??` instead.
+The [gaps page](/docs/reference/gaps) records this limit.
 
 ## `Result`
 
@@ -144,6 +145,31 @@ error not positive
 
 Use `?` inside a function that returns a `Result`. It passes the error to the
 caller unchanged.
+
+`?` also works on an `Option`: `Some(value)` unwraps to `value`, and `None`
+returns early from the enclosing function with `None`. That function must
+return `Option<T>`:
+
+```nv
+fn find(n: Int) -> Option<Int>:
+    if n > 0:
+        Some(n)
+    else:
+        None
+
+fn doubled(n: Int) -> Option<Int>:
+    let value = find(n)?
+    Some(value * 2)
+
+main():
+    println("{doubled(3) ?? -1} {doubled(-1) ?? -1}")
+```
+
+Output:
+
+```text
+6 -1
+```
 
 ## When to use which
 
