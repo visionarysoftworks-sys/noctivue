@@ -1,0 +1,418 @@
+//! Material 3 color, shape, spacing, and typography tokens for native UIs.
+
+import gui::canvas as canvas
+import gui::design as design
+import gui::geometry as geometry
+import gui::widget as widget_api
+import gui::windows as windows_api
+
+export enum ButtonVariant:
+    FilledButton()
+    TonalButton()
+    OutlinedButton()
+    TextButton()
+
+export struct ColorScheme:
+    background: canvas::Color
+    background_grid: canvas::Color
+    surface: canvas::Color
+    surface_subtle: canvas::Color
+    surface_elevated: canvas::Color
+    outline: canvas::Color
+    outline_strong: canvas::Color
+    foreground: canvas::Color
+    foreground_muted: canvas::Color
+    foreground_subtle: canvas::Color
+    primary: canvas::Color
+    primary_hover: canvas::Color
+    primary_container: canvas::Color
+    on_primary: canvas::Color
+    on_primary_container: canvas::Color
+    secondary: canvas::Color
+    secondary_container: canvas::Color
+    success: canvas::Color
+    success_container: canvas::Color
+    warning: canvas::Color
+    warning_container: canvas::Color
+    error: canvas::Color
+    error_hover: canvas::Color
+    error_container: canvas::Color
+    focus_ring: canvas::Color
+    header_background: canvas::Color
+    backdrop: canvas::Color
+    ripple: canvas::Color
+    shadow_1: canvas::Color
+    shadow_2: canvas::Color
+    shadow_3: canvas::Color
+    scrim: canvas::Color
+    code_background: canvas::Color
+    code_foreground: canvas::Color
+
+export struct ShapeScale:
+    small: Int
+    medium: Int
+    large: Int
+    extra_large: Int
+    full: Int
+
+export struct TypographyScale:
+    display: Int
+    headline: Int
+    title: Int
+    body: Int
+    button: Int
+    label: Int
+    font_scale_percent: Int
+
+export struct Theme:
+    colors: ColorScheme
+    shapes: ShapeScale
+    spacing_xs: Int
+    spacing_sm: Int
+    spacing_md: Int
+    spacing_lg: Int
+    spacing_xl: Int
+    typography: TypographyScale
+
+export struct FontSet:
+    display: Int32
+    headline: Int32
+    title: Int32
+    body: Int32
+    button: Int32
+    label: Int32
+
+export fn light_theme() -> Theme:
+    Theme {
+        colors: ColorScheme {
+            background: canvas.rgb(243, 239, 247),
+            background_grid: canvas::Color { red: 103, green: 80, blue: 164, alpha: 23 },
+            surface: canvas.rgb(255, 251, 254),
+            surface_subtle: canvas.rgb(243, 237, 247),
+            surface_elevated: canvas.rgb(236, 230, 240),
+            outline: canvas.rgb(202, 196, 208),
+            outline_strong: canvas.rgb(121, 116, 126),
+            foreground: canvas.rgb(29, 27, 32),
+            foreground_muted: canvas.rgb(73, 69, 79),
+            foreground_subtle: canvas.rgb(98, 91, 113),
+            primary: canvas.rgb(103, 80, 164),
+            primary_hover: canvas.rgb(82, 61, 140),
+            primary_container: canvas.rgb(234, 221, 255),
+            on_primary: canvas.rgb(255, 255, 255),
+            on_primary_container: canvas.rgb(33, 0, 93),
+            secondary: canvas.rgb(98, 91, 113),
+            secondary_container: canvas.rgb(232, 222, 248),
+            success: canvas.rgb(27, 109, 56),
+            success_container: canvas.rgb(212, 245, 221),
+            warning: canvas.rgb(138, 83, 0),
+            warning_container: canvas.rgb(255, 237, 213),
+            error: canvas.rgb(179, 38, 30),
+            error_hover: canvas.rgb(140, 29, 24),
+            error_container: canvas.rgb(249, 222, 220),
+            focus_ring: canvas::Color { red: 103, green: 80, blue: 164, alpha: 89 },
+            header_background: canvas::Color { red: 255, green: 251, blue: 254, alpha: 230 },
+            backdrop: canvas::Color { red: 29, green: 27, blue: 32, alpha: 122 },
+            ripple: canvas::Color { red: 103, green: 80, blue: 164, alpha: 56 },
+            shadow_1: canvas::Color { red: 0, green: 0, blue: 0, alpha: 31 },
+            shadow_2: canvas::Color { red: 0, green: 0, blue: 0, alpha: 36 },
+            shadow_3: canvas::Color { red: 0, green: 0, blue: 0, alpha: 41 },
+            scrim: canvas::Color { red: 29, green: 27, blue: 32, alpha: 122 },
+            code_background: canvas.rgb(20, 18, 24),
+            code_foreground: canvas.rgb(230, 224, 233),
+        },
+        shapes: ShapeScale { small: 8, medium: 12, large: 16, extra_large: 28, full: 999 },
+        spacing_xs: 4,
+        spacing_sm: 8,
+        spacing_md: 12,
+        spacing_lg: 16,
+        spacing_xl: 24,
+        typography: TypographyScale {
+            display: 28,
+            headline: 22,
+            title: 16,
+            body: 14,
+            button: 13,
+            label: 11,
+            font_scale_percent: 100,
+        },
+    }
+
+export fn dark_theme() -> Theme:
+    Theme {
+        colors: ColorScheme {
+            background: canvas.rgb(20, 18, 24),
+            background_grid: canvas::Color { red: 208, green: 188, blue: 255, alpha: 28 },
+            surface: canvas.rgb(29, 27, 32),
+            surface_subtle: canvas.rgb(43, 41, 48),
+            surface_elevated: canvas.rgb(54, 52, 59),
+            outline: canvas.rgb(73, 69, 79),
+            outline_strong: canvas.rgb(147, 143, 153),
+            foreground: canvas.rgb(230, 224, 233),
+            foreground_muted: canvas.rgb(202, 196, 208),
+            foreground_subtle: canvas.rgb(182, 176, 189),
+            primary: canvas.rgb(208, 188, 255),
+            primary_hover: canvas.rgb(234, 221, 255),
+            primary_container: canvas.rgb(79, 55, 139),
+            on_primary: canvas.rgb(56, 30, 114),
+            on_primary_container: canvas.rgb(234, 221, 255),
+            secondary: canvas.rgb(204, 194, 220),
+            secondary_container: canvas.rgb(74, 68, 88),
+            success: canvas.rgb(123, 216, 143),
+            success_container: canvas::Color { red: 27, green: 109, blue: 56, alpha: 82 },
+            warning: canvas.rgb(251, 191, 36),
+            warning_container: canvas::Color { red: 138, green: 83, blue: 0, alpha: 82 },
+            error: canvas.rgb(242, 184, 181),
+            error_hover: canvas.rgb(249, 222, 220),
+            error_container: canvas.rgb(140, 29, 24),
+            focus_ring: canvas::Color { red: 208, green: 188, blue: 255, alpha: 115 },
+            header_background: canvas::Color { red: 29, green: 27, blue: 32, alpha: 230 },
+            backdrop: canvas::Color { red: 0, green: 0, blue: 0, alpha: 173 },
+            ripple: canvas::Color { red: 208, green: 188, blue: 255, alpha: 71 },
+            shadow_1: canvas::Color { red: 0, green: 0, blue: 0, alpha: 115 },
+            shadow_2: canvas::Color { red: 0, green: 0, blue: 0, alpha: 133 },
+            shadow_3: canvas::Color { red: 0, green: 0, blue: 0, alpha: 166 },
+            scrim: canvas::Color { red: 0, green: 0, blue: 0, alpha: 173 },
+            code_background: canvas.rgb(12, 10, 15),
+            code_foreground: canvas.rgb(230, 224, 233),
+        },
+        shapes: ShapeScale { small: 8, medium: 12, large: 16, extra_large: 28, full: 999 },
+        spacing_xs: 4,
+        spacing_sm: 8,
+        spacing_md: 12,
+        spacing_lg: 16,
+        spacing_xl: 24,
+        typography: TypographyScale {
+            display: 28,
+            headline: 22,
+            title: 16,
+            body: 14,
+            button: 13,
+            label: 11,
+            font_scale_percent: 100,
+        },
+    }
+
+export fn with_font_scale(theme: Theme, font_scale_percent: Int) -> Result<Theme, String>:
+    if font_scale_percent < 85 || font_scale_percent > 130:
+        Err("Material 3 font scale must be between 85 and 130 percent")
+    else:
+        match geometry.checked_multiply(theme.typography.display, font_scale_percent):
+            Err(error): Err(error)
+            Ok(display_scaled):
+                match geometry.checked_multiply(theme.typography.headline, font_scale_percent):
+                    Err(error): Err(error)
+                    Ok(headline_scaled):
+                        match geometry.checked_multiply(theme.typography.title, font_scale_percent):
+                            Err(error): Err(error)
+                            Ok(title_scaled):
+                                match geometry.checked_multiply(theme.typography.body, font_scale_percent):
+                                    Err(error): Err(error)
+                                    Ok(body_scaled):
+                                        match geometry.checked_multiply(theme.typography.label, font_scale_percent):
+                                            Err(error): Err(error)
+                                            Ok(label_scaled):
+                                                match geometry.checked_multiply(theme.typography.button, font_scale_percent):
+                                                    Err(error): Err(error)
+                                                    Ok(button_scaled):
+                                                        Ok(Theme {
+                                                            colors: theme.colors,
+                                                            shapes: theme.shapes,
+                                                            spacing_xs: theme.spacing_xs,
+                                                            spacing_sm: theme.spacing_sm,
+                                                            spacing_md: theme.spacing_md,
+                                                            spacing_lg: theme.spacing_lg,
+                                                            spacing_xl: theme.spacing_xl,
+                                                            typography: TypographyScale {
+                                                                display: (display_scaled + 50) / 100,
+                                                                headline: (headline_scaled + 50) / 100,
+                                                                title: (title_scaled + 50) / 100,
+                                                                body: (body_scaled + 50) / 100,
+                                                                button: (button_scaled + 50) / 100,
+                                                                label: (label_scaled + 50) / 100,
+                                                                font_scale_percent: font_scale_percent,
+                                                            },
+                                                        })
+
+export fn button_style(base: design::WidgetStyle, theme: Theme, variant: ButtonVariant) -> design::WidgetStyle:
+    match variant:
+        FilledButton:
+            styled(base, theme, theme.colors.primary, theme.colors.on_primary, theme.colors.primary, theme.shapes.full, 1, design::Primary)
+        TonalButton:
+            styled(base, theme, theme.colors.secondary_container, theme.colors.foreground, transparent_color(), theme.shapes.full, 0, design::Secondary)
+        OutlinedButton:
+            styled(base, theme, theme.colors.surface, theme.colors.primary, theme.colors.outline_strong, theme.shapes.full, 0, design::Secondary)
+        TextButton:
+            styled(base, theme, theme.colors.surface, theme.colors.primary, theme.colors.surface, theme.shapes.full, 0, design::Quiet)
+
+export fn styled_button(widget: widget_api::Widget, theme: Theme, variant: ButtonVariant) -> widget_api::Widget:
+    widget_api.with_style(widget, button_style(widget.style, theme, variant))
+
+export fn card_style(base: design::WidgetStyle, theme: Theme) -> design::WidgetStyle:
+    styled(base, theme, theme.colors.surface, theme.colors.foreground, theme.colors.outline, theme.shapes.large, 1, design::Secondary)
+
+export fn with_text_size(widget: widget_api::Widget, text_size: Int) -> widget_api::Widget:
+    let style = widget.style
+    widget_api.with_style(widget, design::WidgetStyle {
+        background: style.background,
+        foreground: style.foreground,
+        border: style.border,
+        padding: style.padding,
+        text_size: text_size,
+        corner_radius: style.corner_radius,
+        elevation: style.elevation,
+        emphasis: style.emphasis,
+        density: style.density,
+        font_family: style.font_family,
+    })
+
+export fn create_font_set(theme: Theme) -> Result<FontSet, String>:
+    var acquired: [Int32] = []
+    var failure = ""
+    var display: Int32 = 0
+    var headline: Int32 = 0
+    var title: Int32 = 0
+    var body: Int32 = 0
+    var button: Int32 = 0
+    var label: Int32 = 0
+    match windows_api.create_font("Roboto", theme.typography.display, 700, false):
+        Err(error):
+            failure = error
+        Ok(font_id):
+            if font_id <= 0:
+                failure = "Roboto display font returned an invalid resource id"
+            else:
+                display = font_id
+                acquired = list_append_builtin(acquired, font_id)
+    if failure == "":
+        match windows_api.create_font("Roboto", theme.typography.headline, 700, false):
+            Err(error):
+                failure = error
+            Ok(font_id):
+                if font_id <= 0:
+                    failure = "Roboto headline font returned an invalid resource id"
+                else:
+                    headline = font_id
+                    acquired = list_append_builtin(acquired, font_id)
+    if failure == "":
+        match windows_api.create_font("Roboto", theme.typography.title, 600, false):
+            Err(error):
+                failure = error
+            Ok(font_id):
+                if font_id <= 0:
+                    failure = "Roboto title font returned an invalid resource id"
+                else:
+                    title = font_id
+                    acquired = list_append_builtin(acquired, font_id)
+    if failure == "":
+        match windows_api.create_font("Roboto", theme.typography.body, 400, false):
+            Err(error):
+                failure = error
+            Ok(font_id):
+                if font_id <= 0:
+                    failure = "Roboto body font returned an invalid resource id"
+                else:
+                    body = font_id
+                    acquired = list_append_builtin(acquired, font_id)
+    if failure == "":
+        match windows_api.create_font("Roboto", theme.typography.button, 600, false):
+            Err(error):
+                failure = error
+            Ok(font_id):
+                if font_id <= 0:
+                    failure = "Roboto button font returned an invalid resource id"
+                else:
+                    button = font_id
+                    acquired = list_append_builtin(acquired, font_id)
+    if failure == "":
+        match windows_api.create_font("Roboto", theme.typography.label, 500, false):
+            Err(error):
+                failure = error
+            Ok(font_id):
+                if font_id <= 0:
+                    failure = "Roboto label font returned an invalid resource id"
+                else:
+                    label = font_id
+                    acquired = list_append_builtin(acquired, font_id)
+    if failure != "":
+        let cleanup_status = release_font_ids(acquired)
+        if cleanup_status == 0:
+            Err(failure)
+        else:
+            Err("{failure}; font cleanup failed ({cleanup_status})")
+    else:
+        Ok(FontSet {
+            display: display,
+            headline: headline,
+            title: title,
+            body: body,
+            button: button,
+            label: label,
+        })
+
+export fn apply_typography(widgets: [widget_api::Widget], fonts: FontSet) -> Result<[widget_api::Widget], String>:
+    var output: [widget_api::Widget] = []
+    var failure = ""
+    for widget in widgets:
+        if failure == "":
+            let font_id = font_for_widget(widget, fonts)
+            match widget_api.with_font(widget, font_id):
+                Err(error):
+                    failure = error
+                Ok(styled_widget):
+                    output = list_append_builtin(output, styled_widget)
+        else:
+            output = list_append_builtin(output, widget)
+    if failure != "":
+        Err(failure)
+    else:
+        Ok(output)
+
+export fn release_font_set(fonts: FontSet) -> Result<Bool, String>:
+    let status = release_font_ids([fonts.display, fonts.headline, fonts.title, fonts.body, fonts.button, fonts.label])
+    if status == 0:
+        Ok(true)
+    else:
+        Err("native Material 3 font release failed ({status})")
+
+fn font_for_widget(widget: widget_api::Widget, fonts: FontSet) -> Int32:
+    if widget.style.text_size >= 28:
+        fonts.display
+    else:
+        if widget.style.text_size >= 22:
+            fonts.headline
+        else:
+            if widget.style.text_size >= 16:
+                fonts.title
+            else:
+                if widget.style.text_size <= 11:
+                    fonts.label
+                else:
+                    if widget.style.text_size <= 13:
+                        fonts.button
+                    else:
+                        fonts.body
+
+fn release_font_ids(font_ids: [Int32]) -> Int32:
+    var failure: Int32 = 0
+    for font_id in font_ids:
+        let status = windows_api.release_font(font_id)
+        if status != 0 && failure == 0:
+            failure = status
+    failure
+
+fn styled(base: design::WidgetStyle, theme: Theme, background: canvas::Color, foreground: canvas::Color, border: canvas::Color, corner_radius: Int, elevation: Int, emphasis: design::Emphasis) -> design::WidgetStyle:
+    design::WidgetStyle {
+        background: background,
+        foreground: foreground,
+        border: border,
+        padding: base.padding,
+        text_size: theme.typography.button,
+        corner_radius: corner_radius,
+        elevation: elevation,
+        emphasis: emphasis,
+        density: base.density,
+        font_family: base.font_family,
+    }
+
+fn transparent_color() -> canvas::Color:
+    canvas::Color { red: 0, green: 0, blue: 0, alpha: 0 }

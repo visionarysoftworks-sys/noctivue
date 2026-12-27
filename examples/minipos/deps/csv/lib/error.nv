@@ -1,0 +1,19 @@
+//! CSV parse errors: which line failed and why.
+//!
+//! Lines are 1-based and count physical lines in the source text. A quoted
+//! field may span lines, so an error can point at a line that is inside a
+//! record rather than at the record's first line.
+
+/// A failed CSV operation: the 1-based line and a human-readable reason.
+export struct CsvError:
+    line: Int
+    message: String
+
+/// Build an error. The line is not validated: callers report where they
+/// actually stopped.
+export fn csv_error(line: Int, message: String) -> CsvError:
+    CsvError { line: line, message: message }
+
+/// One-line rendering: `CSV error at line 3: unterminated quoted field`.
+export fn describe(error: CsvError) -> String:
+    "CSV error at line {error.line}: {error.message}"

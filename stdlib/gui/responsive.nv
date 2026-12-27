@@ -1,5 +1,8 @@
 //! Platform-neutral responsive breakpoints and constraint decisions.
 
+import gui::canvas as canvas
+import gui::geometry as geometry
+
 export enum ScreenSize:
     Compact()
     Medium()
@@ -17,8 +20,13 @@ export struct Constraints:
     minimum_height: Int
     maximum_height: Int
 
+export struct GridMetrics:
+    columns: Int
+    gap: Int
+    content_width: Int
+
 export fn default_breakpoints() -> Breakpoints:
-    Breakpoints { medium_min: 640, wide_min: 960, extra_wide_min: 1280 }
+    Breakpoints { medium_min: 721, wide_min: 981, extra_wide_min: 1280 }
 
 export fn constraints(minimum_width: Int, maximum_width: Int, minimum_height: Int, maximum_height: Int) -> Constraints:
     Constraints {
@@ -63,3 +71,87 @@ export fn content_width(available: Int, preferred: Int, minimum: Int) -> Int:
 
 export fn valid_constraints(constraints: Constraints) -> Bool:
     constraints.minimum_width >= 0 && constraints.maximum_width >= constraints.minimum_width && constraints.minimum_height >= 0 && constraints.maximum_height >= constraints.minimum_height
+
+export fn adaptive_columns(width: Int, minimum_cell_width: Int, gap: Int, maximum_columns: Int) -> Result<Int, String>:
+    if width <= 0 || minimum_cell_width <= 0 || gap < 0 || maximum_columns <= 0:
+        Err("responsive grid metrics must be positive")
+    else:
+        match geometry.checked_add(minimum_cell_width, gap):
+            Err(error): Err(error)
+            Ok(cell_extent):
+                match geometry.checked_add(width, gap):
+                    Err(error): Err(error)
+                    Ok(available_extent):
+                        var columns = available_extent / cell_extent
+                        if columns < 1:
+                            columns = 1
+                        if columns > maximum_columns:
+                            columns = maximum_columns
+                        Ok(columns)
+
+export fn grid_metrics(width: Int, columns: Int, gap: Int) -> Result<GridMetrics, String>:
+    if width <= 0 || columns <= 0 || gap < 0:
+        Err("responsive grid metrics must be positive")
+    else:
+        match geometry.checked_multiply(gap, columns - 1):
+            Err(error): Err(error)
+            Ok(total_gaps):
+                match geometry.checked_subtract(width, total_gaps):
+                    Err(error): Err(error)
+                    Ok(content_width):
+                        if content_width < columns:
+                            Err("grid columns do not fit in the available width")
+                        else:
+                            Ok(GridMetrics {
+                                columns: columns,
+                                gap: gap,
+                                content_width: content_width,
+                            })
+
+export fn grid_cell(area: canvas::Rect, columns: Int, gap: Int, index: Int) -> Result<canvas::Rect, String>:
+    if area.width <= 0 || area.height < 0 || columns <= 0 || gap < 0 || index < 0 || index >= columns:
+        Err("invalid responsive grid cell")
+    else:
+        match grid_metrics(area.width, columns, gap):
+            Err(error): Err(error)
+            Ok(metrics):
+                let base_width = metrics.content_width / columns
+                let remainder = metrics.content_width % columns
+                var cell_width = base_width
+                if index < remainder:
+                    cell_width = cell_width + 1
+                match geometry.checked_multiply(index, base_width):
+                    Err(error): Err(error)
+                    Ok(base_offset):
+                        var extra_offset = remainder
+                        if index < remainder:
+                            extra_offset = index
+                        match geometry.checked_add(base_offset, extra_offset):
+                            Err(error): Err(error)
+                            Ok(width_offset):
+                                match geometry.checked_multiply(index, gap):
+                                    Err(error): Err(error)
+                                    Ok(gap_offset):
+                                        match geometry.checked_add(width_offset, gap_offset):
+                                            Err(error): Err(error)
+                                            Ok(offset):
+                                                match geometry.checked_add(area.origin.x, offset):
+                                                    Err(error): Err(error)
+                                                    Ok(x):
+                                                        Ok(canvas::Rect {
+                                                            origin: canvas::Point { x: x, y: area.origin.y },
+                                                            width: cell_width,
+                                                            height: area.height,
+                                                        })
+
+export fn scaled_sp(base_sp: Int, font_scale_percent: Int) -> Result<Int, String>:
+    if base_sp <= 0 || font_scale_percent < 50 || font_scale_percent > 300:
+        Err("font scale must be between 50 and 300 percent")
+    else:
+        match geometry.checked_multiply(base_sp, font_scale_percent):
+            Err(error): Err(error)
+            Ok(scaled):
+                match geometry.checked_add(scaled, 50):
+                    Err(error): Err(error)
+                    Ok(rounded):
+                        Ok(rounded / 100)

@@ -2741,6 +2741,10 @@ fn workspace_diagnostic_analyzes_unopened_indexed_files_with_progress() {
             .unwrap_or_default();
         for report in reports {
             let uri = report.get("uri").and_then(|uri| uri.as_str()).unwrap_or("");
+            assert!(
+                !uri.starts_with("file:////"),
+                "workspace diagnostic URI has an empty authority and a double-slash path: {uri}"
+            );
             if !(uri.contains("mathkit") && uri.contains("main.nv")) {
                 continue;
             }

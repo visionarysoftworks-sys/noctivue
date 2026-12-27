@@ -1,0 +1,76 @@
+//! Pretty renderer: the compact JSON form, laid out one element per line.
+//!
+//! Strings are escaped by `value::quote`, the same function the compact
+//! renderer uses, so a pretty document and a compact document carry the
+//! same string escapes.
+
+import value
+
+/// The largest accepted indentation width, in spaces per nesting level.
+export fn max_indent() -> Int:
+    8
+
+/// Render `v` as multi-line JSON, `indent` spaces per nesting level.
+///
+/// - `indent` must be `0..=8`; anything else is an `Err` naming the range.
+/// - Arrays and objects put one element per line, with a trailing comma on
+///   every element but the last.
+/// - Empty arrays and objects stay on one line: `[]` and `{}`.
+/// - Scalars render exactly like the compact form.
+export fn pretty(v: value::Value, indent: Int) -> Result<String, String>:
+    if indent < 0 || indent > max_indent():
+        Err("indent out of range: expected 0..8, got " + "{indent}")
+    else:
+        Ok(pretty_render(v, 0, indent))
+
+/// INTERNAL - `level` levels of `width` spaces.
+export fn pretty_pad(level: Int, width: Int) -> String:
+    var out = ""
+    var i = 0
+    while i < level * width:
+        out = out + " "
+        i = i + 1
+    out
+
+/// INTERNAL - render at a nesting `level`.
+export fn pretty_render(v: value::Value, level: Int, width: Int) -> String:
+    match v:
+        Null: "null"
+        Bool(b):
+            if b:
+                "true"
+            else:
+                "false"
+        Number(n): "{n}"
+        String(s): value::quote(s)
+        Array(items):
+            if items.length == 0:
+                "[]"
+            else:
+                var out = "[\n"
+                var i = 0
+                while i < items.length:
+                    let item = items[i]
+                    let rendered = pretty_render(item, level + 1, width)
+                    out = out + pretty_pad(level + 1, width) + rendered
+                    if i + 1 < items.length:
+                        out = out + ","
+                    out = out + "\n"
+                    i = i + 1
+                out + pretty_pad(level, width) + "]"
+        Object(fields):
+            if fields.length == 0:
+                "\{}"
+            else:
+                var out = "\{\n"
+                var i = 0
+                while i < fields.length:
+                    let key = fields[i].key
+                    let child = fields[i].value
+                    let rendered = pretty_render(child, level + 1, width)
+                    out = out + pretty_pad(level + 1, width) + value::quote(key) + ": " + rendered
+                    if i + 1 < fields.length:
+                        out = out + ","
+                    out = out + "\n"
+                    i = i + 1
+                out + pretty_pad(level, width) + "\}"

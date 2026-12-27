@@ -1,0 +1,33 @@
+//! HTTP replies, built on the stdlib `net/http/response` helpers.
+
+export fn reason_for(status: Int) -> String:
+    if status == 409:
+        "Conflict"
+    else:
+        http_reason_phrase(status)
+
+export fn reply(status: Int, body: String) -> HttpResponse:
+    HttpResponse {
+        status: status,
+        reason: reason_for(status),
+        headers: [["Content-Type", "application/json"]],
+        body: body
+    }
+
+export fn fail(status: Int, message: String) -> HttpResponse:
+    reply(status, "\{\"error\":" + json_quote_builtin(message) + "\}")
+
+export fn csv_download(name: String, body: String) -> HttpResponse:
+    http_response_with_headers(200, [["Content-Type", "text/csv; charset=utf-8"], ["Content-Disposition", "attachment; filename=\"" + name + "\""]], body)
+
+/// Constraint failures and unreadable bodies are the caller's fault;
+/// anything else is ours.
+export fn db_failure(error: String) -> HttpResponse:
+    if string_contains(error, "constraint"):
+        fail(409, "rejected: check fields, stock and amount paid")
+    else:
+        if string_contains(error, "JSON"):
+            fail(400, "body is not valid JSON text")
+        else:
+            println("database error: {error}")
+            fail(500, "internal error")

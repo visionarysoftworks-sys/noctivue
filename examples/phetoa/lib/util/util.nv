@@ -1,0 +1,2 @@
+export fn shout(text: String) -> String:
+    text + "!"

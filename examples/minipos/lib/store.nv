@@ -1,0 +1,36 @@
+//! Database plumbing: SQL parameters, JSON row tables, auth, schema.
+//! Uses the stdlib `db/sqlite` wrapper (Db, db_open, db_exec, db_query).
+
+import config
+
+/// The request body as the single SQL parameter. Never splice it into SQL.
+export fn one_param(value: String) -> String:
+    "[" + json_quote_builtin(value) + "]"
+
+export fn join_rows(rows: [String]) -> String:
+    var out = "["
+    var i = 0
+    while i < rows.length:
+        if i > 0:
+            out = out + ","
+        out = out + rows[i]
+        i = i + 1
+    out + "]"
+
+export fn rows_table(columns: String, rows: [String]) -> String:
+    "\{\"columns\":" + columns + ",\"rows\":" + join_rows(rows) + "\}"
+
+export fn authorised(db: Db, body: String) -> Result<Bool, String>:
+    let sql = "SELECT 1 WHERE CASE WHEN json_valid(?1) THEN json_extract(?1, '$.key') = ?2 ELSE 0 END"
+    let params = "[" + json_quote_builtin(body) + "," + json_quote_builtin(config::api_key()) + "]"
+    let rows = db_query(db, sql, params)?
+    Ok(rows.length == 1)
+
+export fn create_schema(db: Db) -> Result<Int, String>:
+    db_exec(db, "CREATE TABLE IF NOT EXISTS products(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE CHECK(length(trim(name)) BETWEEN 1 AND 80), price INTEGER NOT NULL CHECK(typeof(price) = 'integer' AND price BETWEEN 1 AND 1000000000), stock INTEGER NOT NULL CHECK(typeof(stock) = 'integer' AND stock BETWEEN 0 AND 1000000))", "[]")?
+    db_exec(db, "CREATE TABLE IF NOT EXISTS sales(id INTEGER PRIMARY KEY, total INTEGER NOT NULL DEFAULT 0, paid INTEGER NOT NULL CHECK(typeof(paid) = 'integer' AND paid >= total), items TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')))", "[]")?
+    db_exec(db, "CREATE TABLE IF NOT EXISTS sale_lines(id INTEGER PRIMARY KEY, sale_id INTEGER NOT NULL, product_id INTEGER NOT NULL, qty INTEGER NOT NULL CHECK(typeof(qty) = 'integer' AND qty BETWEEN 1 AND 10000), unit_price INTEGER NOT NULL)", "[]")?
+
+    // One INSERT into sales runs all of this atomically. Any constraint
+    // failure undoes the whole sale, including stock changes.
+    db_exec(db, "CREATE TRIGGER IF NOT EXISTS apply_sale AFTER INSERT ON sales BEGIN INSERT INTO sale_lines(sale_id, product_id, qty, unit_price) SELECT NEW.id, json_extract(j.value, '$.product_id'), json_extract(j.value, '$.qty'), p.price FROM json_each(NEW.items) AS j LEFT JOIN products AS p ON p.id = json_extract(j.value, '$.product_id'); UPDATE products SET stock = stock - (SELECT sum(qty) FROM sale_lines WHERE sale_id = NEW.id AND product_id = products.id) WHERE id IN (SELECT product_id FROM sale_lines WHERE sale_id = NEW.id); UPDATE sales SET total = (SELECT sum(qty * unit_price) FROM sale_lines WHERE sale_id = NEW.id) WHERE id = NEW.id; END", "[]")

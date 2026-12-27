@@ -383,6 +383,11 @@ fn compound_assignment() {
     assert_eq!(meaningful("*="), vec![StarEq]);
     assert_eq!(meaningful("/="), vec![SlashEq]);
     assert_eq!(meaningful("%="), vec![PercentEq]);
+    assert_eq!(meaningful("&="), vec![AmpEq]);
+    assert_eq!(meaningful("|="), vec![PipeEq]);
+    assert_eq!(meaningful("^="), vec![CaretEq]);
+    assert_eq!(meaningful("<<="), vec![ShlEq]);
+    assert_eq!(meaningful(">>="), vec![ShrEq]);
 }
 
 // ─── 9. INDENT/DEDENT synthesis ─────────────────────────────────────────────

@@ -1,0 +1,51 @@
+//! CSV downloads, built on the registry packages `json` (to read the
+//! database rows) and `csv` (to write the file). Always use the explicit
+//! namespaces: both packages export a flat `parse`.
+
+import csv
+import json
+import web
+
+/// A text cell that starts like a spreadsheet formula is defused so Excel
+/// shows it instead of running it.
+fn safe_text(text: String) -> String:
+    if text.length > 0 && (text[0] == '=' || text[0] == '+' || text[0] == '-' || text[0] == '@'):
+        "'" + text
+    else:
+        text
+
+fn cell(value: Value) -> String:
+    match value:
+        Number(n): "{n}"
+        String(text): safe_text(text)
+        Bool(b): "{b}"
+        _: ""
+
+fn cells(items: [Value]) -> [String]:
+    var out: [String] = []
+    var i = 0
+    while i < items.length:
+        out = list_append_builtin(out, cell(items[i]))
+        i = i + 1
+    out
+
+fn row_cells(row_text: String) -> [String]:
+    match json::parser::parse(row_text):
+        Err(e): []
+        Ok(doc): cells(json::query::array_items(doc))
+
+fn to_csv(header: [String], rows: [String]) -> String:
+    var all = [header]
+    var i = 0
+    while i < rows.length:
+        all = list_append_builtin(all, row_cells(rows[i]))
+        i = i + 1
+    csv::render::render_rows(all)
+
+export fn products_csv(db: Db, body: String) -> Result<HttpResponse, String>:
+    let rows = db_query(db, "SELECT id, name, price, stock FROM products ORDER BY id", "[]")?
+    Ok(web::csv_download("products.csv", to_csv(["id", "name", "price", "stock"], rows)))
+
+export fn sales_today_csv(db: Db, body: String) -> Result<HttpResponse, String>:
+    let rows = db_query(db, "SELECT id, total, paid, paid - total, datetime(created_at, '+3 hours') FROM sales WHERE date(created_at, '+3 hours') = date('now', '+3 hours') ORDER BY id", "[]")?
+    Ok(web::csv_download("sales-today.csv", to_csv(["sale_id", "total", "paid", "change", "time_eat"], rows)))

@@ -22,41 +22,44 @@ fn render_error(message: String) -> Result<[DrawCommand], String>:
     Err(message)
 
 fn build_widget_commands(widget: Widget, position: Point) -> Result<[DrawCommand], String>:
-    var commands = [PushClip(widget.bounds)]; let surface = !is_text_role(widget.role)
+    var commands: [DrawCommand] = []
+    let surface = !is_text_role(widget.role)
     let background = state_color(widget.style.background, widget)
     var border: Color = widget.style.border
     if widget.state.focused:
         border = widget.style.foreground
     let foreground = state_color(widget.style.foreground, widget)
+    if surface && widget.style.elevation > 0:
+        var blur = 18
+        var shadow_y = 4
+        var alpha = 96
+        if widget.style.elevation < 9:
+            blur = widget.style.elevation * 2
+        if widget.style.elevation < 5:
+            shadow_y = widget.style.elevation
+        if widget.style.elevation < 8:
+            alpha = widget.style.elevation * 12
+        commands = list_append_builtin(
+            commands,
+            DropShadow(
+                widget.bounds,
+                widget.style.corner_radius,
+                blur,
+                0,
+                shadow_y,
+                Color { red: 0, green: 0, blue: 0, alpha: alpha },
+            ),
+        )
+    commands = list_append_builtin(commands, PushClip(widget.bounds))
     if surface:
-        commands = list_append_builtin(commands, FillRect(widget.bounds, background))
+        if widget.style.corner_radius > 0:
+            commands = list_append_builtin(commands, RoundRect(widget.bounds, widget.style.corner_radius, background))
+        else:
+            commands = list_append_builtin(commands, FillRect(widget.bounds, background))
     if widget.image_id > 0:
         commands = list_append_builtin(commands, ImageCommand(widget.image_id, widget.bounds))
     if surface:
-        let right = widget.bounds.origin.x + widget.bounds.width - 1
-        let bottom = widget.bounds.origin.y + widget.bounds.height - 1
-        commands = list_append_builtin(
-    commands,
-    FillRect(
-    rect(widget.bounds.origin.x, widget.bounds.origin.y, widget.bounds.width, 1),
-    border,
-),
-)
-        commands = list_append_builtin(
-    commands,
-    FillRect(rect(widget.bounds.origin.x, bottom, widget.bounds.width, 1), border),
-)
-        commands = list_append_builtin(
-    commands,
-    FillRect(
-    rect(widget.bounds.origin.x, widget.bounds.origin.y, 1, widget.bounds.height),
-    border,
-),
-)
-        commands = list_append_builtin(
-    commands,
-    FillRect(rect(right, widget.bounds.origin.y, 1, widget.bounds.height), border),
-)
+        commands = list_append_builtin(commands, StrokeRect(widget.bounds, widget.style.corner_radius, 1, border))
     if is_toggle_role(widget.role) && !is_switch_role(widget.role):
         var marker_x = widget.bounds.origin.x; var marker_y = widget.bounds.origin.y
         if widget.bounds.width > 12:

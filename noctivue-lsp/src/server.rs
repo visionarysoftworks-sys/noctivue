@@ -731,8 +731,11 @@ fn server_capabilities() -> ServerCapabilities {
                         "string".into(),
                         "number".into(),
                         "comment".into(),
+                        "method".into(),
+                        "property".into(),
+                        "modifier".into(),
                     ],
-                    token_modifiers: vec![],
+                    token_modifiers: vec!["documentation".into()],
                 },
                 range: Some(true),
                 // Delta edits over the cached full-document array.

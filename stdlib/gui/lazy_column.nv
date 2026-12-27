@@ -1,0 +1,111 @@
+//! Fixed-extent virtual list geometry with viewport culling and sticky headers.
+
+import gui::canvas as canvas
+import gui::geometry as geometry
+
+export struct VisibleRange:
+    first: Int
+    end: Int
+    first_y: Int
+    total_extent: Int
+    scroll_offset: Int
+
+export fn total_extent(item_count: Int, item_extent: Int) -> Result<Int, String>:
+    if item_count < 0 || item_extent <= 0:
+        Err("lazy column item count or extent is invalid")
+    else:
+        geometry.checked_multiply(item_count, item_extent)
+
+export fn visible_range(item_count: Int, item_extent: Int, viewport_extent: Int, scroll_offset: Int, overscan: Int) -> Result<VisibleRange, String>:
+    if item_count < 0 || item_extent <= 0 || viewport_extent < 0 || overscan < 0:
+        Err("lazy column viewport or item metrics are invalid")
+    else:
+        match total_extent(item_count, item_extent):
+            Err(error): Err(error)
+            Ok(content_extent):
+                var max_offset = content_extent - viewport_extent
+                if max_offset < 0:
+                    max_offset = 0
+                var offset = scroll_offset
+                if offset < 0:
+                    offset = 0
+                if offset > max_offset:
+                    offset = max_offset
+                if item_count == 0:
+                    Ok(VisibleRange {
+                        first: 0,
+                        end: 0,
+                        first_y: 0,
+                        total_extent: content_extent,
+                        scroll_offset: offset,
+                    })
+                else:
+                    let first_visible = offset / item_extent
+                    var first = 0
+                    if overscan < first_visible:
+                        first = first_visible - overscan
+                    match geometry.checked_add(offset, viewport_extent):
+                        Err(error): Err(error)
+                        Ok(view_end):
+                            match geometry.checked_add(view_end, item_extent - 1):
+                                Err(error): Err(error)
+                                Ok(rounded_end):
+                                    let last_visible = rounded_end / item_extent
+                                    match geometry.checked_add(last_visible, overscan):
+                                        Err(error): Err(error)
+                                        Ok(overscanned_end):
+                                            var end = overscanned_end
+                                            if end > item_count:
+                                                end = item_count
+                                            match geometry.checked_multiply(first, item_extent):
+                                                Err(error): Err(error)
+                                                Ok(first_content_y):
+                                                    match geometry.checked_subtract(first_content_y, offset):
+                                                        Err(error): Err(error)
+                                                        Ok(first_y):
+                                                            Ok(VisibleRange {
+                                                                first: first,
+                                                                end: end,
+                                                                first_y: first_y,
+                                                                total_extent: content_extent,
+                                                                scroll_offset: offset,
+                                                            })
+
+export fn item_bounds(viewport: canvas::Rect, index: Int, item_extent: Int, scroll_offset: Int) -> Result<canvas::Rect, String>:
+    if index < 0 || item_extent <= 0 || scroll_offset < 0 || viewport.width < 0:
+        Err("lazy column item geometry is invalid")
+    else:
+        match geometry.checked_multiply(index, item_extent):
+            Err(error): Err(error)
+            Ok(content_y):
+                match geometry.checked_subtract(content_y, scroll_offset):
+                    Err(error): Err(error)
+                    Ok(relative_y):
+                        match geometry.checked_add(viewport.origin.y, relative_y):
+                            Err(error): Err(error)
+                            Ok(y):
+                                Ok(canvas::Rect {
+                                    origin: canvas::Point { x: viewport.origin.x, y: y },
+                                    width: viewport.width,
+                                    height: item_extent,
+                                })
+
+export fn sticky_header_y(section_y: Int, next_section_y: Int, scroll_offset: Int, viewport_top: Int, header_extent: Int) -> Result<Int, String>:
+    if scroll_offset < 0 || header_extent < 0 || next_section_y < section_y:
+        Err("sticky header geometry is invalid")
+    else:
+        match geometry.checked_subtract(section_y, scroll_offset):
+            Err(error): Err(error)
+            Ok(section_view_y):
+                match geometry.checked_subtract(next_section_y, scroll_offset):
+                    Err(error): Err(error)
+                    Ok(next_view_y):
+                        match geometry.checked_subtract(next_view_y, header_extent):
+                            Err(error): Err(error)
+                            Ok(push_limit):
+                                var y = section_view_y
+                                if y < viewport_top:
+                                    y = viewport_top
+                                if y > push_limit:
+                                    y = push_limit
+                                Ok(y)

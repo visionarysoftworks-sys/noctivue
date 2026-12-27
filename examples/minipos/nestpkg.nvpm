@@ -1,0 +1,12 @@
+package:
+    name: minipos
+    version: 0.1.0
+    description: Minimal POS backend written in Noctivue.
+
+dependencies:
+    csv:
+        version: =0.0.1
+        path: deps/csv
+    json:
+        version: =0.0.1
+        path: deps/json

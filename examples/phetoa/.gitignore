@@ -1,0 +1,17 @@
+# Noctivue toolchain state: workspace artifacts and resolver
+# caches. All reproducible from
+# `nestpkg.nvpm` + `nestpkg.lock`; never commit it.
+.noct/
+
+# Build artifacts: native executables and compiled/IR output
+# (STYLE_GUIDE.md 6.7 — generated, not source).
+*.exe
+*.nvc
+*.nvir
+*.wasm
+
+# Secrets: `*.nv.env` files hold local credentials. `noct run`
+# auto-loads them (process env always wins), so they belong in
+# your environment or a secret store — never in the repository
+# (ADR-017, DEPLOYMENT.md 4).
+*.nv.env

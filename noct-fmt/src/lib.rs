@@ -1074,6 +1074,11 @@ fn assign_op(op: AssignOp) -> &'static str {
         AssignOp::StarEq => "*=",
         AssignOp::SlashEq => "/=",
         AssignOp::PercentEq => "%=",
+        AssignOp::AmpEq => "&=",
+        AssignOp::PipeEq => "|=",
+        AssignOp::CaretEq => "^=",
+        AssignOp::ShlEq => "<<=",
+        AssignOp::ShrEq => ">>=",
     }
 }
 

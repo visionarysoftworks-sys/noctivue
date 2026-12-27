@@ -1,0 +1,53 @@
+//! Escapes and unicode: every accepted escape, the rejected ones, and
+//! non-ASCII text passing through as raw chars.
+
+import parse_error
+import parser
+import value
+
+fn expect_text(input: String, expected: String, label: String):
+    match parser::parse(input):
+        Ok(parsed):
+            let rendered = value::stringify(parsed)
+            assert(rendered == expected, label + ": expected `" + expected + "`, got `" + rendered + "`")
+        Err(e):
+            let text = parse_error::describe(e)
+            panic(label + ": unexpected error: " + text)
+
+fn expect_error(input: String, label: String):
+    match parser::parse(input):
+        Ok(parsed):
+            let rendered = value::stringify(parsed)
+            panic(label + ": expected an error, parsed `" + rendered + "`")
+        Err(e):
+            assert(e.message.length > 0, label + ": error has a message")
+
+fn main():
+    // The eight short escapes.
+    expect_text("\"\\\"\"", "\"\\\"\"", "quote escape")
+    expect_text("\"\\\\\"", "\"\\\\\"", "backslash escape")
+    expect_text("\"\\/\"", "\"/\"", "slash escape")
+    expect_text("\"\\b\"", "\"\\u0008\"", "backspace escape")
+    expect_text("\"\\f\"", "\"\\u000c\"", "form feed escape")
+    expect_text("\"\\n\"", "\"\\n\"", "newline escape")
+    expect_text("\"\\r\"", "\"\\r\"", "carriage return escape")
+    expect_text("\"\\t\"", "\"\\t\"", "tab escape")
+
+    // \uXXXX below U+0080 decodes to the ASCII char.
+    expect_text("\"\\u0041\"", "\"A\"", "ASCII unicode escape")
+    expect_text("\"\\u0000\"", "\"\\u0000\"", "NUL unicode escape")
+    expect_text("\"\\u007f\"", "\"\u{7f}\"", "DEL unicode escape passes through raw")
+
+    // Non-ASCII text is carried raw (the language has no code point to
+    // char conversion, so it is never escaped).
+    expect_text("\"caf\u{e9}\"", "\"caf\u{e9}\"", "raw non-ASCII string")
+    expect_text("\"\u{4f60}\u{597d}\"", "\"\u{4f60}\u{597d}\"", "raw CJK string")
+
+    // Rejected escapes.
+    expect_error("\"\\x41\"", "unknown escape")
+    expect_error("\"\\u12\"", "truncated unicode escape")
+    expect_error("\"\\u12G4\"", "bad hex digit")
+    expect_error("\"\\u00E9\"", "non-ASCII unicode escape")
+    expect_error("\"a\\", "unterminated escape sequence")
+    expect_error("\"a\u{1}b\"", "raw control char")
+    println("escape: ok")

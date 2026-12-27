@@ -1,0 +1,7 @@
+//! Smoke test for phetoa (run: noct run tests/main_test.nv or noct test).
+
+fn double(x: Int) -> Int:
+    x * 2
+
+main():
+    assert(double(21) == 42, "double works"); println("tests ok")

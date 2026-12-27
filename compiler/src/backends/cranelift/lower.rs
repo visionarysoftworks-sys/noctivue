@@ -55,6 +55,46 @@ pub(crate) fn clif_type_for_opt_with_pointer(ty: &Ty, pointer_type: ClifType) ->
     }
 }
 
+pub(crate) fn cast_value(
+    builder: &mut FunctionBuilder,
+    value: ClifValue,
+    from_ty: &Ty,
+    to_ty: &Ty,
+    pointer_type: ClifType,
+) -> Option<ClifValue> {
+    let source_ty = clif_type_for_opt_with_pointer(from_ty, pointer_type)?;
+    let target_ty = clif_type_for_opt_with_pointer(to_ty, pointer_type)?;
+    Some(match (from_ty, to_ty) {
+        (from, to) if from.is_float() && to.is_float() => {
+            if from_ty.float_width() < to_ty.float_width() {
+                builder.ins().fpromote(target_ty, value)
+            } else if from_ty.float_width() > to_ty.float_width() {
+                builder.ins().fdemote(target_ty, value)
+            } else {
+                value
+            }
+        }
+        (from, to) if from.is_float() && (to.is_integer() || matches!(to, Ty::Char)) => {
+            if to.is_signed_integer() {
+                builder.ins().fcvt_to_sint(target_ty, value)
+            } else {
+                builder.ins().fcvt_to_uint(target_ty, value)
+            }
+        }
+        (from, to) if (from.is_integer() || matches!(from, Ty::Char)) && to.is_float() => {
+            if from.is_signed_integer() {
+                builder.ins().fcvt_from_sint(target_ty, value)
+            } else {
+                builder.ins().fcvt_from_uint(target_ty, value)
+            }
+        }
+        _ if source_ty == target_ty => value,
+        _ if source_ty.bits() > target_ty.bits() => builder.ins().ireduce(target_ty, value),
+        _ if from_ty.is_signed_integer() => builder.ins().sextend(target_ty, value),
+        _ => builder.ins().uextend(target_ty, value),
+    })
+}
+
 /// Maps every Noctivue-level `Ty` this category needs to a Cranelift
 /// clif type. `String` is a single `I64` header pointer (see `abi.rs`'s
 /// string-model note — the 1:1 ValueId→Value mapping depends on it).
@@ -689,38 +729,14 @@ pub fn lower_instr(builder: &mut FunctionBuilder, ctx: &mut FuncLowerCtx, instr:
             to_ty,
         } => {
             let source = ctx.get(builder, *src);
-            let source_ty = clif_type_for_with_pointer(&from_ty.inner, ctx.pointer_type);
-            let target_ty = clif_type_for_with_pointer(&to_ty.inner, ctx.pointer_type);
-            let value = match (&from_ty.inner, &to_ty.inner) {
-                (from, to) if from.is_float() && to.is_float() => {
-                    if from_ty.inner.float_width() < to_ty.inner.float_width() {
-                        builder.ins().fpromote(target_ty, source)
-                    } else if from_ty.inner.float_width() > to_ty.inner.float_width() {
-                        builder.ins().fdemote(target_ty, source)
-                    } else {
-                        source
-                    }
-                }
-                (from, to) if from.is_float() && (to.is_integer() || matches!(to, Ty::Char)) => {
-                    if to.is_signed_integer() {
-                        builder.ins().fcvt_to_sint(target_ty, source)
-                    } else {
-                        builder.ins().fcvt_to_uint(target_ty, source)
-                    }
-                }
-                (from, to) if (from.is_integer() || matches!(from, Ty::Char)) && to.is_float() => {
-                    if from.is_signed_integer() {
-                        builder.ins().fcvt_from_sint(target_ty, source)
-                    } else {
-                        builder.ins().fcvt_from_uint(target_ty, source)
-                    }
-                }
-                _ if source_ty == target_ty => source,
-                _ if source_ty.bits() > target_ty.bits() => {
-                    builder.ins().ireduce(target_ty, source)
-                }
-                _ if from_ty.inner.is_signed_integer() => builder.ins().sextend(target_ty, source),
-                _ => builder.ins().uextend(target_ty, source),
+            let Some(value) = cast_value(
+                builder,
+                source,
+                &from_ty.inner,
+                &to_ty.inner,
+                ctx.pointer_type,
+            ) else {
+                return false;
             };
             ctx.set(builder, *dst, value);
         }

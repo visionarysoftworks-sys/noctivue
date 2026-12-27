@@ -1,9 +1,17 @@
+import @ui
 import gui::canvas as canvas
 import gui::theme as gui_theme
 import gui::widget as gui_widget
 
 main():
     let dark = gui_theme.dark_theme()
+    let m3 = ui.material3.light_theme()
+    match ui.lazy_column.visible_range(10000, 40, 400, 4000, 1):
+        Ok(visible):
+            assert(visible.first == 99 && visible.end == 111, "the public UI facade should expose virtualized list geometry")
+        Err(message):
+            assert(false, "public lazy-column geometry failed: {message}")
+    assert(m3.colors.primary.red == 103, "the public UI facade should expose Material 3 color tokens")
     let save = gui_widget.button(canvas.rect(16, 16, 120, 40), "Save")
     let search = gui_widget.with_accessible_name(gui_widget.editor(canvas.rect(16, 72, 240, 36), ""), "Search tasks")
     let unnamed_editor = gui_widget.editor(canvas.rect(16, 120, 240, 36), "")

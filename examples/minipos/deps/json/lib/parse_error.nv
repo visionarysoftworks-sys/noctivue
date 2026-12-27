@@ -1,0 +1,19 @@
+//! The JSON parse error: where the parser stopped and why.
+//!
+//! `offset` is a CHARACTER offset into the input text (0-based), because
+//! `text[i]` indexes chars. For an ASCII document - and the JSON grammar is
+//! ASCII outside string contents - char offsets and byte offsets agree.
+
+/// A failed parse: the 0-based char offset and a human-readable reason.
+export struct ParseError:
+    offset: Int
+    message: String
+
+/// Build an error. The offset is not validated: the parser always reports
+/// the position it actually reached.
+export fn parse_error(offset: Int, message: String) -> ParseError:
+    ParseError { offset: offset, message: message }
+
+/// One-line rendering: `JSON parse error at offset 3: expected value`.
+export fn describe(error: ParseError) -> String:
+    "JSON parse error at offset {error.offset}: {error.message}"

@@ -3,8 +3,9 @@
 //! loading/error states, reusable components, conditional rendering,
 //! iteration, styling/themes, and both compact and expanded syntax.
 
-import std::http
-import std::json
+import @ui
+import @http
+import @json
 
 // ---- Data model (concise struct style) ----------------------------------
 
@@ -21,7 +22,7 @@ User:
 // Small components stay on one line: compact multi-statement form.
 
 metric(label: String, value: String, change: String):
-    row: icon(change_icon(change), size: 18); column: text(label, size: 12); text(value, size: 20)
+    row: ui.icon(change_icon(change), size: 18); column: text(label, size: 12); text(value, size: 20)
 
 fn change_icon(change: String) -> String:
     if change.starts_with("+"): "trending-up" else: "trending-down"

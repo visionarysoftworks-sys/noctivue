@@ -3256,6 +3256,11 @@ impl Interpreter {
                         AssignOp::StarEq => BinOp::Mul,
                         AssignOp::SlashEq => BinOp::Div,
                         AssignOp::PercentEq => BinOp::Rem,
+                        AssignOp::AmpEq => BinOp::BitAnd,
+                        AssignOp::PipeEq => BinOp::BitOr,
+                        AssignOp::CaretEq => BinOp::BitXor,
+                        AssignOp::ShlEq => BinOp::Shl,
+                        AssignOp::ShrEq => BinOp::Shr,
                         AssignOp::Eq => unreachable!(),
                     };
                     let updated = self.eval_binop(&binop, &left, &right, scope, sink)?;

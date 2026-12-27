@@ -1,0 +1,29 @@
+//! Business operations: products, sales, daily report.
+
+import store
+import web
+
+export fn add_product(db: Db, body: String) -> Result<HttpResponse, String>:
+    db_exec(db, "INSERT INTO products(name, price, stock) VALUES (json_extract(?1, '$.name'), json_extract(?1, '$.price'), json_extract(?1, '$.stock'))", store::one_param(body))?
+    let rows = db_query(db, "SELECT id, name, price, stock FROM products WHERE id = last_insert_rowid()", "[]")?
+    Ok(web::reply(201, store::rows_table("[\"id\",\"name\",\"price\",\"stock\"]", rows)))
+
+export fn list_products(db: Db, body: String) -> Result<HttpResponse, String>:
+    let rows = db_query(db, "SELECT id, name, price, stock FROM products ORDER BY id", "[]")?
+    Ok(web::reply(200, store::rows_table("[\"id\",\"name\",\"price\",\"stock\"]", rows)))
+
+/// Deliberately one statement, no BEGIN/COMMIT: in this runtime a
+/// multi-statement transaction stalls under concurrent requests.
+export fn record_sale(db: Db, body: String) -> Result<HttpResponse, String>:
+    let shape = db_query(db, "SELECT 1 WHERE json_type(?1, '$.items') = 'array' AND json_array_length(?1, '$.items') BETWEEN 1 AND 100", store::one_param(body))?
+    if shape.length == 0:
+        return Ok(web::fail(400, "items must be an array of 1 to 100 lines"))
+
+    db_exec(db, "INSERT INTO sales(paid, items) VALUES (json_extract(?1, '$.paid'), json_extract(?1, '$.items'))", store::one_param(body))?
+    let rows = db_query(db, "SELECT id, total, paid, paid - total FROM sales WHERE id = last_insert_rowid()", "[]")?
+    Ok(web::reply(201, store::rows_table("[\"sale_id\",\"total\",\"paid\",\"change\"]", rows)))
+
+/// "Today" is East Africa Time (UTC+3).
+export fn daily_report(db: Db, body: String) -> Result<HttpResponse, String>:
+    let rows = db_query(db, "SELECT count(*), coalesce(sum(total), 0) FROM sales WHERE date(created_at, '+3 hours') = date('now', '+3 hours')", "[]")?
+    Ok(web::reply(200, store::rows_table("[\"sales\",\"total\"]", rows)))

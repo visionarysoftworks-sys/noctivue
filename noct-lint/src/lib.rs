@@ -313,6 +313,28 @@ fn check_match(m: &MatchStmt, variants: &HashSet<String>, source: &str, out: &mu
 /// names, struct-literal type names, and generic bounds. NOT
 /// references: patterns (they bind), member-field names, argument
 /// labels, and declarations. Shadowing errs toward silence.
+/// Local name an import binds: an explicit alias wins, otherwise the last
+/// path segment with the built-in `@` marker stripped (`import @ui` binds
+/// `ui`, not `@ui`).
+fn import_binding_name(import: &ImportDecl) -> Option<String> {
+    if let Some(alias) = &import.alias {
+        return Some(alias.clone());
+    }
+    let last = import.path.last()?;
+    Some(last.strip_prefix('@').unwrap_or(last).to_string())
+}
+
+/// Record a possibly qualified reference name. Qualified paths such as
+/// `ui::widget::Widget` also reference their root binding (`ui`).
+fn insert_ref_name(refs: &mut HashSet<String>, name: &str) {
+    refs.insert(name.to_string());
+    if let Some((root, _)) = name.split_once("::") {
+        if !root.is_empty() {
+            refs.insert(root.to_string());
+        }
+    }
+}
+
 fn check_unused_imports(
     program: &Program,
     source: &str,
@@ -327,10 +349,9 @@ fn check_unused_imports(
         collect_item_refs(item, &mut refs);
     }
     for (import, exports) in program.imports.iter().zip(import_exports.iter()) {
-        let bound = import
-            .alias
-            .clone()
-            .unwrap_or_else(|| import.path.last().cloned().unwrap_or_default());
+        let Some(bound) = import_binding_name(import) else {
+            continue;
+        };
         if bound.is_empty() || bound == "_" {
             continue;
         }
@@ -397,7 +418,9 @@ fn collect_item_refs(item: &Item, refs: &mut HashSet<String>) {
                 collect_type_refs(t, refs);
             }
             for g in &f.generic_params {
-                refs.extend(g.bounds.iter().cloned());
+                for bound in &g.bounds {
+                    insert_ref_name(refs, bound);
+                }
             }
             match &f.body {
                 FunctionBody::Block(b) => collect_block_refs(b, refs),
@@ -553,7 +576,7 @@ fn collect_expr_refs(expr: &Expr, refs: &mut HashSet<String>) {
     match expr {
         Expr::Literal(_, _) => {}
         Expr::Ident(name, _) => {
-            refs.insert(name.clone());
+            insert_ref_name(refs, name);
         }
         Expr::Call(c) => {
             collect_expr_refs(&c.callee, refs);
@@ -592,7 +615,7 @@ fn collect_expr_refs(expr: &Expr, refs: &mut HashSet<String>) {
         }
         Expr::StructLit(s) => {
             // The type name IS a reference (constructing needs it).
-            refs.insert(s.name.clone());
+            insert_ref_name(refs, &s.name);
             for f in &s.fields {
                 match f {
                     StructField::Named(_, v) => collect_expr_refs(v, refs),
@@ -618,7 +641,7 @@ fn collect_expr_refs(expr: &Expr, refs: &mut HashSet<String>) {
 fn collect_type_refs(ty: &TypeExpr, refs: &mut HashSet<String>) {
     match ty {
         TypeExpr::Named(name, args, _) => {
-            refs.insert(name.clone());
+            insert_ref_name(refs, name);
             for a in args {
                 collect_type_refs(a, refs);
             }

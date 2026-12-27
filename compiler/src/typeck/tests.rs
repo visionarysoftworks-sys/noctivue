@@ -1027,6 +1027,58 @@ fn typeck_rejects_assignment_to_immutable_static() {
 }
 
 #[test]
+fn typeck_enforces_let_immutability_and_allows_var_deep_writes() {
+    let src = r#"
+struct Point:
+    x: Int
+    y: Int
+
+fn main():
+    let a = 1
+    a = 2
+    a += 1
+    let p = Point { x: 1, y: 2 }
+    p.x = 3
+    var q = Point { x: 1, y: 2 }
+    q.x = 3
+    let xs = [1, 2]
+    xs[0] = 5
+    xs.push(3)
+    var ys = [1, 2]
+    ys[0] = 5
+    ys.push(3)
+    let zs = [[1], [2]]
+    zs[0][0] = 9
+    var ws = [[1], [2]]
+    ws[0][0] = 9
+"#;
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(src, &mut sink);
+    let program = parse(&tokens, &mut sink);
+    let program = resolve(program, &mut sink);
+    let _module = typecheck(program, &mut sink);
+    let errors: Vec<_> = sink
+        .diagnostics()
+        .iter()
+        .filter(|d| d.code.as_deref() == Some("E0200"))
+        .collect();
+    // a =, a +=, p.x =, xs[0] =, xs.push(, zs[0][0] =
+    assert_eq!(
+        errors.len(),
+        6,
+        "expected exactly the six immutable-root errors, got: {:?}",
+        sink.diagnostics()
+    );
+    for name in ["a", "p", "xs", "zs"] {
+        assert!(
+            errors.iter().any(|d| d.message.contains(name)),
+            "diagnostic mentioning `{name}` missing: {:?}",
+            errors
+        );
+    }
+}
+
+#[test]
 fn typeck_capture_closure_and_generic_call_inference() {
     let src = r#"fn identity<T>(x: T) -> T:
     x

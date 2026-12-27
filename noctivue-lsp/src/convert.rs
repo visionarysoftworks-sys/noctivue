@@ -134,16 +134,33 @@ pub fn uri_to_fs_path(uri: &str) -> Option<PathBuf> {
 }
 
 /// Filesystem path → `file://` URI (forward slashes; `C:\` → `file:///C:/`).
+///
+/// Windows verbatim prefixes (`\\?\C:\...`, `\\?\UNC\server\share\...`)
+/// are stripped first: `fs::canonicalize` produces them, and keeping the
+/// prefix would yield `file:////?/...`, an empty-authority URI whose path
+/// starts with `//`, which strict URI parsers reject.
 pub fn fs_path_to_uri(path: &Path) -> String {
-    let mut s = path.to_string_lossy().replace('\\', "/");
-    // UNC / already-absolute-Unix stay as-is; drive letters need the
-    // extra slash (`file:///C:/...`).
-    if s.len() >= 2 && s.as_bytes()[1] == b':' {
-        s = format!("/{s}");
-    } else if !s.starts_with('/') {
-        s = format!("/{s}");
+    let raw = path.to_string_lossy().replace('\\', "/");
+    let s = if let Some(rest) = raw.strip_prefix("//?/") {
+        if rest.len() >= 4 && rest.as_bytes()[..4].eq_ignore_ascii_case(b"UNC/") {
+            format!("//{}", &rest[4..])
+        } else {
+            rest.to_string()
+        }
+    } else {
+        raw
+    };
+    // UNC paths put the server in the URI authority (`file://server/share`);
+    // drive and Unix paths keep a single-rooted path component (`file:///...`).
+    if let Some(unc) = s.strip_prefix("//") {
+        format!("file://{unc}")
+    } else if s.len() >= 2 && s.as_bytes()[1] == b':' {
+        format!("file:///{s}")
+    } else if s.starts_with('/') {
+        format!("file://{s}")
+    } else {
+        format!("file:///{s}")
     }
-    format!("file://{s}")
 }
 
 /// Compiler hover card → LSP [`Hover`] (markdown contents, span range).
@@ -221,5 +238,27 @@ mod tests {
         let uri = fs_path_to_uri(Path::new("/test.nv"));
         assert_eq!(uri, "file:///test.nv");
         assert_eq!(uri_to_fs_path(&uri), Some(PathBuf::from("/test.nv")));
+    }
+
+    #[test]
+    fn file_uri_strips_windows_verbatim_and_formats_unc_paths() {
+        // `fs::canonicalize` on Windows returns verbatim paths; keeping the
+        // `\\?\` prefix would make an empty-authority URI with a `//` path.
+        assert_eq!(
+            fs_path_to_uri(Path::new(r"\\?\D:\Projects\Noctivue\lib\main.nv")),
+            "file:///D:/Projects/Noctivue/lib/main.nv"
+        );
+        assert_eq!(
+            fs_path_to_uri(Path::new(r"\\?\unc\server\share\lib\main.nv")),
+            "file://server/share/lib/main.nv"
+        );
+        assert_eq!(
+            fs_path_to_uri(Path::new(r"\\server\share\lib\main.nv")),
+            "file://server/share/lib/main.nv"
+        );
+        assert_eq!(
+            fs_path_to_uri(Path::new(r"C:\Projects\main.nv")),
+            "file:///C:/Projects/main.nv"
+        );
     }
 }

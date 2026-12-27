@@ -1,0 +1,104 @@
+//! ISO 8601 duration parsing and rendering: valid forms, rejected forms and
+//! the render/parse round trip.
+
+import duration
+
+fn d(seconds: Int, nanos: Int) -> Duration:
+    Duration { seconds: seconds, nanos: nanos }
+
+fn expect_iso(text: String) -> Duration:
+    match parse_iso(text):
+        Ok(value): value
+        Err(e): panic("expected {text} to parse: {e}")
+
+fn expect_rejected(text: String):
+    match parse_iso(text):
+        Ok(_): panic("expected {text} to be rejected")
+        Err(e): assert(e.length > 0, "rejection message is not empty")
+
+fn assert_duration(value: Duration, seconds: Int, nanos: Int):
+    assert(value.seconds == seconds, "seconds")
+    assert(value.nanos == nanos, "nanos")
+
+fn check_roundtrip(value: Duration):
+    let text = render_iso(value)
+    assert_duration(expect_iso(text), value.seconds, value.nanos)
+
+fn test_valid():
+    assert_duration(expect_iso("PT0S"), 0, 0)
+    assert_duration(expect_iso("P0D"), 0, 0)
+    assert_duration(expect_iso("P1D"), 86_400, 0)
+    assert_duration(expect_iso("PT1H30M"), 5_400, 0)
+    assert_duration(expect_iso("P1DT2H"), 93_600, 0)
+    assert_duration(expect_iso("P2W"), 1_209_600, 0)
+    assert_duration(expect_iso("PT90M"), 5_400, 0)
+    assert_duration(expect_iso("PT36H"), 129_600, 0)
+    assert_duration(expect_iso("PT1.5S"), 1, 500_000_000)
+    assert_duration(expect_iso("PT0.000000001S"), 0, 1)
+    assert_duration(expect_iso("P1DT2H3M4.5S"), 93_784, 500_000_000)
+    assert_duration(expect_iso("P1WT1H"), 604_800 + 3_600, 0)
+    println("valid: ok")
+
+fn test_invalid():
+    let texts = [
+        "",
+        "P",
+        "PT",
+        "1D",
+        "pt1h",
+        "P1Y",
+        "P1M",
+        "P1W1D",
+        "P1H",
+        "P1S",
+        "PT1D",
+        "PT1H2D",
+        "PT1H1H",
+        "PT1H30M10S5M",
+        "P1D2H",
+        "P1DT",
+        "PT1",
+        "PT-1H",
+        "PT.5S",
+        "PT1.S",
+        "PT1.5H",
+        "P1.5D",
+        "PT1.1234567890S",
+        "P1D ",
+        "P 1D",
+        "P9223372036854775808D"
+    ]
+    for text in texts:
+        expect_rejected(text)
+    println("invalid: ok")
+
+fn test_render():
+    assert(render_iso(zero()) == "PT0S", "zero")
+    assert(render_iso(d(1, 0)) == "PT1S", "one second")
+    assert(render_iso(d(86_400, 0)) == "P1D", "one day")
+    assert(render_iso(d(93_600, 0)) == "P1DT2H", "day and hours")
+    assert(render_iso(d(5_400, 0)) == "PT1H30M", "hour and minutes")
+    assert(render_iso(d(1, 500_000_000)) == "PT1.5S", "fraction")
+    assert(render_iso(d(0, 500_000_000)) == "PT0.5S", "sub-second fraction")
+    assert(render_iso(d(0, 1)) == "PT0.000000001S", "one nano")
+    assert(render_iso(d(3_661, 250_000_000)) == "PT1H1M1.25S", "mixed")
+    assert(render_iso(max_duration()) == "P106751DT23H47M16.999999999S", "max")
+    println("render: ok")
+
+fn test_roundtrip():
+    check_roundtrip(zero())
+    check_roundtrip(d(0, 1))
+    check_roundtrip(d(0, 500_000_000))
+    check_roundtrip(d(1, 0))
+    check_roundtrip(d(1, 500_000_000))
+    check_roundtrip(d(86_400, 0))
+    check_roundtrip(d(93_784, 500_000_005))
+    check_roundtrip(max_duration())
+    println("roundtrip: ok")
+
+fn main():
+    test_valid()
+    test_invalid()
+    test_render()
+    test_roundtrip()
+    println("duration ISO tests passed")

@@ -11,6 +11,7 @@ pub struct AccessibilityNode {
     pub parent_id: i32,
     pub role: i32,
     pub name: String,
+    pub value: Option<String>,
     pub x: i64,
     pub y: i64,
     pub width: i64,
@@ -56,6 +57,19 @@ pub fn clear_window(window_id: i64) {
     }
 }
 
+#[cfg(target_os = "android")]
+fn notify_registry_change(window_id: i64) -> i32 {
+    match crate::gui_native::notify_android_accessibility_changed(window_id) {
+        Ok(()) => 0,
+        Err(error) => error,
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn notify_registry_change(_window_id: i64) -> i32 {
+    0
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn noctivue_gui_a11y_set_node(
     window_id: i64,
@@ -83,6 +97,7 @@ pub unsafe extern "C" fn noctivue_gui_a11y_set_node(
         parent_id: 0,
         role,
         name,
+        value: None,
         x,
         y,
         width,
@@ -91,7 +106,7 @@ pub unsafe extern "C" fn noctivue_gui_a11y_set_node(
         checked: None,
         selected: false,
     });
-    0
+    notify_registry_change(window_id)
 }
 
 #[no_mangle]
@@ -127,6 +142,7 @@ pub unsafe extern "C" fn noctivue_gui_a11y_set_node_state(
         parent_id: 0,
         role,
         name,
+        value: None,
         x,
         y,
         width,
@@ -135,7 +151,7 @@ pub unsafe extern "C" fn noctivue_gui_a11y_set_node_state(
         checked: (checked >= 0).then_some(checked != 0),
         selected: selected != 0,
     });
-    0
+    notify_registry_change(window_id)
 }
 
 #[no_mangle]
@@ -187,6 +203,7 @@ pub unsafe extern "C" fn noctivue_gui_a11y_set_tree_node_state(
             parent_id,
             role,
             name,
+            value: None,
             x,
             y,
             width,
@@ -196,13 +213,38 @@ pub unsafe extern "C" fn noctivue_gui_a11y_set_tree_node_state(
             selected: selected != 0,
         },
     );
-    0
+    drop(registry);
+    notify_registry_change(window_id)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn noctivue_gui_a11y_set_node_value(
+    window_id: i64,
+    control_id: i64,
+    value: *const u8,
+) -> i32 {
+    let Ok(control_id) = i32::try_from(control_id) else {
+        return -87;
+    };
+    if window_id <= 0 || control_id <= 0 {
+        return -87;
+    }
+    let value = unsafe { crate::read_str(value) }.to_string();
+    let Ok(mut registry) = nodes().lock() else {
+        return -50;
+    };
+    let Some(node) = registry.get_mut(&(window_id, control_id)) else {
+        return -1168;
+    };
+    node.value = Some(value);
+    drop(registry);
+    notify_registry_change(window_id)
 }
 
 #[no_mangle]
 pub extern "C" fn noctivue_gui_a11y_clear_window(window_id: i64) -> i32 {
     clear_window(window_id);
-    0
+    notify_registry_change(window_id)
 }
 
 #[no_mangle]
@@ -227,11 +269,11 @@ pub extern "C" fn noctivue_gui_a11y_node_count(window_id: i64) -> i64 {
 
 #[no_mangle]
 pub extern "C" fn noctivue_gui_a11y_bridge_status() -> i32 {
-    #[cfg(all(feature = "a11y", target_os = "linux"))]
+    #[cfg(all(feature = "a11y", any(target_os = "linux", target_os = "windows")))]
     {
         0
     }
-    #[cfg(not(all(feature = "a11y", target_os = "linux")))]
+    #[cfg(not(all(feature = "a11y", any(target_os = "linux", target_os = "windows"))))]
     {
         -50
     }
@@ -240,7 +282,10 @@ pub extern "C" fn noctivue_gui_a11y_bridge_status() -> i32 {
 #[cfg(all(test, target_os = "windows"))]
 mod platform_tests {
     #[test]
-    fn bridge_status_does_not_claim_a_missing_windows_tree_provider() {
+    fn bridge_status_matches_the_compiled_windows_provider() {
+        #[cfg(feature = "a11y")]
+        assert_eq!(super::noctivue_gui_a11y_bridge_status(), 0);
+        #[cfg(not(feature = "a11y"))]
         assert_eq!(super::noctivue_gui_a11y_bridge_status(), -50);
     }
 }
@@ -259,6 +304,7 @@ mod tests {
             parent_id: 0,
             role: 1,
             name: "Save".to_string(),
+            value: None,
             x: 1,
             y: 2,
             width: 30,
@@ -273,6 +319,7 @@ mod tests {
             parent_id: 0,
             role: 2,
             name: "Open".to_string(),
+            value: None,
             x: 1,
             y: 2,
             width: 30,
@@ -297,6 +344,7 @@ mod tests {
             parent_id: 0,
             role: 1,
             name: "Second".to_string(),
+            value: None,
             x: 0,
             y: 0,
             width: 10,
@@ -311,6 +359,7 @@ mod tests {
             parent_id: 0,
             role: 1,
             name: "First".to_string(),
+            value: None,
             x: 0,
             y: 0,
             width: 10,
@@ -349,6 +398,7 @@ mod tests {
                 parent_id: 0,
                 role: 4,
                 name: "Save".to_string(),
+                value: None,
                 x: 1,
                 y: 2,
                 width: 30,
@@ -391,5 +441,27 @@ mod tests {
         );
         assert_eq!(get(95, 2).unwrap().parent_id, 1);
         clear_window(95);
+    }
+
+    #[test]
+    fn accessible_values_are_window_scoped_and_require_an_existing_node() {
+        clear_window(96);
+        let name_bytes = b"Query";
+        let name =
+            unsafe { crate::noctivue_rt_str_from_parts(name_bytes.as_ptr(), name_bytes.len()) };
+        assert_eq!(
+            unsafe { noctivue_gui_a11y_set_node_state(96, 7, 3, name, 0, 0, 10, 10, 0, -1, 0) },
+            0
+        );
+        let value_bytes = b"hello";
+        let value =
+            unsafe { crate::noctivue_rt_str_from_parts(value_bytes.as_ptr(), value_bytes.len()) };
+        assert_eq!(unsafe { noctivue_gui_a11y_set_node_value(96, 7, value) }, 0);
+        assert_eq!(get(96, 7).unwrap().value.as_deref(), Some("hello"));
+        assert_eq!(
+            unsafe { noctivue_gui_a11y_set_node_value(96, 8, value) },
+            -1168
+        );
+        clear_window(96);
     }
 }

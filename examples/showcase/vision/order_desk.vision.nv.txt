@@ -1,0 +1,46 @@
+DESIGN SKETCH, NOT RUNNABLE. The same order desk as ../order_desk,
+written the way the marketing images imply the language will look.
+
+module OrderPipeline:
+    pub struct Order { id, item, qty, paid }
+
+    fn unit_price(item):
+        match item:
+            "pen"  -> :ok(500)
+            "book" -> :ok(8000)
+            "bag"  -> :ok(45000)
+            _      -> :err("unknown item '{item}'")
+
+    pub fn validate(order):
+        if order.qty <= 0:
+            raise("quantity must be positive")
+        unit = unit_price(order.item)?
+        total = unit * order.qty
+        if order.paid < total:
+            raise("short by {total - order.paid}")
+        :ok(total)
+
+    pub fn process(order):
+        match validate(order):
+            :ok(total)   -> :shipped(total)
+            :err(reason) -> :rejected(reason)
+
+orders = [
+    Order { id: 1, item: "pen",  qty: 10, paid: 5000 },
+    Order { id: 2, item: "book", qty: 2,  paid: 10000 },
+    Order { id: 3, item: "lamp", qty: 1,  paid: 9000 }
+]
+
+shipped = 0
+revenue = 0
+for order in orders:
+    match OrderPipeline.process(order):
+        :shipped(total) ->
+            shipped += 1
+            revenue += total
+        :rejected(why) ->
+            log("#{order.id} rejected: " + why)
+
+serve(8080):
+    "/status" -> json({ shipped: shipped, revenue: revenue })
+    _         -> serve_static("index.html")

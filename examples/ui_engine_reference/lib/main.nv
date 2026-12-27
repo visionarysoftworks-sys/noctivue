@@ -1,0 +1,259 @@
+//! Native counterpart to the Android UI Engine Visual Reference Testbench.
+
+import @ui
+import gui::lazy_column as lazy_column
+import gui::material3 as material3
+import gui::responsive as responsive
+import gui::widget_interaction as widget_interaction
+
+fn make_panel(bounds: Rect, name: String, theme: material3::Theme) -> Widget:
+    let base = ui.widget.panel(bounds)
+    let styled = ui.widget.with_style(base, material3.card_style(base.style, theme))
+    ui.widget.with_accessible_name(styled, name)
+
+fn m3_button(bounds: Rect, label: String, theme: material3::Theme, variant: material3::ButtonVariant) -> Widget:
+    material3.styled_button(ui.widget.button(bounds, label), theme, variant)
+
+fn make_heading(bounds: Rect, text: String, size: Int) -> Widget:
+    material3.with_text_size(ui.widget.heading(bounds, text), size)
+
+fn append_metric(widgets: [Widget], viewport_width: Int, columns: Int, index: Int, title: String, value: String, theme: material3::Theme) -> [Widget]:
+    let horizontal_gap = 12
+    let content_width = viewport_width - 32
+    let cell_width = (content_width - horizontal_gap * (columns - 1)) / columns
+    let x = 16 + (index % columns) * (cell_width + horizontal_gap)
+    let y = 88 + (index / columns) * 52
+    var output = list_append_builtin(widgets, make_panel(ui.canvas.rect(x, y, cell_width, 46), title, theme))
+    output = list_append_builtin(output, material3.with_text_size(ui.widget.label(ui.canvas.rect(x + 10, y + 5, cell_width - 20, 15), title), theme.typography.label))
+    list_append_builtin(output, material3.with_text_size(ui.widget.label(ui.canvas.rect(x + 10, y + 22, cell_width - 20, 18), value), theme.typography.body))
+
+fn row_name(index: Int) -> String:
+    "Virtual row {index}: retained measurement and semantic node"
+
+fn controller() -> Widget:
+    let hidden = ui.widget.with_visible(ui.widget.spacer(ui.canvas.rect(-1000, -1000, 1, 1)), false)
+    hidden
+
+fn build_widgets(width: Int) -> [Widget]:
+    let theme = material3.light_theme()
+    let breakpoints = responsive.default_breakpoints()
+    var columns = 2
+    match responsive.screen_size(width, breakpoints):
+        Compact:
+            columns = 2
+        Medium:
+            columns = 3
+        Wide:
+            columns = 4
+        ExtraWide:
+            columns = 6
+    var widgets: [Widget] = [controller()]
+
+    widgets = list_append_builtin(widgets, make_panel(ui.canvas.rect(0, 0, width, 72), "Reference testbench app bar", theme))
+    widgets = list_append_builtin(widgets, make_heading(ui.canvas.rect(16, 12, width - 32, 24), "UI Engine Testbench", theme.typography.title))
+    widgets = list_append_builtin(widgets, material3.with_text_size(ui.widget.label(ui.canvas.rect(16, 39, width - 32, 18), "Native • Material 3 • responsive layout"), theme.typography.label))
+
+    widgets = append_metric(widgets, width, columns, 0, "RENDERER", "Skia GPU", theme)
+    widgets = append_metric(widgets, width, columns, 1, "DENSITY", "1.0× / dp", theme)
+    widgets = append_metric(widgets, width, columns, 2, "FONT SCALE", "100%", theme)
+    widgets = append_metric(widgets, width, columns, 3, "LAYOUT", "Adaptive grid", theme)
+    widgets = append_metric(widgets, width, columns, 4, "ACCESSIBILITY", "Semantic tree", theme)
+    widgets = append_metric(widgets, width, columns, 5, "SCROLL ITEMS", "20 rows", theme)
+
+    widgets = list_append_builtin(widgets, make_panel(ui.canvas.rect(16, 250, width - 32, 174), "Layout and density sandbox", theme))
+    widgets = list_append_builtin(widgets, make_heading(ui.canvas.rect(28, 262, width - 56, 20), "Layout & density sandbox", theme.typography.title))
+    widgets = list_append_builtin(widgets, ui.widget.label(ui.canvas.rect(28, 286, width - 56, 18), "Adaptive breakpoints • compact, medium, wide, expanded"))
+    widgets = list_append_builtin(widgets, m3_button(ui.canvas.rect(28, 316, 74, 38), "Row", theme, FilledButton))
+    widgets = list_append_builtin(widgets, m3_button(ui.canvas.rect(108, 316, 84, 38), "Column", theme, TonalButton))
+    widgets = list_append_builtin(widgets, m3_button(ui.canvas.rect(198, 316, 92, 38), "FlowRow", theme, OutlinedButton))
+    widgets = list_append_builtin(widgets, m3_button(ui.canvas.rect(28, 362, 84, 38), "Grid", theme, OutlinedButton))
+    widgets = list_append_builtin(widgets, m3_button(ui.canvas.rect(118, 362, 84, 38), "Box", theme, TextButton))
+    widgets = list_append_builtin(widgets, ui.widget.chip(ui.canvas.rect(212, 362, 116, 34), "8dp spacing"))
+    widgets = list_append_builtin(widgets, ui.widget.label(ui.canvas.rect(28, 401, width - 56, 17), "Measure • wrap • min/max constraints"))
+
+    widgets = list_append_builtin(widgets, make_panel(ui.canvas.rect(16, 438, width - 32, 214), "Material 3 controls and overlays", theme))
+    widgets = list_append_builtin(widgets, make_heading(ui.canvas.rect(28, 450, width - 56, 20), "Material 3 controls", theme.typography.title))
+    widgets = list_append_builtin(widgets, m3_button(ui.canvas.rect(28, 482, 110, 40), "Filled", theme, FilledButton))
+    widgets = list_append_builtin(widgets, m3_button(ui.canvas.rect(146, 482, 110, 40), "Tonal", theme, TonalButton))
+    widgets = list_append_builtin(widgets, m3_button(ui.canvas.rect(264, 482, 110, 40), "Outlined", theme, OutlinedButton))
+    widgets = list_append_builtin(widgets, ui.widget.check_box(ui.canvas.rect(28, 532, 156, 36), "Tri-state sample"))
+    widgets = list_append_builtin(widgets, ui.widget.switch(ui.canvas.rect(192, 532, 172, 36), "Motion enabled"))
+    widgets = list_append_builtin(widgets, ui.widget.text_field(ui.canvas.rect(28, 578, width - 56, 40), "Validated input", "name@example.com"))
+    widgets = list_append_builtin(widgets, ui.widget.accordion(ui.canvas.rect(28, 623, width - 56, 24), "Dialog • sheet • snackbar • tooltip"))
+
+    widgets = list_append_builtin(widgets, make_panel(ui.canvas.rect(16, 666, width - 32, 54), "Typography and design tokens", theme))
+    widgets = list_append_builtin(widgets, make_heading(ui.canvas.rect(28, 678, width - 56, 20), "Typography & Material tokens", theme.typography.title))
+    widgets = list_append_builtin(widgets, ui.widget.label(ui.canvas.rect(28, 700, width - 56, 16), "Roboto • font scale 100% • radius 16dp • elevation 1"))
+
+    widgets = list_append_builtin(widgets, make_panel(ui.canvas.rect(16, 730, width - 32, 38), "20-row virtualized scroll", theme))
+    widgets = list_append_builtin(widgets, make_heading(ui.canvas.rect(28, 739, width - 56, 22), "20-row virtualized scroll", theme.typography.title))
+    for index in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]:
+        let y = 772 + index * 34
+        var row = ui.widget.list_item(ui.canvas.rect(28, y, width - 56, 32), row_name(index + 1))
+        row = ui.widget.with_selected_index(row, index)
+        widgets = list_append_builtin(widgets, row)
+
+    widgets = list_append_builtin(widgets, make_panel(ui.canvas.rect(16, 1460, width - 32, 154), "Motion and animation sandbox", theme))
+    widgets = list_append_builtin(widgets, make_heading(ui.canvas.rect(28, 1472, width - 56, 20), "Motion • 12-node canvas", theme.typography.title))
+    widgets = list_append_builtin(widgets, ui.widget.label(ui.canvas.rect(28, 1496, width - 56, 18), "Easing tracks • rotation • scale • skew"))
+    for index in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]:
+        let x = 32 + (index % 6) * ((width - 72) / 6)
+        let y = 1530 + (index / 6) * 34
+        widgets = list_append_builtin(widgets, ui.widget.badge(ui.canvas.rect(x, y, 42, 26), "N{index}"))
+
+    widgets = list_append_builtin(widgets, make_panel(ui.canvas.rect(16, 1630, width - 32, 172), "Touch and event telemetry", theme))
+    widgets = list_append_builtin(widgets, make_heading(ui.canvas.rect(28, 1642, width - 56, 20), "Touch & event telemetry", theme.typography.title))
+    widgets = list_append_builtin(widgets, ui.widget.container(ui.canvas.rect(28, 1672, width - 56, 72), "Pointer coordinate pad"))
+    let pointer_readout = ui.widget.with_accessible_name(
+        ui.widget.label(ui.canvas.rect(28, 1750, width - 56, 18), "Pointer telemetry"),
+        "Pointer telemetry",
+    )
+    widgets = list_append_builtin(widgets, pointer_readout)
+    widgets
+
+fn clamp_scroll(offset: Int) -> Int:
+    if offset < 0:
+        0
+    else:
+        if offset > 900:
+            900
+        else:
+            offset
+
+fn reposition(widgets: [Widget], controller_state: Widget, old_offset: Int, new_offset: Int, viewport_height: Int) -> Result<[Widget], String>:
+    let list_offset_raw = new_offset - 700
+    var list_offset = list_offset_raw
+    if list_offset < 0:
+        list_offset = 0
+    match lazy_column.visible_range(20, 34, viewport_height - 72, list_offset, 1):
+        Err(error):
+            Err(error)
+        Ok(visible_rows):
+            match lazy_column.sticky_header_y(730, 1460, new_offset, 72, 38):
+                Err(error):
+                    Err(error)
+                Ok(sticky_y):
+                    var output: [Widget] = [controller_state]
+                    var index = 0
+                    for widget in widgets:
+                        if index > 0:
+                            if widget.bounds.origin.y < 72:
+                                output = list_append_builtin(output, widget)
+                            else:
+                                let delta = new_offset - old_offset
+                                let y = widget.bounds.origin.y - delta
+                                var moved = ui.widget.with_bounds(widget, ui.canvas.rect(widget.bounds.origin.x, y, widget.bounds.width, widget.bounds.height))
+                                if widget.accessible_name == "20-row virtualized scroll":
+                                    moved = ui.widget.with_bounds(moved, ui.canvas.rect(widget.bounds.origin.x, sticky_y, widget.bounds.width, widget.bounds.height))
+                                if widget.text == "20-row virtualized scroll":
+                                    moved = ui.widget.with_bounds(moved, ui.canvas.rect(widget.bounds.origin.x, sticky_y + 9, widget.bounds.width, widget.bounds.height))
+                                var visible = y >= 72 && y < viewport_height
+                                match widget.kind:
+                                    ListItemKind:
+                                        let item_index = widget.state.selected_index
+                                        visible = visible && item_index >= visible_rows.first && item_index < visible_rows.end
+                                    _:
+                                        visible = visible
+                                moved = ui.widget.with_visible(moved, visible)
+                                output = list_append_builtin(output, moved)
+                        index = index + 1
+                    Ok(output)
+
+fn on_event(event: GuiEvent, widgets: [Widget]) -> Result<[Widget], String>:
+    if widgets.length == 0:
+        Err("visual reference app is missing its scroll controller")
+    else:
+        var controller_state = widgets[0]
+        let old_offset = controller_state.state.range_value
+        var new_offset = old_offset
+        match event:
+            Input(input):
+                match input:
+                    PointerWheel(x, y, delta):
+                        new_offset = clamp_scroll(old_offset + delta)
+                    PointerDown(x, y, button):
+                        if y >= 72:
+                            controller_state.state.focused = true
+                            controller_state.state.minimum = old_offset
+                            controller_state.state.maximum = y
+                    PointerMoved(x, y):
+                        if controller_state.state.focused:
+                            new_offset = clamp_scroll(controller_state.state.minimum + controller_state.state.maximum - y)
+                    PointerUp(x, y, button):
+                        controller_state.state.focused = false
+                    PointerCancelled:
+                        controller_state.state.focused = false
+                    _:
+                        new_offset = old_offset
+            _:
+                new_offset = old_offset
+        controller_state.state.range_value = new_offset
+        match reposition(widgets, controller_state, old_offset, new_offset, 915):
+            Err(error):
+                Err(error)
+            Ok(moved):
+                let interacted = widget_interaction.update_widgets(moved, event)
+                Ok(update_pointer_readout(interacted, event))
+
+fn update_pointer_readout(widgets: [Widget], event: GuiEvent) -> [Widget]:
+    match event:
+        Input(input):
+            match input:
+                PointerMoved(x, y):
+                    var updated: [Widget] = []
+                    for widget in widgets:
+                        if widget.accessible_name == "Pointer telemetry":
+                            updated = list_append_builtin(updated, ui.widget.with_text(widget, "Pointer: {x}, {y} dp"))
+                        else:
+                            updated = list_append_builtin(updated, widget)
+                    updated
+                _:
+                    widgets
+        _:
+            widgets
+
+fn release_after_failure(fonts: material3::FontSet, failure: String) -> Result<Bool, String>:
+    match material3.release_font_set(fonts):
+        Ok(_):
+            Err(failure)
+        Err(cleanup_error):
+            Err("{failure}; {cleanup_error}")
+
+fn launch_app(theme: material3::Theme, widgets: [Widget], fonts: material3::FontSet) -> Result<Bool, String>:
+    match material3.apply_typography(widgets, fonts):
+        Err(error):
+            release_after_failure(fonts, error)
+        Ok(styled_widgets):
+            match reposition(styled_widgets, styled_widgets[0], 0, 0, 915):
+                Err(error):
+                    release_after_failure(fonts, error)
+                Ok(initial_widgets):
+                    match ui.run_with_handler(
+                        "Android UI Engine Visual Reference Testbench",
+                        412,
+                        915,
+                        initial_widgets,
+                        theme.colors.background,
+                        on_event,
+                    ):
+                        Err(error):
+                            release_after_failure(fonts, error)
+                        Ok(closed):
+                            match material3.release_font_set(fonts):
+                                Ok(_):
+                                    Ok(closed)
+                                Err(error):
+                                    Err(error)
+
+main():
+    let theme = material3.light_theme()
+    let widgets = build_widgets(412)
+    match material3.create_font_set(theme):
+        Err(error):
+            println("UI engine visual reference failed: {error}")
+        Ok(fonts):
+            match launch_app(theme, widgets, fonts):
+                Ok(_):
+                    println("UI engine visual reference closed")
+                Err(error):
+                    println("UI engine visual reference failed: {error}")

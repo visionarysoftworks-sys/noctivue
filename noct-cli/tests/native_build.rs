@@ -90,6 +90,36 @@ fn native_mutable_statics_keep_state_across_calls() {
 }
 
 #[test]
+fn native_build_rejects_rebinding_immutable_let() {
+    let _guard = BUILD_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let (source, executable) = write_case(
+        "immutable_let_rebinding",
+        "main():\n    let value = 1\n    value = 2\n",
+    );
+    let build = run_with_timeout({
+        let mut command = Command::new(noct_bin());
+        command.arg("build").arg(&source).arg("-o").arg(&executable);
+        command
+    });
+
+    assert!(
+        !build.status.success(),
+        "native build accepted rebinding an immutable let"
+    );
+    assert!(
+        String::from_utf8_lossy(&build.stderr)
+            .contains("cannot assign to immutable binding `value`"),
+        "native build did not report the immutable binding diagnostic:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    assert!(
+        !executable.exists(),
+        "failed native build left an executable behind"
+    );
+    let _ = std::fs::remove_dir_all(source.parent().expect("temp directory"));
+}
+
+#[test]
 fn managed_arc_lifetime_runs_on_available_native_backends() {
     let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -762,6 +792,7 @@ fn differential_three_way_else_if_selects_only_the_matched_branch() {
         "else-if branch fell through into the final else"
     );
 }
+
 #[test]
 fn differential_three_way_int_main_return_dropped() {
     check_three_way(

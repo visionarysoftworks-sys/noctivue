@@ -1,0 +1,54 @@
+//! Numbers: integer grammar, Int boundaries, and the named rejections.
+
+import parse_error
+import parser
+import value
+
+fn expect_number(input: String, wanted: Int, label: String):
+    match parser::parse(input):
+        Ok(parsed):
+            let rendered = value::stringify(parsed)
+            let expected = "{wanted}"
+            assert(rendered == expected, label + ": expected " + expected + ", got " + rendered)
+        Err(e):
+            panic(label + ": unexpected error: " + parse_error::describe(e))
+
+fn expect_error(input: String, label: String):
+    match parser::parse(input):
+        Ok(parsed):
+            let rendered = value::stringify(parsed)
+            panic(label + ": expected an error, parsed `" + rendered + "`")
+        Err(e):
+            assert(e.message.length > 0, label + ": error has a message")
+
+fn main():
+    let max_int = 9223372036854775807
+    let min_int = 0 - 9223372036854775807 - 1
+    expect_number("0", 0, "zero")
+    expect_number("-0", 0, "negative zero")
+    expect_number("1", 1, "one")
+    expect_number("10", 10, "ten")
+    expect_number("-42", 0 - 42, "negative")
+    expect_number("9223372036854775807", max_int, "max Int")
+    expect_number("-9223372036854775808", min_int, "min Int")
+
+    // Whitespace around the number is allowed.
+    expect_number("  -7  ", 0 - 7, "padded")
+
+    // Out of range, never wrapped.
+    expect_error("9223372036854775808", "positive overflow")
+    expect_error("-9223372036854775809", "negative overflow")
+    expect_error("99999999999999999999999999", "huge positive")
+    expect_error("-99999999999999999999999999", "huge negative")
+
+    // Grammar rejections.
+    expect_error("00", "leading zero")
+    expect_error("01", "leading zero after zero")
+    expect_error("1.", "trailing dot")
+    expect_error("1.0", "fraction")
+    expect_error("1e3", "exponent")
+    expect_error("1E3", "uppercase exponent")
+    expect_error("-", "lone minus")
+    expect_error("+1", "leading plus")
+    expect_error(".5", "leading dot")
+    println("number: ok")

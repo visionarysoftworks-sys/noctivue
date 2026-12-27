@@ -1,0 +1,50 @@
+//! Duration aggregation: checked sum, the empty list and overflow.
+
+import duration
+
+fn d(seconds: Int, nanos: Int) -> Duration:
+    Duration { seconds: seconds, nanos: nanos }
+
+fn expect(result: Result<Duration, String>, what: String) -> Duration:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected {what} to succeed: {e}")
+
+fn expect_err(result: Result<Duration, String>, what: String) -> String:
+    match result:
+        Ok(_): panic("expected {what} to fail")
+        Err(e): e
+
+fn assert_duration(value: Duration, seconds: Int, nanos: Int):
+    assert(value.seconds == seconds, "seconds")
+    assert(value.nanos == nanos, "nanos")
+    assert(value.nanos >= 0, "nanos is never negative")
+    assert(value.nanos < nanos_per_second(), "nanos is below one second")
+
+fn test_empty():
+    let empty: [Duration] = []
+    assert_duration(expect(sum(empty), "empty"), 0, 0)
+    println("empty: ok")
+
+fn test_sum():
+    assert_duration(expect(sum([d(1, 0), d(2, 500_000_000)]), "1s + 2.5s"), 3, 500_000_000)
+    assert_duration(expect(sum([zero(), zero()]), "zeros"), 0, 0)
+    assert_duration(expect(sum([max_duration(), zero()]), "max + 0"), max_seconds(), 999_999_999)
+    // Two halves plus the odd nanosecond reconstruct the maximum.
+    let half = expect(divide(max_duration(), 2), "half")
+    let rest = expect(modulo(max_duration(), 2), "rest")
+    assert_duration(expect(sum([half, half, rest]), "half + half + rest"), max_seconds(), 999_999_999)
+    println("sum: ok")
+
+fn test_overflow():
+    let message = expect_err(sum([max_duration(), d(0, 1)]), "max + 1ns")
+    assert(message == "duration.sum: total exceeds the maximum duration at index 1", "sum overflow message")
+    let later = expect_err(sum([d(1, 0), d(2, 0), max_duration()]), "overflow at index 2")
+    assert(later == "duration.sum: total exceeds the maximum duration at index 2", "sum overflow index")
+    println("overflow: ok")
+
+fn main():
+    test_empty()
+    test_sum()
+    test_overflow()
+    println("duration aggregate tests passed")

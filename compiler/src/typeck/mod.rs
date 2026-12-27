@@ -1590,13 +1590,42 @@ impl<'s> TypeChecker<'s> {
                     }
                     _ => {}
                 }
+                match env.mutation_root(&target) {
+                    MutationRoot::Immutable(name) => {
+                        self.sink.emit(
+                            Diagnostic::error(format!(
+                                "cannot assign to immutable binding `{name}`"
+                            ))
+                            .with_span(
+                                as_.span.clone(),
+                                "declare it with `var` to allow mutation",
+                            )
+                            .with_code("E0200"),
+                        );
+                    }
+                    MutationRoot::Temporary => {
+                        self.sink.emit(
+                            Diagnostic::error("assignment target is not a mutable binding")
+                                .with_span(as_.span.clone(), "expected a `var` binding")
+                                .with_code("E0200"),
+                        );
+                    }
+                    MutationRoot::Mutable | MutationRoot::External => {}
+                }
                 let mut value = self.infer_expr(&as_.value, env);
                 let numeric_target = target.ty.is_integer() || target.ty.is_float();
                 let valid_compound_target = match &as_.op {
                     ast::AssignOp::Eq => true,
                     ast::AssignOp::PlusEq => numeric_target || target.ty == Ty::String,
-                    ast::AssignOp::PercentEq => target.ty.is_integer(),
-                    _ => numeric_target,
+                    ast::AssignOp::MinusEq
+                    | ast::AssignOp::StarEq
+                    | ast::AssignOp::SlashEq => numeric_target,
+                    ast::AssignOp::PercentEq
+                    | ast::AssignOp::AmpEq
+                    | ast::AssignOp::PipeEq
+                    | ast::AssignOp::CaretEq
+                    | ast::AssignOp::ShlEq
+                    | ast::AssignOp::ShrEq => target.ty.is_integer(),
                 };
                 if !valid_compound_target && !matches!(&target.ty, Ty::Unknown | Ty::Error) {
                     let (op, expected) = match &as_.op {
@@ -1605,6 +1634,11 @@ impl<'s> TypeChecker<'s> {
                         ast::AssignOp::StarEq => ("*=", "numeric target"),
                         ast::AssignOp::SlashEq => ("/=", "numeric target"),
                         ast::AssignOp::PercentEq => ("%=", "integer target"),
+                        ast::AssignOp::AmpEq => ("&=", "integer target"),
+                        ast::AssignOp::PipeEq => ("|=", "integer target"),
+                        ast::AssignOp::CaretEq => ("^=", "integer target"),
+                        ast::AssignOp::ShlEq => ("<<=", "integer target"),
+                        ast::AssignOp::ShrEq => (">>=", "integer target"),
                         ast::AssignOp::Eq => unreachable!(),
                     };
                     self.sink.emit(
@@ -2503,22 +2537,21 @@ impl<'s> TypeChecker<'s> {
 
             // ── Closure: `|params| body` ─────────────────────────────────────
             Expr::Closure(cl) => {
-                // Create a new scope for the closure parameters
-                // Copy existing bindings from parent scope
-                let mut closure_env = LocalEnv::new(&[], &Ty::Unit);
-                // Copy parent scope bindings
-                for scope in &env.scopes {
-                    for (name, ty) in scope {
-                        closure_env.bind(name.clone(), ty.clone());
-                    }
-                }
-                for param in &cl.params {
-                    closure_env.bind(param.clone(), Ty::Unknown);
+                // Create a fresh scope for the closure parameters while
+                // keeping the enclosing bindings visible as captures.
+                let mut closure_env = env.child();
+                let mut param_tys = Vec::with_capacity(cl.params.len());
+                for (index, param) in cl.params.iter().enumerate() {
+                    let ty = cl
+                        .param_types
+                        .get(index)
+                        .and_then(|annotation| annotation.as_ref())
+                        .map(|annotation| self.lower_ty(annotation))
+                        .unwrap_or(Ty::Unknown);
+                    closure_env.bind(param.clone(), ty.clone());
+                    param_tys.push(ty);
                 }
                 let body_expr = self.infer_expr(&cl.body, &mut closure_env);
-                // The closure's type is Fn(param_types) -> return_type
-                // For M0, we'll use Unknown for params and infer return type from body
-                let param_tys = cl.params.iter().map(|_| Ty::Unknown).collect();
                 let return_ty = body_expr.ty.clone();
                 let fn_ty = Ty::Fn(param_tys, Box::new(return_ty));
                 TypedExpr {
@@ -2812,10 +2845,10 @@ impl<'s> TypeChecker<'s> {
                 let object = self.infer_expr(&member.object, env);
                 let field_ty = self.resolve_field(&object.ty, &member.field, &member.span);
                 if member.field == "push" && matches!(&object.ty, Ty::List(_)) {
-                    let mutable_target = match &object.kind {
-                        TypedExprKind::Ident(name) => env.is_mutable(name),
-                        _ => false,
-                    };
+                    let mutable_target = matches!(
+                        env.mutation_root(&object),
+                        MutationRoot::Mutable | MutationRoot::External
+                    );
                     if !mutable_target {
                         self.sink.emit(
                             Diagnostic::error(
@@ -3475,10 +3508,26 @@ fn is_one_edit_apart(left: &str, right: &str) -> bool {
 
 // ── Local environment ─────────────────────────────────────────────────────────
 
-/// A stack-frame-scoped type environment.
+/// The root binding of an assignment or mutation target, used to enforce
+/// `let` versus `var` mutability through fields, indexes and derefs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MutationRoot<'a> {
+    Mutable,
+    Immutable(&'a str),
+    External,
+    Temporary,
+}
+
+/// A stack-frame-scoped type environment with per-binding mutability.
+#[derive(Debug, Clone)]
+struct LocalBinding {
+    ty: Ty,
+    mutable: bool,
+}
+
+#[derive(Debug, Clone)]
 struct LocalEnv {
-    scopes: Vec<HashMap<String, Ty>>,
-    mutable: HashSet<String>,
+    scopes: Vec<HashMap<String, LocalBinding>>,
     pub return_ty: Ty,
 }
 
@@ -3486,52 +3535,95 @@ impl LocalEnv {
     fn new(params: &[(String, Ty)], return_ty: &Ty) -> Self {
         let mut scope = HashMap::new();
         for (name, ty) in params {
-            scope.insert(name.clone(), ty.clone());
+            scope.insert(
+                name.clone(),
+                LocalBinding {
+                    ty: ty.clone(),
+                    mutable: false,
+                },
+            );
         }
         LocalEnv {
             scopes: vec![scope],
-            mutable: HashSet::new(),
             return_ty: return_ty.clone(),
         }
     }
 
     fn child(&self) -> Self {
-        // Child env inherits the parent's bindings through a fresh scope on
-        // top; we flatten to keep it simple for M0.
-        let mut merged: HashMap<String, Ty> = HashMap::new();
-        for scope in &self.scopes {
-            merged.extend(scope.iter().map(|(k, v)| (k.clone(), v.clone())));
-        }
-        LocalEnv {
-            scopes: vec![merged],
-            mutable: self.mutable.clone(),
-            return_ty: self.return_ty.clone(),
-        }
+        let mut child = self.clone();
+        child.scopes.push(HashMap::new());
+        child
     }
 
     fn bind(&mut self, name: String, ty: Ty) {
-        self.mutable.remove(&name);
         if let Some(top) = self.scopes.last_mut() {
-            top.insert(name, ty);
+            top.insert(
+                name,
+                LocalBinding {
+                    ty,
+                    mutable: false,
+                },
+            );
         }
     }
 
     fn bind_mut(&mut self, name: String, ty: Ty) {
-        self.bind(name.clone(), ty);
-        self.mutable.insert(name);
+        if let Some(top) = self.scopes.last_mut() {
+            top.insert(
+                name,
+                LocalBinding {
+                    ty,
+                    mutable: true,
+                },
+            );
+        }
     }
 
-    fn is_mutable(&self, name: &str) -> bool {
-        self.mutable.contains(name)
-    }
-
-    fn lookup(&self, name: &str) -> Option<&Ty> {
+    fn lookup_binding(&self, name: &str) -> Option<&LocalBinding> {
         for scope in self.scopes.iter().rev() {
-            if let Some(ty) = scope.get(name) {
-                return Some(ty);
+            if let Some(binding) = scope.get(name) {
+                return Some(binding);
             }
         }
         None
+    }
+
+    fn is_mutable(&self, name: &str) -> bool {
+        self.lookup_binding(name)
+            .map(|binding| binding.mutable)
+            .unwrap_or(false)
+    }
+
+    /// Resolve the root binding of an assignment or mutation target.
+    fn mutation_root<'a>(&self, expr: &'a TypedExpr) -> MutationRoot<'a> {
+        match &expr.kind {
+            TypedExprKind::Ident(name) => match self.lookup_binding(name) {
+                Some(binding) if binding.mutable => MutationRoot::Mutable,
+                Some(_) => MutationRoot::Immutable(name.as_str()),
+                None => MutationRoot::External,
+            },
+            TypedExprKind::Member { object, .. } | TypedExprKind::Index { object, .. } => {
+                self.mutation_root(object)
+            }
+            TypedExprKind::UnaryOp {
+                op: UnaryOp::Deref,
+                operand,
+            } => {
+                // Assigning through a raw pointer is governed by pointer
+                // mutability, not by the binding that stores the pointer.
+                if matches!(&operand.ty, Ty::Pointer(_, true)) {
+                    MutationRoot::Mutable
+                } else {
+                    MutationRoot::External
+                }
+            }
+            TypedExprKind::Cast(expression) => self.mutation_root(expression),
+            _ => MutationRoot::Temporary,
+        }
+    }
+
+    fn lookup(&self, name: &str) -> Option<&Ty> {
+        self.lookup_binding(name).map(|binding| &binding.ty)
     }
 }
 

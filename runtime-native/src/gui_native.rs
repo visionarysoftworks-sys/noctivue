@@ -1,5 +1,11 @@
 //! Experimental software-rendered host for Linux, macOS, and Android GUI adapters.
 
+#[cfg(target_os = "android")]
+use jni::objects::{JClass, JObject, JObjectArray, JString};
+#[cfg(target_os = "android")]
+use jni::sys::{jboolean, jint, jobjectArray, JNI_FALSE, JNI_TRUE};
+#[cfg(target_os = "android")]
+use jni::EnvUnowned;
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 #[cfg(target_os = "android")]
@@ -9,12 +15,15 @@ use std::ffi::CStr;
 use std::ffi::CString;
 #[cfg(target_os = "android")]
 use std::io::Read;
+#[cfg(not(feature = "skia-gl"))]
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 #[cfg(target_os = "android")]
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::Arc;
+#[cfg(target_os = "android")]
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use fontdb::{Database as FontDatabase, Family as FontFamily, Query as FontQuery};
@@ -23,9 +32,12 @@ use fontdue::{Font, FontSettings};
 #[cfg(any(not(feature = "skia"), test))]
 use image::Rgba;
 use image::RgbaImage;
+#[cfg(not(feature = "skia-gl"))]
 use softbuffer::{Context, Surface};
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
+#[cfg(target_os = "android")]
+use winit::event_loop::EventLoopProxy;
 use winit::event_loop::{ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 #[cfg(target_os = "android")]
@@ -35,8 +47,11 @@ use winit::platform::android::EventLoopBuilderExtAndroid;
 use winit::platform::pump_events::EventLoopExtPumpEvents;
 use winit::window::{Window, WindowAttributes, WindowId};
 
-#[cfg(all(feature = "a11y", any(target_os = "linux", target_os = "windows")))]
 enum GuiUserEvent {
+    CreateWindow,
+    #[cfg(target_os = "android")]
+    AndroidAccessibility,
+    #[cfg(all(feature = "a11y", any(target_os = "linux", target_os = "windows")))]
     AccessKit(accesskit_winit::Event),
 }
 
@@ -47,17 +62,7 @@ impl From<accesskit_winit::Event> for GuiUserEvent {
     }
 }
 
-#[cfg(not(all(feature = "a11y", any(target_os = "linux", target_os = "windows"))))]
-type GuiUserEvent = ();
-
-#[cfg(feature = "skia")]
-thread_local! {
-    static SKIA: RefCell<crate::skia_backend::SkiaRenderer> =
-        RefCell::new(crate::skia_backend::SkiaRenderer::new());
-}
-
 const ERROR_INVALID_PARAMETER: i32 = 87;
-#[cfg(not(feature = "skia"))]
 const ERROR_NOT_SUPPORTED: i32 = 50;
 const ERROR_ALREADY_EXISTS: i32 = 183;
 const ERROR_INVALID_STATE: i32 = 5023;
@@ -84,6 +89,8 @@ const EVENT_POINTER_UP: i32 = 22;
 const EVENT_POINTER_CANCELLED: i32 = 23;
 const EVENT_POINTER_WHEEL: i32 = 24;
 const EVENT_ANIMATION_FRAME: i32 = 25;
+const EVENT_CONTROL_VALUE_CHANGED: i32 = 26;
+const EVENT_CONTROL_FOCUSED: i32 = 27;
 
 static GUI_EPOCH: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
 
@@ -105,9 +112,46 @@ extern "C" {
 }
 
 #[cfg(target_os = "android")]
+#[link(name = "log")]
+extern "C" {
+    fn __android_log_write(
+        priority: i32,
+        tag: *const std::ffi::c_char,
+        text: *const std::ffi::c_char,
+    ) -> i32;
+}
+
+#[cfg(target_os = "android")]
+fn log_android_message(priority: i32, message: &str) {
+    if let Ok(message) = CString::new(message) {
+        unsafe {
+            __android_log_write(
+                priority,
+                b"NoctivueRuntime\0".as_ptr().cast(),
+                message.as_ptr(),
+            );
+        }
+    }
+}
+
+#[cfg(target_os = "android")]
+fn log_android_error(message: &str) {
+    log_android_message(6, message);
+}
+
+#[cfg(target_os = "android")]
+fn log_android_info(message: &str) {
+    log_android_message(4, message);
+}
+
+#[cfg(target_os = "android")]
 static CHOREOGRAPHER_CALLBACK_PENDING: AtomicBool = AtomicBool::new(false);
 #[cfg(target_os = "android")]
 static CHOREOGRAPHER_FRAME_READY: AtomicBool = AtomicBool::new(false);
+#[cfg(target_os = "android")]
+static ACCESSIBILITY_SNAPSHOT_DIAGNOSTIC: AtomicBool = AtomicBool::new(false);
+#[cfg(target_os = "android")]
+static ACCESSIBILITY_JNI_DIAGNOSTIC: AtomicBool = AtomicBool::new(false);
 
 #[cfg(target_os = "android")]
 unsafe extern "C" fn choreographer_frame_callback(_frame_time_ns: i64, _data: *mut c_void) {
@@ -141,6 +185,8 @@ enum NativeEvent {
     ScaleChanged(i32),
     ControlActivated(i32),
     ControlChanged(i32),
+    ControlValueChanged(i32, String),
+    ControlFocused(i32),
     KeyDown(i32),
     KeyRepeat(i32),
     KeyUp(i32),
@@ -163,6 +209,8 @@ impl NativeEvent {
             Self::ScaleChanged(_) => EVENT_SCALE_CHANGED,
             Self::ControlActivated(_) => EVENT_CONTROL_ACTIVATED,
             Self::ControlChanged(_) => EVENT_CONTROL_CHANGED,
+            Self::ControlValueChanged(_, _) => EVENT_CONTROL_VALUE_CHANGED,
+            Self::ControlFocused(_) => EVENT_CONTROL_FOCUSED,
             Self::KeyDown(_) => EVENT_KEY_DOWN,
             Self::KeyRepeat(_) => EVENT_KEY_REPEAT,
             Self::KeyUp(_) => EVENT_KEY_UP,
@@ -184,6 +232,8 @@ impl NativeEvent {
             Self::ScaleChanged(value)
             | Self::ControlActivated(value)
             | Self::ControlChanged(value)
+            | Self::ControlValueChanged(value, _)
+            | Self::ControlFocused(value)
             | Self::KeyDown(value)
             | Self::KeyRepeat(value)
             | Self::KeyUp(value) => [*value, 0, 0],
@@ -201,6 +251,7 @@ impl NativeEvent {
         match self {
             Self::KeyDown(key) | Self::KeyRepeat(key) | Self::KeyUp(key) => key_name(*key),
             Self::TextInput(text) | Self::ImeComposition(text) => text.clone(),
+            Self::ControlValueChanged(_, text) => text.clone(),
             _ => String::new(),
         }
     }
@@ -238,6 +289,8 @@ struct Control {
     enabled: bool,
     text_input: bool,
     caret: usize,
+    background: [u8; 4],
+    corner_radius: i64,
 }
 
 impl Control {
@@ -250,10 +303,16 @@ impl Control {
 }
 
 struct App {
+    window_handle_id: i64,
     window: Arc<Window>,
+    #[cfg(not(feature = "skia-gl"))]
     _context: Context<Arc<Window>>,
+    #[cfg(not(feature = "skia-gl"))]
     surface: Option<Surface<Arc<Window>, Arc<Window>>>,
+    #[cfg(feature = "skia-gl")]
+    gpu_surface: Option<crate::skia_gl::GpuSurface>,
     surface_dimensions: Option<(u32, u32)>,
+    #[cfg(not(feature = "skia-gl"))]
     backing_pixels: Vec<u32>,
     background: Color,
     commands: Vec<DrawCommand>,
@@ -282,22 +341,47 @@ struct App {
     next_image_id: i32,
     redraw_region: Option<(i64, i64, i64, i64)>,
     default_font: i32,
+    #[cfg(any(feature = "a11y", target_os = "android"))]
+    accessibility_focus: Option<i32>,
+    #[cfg(feature = "skia")]
+    skia_renderer: crate::skia_backend::SkiaRenderer,
     #[cfg(all(feature = "a11y", any(target_os = "linux", target_os = "windows")))]
     accesskit_adapter: Option<accesskit_winit::Adapter>,
-    #[cfg(all(feature = "a11y", any(target_os = "linux", target_os = "windows")))]
-    accessibility_focus: Option<i32>,
+}
+
+impl App {
+    #[cfg(any(feature = "a11y", target_os = "android"))]
+    fn accessibility_window_id(&self) -> i64 {
+        if self.window_handle_id == 0 {
+            1
+        } else {
+            self.window_handle_id
+        }
+    }
 }
 
 struct WindowState {
     event_loop: EventLoop<GuiUserEvent>,
-    app: App,
+    proxy: winit::event_loop::EventLoopProxy<GuiUserEvent>,
+    host: WindowHost,
+}
+
+struct WindowHost {
+    apps: HashMap<i64, App>,
+    window_handles: HashMap<WindowId, i64>,
+    selected_id: i64,
+    pending_window: Option<WindowBootstrap>,
 }
 
 struct WindowBootstrap {
     attributes: WindowAttributes,
     window: Option<Arc<Window>>,
+    #[cfg(not(feature = "skia-gl"))]
     context: Option<Context<Arc<Window>>>,
+    #[cfg(not(feature = "skia-gl"))]
     surface: Option<Surface<Arc<Window>, Arc<Window>>>,
+    #[cfg(feature = "skia-gl")]
+    gpu_surface: Option<crate::skia_gl::GpuSurface>,
     error: Option<i32>,
     #[cfg(all(feature = "a11y", any(target_os = "linux", target_os = "windows")))]
     accesskit_proxy: winit::event_loop::EventLoopProxy<GuiUserEvent>,
@@ -315,6 +399,52 @@ thread_local! {
 }
 
 #[cfg(target_os = "android")]
+#[derive(Clone)]
+struct AndroidAccessibilityAction {
+    node_id: i32,
+    action: i32,
+    value: Option<String>,
+}
+
+#[cfg(target_os = "android")]
+static ANDROID_ACCESSIBILITY_SNAPSHOT: OnceLock<Mutex<Vec<[String; 10]>>> = OnceLock::new();
+#[cfg(target_os = "android")]
+static ANDROID_ACCESSIBILITY_ACTIONS: OnceLock<Mutex<VecDeque<AndroidAccessibilityAction>>> =
+    OnceLock::new();
+#[cfg(target_os = "android")]
+static ANDROID_EVENT_LOOP_PROXY: OnceLock<Mutex<Option<EventLoopProxy<GuiUserEvent>>>> =
+    OnceLock::new();
+
+#[cfg(target_os = "android")]
+fn android_accessibility_snapshot_cache() -> &'static Mutex<Vec<[String; 10]>> {
+    ANDROID_ACCESSIBILITY_SNAPSHOT.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+#[cfg(target_os = "android")]
+fn android_accessibility_action_queue() -> &'static Mutex<VecDeque<AndroidAccessibilityAction>> {
+    ANDROID_ACCESSIBILITY_ACTIONS.get_or_init(|| Mutex::new(VecDeque::new()))
+}
+
+#[cfg(target_os = "android")]
+fn android_event_loop_proxy() -> &'static Mutex<Option<EventLoopProxy<GuiUserEvent>>> {
+    ANDROID_EVENT_LOOP_PROXY.get_or_init(|| Mutex::new(None))
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn notify_android_accessibility_changed(_window_id: i64) -> Result<(), i32> {
+    let proxy = android_event_loop_proxy()
+        .lock()
+        .map_err(|_| ERROR_INVALID_STATE)?
+        .clone();
+    if let Some(proxy) = proxy {
+        proxy
+            .send_event(GuiUserEvent::AndroidAccessibility)
+            .map_err(|_| ERROR_INVALID_STATE)?;
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "android")]
 pub fn set_android_app(app: AndroidApp) -> Result<(), i32> {
     ANDROID_APP.with(|slot| {
         let mut slot = slot.try_borrow_mut().map_err(|_| ERROR_INVALID_STATE)?;
@@ -328,13 +458,341 @@ pub fn set_android_app(app: AndroidApp) -> Result<(), i32> {
 
 #[cfg(target_os = "android")]
 pub fn clear_android_app() -> Result<(), i32> {
-    ANDROID_APP.with(|slot| {
+    let result = ANDROID_APP.with(|slot| {
         let mut slot = slot.try_borrow_mut().map_err(|_| ERROR_INVALID_STATE)?;
         if slot.take().is_none() {
             return Err(ERROR_INVALID_STATE);
         }
         Ok(())
+    });
+    if result.is_ok() {
+        clear_android_accessibility_snapshot();
+        if let Ok(mut proxy) = android_event_loop_proxy().lock() {
+            *proxy = None;
+        }
+        if let Ok(mut actions) = android_accessibility_action_queue().lock() {
+            actions.clear();
+        }
+    }
+    result
+}
+
+#[cfg(target_os = "android")]
+fn collect_android_accessibility_snapshot(app: &App) -> Result<Vec<[String; 10]>, i32> {
+    let registered = crate::gui_accessibility::for_window(app.accessibility_window_id())
+        .map_err(|_| ERROR_INVALID_STATE)?;
+    let mut nodes = HashMap::new();
+    for (control_id, control) in &app.controls {
+        if *control_id <= 0 || !control.visible {
+            continue;
+        }
+        let semantic = registered
+            .iter()
+            .find(|node| node.control_id == *control_id);
+        let role = semantic
+            .map(|node| node.role)
+            .filter(|role| (0..=21).contains(role))
+            .unwrap_or(if control.text_input { 3 } else { 4 });
+        let name = semantic
+            .map(|node| node.name.clone())
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| control.label.clone());
+        let (x, y, width, height) = semantic.map_or(
+            (control.x, control.y, control.width, control.height),
+            |node| (node.x, node.y, node.width, node.height),
+        );
+        let disabled = semantic.map_or(!control.enabled, |node| node.disabled);
+        let checked = semantic.and_then(|node| node.checked);
+        let selected = semantic.is_some_and(|node| node.selected);
+        let value = if role == 21 {
+            None
+        } else {
+            semantic
+                .and_then(|node| node.value.clone())
+                .or_else(|| control.text_input.then(|| control.value.clone()))
+        };
+        nodes.insert(
+            *control_id,
+            (
+                semantic.map_or(0, |node| node.parent_id),
+                role,
+                name,
+                value,
+                x,
+                y,
+                width,
+                height,
+                disabled,
+                checked,
+                selected,
+            ),
+        );
+    }
+    for node in &registered {
+        if nodes.contains_key(&node.control_id) {
+            continue;
+        }
+        if !(0..=21).contains(&node.role) {
+            continue;
+        }
+        nodes.insert(
+            node.control_id,
+            (
+                node.parent_id,
+                node.role,
+                node.name.clone(),
+                (node.role != 21).then(|| node.value.clone()).flatten(),
+                node.x,
+                node.y,
+                node.width,
+                node.height,
+                node.disabled,
+                node.checked,
+                node.selected,
+            ),
+        );
+    }
+
+    let mut rows = Vec::with_capacity(nodes.len());
+    let mut ids: Vec<_> = nodes.keys().copied().collect();
+    ids.sort_unstable();
+    for id in ids {
+        let (parent_id, role, name, value, x, y, width, height, disabled, checked, selected) =
+            nodes.remove(&id).ok_or(ERROR_INVALID_STATE)?;
+        let flags = i32::from(disabled)
+            | match checked {
+                Some(false) => 2,
+                Some(true) => 4,
+                None => 0,
+            }
+            | (i32::from(selected) << 3)
+            | (i32::from(app.accessibility_focus == Some(id)) << 4);
+        rows.push([
+            id.to_string(),
+            parent_id.to_string(),
+            role.to_string(),
+            name,
+            value.unwrap_or_default(),
+            x.to_string(),
+            y.to_string(),
+            width.to_string(),
+            height.to_string(),
+            flags.to_string(),
+        ]);
+    }
+    Ok(rows)
+}
+
+#[cfg(target_os = "android")]
+fn update_android_accessibility_snapshot(app: &App) -> Result<(), i32> {
+    let snapshot = if app.open {
+        collect_android_accessibility_snapshot(app)?
+    } else {
+        Vec::new()
+    };
+    let mut cached = android_accessibility_snapshot_cache()
+        .lock()
+        .map_err(|_| ERROR_INVALID_STATE)?;
+    if *cached != snapshot {
+        log_android_info(&format!(
+            "Accessibility snapshot updated: {} nodes from {} controls",
+            snapshot.len(),
+            app.controls.len()
+        ));
+        *cached = snapshot;
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "android")]
+fn clear_android_accessibility_snapshot() {
+    if let Ok(mut snapshot) = android_accessibility_snapshot_cache().lock() {
+        snapshot.clear();
+    }
+}
+
+#[cfg(target_os = "android")]
+fn android_accessibility_snapshot() -> Result<Vec<[String; 10]>, i32> {
+    android_accessibility_snapshot_cache()
+        .lock()
+        .map(|snapshot| snapshot.clone())
+        .map_err(|_| ERROR_INVALID_STATE)
+}
+
+#[cfg(target_os = "android")]
+fn queue_android_accessibility_action(
+    node_id: i32,
+    action: i32,
+    value: Option<String>,
+) -> Result<bool, i32> {
+    let snapshot = android_accessibility_snapshot()?;
+    let Some(node) = snapshot
+        .iter()
+        .find(|node| node[0].parse::<i32>().ok() == Some(node_id))
+    else {
+        return Ok(false);
+    };
+    let role = node[2].parse::<i32>().map_err(|_| ERROR_INVALID_STATE)?;
+    let flags = node[9].parse::<i32>().map_err(|_| ERROR_INVALID_STATE)?;
+    if flags & 1 != 0
+        || !match action {
+            1 => matches!(role, 4..=10 | 15..=16),
+            2 => matches!(role, 3..=10 | 15..=16 | 21),
+            3 => role == 3 && value.is_some(),
+            _ => false,
+        }
+    {
+        return Ok(false);
+    }
+
+    let proxy = android_event_loop_proxy()
+        .lock()
+        .map_err(|_| ERROR_INVALID_STATE)?
+        .clone()
+        .ok_or(ERROR_INVALID_STATE)?;
+    android_accessibility_action_queue()
+        .lock()
+        .map_err(|_| ERROR_INVALID_STATE)?
+        .push_back(AndroidAccessibilityAction {
+            node_id,
+            action,
+            value,
+        });
+    if proxy
+        .send_event(GuiUserEvent::AndroidAccessibility)
+        .is_err()
+    {
+        if let Ok(mut actions) = android_accessibility_action_queue().lock() {
+            actions.clear();
+        }
+        return Err(ERROR_INVALID_STATE);
+    }
+    Ok(true)
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_org_noctivue_runtime_NoctivueActivity_nativeNodeData(
+    mut env: EnvUnowned<'_>,
+    _class: JClass<'_>,
+) -> jobjectArray {
+    env.with_env(|env| -> jni::errors::Result<jobjectArray> {
+        let rows = match android_accessibility_snapshot() {
+            Ok(rows) => rows,
+            Err(error) => {
+                eprintln!("Noctivue Android accessibility snapshot failed ({error})");
+                return Ok(std::ptr::null_mut());
+            }
+        };
+        if !ACCESSIBILITY_JNI_DIAGNOSTIC.swap(true, Ordering::Relaxed) {
+            log_android_info(&format!(
+                "Accessibility JNI snapshot returned {} nodes",
+                rows.len()
+            ));
+        }
+        let values = rows.into_iter().flatten().collect::<Vec<_>>();
+        let Ok(length) = i32::try_from(values.len()) else {
+            eprintln!("Noctivue Android accessibility tree exceeds JNI limits");
+            return Ok(std::ptr::null_mut());
+        };
+        let string_class = env.find_class(jni::jni_str!("java/lang/String"))?;
+        let array: JObjectArray<'_> =
+            env.new_object_array(length, string_class, JObject::null())?;
+        for (index, value) in values.iter().enumerate() {
+            let string = JString::from_str(env, value)?;
+            array.set_element(env, index, string)?;
+        }
+        Ok(array.into_raw())
     })
+    .resolve::<jni::errors::ThrowRuntimeExAndDefault>()
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_org_noctivue_runtime_NoctivueActivity_nativePerformAction(
+    mut env: EnvUnowned<'_>,
+    _class: JClass<'_>,
+    node_id: jint,
+    action: jint,
+    value: JString<'_>,
+) -> jboolean {
+    env.with_env(|env| -> jni::errors::Result<jboolean> {
+        let value = if value.is_null() {
+            None
+        } else {
+            Some(value.try_to_string(env)?)
+        };
+        let result = queue_android_accessibility_action(node_id, action, value);
+        match result {
+            Ok(true) => Ok(JNI_TRUE),
+            Ok(false) => Ok(JNI_FALSE),
+            Err(error) => {
+                eprintln!("Noctivue Android accessibility action failed ({error})");
+                Ok(JNI_FALSE)
+            }
+        }
+    })
+    .resolve::<jni::errors::ThrowRuntimeExAndDefault>()
+}
+
+#[cfg(target_os = "android")]
+fn apply_android_accessibility_actions(app: &mut App) {
+    let actions = match android_accessibility_action_queue().lock() {
+        Ok(mut queue) => queue.drain(..).collect::<Vec<_>>(),
+        Err(_) => {
+            app.event_error = Some(ERROR_INVALID_STATE);
+            return;
+        }
+    };
+    for action in actions {
+        let registered =
+            crate::gui_accessibility::get(app.accessibility_window_id(), action.node_id);
+        let control = app.controls.iter().find(|(id, _)| *id == action.node_id);
+        let control_available =
+            control.is_some_and(|(_, control)| control.visible && control.enabled);
+        let control_text_input = control.is_some_and(|(_, control)| control.text_input);
+        let available = control_available || registered.as_ref().is_some_and(|node| !node.disabled);
+        if !available {
+            continue;
+        }
+        let role = registered
+            .as_ref()
+            .map(|node| node.role)
+            .unwrap_or(if control_text_input { 3 } else { 4 });
+        match action.action {
+            1 if matches!(role, 4..=10 | 15..=16) => {
+                enqueue_event(app, NativeEvent::ControlActivated(action.node_id));
+            }
+            2 if matches!(role, 3..=10 | 15..=16 | 21) => {
+                app.accessibility_focus = Some(action.node_id);
+                if control_text_input {
+                    set_focused_control(app, Some(action.node_id));
+                }
+                enqueue_event(app, NativeEvent::ControlFocused(action.node_id));
+                request_redraw(app);
+            }
+            3 if role == 3 => {
+                let Some(value) = action.value else {
+                    continue;
+                };
+                if let Some((_, control)) = app
+                    .controls
+                    .iter_mut()
+                    .find(|(id, control)| *id == action.node_id && control.text_input)
+                {
+                    control.value = value.clone();
+                    control.caret = value.chars().count();
+                    control.composition.clear();
+                    control.composition_cursor = None;
+                    enqueue_event(app, NativeEvent::ControlChanged(action.node_id));
+                    request_redraw(app);
+                } else if registered.as_ref().is_some_and(|node| node.role == 3) {
+                    enqueue_event(app, NativeEvent::ControlValueChanged(action.node_id, value));
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 static TEXT_INPUT_ERROR: AtomicI32 = AtomicI32::new(0);
@@ -971,16 +1429,29 @@ fn handle_pointer_button(app: &mut App, x: i32, y: i32, button: i32, state: Elem
 }
 
 fn pump(state: &mut WindowState, timeout: Option<Duration>) {
-    let WindowState { event_loop, app } = state;
+    let WindowState {
+        event_loop, host, ..
+    } = state;
     let active = crate::gui_animation::noctivue_gui_animation_has_active();
     if active < 0 {
-        app.event_error = Some(ERROR_INVALID_STATE);
+        #[cfg(target_os = "android")]
+        log_android_error("Android animation status query failed");
+        for app in host.apps.values_mut() {
+            if app.open {
+                app.event_error = Some(ERROR_INVALID_STATE);
+            }
+        }
         return;
     }
     let active = active != 0;
-    if active && !app.animation_running {
-        app.animation_running = true;
-        app.last_animation_tick = Instant::now();
+    if active {
+        let now = Instant::now();
+        for app in host.apps.values_mut().filter(|app| app.open) {
+            if !app.animation_running {
+                app.animation_running = true;
+                app.last_animation_tick = now;
+            }
+        }
     }
     let frame_interval = Duration::from_millis(16);
     let timeout = if active {
@@ -988,28 +1459,52 @@ fn pump(state: &mut WindowState, timeout: Option<Duration>) {
     } else {
         timeout
     };
-    let status = event_loop.pump_app_events(timeout, app);
+    let status = event_loop.pump_app_events(timeout, host);
     if let winit::platform::pump_events::PumpStatus::Exit(code) = status {
         if code != 0 {
             record_dispatch_error(code);
         }
-        close_app(app);
+        for app in host.apps.values_mut() {
+            close_app(app);
+        }
     }
-    if active && app.open {
+    if active {
         let now = Instant::now();
-        let elapsed = now.duration_since(app.last_animation_tick).as_secs_f64();
-        app.last_animation_tick = now;
+        let elapsed = host
+            .apps
+            .values_mut()
+            .filter(|app| app.open)
+            .map(|app| {
+                let elapsed = now.duration_since(app.last_animation_tick).as_secs_f64();
+                app.last_animation_tick = now;
+                elapsed
+            })
+            .fold(0.0_f64, f64::max);
         if elapsed > 0.0 {
-            if crate::gui_animation::noctivue_gui_animation_tick_all(elapsed) != 0 {
-                app.event_error = Some(ERROR_INVALID_STATE);
-            } else {
-                enqueue_event(app, NativeEvent::AnimationFrame);
-                let active = crate::gui_animation::noctivue_gui_animation_has_active();
-                if active < 0 {
+            let tick_result = crate::gui_animation::noctivue_gui_animation_tick_all(elapsed);
+            let animation_state = crate::gui_animation::noctivue_gui_animation_has_active();
+            for app in host.apps.values_mut().filter(|app| app.open) {
+                if tick_result != 0 || animation_state < 0 {
                     app.event_error = Some(ERROR_INVALID_STATE);
                 } else {
-                    app.animation_running = active != 0;
+                    enqueue_event(app, NativeEvent::AnimationFrame);
+                    app.animation_running = animation_state != 0;
                 }
+            }
+        }
+        #[cfg(target_os = "android")]
+        for app in host.apps.values_mut().filter(|app| app.open) {
+            if !app.controls.is_empty()
+                && !ACCESSIBILITY_SNAPSHOT_DIAGNOSTIC.swap(true, Ordering::Relaxed)
+            {
+                log_android_info(&format!(
+                    "Native accessibility snapshot source has {} controls",
+                    app.controls.len()
+                ));
+            }
+            if let Err(error) = update_android_accessibility_snapshot(app) {
+                log_android_error(&format!("Accessibility snapshot update failed ({error})"));
+                app.event_error = Some(error);
             }
         }
     }
@@ -1041,8 +1536,12 @@ fn pump_until_frame_or_timeout(state: &mut WindowState, timeout: Duration) {
     #[cfg(target_os = "android")]
     if post_android_frame_callback() {
         let deadline = Instant::now() + timeout;
-        while state.app.events.is_empty()
-            && state.app.open
+        let selected_id = state.host.selected_id;
+        while state
+            .host
+            .apps
+            .get(&selected_id)
+            .is_some_and(|app| app.events.is_empty() && app.open)
             && !CHOREOGRAPHER_FRAME_READY.load(Ordering::Acquire)
         {
             let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
@@ -1060,18 +1559,35 @@ fn pump_until_frame_or_timeout(state: &mut WindowState, timeout: Duration) {
 fn close_app(app: &mut App) {
     if app.open {
         app.open = false;
-        #[cfg(feature = "skia")]
-        SKIA.with(|cell| match cell.try_borrow_mut() {
-            Ok(mut renderer) => {
-                for id in app.fonts.keys() {
-                    renderer.unregister_font(*id);
-                }
-                for id in app.images.keys() {
-                    renderer.unregister_image(*id);
-                }
+        app.surface_dimensions = None;
+        app.redraw_pending = false;
+        #[cfg(not(feature = "skia-gl"))]
+        {
+            app.surface = None;
+        }
+        #[cfg(feature = "skia-gl")]
+        {
+            app.gpu_surface = None;
+        }
+        if app.window_handle_id > 0 {
+            crate::gui_window_registry::close(app.window_handle_id);
+        }
+        #[cfg(target_os = "android")]
+        {
+            clear_android_accessibility_snapshot();
+            if let Ok(mut actions) = android_accessibility_action_queue().lock() {
+                actions.clear();
             }
-            Err(_) => app.event_error = Some(ERROR_INVALID_STATE),
-        });
+        }
+        #[cfg(feature = "skia")]
+        {
+            for id in app.fonts.keys() {
+                app.skia_renderer.unregister_font(*id);
+            }
+            for id in app.images.keys() {
+                app.skia_renderer.unregister_image(*id);
+            }
+        }
         enqueue_event(app, NativeEvent::WindowClosed);
     }
 }
@@ -1267,72 +1783,46 @@ fn materialize_android_asset(path: &str) -> Result<PathBuf, i32> {
     Ok(resolved)
 }
 
-fn open_app(title: &str, width: i64, height: i64) -> Result<WindowState, i32> {
-    if title.is_empty() || !valid_rect(0, 0, width, height) || width > 8192 || height > 8192 {
-        return Err(ERROR_INVALID_PARAMETER);
-    }
-    #[cfg(target_os = "android")]
-    let mut event_loop = {
-        let android_app = ANDROID_APP.with(|slot| {
-            slot.try_borrow()
-                .map_err(|_| ERROR_INVALID_STATE)?
-                .as_ref()
-                .cloned()
-                .ok_or(ERROR_INVALID_STATE)
-        })?;
-        let mut builder = EventLoop::builder();
-        builder.with_android_app(android_app);
-        builder.build().map_err(|_| ERROR_INVALID_STATE)?
-    };
-    #[cfg(all(feature = "a11y", any(target_os = "linux", target_os = "windows")))]
-    let mut event_loop = EventLoop::<GuiUserEvent>::with_user_event()
-        .build()
-        .map_err(|_| ERROR_INVALID_STATE)?;
-    #[cfg(not(any(
-        target_os = "android",
-        all(feature = "a11y", any(target_os = "linux", target_os = "windows"))
-    )))]
-    let mut event_loop = EventLoop::new().map_err(|_| ERROR_INVALID_STATE)?;
-    event_loop.set_control_flow(ControlFlow::Wait);
+fn build_window_bootstrap(
+    event_loop: &EventLoop<GuiUserEvent>,
+    title: &str,
+    width: i64,
+    height: i64,
+) -> WindowBootstrap {
+    let _ = event_loop;
     let attributes: WindowAttributes = Window::default_attributes()
         .with_title(title)
         .with_inner_size(LogicalSize::new(width as f64, height as f64));
     #[cfg(all(feature = "a11y", any(target_os = "linux", target_os = "windows")))]
     let attributes = attributes.with_visible(false);
-    #[cfg(all(feature = "a11y", any(target_os = "linux", target_os = "windows")))]
-    let accesskit_proxy = event_loop.create_proxy();
-    let mut bootstrap = WindowBootstrap {
+    WindowBootstrap {
         attributes,
         window: None,
+        #[cfg(not(feature = "skia-gl"))]
         context: None,
+        #[cfg(not(feature = "skia-gl"))]
         surface: None,
+        #[cfg(feature = "skia-gl")]
+        gpu_surface: None,
         error: None,
         #[cfg(all(feature = "a11y", any(target_os = "linux", target_os = "windows")))]
-        accesskit_proxy,
+        accesskit_proxy: event_loop.create_proxy(),
         #[cfg(all(feature = "a11y", any(target_os = "linux", target_os = "windows")))]
         accesskit_adapter: None,
-    };
-    let startup_deadline = Instant::now() + Duration::from_secs(5);
-    while bootstrap.window.is_none()
-        && bootstrap.error.is_none()
-        && Instant::now() < startup_deadline
-    {
-        if let winit::platform::pump_events::PumpStatus::Exit(code) =
-            event_loop.pump_app_events(Some(Duration::from_millis(100)), &mut bootstrap)
-        {
-            return Err(if code == 0 {
-                ERROR_INVALID_STATE
-            } else {
-                code.abs()
-            });
-        }
     }
+}
+
+fn finish_window_bootstrap(window_handle_id: i64, bootstrap: WindowBootstrap) -> Result<App, i32> {
     if let Some(error) = bootstrap.error {
         return Err(error);
     }
     let window = bootstrap.window.ok_or(ERROR_INVALID_STATE)?;
+    #[cfg(not(feature = "skia-gl"))]
     let context = bootstrap.context.ok_or(ERROR_INVALID_STATE)?;
+    #[cfg(not(feature = "skia-gl"))]
     let surface = bootstrap.surface.ok_or(ERROR_INVALID_STATE)?;
+    #[cfg(feature = "skia-gl")]
+    let gpu_surface = bootstrap.gpu_surface.ok_or(ERROR_INVALID_STATE)?;
     let scale = window.scale_factor();
     let dpi = dpi_from_scale(scale);
     let size = window.inner_size();
@@ -1347,10 +1837,16 @@ fn open_app(title: &str, width: i64, height: i64) -> Result<WindowState, i32> {
     let mut fonts = HashMap::new();
     fonts.insert(1, default);
     let mut app = App {
+        window_handle_id,
         window,
+        #[cfg(not(feature = "skia-gl"))]
         _context: context,
+        #[cfg(not(feature = "skia-gl"))]
         surface: Some(surface),
+        #[cfg(feature = "skia-gl")]
+        gpu_surface: Some(gpu_surface),
         surface_dimensions: None,
+        #[cfg(not(feature = "skia-gl"))]
         backing_pixels: Vec::new(),
         background: Color(0, 0, 0),
         commands: Vec::new(),
@@ -1379,14 +1875,138 @@ fn open_app(title: &str, width: i64, height: i64) -> Result<WindowState, i32> {
         redraw_region: None,
         default_font: 1,
         pressed_control: None,
+        #[cfg(any(feature = "a11y", target_os = "android"))]
+        accessibility_focus: None,
+        #[cfg(feature = "skia")]
+        skia_renderer: crate::skia_backend::SkiaRenderer::new(),
         #[cfg(all(feature = "a11y", any(target_os = "linux", target_os = "windows")))]
         accesskit_adapter: bootstrap.accesskit_adapter,
-        #[cfg(all(feature = "a11y", any(target_os = "linux", target_os = "windows")))]
-        accessibility_focus: None,
     };
     request_redraw(&mut app);
     enqueue_event(&mut app, NativeEvent::WindowOpened);
-    Ok(WindowState { event_loop, app })
+    Ok(app)
+}
+
+fn open_app(
+    window_handle_id: i64,
+    title: &str,
+    width: i64,
+    height: i64,
+) -> Result<WindowState, i32> {
+    if title.is_empty() || !valid_rect(0, 0, width, height) || width > 8192 || height > 8192 {
+        return Err(ERROR_INVALID_PARAMETER);
+    }
+    #[cfg(target_os = "android")]
+    let mut event_loop = {
+        let android_app = ANDROID_APP.with(|slot| {
+            slot.try_borrow()
+                .map_err(|_| ERROR_INVALID_STATE)?
+                .as_ref()
+                .cloned()
+                .ok_or(ERROR_INVALID_STATE)
+        })?;
+        let mut builder = EventLoop::<GuiUserEvent>::with_user_event();
+        builder.with_android_app(android_app);
+        builder.build().map_err(|error| {
+            let message = format!("Noctivue Android event-loop creation failed: {error}");
+            log_android_error(&message);
+            eprintln!("{message}");
+            ERROR_INVALID_STATE
+        })?
+    };
+    #[cfg(not(target_os = "android"))]
+    let mut event_loop = EventLoop::<GuiUserEvent>::with_user_event()
+        .build()
+        .map_err(|_| ERROR_INVALID_STATE)?;
+    let proxy = event_loop.create_proxy();
+    #[cfg(target_os = "android")]
+    {
+        *android_event_loop_proxy()
+            .lock()
+            .map_err(|_| ERROR_INVALID_STATE)? = Some(proxy.clone());
+    }
+    event_loop.set_control_flow(ControlFlow::Wait);
+    let mut bootstrap = build_window_bootstrap(&event_loop, title, width, height);
+    let startup_deadline = Instant::now() + Duration::from_secs(5);
+    while bootstrap.window.is_none()
+        && bootstrap.error.is_none()
+        && Instant::now() < startup_deadline
+    {
+        if let winit::platform::pump_events::PumpStatus::Exit(code) =
+            event_loop.pump_app_events(Some(Duration::from_millis(100)), &mut bootstrap)
+        {
+            return Err(if code == 0 {
+                ERROR_INVALID_STATE
+            } else {
+                code.abs()
+            });
+        }
+    }
+    let app = finish_window_bootstrap(window_handle_id, bootstrap)?;
+    let window_id = app.window.id();
+    let apps = HashMap::from([(window_handle_id, app)]);
+    let window_handles = HashMap::from([(window_id, window_handle_id)]);
+    Ok(WindowState {
+        event_loop,
+        proxy,
+        host: WindowHost {
+            apps,
+            window_handles,
+            selected_id: window_handle_id,
+            pending_window: None,
+        },
+    })
+}
+
+fn create_window_on_host(
+    state: &mut WindowState,
+    window_handle_id: i64,
+    title: &str,
+    width: i64,
+    height: i64,
+) -> Result<(), i32> {
+    if state.host.apps.contains_key(&window_handle_id) || state.host.pending_window.is_some() {
+        return Err(ERROR_ALREADY_EXISTS);
+    }
+
+    state.host.pending_window = Some(build_window_bootstrap(
+        &state.event_loop,
+        title,
+        width,
+        height,
+    ));
+    if state.proxy.send_event(GuiUserEvent::CreateWindow).is_err() {
+        state.host.pending_window = None;
+        return Err(ERROR_INVALID_STATE);
+    }
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while state
+        .host
+        .pending_window
+        .as_ref()
+        .is_some_and(|bootstrap| bootstrap.window.is_none() && bootstrap.error.is_none())
+        && Instant::now() < deadline
+    {
+        pump(state, Some(Duration::from_millis(100)));
+    }
+    let bootstrap = state
+        .host
+        .pending_window
+        .take()
+        .ok_or(ERROR_INVALID_STATE)?;
+    if bootstrap.window.is_none() && bootstrap.error.is_none() {
+        return Err(ERROR_TIMEOUT);
+    }
+    let app = finish_window_bootstrap(window_handle_id, bootstrap)?;
+    let native_id = app.window.id();
+    state
+        .host
+        .window_handles
+        .insert(native_id, window_handle_id);
+    state.host.apps.insert(window_handle_id, app);
+    state.host.selected_id = window_handle_id;
+    Ok(())
 }
 
 impl winit::application::ApplicationHandler<GuiUserEvent> for WindowBootstrap {
@@ -1396,12 +2016,17 @@ impl winit::application::ApplicationHandler<GuiUserEvent> for WindowBootstrap {
         }
         let window = match event_loop.create_window(self.attributes.clone()) {
             Ok(window) => Arc::new(window),
-            Err(_) => {
+            Err(error) => {
+                let message = format!("Noctivue native window creation failed: {error}");
+                #[cfg(target_os = "android")]
+                log_android_error(&message);
+                eprintln!("{message}");
                 self.error = Some(ERROR_INVALID_STATE);
                 return;
             }
         };
         window.set_ime_allowed(false);
+        #[cfg(not(feature = "skia-gl"))]
         let context = match Context::new(window.clone()) {
             Ok(context) => context,
             Err(_) => {
@@ -1409,10 +2034,23 @@ impl winit::application::ApplicationHandler<GuiUserEvent> for WindowBootstrap {
                 return;
             }
         };
+        #[cfg(not(feature = "skia-gl"))]
         let surface = match Surface::new(&context, window.clone()) {
             Ok(surface) => surface,
             Err(_) => {
                 self.error = Some(ERROR_INVALID_STATE);
+                return;
+            }
+        };
+        #[cfg(feature = "skia-gl")]
+        let gpu_surface = match crate::skia_gl::GpuSurface::from_winit_window(&window) {
+            Ok(surface) => surface,
+            Err(error) => {
+                let message = format!("Noctivue GPU initialization failed: {error}");
+                #[cfg(target_os = "android")]
+                log_android_error(&message);
+                eprintln!("{message}");
+                self.error = Some(ERROR_NOT_SUPPORTED);
                 return;
             }
         };
@@ -1426,8 +2064,15 @@ impl winit::application::ApplicationHandler<GuiUserEvent> for WindowBootstrap {
             window.set_visible(true);
         }
         self.window = Some(window);
-        self.context = Some(context);
-        self.surface = Some(surface);
+        #[cfg(not(feature = "skia-gl"))]
+        {
+            self.context = Some(context);
+            self.surface = Some(surface);
+        }
+        #[cfg(feature = "skia-gl")]
+        {
+            self.gpu_surface = Some(gpu_surface);
+        }
     }
 
     fn window_event(
@@ -1576,14 +2221,17 @@ fn rasterize(app: &mut App) -> Result<(), i32> {
     if size.width == 0 || size.height == 0 {
         return Ok(());
     }
+    #[cfg(not(feature = "skia-gl"))]
     let Some(width) = NonZeroU32::new(size.width) else {
         return Err(ERROR_INVALID_PARAMETER);
     };
+    #[cfg(not(feature = "skia-gl"))]
     let Some(height) = NonZeroU32::new(size.height) else {
         return Err(ERROR_INVALID_PARAMETER);
     };
     let dimensions_changed = app.surface_dimensions != Some((size.width, size.height));
     if dimensions_changed {
+        #[cfg(not(feature = "skia-gl"))]
         app.surface
             .as_mut()
             .ok_or(ERROR_INVALID_STATE)?
@@ -1593,7 +2241,9 @@ fn rasterize(app: &mut App) -> Result<(), i32> {
     }
     let scale = app.window.scale_factor();
     let render_offset = crate::gui_render_offset::current();
+    #[cfg(not(feature = "skia-gl"))]
     let pixel_width = size.width as usize;
+    #[cfg(not(feature = "skia-gl"))]
     let pixel_height = size.height as usize;
     let redraw_region = if dimensions_changed {
         None
@@ -1611,6 +2261,7 @@ fn rasterize(app: &mut App) -> Result<(), i32> {
     #[cfg(not(feature = "skia"))]
     let packed =
         (u32::from(background.0) << 16) | (u32::from(background.1) << 8) | u32::from(background.2);
+    #[cfg(not(feature = "skia-gl"))]
     if dimensions_changed {
         app.backing_pixels.resize(pixel_width * pixel_height, 0);
     }
@@ -1623,6 +2274,8 @@ fn rasterize(app: &mut App) -> Result<(), i32> {
         Some(redraw_bounds),
         (render_offset.x, render_offset.y),
     )?;
+    #[cfg(feature = "skia-gl")]
+    return Ok(());
 
     #[cfg(not(feature = "skia"))]
     {
@@ -1814,11 +2467,14 @@ fn rasterize(app: &mut App) -> Result<(), i32> {
             }
         }
     }
-    let pixels = &app.backing_pixels;
-    let surface = app.surface.as_mut().ok_or(ERROR_INVALID_STATE)?;
-    let mut buffer = surface.buffer_mut().map_err(|_| ERROR_IO)?;
-    buffer.copy_from_slice(pixels.as_slice());
-    buffer.present().map_err(|_| ERROR_IO)
+    #[cfg(not(feature = "skia-gl"))]
+    {
+        let pixels = &app.backing_pixels;
+        let surface = app.surface.as_mut().ok_or(ERROR_INVALID_STATE)?;
+        let mut buffer = surface.buffer_mut().map_err(|_| ERROR_IO)?;
+        buffer.copy_from_slice(pixels.as_slice());
+        buffer.present().map_err(|_| ERROR_IO)
+    }
 }
 
 #[cfg(feature = "skia")]
@@ -1832,179 +2488,216 @@ fn render_skia(
 ) -> Result<(), i32> {
     use crate::skia_backend::Op;
 
-    SKIA.with(|cell| {
-        let mut renderer = cell.try_borrow_mut().map_err(|_| ERROR_INVALID_STATE)?;
-        for (id, font) in &app.fonts {
-            if !renderer.has_font(*id) {
-                renderer
-                    .register_font(
-                        *id,
-                        &font.skia_data,
-                        font.skia_collection_index,
-                        font.size,
-                        font.skia_weight,
-                        font.skia_italic,
-                    )
-                    .map_err(|_| ERROR_INVALID_STATE)?;
-            }
+    #[cfg(feature = "skia-gl")]
+    let _ = dirty;
+    let renderer = &mut app.skia_renderer;
+    for (id, font) in &app.fonts {
+        if !renderer.has_font(*id) {
+            renderer
+                .register_font(
+                    *id,
+                    &font.skia_data,
+                    font.skia_collection_index,
+                    font.size,
+                    font.skia_weight,
+                    font.skia_italic,
+                )
+                .map_err(|_| ERROR_INVALID_STATE)?;
         }
-        for (id, image) in &app.images {
-            if !renderer.has_image(*id)
-                && !renderer.register_image_rgba(*id, image.width(), image.height(), image.as_raw())
-            {
-                return Err(ERROR_INVALID_STATE);
-            }
+    }
+    for (id, image) in &app.images {
+        if !renderer.has_image(*id)
+            && !renderer.register_image_rgba(*id, image.width(), image.height(), image.as_raw())
+        {
+            return Err(ERROR_INVALID_STATE);
         }
+    }
 
-        let mut ops = Vec::with_capacity(app.commands.len() + app.controls.len() * 6 + 1);
-        for command in &app.commands {
-            match command {
-                DrawCommand::PushClip(x, y, width, height) => {
-                    ops.push(Op::PushClip((*x, *y, *width, *height)));
-                }
-                DrawCommand::PopClip => ops.push(Op::PopClip),
-                DrawCommand::FillRect(x, y, width, height, color) => {
-                    ops.push(Op::FillRect(
-                        (*x, *y, *width, *height),
-                        [color.0, color.1, color.2],
-                    ));
-                }
-                DrawCommand::Image(x, y, width, height, id) => {
-                    ops.push(Op::Image((*x, *y, *width, *height), *id));
-                }
-                DrawCommand::RoundRect(x, y, width, height, radius, color) => {
-                    ops.push(Op::RoundRect {
-                        rect: (*x, *y, *width, *height),
-                        radius: *radius as f32,
-                        color: *color,
-                    });
-                }
-                DrawCommand::Stroke(x, y, width, height, radius, stroke, color) => {
-                    ops.push(Op::Stroke {
-                        rect: (*x, *y, *width, *height),
-                        radius: *radius as f32,
-                        width: *stroke as f32,
-                        color: *color,
-                    });
-                }
-                DrawCommand::Gradient(x, y, width, height, from, to, vertical, radius) => {
-                    ops.push(Op::Gradient {
-                        rect: (*x, *y, *width, *height),
-                        from: *from,
-                        to: *to,
-                        vertical: *vertical,
-                        radius: *radius as f32,
-                    });
-                }
-                DrawCommand::Shadow(x, y, width, height, radius, blur, dx, dy, color) => {
-                    ops.push(Op::Shadow {
-                        rect: (*x, *y, *width, *height),
-                        radius: *radius as f32,
-                        blur: *blur as f32,
-                        dx: *dx as f32,
-                        dy: *dy as f32,
-                        color: *color,
-                    });
-                }
-                DrawCommand::Path(x, y, path, color, stroke) => ops.push(Op::Path {
-                    x: *x,
-                    y: *y,
-                    svg: path,
+    let mut ops = Vec::with_capacity(app.commands.len() + app.controls.len() * 6 + 1);
+    for command in &app.commands {
+        match command {
+            DrawCommand::PushClip(x, y, width, height) => {
+                ops.push(Op::PushClip((*x, *y, *width, *height)));
+            }
+            DrawCommand::PopClip => ops.push(Op::PopClip),
+            DrawCommand::FillRect(x, y, width, height, color) => {
+                ops.push(Op::FillRect(
+                    (*x, *y, *width, *height),
+                    [color.0, color.1, color.2],
+                ));
+            }
+            DrawCommand::Image(x, y, width, height, id) => {
+                ops.push(Op::Image((*x, *y, *width, *height), *id));
+            }
+            DrawCommand::RoundRect(x, y, width, height, radius, color) => {
+                ops.push(Op::RoundRect {
+                    rect: (*x, *y, *width, *height),
+                    radius: *radius as f32,
                     color: *color,
-                    stroke_width: *stroke as f32,
-                }),
-                DrawCommand::BackdropBlur(x, y, width, height, radius, sigma) => {
-                    ops.push(Op::BackdropBlur {
-                        rect: (*x, *y, *width, *height),
-                        radius: *radius as f32,
-                        sigma: *sigma as f32,
-                    });
-                }
-                DrawCommand::Text(x, y, text, color, font_id) => {
-                    ops.push(Op::Text {
-                        x: *x,
-                        baseline: *y,
-                        text,
-                        color: [color.0, color.1, color.2],
-                        font: font_id.unwrap_or(app.default_font),
-                    });
-                }
+                });
+            }
+            DrawCommand::Stroke(x, y, width, height, radius, stroke, color) => {
+                ops.push(Op::Stroke {
+                    rect: (*x, *y, *width, *height),
+                    radius: *radius as f32,
+                    width: *stroke as f32,
+                    color: *color,
+                });
+            }
+            DrawCommand::Gradient(x, y, width, height, from, to, vertical, radius) => {
+                ops.push(Op::Gradient {
+                    rect: (*x, *y, *width, *height),
+                    from: *from,
+                    to: *to,
+                    vertical: *vertical,
+                    radius: *radius as f32,
+                });
+            }
+            DrawCommand::Shadow(x, y, width, height, radius, blur, dx, dy, color) => {
+                ops.push(Op::Shadow {
+                    rect: (*x, *y, *width, *height),
+                    radius: *radius as f32,
+                    blur: *blur as f32,
+                    dx: *dx as f32,
+                    dy: *dy as f32,
+                    color: *color,
+                });
+            }
+            DrawCommand::Path(x, y, path, color, stroke) => ops.push(Op::Path {
+                x: *x,
+                y: *y,
+                svg: path,
+                color: *color,
+                stroke_width: *stroke as f32,
+            }),
+            DrawCommand::BackdropBlur(x, y, width, height, radius, sigma) => {
+                ops.push(Op::BackdropBlur {
+                    rect: (*x, *y, *width, *height),
+                    radius: *radius as f32,
+                    sigma: *sigma as f32,
+                });
+            }
+            DrawCommand::Text(x, y, text, color, font_id) => {
+                ops.push(Op::Text {
+                    x: *x,
+                    baseline: *y,
+                    text,
+                    color: [color.0, color.1, color.2],
+                    font: font_id.unwrap_or(app.default_font),
+                });
             }
         }
+    }
 
-        let labels: Vec<String> = app
-            .controls
-            .iter()
-            .map(|(_, control)| {
-                if control.text_input {
-                    displayed_text(control)
-                } else {
-                    control.label.clone()
-                }
-            })
-            .collect();
-        let viewport = (0, 0, app.logical_width as i64, app.logical_height as i64);
-        ops.insert(0, Op::PushClip(viewport));
-        for ((control_id, control), text) in app.controls.iter().zip(&labels) {
-            if !control.visible {
-                continue;
-            }
-            let bounds = (control.x, control.y, control.width, control.height);
-            ops.push(Op::PushClip(bounds));
-            let fill = if control.enabled {
-                [48, 52, 60]
+    let labels: Vec<String> = app
+        .controls
+        .iter()
+        .map(|(_, control)| {
+            if control.text_input {
+                displayed_text(control)
             } else {
-                [36, 38, 42]
-            };
+                control.label.clone()
+            }
+        })
+        .collect();
+    let viewport = (0, 0, app.logical_width as i64, app.logical_height as i64);
+    ops.insert(0, Op::PushClip(viewport));
+    for ((control_id, control), text) in app.controls.iter().zip(&labels) {
+        if !control.visible {
+            continue;
+        }
+        let bounds = (control.x, control.y, control.width, control.height);
+        ops.push(Op::PushClip(bounds));
+        let [red, green, blue, alpha] = control.background;
+        let fill = if control.enabled {
+            [red, green, blue]
+        } else {
+            [36, 38, 42]
+        };
+        if control.corner_radius > 0 || (control.enabled && alpha < 255) {
+            ops.push(Op::RoundRect {
+                rect: bounds,
+                radius: control.corner_radius as f32,
+                color: [red, green, blue, if control.enabled { alpha } else { 255 }],
+            });
+        } else {
             ops.push(Op::FillRect(bounds, fill));
             ops.push(Op::FillRect(
                 (control.x, control.y, control.width, 1),
                 [100, 110, 125],
             ));
-            if let Some(font) = app.fonts.get(&app.default_font) {
-                let baseline = control
-                    .y
-                    .saturating_add(((control.height + font.size as i64) / 2).min(control.height));
-                ops.push(Op::Text {
-                    x: control.x.saturating_add(6),
-                    baseline,
-                    text,
-                    color: [235, 238, 242],
-                    font: app.default_font,
-                });
-                if control.text_input
-                    && app.focused_control == Some(*control_id)
-                    && (control.composition.is_empty() || control.composition_cursor.is_some())
-                {
-                    if !control.composition.is_empty() {
-                        let composition_width =
-                            (text_advance_pixels(font, &control.composition, scale) / scale)
-                                .ceil()
-                                .max(1.0) as i64;
-                        ops.push(Op::FillRect(
-                            (
-                                text_caret_x(control, font, scale),
-                                baseline.saturating_add(2),
-                                composition_width,
-                                1,
-                            ),
-                            [235, 238, 242],
-                        ));
-                    }
-                    let caret_height = control.height.saturating_sub(6).max(1);
-                    let caret_y = control
-                        .y
-                        .saturating_add((control.height - caret_height) / 2);
+        }
+        if let Some(font) = app.fonts.get(&app.default_font) {
+            let baseline = control
+                .y
+                .saturating_add(((control.height + font.size as i64) / 2).min(control.height));
+            let text_x = if control.corner_radius > 0 {
+                let text_width = text_advance_pixels(font, text, scale) / scale;
+                control.x + (((control.width as f64 - text_width) / 2.0).floor() as i64).max(0)
+            } else {
+                control.x.saturating_add(6)
+            };
+            ops.push(Op::Text {
+                x: text_x,
+                baseline,
+                text,
+                color: [235, 238, 242],
+                font: app.default_font,
+            });
+            if control.text_input
+                && app.focused_control == Some(*control_id)
+                && (control.composition.is_empty() || control.composition_cursor.is_some())
+            {
+                if !control.composition.is_empty() {
+                    let composition_width = (text_advance_pixels(font, &control.composition, scale)
+                        / scale)
+                        .ceil()
+                        .max(1.0) as i64;
                     ops.push(Op::FillRect(
-                        (text_caret_x(control, font, scale), caret_y, 1, caret_height),
+                        (
+                            text_caret_x(control, font, scale),
+                            baseline.saturating_add(2),
+                            composition_width,
+                            1,
+                        ),
                         [235, 238, 242],
                     ));
                 }
+                let caret_height = control.height.saturating_sub(6).max(1);
+                let caret_y = control
+                    .y
+                    .saturating_add((control.height - caret_height) / 2);
+                ops.push(Op::FillRect(
+                    (text_caret_x(control, font, scale), caret_y, 1, caret_height),
+                    [235, 238, 242],
+                ));
             }
-            ops.push(Op::PopClip);
         }
         ops.push(Op::PopClip);
+    }
+    ops.push(Op::PopClip);
 
+    #[cfg(feature = "skia-gl")]
+    {
+        app.gpu_surface
+            .as_mut()
+            .ok_or(ERROR_INVALID_STATE)?
+            .render(
+                renderer,
+                &ops,
+                width,
+                height,
+                scale,
+                [app.background.0, app.background.1, app.background.2],
+                offset,
+            )
+            .map_err(|error| {
+                eprintln!("Noctivue GPU rendering failed: {error}");
+                ERROR_NOT_SUPPORTED
+            })
+    }
+    #[cfg(not(feature = "skia-gl"))]
+    {
         renderer
             .render_raster_with_offset(
                 width,
@@ -2019,7 +2712,7 @@ fn render_skia(
         renderer
             .read_xrgb(&mut app.backing_pixels)
             .map_err(|_| ERROR_INVALID_STATE)
-    })
+    }
 }
 
 #[cfg(any(not(feature = "skia"), test))]
@@ -2156,7 +2849,8 @@ fn accesskit_tree_update(app: &App) -> Result<accesskit::TreeUpdate, i32> {
         })
     }
 
-    let registered = crate::gui_accessibility::for_window(1).map_err(|_| ERROR_INVALID_STATE)?;
+    let registered = crate::gui_accessibility::for_window(app.accessibility_window_id())
+        .map_err(|_| ERROR_INVALID_STATE)?;
     let root_bounds = (
         0.0,
         0.0,
@@ -2203,7 +2897,9 @@ fn accesskit_tree_update(app: &App) -> Result<accesskit::TreeUpdate, i32> {
                 id: *id as u64 + 1,
                 role,
                 name,
-                value: None,
+                value: semantic
+                    .filter(|node| node.role != 21)
+                    .and_then(|node| node.value.clone()),
                 bounds: Some(bounds),
                 disabled: semantic
                     .map_or(!control.enabled, |node| node.disabled || !control.enabled),
@@ -2230,7 +2926,11 @@ fn accesskit_tree_update(app: &App) -> Result<accesskit::TreeUpdate, i32> {
                 id: node.control_id as u64 + 1,
                 role,
                 name: node.name.clone(),
-                value: None,
+                value: if node.role == 21 {
+                    None
+                } else {
+                    node.value.clone()
+                },
                 bounds: Some((
                     node.x as f64,
                     node.y as f64,
@@ -2293,7 +2993,7 @@ fn update_accesskit(app: &mut App) {
 
 impl winit::application::ApplicationHandler<GuiUserEvent> for App {
     fn resumed(&mut self, _event_loop: &winit::event_loop::ActiveEventLoop) {
-        #[cfg(target_os = "android")]
+        #[cfg(all(target_os = "android", not(feature = "skia-gl")))]
         {
             match Surface::new(&self._context, self.window.clone()) {
                 Ok(surface) => {
@@ -2304,12 +3004,33 @@ impl winit::application::ApplicationHandler<GuiUserEvent> for App {
                 Err(_) => self.event_error = Some(ERROR_IO),
             }
         }
+        #[cfg(all(target_os = "android", feature = "skia-gl"))]
+        {
+            if self.gpu_surface.is_none() {
+                match crate::skia_gl::GpuSurface::from_winit_window(&self.window) {
+                    Ok(surface) => self.gpu_surface = Some(surface),
+                    Err(error) => {
+                        eprintln!("Noctivue GPU resume failed: {error}");
+                        self.event_error = Some(ERROR_NOT_SUPPORTED);
+                        return;
+                    }
+                }
+            }
+            self.surface_dimensions = None;
+            request_redraw(self);
+        }
     }
 
     fn suspended(&mut self, _event_loop: &winit::event_loop::ActiveEventLoop) {
-        #[cfg(target_os = "android")]
+        #[cfg(all(target_os = "android", not(feature = "skia-gl")))]
         {
             self.surface = None;
+            self.surface_dimensions = None;
+            self.redraw_pending = false;
+        }
+        #[cfg(all(target_os = "android", feature = "skia-gl"))]
+        {
+            self.gpu_surface = None;
             self.surface_dimensions = None;
             self.redraw_pending = false;
         }
@@ -2330,6 +3051,8 @@ impl winit::application::ApplicationHandler<GuiUserEvent> for App {
         }
         if matches!(event, WindowEvent::RedrawRequested) {
             if let Err(error) = rasterize(self) {
+                #[cfg(target_os = "android")]
+                log_android_error(&format!("Noctivue GPU rendering failed ({error})"));
                 self.event_error = Some(error);
             }
             self.redraw_pending = false;
@@ -2356,13 +3079,29 @@ impl winit::application::ApplicationHandler<GuiUserEvent> for App {
         }
     }
 
+    #[cfg(target_os = "android")]
+    fn user_event(
+        &mut self,
+        _event_loop: &winit::event_loop::ActiveEventLoop,
+        event: GuiUserEvent,
+    ) {
+        if matches!(event, GuiUserEvent::AndroidAccessibility) {
+            apply_android_accessibility_actions(self);
+            if let Err(error) = update_android_accessibility_snapshot(self) {
+                self.event_error = Some(error);
+            }
+        }
+    }
+
     #[cfg(all(feature = "a11y", any(target_os = "linux", target_os = "windows")))]
     fn user_event(
         &mut self,
         _event_loop: &winit::event_loop::ActiveEventLoop,
         event: GuiUserEvent,
     ) {
-        let GuiUserEvent::AccessKit(event) = event;
+        let GuiUserEvent::AccessKit(event) = event else {
+            return;
+        };
         if event.window_id != self.window.id() {
             return;
         }
@@ -2379,7 +3118,8 @@ impl winit::application::ApplicationHandler<GuiUserEvent> for App {
                 let control_available =
                     control.is_some_and(|(_, control)| control.enabled && control.visible);
                 let control_is_text_input = control.is_some_and(|(_, control)| control.text_input);
-                let registered = crate::gui_accessibility::get(1, control_id);
+                let registered =
+                    crate::gui_accessibility::get(self.accessibility_window_id(), control_id);
                 let registered_available = registered.as_ref().is_some_and(|node| {
                     !node.disabled && matches!(node.role, 3..=10 | 15..=16 | 21)
                 });
@@ -2393,6 +3133,7 @@ impl winit::application::ApplicationHandler<GuiUserEvent> for App {
                         if control_is_text_input {
                             set_focused_control(self, Some(control_id));
                         }
+                        enqueue_event(self, NativeEvent::ControlFocused(control_id));
                     }
                 } else if request.action == accesskit::Action::SetValue {
                     if let Some(accesskit::ActionData::Value(value)) = request.data {
@@ -2410,12 +3151,96 @@ impl winit::application::ApplicationHandler<GuiUserEvent> for App {
                             control.composition_cursor = None;
                             enqueue_event(self, NativeEvent::ControlChanged(control_id));
                             request_redraw(self);
+                        } else if registered
+                            .as_ref()
+                            .is_some_and(|node| node.role == 3 && !node.disabled)
+                        {
+                            enqueue_event(
+                                self,
+                                NativeEvent::ControlValueChanged(control_id, value.to_string()),
+                            );
                         }
                     }
                 }
                 update_accesskit(self);
             }
             accesskit_winit::WindowEvent::AccessibilityDeactivated => {}
+        }
+    }
+}
+
+impl winit::application::ApplicationHandler<GuiUserEvent> for WindowHost {
+    fn resumed(&mut self, event_loop: &winit::event_loop::ActiveEventLoop) {
+        for app in self.apps.values_mut().filter(|app| app.open) {
+            app.resumed(event_loop);
+        }
+        if let Some(bootstrap) = &mut self.pending_window {
+            if bootstrap.window.is_none() && bootstrap.error.is_none() {
+                bootstrap.resumed(event_loop);
+            }
+        }
+    }
+
+    fn suspended(&mut self, event_loop: &winit::event_loop::ActiveEventLoop) {
+        for app in self.apps.values_mut().filter(|app| app.open) {
+            app.suspended(event_loop);
+        }
+    }
+
+    fn window_event(
+        &mut self,
+        event_loop: &winit::event_loop::ActiveEventLoop,
+        window_id: WindowId,
+        event: WindowEvent,
+    ) {
+        if let Some(handle_id) = self.window_handles.get(&window_id).copied() {
+            if let Some(app) = self.apps.get_mut(&handle_id) {
+                let destroyed = matches!(&event, WindowEvent::Destroyed);
+                app.window_event(event_loop, window_id, event);
+                if !app.open && !destroyed {
+                    app.window.set_visible(false);
+                }
+            }
+        } else if let Some(bootstrap) = &mut self.pending_window {
+            if bootstrap
+                .window
+                .as_ref()
+                .is_some_and(|window| window.id() == window_id)
+            {
+                bootstrap.window_event(event_loop, window_id, event);
+            }
+        }
+    }
+
+    fn user_event(&mut self, event_loop: &winit::event_loop::ActiveEventLoop, event: GuiUserEvent) {
+        match event {
+            GuiUserEvent::CreateWindow => {
+                if let Some(bootstrap) = &mut self.pending_window {
+                    if bootstrap.window.is_none() && bootstrap.error.is_none() {
+                        bootstrap.resumed(event_loop);
+                    }
+                }
+            }
+            #[cfg(target_os = "android")]
+            GuiUserEvent::AndroidAccessibility => {
+                if let Some(app) = self.apps.get_mut(&self.selected_id) {
+                    app.user_event(event_loop, GuiUserEvent::AndroidAccessibility);
+                }
+            }
+            #[cfg(all(feature = "a11y", any(target_os = "linux", target_os = "windows")))]
+            GuiUserEvent::AccessKit(event) => {
+                if let Some(handle_id) = self.window_handles.get(&event.window_id).copied() {
+                    if let Some(app) = self.apps.get_mut(&handle_id) {
+                        app.user_event(event_loop, GuiUserEvent::AccessKit(event));
+                    }
+                }
+            }
+        }
+    }
+
+    fn exiting(&mut self, _event_loop: &winit::event_loop::ActiveEventLoop) {
+        for app in self.apps.values_mut() {
+            close_app(app);
         }
     }
 }
@@ -2434,9 +3259,15 @@ fn with_app<R>(f: impl FnOnce(&mut App) -> Result<R, i32>) -> Result<R, i32> {
     WINDOW.with(|window| {
         let mut window = window.try_borrow_mut().map_err(|_| ERROR_INVALID_STATE)?;
         let state = window.as_mut().ok_or(ERROR_INVALID_STATE)?;
-        let result = f(&mut state.app)?;
+        let selected_id = state.host.selected_id;
+        let app = state
+            .host
+            .apps
+            .get_mut(&selected_id)
+            .ok_or(ERROR_INVALID_STATE)?;
+        let result = f(app)?;
         #[cfg(all(feature = "a11y", any(target_os = "linux", target_os = "windows")))]
-        update_accesskit(&mut state.app);
+        update_accesskit(app);
         Ok(result)
     })
 }
@@ -2464,16 +3295,151 @@ pub unsafe extern "C" fn noctivue_gui_window_open(
             Ok(window) => window,
             Err(_) => return -ERROR_INVALID_STATE,
         };
-        if window.is_some() {
-            return -ERROR_ALREADY_EXISTS;
+        if let Some(state) = window.as_mut() {
+            if !state.host.apps.is_empty() {
+                return -ERROR_ALREADY_EXISTS;
+            }
+            return create_window_on_host(state, 0, &title, width, height)
+                .map_or_else(|error| -error, |_| 0);
         }
-        match open_app(&title, width, height) {
+        match open_app(0, &title, width, height) {
             Ok(state) => {
                 *window = Some(state);
+                #[cfg(target_os = "android")]
+                log_android_info("Noctivue GUI window opened");
                 0
             }
-            Err(error) => -error,
+            Err(error) => {
+                let message = format!("Noctivue GUI window open failed ({error})");
+                #[cfg(target_os = "android")]
+                log_android_error(&message);
+                eprintln!("{message}");
+                -error
+            }
         }
+    })
+}
+
+pub(crate) fn open_window_for_id(
+    window_handle_id: i64,
+    title: &str,
+    width: i64,
+    height: i64,
+) -> Result<(), i32> {
+    if window_handle_id <= 0
+        || title.is_empty()
+        || !valid_rect(0, 0, width, height)
+        || width > 8192
+        || height > 8192
+    {
+        return Err(ERROR_INVALID_PARAMETER);
+    }
+
+    WINDOW.with(|window| {
+        let mut window = window.try_borrow_mut().map_err(|_| ERROR_INVALID_STATE)?;
+        if window.is_none() {
+            *window = Some(open_app(window_handle_id, title, width, height)?);
+            return Ok(());
+        }
+
+        let state = window.as_mut().ok_or(ERROR_INVALID_STATE)?;
+        if state.host.apps.contains_key(&window_handle_id) {
+            return Err(ERROR_ALREADY_EXISTS);
+        }
+        #[cfg(target_os = "android")]
+        if !state.host.apps.is_empty() {
+            return Err(ERROR_NOT_SUPPORTED);
+        }
+
+        create_window_on_host(state, window_handle_id, title, width, height)
+    })
+}
+
+pub(crate) fn select_window_for_id(window_handle_id: i64) -> Result<bool, i32> {
+    WINDOW.with(|window| {
+        let mut window = window.try_borrow_mut().map_err(|_| ERROR_INVALID_STATE)?;
+        let Some(state) = window.as_mut() else {
+            return Ok(false);
+        };
+        let Some(app) = state.host.apps.get(&window_handle_id) else {
+            return Ok(false);
+        };
+        if !app.open && app.events.is_empty() {
+            return Ok(false);
+        }
+        state.host.selected_id = window_handle_id;
+        Ok(true)
+    })
+}
+
+pub(crate) fn resize_window_for_id(
+    window_handle_id: i64,
+    width: i64,
+    height: i64,
+) -> Result<bool, i32> {
+    if !valid_rect(0, 0, width, height) || width > 8192 || height > 8192 {
+        return Err(ERROR_INVALID_PARAMETER);
+    }
+    WINDOW.with(|window| {
+        let mut window = window.try_borrow_mut().map_err(|_| ERROR_INVALID_STATE)?;
+        let Some(state) = window.as_mut() else {
+            return Ok(false);
+        };
+        let Some(app) = state.host.apps.get_mut(&window_handle_id) else {
+            return Ok(false);
+        };
+        if !app.open {
+            return Ok(false);
+        }
+        let _ = app
+            .window
+            .request_inner_size(LogicalSize::new(width as f64, height as f64));
+        Ok(true)
+    })
+}
+
+pub(crate) fn close_window_for_id(window_handle_id: i64) -> Result<bool, i32> {
+    WINDOW.with(|window| {
+        let mut window = window.try_borrow_mut().map_err(|_| ERROR_INVALID_STATE)?;
+        let Some(state) = window.as_mut() else {
+            return Ok(false);
+        };
+        let Some(app) = state.host.apps.get_mut(&window_handle_id) else {
+            return Ok(false);
+        };
+        app.window.set_visible(false);
+        close_app(app);
+        Ok(true)
+    })
+}
+
+pub(crate) fn destroy_window_for_id(window_handle_id: i64) -> Result<bool, i32> {
+    WINDOW.with(|window| {
+        let mut window = window.try_borrow_mut().map_err(|_| ERROR_INVALID_STATE)?;
+        let Some(state) = window.as_mut() else {
+            return Ok(false);
+        };
+        if let Some(app) = state.host.apps.get_mut(&window_handle_id) {
+            app.window.set_visible(false);
+            close_app(app);
+        } else {
+            return Ok(false);
+        }
+        let Some(app) = state.host.apps.remove(&window_handle_id) else {
+            return Ok(false);
+        };
+        state.host.window_handles.remove(&app.window.id());
+        if state.host.selected_id == window_handle_id {
+            state.host.selected_id = state
+                .host
+                .apps
+                .iter()
+                .filter(|(_, app)| app.open || !app.events.is_empty())
+                .map(|(id, _)| *id)
+                .min()
+                .unwrap_or(0);
+        }
+        Ok(true)
     })
 }
 
@@ -2507,6 +3473,8 @@ pub unsafe extern "C" fn noctivue_gui_add_button(
                 enabled: true,
                 text_input: false,
                 caret: 0,
+                background: [48, 52, 60, 255],
+                corner_radius: 0,
             },
         )
     })
@@ -2544,6 +3512,8 @@ pub unsafe extern "C" fn noctivue_gui_add_text_input(
                 enabled: true,
                 text_input: true,
                 caret,
+                background: [48, 52, 60, 255],
+                corner_radius: 0,
             },
         )
     })
@@ -2569,6 +3539,39 @@ pub extern "C" fn noctivue_gui_set_control_visible(id: i32, visible: i32) -> i32
 #[no_mangle]
 pub extern "C" fn noctivue_gui_set_control_enabled(id: i32, enabled: i32) -> i32 {
     set_control_property(id, |control| control.enabled = enabled != 0)
+}
+
+#[no_mangle]
+pub extern "C" fn noctivue_gui_set_control_appearance(
+    id: i32,
+    radius: i64,
+    red: i64,
+    green: i64,
+    blue: i64,
+    alpha: i64,
+) -> i32 {
+    let Some(background) = valid_rgba(red, green, blue, alpha) else {
+        return -ERROR_INVALID_PARAMETER;
+    };
+    with_app(|app| {
+        let (_, control) = app
+            .controls
+            .iter_mut()
+            .find(|(control_id, _)| *control_id == id)
+            .ok_or(ERROR_NOT_FOUND)?;
+        if control.text_input || radius < 0 || radius > control.width.min(control.height) / 2 {
+            return Err(ERROR_INVALID_PARAMETER);
+        }
+        #[cfg(not(feature = "skia"))]
+        if radius > 0 {
+            return Err(ERROR_NOT_SUPPORTED);
+        }
+        control.background = background;
+        control.corner_radius = radius;
+        request_redraw(app);
+        Ok(())
+    })
+    .map_or_else(|error| -error, |_| 0)
 }
 
 fn set_control_property(id: i32, update: impl FnOnce(&mut Control)) -> i32 {
@@ -2724,12 +3727,7 @@ pub extern "C" fn noctivue_gui_font_release(id: i32) -> i32 {
             return Err(ERROR_NOT_FOUND);
         }
         #[cfg(feature = "skia")]
-        SKIA.with(|cell| {
-            cell.try_borrow_mut()
-                .map_err(|_| ERROR_INVALID_STATE)?
-                .unregister_font(id);
-            Ok::<(), i32>(())
-        })?;
+        app.skia_renderer.unregister_font(id);
         app.fonts.remove(&id);
         Ok(())
     })
@@ -2765,12 +3763,7 @@ pub extern "C" fn noctivue_gui_image_release(id: i32) -> i32 {
             return Err(ERROR_NOT_FOUND);
         }
         #[cfg(feature = "skia")]
-        SKIA.with(|cell| {
-            cell.try_borrow_mut()
-                .map_err(|_| ERROR_INVALID_STATE)?
-                .unregister_image(id);
-            Ok::<(), i32>(())
-        })?;
+        app.skia_renderer.unregister_image(id);
         app.images.remove(&id);
         Ok(())
     })
@@ -3140,7 +4133,7 @@ pub extern "C" fn noctivue_gui_present_region(x: i64, y: i64, width: i64, height
 }
 
 fn present(region: Option<(i64, i64, i64, i64)>) -> i32 {
-    WINDOW.with(|window| {
+    let result = WINDOW.with(|window| {
         let mut window = match window.try_borrow_mut() {
             Ok(window) => window,
             Err(_) => return -ERROR_INVALID_STATE,
@@ -3148,27 +4141,53 @@ fn present(region: Option<(i64, i64, i64, i64)>) -> i32 {
         let Some(state) = window.as_mut() else {
             return -ERROR_INVALID_STATE;
         };
-        if state.app.clip_depth != 0 {
-            return -ERROR_INVALID_STATE;
+        let selected_id = state.host.selected_id;
+        {
+            let Some(app) = state.host.apps.get_mut(&selected_id) else {
+                return -ERROR_INVALID_STATE;
+            };
+            if app.clip_depth != 0 {
+                return -ERROR_INVALID_STATE;
+            }
+            app.redraw_region = region;
+            request_redraw(app);
         }
-        state.app.redraw_region = region;
-        request_redraw(&mut state.app);
         let deadline = Instant::now() + Duration::from_secs(5);
-        while state.app.redraw_pending && state.app.open {
+        while state
+            .host
+            .apps
+            .get(&selected_id)
+            .is_some_and(|app| app.redraw_pending && app.open)
+        {
             let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
                 break;
             };
             pump(state, Some(remaining.min(Duration::from_millis(100))));
         }
-        if state.app.redraw_pending {
-            return -if state.app.open {
+        let Some(app) = state.host.apps.get_mut(&selected_id) else {
+            return -ERROR_INVALID_STATE;
+        };
+        if app.redraw_pending {
+            return -if app.open {
                 ERROR_TIMEOUT
             } else {
                 ERROR_INVALID_STATE
             };
         }
-        state.app.event_error.take().map_or(0, |error| -error)
-    })
+        #[cfg(target_os = "android")]
+        if let Err(error) = update_android_accessibility_snapshot(app) {
+            log_android_error(&format!("Accessibility snapshot update failed ({error})"));
+            return -error;
+        }
+        app.event_error.take().map_or(0, |error| -error)
+    });
+    #[cfg(target_os = "android")]
+    if result != 0 {
+        log_android_error(&format!(
+            "Noctivue GPU frame presentation failed ({result})"
+        ));
+    }
+    result
 }
 
 #[no_mangle]
@@ -3185,12 +4204,16 @@ pub unsafe extern "C" fn noctivue_gui_poll_event() -> i64 {
             EVENT_QUERY_ERROR.store(ERROR_INVALID_STATE, Ordering::Relaxed);
             return 0;
         };
-        let Some(event) = state.app.events.pop_front() else {
-            state.app.last_event = None;
+        let Some(app) = state.host.apps.get_mut(&state.host.selected_id) else {
+            EVENT_QUERY_ERROR.store(ERROR_INVALID_STATE, Ordering::Relaxed);
+            return 0;
+        };
+        let Some(event) = app.events.pop_front() else {
+            app.last_event = None;
             return 0;
         };
         let kind = event.kind();
-        state.app.last_event = Some(event);
+        app.last_event = Some(event);
         kind as i64
     })
 }
@@ -3205,10 +4228,21 @@ pub unsafe extern "C" fn noctivue_gui_wait_message() -> i32 {
         let Some(state) = window.as_mut() else {
             return -ERROR_INVALID_STATE;
         };
-        if state.app.events.is_empty() && state.app.open {
+        let selected_id = state.host.selected_id;
+        if state
+            .host
+            .apps
+            .get(&selected_id)
+            .is_some_and(|app| app.events.is_empty() && app.open)
+        {
             pump(state, None);
         }
-        state.app.event_error.take().map_or(0, |error| -error)
+        state
+            .host
+            .apps
+            .get_mut(&selected_id)
+            .and_then(|app| app.event_error.take())
+            .map_or(0, |error| -error)
     })
 }
 
@@ -3225,10 +4259,21 @@ pub unsafe extern "C" fn noctivue_gui_wait_message_timeout(timeout_ms: i64) -> i
         let Some(state) = window.as_mut() else {
             return -ERROR_INVALID_STATE;
         };
-        if state.app.events.is_empty() && state.app.open {
+        let selected_id = state.host.selected_id;
+        if state
+            .host
+            .apps
+            .get(&selected_id)
+            .is_some_and(|app| app.events.is_empty() && app.open)
+        {
             pump_until_frame_or_timeout(state, Duration::from_millis(timeout_ms as u64));
         }
-        state.app.event_error.take().map_or(0, |error| -error)
+        state
+            .host
+            .apps
+            .get_mut(&selected_id)
+            .and_then(|app| app.event_error.take())
+            .map_or(0, |error| -error)
     })
 }
 
@@ -3253,7 +4298,8 @@ pub extern "C" fn noctivue_gui_event_value(index: i64) -> i64 {
         };
         let Some(event) = window
             .as_ref()
-            .and_then(|state| state.app.last_event.as_ref())
+            .and_then(|state| state.host.apps.get(&state.host.selected_id))
+            .and_then(|app| app.last_event.as_ref())
         else {
             EVENT_QUERY_ERROR.store(ERROR_INVALID_STATE, Ordering::Relaxed);
             return 0;
@@ -3274,7 +4320,8 @@ pub unsafe extern "C" fn noctivue_gui_event_text() -> *mut u8 {
         };
         let Some(event) = window
             .as_ref()
-            .and_then(|state| state.app.last_event.as_ref())
+            .and_then(|state| state.host.apps.get(&state.host.selected_id))
+            .and_then(|app| app.last_event.as_ref())
         else {
             EVENT_QUERY_ERROR.store(ERROR_INVALID_STATE, Ordering::Relaxed);
             return crate::make_noct_string("");
@@ -3294,7 +4341,17 @@ pub extern "C" fn noctivue_gui_event_error() -> i32 {
 pub extern "C" fn noctivue_gui_window_close() -> i32 {
     WINDOW.with(|window| match window.try_borrow_mut() {
         Ok(mut window) => {
-            *window = None;
+            if let Some(state) = window.as_mut() {
+                for app in state.host.apps.values_mut() {
+                    close_app(app);
+                }
+                state.host.apps.clear();
+                state.host.window_handles.clear();
+                state.host.pending_window = None;
+                state.host.selected_id = 0;
+            }
+            #[cfg(target_os = "android")]
+            clear_android_accessibility_snapshot();
             0
         }
         Err(_) => -ERROR_INVALID_STATE,
@@ -3304,6 +4361,19 @@ pub extern "C" fn noctivue_gui_window_close() -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accessibility_action_events_keep_the_shared_native_payload_format() {
+        let value_changed = NativeEvent::ControlValueChanged(7, "hello".to_string());
+        assert_eq!(value_changed.kind(), EVENT_CONTROL_VALUE_CHANGED);
+        assert_eq!(value_changed.values(), [7, 0, 0]);
+        assert_eq!(value_changed.text(), "hello");
+
+        let focused = NativeEvent::ControlFocused(9);
+        assert_eq!(focused.kind(), EVENT_CONTROL_FOCUSED);
+        assert_eq!(focused.values(), [9, 0, 0]);
+        assert_eq!(focused.text(), "");
+    }
 
     #[test]
     fn skia_ffi_rejects_invalid_draw_parameters_before_queueing() {
@@ -3377,6 +4447,8 @@ mod tests {
             enabled: true,
             text_input: true,
             caret: 1,
+            background: [48, 52, 60, 255],
+            corner_radius: 0,
         };
         assert_eq!(displayed_text(&control), "Aé🙂");
         control.composition.clear();

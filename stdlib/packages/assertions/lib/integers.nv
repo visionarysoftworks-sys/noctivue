@@ -28,20 +28,20 @@ export fn in_range_problem(value: Int, minimum: Int, maximum: Int) -> Option<Str
 
 /// Assert two Ints are equal; panic with label, expected and actual otherwise.
 export fn assert_eq_int(actual: Int, expected: Int, label: String):
-    messages::require_valid(messages::text_problem(label, "assert_eq_int label"))
-    messages::require_valid(eq_int_problem("assert_eq_int", actual, expected, label))
+    require_valid(text_problem(label, "assert_eq_int label"))
+    require_valid(eq_int_problem("assert_eq_int", actual, expected, label))
 
 /// Assert two Ints differ; panic with label and both values otherwise.
 export fn assert_ne_int(actual: Int, unexpected: Int, label: String):
-    messages::require_valid(messages::text_problem(label, "assert_ne_int label"))
-    messages::require_valid(ne_int_problem("assert_ne_int", actual, unexpected, label))
+    require_valid(text_problem(label, "assert_ne_int label"))
+    require_valid(ne_int_problem("assert_ne_int", actual, unexpected, label))
 
 /// Assert `minimum <= value <= maximum`; an inverted range is an input error.
 export fn assert_in_range(value: Int, minimum: Int, maximum: Int):
-    messages::require_valid(messages::range_problem(minimum, maximum))
-    messages::require_valid(in_range_problem(value, minimum, maximum))
+    require_valid(range_problem(minimum, maximum))
+    require_valid(in_range_problem(value, minimum, maximum))
 
 /// Assert `actual == expected` and return `actual`; panic otherwise.
 export fn expect_eq_int(actual: Int, expected: Int, label: String) -> Int:
-    messages::require_valid(messages::text_problem(label, "expect_eq_int label"))
-    messages::require_valid(eq_int_problem("expect_eq_int", actual, expected, label)); actual
+    require_valid(text_problem(label, "expect_eq_int label"))
+    require_valid(eq_int_problem("expect_eq_int", actual, expected, label)); actual

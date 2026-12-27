@@ -25,6 +25,10 @@ pub struct Parser<'a> {
     pub sink: &'a mut DiagnosticSink,
     known_types: HashSet<String>,
     pending_gt_count: usize,
+    /// Depth at which `ident: expr` single-argument call sugar is
+    /// suspended because the enclosing expression is a control-flow header
+    /// whose terminating `:` belongs to the statement/expression body.
+    suppress_colon_call: usize,
 }
 
 impl<'a> Parser<'a> {
@@ -39,7 +43,17 @@ impl<'a> Parser<'a> {
             sink,
             known_types,
             pending_gt_count: 0,
+            suppress_colon_call: 0,
         }
+    }
+
+    /// Parse a control-flow header expression where a trailing `:` starts
+    /// the construct body rather than single-argument call sugar.
+    fn parse_header_expr(&mut self) -> Option<Expr> {
+        self.suppress_colon_call += 1;
+        let result = self.parse_expr();
+        self.suppress_colon_call -= 1;
+        result
     }
 
     // ── Token navigation ──────────────────────────────────────────────────
@@ -428,6 +442,11 @@ impl<'a> Parser<'a> {
                     let import = self.parse_import()?;
                     return Some(Item::ReExport(import));
                 }
+                // `export extern "C" fn ...` — exported C ABI definition.
+                if matches!(self.peek(), Token::Extern) {
+                    let function = self.parse_extern_fn_decl_exported()?;
+                    return Some(Item::Function(function));
+                }
                 let inner = self.parse_top_decl()?;
                 Some(Item::Export(Box::new(inner)))
             }
@@ -583,6 +602,16 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_extern_fn_decl(&mut self) -> Option<FunctionDecl> {
+        self.parse_extern_fn_decl_with(false)
+    }
+
+    /// Parse `export extern "C" fn ...` — the source order whose outer
+    /// `export` marks the declaration as an exported C ABI definition.
+    fn parse_extern_fn_decl_exported(&mut self) -> Option<FunctionDecl> {
+        self.parse_extern_fn_decl_with(true)
+    }
+
+    fn parse_extern_fn_decl_with(&mut self, export_prefix: bool) -> Option<FunctionDecl> {
         let start = self.current_span().start;
         self.expect(&Token::Extern)?;
         let abi = match self.peek() {
@@ -614,7 +643,7 @@ impl<'a> Parser<'a> {
             self.advance();
             true
         } else {
-            false
+            export_prefix
         };
         self.expect(&Token::Fn)?;
         let name = self.parse_ident()?;
@@ -631,7 +660,15 @@ impl<'a> Parser<'a> {
             None
         };
         let body = if is_c_abi_export {
-            self.parse_function_body()?
+            if *self.peek() == Token::Colon {
+                self.parse_function_body()?
+            } else {
+                let end = self.current_span().start;
+                FunctionBody::Block(Block {
+                    stmts: Vec::new(),
+                    span: Span { start: end, end },
+                })
+            }
         } else {
             let end = self.current_span().start;
             FunctionBody::Block(Block {
@@ -1734,7 +1771,7 @@ impl<'a> Parser<'a> {
             self.expect(&Token::Eq);
         }
 
-        let condition = self.parse_expr()?;
+        let condition = self.parse_header_expr()?;
         let then_block = self.parse_colon_block()?;
 
         let mut else_if_clauses = Vec::new();
@@ -1746,7 +1783,7 @@ impl<'a> Parser<'a> {
                 self.advance();
                 if *self.peek() == Token::If {
                     self.advance(); // `if`
-                    let cond = self.parse_expr()?;
+                    let cond = self.parse_header_expr()?;
                     let blk = self.parse_colon_block()?;
                     else_if_clauses.push((cond, blk));
                 } else {
@@ -1755,7 +1792,7 @@ impl<'a> Parser<'a> {
                 }
             } else if matches!(self.peek(), Token::Ident(name) if name == "elif") {
                 self.advance();
-                let cond = self.parse_expr()?;
+                let cond = self.parse_header_expr()?;
                 let blk = self.parse_colon_block()?;
                 else_if_clauses.push((cond, blk));
             } else {
@@ -1776,7 +1813,7 @@ impl<'a> Parser<'a> {
     fn parse_while_stmt(&mut self) -> Option<WhileStmt> {
         let start = self.current_span().start;
         self.expect(&Token::While)?;
-        let condition = self.parse_expr()?;
+        let condition = self.parse_header_expr()?;
         let body = self.parse_colon_block()?;
         let end = self.current_span().start;
         Some(WhileStmt {
@@ -1802,7 +1839,7 @@ impl<'a> Parser<'a> {
         self.expect(&Token::For)?;
         let binding = self.parse_ident()?;
         self.expect(&Token::In)?;
-        let iterable = self.parse_expr()?;
+        let iterable = self.parse_header_expr()?;
         let body = self.parse_colon_block()?;
         let end = self.current_span().start;
         Some(ForStmt {
@@ -1816,7 +1853,7 @@ impl<'a> Parser<'a> {
     fn parse_match_stmt(&mut self) -> Option<MatchStmt> {
         let start = self.current_span().start;
         self.expect(&Token::Match)?;
-        let scrutinee = self.parse_expr()?;
+        let scrutinee = self.parse_header_expr()?;
         self.expect(&Token::Colon)?;
         self.skip_newlines();
         if *self.peek() != Token::Indent {
@@ -1857,7 +1894,7 @@ impl<'a> Parser<'a> {
         let pattern = self.parse_pattern()?;
         let guard = if *self.peek() == Token::If {
             self.advance();
-            Some(self.parse_expr()?)
+            Some(self.parse_header_expr()?)
         } else {
             None
         };
@@ -1904,6 +1941,11 @@ impl<'a> Parser<'a> {
             Token::StarEq => Some(AssignOp::StarEq),
             Token::SlashEq => Some(AssignOp::SlashEq),
             Token::PercentEq => Some(AssignOp::PercentEq),
+            Token::AmpEq => Some(AssignOp::AmpEq),
+            Token::PipeEq => Some(AssignOp::PipeEq),
+            Token::CaretEq => Some(AssignOp::CaretEq),
+            Token::ShlEq => Some(AssignOp::ShlEq),
+            Token::ShrEq => Some(AssignOp::ShrEq),
             _ => None,
         };
         if let Some(op) = op {
@@ -2434,35 +2476,39 @@ impl<'a> Parser<'a> {
                 // control-flow syntax (`if`/`match`/`for`) and must not be
                 // consumed here.
                 Token::Colon => {
-                    if let Expr::Ident(ref name, _) = expr {
-                        if !matches!(
-                            self.peek2(),
-                            Token::Newline
-                                | Token::Indent
-                                | Token::LBrace
-                                | Token::Dedent
-                                | Token::Eof
-                        ) {
-                            self.advance(); // consume `:`
-                            let arg = self.parse_expr()?;
-                            let arg_span = expr_span(&arg).clone();
-                            let span = Span {
-                                start: expr_span(&expr).start,
-                                end: arg_span.end,
-                            };
-                            expr = Expr::Call(CallExpr {
-                                callee: Box::new(Expr::Ident(
-                                    name.clone(),
-                                    expr_span(&expr).clone(),
-                                )),
-                                args: vec![Arg {
-                                    label: None,
-                                    value: arg,
-                                    span: arg_span,
-                                }],
-                                trailing_block: None,
-                                span,
-                            });
+                    if self.suppress_colon_call == 0 {
+                        if let Expr::Ident(ref name, _) = expr {
+                            if !matches!(
+                                self.peek2(),
+                                Token::Newline
+                                    | Token::Indent
+                                    | Token::LBrace
+                                    | Token::Dedent
+                                    | Token::Eof
+                            ) {
+                                self.advance(); // consume `:`
+                                let arg = self.parse_expr()?;
+                                let arg_span = expr_span(&arg).clone();
+                                let span = Span {
+                                    start: expr_span(&expr).start,
+                                    end: arg_span.end,
+                                };
+                                expr = Expr::Call(CallExpr {
+                                    callee: Box::new(Expr::Ident(
+                                        name.clone(),
+                                        expr_span(&expr).clone(),
+                                    )),
+                                    args: vec![Arg {
+                                        label: None,
+                                        value: arg,
+                                        span: arg_span,
+                                    }],
+                                    trailing_block: None,
+                                    span,
+                                });
+                            } else {
+                                break;
+                            }
                         } else {
                             break;
                         }
@@ -2690,18 +2736,39 @@ impl<'a> Parser<'a> {
                 self.expect(&Token::RParen);
                 Some(expr)
             }
+            Token::PipePipe => {
+                // Zero-argument closure: `|| body`
+                let start = self.current_span().start;
+                self.advance();
+                let body = self.parse_expr()?;
+                let end = self.current_span().end;
+                Some(Expr::Closure(ClosureExpr {
+                    params: Vec::new(),
+                    param_types: Vec::new(),
+                    body: Box::new(body),
+                    span: Span { start, end },
+                }))
+            }
             Token::Pipe => {
                 // Closure: `|params| body`
                 let start = self.current_span().start;
                 self.advance(); // consume `|`
                 let mut params = Vec::new();
-                // Parse parameters: `|a, b|` or `||`
+                let mut param_types = Vec::new();
+                // Parse parameters: `|a, b|` or `|x: Int|`
                 if *self.peek() != Token::Pipe {
                     loop {
                         self.skip_newlines();
                         if let Token::Ident(ref name) = self.peek() {
                             params.push(name.clone());
                             self.advance();
+                            let ty = if *self.peek() == Token::Colon {
+                                self.advance();
+                                Some(self.parse_type_expr()?)
+                            } else {
+                                None
+                            };
+                            param_types.push(ty);
                         } else {
                             break;
                         }
@@ -2715,6 +2782,7 @@ impl<'a> Parser<'a> {
                 let end = self.current_span().end;
                 Some(Expr::Closure(ClosureExpr {
                     params,
+                    param_types,
                     body: Box::new(body),
                     span: Span { start, end },
                 }))

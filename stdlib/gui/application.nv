@@ -166,7 +166,7 @@ fn native_role_for_widget(widget: widget_api::Widget) -> accessibility_api::Nati
                 ImageRole: accessibility_api::Image
 
 fn register_widget_accessibility(control_id: Int, parent_id: Int, widget: widget_api::Widget) -> Int32:
-    var checked: Option<Bool> = None
+    var checked: Option<Bool> = None; var status: Int32 = 0
     match widget.role:
         CheckBoxRole:
             checked = Some(widget.state.checked)
@@ -176,7 +176,7 @@ fn register_widget_accessibility(control_id: Int, parent_id: Int, widget: widget
             checked = Some(widget.state.checked)
         _:
             checked = None
-    accessibility_api::set_native_tree_widget(
+    status = accessibility_api::set_native_tree_widget(
     1,
     control_id,
     parent_id,
@@ -190,6 +190,17 @@ fn register_widget_accessibility(control_id: Int, parent_id: Int, widget: widget
     checked,
     widget.state.selected_index >= 0,
 )
+    if status != 0:
+        status
+    else:
+        match widget.kind:
+            PasswordField: status
+            _:
+                match widget.role:
+                    EditableText:
+                        accessibility_api::set_native_node_value(1, control_id, widget.state.value)
+                    _:
+                        status
 
 fn register_accessibility_nodes(widgets: [widget_api::Widget]) -> Int32:
     var status = accessibility_api::clear_native_window(1); var control_id: Int = 0

@@ -1,0 +1,101 @@
+//! Limits: size first, depth during parse, depth/size inspection, and a
+//! deeply nested document at the default budget.
+
+import limits
+import parse_error
+import parser
+import value
+
+fn json_of(text: String) -> value::Value:
+    match parser::parse(text):
+        Err(e): panic("bad json `" + text + "`: " + parse_error::describe(e))
+        Ok(parsed): parsed
+
+fn expect_ok(document: String, max_bytes: Int, max_depth: Int, wanted: String, label: String):
+    match limits::parse_limited(document, max_bytes, max_depth):
+        Err(e):
+            panic(label + ": unexpected error: " + e)
+        Ok(parsed):
+            let rendered = value::stringify(parsed)
+            assert(rendered == wanted, label + ": expected `" + wanted + "`, got `" + rendered + "`")
+
+fn expect_err(document: String, max_bytes: Int, max_depth: Int, wanted: String, label: String):
+    match limits::parse_limited(document, max_bytes, max_depth):
+        Ok(parsed):
+            let rendered = value::stringify(parsed)
+            panic(label + ": expected an error, got `" + rendered + "`")
+        Err(e):
+            assert(e == wanted, label + ": expected `" + wanted + "`, got `" + e + "`")
+
+/// `depth` nested single-element arrays around a number: `[[[1]]]`.
+fn nested(depth: Int) -> String:
+    var out = ""
+    var i = 0
+    while i < depth:
+        out = out + "["
+        i = i + 1
+    out = out + "1"
+    var j = 0
+    while j < depth:
+        out = out + "]"
+        j = j + 1
+    out
+
+fn main():
+    // Defaults are the documented values.
+    let config = limits::defaults()
+    assert(config.max_bytes == 1048576, "default max_bytes")
+    assert(config.max_depth == 128, "default max_depth")
+
+    // Within both limits.
+    expect_ok("42", 10, 3, "42", "scalar")
+    expect_ok("[[1]]", 100, 2, "[[1]]", "depth exactly at the limit")
+    expect_ok("\{\"a\":[1,2]\}", 100, 2, "\{\"a\":[1,2]\}", "mixed nesting")
+
+    // The size limit is enforced first, even when the document is shallow.
+    expect_err("[1]", 2, 100, "input exceeds max_bytes limit: 3 > 2 at offset 0", "byte limit")
+    expect_err("", 0 - 1, 100, "input exceeds max_bytes limit: 0 > -1 at offset 0", "negative byte limit")
+    expect_err("[[1]]", 4, 100, "input exceeds max_bytes limit: 5 > 4 at offset 0", "byte limit beats depth")
+
+    // Depth during the scan, with the offset of the offending bracket.
+    expect_err("[[1]]", 100, 1, "nesting depth exceeds max_depth limit: 2 > 1 at offset 1", "depth limit")
+    expect_err("[1]", 100, 0, "nesting depth exceeds max_depth limit: 1 > 0 at offset 0", "zero depth")
+    expect_err("\{\"a\":\{\"b\":1\}\}", 100, 1, "nesting depth exceeds max_depth limit: 2 > 1 at offset 5", "object depth")
+    expect_err("1", 100, 0 - 1, "max_depth limit must be >= 0, got -1", "negative depth limit")
+
+    // Brackets inside strings are not nesting.
+    expect_ok("\"[[[\"", 100, 0, "\"[[[\"", "brackets in a string")
+    expect_ok("\"a\\\"[b\"", 100, 0, "\"a\\\"[b\"", "escaped quote stays in the string")
+
+    // Deep nesting at the default budget: 128 levels pass, 129 fail the
+    // depth scan before the recursive parser runs.
+    let deep_ok = nested(128)
+    match limits::parse_limited(deep_ok, config.max_bytes, config.max_depth):
+        Ok(parsed):
+            assert(limits::depth_of(parsed) == 128, "deep document depth")
+        Err(e):
+            panic("128 levels should pass: " + e)
+    let deep_bad = nested(129)
+    match limits::parse_limited(deep_bad, config.max_bytes, config.max_depth):
+        Ok(_): panic("129 levels should fail the depth limit")
+        Err(e): assert(e.length > 0, "deep failure has a message")
+
+    // Malformed documents keep the parser's offset message.
+    match limits::parse_limited("[1,", 100, 5):
+        Ok(_): panic("malformed document parsed")
+        Err(e): assert(e.length > 0, "malformed document has a message")
+
+    // depth_of: scalars are 0, containers add one level.
+    assert(limits::depth_of(json_of("null")) == 0, "depth of null")
+    assert(limits::depth_of(json_of("[1]")) == 1, "depth of flat array")
+    assert(limits::depth_of(json_of("[[1]]")) == 2, "depth of nested array")
+    assert(limits::depth_of(json_of("\{\"a\":[1]\}")) == 2, "depth through object")
+    assert(limits::depth_of(json_of("[]")) == 1, "depth of empty array")
+
+    // size_of: every Value node counts once; keys are not nodes.
+    assert(limits::size_of(json_of("null")) == 1, "size of null")
+    assert(limits::size_of(json_of("[1,2]")) == 3, "size of array")
+    assert(limits::size_of(json_of("\{\"a\":1,\"b\":[2]\}")) == 4, "size of object")
+    assert(limits::size_of(json_of("[]")) == 1, "size of empty array")
+    assert(limits::size_of(json_of("\{\}")) == 1, "size of empty object")
+    println("limits: ok")

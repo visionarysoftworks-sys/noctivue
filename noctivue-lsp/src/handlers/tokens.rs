@@ -142,6 +142,7 @@ struct AbsoluteToken {
     start: u32,
     length: u32,
     token_type: u32,
+    modifiers: u32,
 }
 
 fn absolute_tokens(text: &str) -> Vec<AbsoluteToken> {
@@ -159,10 +160,15 @@ fn absolute_tokens(text: &str) -> Vec<AbsoluteToken> {
 
     let mut tokens = Vec::new();
     for st in &spanned {
+        let mut modifiers = 0u32;
         let token_type = match &st.node {
             Token::Indent | Token::Dedent | Token::Newline | Token::Eof => continue,
-            // Core (§7.1), type/system (§7.2), memory (§7.3) and reserved (§7.4)
-            // keywords all render as `keyword` (legend index 4).
+            // Core (§7.1) keywords render as `keyword` (legend index 4).
+            // Type/system (§7.2), reserved (§7.4) and boolean literals fall
+            // through to the TextMate grammar so their finer scopes
+            // (`keyword.other`, `keyword.other.reserved`, `constant.language`)
+            // keep distinct theme colors. Memory/concurrency keywords use
+            // `modifier` (index 10).
             Token::As
             | Token::Async
             | Token::Await
@@ -179,11 +185,18 @@ fn absolute_tokens(text: &str) -> Vec<AbsoluteToken> {
             | Token::Loop
             | Token::Match
             | Token::Mod
+            | Token::Null
             | Token::Return
             | Token::Use
             | Token::Var
-            | Token::While
-            | Token::Derive
+            | Token::While => 4,
+            Token::Owned
+            | Token::Borrow
+            | Token::Managed
+            | Token::Weak
+            | Token::Unowned
+            | Token::Task => 10,
+            Token::Derive
             | Token::Enum
             | Token::Fn
             | Token::Impl
@@ -191,12 +204,6 @@ fn absolute_tokens(text: &str) -> Vec<AbsoluteToken> {
             | Token::Trait
             | Token::Type
             | Token::Unsafe
-            | Token::Owned
-            | Token::Borrow
-            | Token::Managed
-            | Token::Weak
-            | Token::Unowned
-            | Token::Task
             | Token::Actor
             | Token::Defer
             | Token::Extern
@@ -211,26 +218,34 @@ fn absolute_tokens(text: &str) -> Vec<AbsoluteToken> {
             | Token::Yield
             | Token::True
             | Token::False
-            | Token::BoolLit(_) => 4,
+            | Token::BoolLit(_) => continue,
             Token::Ident(name) => {
                 let is_type = name.chars().next().is_some_and(|c| c.is_uppercase());
                 // Function when the identifier is applied: the next non-blank
                 // character on the same line is `(`. Covers both definitions
                 // (`fn add(`) and calls (`println(`/ `obj.method(`).
-                let mut is_call = false;
-                if !is_type {
-                    if let Some(rest) = text.get(st.span.end.min(text.len())..) {
-                        let mut chars = rest.chars();
-                        while matches!(chars.clone().next(), Some(' ' | '\t')) {
-                            chars.next();
-                        }
-                        is_call = matches!(chars.next(), Some('('));
-                    }
-                }
-                if is_call {
-                    2
+                let is_call = !is_type
+                    && text
+                        .get(st.span.end.min(text.len())..)
+                        .and_then(|rest| rest.chars().find(|c| !matches!(c, ' ' | '\t')))
+                        == Some('(');
+                let previous = text.as_bytes()[..st.span.start.min(text.len())]
+                    .iter()
+                    .rev()
+                    .copied()
+                    .find(|byte| !byte.is_ascii_whitespace());
+                if previous == Some(b'@') {
+                    0 // namespace: the package name after `@`
                 } else if is_type {
                     1
+                } else if previous == Some(b'.') {
+                    if is_call {
+                        8 // method call after a receiver
+                    } else {
+                        9 // property / field access
+                    }
+                } else if is_call {
+                    2
                 } else {
                     3
                 }
@@ -241,10 +256,11 @@ fn absolute_tokens(text: &str) -> Vec<AbsoluteToken> {
             | Token::InterpStart(_)
             | Token::InterpMiddle(_)
             | Token::InterpEnd(_) => 5,
-            Token::LineComment(_)
-            | Token::BlockComment(_)
-            | Token::DocComment(_)
-            | Token::ModDocComment(_) => 7,
+            Token::LineComment(_) | Token::BlockComment(_) => 7,
+            Token::DocComment(_) | Token::ModDocComment(_) => {
+                modifiers = 1; // legend modifier bit 0: `documentation`
+                7
+            }
             // Operators & punctuation: no semantic token (TextMate paints them).
             _ => continue,
         };
@@ -254,6 +270,7 @@ fn absolute_tokens(text: &str) -> Vec<AbsoluteToken> {
             st.span.start,
             st.span.end,
             token_type,
+            modifiers,
             &mut tokens,
         );
     }
@@ -273,6 +290,7 @@ fn push_span_fragments(
     start: usize,
     end: usize,
     token_type: u32,
+    modifiers: u32,
     out: &mut Vec<AbsoluteToken>,
 ) {
     let start = start.min(text.len());
@@ -298,6 +316,7 @@ fn push_span_fragments(
                 start: start_col,
                 length: end_col.saturating_sub(start_col),
                 token_type,
+                modifiers,
             });
         }
         line += 1;
@@ -327,7 +346,7 @@ fn encode_tokens(absolute: &[AbsoluteToken]) -> Vec<SemanticToken> {
             delta_start,
             length: tok.length,
             token_type: tok.token_type,
-            token_modifiers_bitset: 0,
+            token_modifiers_bitset: tok.modifiers,
         });
         previous_line = tok.line;
         previous_start = tok.start;
@@ -449,6 +468,52 @@ mod utf16_tests {
         assert_eq!(
             comment.length,
             crate::text::utf16_len(&line[comment_byte..])
+        );
+    }
+
+    #[test]
+    fn semantic_tokens_distinguish_namespaces_members_and_memory_keywords() {
+        let text = "import @ui\nfn foo(owned x: Int):\n    ui.canvas.draw(x)\n    let ok = true\n";
+        let absolute = absolute_tokens(text);
+        let token_at = |line: usize, needle: &str| -> Option<u32> {
+            let line_text = text.lines().nth(line).expect("line");
+            let byte = line_text.find(needle).expect("needle on line");
+            let start = crate::text::utf16_len(&line_text[..byte]) as u32;
+            let length = crate::text::utf16_len(needle) as u32;
+            absolute
+                .iter()
+                .find(|tok| tok.line == line as u32 && tok.start == start && tok.length == length)
+                .map(|tok| tok.token_type)
+        };
+        assert_eq!(token_at(0, "import"), Some(4));
+        assert_eq!(token_at(0, "ui"), Some(0), "@ui is a namespace");
+        assert_eq!(
+            token_at(1, "fn"),
+            None,
+            "declaration keywords keep the grammar's keyword.other scope"
+        );
+        assert_eq!(token_at(1, "foo"), Some(2), "function definition");
+        assert_eq!(token_at(1, "owned"), Some(10), "memory keyword");
+        assert_eq!(token_at(1, "Int"), Some(1));
+        assert_eq!(token_at(2, "ui"), Some(3));
+        assert_eq!(token_at(2, "canvas"), Some(9), "field access");
+        assert_eq!(token_at(2, "draw"), Some(8), "method call");
+        assert_eq!(token_at(2, "x"), Some(3));
+        assert_eq!(
+            token_at(3, "true"),
+            None,
+            "boolean literals keep the grammar's constant.language scope"
+        );
+
+        let comments = absolute_tokens("/// docs\n//! module\n// plain\n");
+        let modifiers: Vec<(u32, u32)> = comments
+            .iter()
+            .map(|tok| (tok.token_type, tok.modifiers))
+            .collect();
+        assert_eq!(
+            modifiers,
+            vec![(7, 1), (7, 1), (7, 0)],
+            "doc comments carry the documentation modifier"
         );
     }
 }

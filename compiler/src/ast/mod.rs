@@ -368,6 +368,11 @@ pub enum AssignOp {
     StarEq,
     SlashEq,
     PercentEq,
+    AmpEq,
+    PipeEq,
+    CaretEq,
+    ShlEq,
+    ShrEq,
 }
 
 #[derive(Debug, Clone)]
@@ -542,6 +547,9 @@ pub struct SpreadExpr {
 #[derive(Debug, Clone)]
 pub struct ClosureExpr {
     pub params: Vec<String>,
+    /// Optional type annotation per parameter (`|x: Int| ...`).
+    /// Present entries are aligned with `params`.
+    pub param_types: Vec<Option<TypeExpr>>,
     pub body: Box<Expr>,
     pub span: Span,
 }

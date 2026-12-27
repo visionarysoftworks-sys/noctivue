@@ -1,0 +1,41 @@
+//! Order desk: runs a batch through the pipeline and reports.
+//! Interpreter and VM:  noct run   |   noct run-vm
+
+import pipeline
+
+fn describe(outcome: Outcome) -> String:
+    match outcome:
+        Shipped(total): "shipped, total {total}"
+        Rejected(reason): "REJECTED: {reason}"
+
+/// Status route in the style of a tiny API.
+fn route(path: String, shipped: Int, rejected: Int) -> String:
+    match path:
+        "/status": "\{\"shipped\":{shipped},\"rejected\":{rejected}\}"
+        _: "not found"
+
+main():
+    let orders = [
+        Order { id: 1, item: "pen", qty: 10, paid: 5000 },
+        Order { id: 2, item: "book", qty: 2, paid: 10000 },
+        Order { id: 3, item: "bag", qty: 1, paid: 45000 },
+        Order { id: 4, item: "lamp", qty: 1, paid: 9000 },
+        Order { id: 5, item: "pen", qty: 0, paid: 0 }
+    ]
+
+    var shipped = 0
+    var rejected = 0
+    var revenue = 0
+    for order in orders:
+        let outcome = process(order)
+        println("#{order.id} {describe(outcome)}")
+        match outcome:
+            Shipped(total):
+                shipped = shipped + 1
+                revenue = revenue + total
+            Rejected(reason):
+                rejected = rejected + 1
+
+    println("shipped {shipped}, rejected {rejected}, revenue {revenue}")
+    println(route("/status", shipped, rejected))
+    println(route("/nope", shipped, rejected))

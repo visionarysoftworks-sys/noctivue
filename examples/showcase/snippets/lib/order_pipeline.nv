@@ -1,0 +1,17 @@
+//! Snippet 3: a module. A file is a module; `export` makes things public.
+
+export fn process(order: String) -> Result<String, String>:
+    let checked = validate(order)?
+    dispatch(checked)
+
+fn validate(order: String) -> Result<String, String>:
+    if order.length == 0:
+        Err("empty order")
+    else:
+        Ok(order)
+
+fn dispatch(order: String) -> Result<String, String>:
+    if order == "broken":
+        Err("dispatch failed for {order}")
+    else:
+        Ok("shipped {order}")

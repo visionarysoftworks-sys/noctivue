@@ -53,6 +53,8 @@ pub mod scroll_tune;
 pub mod gui_skia;
 #[cfg(feature = "skia")]
 pub mod skia_backend;
+#[cfg(feature = "skia-gl")]
+pub mod skia_gl;
 pub mod gui_text;
 pub mod gui_window_registry;
 #[cfg(windows)]

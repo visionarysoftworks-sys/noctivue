@@ -1693,6 +1693,7 @@ dependencies = [
  "cgl",
  "dispatch2",
  "glutin_egl_sys",
+ "glutin_wgl_sys",
  "libloading",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
@@ -1701,6 +1702,7 @@ dependencies = [
  "once_cell",
  "raw-window-handle",
  "wayland-sys",
+ "windows-sys 0.52.0",
  "x11-dl",
 ]
 
@@ -1712,6 +1714,15 @@ checksum = "4c4680ba6195f424febdc3ba46e7a42a0e58743f2edb115297b86d7f8ecc02d2"
 dependencies = [
  "gl_generator",
  "windows-sys 0.52.0",
+]
+
+[[package]]
+name = "glutin_wgl_sys"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2c4ee00b289aba7a9e5306d57c2d05499b2e5dc427f84ac708bd2c090212cf3e"
+dependencies = [
+ "gl_generator",
 ]
 
 [[package]]
@@ -3074,11 +3085,14 @@ name = "runtime-native"
 version = "0.0.1"
 dependencies = [
  "accesskit",
+ "accesskit_windows",
  "accesskit_winit",
  "fontdb",
  "fontdue",
  "glutin",
  "image",
+ "jni",
+ "raw-window-handle",
  "serde_json",
  "skia-safe",
  "softbuffer",

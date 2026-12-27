@@ -40,6 +40,13 @@ pub struct LoweringContext {
     loop_defer_depths: Vec<usize>,
 }
 
+fn enum_expression_type(expr_type: &Ty, enum_name: &str) -> Ty {
+    match expr_type {
+        Ty::Unknown | Ty::Error => Ty::Named(enum_name.to_string(), Vec::new()),
+        ty => ty.clone(),
+    }
+}
+
 impl LoweringContext {
     pub fn new(module: Module) -> Self {
         let mut nir_module = NirModule::new();
@@ -1005,6 +1012,51 @@ impl LoweringContext {
             }
             crate::ast::AssignOp::PercentEq => {
                 nir_block.add_instr(Instr::Rem { dst, lhs, rhs, ty });
+            }
+            crate::ast::AssignOp::AmpEq => {
+                nir_block.add_instr(Instr::Bitwise {
+                    dst,
+                    op: BitwiseOp::And,
+                    lhs,
+                    rhs,
+                    ty,
+                });
+            }
+            crate::ast::AssignOp::PipeEq => {
+                nir_block.add_instr(Instr::Bitwise {
+                    dst,
+                    op: BitwiseOp::Or,
+                    lhs,
+                    rhs,
+                    ty,
+                });
+            }
+            crate::ast::AssignOp::CaretEq => {
+                nir_block.add_instr(Instr::Bitwise {
+                    dst,
+                    op: BitwiseOp::Xor,
+                    lhs,
+                    rhs,
+                    ty,
+                });
+            }
+            crate::ast::AssignOp::ShlEq => {
+                nir_block.add_instr(Instr::Bitwise {
+                    dst,
+                    op: BitwiseOp::Shl,
+                    lhs,
+                    rhs,
+                    ty,
+                });
+            }
+            crate::ast::AssignOp::ShrEq => {
+                nir_block.add_instr(Instr::Bitwise {
+                    dst,
+                    op: BitwiseOp::Shr,
+                    lhs,
+                    rhs,
+                    ty,
+                });
             }
             crate::ast::AssignOp::Eq => unreachable!("plain assignment has no compound value"),
         }
@@ -2149,7 +2201,7 @@ impl LoweringContext {
                     } else {
                         self.fresh_value()
                     }
-                } else if let Some(tag) = self.enum_variants.get(name).map(|(_, tag)| *tag) {
+                } else if let Some((enum_name, tag)) = self.enum_variants.get(name).cloned() {
                     let tag_val = self.fresh_value();
                     nir_block.add_instr(Instr::Const {
                         dst: tag_val,
@@ -2161,7 +2213,7 @@ impl LoweringContext {
                         dst,
                         tag: tag_val,
                         fields: Vec::new(),
-                        ty: NirTy::new(expr.ty.clone(), self.mode),
+                        ty: NirTy::new(enum_expression_type(&expr.ty, &enum_name), self.mode),
                     });
                     dst
                 } else {
@@ -2200,7 +2252,7 @@ impl LoweringContext {
 
                 if let TypedExprKind::Ident(name) = &callee.kind {
                     if args.is_empty() {
-                        if let Some(tag) = self.enum_variants.get(name).map(|(_, tag)| *tag) {
+                        if let Some((enum_name, tag)) = self.enum_variants.get(name).cloned() {
                             let tag_dst = self.fresh_value();
                             nir_block.add_instr(Instr::Const {
                                 dst: tag_dst,
@@ -2211,7 +2263,10 @@ impl LoweringContext {
                                 dst,
                                 tag: tag_dst,
                                 fields: Vec::new(),
-                                ty: NirTy::new(expr.ty.clone(), self.mode),
+                                ty: NirTy::new(
+                                    enum_expression_type(&expr.ty, &enum_name),
+                                    self.mode,
+                                ),
                             });
                             return dst;
                         }
@@ -2916,10 +2971,7 @@ impl LoweringContext {
                     None => self.unit_value(nir_block),
                 }
             }
-            TypedExprKind::EnumVariant {
-                enum_name: _,
-                variant,
-            } => {
+            TypedExprKind::EnumVariant { enum_name, variant } => {
                 let tag = self
                     .enum_variants
                     .get(variant)
@@ -2938,12 +2990,12 @@ impl LoweringContext {
                     dst,
                     tag: tag_dst,
                     fields: vec![],
-                    ty: NirTy::new(expr.ty.clone(), self.mode),
+                    ty: NirTy::new(enum_expression_type(&expr.ty, enum_name), self.mode),
                 });
                 dst
             }
             TypedExprKind::EnumConstruct {
-                enum_name: _,
+                enum_name,
                 variant,
                 payloads,
             } => {
@@ -2967,7 +3019,7 @@ impl LoweringContext {
                     dst,
                     tag: tag_value,
                     fields,
-                    ty: NirTy::new(expr.ty.clone(), self.mode),
+                    ty: NirTy::new(enum_expression_type(&expr.ty, enum_name), self.mode),
                 });
                 dst
             }

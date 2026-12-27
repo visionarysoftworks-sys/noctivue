@@ -1,0 +1,35 @@
+//! Order pipeline: validate, price, dispatch.
+//! Failures are values (Result), never exceptions.
+
+export struct Order:
+    id: Int
+    item: String
+    qty: Int
+    paid: Int
+
+export enum Outcome:
+    Shipped(Int)
+    Rejected(String)
+
+fn unit_price(item: String) -> Result<Int, String>:
+    match item:
+        "pen": Ok(500)
+        "book": Ok(8000)
+        "bag": Ok(45000)
+        _: Err("unknown item '{item}'")
+
+/// Returns the order total, or the reason it cannot ship.
+export fn validate(order: Order) -> Result<Int, String>:
+    if order.qty <= 0:
+        return Err("quantity must be positive")
+    let unit = unit_price(order.item)?
+    let total = unit * order.qty
+    if order.paid < total:
+        Err("short by {total - order.paid}")
+    else:
+        Ok(total)
+
+export fn process(order: Order) -> Outcome:
+    match validate(order):
+        Ok(total): Shipped(total)
+        Err(reason): Rejected(reason)

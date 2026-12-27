@@ -1,0 +1,5 @@
+package:
+    name: ui_engine_reference
+    version: 0.1.0
+    description: Native UI engine visual reference testbench
+    license: MIT

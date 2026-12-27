@@ -93,6 +93,8 @@ extern "C" fn noctivue_gui_window_exists(window_id: Int) -> Int32
 
 extern "C" fn noctivue_gui_window_resize(window_id: Int, width: Int, height: Int) -> Int32
 
+extern "C" fn noctivue_gui_window_select(window_id: Int) -> Int32
+
 extern "C" fn noctivue_gui_window_close_id(window_id: Int) -> Int32
 
 extern "C" fn noctivue_gui_window_destroy(window_id: Int) -> Int32
@@ -123,10 +125,13 @@ export fn resize_window(window_id: Int, width: Int, height: Int) -> Int32:
     var status: Int32 = -1168
     unsafe:
         status = noctivue_gui_window_resize(window_id, width, height)
-    if status != 0:
-        -1168
-    else:
-        0
+    status
+
+export fn select_window_handle(window_id: Int) -> Int32:
+    var status: Int32 = -1168
+    unsafe:
+        status = noctivue_gui_window_select(window_id)
+    status
 
 export fn close_window_handle(window_id: Int) -> Int32:
     var status: Int32 = -1168

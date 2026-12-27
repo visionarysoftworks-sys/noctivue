@@ -1,0 +1,73 @@
+//! Duration projections: checked nanosecond/microsecond counts, sub-second
+//! parts and whole-unit views.
+
+import duration
+
+fn d(seconds: Int, nanos: Int) -> Duration:
+    Duration { seconds: seconds, nanos: nanos }
+
+fn expect_nanos(result: Result<Int, String>, what: String) -> Int:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected {what} to succeed: {e}")
+
+fn expect_micros(result: Result<Int, String>, what: String) -> Int:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected {what} to succeed: {e}")
+
+fn test_as_nanos():
+    assert(expect_nanos(as_nanos(zero()), "zero") == 0, "zero nanos")
+    assert(expect_nanos(as_nanos(d(1, 0)), "one second") == 1_000_000_000, "one second")
+    assert(expect_nanos(as_nanos(d(0, 1)), "one nano") == 1, "one nano")
+    assert(expect_nanos(as_nanos(d(2, 345_678_901)), "mixed") == 2_345_678_901, "mixed")
+    // The largest Duration whose nanosecond count still fits in Int.
+    let edge = d(max_seconds(), 854_775_807)
+    assert(expect_nanos(as_nanos(edge), "edge") == max_int(), "edge is max Int")
+    match as_nanos(d(max_seconds(), 854_775_808)):
+        Ok(_): panic("expected one past the edge to overflow")
+        Err(e): assert(e.length > 0, "overflow message is not empty")
+    match as_nanos(max_duration()):
+        Ok(_): panic("expected max_duration nanos to overflow")
+        Err(e): assert(e.length > 0, "overflow message is not empty")
+    println("as_nanos: ok")
+
+fn test_as_micros():
+    assert(expect_micros(as_micros(zero()), "zero") == 0, "zero micros")
+    assert(expect_micros(as_micros(d(1, 0)), "one second") == 1_000_000, "one second")
+    assert(expect_micros(as_micros(d(1, 234_567_890)), "mixed") == 1_234_567, "mixed truncates")
+    let top = max_duration()
+    assert(expect_micros(as_micros(top), "max") == max_seconds() * 1_000_000 + 999_999, "max micros fits")
+    println("as_micros: ok")
+
+fn test_subsec():
+    let value = d(2, 345_678_901)
+    assert(subsec_nanos(value) == 345_678_901, "subsec nanos")
+    assert(subsec_micros(value) == 345_678, "subsec micros")
+    assert(subsec_millis(value) == 345, "subsec millis")
+    let whole = d(7, 0)
+    assert(subsec_nanos(whole) == 0, "whole subsec nanos")
+    assert(subsec_micros(whole) == 0, "whole subsec micros")
+    assert(subsec_millis(whole) == 0, "whole subsec millis")
+    println("subsec: ok")
+
+fn test_whole_units():
+    let value = d(90_061, 0)
+    assert(whole_minutes(value) == 1_501, "whole minutes")
+    assert(whole_hours(value) == 25, "whole hours")
+    assert(whole_days(value) == 1, "whole days")
+    let one_day = d(86_400, 0)
+    assert(whole_days(one_day) == 1, "exactly one day")
+    assert(whole_hours(one_day) == 24, "a day is 24 hours")
+    assert(whole_minutes(one_day) == 1_440, "a day is 1440 minutes")
+    let almost = d(86_399, 999_999_999)
+    assert(whole_days(almost) == 0, "truncates the partial day")
+    assert(whole_hours(almost) == 23, "truncates the partial hour")
+    println("whole units: ok")
+
+fn main():
+    test_as_nanos()
+    test_as_micros()
+    test_subsec()
+    test_whole_units()
+    println("duration projection tests passed")

@@ -38,7 +38,7 @@ dashboard layout sized for a 400-by-875 logical-pixel phone viewport. Build and
 install it on a connected Android device; no emulator is required:
 
 ```powershell
-cargo run -p noct-cli -- build examples\ui_m2\lib\android.nv --target aarch64-linux-android -o target\ui-m2-android.apk
+cargo run -p noct-cli -- build examples\ui_m2\lib\android.nv --android -o target\ui-m2-android.apk
 adb install -r target\ui-m2-android.apk
 adb shell am start -n org.noctivue.app/android.app.NativeActivity
 ```

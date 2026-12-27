@@ -141,6 +141,46 @@ fn list_append_builtin_matches_interpreter_and_nir_vm() {
 }
 
 #[test]
+fn immutable_binding_mutations_fail_in_interpreter_and_vm() {
+    let path = write_case(
+        "immutable_binding_mutations",
+        "struct Point:\n    x: Int\n\nmain():\n    let direct = 1\n    direct += 1\n    let point = Point { x: 1 }\n    point.x = 2\n    let values = [1, 2]\n    values[0] = 3\n    values.push(4)\n",
+    );
+    let path_arg = path.to_string_lossy().to_string();
+    let run = run_cli(&["run", &path_arg]);
+    let run_vm = run_cli(&["run-vm", &path_arg]);
+
+    for (backend, output) in [("interpreter", &run), ("NIR VM", &run_vm)] {
+        assert!(
+            !output.status.success(),
+            "{backend} accepted mutation through an immutable binding"
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("cannot assign to immutable binding `direct`"),
+            "{backend} did not diagnose direct rebinding:\n{stderr}"
+        );
+        assert!(
+            stderr.contains("cannot assign to immutable binding `point`"),
+            "{backend} did not diagnose immutable field mutation:\n{stderr}"
+        );
+        assert!(
+            stderr.contains("cannot assign to immutable binding `values`")
+                && stderr.contains("list.push requires a mutable local binding"),
+            "{backend} did not diagnose immutable list mutation:\n{stderr}"
+        );
+    }
+    assert_eq!(
+        run.stderr, run_vm.stderr,
+        "compile diagnostics differ between interpreter and VM"
+    );
+    let _ = std::fs::remove_file(&path);
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::remove_dir(parent);
+    }
+}
+
+#[test]
 fn fixed_array_length_and_index_match_interpreter_and_vm() {
     let path = write_case(
         "fixed_array_length",
@@ -166,6 +206,7 @@ fn fixed_array_length_and_index_match_interpreter_and_vm() {
         let _ = std::fs::remove_dir(parent);
     }
 }
+
 #[test]
 fn defer_runs_in_reverse_order_on_return_and_loop_continue() {
     check_source(
@@ -184,7 +225,11 @@ fn mutable_statics_keep_state_across_calls() {
     let run = run_cli(&["run", &path_str]);
     let run_vm = run_cli(&["run-vm", &path_str]);
     assert!(run.status.success(), "interpreter failed: {:?}", run.status);
-    assert!(run_vm.status.success(), "NIR VM failed: {:?}", run_vm.status);
+    assert!(
+        run_vm.status.success(),
+        "NIR VM failed: {:?}",
+        run_vm.status
+    );
     assert_eq!(run.stdout, b"1:2");
     assert_eq!(run_vm.stdout, b"1:2");
     check_paths("mutable_statics", &path, true);

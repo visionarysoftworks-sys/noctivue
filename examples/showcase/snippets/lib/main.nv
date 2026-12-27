@@ -1,0 +1,85 @@
+//! Six marketing-image snippets, rewritten so they run today.
+//! Run from the project root:  noct run
+
+import order_desk::pipeline
+
+// ---- 1. Quick function ------------------------------------------------
+fn square(x: Int) -> Int: x * x
+
+// ---- 2. Compact expression --------------------------------------------
+enum Ping:
+    Up
+    Down
+
+fn ping(service: String) -> Ping:
+    if service == "api":
+        Up
+    else:
+        Down
+
+fn fetch_metrics(service: String):
+    match ping(service):
+        Up(): println("Active")
+        Down(): println("retrying {service}")
+
+// ---- 4. Web -----------------------------------------------------------
+fn serve_static(name: String) -> String:
+    "<contents of {name}>"
+
+fn handle_request(path: String) -> String:
+    match path:
+        "/api/status": "\{\"status\":\"ok\",\"code\":200\}"
+        _: serve_static("index.html")
+
+// ---- 5. Systems -------------------------------------------------------
+fn slice(text: String, from: Int, to: Int) -> String:
+    var out = ""
+    var i = from
+    while i < to && i < text.length:
+        out = out + "{text[i]}"
+        i = i + 1
+    out
+
+fn read_buffer(path: String, size: Int) -> String:
+    match fs_read_text(path):
+        Ok(text): slice(text, 0, size)
+        Err(e): panic(e)
+
+// ---- 6. Scripts -------------------------------------------------------
+struct DirEntry:
+    name: String
+    is_dir: Bool
+    is_file: Bool
+
+fn ends_with(text: String, suffix: String) -> Bool:
+    if suffix.length > text.length:
+        return false
+    var i = 0
+    while i < suffix.length:
+        if text[text.length - suffix.length + i] != suffix[i]:
+            return false
+        i = i + 1
+    true
+
+fn compile_all(dir: String):
+    match fs_list_dir_builtin(dir):
+        Ok(entries):
+            for file in entries:
+                if ends_with(file.name, ".nv"):
+                    println("Compiling: " + file.name)
+        Err(e): panic(e)
+
+main():
+    println("1. {square(7)}")
+    fetch_metrics("api")
+    fetch_metrics("db")
+    match process("pen"):
+        Ok(msg): println("3. {msg}")
+        Err(e): println("3. error: {e}")
+    match process("broken"):
+        Ok(msg): println("3. {msg}")
+        Err(e): println("3. error: {e}")
+    println("4. {handle_request("/api/status")}")
+    println("4. {handle_request("/")}")
+    println("5. {read_buffer("nestpkg.nvpm", 20)}")
+    compile_all("lib")

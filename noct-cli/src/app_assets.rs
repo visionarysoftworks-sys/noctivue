@@ -144,6 +144,9 @@ const WEB_MANIFEST: &str = r##"{
   ]
 }
 "##;
+const DEFAULT_GUI_FONT: &[u8] =
+    include_bytes!("../../assets/gui/fonts/built-in/inter/Inter[opsz,wght].ttf");
+const DEFAULT_GUI_FONT_PATH: &str = "gui/fonts/built-in/inter/Inter[opsz,wght].ttf";
 
 const ANDROID_ADAPTIVE_ICON: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
@@ -263,6 +266,17 @@ pub fn generate_icon_assets(project_root: &Path, output_assets: &Path) -> Result
     Ok(written)
 }
 
+pub fn generate_android_runtime_assets(
+    project_root: &Path,
+    output_assets: &Path,
+) -> Result<usize, String> {
+    let project_font = project_root.join("assets").join(DEFAULT_GUI_FONT_PATH);
+    if project_font.is_file() {
+        return Ok(0);
+    }
+    write_asset(output_assets, DEFAULT_GUI_FONT_PATH, DEFAULT_GUI_FONT)
+}
+
 fn read_project_icon(project_root: &Path) -> Result<Vec<u8>, String> {
     let assets = project_root.join("assets");
     let icon_dir = assets.join("app-icons");
@@ -364,7 +378,7 @@ fn write_asset(root: &Path, relative: &str, contents: &[u8]) -> Result<usize, St
 fn ensure_directory(path: &Path) -> Result<(), String> {
     match std::fs::symlink_metadata(path) {
         Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => Err(format!(
-            "app icon output directory {} must be a real directory",
+            "app asset output directory {} must be a real directory",
             path.display()
         )),
         Ok(_) => Ok(()),
@@ -374,13 +388,13 @@ fn ensure_directory(path: &Path) -> Result<(), String> {
             }
             std::fs::create_dir(path).map_err(|error| {
                 format!(
-                    "cannot create app icon directory {}: {error}",
+                    "cannot create app asset directory {}: {error}",
                     path.display()
                 )
             })
         }
         Err(error) => Err(format!(
-            "cannot inspect app icon directory {}: {error}",
+            "cannot inspect app asset directory {}: {error}",
             path.display()
         )),
     }
@@ -482,6 +496,27 @@ mod tests {
             .unwrap()
             .to_rgba8();
         assert_eq!(generated.get_pixel(10, 10), &image::Rgba([10, 20, 30, 255]));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn packages_default_gui_font_unless_project_provides_one() {
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!(
+            "noctivue-android-runtime-assets-{}-{id}",
+            std::process::id()
+        ));
+        let output = root.join("generated");
+        assert_eq!(generate_android_runtime_assets(&root, &output).unwrap(), 1);
+        assert_eq!(
+            std::fs::read(output.join(DEFAULT_GUI_FONT_PATH)).unwrap(),
+            DEFAULT_GUI_FONT
+        );
+
+        let custom_font = root.join("assets").join(DEFAULT_GUI_FONT_PATH);
+        std::fs::create_dir_all(custom_font.parent().unwrap()).unwrap();
+        std::fs::write(&custom_font, b"project font").unwrap();
+        assert_eq!(generate_android_runtime_assets(&root, &output).unwrap(), 0);
         std::fs::remove_dir_all(root).unwrap();
     }
 }

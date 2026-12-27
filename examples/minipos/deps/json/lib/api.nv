@@ -1,0 +1,37 @@
+//! JSON - package metadata and implemented surface.
+//!
+//! The contract is frozen in `docs/JSON_FAMILY_PLAN.md`; the implementation
+//! lives in `value` (the tree and its operations), `parser` (text to tree),
+//! `parse_error` (the error record) and the codec modules `pretty`, `query`,
+//! `canonical`, `ops`, `codec` and `limits`, all re-exported by `main`.
+
+export fn package_name() -> String:
+    "json"
+
+export fn package_domain() -> String:
+    "Serialization, Schemas & Data Formats"
+
+export fn package_priority() -> String:
+    "P0 - Launch critical"
+
+/// Implemented primitives, grouped by module.
+export fn capabilities() -> [String]:
+    [
+        "Value (null, bool, number, string, array, object)",
+        "parse(text)",
+        "stringify(value)",
+        "object(fields) / array(items)",
+        "get(value, key)",
+        "index(value, i)",
+        "ParseError \{ offset, message \}",
+        "validate(value)",
+        "pretty(value, indent)",
+        "query: is_null/is_bool/is_number/is_string/is_array/is_object, length, is_empty, keys, values, entries, array_items, field_count, has_key",
+        "canonical(value) / canonical_equals(a, b)",
+        "merge(base, overrides)",
+        "encode_int/decode_int, encode_bool/decode_bool, encode_string/decode_string, encode_int_list/decode_int_list",
+        "parse_limited(text, max_bytes, max_depth) / depth_of(value) / size_of(value) / defaults()"
+    ]
+
+export fn capability_count() -> Int:
+    capabilities().length

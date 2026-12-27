@@ -1,0 +1,14 @@
+//! Settings. Change them here.
+
+export fn port() -> Int:
+    8090
+
+export fn db_file() -> String:
+    "pos.db"
+
+/// The API key comes from the POS_KEY environment variable.
+export fn api_key() -> String:
+    env_get("POS_KEY") ?? ""
+
+export fn min_key_length() -> Int:
+    12

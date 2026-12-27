@@ -1,0 +1,71 @@
+//! Parser: values, nesting, and every rejected form with its offset.
+
+import parse_error
+import parser
+import value
+
+fn expect_text(input: String, expected: String, label: String):
+    match parser::parse(input):
+        Ok(parsed):
+            let rendered = value::stringify(parsed)
+            assert(rendered == expected, label + ": expected `" + expected + "`, got `" + rendered + "`")
+        Err(e):
+            let text = parse_error::describe(e)
+            panic(label + ": unexpected error: " + text)
+
+fn expect_error(input: String, offset: Int, label: String):
+    match parser::parse(input):
+        Ok(parsed):
+            let rendered = value::stringify(parsed)
+            panic(label + ": expected an error, parsed `" + rendered + "`")
+        Err(e):
+            let actual = "{e.offset}"
+            let wanted = "{offset}"
+            assert(actual == wanted, label + ": expected offset " + wanted + ", got " + actual + " (" + e.message + ")")
+
+fn main():
+    // Scalars.
+    expect_text("null", "null", "null")
+    expect_text(" true ", "true", "true")
+    expect_text("false", "false", "false")
+    expect_text("0", "0", "zero")
+    expect_text("-1", "-1", "negative")
+    expect_text("42", "42", "positive")
+    expect_text("-0", "0", "negative zero normalizes")
+
+    // Arrays and objects.
+    expect_text("[1,2,3]", "[1,2,3]", "array")
+    expect_text("[]", "[]", "empty array")
+    expect_text("[ [1], [2, [3]] ]", "[[1],[2,[3]]]", "nested arrays")
+    expect_text("\{\}", "\{\}", "empty object")
+    expect_text("\{\"a\":1\}", "\{\"a\":1\}", "object")
+    expect_text("\{ \"b\" : [ 1 , \{ \"c\" : null \} ] , \"a\" : true \}", "\{\"b\":[1,\{\"c\":null\}],\"a\":true\}", "nested object keeps order")
+
+    // Rejections, with offsets.
+    expect_error("", 0, "empty input")
+    expect_error("   ", 3, "whitespace only")
+    expect_error("nul", 3, "truncated null")
+    expect_error("tru", 3, "truncated true")
+    expect_error("null x", 5, "trailing garbage")
+    expect_error("01", 1, "leading zero")
+    expect_error("1.5", 1, "fraction")
+    expect_error("1e3", 1, "exponent")
+    expect_error("-", 1, "lone minus")
+    expect_error("9223372036854775808", 0, "positive overflow")
+    expect_error("-9223372036854775809", 1, "negative overflow")
+    expect_error("[1,]", 3, "trailing comma in array")
+    expect_error("[1 2]", 3, "missing comma in array")
+    expect_error("[1", 2, "unterminated array")
+    expect_error("\{\"a\":1,\}", 7, "trailing comma in object")
+    expect_error("\{\"a\" 1\}", 5, "missing colon")
+    expect_error("\{\"a\":1", 6, "unterminated object")
+    expect_error("\{\"a\":1,\"a\":2\}", 7, "duplicate key")
+    expect_error("\{\"a\":\{\"b\":1,\"b\":2\}\}", 12, "nested duplicate key")
+    expect_error("\"abc", 4, "unterminated string")
+    expect_error("\"a\\q\"", 2, "unknown escape")
+    expect_error("\"a\\uZZZZ\"", 4, "bad hex digit")
+    expect_error("\"a\nb\"", 2, "raw newline in string")
+    expect_error("[,]", 1, "comma before value")
+    expect_error("\{1:2\}", 1, "non-string key")
+    expect_error("nulll", 4, "extra character after literal")
+    println("parse: ok")

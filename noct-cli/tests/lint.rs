@@ -220,6 +220,42 @@ fn lint_l002_silent_when_import_is_used() {
 }
 
 #[test]
+fn lint_l002_silent_on_used_builtin_package_import() {
+    // `@ui` binds `ui`; both `ui.foo` and qualified `ui::...` uses count.
+    let src = b"import @ui\n\nfn draw(bounds: ui::canvas::Rect) -> ui::widget::Widget:\n    ui::canvas.rgb(0, 0, 0)\n\nmain():\n    println(ui.text)\n";
+    let path = write_case("used_builtin_import", src);
+    let s = path.to_string_lossy().to_string();
+    let out = run_cli(&["lint", &s]);
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        "",
+        "used @ui import must be silent, got:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    cleanup(&path);
+}
+
+#[test]
+fn lint_l002_reports_builtin_import_by_local_name() {
+    let src = b"import @ui\n\nmain():\n    println(\"hi\")\n";
+    let path = write_case("unused_builtin_import", src);
+    let s = path.to_string_lossy().to_string();
+    let out = run_cli(&["lint", &s]);
+    assert_eq!(out.status.code(), Some(0));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("unused import `ui`"),
+        "builtin import must report its local name `ui`, got:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("unused import `@ui`"),
+        "builtin marker must not leak into the warning, got:\n{stderr}"
+    );
+    cleanup(&path);
+}
+
+#[test]
 fn lint_json_reports_machine_readable_warnings() {
     let path = write_case("json", PROBE);
     let s = path.to_string_lossy().to_string();

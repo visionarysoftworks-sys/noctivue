@@ -1,0 +1,163 @@
+//! strings/string — character-indexed string operations.
+//!
+//! Indices count the runtime's `Char` values, not UTF-8 bytes or Unicode
+//! grapheme clusters. These helpers are allocation-free except for
+//! `string_concat`; they do not normalize or case-fold text. The runtime
+//! exposes byte length but character indexing, so `string_len` counts
+//! encoded widths; repeated `String[i]` access makes this workaround
+//! quadratic until a character-count/index primitive is available.
+
+/// Return the number of runtime `Char` values in `s`.
+export fn string_len(s: String) -> Int:
+    var byte_offset = 0; var count = 0
+    while byte_offset < s.length:
+        let c = s[count]
+        if c <= '':
+            byte_offset = byte_offset + 1
+        else:
+            if c <= '߿':
+                byte_offset = byte_offset + 2
+            else:
+                if c <= '￿':
+                    byte_offset = byte_offset + 3
+                else:
+                    byte_offset = byte_offset + 4
+        count = count + 1
+    count
+
+/// Return whether `s` has no runtime `Char` values.
+fn string_is_empty(s: String) -> Bool:
+    string_len(s) == 0
+
+/// Return the character at `index`, or `None` when it is out of bounds.
+fn string_char_at(s: String, index: Int) -> Option<Char>:
+    if index < 0:
+        None
+    else:
+        if index < string_len(s):
+            Some(s[index])
+        else:
+            None
+
+/// Compare two strings for exact equality.
+fn string_eq(a: String, b: String) -> Bool:
+    a == b
+
+/// Concatenate `a` followed by `b`.
+fn string_concat(a: String, b: String) -> String:
+    a + b
+
+/// Return whether `s` begins with `prefix`; the empty prefix matches.
+fn string_starts_with(s: String, prefix: String) -> Bool:
+    let prefix_len = string_len(prefix)
+    if prefix_len > string_len(s):
+        false
+    else:
+        var index = 0
+        while index < prefix_len:
+            if s[index] != prefix[index]:
+                return false
+            index = index + 1
+        true
+
+/// Return whether `s` ends with `suffix`; the empty suffix matches.
+fn string_ends_with(s: String, suffix: String) -> Bool:
+    let suffix_len = string_len(suffix); let s_len = string_len(s)
+    if suffix_len > s_len:
+        false
+    else:
+        var index = 0; let offset = s_len - suffix_len
+        while index < suffix_len:
+            if s[offset + index] != suffix[index]:
+                return false
+            index = index + 1
+        true
+
+/// Return the first character index of `needle`, or `None` when absent.
+/// An empty needle matches at index zero.
+fn string_index_of(s: String, needle: String) -> Option<Int>:
+    let needle_len = string_len(needle); let s_len = string_len(s)
+    if needle_len == 0:
+        Some(0)
+    else:
+        if needle_len > s_len:
+            None
+        else:
+            var start = 0; var found = -1; let last_start = s_len - needle_len
+            while start <= last_start:
+                var offset = 0
+                while offset < needle_len:
+                    if s[start + offset] != needle[offset]:
+                        break
+                    offset = offset + 1
+                if offset == needle_len:
+                    found = start
+                    break
+                else:
+                    start = start + 1
+            if found >= 0:
+                Some(found)
+            else:
+                None
+
+/// Return the last character index of `needle`, or `None` when absent.
+/// An empty needle matches at the end of `s`.
+fn string_last_index_of(s: String, needle: String) -> Option<Int>:
+    let needle_len = string_len(needle); let s_len = string_len(s)
+    if needle_len == 0:
+        Some(s_len)
+    else:
+        if needle_len > s_len:
+            None
+        else:
+            var start = s_len - needle_len; var found = -1
+            while start >= 0:
+                var offset = 0
+                while offset < needle_len:
+                    if s[start + offset] != needle[offset]:
+                        break
+                    offset = offset + 1
+                if offset == needle_len:
+                    found = start
+                    break
+                else:
+                    start = start - 1
+            if found >= 0:
+                Some(found)
+            else:
+                None
+
+/// Return whether `needle` occurs in `s`; the empty needle always matches.
+fn string_contains(s: String, needle: String) -> Bool:
+    match string_index_of(s, needle):
+        Some(_): true
+        None: false
+
+/// Return whether `needle` occurs in `s`, ignoring ASCII letter case.
+/// Non-ASCII characters are compared exactly; the empty needle matches.
+export fn string_contains_ascii_case_insensitive(s: String, needle: String) -> Bool:
+    let needle_len = string_len(needle); let s_len = string_len(s)
+    if needle_len == 0:
+        true
+    else:
+        if needle_len > s_len:
+            false
+        else:
+            var start = 0; var found = false; let last_start = s_len - needle_len
+            while start <= last_start:
+                var offset = 0
+                while offset < needle_len:
+                    if ascii_lower(s[start + offset]) != ascii_lower(needle[offset]):
+                        break
+                    offset = offset + 1
+                if offset == needle_len:
+                    found = true
+                    break
+                else:
+                    start = start + 1
+            found
+
+fn ascii_lower(value: Char) -> Char:
+    match string_index_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "{value}"):
+        Some(index): "abcdefghijklmnopqrstuvwxyz"[index]
+        None: value

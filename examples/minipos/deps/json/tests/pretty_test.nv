@@ -1,0 +1,76 @@
+//! Pretty renderer: indentation, empty containers, escaping.
+
+import parse_error
+import parser
+import pretty
+import value
+
+fn expect_pretty(v: value::Value, indent: Int, wanted: String, label: String):
+    match pretty::pretty(v, indent):
+        Ok(text):
+            assert(text == wanted, label + ": expected `" + wanted + "`, got `" + text + "`")
+        Err(e):
+            panic(label + ": unexpected error: " + e)
+
+fn expect_indent_error(v: value::Value, indent: Int, label: String):
+    match pretty::pretty(v, indent):
+        Ok(text):
+            panic(label + ": expected an error, got `" + text + "`")
+        Err(e):
+            assert(e.length > 0, label + ": error has a message")
+
+fn main():
+    // Invalid indents are rejected by name.
+    expect_indent_error(value::null_value(), 0 - 1, "negative indent")
+    expect_indent_error(value::array([]), 9, "indent above 8")
+    expect_indent_error(value::object([]), 100, "huge indent")
+
+    // Scalars render exactly like the compact form, at any indent.
+    expect_pretty(value::null_value(), 2, "null", "null")
+    expect_pretty(value::bool_value(true), 4, "true", "true")
+    expect_pretty(value::number_value(0 - 7), 2, "-7", "number")
+    expect_pretty(value::string_value("plain"), 2, "\"plain\"", "string")
+
+    // Escaping is shared with the compact renderer.
+    let tricky = "a\"b\\c\nd\te\rf\u{1}g"
+    let compact = value::stringify(value::string_value(tricky))
+    let tricky2 = "a\"b\\c\nd\te\rf\u{1}g"
+    expect_pretty(value::string_value(tricky2), 2, compact, "escapes match compact")
+
+    // Empty containers stay on one line.
+    expect_pretty(value::array([]), 2, "[]", "empty array")
+    expect_pretty(value::object([]), 2, "\{\}", "empty object")
+
+    // Arrays: one element per line, no trailing comma.
+    let one = [value::number_value(1)]
+    expect_pretty(value::array(one), 2, "[\n  1\n]", "single element")
+    let two = [value::number_value(1), value::string_value("two")]
+    expect_pretty(value::array(two), 2, "[\n  1,\n  \"two\"\n]", "two elements")
+    let flat = [value::number_value(1), value::number_value(2)]
+    expect_pretty(value::array(flat), 0, "[\n1,\n2\n]", "indent zero")
+
+    // Objects: key, colon, space, value; nested containers indent.
+    let flag = value::field("b", value::array([value::bool_value(true)]))
+    let count = value::field("a", value::number_value(1))
+    let mixed = value::object([count, flag])
+    expect_pretty(mixed, 4, "\{\n    \"a\": 1,\n    \"b\": [\n        true\n    ]\n\}", "nested object")
+
+    // Nested empty containers.
+    let empty_items = value::field("a", value::array([]))
+    let empty_fields = value::field("b", value::object([]))
+    let nests = value::object([empty_items, empty_fields])
+    expect_pretty(nests, 2, "\{\n  \"a\": [],\n  \"b\": \{\}\n\}", "nested empties")
+
+    // Every pretty document parses back to the same compact text.
+    match parser::parse("\{\"a\":1,\"b\":[true,false,null],\"c\":\{\"d\":\"e\"\}\}"):
+        Err(e): panic("bad fixture: " + parse_error::describe(e))
+        Ok(v):
+            match pretty::pretty(v, 4):
+                Err(e): panic("pretty failed: " + e)
+                Ok(text):
+                    match parser::parse(text):
+                        Err(e): panic("pretty output did not parse: " + parse_error::describe(e))
+                        Ok(reparsed):
+                            let compact = value::stringify(reparsed)
+                            assert(compact == "\{\"a\":1,\"b\":[true,false,null],\"c\":\{\"d\":\"e\"\}\}", "pretty round trip")
+    println("pretty: ok")

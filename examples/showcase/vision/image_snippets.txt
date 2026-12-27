@@ -1,0 +1,40 @@
+DESIGN SKETCH, NOT RUNNABLE. Transcribed from the two marketing images.
+
+-- 1. Quick function
+fn square(x): x * x
+
+-- 2. Compact expression
+fn fetch_metrics(service):
+    match service.ping():
+        :ok -> log("Active")
+        :error -> retry(service)
+
+-- 3. Modular architecture
+module OrderPipeline:
+    pub fn process(order):
+        validate(order)
+        match order.dispatch():
+            :success -> notify(:shipped)
+            :fail(err) -> raise(err)
+
+-- 4. Web
+fn handle_request(req):
+    match req.path:
+        "/api/status" ->
+            json({ status: "ok", code: 200 })
+        _ ->
+            serve_static("index.html")
+
+-- 5. Systems
+fn read_buffer(fd, size):
+    buf = allocate(size)
+    res = sys_read(fd, buf)
+    match res:
+        :ok(n) -> buf.slice(0, n)
+        :err(e) -> panic(e)
+
+-- 6. Scripts
+for file in list_dir("./src"):
+    if file.ends_with(".nv"):
+        log("Compiling: " + file)
+        build(file)

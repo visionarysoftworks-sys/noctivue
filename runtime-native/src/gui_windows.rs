@@ -1,16 +1,27 @@
 //! Win32 host for the platform-neutral `stdlib/gui` contracts.
 
+#[cfg(feature = "a11y")]
+use accesskit::{Action, ActionData, ActionHandler, ActionRequest, ActivationHandler, TreeUpdate};
 use std::collections::{HashMap, VecDeque};
 use std::ffi::{c_void, CStr};
+use std::ops::{Deref, DerefMut};
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicI32, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::{AtomicI32, AtomicI64, Ordering};
+#[cfg(feature = "a11y")]
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{LockResult, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 #[cfg(feature = "skia")]
 thread_local! {
-    static SKIA: std::cell::RefCell<crate::skia_backend::SkiaRenderer> =
-        std::cell::RefCell::new(crate::skia_backend::SkiaRenderer::new());
+    static SKIA_RENDERERS: std::cell::RefCell<HashMap<i64, crate::skia_backend::SkiaRenderer>> =
+        std::cell::RefCell::new(HashMap::new());
+}
+
+#[cfg(feature = "skia-gl")]
+thread_local! {
+    static SKIA_GPU_SURFACES: std::cell::RefCell<HashMap<isize, crate::skia_gl::GpuSurface>> =
+        std::cell::RefCell::new(HashMap::new());
 }
 
 #[cfg(feature = "skia")]
@@ -34,7 +45,7 @@ use windows_sys::Win32::Graphics::Gdi::{
     SelectObject, SetBkMode, SetGraphicsMode, SetTextColor, SetWorldTransform, TextOutW,
     TRANSPARENT,
 };
-#[cfg(feature = "skia")]
+#[cfg(all(feature = "skia", not(feature = "skia-gl")))]
 use windows_sys::Win32::Graphics::Gdi::{
     SetDIBitsToDevice, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
 };
@@ -46,6 +57,8 @@ use windows_sys::Win32::UI::HiDpi::{
 use windows_sys::Win32::UI::Input::Ime::{
     ImmGetCompositionStringW, ImmGetContext, ImmReleaseContext, GCS_COMPSTR,
 };
+#[cfg(feature = "a11y")]
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     EnableWindow, GetFocus, ReleaseCapture, SetCapture, SetFocus,
 };
@@ -61,6 +74,10 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_QUIT,
     WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SIZE, WNDCLASSW, WS_BORDER, WS_CHILD, WS_EX_CONTROLPARENT,
     WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VISIBLE,
+};
+#[cfg(feature = "a11y")]
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    PostMessageW, SetWindowTextW, WM_APP, WM_GETOBJECT, WM_KILLFOCUS, WM_SETFOCUS,
 };
 
 const ERROR_INVALID_PARAMETER: i32 = 87;
@@ -132,6 +149,10 @@ const EVENT_POINTER_UP: i32 = 22;
 const EVENT_POINTER_CANCELLED: i32 = 23;
 const EVENT_POINTER_WHEEL: i32 = 24;
 const EVENT_ANIMATION_FRAME: i32 = 25;
+#[cfg(feature = "a11y")]
+const EVENT_CONTROL_VALUE_CHANGED: i32 = 26;
+#[cfg(feature = "a11y")]
+const EVENT_CONTROL_FOCUSED: i32 = 27;
 
 const WINDOW_CLASS: &[u16] = &[
     b'N' as u16,
@@ -311,6 +332,10 @@ enum NativeEvent {
     PointerCancelled,
     PointerWheel(i32, i32, i32),
     AnimationFrame,
+    #[cfg(feature = "a11y")]
+    ControlValueChanged(i32, String),
+    #[cfg(feature = "a11y")]
+    ControlFocused(i32),
 }
 
 impl NativeEvent {
@@ -333,6 +358,10 @@ impl NativeEvent {
             Self::PointerCancelled => EVENT_POINTER_CANCELLED,
             Self::PointerWheel(_, _, _) => EVENT_POINTER_WHEEL,
             Self::AnimationFrame => EVENT_ANIMATION_FRAME,
+            #[cfg(feature = "a11y")]
+            Self::ControlValueChanged(_, _) => EVENT_CONTROL_VALUE_CHANGED,
+            #[cfg(feature = "a11y")]
+            Self::ControlFocused(_) => EVENT_CONTROL_FOCUSED,
         }
     }
 
@@ -345,6 +374,8 @@ impl NativeEvent {
             Self::ScaleChanged(dpi) | Self::ControlActivated(dpi) | Self::ControlChanged(dpi) => {
                 [*dpi, 0, 0]
             }
+            #[cfg(feature = "a11y")]
+            Self::ControlFocused(dpi) | Self::ControlValueChanged(dpi, _) => [*dpi, 0, 0],
             Self::KeyDown(key) | Self::KeyRepeat(key) | Self::KeyUp(key) => [*key, 0, 0],
             Self::PointerWheel(x, y, delta) => [*x, *y, *delta],
             Self::WindowOpened
@@ -364,13 +395,78 @@ impl NativeEvent {
         match self {
             Self::KeyDown(key) | Self::KeyRepeat(key) | Self::KeyUp(key) => key_name(*key),
             Self::TextInput(text) | Self::ImeComposition(text) => text.clone(),
+            #[cfg(feature = "a11y")]
+            Self::ControlValueChanged(_, text) => text.clone(),
             _ => String::new(),
+        }
+    }
+}
+
+#[cfg(feature = "a11y")]
+enum AccessibilityAction {
+    Click(i32),
+    Focus(i32),
+    SetValue(i32, String),
+}
+
+#[cfg(feature = "a11y")]
+struct WindowsActionHandler {
+    sender: Sender<AccessibilityAction>,
+    hwnd: isize,
+}
+
+#[cfg(feature = "a11y")]
+impl ActionHandler for WindowsActionHandler {
+    fn do_action(&mut self, request: ActionRequest) {
+        if request.target_tree != accesskit::TreeId::ROOT {
+            return;
+        }
+        let Some(control_id) = request
+            .target_node
+            .0
+            .checked_sub(1)
+            .and_then(|id| i32::try_from(id).ok())
+        else {
+            return;
+        };
+        let action = match (request.action, request.data) {
+            (Action::Click, _) => AccessibilityAction::Click(control_id),
+            (Action::Focus, _) => AccessibilityAction::Focus(control_id),
+            (Action::SetValue, Some(ActionData::Value(value))) => {
+                AccessibilityAction::SetValue(control_id, value.into())
+            }
+            _ => return,
+        };
+        if self.sender.send(action).is_err() {
+            record_dispatch_error(ERROR_INVALID_STATE);
+        } else if unsafe { PostMessageW(self.hwnd as HWND, WM_APP + 1, 0, 0) } == 0 {
+            record_dispatch_error(win32_error());
+        }
+    }
+}
+
+#[cfg(feature = "a11y")]
+struct WindowsActivationHandler {
+    title: String,
+}
+
+#[cfg(feature = "a11y")]
+impl ActivationHandler for WindowsActivationHandler {
+    fn request_initial_tree(&mut self) -> Option<TreeUpdate> {
+        match windows_accessibility_tree_update(&self.title, None) {
+            Ok(update) => Some(update),
+            Err(error) => {
+                record_dispatch_error(error);
+                None
+            }
         }
     }
 }
 
 struct WindowState {
     hwnd: isize,
+    #[cfg(feature = "a11y")]
+    title: String,
     open: bool,
     dpi: u32,
     background: Color,
@@ -388,9 +484,116 @@ struct WindowState {
     pointer_captured: bool,
     animation_running: bool,
     last_animation_tick: Instant,
+    #[cfg(feature = "a11y")]
+    accessibility_focus: Option<i32>,
+    #[cfg(feature = "a11y")]
+    accessibility_adapter: Option<accesskit_windows::Adapter>,
+    #[cfg(feature = "a11y")]
+    accessibility_actions: Receiver<AccessibilityAction>,
 }
 
-static WINDOW: OnceLock<Mutex<Option<WindowState>>> = OnceLock::new();
+type WindowStates = HashMap<i64, Option<WindowState>>;
+
+struct WindowStateStore {
+    states: Mutex<WindowStates>,
+}
+
+struct WindowStateGuard<'a> {
+    states: MutexGuard<'a, WindowStates>,
+    window_id: i64,
+}
+
+impl Deref for WindowStateGuard<'_> {
+    type Target = Option<WindowState>;
+
+    fn deref(&self) -> &Self::Target {
+        self.states
+            .get(&self.window_id)
+            .expect("active window state slot is initialized")
+    }
+}
+
+impl DerefMut for WindowStateGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.states
+            .get_mut(&self.window_id)
+            .expect("active window state slot is initialized")
+    }
+}
+
+impl WindowStateStore {
+    fn lock_for(&self, window_id: i64) -> LockResult<WindowStateGuard<'_>> {
+        match self.states.lock() {
+            Ok(mut states) => {
+                states.entry(window_id).or_insert(None);
+                Ok(WindowStateGuard { states, window_id })
+            }
+            Err(error) => {
+                let mut states = error.into_inner();
+                states.entry(window_id).or_insert(None);
+                Err(PoisonError::new(WindowStateGuard { states, window_id }))
+            }
+        }
+    }
+
+    fn lock(&self) -> LockResult<WindowStateGuard<'_>> {
+        self.lock_for(ACTIVE_WINDOW_ID.load(Ordering::Relaxed))
+    }
+
+    fn state_id_for_hwnd(&self, hwnd: isize) -> Result<Option<i64>, i32> {
+        let states = self.states.lock().map_err(|_| ERROR_INVALID_STATE)?;
+        Ok(states.iter().find_map(|(id, state)| {
+            state
+                .as_ref()
+                .is_some_and(|state| state.hwnd == hwnd && state.open)
+                .then_some(*id)
+        }))
+    }
+
+    fn has_open_windows(&self) -> Result<bool, i32> {
+        let states = self.states.lock().map_err(|_| ERROR_INVALID_STATE)?;
+        Ok(states
+            .values()
+            .any(|state| state.as_ref().is_some_and(|state| state.open)))
+    }
+
+    fn remove(&self, window_id: i64) -> Result<(), i32> {
+        self.states
+            .lock()
+            .map_err(|_| ERROR_INVALID_STATE)?
+            .remove(&window_id);
+        Ok(())
+    }
+}
+
+static WINDOW: OnceLock<WindowStateStore> = OnceLock::new();
+static ACTIVE_WINDOW_ID: AtomicI64 = AtomicI64::new(0);
+
+struct WindowSelectionGuard {
+    previous_id: i64,
+    retain_selection: bool,
+}
+
+impl WindowSelectionGuard {
+    fn select(window_id: i64) -> Self {
+        Self {
+            previous_id: ACTIVE_WINDOW_ID.swap(window_id, Ordering::Relaxed),
+            retain_selection: false,
+        }
+    }
+
+    fn retain_selection(&mut self) {
+        self.retain_selection = true;
+    }
+}
+
+impl Drop for WindowSelectionGuard {
+    fn drop(&mut self) {
+        if !self.retain_selection {
+            ACTIVE_WINDOW_ID.store(self.previous_id, Ordering::Relaxed);
+        }
+    }
+}
 static DRAW_ERROR: AtomicI32 = AtomicI32::new(0);
 static TEXT_INPUT_ERROR: AtomicI32 = AtomicI32::new(0);
 static EVENT_QUERY_ERROR: AtomicI32 = AtomicI32::new(0);
@@ -518,8 +721,279 @@ fn unsigned_word(value: isize, shift: u32) -> i32 {
     (((value as u32) >> shift) as u16) as i32
 }
 
-fn window_state() -> &'static Mutex<Option<WindowState>> {
-    WINDOW.get_or_init(|| Mutex::new(None))
+fn window_state() -> &'static WindowStateStore {
+    WINDOW.get_or_init(|| WindowStateStore {
+        states: Mutex::new(HashMap::new()),
+    })
+}
+
+#[cfg(feature = "a11y")]
+fn windows_accessibility_tree_update(title: &str, focus: Option<i32>) -> Result<TreeUpdate, i32> {
+    use crate::gui_a11y::{A11yNode, A11yRole, A11yTree};
+    use std::collections::{HashMap, HashSet};
+
+    fn role_from_code(code: i32) -> Option<A11yRole> {
+        Some(match code {
+            0 => A11yRole::Group,
+            1 => A11yRole::Label,
+            2 => A11yRole::Heading,
+            3 => A11yRole::TextInput,
+            4 => A11yRole::Button,
+            5 => A11yRole::Link,
+            6 => A11yRole::CheckBox,
+            7 => A11yRole::RadioButton,
+            8 => A11yRole::Switch,
+            9 => A11yRole::Slider,
+            10 => A11yRole::ComboBox,
+            11 => A11yRole::List,
+            12 => A11yRole::ListItem,
+            13 => A11yRole::Table,
+            14 => A11yRole::ColumnHeader,
+            15 => A11yRole::Tab,
+            16 => A11yRole::MenuItem,
+            17 => A11yRole::Dialog,
+            18 => A11yRole::Alert,
+            19 => A11yRole::ProgressIndicator,
+            20 => A11yRole::Image,
+            21 => A11yRole::PasswordInput,
+            _ => return None,
+        })
+    }
+
+    fn build_children(
+        parent_id: i32,
+        children_by_parent: &HashMap<i32, Vec<crate::gui_accessibility::AccessibilityNode>>,
+        visited: &mut HashSet<i32>,
+        depth: usize,
+    ) -> Result<Vec<A11yNode>, i32> {
+        if depth > 256 {
+            return Err(ERROR_INVALID_STATE);
+        }
+        let mut children = Vec::new();
+        if let Some(nodes) = children_by_parent.get(&parent_id) {
+            for node in nodes {
+                if !visited.insert(node.control_id) {
+                    return Err(ERROR_INVALID_STATE);
+                }
+                let role = role_from_code(node.role).ok_or(ERROR_INVALID_STATE)?;
+                children.push(A11yNode {
+                    id: u64::try_from(node.control_id)
+                        .map_err(|_| ERROR_INVALID_STATE)?
+                        .checked_add(1)
+                        .ok_or(ERROR_INVALID_STATE)?,
+                    role,
+                    name: node.name.clone(),
+                    value: if node.role == 21 {
+                        None
+                    } else {
+                        node.value.clone()
+                    },
+                    bounds: Some((
+                        node.x as f64,
+                        node.y as f64,
+                        node.width as f64,
+                        node.height as f64,
+                    )),
+                    disabled: node.disabled,
+                    checked: node.checked,
+                    selected: node.selected,
+                    heading_level: None,
+                    caret: None,
+                    children: build_children(
+                        node.control_id,
+                        children_by_parent,
+                        visited,
+                        depth + 1,
+                    )?,
+                });
+            }
+        }
+        Ok(children)
+    }
+
+    let registered = crate::gui_accessibility::for_window(1).map_err(|_| ERROR_INVALID_STATE)?;
+    let mut children_by_parent: HashMap<i32, Vec<crate::gui_accessibility::AccessibilityNode>> =
+        HashMap::new();
+    for node in &registered {
+        if node.parent_id < 0 {
+            return Err(ERROR_INVALID_STATE);
+        }
+        children_by_parent
+            .entry(node.parent_id)
+            .or_default()
+            .push(node.clone());
+    }
+    for children in children_by_parent.values_mut() {
+        children.sort_by_key(|node| node.control_id);
+    }
+    let mut visited = HashSet::new();
+    let children = build_children(0, &children_by_parent, &mut visited, 0)?;
+    if visited.len() != registered.len() {
+        return Err(ERROR_INVALID_STATE);
+    }
+    let tree = A11yTree {
+        root: A11yNode {
+            id: 0,
+            role: A11yRole::Window,
+            name: title.to_owned(),
+            value: None,
+            bounds: None,
+            disabled: false,
+            checked: None,
+            selected: false,
+            heading_level: None,
+            caret: None,
+            children,
+        },
+    };
+    Ok(crate::gui_a11y::kit::to_tree_update(
+        &tree,
+        focus.and_then(|id| u64::try_from(id).ok()?.checked_add(1)),
+    ))
+}
+
+#[cfg(feature = "a11y")]
+fn update_windows_accessibility() {
+    let queued_events = match window_state().lock() {
+        Ok(mut guard) => {
+            let Some(state) = guard.as_mut().filter(|state| state.open) else {
+                return;
+            };
+            let title = state.title.clone();
+            let focus = state.accessibility_focus;
+            let update = match windows_accessibility_tree_update(&title, focus) {
+                Ok(update) => update,
+                Err(error) => {
+                    record_dispatch_error(error);
+                    return;
+                }
+            };
+            state
+                .accessibility_adapter
+                .as_mut()
+                .and_then(|adapter| adapter.update_if_active(|| update))
+        }
+        Err(_) => {
+            record_dispatch_error(ERROR_INVALID_STATE);
+            return;
+        }
+    };
+    if let Some(events) = queued_events {
+        events.raise();
+    }
+}
+
+#[cfg(feature = "a11y")]
+fn update_windows_accessibility_focus(focused: bool) {
+    let queued_events = match window_state().lock() {
+        Ok(mut guard) => guard
+            .as_mut()
+            .and_then(|state| state.accessibility_adapter.as_mut())
+            .and_then(|adapter| adapter.update_window_focus_state(focused)),
+        Err(_) => {
+            record_dispatch_error(ERROR_INVALID_STATE);
+            return;
+        }
+    };
+    if let Some(events) = queued_events {
+        events.raise();
+    }
+}
+
+#[cfg(feature = "a11y")]
+fn accessibility_focus_target(state: &WindowState, control_id: i32) -> Option<HWND> {
+    if !state.open {
+        return None;
+    }
+    let native = state
+        .text_inputs
+        .get(&control_id)
+        .or_else(|| state.buttons.get(&control_id));
+    if let Some(control) = native {
+        return unsafe {
+            (IsWindowEnabled(control.hwnd as HWND) != 0).then_some(control.hwnd as HWND)
+        };
+    }
+    crate::gui_accessibility::get(1, control_id)
+        .filter(|node| !node.disabled && matches!(node.role, 3..=10 | 15..=16 | 21))
+        .map(|_| state.hwnd as HWND)
+}
+
+#[cfg(feature = "a11y")]
+fn drain_accessibility_actions() -> i32 {
+    let actions = match window_state().lock() {
+        Ok(mut guard) => match guard.as_mut() {
+            Some(state) => state.accessibility_actions.try_iter().collect::<Vec<_>>(),
+            None => return 0,
+        },
+        Err(_) => return ERROR_INVALID_STATE,
+    };
+
+    for action in actions {
+        match action {
+            AccessibilityAction::Click(control_id) => {
+                let accepted = match window_state().lock() {
+                    Ok(guard) => guard.as_ref().is_some_and(|state| {
+                        state.open && accessibility_focus_target(state, control_id).is_some()
+                    }),
+                    Err(_) => return ERROR_INVALID_STATE,
+                };
+                if accepted {
+                    update_window_state(|state| {
+                        enqueue_event(state, NativeEvent::ControlActivated(control_id));
+                    });
+                }
+            }
+            AccessibilityAction::Focus(control_id) => {
+                let target = match window_state().lock() {
+                    Ok(guard) => guard
+                        .as_ref()
+                        .and_then(|state| accessibility_focus_target(state, control_id)),
+                    Err(_) => return ERROR_INVALID_STATE,
+                };
+                if let Some(target) = target {
+                    unsafe {
+                        SetFocus(target);
+                    }
+                    update_window_state(|state| {
+                        state.accessibility_focus = Some(control_id);
+                        enqueue_event(state, NativeEvent::ControlFocused(control_id));
+                    });
+                    update_windows_accessibility();
+                }
+            }
+            AccessibilityAction::SetValue(control_id, value) => {
+                let (target, custom_text_input) = match window_state().lock() {
+                    Ok(guard) => guard.as_ref().map_or((None, false), |state| {
+                        let target = state
+                            .text_inputs
+                            .get(&control_id)
+                            .filter(|_| state.open)
+                            .and_then(|control| unsafe {
+                                (IsWindowEnabled(control.hwnd as HWND) != 0)
+                                    .then_some(control.hwnd as HWND)
+                            });
+                        let custom = state.open
+                            && crate::gui_accessibility::get(1, control_id)
+                                .is_some_and(|node| node.role == 3 && !node.disabled);
+                        (target, custom)
+                    }),
+                    Err(_) => return ERROR_INVALID_STATE,
+                };
+                if let Some(target) = target {
+                    let text: Vec<u16> = value.encode_utf16().chain(Some(0)).collect();
+                    if unsafe { SetWindowTextW(target, text.as_ptr()) } == 0 {
+                        return win32_error();
+                    }
+                } else if custom_text_input {
+                    update_window_state(|state| {
+                        enqueue_event(state, NativeEvent::ControlValueChanged(control_id, value));
+                    });
+                }
+            }
+        }
+    }
+    0
 }
 
 fn current_window_dpi() -> Result<u32, i32> {
@@ -549,9 +1023,12 @@ unsafe fn destroy_owned_resources(
         #[cfg(not(feature = "skia"))]
         let _ = id;
         #[cfg(feature = "skia")]
-        SKIA.with(|renderer| {
-            if let Ok(mut renderer) = renderer.try_borrow_mut() {
-                renderer.unregister_font(id);
+        SKIA_RENDERERS.with(|renderers| {
+            if let Ok(mut renderers) = renderers.try_borrow_mut() {
+                if let Some(renderer) = renderers.get_mut(&ACTIVE_WINDOW_ID.load(Ordering::Relaxed))
+                {
+                    renderer.unregister_font(id);
+                }
             } else {
                 record_dispatch_error(ERROR_INVALID_STATE);
             }
@@ -570,9 +1047,12 @@ unsafe fn destroy_owned_resources(
         #[cfg(not(feature = "skia"))]
         let _ = id;
         #[cfg(feature = "skia")]
-        SKIA.with(|renderer| {
-            if let Ok(mut renderer) = renderer.try_borrow_mut() {
-                renderer.unregister_image(id);
+        SKIA_RENDERERS.with(|renderers| {
+            if let Ok(mut renderers) = renderers.try_borrow_mut() {
+                if let Some(renderer) = renderers.get_mut(&ACTIVE_WINDOW_ID.load(Ordering::Relaxed))
+                {
+                    renderer.unregister_image(id);
+                }
             } else {
                 record_dispatch_error(ERROR_INVALID_STATE);
             }
@@ -950,6 +1430,52 @@ unsafe extern "system" fn window_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    let (window_id, _window_selection) = match window_state().state_id_for_hwnd(hwnd as isize) {
+        Ok(Some(window_id)) => (
+            Some(window_id),
+            Some(WindowSelectionGuard::select(window_id)),
+        ),
+        Ok(None) => (None, None),
+        Err(error) => {
+            record_dispatch_error(error);
+            (None, None)
+        }
+    };
+
+    #[cfg(feature = "a11y")]
+    if message == WM_GETOBJECT {
+        let result = match window_state().lock() {
+            Ok(mut guard) => guard.as_mut().and_then(|state| {
+                let mut activation = WindowsActivationHandler {
+                    title: state.title.clone(),
+                };
+                state.accessibility_adapter.as_mut().and_then(|adapter| {
+                    adapter
+                        .handle_wm_getobject(
+                            accesskit_windows::WPARAM(wparam),
+                            accesskit_windows::LPARAM(lparam),
+                            &mut activation,
+                        )
+                        .map(Into::<accesskit_windows::LRESULT>::into)
+                })
+            }),
+            Err(_) => {
+                record_dispatch_error(ERROR_INVALID_STATE);
+                None
+            }
+        };
+        if let Some(result) = result {
+            return result.0;
+        }
+    }
+
+    #[cfg(feature = "a11y")]
+    match message {
+        WM_SETFOCUS => update_windows_accessibility_focus(true),
+        WM_KILLFOCUS => update_windows_accessibility_focus(false),
+        _ => {}
+    }
+
     match message {
         WM_PAINT => {
             let mut paint: PAINTSTRUCT = std::mem::zeroed();
@@ -1213,6 +1739,14 @@ unsafe extern "system" fn window_proc(
         }
         WM_ERASEBKGND => 1,
         WM_DESTROY => {
+            #[cfg(feature = "skia-gl")]
+            SKIA_GPU_SURFACES.with(|surfaces| {
+                if let Ok(mut surfaces) = surfaces.try_borrow_mut() {
+                    surfaces.remove(&(hwnd as isize));
+                } else {
+                    record_dispatch_error(ERROR_INVALID_STATE);
+                }
+            });
             let resources = match window_state().lock() {
                 Ok(mut guard) => match guard.as_mut() {
                     Some(state) => {
@@ -1231,7 +1765,22 @@ unsafe extern "system" fn window_proc(
                 }
             };
             destroy_owned_resources(resources.0, resources.1);
-            PostQuitMessage(0);
+            #[cfg(feature = "skia")]
+            SKIA_RENDERERS.with(|renderers| {
+                if let Ok(mut renderers) = renderers.try_borrow_mut() {
+                    renderers.remove(&ACTIVE_WINDOW_ID.load(Ordering::Relaxed));
+                } else {
+                    record_dispatch_error(ERROR_INVALID_STATE);
+                }
+            });
+            if let Some(window_id) = window_id.filter(|window_id| *window_id > 0) {
+                crate::gui_window_registry::close(window_id);
+            }
+            match window_state().has_open_windows() {
+                Ok(false) => PostQuitMessage(0),
+                Ok(true) => {}
+                Err(error) => record_dispatch_error(error),
+            }
             0
         }
         _ => DefWindowProcW(hwnd, message, wparam, lparam),
@@ -1434,22 +1983,32 @@ unsafe fn paint_window_skia(hdc: HDC, hwnd: HWND, damaged: &RECT) {
         (client.bottom - client.top).max(1),
     );
     let scale = f64::from(dpi) / 96.0;
+    #[cfg(feature = "skia-gl")]
+    let _ = (hdc, damaged);
+    #[cfg(not(feature = "skia-gl"))]
     let (left, top) = (damaged.left.clamp(0, width), damaged.top.clamp(0, height));
+    #[cfg(not(feature = "skia-gl"))]
     let (right, bottom) = (
         damaged.right.clamp(left, width),
         damaged.bottom.clamp(top, height),
     );
+    #[cfg(not(feature = "skia-gl"))]
     if right <= left || bottom <= top {
         return;
     }
+    #[cfg(not(feature = "skia-gl"))]
     let dirty = (
         (f64::from(left) / scale).floor() as i64,
         (f64::from(top) / scale).floor() as i64,
         (f64::from(right) / scale).ceil() as i64 - (f64::from(left) / scale).floor() as i64,
         (f64::from(bottom) / scale).ceil() as i64 - (f64::from(top) / scale).floor() as i64,
     );
-    let result = SKIA.with(|cell| {
-        let mut renderer = cell.try_borrow_mut().map_err(|_| ERROR_INVALID_STATE)?;
+    let window_id = ACTIVE_WINDOW_ID.load(Ordering::Relaxed);
+    let result = SKIA_RENDERERS.with(|cell| {
+        let mut renderers = cell.try_borrow_mut().map_err(|_| ERROR_INVALID_STATE)?;
+        let renderer = renderers
+            .entry(window_id)
+            .or_insert_with(crate::skia_backend::SkiaRenderer::new);
         if !renderer.has_font(SKIA_DEFAULT_FONT) {
             let default = SkiaFontSpec {
                 family: String::from("Segoe UI"),
@@ -1607,47 +2166,73 @@ unsafe fn paint_window_skia(hdc: HDC, hwnd: HWND, damaged: &RECT) {
             })
             .collect();
         let offset = crate::gui_render_offset::current();
-        renderer
-            .render_raster_with_offset(
-                width as u32,
-                height as u32,
-                &ops,
-                scale,
-                [background.red, background.green, background.blue],
-                Some(dirty),
-                (offset.x, offset.y),
-            )
-            .map_err(|_| ERROR_INVALID_STATE)?;
-        let (w, h) = (right - left, bottom - top);
-        let mut pixels = vec![0u32; (w as usize) * (h as usize)];
-        renderer
-            .read_xrgb_rect(left, top, w, h, &mut pixels)
-            .map_err(|_| ERROR_INVALID_STATE)?;
-        let mut info: BITMAPINFO = std::mem::zeroed();
-        info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
-        info.bmiHeader.biWidth = w;
-        info.bmiHeader.biHeight = -h;
-        info.bmiHeader.biPlanes = 1;
-        info.bmiHeader.biBitCount = 32;
-        info.bmiHeader.biCompression = BI_RGB;
-        if SetDIBitsToDevice(
-            hdc,
-            left,
-            top,
-            w as u32,
-            h as u32,
-            0,
-            0,
-            0,
-            h as u32,
-            pixels.as_ptr() as *const c_void,
-            &info,
-            DIB_RGB_COLORS,
-        ) == 0
+        #[cfg(feature = "skia-gl")]
         {
-            return Err(win32_error());
+            return SKIA_GPU_SURFACES.with(|surfaces| {
+                let mut surfaces = surfaces.try_borrow_mut().map_err(|_| ERROR_INVALID_STATE)?;
+                let surface = surfaces
+                    .get_mut(&(hwnd as isize))
+                    .ok_or(ERROR_INVALID_STATE)?;
+                surface
+                    .render(
+                        &mut renderer,
+                        &ops,
+                        width as u32,
+                        height as u32,
+                        scale,
+                        [background.red, background.green, background.blue],
+                        (offset.x, offset.y),
+                    )
+                    .map_err(|error| {
+                        eprintln!("Noctivue GPU rendering failed: {error}");
+                        ERROR_NOT_SUPPORTED
+                    })
+            });
         }
-        Ok(())
+        #[cfg(not(feature = "skia-gl"))]
+        {
+            renderer
+                .render_raster_with_offset(
+                    width as u32,
+                    height as u32,
+                    &ops,
+                    scale,
+                    [background.red, background.green, background.blue],
+                    Some(dirty),
+                    (offset.x, offset.y),
+                )
+                .map_err(|_| ERROR_INVALID_STATE)?;
+            let (w, h) = (right - left, bottom - top);
+            let mut pixels = vec![0u32; (w as usize) * (h as usize)];
+            renderer
+                .read_xrgb_rect(left, top, w, h, &mut pixels)
+                .map_err(|_| ERROR_INVALID_STATE)?;
+            let mut info: BITMAPINFO = std::mem::zeroed();
+            info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+            info.bmiHeader.biWidth = w;
+            info.bmiHeader.biHeight = -h;
+            info.bmiHeader.biPlanes = 1;
+            info.bmiHeader.biBitCount = 32;
+            info.bmiHeader.biCompression = BI_RGB;
+            if SetDIBitsToDevice(
+                hdc,
+                left,
+                top,
+                w as u32,
+                h as u32,
+                0,
+                0,
+                0,
+                h as u32,
+                pixels.as_ptr() as *const c_void,
+                &info,
+                DIB_RGB_COLORS,
+            ) == 0
+            {
+                return Err(win32_error());
+            }
+            Ok(())
+        }
     });
     if let Err(error) = result {
         DRAW_ERROR.store(error, Ordering::Relaxed);
@@ -1767,7 +2352,19 @@ unsafe fn create_window(title: &str, width: i32, height: i32) -> Result<HWND, i3
     }
 }
 
-/// Open the one native window hosted by this process.
+unsafe fn clear_pending_quit_message() {
+    let mut message: MSG = std::mem::zeroed();
+    while PeekMessageW(
+        &mut message,
+        std::ptr::null_mut(),
+        WM_QUIT,
+        WM_QUIT,
+        PM_REMOVE,
+    ) != 0
+    {}
+}
+
+/// Open the legacy primary native window.
 #[no_mangle]
 pub unsafe extern "C" fn noctivue_gui_window_open(
     title: *const u8,
@@ -1778,6 +2375,11 @@ pub unsafe extern "C" fn noctivue_gui_window_open(
         Ok(title) => title,
         Err(error) => return error,
     };
+    unsafe { open_window_for_id(0, &title, width, height) }
+}
+
+pub unsafe fn open_window_for_id(window_id: i64, title: &str, width: i64, height: i64) -> i32 {
+    let mut selection = WindowSelectionGuard::select(window_id);
     let Ok(width) = i32::try_from(width) else {
         return ERROR_INVALID_PARAMETER;
     };
@@ -1848,10 +2450,14 @@ pub unsafe extern "C" fn noctivue_gui_window_open(
             return error;
         }
     };
+    #[cfg(feature = "a11y")]
+    let (accessibility_sender, accessibility_actions) = mpsc::channel();
     match window_state().lock() {
         Ok(mut guard) => {
             *guard = Some(WindowState {
                 hwnd: hwnd as isize,
+                #[cfg(feature = "a11y")]
+                title: title.clone(),
                 open: true,
                 dpi,
                 background: Color {
@@ -1873,6 +2479,12 @@ pub unsafe extern "C" fn noctivue_gui_window_open(
                 pointer_captured: false,
                 animation_running: false,
                 last_animation_tick: Instant::now(),
+                #[cfg(feature = "a11y")]
+                accessibility_focus: None,
+                #[cfg(feature = "a11y")]
+                accessibility_adapter: None,
+                #[cfg(feature = "a11y")]
+                accessibility_actions,
             });
             if let Some(state) = guard.as_mut() {
                 enqueue_event(state, NativeEvent::WindowOpened);
@@ -1888,12 +2500,63 @@ pub unsafe extern "C" fn noctivue_gui_window_open(
             return ERROR_INVALID_STATE;
         }
     }
+    #[cfg(feature = "skia-gl")]
+    {
+        let surface = match crate::skia_gl::GpuSurface::from_win32(
+            hwnd as isize,
+            (client.right - client.left).max(1) as u32,
+            (client.bottom - client.top).max(1) as u32,
+        ) {
+            Ok(surface) => surface,
+            Err(error) => {
+                eprintln!("Noctivue GPU initialization failed: {error}");
+                DestroyWindow(hwnd);
+                return ERROR_NOT_SUPPORTED;
+            }
+        };
+        let inserted = SKIA_GPU_SURFACES.with(|surfaces| {
+            surfaces
+                .try_borrow_mut()
+                .map(|mut surfaces| surfaces.insert(hwnd as isize, surface))
+                .is_ok()
+        });
+        if !inserted {
+            DestroyWindow(hwnd);
+            return ERROR_INVALID_STATE;
+        }
+    }
+    #[cfg(feature = "a11y")]
+    {
+        let adapter = accesskit_windows::Adapter::new(
+            accesskit_windows::HWND(hwnd),
+            false,
+            WindowsActionHandler {
+                sender: accessibility_sender,
+                hwnd: hwnd as isize,
+            },
+        );
+        match window_state().lock() {
+            Ok(mut guard) => match guard.as_mut() {
+                Some(state) if state.open => state.accessibility_adapter = Some(adapter),
+                _ => {
+                    DestroyWindow(hwnd);
+                    return ERROR_INVALID_STATE;
+                }
+            },
+            Err(_) => {
+                DestroyWindow(hwnd);
+                return ERROR_INVALID_STATE;
+            }
+        }
+    }
+    clear_pending_quit_message();
     ShowWindow(hwnd, SW_SHOW);
     if UpdateWindow(hwnd) == 0 {
         let error = win32_error();
         DestroyWindow(hwnd);
         return error;
     }
+    selection.retain_selection();
     0
 }
 
@@ -2443,9 +3106,12 @@ pub unsafe extern "C" fn noctivue_gui_font_release(id: i32) -> i32 {
                 };
                 #[cfg(feature = "skia")]
                 {
-                    let error = SKIA.with(|renderer| match renderer.try_borrow_mut() {
-                        Ok(mut renderer) => {
-                            renderer.unregister_font(id);
+                    let window_id = ACTIVE_WINDOW_ID.load(Ordering::Relaxed);
+                    let error = SKIA_RENDERERS.with(|renderers| match renderers.try_borrow_mut() {
+                        Ok(mut renderers) => {
+                            if let Some(renderer) = renderers.get_mut(&window_id) {
+                                renderer.unregister_font(id);
+                            }
                             0
                         }
                         Err(_) => ERROR_INVALID_STATE,
@@ -2624,9 +3290,12 @@ pub unsafe extern "C" fn noctivue_gui_image_release(id: i32) -> i32 {
                 };
                 #[cfg(feature = "skia")]
                 {
-                    let error = SKIA.with(|renderer| match renderer.try_borrow_mut() {
-                        Ok(mut renderer) => {
-                            renderer.unregister_image(id);
+                    let window_id = ACTIVE_WINDOW_ID.load(Ordering::Relaxed);
+                    let error = SKIA_RENDERERS.with(|renderers| match renderers.try_borrow_mut() {
+                        Ok(mut renderers) => {
+                            if let Some(renderer) = renderers.get_mut(&window_id) {
+                                renderer.unregister_image(id);
+                            }
                             0
                         }
                         Err(_) => ERROR_INVALID_STATE,
@@ -3237,7 +3906,7 @@ unsafe fn present_with_damage(damage: Option<RECT>) -> i32 {
     if draw_error != 0 {
         return draw_error;
     }
-    match window_state().lock() {
+    let status = match window_state().lock() {
         Ok(mut guard) => match guard.as_mut() {
             Some(state) if state.open => {
                 state.last_presented = Some((state.background, state.commands.clone()));
@@ -3246,7 +3915,12 @@ unsafe fn present_with_damage(damage: Option<RECT>) -> i32 {
             _ => ERROR_INVALID_STATE,
         },
         Err(_) => ERROR_INVALID_STATE,
+    };
+    #[cfg(feature = "a11y")]
+    if status == 0 {
+        update_windows_accessibility();
     }
+    status
 }
 
 /// Return 0 when idle, a positive event kind when input is available, or a
@@ -3256,19 +3930,16 @@ pub unsafe extern "C" fn noctivue_gui_poll_event() -> i64 {
     if pump_animations() != 0 {
         return -i64::from(ERROR_INVALID_STATE);
     }
+    #[cfg(feature = "a11y")]
+    {
+        let error = drain_accessibility_actions();
+        if error != 0 {
+            return -i64::from(error);
+        }
+    }
     let mut message: MSG = std::mem::zeroed();
     while PeekMessageW(&mut message, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
         if message.message == WM_QUIT {
-            update_window_state(|state| {
-                state.open = false;
-                if !state
-                    .events
-                    .iter()
-                    .any(|event| matches!(event, NativeEvent::WindowClosed))
-                {
-                    enqueue_event(state, NativeEvent::WindowClosed);
-                }
-            });
             continue;
         }
         let dialog = match window_state().lock() {
@@ -3456,28 +4127,81 @@ pub extern "C" fn noctivue_gui_event_error() -> i32 {
     EVENT_QUERY_ERROR.load(Ordering::Relaxed)
 }
 
+pub fn select_window_for_id(window_id: i64) -> Result<bool, i32> {
+    let guard = window_state()
+        .lock_for(window_id)
+        .map_err(|_| ERROR_INVALID_STATE)?;
+    if guard
+        .as_ref()
+        .is_some_and(|state| state.open || !state.events.is_empty())
+    {
+        ACTIVE_WINDOW_ID.store(window_id, Ordering::Relaxed);
+        Ok(true)
+    } else {
+        Ok(false)
+    }
+}
+
+pub fn resize_window_for_id(window_id: i64, width: i64, height: i64) -> Result<bool, i32> {
+    if !(160..=8192).contains(&width) || !(120..=8192).contains(&height) {
+        return Err(ERROR_INVALID_PARAMETER);
+    }
+    let guard = window_state()
+        .lock_for(window_id)
+        .map_err(|_| ERROR_INVALID_STATE)?;
+    let Some(state) = guard.as_ref().filter(|state| state.open) else {
+        return Ok(false);
+    };
+    let width = logical_to_physical(width, state.dpi)?;
+    let height = logical_to_physical(height, state.dpi)?;
+    if unsafe {
+        SetWindowPos(
+            state.hwnd as HWND,
+            std::ptr::null_mut(),
+            0,
+            0,
+            i32::try_from(width).map_err(|_| ERROR_INVALID_PARAMETER)?,
+            i32::try_from(height).map_err(|_| ERROR_INVALID_PARAMETER)?,
+            SWP_NOACTIVATE | SWP_NOZORDER,
+        )
+    } == 0
+    {
+        return Err(win32_error());
+    }
+    Ok(true)
+}
+
+pub fn close_window_for_id(window_id: i64) -> Result<bool, i32> {
+    let _selection = WindowSelectionGuard::select(window_id);
+    let hwnd = {
+        let mut guard = window_state()
+            .lock_for(window_id)
+            .map_err(|_| ERROR_INVALID_STATE)?;
+        let Some(state) = guard.as_ref().filter(|state| state.open) else {
+            if guard.is_some() {
+                *guard = None;
+            }
+            return Ok(false);
+        };
+        state.hwnd as HWND
+    };
+    if unsafe { DestroyWindow(hwnd) } == 0 {
+        return Err(win32_error());
+    }
+    window_state().remove(window_id)?;
+    Ok(true)
+}
+
+pub fn destroy_window_for_id(window_id: i64) -> Result<bool, i32> {
+    close_window_for_id(window_id)
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn noctivue_gui_window_close() -> i32 {
-    let hwnd = match window_state().lock() {
-        Ok(mut guard) => {
-            let Some(state) = guard.as_mut() else {
-                return 0;
-            };
-            if !state.open {
-                *guard = None;
-                return 0;
-            }
-            state.hwnd as HWND
-        }
-        Err(_) => return ERROR_INVALID_STATE,
-    };
-    if DestroyWindow(hwnd) == 0 {
-        return win32_error();
+    match close_window_for_id(ACTIVE_WINDOW_ID.load(Ordering::Relaxed)) {
+        Ok(_) => 0,
+        Err(error) => error,
     }
-    if let Ok(mut guard) = window_state().lock() {
-        *guard = None;
-    }
-    0
 }
 
 #[cfg(test)]
@@ -3513,6 +4237,8 @@ mod tests {
     fn test_window_state() -> WindowState {
         WindowState {
             hwnd: 0,
+            #[cfg(feature = "a11y")]
+            title: String::new(),
             open: true,
             dpi: 96,
             background: Color::default(),
@@ -3548,7 +4274,115 @@ mod tests {
             pointer_captured: false,
             animation_running: false,
             last_animation_tick: Instant::now(),
+            #[cfg(feature = "a11y")]
+            accessibility_focus: None,
+            #[cfg(feature = "a11y")]
+            accessibility_adapter: None,
+            #[cfg(feature = "a11y")]
+            accessibility_actions: mpsc::channel().1,
         }
+    }
+
+    #[test]
+    fn window_state_slots_are_isolated_by_handle() {
+        let _serial = WINDOW_TEST_LOCK.lock().unwrap();
+        let previous_id = ACTIVE_WINDOW_ID.load(Ordering::Relaxed);
+        let mut first = test_window_state();
+        first.background = Color {
+            red: 11,
+            green: 12,
+            blue: 13,
+        };
+        let mut second = test_window_state();
+        second.background = Color {
+            red: 21,
+            green: 22,
+            blue: 23,
+        };
+        *window_state().lock_for(101).unwrap() = Some(first);
+        *window_state().lock_for(202).unwrap() = Some(second);
+
+        assert_eq!(
+            window_state()
+                .lock_for(101)
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .background,
+            Color {
+                red: 11,
+                green: 12,
+                blue: 13,
+            }
+        );
+        assert_eq!(
+            window_state()
+                .lock_for(202)
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .background,
+            Color {
+                red: 21,
+                green: 22,
+                blue: 23,
+            }
+        );
+        assert!(select_window_for_id(101).unwrap());
+        assert_eq!(
+            window_state()
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .background
+                .red,
+            11
+        );
+        assert!(select_window_for_id(202).unwrap());
+        assert_eq!(
+            window_state()
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .background
+                .red,
+            21
+        );
+        *window_state().lock_for(101).unwrap() = None;
+        *window_state().lock_for(202).unwrap() = None;
+        ACTIVE_WINDOW_ID.store(previous_id, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn closed_window_remains_selectable_until_its_close_event_is_read() {
+        let _serial = WINDOW_TEST_LOCK.lock().unwrap();
+        let previous_id = ACTIVE_WINDOW_ID.load(Ordering::Relaxed);
+        let window_id = crate::gui_window_registry::create("closed".to_string(), 800, 600).unwrap();
+        let mut state = test_window_state();
+        state.open = false;
+        state.events.push_back(NativeEvent::WindowClosed);
+        *window_state().lock_for(window_id).unwrap() = Some(state);
+        assert!(crate::gui_window_registry::close(window_id));
+
+        assert_eq!(
+            crate::gui_window_registry::noctivue_gui_window_select(window_id),
+            0
+        );
+        assert_eq!(
+            unsafe { noctivue_gui_poll_event() },
+            i64::from(EVENT_WINDOW_CLOSED)
+        );
+        assert_eq!(
+            crate::gui_window_registry::noctivue_gui_window_select(window_id),
+            -1168
+        );
+        assert_eq!(
+            crate::gui_window_registry::noctivue_gui_window_destroy(window_id),
+            0
+        );
+        ACTIVE_WINDOW_ID.store(previous_id, Ordering::Relaxed);
     }
 
     #[test]
@@ -3556,6 +4390,133 @@ mod tests {
         let event = NativeEvent::AnimationFrame;
         assert_eq!(event.kind(), 25);
         assert_eq!(event.value(0), Some(0));
+    }
+
+    #[cfg(feature = "a11y")]
+    #[test]
+    fn retained_accessibility_nodes_form_a_uia_tree() {
+        use crate::gui_accessibility::{clear_window, set, AccessibilityNode};
+        use accesskit::{NodeId, Role};
+
+        clear_window(1);
+        set(AccessibilityNode {
+            window_id: 1,
+            control_id: 1,
+            parent_id: 0,
+            role: 0,
+            name: "Toolbar".to_string(),
+            value: None,
+            x: 0,
+            y: 0,
+            width: 100,
+            height: 24,
+            disabled: false,
+            checked: None,
+            selected: false,
+        });
+        set(AccessibilityNode {
+            window_id: 1,
+            control_id: 2,
+            parent_id: 1,
+            role: 4,
+            name: "Save".to_string(),
+            value: None,
+            x: 8,
+            y: 2,
+            width: 40,
+            height: 20,
+            disabled: false,
+            checked: None,
+            selected: false,
+        });
+        set(AccessibilityNode {
+            window_id: 1,
+            control_id: 3,
+            parent_id: 1,
+            role: 3,
+            name: "Search".to_string(),
+            value: Some("noctivue".to_string()),
+            x: 8,
+            y: 28,
+            width: 80,
+            height: 20,
+            disabled: false,
+            checked: None,
+            selected: false,
+        });
+        set(AccessibilityNode {
+            window_id: 1,
+            control_id: 4,
+            parent_id: 1,
+            role: 21,
+            name: "Password".to_string(),
+            value: Some("never expose".to_string()),
+            x: 8,
+            y: 52,
+            width: 80,
+            height: 20,
+            disabled: false,
+            checked: None,
+            selected: false,
+        });
+
+        let update = windows_accessibility_tree_update("Editor", Some(2)).unwrap();
+        let root = update
+            .nodes
+            .iter()
+            .find(|(id, _)| *id == NodeId(0))
+            .unwrap();
+        let toolbar = update
+            .nodes
+            .iter()
+            .find(|(id, _)| *id == NodeId(2))
+            .unwrap();
+        let button = update
+            .nodes
+            .iter()
+            .find(|(id, _)| *id == NodeId(3))
+            .unwrap();
+        let text_input = update
+            .nodes
+            .iter()
+            .find(|(id, _)| *id == NodeId(4))
+            .unwrap();
+        let password_input = update
+            .nodes
+            .iter()
+            .find(|(id, _)| *id == NodeId(5))
+            .unwrap();
+        assert_eq!(root.1.role(), Role::Window);
+        assert_eq!(toolbar.1.role(), Role::GenericContainer);
+        assert_eq!(toolbar.1.children(), &[NodeId(3), NodeId(4), NodeId(5)]);
+        assert_eq!(button.1.role(), Role::Button);
+        assert_eq!(button.1.label(), Some("Save"));
+        assert_eq!(text_input.1.value(), Some("noctivue"));
+        assert_eq!(password_input.1.value(), None);
+        assert_eq!(update.focus, NodeId(3));
+        clear_window(1);
+    }
+
+    #[cfg(feature = "skia-gl")]
+    #[test]
+    #[ignore = "requires a Windows OpenGL 3.3 hardware-rendering session"]
+    fn win32_skia_renders_and_swaps_a_gpu_frame() {
+        let _guard = WINDOW_TEST_LOCK.lock().unwrap();
+        let hwnd = unsafe { create_window("Noctivue GPU validation", 128, 96).unwrap() };
+        let mut gpu = crate::skia_gl::GpuSurface::from_win32(hwnd as isize, 128, 96).unwrap();
+        let mut renderer = crate::skia_backend::SkiaRenderer::new();
+        let ops = [crate::skia_backend::Op::FillRect(
+            (0, 0, 128, 96),
+            [24, 96, 168],
+        )];
+
+        gpu.render(&mut renderer, &ops, 128, 96, 1.0, [0, 0, 0], (0.0, 0.0))
+            .unwrap();
+
+        drop(gpu);
+        unsafe {
+            DestroyWindow(hwnd);
+        }
     }
 
     unsafe fn test_gdiplus_image() -> isize {

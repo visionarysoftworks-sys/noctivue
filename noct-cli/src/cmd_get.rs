@@ -54,18 +54,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::manifest::{parse_lockfile, LockedPackage, Lockfile, Source};
-use crate::registry::{fetch_locked, open_index};
-use crate::store::{self, Store, StoreState};
-
-/// What ended up happening to one locked package. Only the counts
-/// reach the summary; the per-package line is printed inline.
-#[derive(Default)]
-struct Tally {
-    fetched: usize,
-    verified: usize,
-    skipped: usize,
-}
+use crate::closure::{fetch_closure, IndexSource};
+use crate::manifest::{parse_lockfile, Lockfile};
+use crate::registry::open_index;
+use crate::store::{self, Store};
 
 pub fn run(args: &[String]) -> i32 {
     let mut index_dir: Option<String> = None;
@@ -141,37 +133,6 @@ pub fn run(args: &[String]) -> i32 {
         return 0;
     }
 
-    // Split the closure by source. Problems found here are collected
-    // (not returned on first hit) so one run names everything wrong
-    // with the lock instead of making the user fix it N times.
-    let mut registry: Vec<&LockedPackage> = Vec::new();
-    let mut paths: Vec<(&LockedPackage, &String)> = Vec::new();
-    let mut problems: Vec<String> = Vec::new();
-    for pkg in &lock.packages {
-        match &pkg.source {
-            Source::Registry => {
-                // Second line of defence: `parse_lockfile` already
-                // rejects a registry entry with no `content:` (it is
-                // the documented lock rule), so reaching this is a
-                // belt-and-braces check. Bytes the lock cannot name are
-                // bytes nobody can verify later — never fetch them.
-                if pkg.content.is_none() {
-                    problems.push(format!(
-                        "lock entry `{}` has no content hash — refusing to fetch bytes the lock cannot verify (run `noct add` to re-resolve it)",
-                        pkg.name
-                    ));
-                } else {
-                    registry.push(pkg);
-                }
-            }
-            Source::Path(p) => paths.push((pkg, p)),
-            Source::Git { url, .. } => problems.push(format!(
-                "cannot fetch `{}@{}`: git source {url} needs a network fetch (deferred — no git bytes are ever cached or verified)",
-                pkg.name, pkg.version
-            )),
-        }
-    }
-
     let keys = crate::registry::key_dir();
     let store = Store::open();
     // Built once, used lazily: a closure that is already fully
@@ -186,72 +147,11 @@ pub fn run(args: &[String]) -> i32 {
         },
         None => None,
     };
-    let mut tally = Tally::default();
-
-    for (pkg, source_path) in &paths {
-        let full =
-            match crate::workspace::resolve_path_dependency(Path::new("."), &pkg.name, source_path)
-            {
-                Ok(path) => path,
-                Err(error) => {
-                    problems.push(error);
-                    continue;
-                }
-            };
-        if full.is_dir() {
-            tally.skipped += 1;
-            println!(
-                "{} {} skipped (path source: {} — already on disk, nothing to fetch)",
-                pkg.name, pkg.version, source_path
-            );
-        } else {
-            problems.push(format!(
-                "`{}@{}` path source `{}` is not a directory (it is your tree — `get` never fetches it, and the closure is not satisfied without it)",
-                pkg.name, pkg.version, source_path
-            ));
-        }
-    }
-
-    for pkg in &registry {
-        match store.state(pkg) {
-            StoreState::Ready => {
-                tally.verified += 1;
-                println!("{} {} verified", pkg.name, pkg.version);
-            }
-            StoreState::NeedsFetch(reason) => {
-                // A local copy that EXISTS and failed verification is a
-                // repair, and repairs are announced: the user just
-                // learned their store is not what the lock says.
-                let on_disk = store.tree_path_for(pkg).is_some_and(|tree| tree.exists())
-                    || store::content_hex(pkg.content.as_deref().unwrap_or_default())
-                        .is_some_and(|hex| store.archive_path(hex).exists());
-                if on_disk {
-                    println!(
-                        "{} {} local copy rejected ({}); refetching",
-                        pkg.name, pkg.version, reason
-                    );
-                }
-                let Some(idx) = index.as_ref() else {
-                    problems.push(format!(
-                        "`{}@{}` is not in the local store ({reason}); pass --index <dir> to fetch it (no default registry exists)",
-                        pkg.name, pkg.version
-                    ));
-                    continue;
-                };
-                // `rotate_key` is deliberately NOT exposed: re-recording
-                // a publisher key is an explicit, out-of-band-verified
-                // act (`noct add --rotate-key`), never a side effect of
-                // a bulk fetch.
-                match fetch_locked(pkg, idx.as_ref(), &store, &keys, false) {
-                    Ok(()) => {
-                        tally.fetched += 1;
-                        println!("{} {} fetched", pkg.name, pkg.version);
-                    }
-                    Err(e) => problems.push(format!("`{}@{}`: {e}", pkg.name, pkg.version)),
-                }
-            }
-        }
-    }
+    let index_source = match index.as_deref() {
+        Some(index) => IndexSource::Ready(index),
+        None => IndexSource::None,
+    };
+    let (tally, problems) = fetch_closure(&lock, "get", &store, &keys, index_source);
 
     if !problems.is_empty() {
         eprintln!(

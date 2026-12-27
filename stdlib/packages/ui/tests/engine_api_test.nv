@@ -12,6 +12,16 @@ fn main():
             assert(true, "native animation frames are decoded as window events")
         _:
             assert(false, "native animation frame event kind is recognized")
+    match events_api::decode_native_event(26, 7, 0, 0, "Updated"):
+        Ok(ControlValueChanged(id, value)):
+            assert(id == 7 && value == "Updated", "accessibility value changes preserve the control and text")
+        _:
+            assert(false, "accessibility value change event is decoded")
+    match events_api::decode_native_event(27, 7, 0, 0, ""):
+        Ok(ControlFocused(id)):
+            assert(id == 7, "accessibility focus actions identify the focused control")
+        _:
+            assert(false, "accessibility focus event is decoded")
     let event = GestureEvent {
     code: 4,
     value0: 10.0,

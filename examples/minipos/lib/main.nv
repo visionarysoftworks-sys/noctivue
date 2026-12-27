@@ -1,0 +1,77 @@
+//! Minimal POS backend: products, atomic sales, daily report, CSV export.
+//!
+//! Interpreter only (`noct run`). Money is whole shillings (Int).
+//! Handlers receive only the request body, so the API key travels in it.
+//! Modules: config, web, store, catalog, csv_out (see lib/).
+
+import catalog
+import config
+import csv_out
+import store
+import web
+
+/// One connection per request, always closed.
+fn serve(body: String, action: (Db, String) -> Result<HttpResponse, String>) -> HttpResponse:
+    match db_open(config::db_file()):
+        Err(e): web::db_failure(e)
+        Ok(db):
+            let outcome = guarded(db, body, action)
+            let closed = db_close(db)
+            match outcome:
+                Ok(response): response
+                Err(e): web::db_failure(e)
+
+fn guarded(db: Db, body: String, action: (Db, String) -> Result<HttpResponse, String>) -> Result<HttpResponse, String>:
+    let ok = store::authorised(db, body)?
+    if ok:
+        action(db, body)
+    else:
+        Ok(web::fail(401, "bad or missing key"))
+
+// Route handlers: the server looks these up by name.
+
+fn health(body: String) -> HttpResponse:
+    web::reply(200, "\{\"status\":\"ok\"\}")
+
+fn on_add_product(body: String) -> HttpResponse:
+    serve(body, catalog::add_product)
+
+fn on_list_products(body: String) -> HttpResponse:
+    serve(body, catalog::list_products)
+
+fn on_sale(body: String) -> HttpResponse:
+    serve(body, catalog::record_sale)
+
+fn on_report(body: String) -> HttpResponse:
+    serve(body, catalog::daily_report)
+
+fn on_export_products(body: String) -> HttpResponse:
+    serve(body, csv_out::products_csv)
+
+fn on_export_today(body: String) -> HttpResponse:
+    serve(body, csv_out::sales_today_csv)
+
+fn listen():
+    match http_server_listen(config::port()):
+        Err(e): assert(false, e)
+        Ok(server):
+            http_server_register_route(server, "GET", "/health", "health")
+            http_server_register_route(server, "POST", "/products/add", "on_add_product")
+            http_server_register_route(server, "POST", "/products/list", "on_list_products")
+            http_server_register_route(server, "POST", "/products/export", "on_export_products")
+            http_server_register_route(server, "POST", "/sales", "on_sale")
+            http_server_register_route(server, "POST", "/report/today", "on_report")
+            http_server_register_route(server, "POST", "/report/export", "on_export_today")
+            println("minipos listening on port {config::port()} (Ctrl+C to stop)")
+            http_server_serve_loop(server)
+
+main():
+    assert(config::api_key().length >= config::min_key_length(), "set POS_KEY to at least 12 characters")
+    match db_open(config::db_file()):
+        Err(e): assert(false, e)
+        Ok(db):
+            match store::create_schema(db):
+                Err(e): assert(false, e)
+                Ok(changed):
+                    let closed = db_close(db)
+                    listen()

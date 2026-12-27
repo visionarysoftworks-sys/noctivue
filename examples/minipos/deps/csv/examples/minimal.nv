@@ -1,0 +1,53 @@
+//! Minimal CSV usage: parse a document, read a named column, render it
+//! back, parse without a header, and show an error with its line.
+//!
+//! Run from the package root: `noct run examples/minimal.nv`.
+//!
+//! Tables are move-only, so each access re-parses the source.
+
+import error
+import parser
+import render
+import table
+
+fn source() -> String:
+    "name,role\nada,engineer\nlin,artist\n"
+
+fn main():
+    match parser::parse(source()):
+        Err(e):
+            println("unexpected parse error: " + error::describe(e))
+        Ok(doc):
+            let rows = table::row_count(doc)
+            println("rows: {rows}")
+
+    match parser::parse(source()):
+        Err(e):
+            println("unexpected parse error: " + error::describe(e))
+        Ok(doc):
+            match table::column(doc, "name"):
+                Ok(names):
+                    for name in names:
+                        println("name: " + name)
+                Err(e):
+                    println("column error: " + e)
+
+    match parser::parse(source()):
+        Err(e):
+            println("unexpected parse error: " + error::describe(e))
+        Ok(doc):
+            println("rendered:\n" + render::render(doc))
+
+    // No header: every record is a row.
+    match parser::parse_without_header("1,2\n3,4\n"):
+        Err(e):
+            println("unexpected parse error: " + error::describe(e))
+        Ok(rows):
+            println("records: {rows.length}")
+
+    // A ragged row names its line.
+    match parser::parse("a,b\n1\n"):
+        Ok(_):
+            println("unexpected success")
+        Err(e):
+            println("error: " + error::describe(e))

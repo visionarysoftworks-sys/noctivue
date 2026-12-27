@@ -60,6 +60,71 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 const ANDROID_TARGET: &str = "aarch64-linux-android";
+const WEB_TARGET: &str = "wasm32-unknown-unknown";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Platform {
+    Android,
+    Linux,
+    Windows,
+    Macos,
+    Web,
+}
+
+fn parse_platform_flag(flag: &str) -> Option<Platform> {
+    match flag {
+        "--android" => Some(Platform::Android),
+        "--linux" => Some(Platform::Linux),
+        "--windows" => Some(Platform::Windows),
+        "--macos" => Some(Platform::Macos),
+        "--web" => Some(Platform::Web),
+        _ => None,
+    }
+}
+
+fn platform_target(platform: Platform) -> Option<&'static str> {
+    match platform {
+        Platform::Android => Some(ANDROID_TARGET),
+        Platform::Web => Some(WEB_TARGET),
+        Platform::Linux => {
+            #[cfg(target_arch = "x86_64")]
+            return Some("x86_64-unknown-linux-gnu");
+            #[cfg(target_arch = "aarch64")]
+            return Some("aarch64-unknown-linux-gnu");
+            #[cfg(target_arch = "x86")]
+            return Some("i686-unknown-linux-gnu");
+            #[allow(unreachable_code)]
+            None
+        }
+        Platform::Windows => {
+            #[cfg(target_arch = "x86_64")]
+            return Some("x86_64-pc-windows-msvc");
+            #[cfg(target_arch = "aarch64")]
+            return Some("aarch64-pc-windows-msvc");
+            #[cfg(target_arch = "x86")]
+            return Some("i686-pc-windows-msvc");
+            #[allow(unreachable_code)]
+            None
+        }
+        Platform::Macos => {
+            #[cfg(target_arch = "x86_64")]
+            return Some("x86_64-apple-darwin");
+            #[cfg(target_arch = "aarch64")]
+            return Some("aarch64-apple-darwin");
+            #[allow(unreachable_code)]
+            None
+        }
+    }
+}
+
+fn platform_matches_host(platform: Platform) -> bool {
+    match platform {
+        Platform::Android | Platform::Web => false,
+        Platform::Linux => cfg!(target_os = "linux"),
+        Platform::Windows => cfg!(target_os = "windows"),
+        Platform::Macos => cfg!(target_os = "macos"),
+    }
+}
 
 /// Cargo target cache shared across ALL `noct build` invocations on this
 /// machine: `<temp>/noctivue-target-cache`, unless `NOCT_BUILD_CACHE`
@@ -119,7 +184,7 @@ fn runtime_native_dir() -> PathBuf {
 }
 
 fn usage() {
-    eprintln!("usage: noct build [file.nv...] [-o <out.exe>] [--backend <auto|cranelift|llvm|wasm>] [--intent <name>] [--release] [--frozen] [--offline] [--index <dir>] [--emit-nir[=<path>]] [--emit-object[=<path>] [--target <triple>] [--freestanding]] [--emit-wasm[=<path>] [--target wasm32-unknown-unknown]]");
+    eprintln!("usage: noct build [file.nv...] [-o <output>] [--android|--linux|--windows|--macos|--web] [--target <triple>] [--backend <auto|cranelift|llvm|wasm>] [--intent <name>] [--release] [--frozen] [--offline] [--index <dir>] [--skia-gl] [--emit-nir[=<path>]] [--emit-object[=<path>]] [--freestanding] [--emit-wasm[=<path>]]");
     eprintln!("  multiple files concatenate in order, entry point last (tank libraries first)");
     eprintln!("  --frozen: require a current lock and verified store contents; never fetch");
     eprintln!("  --offline: never fetch; a dependency missing from the store is an error");
@@ -135,12 +200,14 @@ fn usage() {
     eprintln!("  --emit-nir[=<path>]: write the NIR text dump (.nvir) and stop (no codegen/link)");
     eprintln!("  --emit-object[=<path>]: write a native object and stop (no runtime link)");
     eprintln!("  --freestanding: bare-metal object only (requires x86_64-unknown-none)");
-    eprintln!(
-        "  --target <triple>: select an object/WASM target; aarch64-linux-android builds an Android package"
-    );
+    eprintln!("  --android: build an Android package (default arm64; use --target for an explicit triple)");
+    eprintln!("  --linux, --windows, --macos: build for the host platform, or select object target with --emit-object");
+    eprintln!("  --web: emit a WebAssembly module (alias for --emit-wasm)");
+    eprintln!("  --target <triple>: select an explicit object/WASM/Android target triple");
     eprintln!(
         "  --android-format <apk|aab>: select Android package format (AAB needs BUNDLETOOL_JAR)"
     );
+    eprintln!("  --skia-gl: enable the Skia OpenGL renderer for supported native GUI builds");
     eprintln!("  --emit-wasm[=<path>]: emit a WebAssembly module (selects the WASM backend)");
 }
 
@@ -448,7 +515,9 @@ pub fn run(args: &[String]) -> i32 {
     let mut emit_wasm: Option<Option<String>> = None;
     let mut freestanding = false;
     let mut target: Option<String> = None;
+    let mut selected_platform = None;
     let mut android_format: Option<String> = None;
+    let mut skia_gl = false;
     let mut it = args.iter().peekable();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -476,6 +545,14 @@ pub fn run(args: &[String]) -> i32 {
                     return 1;
                 }
             },
+            flag if parse_platform_flag(flag).is_some() => {
+                if selected_platform.is_some() {
+                    eprintln!("noct build: select only one platform flag");
+                    usage();
+                    return 1;
+                }
+                selected_platform = parse_platform_flag(flag);
+            }
             "--android-format" => match it.next().map(|value| value.as_str()) {
                 Some("apk") => android_format = Some("apk".to_string()),
                 Some("aab") => android_format = Some("aab".to_string()),
@@ -532,6 +609,7 @@ pub fn run(args: &[String]) -> i32 {
             "--explain-backend" => explain_backend = true,
             "--release" => release = true,
             "--freestanding" => freestanding = true,
+            "--skia-gl" => skia_gl = true,
             // Auto-fetch on a store miss is opt-OUT, not opt-in: the
             // lock still decides WHAT is fetched, and `--frozen` /
             // `--offline` take it away again.
@@ -572,6 +650,48 @@ pub fn run(args: &[String]) -> i32 {
             }
         }
     }
+    if let Some(platform) = selected_platform {
+        if target.is_some() {
+            eprintln!("noct build: platform flags cannot be combined with --target");
+            return 1;
+        }
+        match platform {
+            Platform::Android => target = Some(ANDROID_TARGET.to_string()),
+            Platform::Web => {
+                if emit_object.is_some() {
+                    eprintln!("noct build: --web cannot be combined with --emit-object");
+                    return 1;
+                }
+                emit_wasm.get_or_insert(None);
+            }
+            Platform::Linux | Platform::Windows | Platform::Macos => {
+                if emit_wasm.is_some() {
+                    eprintln!(
+                        "noct build: native platform flags cannot be combined with --emit-wasm"
+                    );
+                    return 1;
+                }
+                if emit_object.is_some() {
+                    let Some(triple) = platform_target(platform) else {
+                        eprintln!("noct build: this host architecture has no default target for that platform");
+                        return 1;
+                    };
+                    target = Some(triple.to_string());
+                } else if !platform_matches_host(platform) {
+                    let flag = match platform {
+                        Platform::Linux => "--linux",
+                        Platform::Windows => "--windows",
+                        Platform::Macos => "--macos",
+                        Platform::Android | Platform::Web => unreachable!(),
+                    };
+                    eprintln!(
+                        "noct build: {flag} selects native host builds only; use --emit-object for cross-target objects"
+                    );
+                    return 1;
+                }
+            }
+        }
+    }
     if inputs.is_empty() {
         let entry = crate::cmd_run::default_entry_file();
         if Path::new(entry).is_file() {
@@ -597,12 +717,20 @@ pub fn run(args: &[String]) -> i32 {
         eprintln!("noct build: --emit-object and --emit-wasm cannot be combined");
         return 1;
     }
+    if skia_gl && (emit_nir.is_some() || emit_object.is_some() || emit_wasm.is_some()) {
+        eprintln!("noct build: --skia-gl is only valid when linking a native executable or Android package");
+        return 1;
+    }
     if (emit_object.is_some() || emit_wasm.is_some()) && out.is_some() {
         eprintln!("noct build: use the artifact emission flag's path instead of -o");
         return 1;
     }
     let android_target = target.as_deref() == Some(ANDROID_TARGET);
     let android_build = android_target && emit_object.is_none() && emit_wasm.is_none();
+    if skia_gl && !(android_build || cfg!(any(windows, target_os = "linux"))) {
+        eprintln!("noct build: --skia-gl is supported on Windows, Linux, and Android targets");
+        return 1;
+    }
     if android_format.is_some() && !android_build {
         eprintln!("noct build: --android-format is only valid for Android package builds");
         return 1;
@@ -1030,6 +1158,7 @@ pub fn run(args: &[String]) -> i32 {
         &shim_plan,
         &binary_name,
         android_build,
+        skia_gl,
     ) {
         eprintln!("noct build: cannot write shim crate: {e}");
         return 1;
@@ -1268,6 +1397,7 @@ struct AndroidSdkTools {
     ndk_root: PathBuf,
     linker: PathBuf,
     aapt2: PathBuf,
+    d8: PathBuf,
     zipalign: PathBuf,
     apksigner: PathBuf,
     android_jar: PathBuf,
@@ -1327,10 +1457,16 @@ fn android_sdk_tools(require_bundletool: bool) -> Result<AndroidSdkTools, String
     }
     let (_, build_tools) = latest_android_directory(&sdk_root.join("build-tools"), None)?;
     let aapt2 = android_tool(&build_tools, "aapt2");
+    let d8 = if cfg!(windows) {
+        build_tools.join("d8.bat")
+    } else {
+        build_tools.join("d8")
+    };
     let zipalign = android_tool(&build_tools, "zipalign");
     let apksigner = android_tool(&build_tools, "apksigner");
     for (name, path) in [
         ("aapt2", &aapt2),
+        ("d8", &d8),
         ("zipalign", &zipalign),
         ("apksigner", &apksigner),
     ] {
@@ -1362,6 +1498,7 @@ fn android_sdk_tools(require_bundletool: bool) -> Result<AndroidSdkTools, String
         ndk_root,
         linker,
         aapt2,
+        d8,
         zipalign,
         apksigner,
         android_jar,
@@ -1538,6 +1675,9 @@ fn link_android_native_module(
     }
     let generated_assets = staging.join("generated-app-assets");
     crate::app_assets::generate_icon_assets(project_root, &generated_assets)?;
+    let runtime_assets = staging.join("generated-android-runtime-assets");
+    let runtime_asset_count =
+        crate::app_assets::generate_android_runtime_assets(project_root, &runtime_assets)?;
     let icon_resources = generated_assets
         .join("app-icons")
         .join("android")
@@ -1558,8 +1698,8 @@ fn link_android_native_module(
         "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n\
          <manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" package=\"{package_id}\">\n\
            <uses-sdk android:minSdkVersion=\"26\" android:targetSdkVersion=\"{}\" />\n\
-           <application android:label=\"Noctivue\" android:icon=\"@mipmap/ic_launcher\" android:roundIcon=\"@mipmap/ic_launcher_round\" android:hasCode=\"false\" android:extractNativeLibs=\"true\" android:theme=\"@android:style/Theme.Material.NoActionBar\">\n\
-             <activity android:name=\"android.app.NativeActivity\" android:configChanges=\"orientation|keyboardHidden|screenSize|smallestScreenSize|screenLayout|uiMode|density\" android:exported=\"true\" android:windowSoftInputMode=\"adjustResize\">\n\
+           <application android:label=\"Noctivue\" android:icon=\"@mipmap/ic_launcher\" android:roundIcon=\"@mipmap/ic_launcher_round\" android:hasCode=\"true\" android:extractNativeLibs=\"true\" android:theme=\"@android:style/Theme.Material.NoActionBar\">\n\
+             <activity android:name=\"org.noctivue.runtime.NoctivueActivity\" android:configChanges=\"orientation|keyboardHidden|screenSize|smallestScreenSize|screenLayout|uiMode|density\" android:exported=\"true\" android:windowSoftInputMode=\"adjustResize\">\n\
                <meta-data android:name=\"android.app.lib_name\" android:value=\"{}\" />\n\
                <intent-filter>\n\
                  <action android:name=\"android.intent.action.MAIN\" />\n\
@@ -1601,7 +1741,11 @@ fn link_android_native_module(
     if assets.is_dir() {
         link.arg("-A").arg(&assets);
     }
+    if runtime_asset_count > 0 {
+        link.arg("-A").arg(&runtime_assets);
+    }
     run_external(link, "aapt2 NativeActivity manifest packaging")?;
+    add_android_accessibility_bridge(staging, &base_apk, tools)?;
 
     let library_relative = PathBuf::from("lib").join("arm64-v8a").join(&library_name);
     let mut library_paths = vec![(built_library, library_relative)];
@@ -1651,6 +1795,89 @@ fn link_android_native_module(
     )?;
 
     Ok(base_apk)
+}
+
+fn add_android_accessibility_bridge(
+    staging: &Path,
+    apk: &Path,
+    tools: &AndroidSdkTools,
+) -> Result<(), String> {
+    let java_source = staging
+        .join("android-bridge-source")
+        .join("org")
+        .join("noctivue")
+        .join("runtime")
+        .join("NoctivueActivity.java");
+    let source_dir = java_source
+        .parent()
+        .ok_or_else(|| "cannot resolve Android bridge source directory".to_string())?;
+    std::fs::create_dir_all(source_dir)
+        .map_err(|error| format!("cannot create Android Java source directory: {error}"))?;
+    std::fs::write(
+        &java_source,
+        include_str!("../android/NoctivueActivity.java"),
+    )
+    .map_err(|error| format!("cannot stage Android accessibility bridge source: {error}"))?;
+    let classes_dir = staging.join("android-bridge-classes");
+    std::fs::create_dir_all(&classes_dir)
+        .map_err(|error| format!("cannot create Android Java classes directory: {error}"))?;
+    let javac = std::env::var_os("JAVAC")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(if cfg!(windows) { "javac.exe" } else { "javac" }));
+    let mut compile = external_command(&javac);
+    compile
+        .args(["-source", "8", "-target", "8", "-bootclasspath"])
+        .arg(&tools.android_jar)
+        .arg("-d")
+        .arg(&classes_dir)
+        .arg(&java_source);
+    run_external(compile, "Android accessibility bridge Java compilation")?;
+
+    let package_classes = classes_dir.join("org").join("noctivue").join("runtime");
+    let class_files = std::fs::read_dir(&package_classes)
+        .map_err(|error| format!("cannot list Android Java bridge classes: {error}"))?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "class")
+        })
+        .collect::<Vec<_>>();
+    if class_files.is_empty() {
+        return Err("Android accessibility bridge compilation produced no class files".to_string());
+    }
+    let dex_dir = staging.join("android-bridge-dex");
+    std::fs::create_dir_all(&dex_dir)
+        .map_err(|error| format!("cannot create Android dex directory: {error}"))?;
+    let mut dex = external_command(&tools.d8);
+    dex.arg("--min-api")
+        .arg("26")
+        .arg("--lib")
+        .arg(&tools.android_jar)
+        .arg("--output")
+        .arg(&dex_dir)
+        .args(&class_files);
+    run_external(dex, "Android accessibility bridge dex compilation")?;
+    let classes_dex = dex_dir.join("classes.dex");
+    if !classes_dex.is_file() {
+        return Err(
+            "Android accessibility bridge compiler did not produce classes.dex".to_string(),
+        );
+    }
+    let jar = std::env::var_os("JAR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(if cfg!(windows) { "jar.exe" } else { "jar" }));
+    let mut add_dex = external_command(&jar);
+    add_dex
+        .arg("uf")
+        .arg(apk)
+        .arg("-C")
+        .arg(&dex_dir)
+        .arg("classes.dex");
+    run_external(
+        add_dex,
+        "adding Android accessibility bridge dex to package",
+    )
 }
 
 fn package_android_apk(
@@ -2058,15 +2285,23 @@ fn write_shim(
     plan: &crate::package_shims::NativeShimPlan,
     binary_name: &str,
     android: bool,
+    skia_gl: bool,
 ) -> std::io::Result<()> {
     let runtime_dir = runtime_native_dir();
     // TOML needs `\\` on Windows — `to_string_lossy` gives single
     // backslashes, which TOML would read as escapes. Debug-escape the path
     // (`{:?}`) to get valid TOML string syntax on every platform.
-    let wasm_features = if plan.wasm_rust.is_empty() {
-        ""
+    let mut runtime_features = Vec::new();
+    if !plan.wasm_rust.is_empty() {
+        runtime_features.push("\"wasm\"");
+    }
+    if skia_gl {
+        runtime_features.push("\"skia-gl\"");
+    }
+    let runtime_features = if runtime_features.is_empty() {
+        String::new()
     } else {
-        ", features = [\"wasm\"]"
+        format!(", features = [{}]", runtime_features.join(", "))
     };
     let runtime_dir_text = runtime_dir.to_str().ok_or_else(|| {
         std::io::Error::new(
@@ -2080,12 +2315,18 @@ fn write_shim(
         ""
     };
     let manifest = format!(
-        "[package]\nname = {}\nversion = \"0.0.0\"\nedition = \"2021\"\n\n{lib_section}[dependencies]\nruntime-native = {{ path = {}{wasm_features} }}\n",
+        "[package]\nname = {}\nversion = \"0.0.0\"\nedition = \"2021\"\n\n{lib_section}[dependencies]\nruntime-native = {{ path = {}{runtime_features} }}\n",
         toml_basic_string(binary_name),
         toml_basic_string(runtime_dir_text),
     );
     let mut f = std::fs::File::create(staging.join("Cargo.toml"))?;
     f.write_all(manifest.as_bytes())?;
+    let checkout_lockfile = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("Cargo.lock");
+    if checkout_lockfile.is_file() {
+        std::fs::copy(checkout_lockfile, staging.join("Cargo.lock"))?;
+    }
 
     let source_file = if android { "lib.rs" } else { "main.rs" };
     let mut f = std::fs::File::create(staging.join("src").join(source_file))?;
@@ -2121,11 +2362,18 @@ fn write_shim(
     )?;
     if android {
         f.write_all(
-            b"#[no_mangle]\n\
+            b"#[cfg(target_os = \"android\")]\n\
+              #[used]\n\
+              static ROOT_ANDROID_ACCESSIBILITY: [RuntimeRoot; 2] = [\n\
+                  RuntimeRoot(runtime_native::gui_native::Java_org_noctivue_runtime_NoctivueActivity_nativeNodeData as *const ()),\n\
+                  RuntimeRoot(runtime_native::gui_native::Java_org_noctivue_runtime_NoctivueActivity_nativePerformAction as *const ()),\n\
+              ];\n\
+              #[no_mangle]\n\
               pub fn android_main(app: runtime_native::gui_native::AndroidApp) {\n\
                   std::hint::black_box(&ROOT_RUNTIME);\n\
                 #[cfg(any(windows, target_os = \"android\", target_os = \"linux\", target_os = \"macos\"))]\n\
                 std::hint::black_box(&ROOT_GUI_RUNTIME);\n\
+                  std::hint::black_box(&ROOT_ANDROID_ACCESSIBILITY);\n\
                   if let Err(error) = runtime_native::gui_native::set_android_app(app) {\n\
                       eprintln!(\"Noctivue Android startup failed ({error})\");\n\
                       return;\n\
@@ -2316,6 +2564,18 @@ mod tests {
     }
 
     #[test]
+    fn platform_flags_are_short_and_map_to_default_targets() {
+        assert_eq!(parse_platform_flag("--android"), Some(Platform::Android));
+        assert_eq!(parse_platform_flag("--linux"), Some(Platform::Linux));
+        assert_eq!(parse_platform_flag("--windows"), Some(Platform::Windows));
+        assert_eq!(parse_platform_flag("--macos"), Some(Platform::Macos));
+        assert_eq!(parse_platform_flag("--web"), Some(Platform::Web));
+        assert_eq!(parse_platform_flag("--aarch64-linux-android"), None);
+        assert_eq!(platform_target(Platform::Android), Some(ANDROID_TARGET));
+        assert_eq!(platform_target(Platform::Web), Some(WEB_TARGET));
+    }
+
+    #[test]
     fn normalizes_extended_windows_paths_for_cxx_compilers() {
         assert_eq!(
             normalize_windows_cxx_path(r"\\?\C:\temp\shim.cpp").as_deref(),
@@ -2435,8 +2695,10 @@ mod tests {
             &crate::package_shims::NativeShimPlan::default(),
             "noctivue_shim_test",
             false,
+            false,
         )
         .unwrap();
+        assert!(staging.join("Cargo.lock").is_file());
         let script = std::fs::read_to_string(staging.join("build.rs")).unwrap();
         assert!(script.contains("cargo:rerun-if-changed="));
         assert!(script.contains("module.o"));
@@ -2461,6 +2723,29 @@ mod tests {
     }
 
     #[test]
+    fn generated_manifest_enables_skia_gl_when_requested() {
+        let id = COUNTER.fetch_add(1, Ordering::SeqCst);
+        let staging = std::env::temp_dir().join(format!(
+            "noctivue-skia-gl-shim-test-{}-{id}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(staging.join("src")).unwrap();
+        write_shim(
+            &staging,
+            &staging.join("module.o"),
+            &[],
+            &crate::package_shims::NativeShimPlan::default(),
+            "noctivue_skia_gl_test",
+            false,
+            true,
+        )
+        .unwrap();
+        let manifest = std::fs::read_to_string(staging.join("Cargo.toml")).unwrap();
+        assert!(manifest.contains("features = [\"skia-gl\"]"));
+        std::fs::remove_dir_all(staging).unwrap();
+    }
+
+    #[test]
     fn generated_build_script_emits_source_link_libraries() {
         let id = COUNTER.fetch_add(1, Ordering::SeqCst);
         let staging = std::env::temp_dir().join(format!(
@@ -2478,6 +2763,7 @@ mod tests {
             &[],
             &plan,
             "noctivue_link_library_test",
+            false,
             false,
         )
         .unwrap();
@@ -2502,6 +2788,7 @@ mod tests {
             &crate::package_shims::NativeShimPlan::default(),
             "noctivue_android_test",
             true,
+            false,
         )
         .unwrap();
         let manifest = std::fs::read_to_string(staging.join("Cargo.toml")).unwrap();

@@ -31,6 +31,8 @@ export enum GuiEvent:
     Input(InputEvent)
     ControlActivated(Int)
     ControlChanged(Int)
+    ControlValueChanged(Int, String)
+    ControlFocused(Int)
 
 export struct EventBatch:
     events: [GuiEvent]
@@ -45,6 +47,8 @@ export fn event_name(event: GuiEvent) -> String:
         Input(input_event): input_event_name(input_event)
         ControlActivated(id): "control.activated"
         ControlChanged(id): "control.changed"
+        ControlValueChanged(id, value): "control.value_changed"
+        ControlFocused(id): "control.focused"
 
 fn window_event_name(event: WindowEvent) -> String:
     match event:
@@ -86,6 +90,8 @@ export fn decode_native_event(kind: Int, first: Int, second: Int, third: Int, te
         23: Ok(Input(PointerCancelled))
         24: Ok(Input(PointerWheel(first, second, third)))
         25: Ok(Window(AnimationFrame))
+        26: Ok(ControlValueChanged(first, text))
+        27: Ok(ControlFocused(first))
         _: Err("unknown native GUI event kind")
 
 fn decode_pointer_down(x: Int, y: Int, button_id: Int) -> Result<GuiEvent, String>:

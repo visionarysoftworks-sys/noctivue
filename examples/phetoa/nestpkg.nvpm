@@ -1,0 +1,4 @@
+package:
+    name: phetoa
+    version: 0.1.0
+    description: Created with `noct create`.

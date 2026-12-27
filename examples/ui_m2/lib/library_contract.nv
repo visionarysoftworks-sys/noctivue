@@ -10,6 +10,8 @@ import gui::geometry as geometry
 import gui::forms as gui_forms
 import gui::hit_test as hit_test_api
 import gui::layout as layout_api
+import gui::lazy_column as lazy_column
+import gui::material3 as material3
 import gui::motion as motion_api
 import gui::navigation as gui_navigation
 import gui::pipeline as pipeline
@@ -125,7 +127,21 @@ main():
     assert(widget_column.text == "Name", "table column should retain its heading")
     match gui_renderer.commands_for_widget(widget_button):
         Ok(commands):
-            assert(commands.length == 8, "button widgets should produce clipped fill, border, and text commands")
+            assert(commands.length == 6, "elevated buttons should produce a shadow, clipped rounded surface, border, and text")
+            var shadow_found = false
+            var rounded_surface_found = false
+            var outline_found = false
+            for command in commands:
+                match command:
+                    DropShadow(area, radius, blur, dx, dy, color):
+                        shadow_found = radius > 0 && blur > 0 && color.alpha > 0
+                    RoundRect(area, radius, color):
+                        rounded_surface_found = radius > 0
+                    StrokeRect(area, radius, width, color):
+                        outline_found = radius > 0 && width > 0
+                    _:
+                        shadow_found = shadow_found
+            assert(shadow_found && rounded_surface_found && outline_found, "widget styles should render elevation, rounded corners, and a single outline")
         Err(message):
             assert(false, "button rendering should succeed: {message}")
     let active_select = gui_widget.with_expanded(gui_widget.with_selected_index(widget_select, 0), true)
@@ -260,6 +276,61 @@ main():
     !gui_responsive.valid_constraints(invalid_constraints),
     "invalid layout bounds should be rejected",
 )
+    match gui_responsive.adaptive_columns(412, 160, 12, 4):
+        Ok(columns):
+            assert(columns == 2, "phone-width content should fit two 160dp columns")
+        Err(message):
+            assert(false, "valid adaptive grid metrics failed: {message}")
+    match gui_responsive.grid_cell(gui_canvas.rect(0, 0, 412, 40), 2, 12, 1):
+        Ok(cell):
+            assert(cell.origin.x == 212 && cell.width == 200, "grid cells should distribute width and gaps")
+        Err(message):
+            assert(false, "valid adaptive grid cell failed: {message}")
+    match gui_responsive.scaled_sp(14, 150):
+        Ok(scaled):
+            assert(scaled == 21, "responsive text should respect user font scaling")
+        Err(message):
+            assert(false, "valid font scale failed: {message}")
+    match lazy_column.visible_range(10000, 40, 400, 4000, 1):
+        Ok(visible):
+            assert(visible.first == 99 && visible.end == 111, "lazy column should return only viewport rows plus overscan")
+            assert(visible.first_y == -40, "lazy rows should preserve the partial first-row offset")
+        Err(message):
+            assert(false, "valid lazy-column viewport failed: {message}")
+    match lazy_column.visible_range(10, 40, 100, -20, 0):
+        Ok(clamped):
+            assert(clamped.scroll_offset == 0 && clamped.first == 0, "lazy scroll offsets should clamp at the start")
+        Err(message):
+            assert(false, "lazy-column start clamp failed: {message}")
+    match lazy_column.visible_range(9223372036854775807, 2, 100, 0, 0):
+        Ok(_):
+            assert(false, "lazy-column extent overflow should be rejected")
+        Err(_):
+            assert(true, "lazy-column extent overflow should return an error")
+    match lazy_column.sticky_header_y(100, 600, 150, 20, 40):
+        Ok(y):
+            assert(y == 20, "sticky headers should pin to the viewport until pushed by the next section")
+        Err(message):
+            assert(false, "valid sticky-header geometry failed: {message}")
+    let m3_light = material3.light_theme()
+    assert(m3_light.colors.primary.red == 103 && m3_light.colors.primary.green == 80, "Material 3 light colors should match the HTML reference")
+    assert(m3_light.colors.background_grid.alpha == 23 && m3_light.colors.ripple.alpha == 56, "Material 3 light overlays should preserve reference alpha tokens")
+    let m3_dark = material3.dark_theme()
+    assert(m3_dark.colors.backdrop.alpha == 173 && m3_dark.colors.shadow_3.alpha == 166, "Material 3 dark overlays should preserve reference alpha tokens")
+    let m3_filled = material3.button_style(design.widget_style(design.light_tokens()), m3_light, FilledButton)
+    assert(m3_filled.background.red == m3_light.colors.primary.red && m3_filled.text_size == 13 && m3_filled.corner_radius == 999, "filled Material 3 buttons should use the reference accent, label size, and pill shape")
+    let m3_card = material3.card_style(design.widget_style(design.light_tokens()), m3_light)
+    assert(m3_card.corner_radius == 16 && m3_card.elevation == 1, "Material 3 cards should use the reference radius and elevation")
+    match material3.with_font_scale(m3_light, 125):
+        Ok(scaled_theme):
+            assert(scaled_theme.typography.display == 35 && scaled_theme.typography.font_scale_percent == 125, "Material 3 typography should scale coherently")
+        Err(message):
+            assert(false, "valid Material 3 font scale failed: {message}")
+    match material3.with_font_scale(m3_light, 200):
+        Ok(_):
+            assert(false, "unsupported Material 3 font scale should be rejected")
+        Err(_):
+            assert(true, "unsupported Material 3 font scale should return an error")
     let layout_area = gui_canvas.rect(0, 0, 101, 20)
     match layout_api.linear_slot(layout_area, Horizontal, 1, 3, 2):
         Ok(slot):

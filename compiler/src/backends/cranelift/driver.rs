@@ -74,8 +74,8 @@ use super::abi::{
     RUNTIME_IMPORTS,
 };
 use super::lower::{
-    clif_type_for_opt_with_pointer, clif_type_for_with_pointer, lower_instr, signature_for,
-    FuncLowerCtx, RtRefs,
+    cast_value, clif_type_for_opt_with_pointer, clif_type_for_with_pointer, lower_instr,
+    signature_for, FuncLowerCtx, RtRefs,
 };
 
 #[derive(Debug)]
@@ -1720,7 +1720,29 @@ fn define_phi_edges(
                 ),
             }
         })?;
-        let v = ctx.get(builder, *val_id);
+        let source_ty = ctx.value_types.get(val_id).cloned().ok_or_else(|| {
+            CompileError::MalformedFunction {
+                function: function.to_string(),
+                reason: format!("Phi {dst} reads untyped value {val_id}"),
+            }
+        })?;
+        let target_ty =
+            ctx.value_types
+                .get(dst)
+                .cloned()
+                .ok_or_else(|| CompileError::MalformedFunction {
+                    function: function.to_string(),
+                    reason: format!("Phi {dst} has no declared type"),
+                })?;
+        let source = ctx.get(builder, *val_id);
+        let v = cast_value(builder, source, &source_ty, &target_ty, ctx.pointer_type).ok_or_else(
+            || CompileError::MalformedFunction {
+                function: function.to_string(),
+                reason: format!(
+                    "Phi {dst} cannot convert incoming value {val_id} from `{source_ty}` to `{target_ty}`"
+                ),
+            },
+        )?;
         ctx.set(builder, *dst, v);
     }
     Ok(())

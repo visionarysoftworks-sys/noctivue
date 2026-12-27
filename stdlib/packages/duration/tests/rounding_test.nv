@@ -1,0 +1,79 @@
+//! Duration rounding: floor, ceil and nearest with tie handling, unit
+//! validation and overflow at the maximum.
+
+import duration
+
+fn d(seconds: Int, nanos: Int) -> duration::Duration:
+    duration::Duration { seconds: seconds, nanos: nanos }
+
+fn expect(result: Result<duration::Duration, String>, what: String) -> duration::Duration:
+    match result:
+        Ok(value): value
+        Err(e): panic("expected {what} to succeed: {e}")
+
+fn expect_err(result: Result<duration::Duration, String>, what: String) -> String:
+    match result:
+        Ok(_): panic("expected {what} to fail")
+        Err(e): e
+
+fn assert_duration(value: duration::Duration, seconds: Int, nanos: Int):
+    assert(value.seconds == seconds, "seconds")
+    assert(value.nanos == nanos, "nanos")
+    assert(value.nanos >= 0, "nanos is never negative")
+    assert(value.nanos < duration::nanos_per_second(), "nanos is below one second")
+
+fn test_floor():
+    assert_duration(expect(floor_to(d(1, 500_000_000), nanos_per_second()), "1.5s -> 1s"), 1, 0)
+    assert_duration(expect(floor_to(d(0, 999), 1_000), "999ns -> 0"), 0, 0)
+    assert_duration(expect(floor_to(d(5, 0), 2_000_000_000), "5s -> 4s"), 4, 0)
+    assert_duration(expect(floor_to(d(1, 0), 2_000_000_000), "1s -> 0"), 0, 0)
+    assert_duration(expect(floor_to(d(4, 999_999_999), 2_000_000_000), "just under 5s -> 4s"), 4, 0)
+    // floor at the maximum leaves a 1ns remainder for an even unit.
+    assert_duration(expect(floor_to(max_duration(), 2), "max -> max-1ns"), max_seconds(), 999_999_998)
+    // A 1ns unit is the identity.
+    assert_duration(expect(floor_to(d(3, 7), 1), "identity"), 3, 7)
+    println("floor_to: ok")
+
+fn test_ceil():
+    assert_duration(expect(ceil_to(d(1, 500_000_000), nanos_per_second()), "1.5s -> 2s"), 2, 0)
+    assert_duration(expect(ceil_to(d(0, 999), 1_000), "999ns -> 1us"), 0, 1_000)
+    assert_duration(expect(ceil_to(d(5, 0), 2_000_000_000), "5s -> 6s"), 6, 0)
+    assert_duration(expect(ceil_to(d(1, 0), 2_000_000_000), "1s -> 2s"), 2, 0)
+    assert_duration(expect(ceil_to(d(4, 0), 2_000_000_000), "exact stays"), 4, 0)
+    // Rounding the maximum up by an even unit overflows.
+    let message = expect_err(ceil_to(max_duration(), 2), "max ceil")
+    assert(message.length > 0, "ceil overflow message")
+    println("ceil_to: ok")
+
+fn test_round():
+    // Exact ties round up.
+    assert_duration(expect(round_to(d(1, 500_000_000), nanos_per_second()), "tie up"), 2, 0)
+    assert_duration(expect(round_to(d(0, 500), 1_000), "500ns tie up"), 0, 1_000)
+    // Just below and above the tie.
+    assert_duration(expect(round_to(d(1, 499_999_999), nanos_per_second()), "below tie"), 1, 0)
+    assert_duration(expect(round_to(d(0, 499), 1_000), "below tie nanos"), 0, 0)
+    assert_duration(expect(round_to(d(0, 501), 1_000), "above tie nanos"), 0, 1_000)
+    // A unit larger than the value.
+    assert_duration(expect(round_to(d(1, 0), 2_000_000_000), "1s tie between 0 and 2s"), 2, 0)
+    assert_duration(expect(round_to(d(0, 999_999_999), 2_000_000_000), "just under half"), 0, 0)
+    // The maximum is an odd nanosecond count: the tie rounds up and overflows.
+    let message = expect_err(round_to(max_duration(), 2), "max round")
+    assert(message.length > 0, "round overflow message")
+    println("round_to: ok")
+
+fn test_bad_units():
+    let zero_message = expect_err(floor_to(d(1, 0), 0), "floor unit 0")
+    assert(zero_message == "duration.floor_to: unit must be positive, got 0", "floor prefix")
+    expect_err(floor_to(d(1, 0), -1), "floor unit negative")
+    expect_err(ceil_to(d(1, 0), 0), "ceil unit 0")
+    expect_err(ceil_to(d(1, 0), -1), "ceil unit negative")
+    expect_err(round_to(d(1, 0), 0), "round unit 0")
+    expect_err(round_to(d(1, 0), -1), "round unit negative")
+    println("bad units: ok")
+
+fn main():
+    test_floor()
+    test_ceil()
+    test_round()
+    test_bad_units()
+    println("duration rounding tests passed")

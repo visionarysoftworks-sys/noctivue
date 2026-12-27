@@ -79,6 +79,24 @@ fn int_division_and_int_return() {
 }
 
 #[test]
+fn narrow_integer_phi_lowers_to_cranelift_object() {
+    compile_source_to_object(
+        "narrow-integer-phi",
+        "fn role_code(enabled: Bool) -> Int32:\n    if enabled:\n        1\n    else:\n        0\n\nmain():\n    let role = role_code(true)\n",
+        &BackendOptions::default(),
+    );
+}
+
+#[test]
+fn nullary_enum_constructors_keep_their_declared_type() {
+    compile_source_to_object(
+        "nullary-enum",
+        "enum Easing:\n    Linear()\n    EaseIn()\n\nfn linear() -> Easing:\n    Linear()\n\nmain():\n    let easing = linear()\n",
+        &BackendOptions::default(),
+    );
+}
+
+#[test]
 fn sizeof_and_alignof_lower_to_native_code() {
     compile_source_to_object(
         "layout-intrinsics",

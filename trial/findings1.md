@@ -345,12 +345,15 @@ the Rust or Noctivue layers.
   `paint_window()` with Skia canvas operations. Skia handles GPU
   backend selection (Vulkan, Metal, D3D, OpenGL, CPU fallback)
   internally.
-- **Status:** Partially implemented behind the opt-in `skia` feature.
-  `gui_skia` translates core paint commands to a Skia canvas, with a
-  feature-enabled raster test. The adapter is not connected to the live
-  Windows or softbuffer surface/event paths, and GPU surface selection is
-  not integrated; those platform renderers still use GDI/softbuffer.
-- **Validation:** `cargo test -p runtime-native --features skia` passes.
+- **Status:** Skia is connected to Win32 and Winit paint paths, with
+  per-window GPU surface ownership and teardown. The Windows GPU smoke
+  test passes. Linux and Android compile paths are present, but live
+  hardware/display validation remains outstanding. The non-`skia-gl`
+  build remains the explicit CPU-rendering path; GPU initialization errors
+  are surfaced rather than silently switching renderers.
+- **Validation:** `cargo test -p runtime-native --features skia` passes;
+  the ignored Windows GPU smoke test passes. Android packaging and
+  device-level checks remain in progress.
 
 ### C2. Text shaping
 
@@ -407,28 +410,32 @@ the Rust or Noctivue layers.
   keyed by window ID. Update the `extern "C"` ABI to accept a window
   handle parameter. Update `stdlib/gui/application.nv` to support
   multiple windows.
-- **Status:** Not implemented. The Windows backend stores one
-  `WindowState` singleton; drawing, controls, resources, event polling, and
-  teardown APIs have no window handle, and `WM_DESTROY` posts thread-wide
-  `WM_QUIT`. Replacing the singleton with a map alone would still misroute
-  callbacks and could terminate the remaining windows. Multi-window support
-  needs coordinated ABI, callback, and event-loop lifecycle changes across
-  the native backends.
+- **Status:** Implemented across the Win32 and Winit backends. Handle-based
+  lifecycle APIs route drawing, resources, controls, events, and teardown
+  to per-window state; Winit uses a shared event loop and Win32 avoids
+  thread-wide shutdown while other windows remain open. The legacy
+  singleton API remains available for compatibility. Live Winit desktop
+  validation is still blocked by the lack of a Linux display.
 
 ### C6. Accessibility platform bridges
 
 - **Blocks:** UI engine
 - **Current state:** `stdlib/gui/accessibility.nv` defines focus
-  targets and preferences. `stdlib/gui/widget.nv` defines 21
-  `AccessibilityRole` variants. But no platform bridge exists to
-  expose this information to assistive technology.
+  targets, preferences, and the native tree ABI. The web backend maps
+  roles to ARIA; native providers consume the same registered tree.
 - **Required work:**
   - Windows: UI Automation provider (IAccessible2 or UIA)
   - Linux: AT-SPI bridge
   - Android: AccessibilityService integration
   - Web (DOM mode): ARIA attributes (generated from roles)
-- **Status:** Web role-to-ARIA mapping is implemented. Native UIA, AT-SPI,
-  and Android accessibility bridges remain unimplemented.
+- **Status:** Web ARIA mapping, Linux AT-SPI through AccessKit/Winit, and
+  a feature-gated Windows UI Automation provider are implemented. The
+  Windows/Linux providers map retained roles, state, focus, actions, and
+  editable values while suppressing password values. Android now has a
+  Java virtual-node accessibility provider backed by the native tree/action
+  bridge. Java compilation and dex generation pass; APK packaging and live
+  TalkBack/device validation remain outstanding because no Android device
+  is currently attached.
 
 ### C7. Web target
 
@@ -471,8 +478,9 @@ the Rust or Noctivue layers.
   scroll/animation offsets. The Noctivue `DrawCommand` list stays
   integer; the Rust renderer applies the offset during GPU
   submission.
-- **Status:** Not integrated. A render-offset source file exists, but it is
-  not exported by `runtime-native` or connected to the GUI API.
+- **Status:** Integrated through exported render-offset ABI functions and
+  applied by the native renderers without changing layout geometry.
+  Fractional translation and damage-bound behavior have runtime tests.
 
 ---
 

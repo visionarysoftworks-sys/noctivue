@@ -17,7 +17,9 @@ import gui::gesture as gesture
 import gui::geometry as geometry
 import gui::hit_test as hit_test
 import gui::images as images
+import gui::lazy_column as lazy_column
 import gui::layout as layout
+import gui::material3 as material3
 import gui::motion as motion
 import gui::navigation as navigation
 import gui::pipeline as pipeline

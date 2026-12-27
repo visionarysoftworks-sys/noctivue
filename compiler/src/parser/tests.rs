@@ -24,6 +24,152 @@ fn parse_with_errors(src: &str) -> (Program, DiagnosticSink) {
 }
 
 #[test]
+fn inline_control_flow_headers_do_not_consume_body_colon_as_call_sugar() {
+    let prog = parse_clean(
+        r#"
+fn f(n: Int, limit: Int, items: [Int]) -> Int:
+    if n < limit: return n
+    while n < limit: n += 1
+    for item in items: print(item)
+    match items:
+        _: print("done")
+    n
+"#,
+    );
+    let f = match &prog.items[0] {
+        Item::Function(f) => f,
+        other => panic!("expected Function, got {other:?}"),
+    };
+    let body = match &f.body {
+        FunctionBody::Block(block) => block,
+        FunctionBody::Expr(expr) => panic!("expected block body, got expr {expr:?}"),
+    };
+    assert!(matches!(body.stmts[0], Stmt::If(_)));
+    match &body.stmts[1] {
+        Stmt::While(w) => assert!(matches!(w.body.stmts[0], Stmt::Assign(_))),
+        other => panic!("expected While, got {other:?}"),
+    }
+    match &body.stmts[2] {
+        Stmt::For(f) => assert_eq!(f.binding, "item"),
+        other => panic!("expected For, got {other:?}"),
+    }
+}
+
+#[test]
+fn compound_bitwise_and_shift_assignment_operators_parse() {
+    let prog = parse_clean(
+        r#"
+fn f() -> Int:
+    var x = 1
+    x &= 3
+    x |= 4
+    x ^= 5
+    x <<= 1
+    x >>= 2
+    x
+"#,
+    );
+    let f = match &prog.items[0] {
+        Item::Function(f) => f,
+        other => panic!("expected Function, got {other:?}"),
+    };
+    let body = match &f.body {
+        FunctionBody::Block(block) => block,
+        other => panic!("expected block body, got {other:?}"),
+    };
+    let ops: Vec<AssignOp> = body
+        .stmts
+        .iter()
+        .filter_map(|s| match s {
+            Stmt::Assign(a) => Some(a.op.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        ops,
+        vec![
+            AssignOp::AmpEq,
+            AssignOp::PipeEq,
+            AssignOp::CaretEq,
+            AssignOp::ShlEq,
+            AssignOp::ShrEq,
+        ]
+    );
+}
+
+#[test]
+fn zero_arg_and_typed_closures_parse() {
+    let prog = parse_clean(
+        r#"
+fn f() -> Int:
+    let zero = || 42
+    let typed = |x: Int, y: String| x
+    0
+"#,
+    );
+    let f = match &prog.items[0] {
+        Item::Function(f) => f,
+        other => panic!("expected Function, got {other:?}"),
+    };
+    let body = match &f.body {
+        FunctionBody::Block(block) => block,
+        other => panic!("expected block body, got {other:?}"),
+    };
+    let zero = match &body.stmts[0] {
+        Stmt::Let(l) => &l.value,
+        other => panic!("expected Let, got {other:?}"),
+    };
+    match zero {
+        Expr::Closure(c) => {
+            assert!(c.params.is_empty());
+            assert!(c.param_types.is_empty());
+        }
+        other => panic!("expected Closure, got {other:?}"),
+    }
+    let typed = match &body.stmts[1] {
+        Stmt::Let(l) => &l.value,
+        other => panic!("expected Let, got {other:?}"),
+    };
+    match typed {
+        Expr::Closure(c) => {
+            assert_eq!(c.params, vec!["x".to_string(), "y".to_string()]);
+            assert!(c.param_types[0].is_some());
+            assert!(c.param_types[1].is_some());
+        }
+        other => panic!("expected Closure, got {other:?}"),
+    }
+}
+
+#[test]
+fn export_extern_c_both_orders_parse() {
+    let prog = parse_clean(
+        r#"
+export extern "C" fn exported_first(value: Int) -> Int:
+    value + 1
+
+extern "C" export fn exported_second(value: Int) -> Int:
+    value + 1
+
+export extern "C" fn declaration_only(value: Int) -> Int
+"#,
+    );
+    assert_eq!(prog.items.len(), 3);
+    for (index, expected) in ["exported_first", "exported_second", "declaration_only"]
+        .iter()
+        .enumerate()
+    {
+        match &prog.items[index] {
+            Item::Function(f) => {
+                assert_eq!(f.name, *expected);
+                assert!(f.is_c_abi_export);
+                assert!(f.extern_abi.is_none());
+            }
+            other => panic!("expected Function, got {other:?}"),
+        }
+    }
+}
+
+#[test]
 fn missing_closing_delimiter_suggests_a_single_insertion() {
     let (_, sink) = parse_with_errors("fn main():\n    let value = (1 + 2\n");
     let errors: Vec<_> = sink
