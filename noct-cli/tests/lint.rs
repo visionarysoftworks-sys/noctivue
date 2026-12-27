@@ -131,33 +131,42 @@ fn lint_l001_silent_on_correct_shapes() {
 
 #[test]
 fn lint_l001_fires_on_known_fixture_bugs() {
-    // Corpus audit (P-002): the only repo-wide fires are the genuine
-    // bugs below — 2 + 3 = 5.
+    // Corpus audit (P-002): only the intentionally-buggy complex fixture
+    // should fire (North/South/East bare-identifier catches).
     let root = workspace_root();
     let basic = root.join("tests/fixtures/enums_match/basic.nv");
     let complex = root.join("tests/fixtures/m1_complex_test.nv");
-    for (file, expected) in [
-        (basic, vec!["North", "South"]),
-        (complex, vec!["North", "South", "East"]),
-    ] {
-        let s = file.to_string_lossy().to_string();
-        let out = run_cli(&["lint", &s]);
-        assert_eq!(out.status.code(), Some(0));
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        let fires = stderr.matches("DOCKET L-001").count();
-        assert_eq!(
-            fires,
-            expected.len(),
-            "expected {} fires in {}, got:\n{stderr}",
-            expected.len(),
-            file.display()
+
+    // basic.nv is semantically-correct (uses explicit unit-variant patterns).
+    let s = basic.to_string_lossy().to_string();
+    let out = run_cli(&["lint", &s]);
+    assert_eq!(out.status.code(), Some(0));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        stderr.matches("DOCKET L-001").count(),
+        0,
+        "expected no L001 fires in {}, got:\n{stderr}",
+        basic.display()
+    );
+
+    let expected = vec!["North", "South", "East"];
+    let s = complex.to_string_lossy().to_string();
+    let out = run_cli(&["lint", &s]);
+    assert_eq!(out.status.code(), Some(0));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let fires = stderr.matches("DOCKET L-001").count();
+    assert_eq!(
+        fires,
+        expected.len(),
+        "expected {} fires in {}, got:\n{stderr}",
+        expected.len(),
+        complex.display()
+    );
+    for name in expected {
+        assert!(
+            stderr.contains(&format!("`{name}` here is a binding")),
+            "missing {name} in:\n{stderr}"
         );
-        for name in expected {
-            assert!(
-                stderr.contains(&format!("`{name}` here is a binding")),
-                "missing {name} in:\n{stderr}"
-            );
-        }
     }
 }
 
