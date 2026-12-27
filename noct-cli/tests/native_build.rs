@@ -590,24 +590,6 @@ fn native_list_index_traps_out_of_bounds() {
 }
 
 #[test]
-fn native_list_index_traps_out_of_bounds() {
-    let out = build_and_run(
-        "native_list_bounds",
-        "main():\n    let values = [10]\n    print(\"{values[1]}\")\n",
-    );
-    assert_eq!(
-        out.status.code(),
-        Some(1),
-        "[native_list_bounds] exit: {:?}",
-        out.status.code()
-    );
-    assert!(
-        String::from_utf8_lossy(&out.stderr).contains("list index out of bounds"),
-        "[native_list_bounds] stderr: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-}
-#[test]
 fn native_int_main_return_is_dropped() {
     // Source-level `main() -> Int` computes 0, but the binary exits 0
     // with NO stdout — the value is dropped per the entry convention,
