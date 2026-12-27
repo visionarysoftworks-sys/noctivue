@@ -28,6 +28,9 @@ Output:
 4 8
 ```
 
+Forward references are allowed. Initializers must be constant expressions;
+ordinary function calls and dependency cycles are rejected.
+
 Writing `const LIMIT = 3` without `: Int` is rejected by the parser today.
 
 ## Statics

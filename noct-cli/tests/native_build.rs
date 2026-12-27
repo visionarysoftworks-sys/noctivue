@@ -806,6 +806,26 @@ fn differential_three_way_bare_identifier_binds_but_unit_variant_uses_parens() {
 }
 
 #[test]
+fn differential_three_way_const_forward_references() {
+    let (run, run_vm, native) = check_three_way(
+        "diff3_const_forward",
+        "const DOUBLE: Int = BASE * 2\nconst BASE: Int = 6\n\nfn read_double() -> Int:\n    DOUBLE\n\nmain():\n    let value = read_double()\n    print(\"{value}\")\n",
+    );
+    for (backend, output) in [("run", &run), ("run-vm", &run_vm), ("native", &native)] {
+        assert!(
+            output.status.success(),
+            "[{backend}] const forward reference failed:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "12",
+            "[{backend}] const value mismatch"
+        );
+    }
+}
+
+#[test]
 fn differential_three_way_int_main_return_dropped() {
     check_three_way(
         "diff3_intmain",

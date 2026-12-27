@@ -824,6 +824,40 @@ fn consts_and_lists() {
     );
 }
 
+#[test]
+fn constants_resolve_forward_and_across_imported_modules() {
+    let main_path = write_case(
+        "const_import_main",
+        "import const_import_lib as config\n\nconst TOTAL: Int = config.SCALE + 1\n\nfn total() -> Int:\n    TOTAL\n\nmain():\n    let value = total()\n    println(\"{value}\")\n",
+    );
+    let lib_path = main_path
+        .parent()
+        .expect("temp main file has a parent")
+        .join("const_import_lib.nv");
+    std::fs::write(&lib_path, "export const SCALE: Int = 12\n").expect("write const module");
+    let main_arg = main_path.to_string_lossy().to_string();
+    let run = run_cli(&["run", &main_arg]);
+    let run_vm = run_cli(&["run-vm", &main_arg]);
+    assert!(
+        run.status.success(),
+        "run failed:\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "13\n");
+    assert!(
+        run_vm.status.success(),
+        "run-vm failed:\n{}",
+        String::from_utf8_lossy(&run_vm.stderr)
+    );
+    assert_eq!(run.stdout, run_vm.stdout);
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "13\n");
+    let _ = std::fs::remove_file(&main_path);
+    let _ = std::fs::remove_file(&lib_path);
+    if let Some(parent) = main_path.parent() {
+        let _ = std::fs::remove_dir(parent);
+    }
+}
+
 // ── Compile-error parity (shared diagnostic printer) ──────────────────
 
 #[test]

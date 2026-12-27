@@ -1009,6 +1009,79 @@ fn main():
 }
 
 #[test]
+fn typeck_constants_allow_forward_references_and_check_declared_types() {
+    let src = r#"const DOUBLE: Int = BASE * 2
+const BASE: Int = 4
+
+fn read_double() -> Int:
+    DOUBLE
+
+main():
+    let value = read_double()
+"#;
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(src, &mut sink);
+    let program = parse(&tokens, &mut sink);
+    let program = resolve(program, &mut sink);
+    let module = typecheck(program, &mut sink);
+
+    assert!(!has_errors(&sink), "errors: {:?}", sink.diagnostics());
+    assert_eq!(
+        module
+            .constants
+            .iter()
+            .map(|constant| constant.name.as_str())
+            .collect::<Vec<_>>(),
+        ["BASE", "DOUBLE"]
+    );
+
+    let src = "const WRONG: Int = \"not an integer\"\n";
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(src, &mut sink);
+    let program = parse(&tokens, &mut sink);
+    let program = resolve(program, &mut sink);
+    typecheck(program, &mut sink);
+    assert!(
+        sink.diagnostics().iter().any(|diagnostic| {
+            diagnostic.code.as_deref() == Some("E0200")
+                && diagnostic.message.contains("constant initializer")
+        }),
+        "expected a const type mismatch: {:?}",
+        sink.diagnostics()
+    );
+}
+
+#[test]
+fn typeck_rejects_nonconstant_and_cyclic_initializers() {
+    let src = r#"const FIRST: Int = SECOND
+const SECOND: Int = FIRST
+const SIDE_EFFECT: Unit = print("not constant")
+"#;
+    let mut sink = DiagnosticSink::new();
+    let tokens = lexer::lex(src, &mut sink);
+    let program = parse(&tokens, &mut sink);
+    let program = resolve(program, &mut sink);
+    typecheck(program, &mut sink);
+
+    assert!(
+        sink.diagnostics()
+            .iter()
+            .any(|diagnostic| diagnostic.message.contains("dependency cycle")),
+        "expected a const dependency-cycle diagnostic: {:?}",
+        sink.diagnostics()
+    );
+    assert!(
+        sink.diagnostics().iter().any(|diagnostic| {
+            diagnostic
+                .message
+                .contains("constant initializer must use only")
+        }),
+        "expected a non-constant initializer diagnostic: {:?}",
+        sink.diagnostics()
+    );
+}
+
+#[test]
 fn typeck_rejects_assignment_to_immutable_static() {
     let src = "static LIMIT: Int = 1\n\nfn main():\n    LIMIT = 2\n";
     let mut sink = DiagnosticSink::new();

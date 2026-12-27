@@ -87,6 +87,200 @@ enum TypeDef {
     Enum(Vec<(String, Vec<Ty>)>),
 }
 
+fn collect_const_dependencies(
+    expr: &Expr,
+    const_names: &HashSet<String>,
+    unit_variants: &HashSet<String>,
+    payload_variants: &HashSet<String>,
+) -> Option<Vec<String>> {
+    fn children<'a>(
+        expressions: impl IntoIterator<Item = &'a Expr>,
+        const_names: &HashSet<String>,
+        unit_variants: &HashSet<String>,
+        payload_variants: &HashSet<String>,
+    ) -> Option<Vec<String>> {
+        let mut dependencies = Vec::new();
+        for expression in expressions {
+            dependencies.extend(collect_const_dependencies(
+                expression,
+                const_names,
+                unit_variants,
+                payload_variants,
+            )?);
+        }
+        Some(dependencies)
+    }
+
+    match expr {
+        Expr::Literal(_, _) => Some(Vec::new()),
+        Expr::Ident(name, _) if const_names.contains(name) => Some(vec![name.clone()]),
+        Expr::Ident(name, _) if unit_variants.contains(name) || name == "None" => Some(Vec::new()),
+        Expr::Call(call) => {
+            let Expr::Ident(name, _) = call.callee.as_ref() else {
+                return None;
+            };
+            if call.trailing_block.is_some()
+                || !(matches!(name.as_str(), "Some" | "Ok" | "Err")
+                    || payload_variants.contains(name))
+            {
+                return None;
+            }
+            children(
+                call.args.iter().map(|arg| &arg.value),
+                const_names,
+                unit_variants,
+                payload_variants,
+            )
+        }
+        Expr::Member(member) => {
+            collect_const_dependencies(&member.object, const_names, unit_variants, payload_variants)
+        }
+        Expr::Index(index) => children(
+            [&*index.object, &*index.index],
+            const_names,
+            unit_variants,
+            payload_variants,
+        ),
+        Expr::BinOp(binary) => children(
+            [&*binary.left, &*binary.right],
+            const_names,
+            unit_variants,
+            payload_variants,
+        ),
+        Expr::UnaryOp(unary)
+            if matches!(
+                unary.op,
+                ast::UnaryOp::Neg | ast::UnaryOp::Not | ast::UnaryOp::BitNot
+            ) =>
+        {
+            collect_const_dependencies(&unary.operand, const_names, unit_variants, payload_variants)
+        }
+        Expr::Cast(cast) => collect_const_dependencies(
+            &cast.expression,
+            const_names,
+            unit_variants,
+            payload_variants,
+        ),
+        Expr::Range(range) => children(
+            [&*range.start, &*range.end],
+            const_names,
+            unit_variants,
+            payload_variants,
+        ),
+        Expr::StringInterp(interpolation) => {
+            let mut dependencies = Vec::new();
+            for part in &interpolation.parts {
+                if let ast::InterpPart::Expr(expression) = part {
+                    dependencies.extend(collect_const_dependencies(
+                        expression,
+                        const_names,
+                        unit_variants,
+                        payload_variants,
+                    )?);
+                }
+            }
+            Some(dependencies)
+        }
+        Expr::StructLit(struct_lit) => {
+            let mut dependencies = Vec::new();
+            for field in &struct_lit.fields {
+                match field {
+                    ast::StructField::Named(_, expression) => {
+                        dependencies.extend(collect_const_dependencies(
+                            expression,
+                            const_names,
+                            unit_variants,
+                            payload_variants,
+                        )?)
+                    }
+                    ast::StructField::Spread(_) => return None,
+                }
+            }
+            Some(dependencies)
+        }
+        Expr::ListLit(list) => children(
+            list.elements.iter(),
+            const_names,
+            unit_variants,
+            payload_variants,
+        ),
+        Expr::Tuple(elements, _) => children(
+            elements.iter(),
+            const_names,
+            unit_variants,
+            payload_variants,
+        ),
+        Expr::Ident(_, _)
+        | Expr::Try(_)
+        | Expr::Closure(_)
+        | Expr::Spread(_)
+        | Expr::UnaryOp(_) => None,
+    }
+}
+
+fn order_constants(
+    constants: Vec<Const>,
+    dependencies: Vec<Vec<String>>,
+) -> (Vec<Const>, Option<usize>) {
+    fn visit(
+        index: usize,
+        indices: &HashMap<String, usize>,
+        dependencies: &[Vec<String>],
+        states: &mut [u8],
+        order: &mut Vec<usize>,
+        cycle: &mut Option<usize>,
+    ) {
+        if states[index] == 2 {
+            return;
+        }
+        if states[index] == 1 {
+            cycle.get_or_insert(index);
+            return;
+        }
+        states[index] = 1;
+        for dependency in &dependencies[index] {
+            if let Some(&dependency_index) = indices.get(dependency) {
+                visit(
+                    dependency_index,
+                    indices,
+                    dependencies,
+                    states,
+                    order,
+                    cycle,
+                );
+            }
+        }
+        states[index] = 2;
+        order.push(index);
+    }
+
+    let indices = constants
+        .iter()
+        .enumerate()
+        .map(|(index, constant)| (constant.name.clone(), index))
+        .collect::<HashMap<_, _>>();
+    let mut states = vec![0; constants.len()];
+    let mut order = Vec::with_capacity(constants.len());
+    let mut cycle = None;
+    for index in 0..constants.len() {
+        visit(
+            index,
+            &indices,
+            &dependencies,
+            &mut states,
+            &mut order,
+            &mut cycle,
+        );
+    }
+    (
+        order
+            .into_iter()
+            .map(|index| constants[index].clone())
+            .collect(),
+        cycle,
+    )
+}
+
 #[derive(Clone)]
 struct TraitMethodImpl {
     trait_name: String,
@@ -762,7 +956,16 @@ impl<'s> TypeChecker<'s> {
         let mut enums: Vec<Enum> = Vec::new();
         let mut traits: Vec<Trait> = Vec::new();
         let mut constants: Vec<Const> = Vec::new();
+        let mut constant_dependencies = Vec::new();
+        let mut constant_spans = Vec::new();
         let mut statics: Vec<Static> = Vec::new();
+
+        for item in &program.items {
+            if let Item::Const(c) = unwrap_export_ref(item) {
+                self.const_types
+                    .insert(c.name.clone(), self.lower_ty(&c.ty));
+            }
+        }
 
         for item in &program.items {
             if let Item::Static(s) = item {
@@ -838,8 +1041,31 @@ impl<'s> TypeChecker<'s> {
                 Item::Const(c) => {
                     let ty = self.lower_ty(&c.ty);
                     let mut env = LocalEnv::new(&[], &Ty::Unit);
-                    let value = self.infer_expr(&c.value, &mut env);
-                    self.const_types.insert(c.name.clone(), ty.clone());
+                    let mut value = self.infer_expr(&c.value, &mut env);
+                    coerce_numeric_literal(&mut value, &ty);
+                    if !value.ty.compatible_with(&ty) {
+                        self.emit_mismatch(&ty, &value.ty, &c.value.span(), "constant initializer");
+                    }
+                    let const_names = self.const_types.keys().cloned().collect();
+                    let unit_variants = self.enum_variants.keys().cloned().collect();
+                    let payload_variants = self.enum_payload_variants.keys().cloned().collect();
+                    let dependencies = collect_const_dependencies(
+                        &c.value,
+                        &const_names,
+                        &unit_variants,
+                        &payload_variants,
+                    );
+                    if dependencies.is_none() {
+                        self.sink.emit(
+                            Diagnostic::error(
+                                "constant initializer must use only literals, constants, and constant constructors",
+                            )
+                            .with_span(c.value.span(), "not a constant expression")
+                            .with_code("E0200"),
+                        );
+                    }
+                    constant_dependencies.push(dependencies.unwrap_or_default());
+                    constant_spans.push(c.span.clone());
                     constants.push(Const {
                         name: c.name.clone(),
                         ty,
@@ -867,6 +1093,15 @@ impl<'s> TypeChecker<'s> {
                 }
                 _ => {}
             }
+        }
+
+        let (constants, constant_cycle) = order_constants(constants, constant_dependencies);
+        if let Some(index) = constant_cycle {
+            self.sink.emit(
+                Diagnostic::error("constant initializers contain a dependency cycle")
+                    .with_span(constant_spans[index].clone(), "constant in this cycle")
+                    .with_code("E0200"),
+            );
         }
 
         // Pass 1b: verify impl blocks against traits
