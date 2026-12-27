@@ -1392,13 +1392,13 @@ impl Vm {
                     .iter()
                     .map(|f| self.get_value(frame, *f))
                     .collect::<Result<Vec<_>, _>>()?;
-                // Lowering reuses StructNew for list/tuple literals (empty
-                // field_names, List/Tuple type). They must come back out as
-                // List/Tuple values — previously everything became Struct,
-                // so `ListLen` saw length 0 and every for-loop over a
-                // literal silently ran zero iterations.
+                // Lowering reuses StructNew for list/array/tuple literals.
+                // They must come back out as collection values so indexing
+                // and length operations use the same runtime representation.
                 let value = match &ty.inner {
-                    crate::hir::types::Ty::List(_) => VmValue::List(field_values),
+                    crate::hir::types::Ty::List(_) | crate::hir::types::Ty::FixedArray(_, _) => {
+                        VmValue::List(field_values)
+                    }
                     crate::hir::types::Ty::Tuple(_) => VmValue::Tuple(field_values),
                     _ => {
                         let name = match &ty.inner {

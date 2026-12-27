@@ -3352,6 +3352,18 @@ impl<'s> TypeChecker<'s> {
                     }
                 }
             }
+            Ty::FixedArray(_, _) => {
+                if field == "length" {
+                    Ty::Int
+                } else {
+                    self.sink.emit(
+                        Diagnostic::error(format!("fixed array has no field `{field}`"))
+                            .with_span(span.clone(), "field access")
+                            .with_code("E0204"),
+                    );
+                    Ty::Error
+                }
+            }
             Ty::Tuple(elements) => {
                 let Ok(index) = field.parse::<usize>() else {
                     self.sink.emit(

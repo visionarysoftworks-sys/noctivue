@@ -141,6 +141,32 @@ fn list_append_builtin_matches_interpreter_and_nir_vm() {
 }
 
 #[test]
+fn fixed_array_length_and_index_match_interpreter_and_vm() {
+    let path = write_case(
+        "fixed_array_length",
+        "main():\n    let values: [Int; 3] = [10, 20, 30]\n    print(\"{values.length}:{values[1]}\")\n",
+    );
+    let path_arg = path.to_string_lossy().to_string();
+    let run = run_cli(&["run", &path_arg]);
+    let run_vm = run_cli(&["run-vm", &path_arg]);
+
+    for (backend, output) in [("interpreter", &run), ("NIR VM", &run_vm)] {
+        assert!(
+            output.status.success(),
+            "{backend} failed on fixed-array length/index:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            output.stdout, b"3:20",
+            "{backend} returned unexpected fixed-array output"
+        );
+    }
+    let _ = std::fs::remove_file(&path);
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::remove_dir(parent);
+    }
+}
+#[test]
 fn defer_runs_in_reverse_order_on_return_and_loop_continue() {
     check_source(
         "defer_scope_exits",
