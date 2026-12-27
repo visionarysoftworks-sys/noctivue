@@ -75,7 +75,9 @@ noct run
 | `runtime-native/` | Native runtime |
 | `noct-cli/` | The `noct` toolchain: run, test, build, fmt, lint, doc, and package commands |
 | `noctivue-lsp/` | Language server |
-| `noctivue-syntax/` | Syntax definitions and highlighting assets |
+| `noct-fmt/` | Formatter |
+| `noct-lint/` | Linter |
+| `noct-index/` | Workspace symbol index |
 | `nestpkg/` | Package manager core |
 | `stdlib/` | Standard library packages |
 | `libs/` | In-tree library sources |
@@ -84,7 +86,6 @@ noct run
 | `examples/` | Example programs |
 | `tools/` | Developer tooling |
 | `tests/` | Integration tests and fixtures |
-| `assets/` | Icons and GUI assets |
 | `deploy/` | Deployment configuration |
 | `flagship/` | Core GUI libraries |
 | `incubator/` | Experimental libraries |
