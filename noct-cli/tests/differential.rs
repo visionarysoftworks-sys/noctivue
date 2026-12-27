@@ -300,6 +300,34 @@ fn else_if_and_elif_chains_match_interpreter_and_nir_vm() {
 }
 
 #[test]
+fn misspelled_enum_variant_is_rejected_by_interpreter_and_vm() {
+    let path = write_case(
+        "misspelled_enum_variant",
+        "enum Direction:\n    North\n    South\n\nmain():\n    let direction: Direction = North\n    match direction:\n        Nroth: print(\"wrong\")\n        _: print(\"other\")\n",
+    );
+    let path_arg = path.to_string_lossy().to_string();
+    let run = run_cli(&["run", &path_arg]);
+    let run_vm = run_cli(&["run-vm", &path_arg]);
+
+    for (backend, output) in [("interpreter", &run), ("NIR VM", &run_vm)] {
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "{backend} accepted a misspelled enum variant"
+        );
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("unknown variant `Nroth`"),
+            "{backend} did not report the unknown variant:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    let _ = std::fs::remove_file(&path);
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::remove_dir(parent);
+    }
+}
+#[test]
 fn out_of_bounds_index_fails_instead_of_returning_unit() {
     let path = write_case(
         "index_out_of_bounds",
