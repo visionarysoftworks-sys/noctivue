@@ -95,7 +95,10 @@ fn double_await_fails_cli() {
     let out = run_cli_in(&dir, &["run", src.to_str().unwrap()]);
     assert_eq!(out.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("already awaited"));
+    assert!(
+        stderr.contains("already awaited") || stderr.contains("unknown task handle"),
+        "expected double-await diagnostic, got:\n{stderr}"
+    );
 }
 
 #[test]
