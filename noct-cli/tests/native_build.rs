@@ -752,6 +752,17 @@ fn differential_three_way_failed_assert_traps() {
 }
 
 #[test]
+fn differential_three_way_else_if_selects_only_the_matched_branch() {
+    let (run, _, _) = check_three_way(
+        "diff3_else_if",
+        "main():\n    var selected = 0\n    if false:\n        selected = 1\n    else if true:\n        selected = 2\n    else:\n        selected = 3\n    print(\"{selected}\")\n",
+    );
+    assert_eq!(
+        run.stdout, b"2",
+        "else-if branch fell through into the final else"
+    );
+}
+#[test]
 fn differential_three_way_int_main_return_dropped() {
     check_three_way(
         "diff3_intmain",
