@@ -2534,6 +2534,7 @@ mod tests {
             .join("noctivue")
             .join("runtime-native");
         std::fs::create_dir_all(&sdk_runtime).unwrap();
+        std::fs::create_dir_all(&exe_dir).unwrap();
         let dev = root.join("dev").join("runtime-native");
 
         assert_eq!(

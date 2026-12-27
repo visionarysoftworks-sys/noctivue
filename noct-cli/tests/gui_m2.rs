@@ -312,8 +312,11 @@ main():
 fn ui_m2_frontend_facade_runs_with_one_import() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
     let example_dir = root.join("examples").join("ui_demo");
+    let index = root.join("noct-cli/tests/fixtures/registry-production");
     let output = Command::new(env!("CARGO_BIN_EXE_noct"))
         .arg("run")
+        .arg("--index")
+        .arg(&index)
         .arg("lib/main.nv")
         .current_dir(&example_dir)
         .output()
