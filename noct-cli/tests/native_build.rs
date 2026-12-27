@@ -794,6 +794,18 @@ fn differential_three_way_else_if_selects_only_the_matched_branch() {
 }
 
 #[test]
+fn differential_three_way_bare_identifier_binds_but_unit_variant_uses_parens() {
+    let (run, _, _) = check_three_way(
+        "diff3_unit_variant_pattern",
+        "enum State:\n    Cleared\n    Pending\n\nfn bare_is_catchall(state: State) -> Bool:\n    match state:\n        Cleared: true\n        Pending(): false\n\nfn explicit_is_cleared(state: State) -> Bool:\n    match state:\n        Cleared(): true\n        Pending(): false\n\nmain():\n    print(\"{bare_is_catchall(Pending)} {explicit_is_cleared(Pending)}\")\n",
+    );
+    assert_eq!(
+        run.stdout, b"true false",
+        "bare identifiers must bind; unit variants require explicit parentheses"
+    );
+}
+
+#[test]
 fn differential_three_way_int_main_return_dropped() {
     check_three_way(
         "diff3_intmain",
@@ -845,7 +857,7 @@ fn native_build_supports_if_else_now() {
 fn native_build_matches_option_arm_and_payload() {
     let out = build_and_run(
         "native_option",
-        "main():\n    let value: Option<Int> = Some(42)\n    match value:\n        Some(n): print(\"{n}\")\n        None: print(\"none\")\n",
+        "main():\n    let value: Option<Int> = Some(42)\n    match value:\n        Some(n): print(\"{n}\")\n        None(): print(\"none\")\n",
     );
     assert_eq!(
         out.status.code(),
@@ -861,7 +873,7 @@ fn native_build_matches_option_arm_and_payload() {
 
     let none = build_and_run(
         "native_none",
-        "main():\n    let value: Option<Int> = None\n    match value:\n        Some(n): print(\"{n}\")\n        None: print(\"none\")\n",
+        "main():\n    let value: Option<Int> = None\n    match value:\n        Some(n): print(\"{n}\")\n        None(): print(\"none\")\n",
     );
     assert_eq!(
         none.status.code(),
@@ -905,7 +917,7 @@ fn native_build_returns_nested_result_option_from_branches() {
 fn native_build_matches_tagged_enum() {
     let out = build_and_run(
         "native_enum",
-        "enum Direction:\n    North\n    South\n\nmain():\n    let direction = South\n    match direction:\n        North: print(\"north\")\n        South: print(\"south\")\n",
+        "enum Direction:\n    North\n    South\n\nmain():\n    let direction = South\n    match direction:\n        North(): print(\"north\")\n        South(): print(\"south\")\n",
     );
     assert_eq!(
         out.status.code(),
@@ -924,7 +936,7 @@ fn native_build_matches_tagged_enum() {
 fn native_build_constructs_and_matches_enum_payloads() {
     let out = build_and_run(
         "enum_payload",
-        "enum Message:\n    Count(Int)\n    Empty\n\nmain():\n    let message = Count(42)\n    match message:\n        Count(value): print(\"{value}\")\n        Empty: print(\"empty\")\n",
+        "enum Message:\n    Count(Int)\n    Empty\n\nmain():\n    let message = Count(42)\n    match message:\n        Count(value): print(\"{value}\")\n        Empty(): print(\"empty\")\n",
     );
     assert_eq!(
         out.status.code(),
@@ -1036,7 +1048,7 @@ fn native_link_attributes_are_not_dropped_by_object_or_wasm_emission() {
 fn native_while_loop() {
     let out = build_and_run(
         "step2_while",
-        "main():\n    let i = 0\n    while i < 3:\n        print(\"{i}\")\n        i = i + 1\n    print(\"done\")\n",
+        "main():\n    var i = 0\n    while i < 3:\n        print(\"{i}\")\n        i = i + 1\n    print(\"done\")\n",
     );
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(String::from_utf8_lossy(&out.stdout), "012done");
@@ -1086,7 +1098,7 @@ fn native_break_while() {
     // ops involved (unlike break-in-for, which needs Step 3).
     let out = build_and_run(
         "step2_break_while",
-        "main():\n    let i = 0\n    while true:\n        print(\"{i}\")\n        i = i + 1\n        if i >= 3:\n            break\n    print(\"done\")\n",
+        "main():\n    var i = 0\n    while true:\n        print(\"{i}\")\n        i = i + 1\n        if i >= 3:\n            break\n    print(\"done\")\n",
     );
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(String::from_utf8_lossy(&out.stdout), "012done");
@@ -1097,7 +1109,7 @@ fn native_continue_while() {
     // continue-in-while exercises the back-edge jump + loop-header Phis.
     let out = build_and_run(
         "step2_continue_while",
-        "main():\n    let i = 0\n    while i < 3:\n        i = i + 1\n        if i == 2:\n            continue\n        print(\"{i}\")\n    print(\"done\")\n",
+        "main():\n    var i = 0\n    while i < 3:\n        i = i + 1\n        if i == 2:\n            continue\n        print(\"{i}\")\n    print(\"done\")\n",
     );
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(String::from_utf8_lossy(&out.stdout), "13done");
@@ -1117,7 +1129,7 @@ fn native_int_match() {
 fn differential_three_way_while_loop() {
     check_three_way(
         "diff3_while",
-        "main():\n    let i = 0\n    while i < 3:\n        print(\"{i}\")\n        i = i + 1\n    print(\"done\")\n",
+        "main():\n    var i = 0\n    while i < 3:\n        print(\"{i}\")\n        i = i + 1\n    print(\"done\")\n",
     );
 }
 
@@ -1125,7 +1137,7 @@ fn differential_three_way_while_loop() {
 fn differential_three_way_while_loop_with_break() {
     check_three_way(
         "diff3_while_break",
-        "main():\n    let i = 0\n    while true:\n        print(\"{i}\")\n        i = i + 1\n        if i >= 3:\n            break\n    print(\"done\")\n",
+        "main():\n    var i = 0\n    while true:\n        print(\"{i}\")\n        i = i + 1\n        if i >= 3:\n            break\n    print(\"done\")\n",
     );
 }
 
