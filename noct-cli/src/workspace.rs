@@ -1029,14 +1029,11 @@ pub(crate) fn workspace_manifest(
     package_context(&member.path, None).map(|context| context.map(|(manifest, _)| manifest))
 }
 
-pub(crate) fn workspace_path_lock_entries(
-    project: &Path,
+fn collect_path_lock_entries(
     manifest: &crate::manifest::Manifest,
-) -> Result<Option<Vec<crate::manifest::LockedPackage>>, String> {
-    let project = canonical(project);
-    let Some(workspace) = discover(&project)? else {
-        return Ok(None);
-    };
+    target_for: impl Fn(&str) -> PathBuf,
+    workspace: bool,
+) -> Result<Vec<crate::manifest::LockedPackage>, String> {
     let mut entries = HashMap::new();
     for dependency in manifest
         .dependencies
@@ -1046,7 +1043,7 @@ pub(crate) fn workspace_path_lock_entries(
         let crate::manifest::Source::Path(path) = &dependency.source else {
             continue;
         };
-        let target = workspace.root.join(path);
+        let target = target_for(path);
         let manifest_path = target.join(PACKAGE_FILE);
         let text = std::fs::read_to_string(&manifest_path).map_err(|error| {
             format!(
@@ -1065,8 +1062,9 @@ pub(crate) fn workspace_path_lock_entries(
             ));
         }
         if !crate::manifest::req_satisfied(dependency.req, package.package.version) {
+            let scope = if workspace { "workspace requirement" } else { "requirement" };
             return Err(format!(
-                "path dependency `{}` version {} does not satisfy its workspace requirement",
+                "path dependency `{}` version {} does not satisfy its {scope}",
                 dependency.name, package.package.version
             ));
         }
@@ -1087,7 +1085,32 @@ pub(crate) fn workspace_path_lock_entries(
     }
     let mut entries: Vec<_> = entries.into_values().collect();
     entries.sort_by(|left, right| left.name.cmp(&right.name));
-    Ok(Some(entries))
+    Ok(entries)
+}
+
+pub(crate) fn workspace_path_lock_entries(
+    project: &Path,
+    manifest: &crate::manifest::Manifest,
+) -> Result<Option<Vec<crate::manifest::LockedPackage>>, String> {
+    let project = canonical(project);
+    let Some(workspace) = discover(&project)? else {
+        return Ok(None);
+    };
+    collect_path_lock_entries(manifest, |path| workspace.root.join(path), true).map(Some)
+}
+
+/// Path-source lock entries for either a standalone package or a workspace.
+/// Workspace path strings are already relative to the workspace root in the
+/// aggregated manifest; standalone paths are relative to the current project.
+pub(crate) fn path_lock_entries(
+    project: &Path,
+    manifest: &crate::manifest::Manifest,
+) -> Result<Vec<crate::manifest::LockedPackage>, String> {
+    let project = canonical(project);
+    if let Some(workspace) = discover(&project)? {
+        return collect_path_lock_entries(manifest, |path| workspace.root.join(path), true);
+    }
+    collect_path_lock_entries(manifest, |path| project.join(path), false)
 }
 
 pub(crate) fn shared_lock_path(project: &Path) -> Result<Option<PathBuf>, String> {

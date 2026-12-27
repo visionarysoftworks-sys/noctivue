@@ -17,6 +17,16 @@ pub const DEFAULT_REPO: &str = "noctivue-language/registry";
 pub const DEFAULT_REGISTRY_URL: &str =
     "https://raw.githubusercontent.com/noctivue-language/registry/main";
 
+/// Index spec used by consumer commands when `--index` is omitted: the
+/// `NOCT_REGISTRY_INDEX` override when set to a non-empty value, otherwise the
+/// production signed HTTPS catalog.
+pub fn default_index_spec() -> String {
+    std::env::var("NOCT_REGISTRY_INDEX")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| DEFAULT_REGISTRY_URL.to_string())
+}
+
 pub const MAX_CATALOG_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_MANIFEST_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_ARCHIVE_BYTES: usize = 256 * 1024 * 1024;

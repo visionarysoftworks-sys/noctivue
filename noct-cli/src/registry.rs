@@ -380,6 +380,21 @@ pub fn open_index(spec: &Path) -> Result<Box<dyn Registry>, String> {
     }
 }
 
+/// Validate an index spec (`<path>` or `https://...`) and open it.
+///
+/// Local paths must exist as directories so a typo reports "cannot read index"
+/// instead of falling through to an empty file index. HTTPS URLs use the
+/// signed-catalog adapter through [`open_index`].
+pub fn open_index_spec(spec: &str) -> Result<Box<dyn Registry>, String> {
+    if !spec.starts_with("https://") && !Path::new(spec).is_dir() {
+        return Err(format!(
+            "cannot read index `{spec}` (not a directory or HTTPS URL)"
+        ));
+    }
+    open_index(Path::new(spec))
+        .map_err(|error| format!("cannot open registry index `{spec}`: {error}"))
+}
+
 // ── Resolution ──────────────────────────────────────────────────────────────
 
 /// One accumulated requirement. Tier and integration facts are carried
