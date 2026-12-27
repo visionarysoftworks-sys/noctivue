@@ -63,7 +63,7 @@ export fn size_of(v: value::Value) -> Int:
 /// Typed debug rendering, document order preserved. Consumes the value.
 export fn render_debug(v: value::Value) -> String:
     match v:
-        Null: "null"
+        Null(): "null"
         Bool(b):
             if b:
                 "true"

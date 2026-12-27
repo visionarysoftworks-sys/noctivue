@@ -27,13 +27,13 @@ main():
 
     match identity::id_parent(c):
         Some(p): assert(identity::id_eq(p, a), "parent of /0/3 is /0")
-        None: panic("expected a parent")
+        None(): panic("expected a parent")
     match identity::id_slot(c):
         Some(s): assert(s == 3, "slot of /0/3")
-        None: panic("expected a slot")
+        None(): panic("expected a slot")
     match identity::id_parent(root):
         Some(_): panic("root has no parent")
-        None: assert(true, "root has no parent")
+        None(): assert(true, "root has no parent")
 
     assert(!identity::id_eq(a, b), "different ids differ")
     assert(identity::id_eq(a, expect_ok_child(root, 0)), "same path same id")

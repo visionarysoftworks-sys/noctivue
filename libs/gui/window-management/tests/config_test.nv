@@ -68,7 +68,7 @@ main():
     assert(hints::hint_count(replaced.hints) == 1, "hint replaced in place")
     match hints::text_hint(replaced.hints, properties::Custom):
         Some(text): assert(text == "other", "hint value replaced")
-        None: panic("expected custom hint")
+        None(): panic("expected custom hint")
 
     // A hand-built configuration that skips the setters is re-checked.
     let out_of_range = size::LogicalSize { width: 1000, height: 1000 }

@@ -24,7 +24,7 @@ fn main():
     println("length {count}, capacity {room}")
     match array_list::get(list, 1):
         Some(value): println("index 1 = {value}")
-        None: println("index 1 is missing")
+        None(): println("index 1 is missing")
     match array_list::insert(list, 1, 15):
         Ok(updated):
             list = updated

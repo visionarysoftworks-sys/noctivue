@@ -32,10 +32,10 @@ fn test_full_overlap():
         Some(entry):
             assert(entry.generated_end == 60, "composed end")
             assert(entry.original_start == 1000, "composed origin at start")
-        None: panic("composed start must resolve")
+        None(): panic("composed start must resolve")
     match source_map::origin_of(result, 20):
         Some(origin): assert(origin == 1010, "composed origin is projected")
-        None: panic("composed middle must resolve")
+        None(): panic("composed middle must resolve")
 
 fn test_partial_overlap():
     let outer = build([make(10, 60, 0, "app.nv")]); let inner = build([make(20, 40, 500, "app.nv")])
@@ -46,10 +46,10 @@ fn test_partial_overlap():
             assert(entry.generated_start == 30, "clipped start")
             assert(entry.generated_end == 50, "clipped end")
             assert(entry.original_start == 500, "clipped origin")
-        None: panic("clipped mapping must resolve")
+        None(): panic("clipped mapping must resolve")
     match source_map::lookup(result, 29):
         Some(_): panic("before the clip must miss")
-        None: assert(true, "before the clip misses")
+        None(): assert(true, "before the clip misses")
 
 fn test_inner_starts_inside_outer():
     let outer = build([make(0, 10, 25, "app.nv")]); let inner = build([make(20, 40, 500, "app.nv")])
@@ -58,7 +58,7 @@ fn test_inner_starts_inside_outer():
         Some(entry):
             assert(entry.generated_end == 10, "composed end from outer length")
             assert(entry.original_start == 505, "origin offset inside inner")
-        None: panic("composed mapping must resolve")
+        None(): panic("composed mapping must resolve")
 
 fn test_gaps():
     let outer = build([make(0, 10, 100, "app.nv")]); let inner = build([make(0, 10, 5, "app.nv")])
@@ -66,7 +66,7 @@ fn test_gaps():
     assert(source_map::mapping_count(result) == 0, "disjoint middle ranges compose to nothing")
     match source_map::lookup(result, 5):
         Some(_): panic("empty composition must not resolve")
-        None: assert(true, "empty composition returns None")
+        None(): assert(true, "empty composition returns None")
     let touching_outer = build([make(10, 20, 0, "app.nv")])
     let touching_inner = build([make(10, 20, 0, "app.nv")])
     let touching = expect_composed(touching_outer, touching_inner)
@@ -79,10 +79,10 @@ fn test_multiple():
     assert(source_map::mapping_count(result) == 2, "two composed mappings")
     match source_map::origin_of(result, 0):
         Some(origin): assert(origin == 100, "first composed origin")
-        None: panic("first composed must resolve")
+        None(): panic("first composed must resolve")
     match source_map::origin_of(result, 15):
         Some(origin): assert(origin == 205, "second composed origin")
-        None: panic("second composed must resolve")
+        None(): panic("second composed must resolve")
 
 fn test_empty_maps():
     let full = build([make(0, 10, 0, "app.nv")]); let empty = source_map::empty_map()

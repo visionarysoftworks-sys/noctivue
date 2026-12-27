@@ -65,14 +65,14 @@ export fn supports(caps: WindowCapabilities, capability: WindowCapability) -> Bo
 
 export fn capability_name(capability: WindowCapability) -> String:
     match capability:
-        Resizable: "resizable"
-        Decorations: "decorations"
-        HighDpi: "high-dpi"
-        MultipleWindows: "multiple-windows"
-        Transparency: "transparency"
-        AlwaysOnTop: "always-on-top"
-        Fullscreen: "fullscreen"
-        CustomTitleBar: "custom-title-bar"
+        Resizable(): "resizable"
+        Decorations(): "decorations"
+        HighDpi(): "high-dpi"
+        MultipleWindows(): "multiple-windows"
+        Transparency(): "transparency"
+        AlwaysOnTop(): "always-on-top"
+        Fullscreen(): "fullscreen"
+        CustomTitleBar(): "custom-title-bar"
 
 export fn capability_from_name(name: String) -> Result<WindowCapability, String>:
     if name == "resizable":

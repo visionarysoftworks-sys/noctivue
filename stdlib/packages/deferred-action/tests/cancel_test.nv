@@ -20,7 +20,7 @@ fn test_cancel_removes():
     assert(order[0] == "b", "the other label remains")
     match queue::peek(after):
         Some(action): assert(action.label == "b", "peek after cancel")
-        None: panic("remaining action must be peekable")
+        None(): panic("remaining action must be peekable")
 
 fn test_cancel_newest_duplicate():
     let value = pushed(pushed(queue::empty(), "dup", "old"), "dup", "new")
@@ -28,7 +28,7 @@ fn test_cancel_newest_duplicate():
     assert(queue::pending(after) == 1, "one duplicate remains")
     match queue::peek(after):
         Some(action): assert(action.payload == "old", "the newest duplicate was removed")
-        None: panic("older duplicate must remain")
+        None(): panic("older duplicate must remain")
 
 fn test_cancel_missing():
     let value = pushed(queue::empty(), "a", "1")

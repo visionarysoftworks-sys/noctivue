@@ -9,12 +9,12 @@ import point
 fn expect_pointer(value: Option<event::PointerEvent>) -> event::PointerEvent:
     match value:
         Some(found): found
-        None: panic("expected a pointer payload")
+        None(): panic("expected a pointer payload")
 
 fn expect_phase(value: Option<phase::TouchPhase>) -> phase::TouchPhase:
     match value:
         Some(found): found
-        None: panic("expected a touch phase")
+        None(): panic("expected a touch phase")
 
 fn expect_point(value: Result<point::TouchPoint, String>) -> point::TouchPoint:
     match value:
@@ -50,7 +50,7 @@ main():
     assert(!input::pointer_is_touch_action(wheel.action), "wheel is not a touch")
     match input::phase_from_pointer_action(wheel.action):
         Some(_): panic("wheel must not map to a touch phase")
-        None: assert(true, "wheel has no phase")
+        None(): assert(true, "wheel has no phase")
 
     let down = expect_point(input::touch_begin(0, pressed, 100))
     assert(down.x == 10 && down.y == 20, "begin position")

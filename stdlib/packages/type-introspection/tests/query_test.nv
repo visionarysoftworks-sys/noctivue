@@ -32,13 +32,13 @@ fn test_field_type():
     let value = point()
     match query::field_type(value, "x"):
         Some(shown): assert(shown == "Int", "x is Int")
-        None: assert(false, "x is missing")
+        None(): assert(false, "x is missing")
     match query::field_type(value, "y"):
         Some(shown): assert(shown == "String", "y is String")
-        None: assert(false, "y is missing")
+        None(): assert(false, "y is missing")
     match query::field_type(value, "z"):
         Some(_): assert(false, "z should be absent")
-        None: assert(true, "unknown field has no type")
+        None(): assert(true, "unknown field has no type")
     println("field_type: ok")
 
 fn test_variant_of():

@@ -72,24 +72,24 @@ fn main():
 
     match pointer::array_index("0"):
         Some(i): assert(i == 0, "index zero")
-        None: panic("0 is an index")
+        None(): panic("0 is an index")
     match pointer::array_index("12"):
         Some(i): assert(i == 12, "index twelve")
-        None: panic("12 is an index")
+        None(): panic("12 is an index")
     match pointer::array_index("007"):
         Some(_): panic("leading zero is not an index")
-        None: assert(true, "leading zero rejected")
+        None(): assert(true, "leading zero rejected")
     match pointer::array_index(""):
         Some(_): panic("empty is not an index")
-        None: assert(true, "empty rejected")
+        None(): assert(true, "empty rejected")
     match pointer::array_index("-"):
         Some(_): panic("dash is not an index")
-        None: assert(true, "dash rejected")
+        None(): assert(true, "dash rejected")
     match pointer::array_index("1x"):
         Some(_): panic("letters are not an index")
-        None: assert(true, "letters rejected")
+        None(): assert(true, "letters rejected")
     match pointer::array_index("1234567890123456789"):
         Some(_): panic("19 digits overflow")
-        None: assert(true, "19 digits rejected")
+        None(): assert(true, "19 digits rejected")
 
     println("pointer: ok")

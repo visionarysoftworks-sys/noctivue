@@ -29,7 +29,7 @@ main():
             match tokens::token_text(resolved):
                 Some(text):
                     assert(text == "red", "resolved text")
-                None:
+                None():
                     panic("resolved token should be text")
         Err(error):
             panic("style should resolve: {error}")

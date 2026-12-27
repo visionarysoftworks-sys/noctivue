@@ -108,7 +108,7 @@ export fn parse(args: [String], all_specs: spec::Specs) -> Result<Parsed, ParseE
                         has_inline = true
                         inline_value = parts[0][1]
                     match spec::find_long(all_specs, name):
-                        None:
+                        None():
                             return Err(parse_error("unknown-argument", "unknown option `--{name}`"))
                         Some(item):
                             if item.takes_value:
@@ -142,7 +142,7 @@ export fn parse(args: [String], all_specs: spec::Specs) -> Result<Parsed, ParseE
                                 inline_value = text::text_slice(body, 1, text::text_char_count(body))
                                 has_inline = true
                         match spec::find_short(all_specs, name):
-                            None:
+                            None():
                                 return Err(parse_error("unknown-argument", "unknown option `-{name}`"))
                             Some(item):
                                 if item.takes_value:

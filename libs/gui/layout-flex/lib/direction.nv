@@ -12,5 +12,5 @@ export enum Direction:
 
 export fn direction_name(value: Direction) -> String:
     match value:
-        Row: "row"
-        Column: "column"
+        Row(): "row"
+        Column(): "column"

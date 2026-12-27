@@ -63,12 +63,12 @@ export fn insert(tree: AccessibilityTree, entry: node::AccessibleNode) -> Result
                 if identity::id_is_root(valid):
                     match root(tree):
                         Some(_): Err("the accessibility tree already has a root")
-                        None:
+                        None():
                             let nodes = list_append_builtin(tree.nodes, entry)
                             Ok(AccessibilityTree { nodes: nodes })
                 else:
                     match identity::id_parent(valid):
-                        None: Err("a non-root accessible node must have a parent id")
+                        None(): Err("a non-root accessible node must have a parent id")
                         Some(parent):
                             if !contains(tree, parent):
                                 Err("cannot insert an accessible node below an unknown parent")
@@ -135,7 +135,7 @@ export fn remove_subtree(tree: AccessibilityTree, id: identity::WidgetId) -> Res
 /// Replace a node's name, value and states in place; the id and role stay.
 export fn update(tree: AccessibilityTree, id: identity::WidgetId, name: String, value: String, states: node::AccessibleStates) -> Result<AccessibilityTree, String>:
     match find(tree, id):
-        None: Err("cannot update an unknown accessible node")
+        None(): Err("cannot update an unknown accessible node")
         Some(existing):
             let replacement = node::node(existing.id, existing.role, name, value, states)
             var out: [node::AccessibleNode] = []
@@ -164,7 +164,7 @@ export fn validate(tree: AccessibilityTree) -> [String]:
                         Some(parent):
                             if !contains(tree, parent):
                                 problems = list_append_builtin(problems, "accessible node `{key}` has a missing parent")
-                        None:
+                        None():
                             problems = list_append_builtin(problems, "accessible node `{key}` has no parent but is not the root")
     if roots > 1:
         problems = list_append_builtin(problems, "accessibility tree has more than one root")

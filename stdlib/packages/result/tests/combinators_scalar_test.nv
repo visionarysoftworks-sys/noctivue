@@ -76,31 +76,31 @@ main():
 )
     match combinators::ok_string(Ok("v")):
         Some(v): assert(v == "v", "ok_string ok")
-        None: assert(false, "ok_string lost ok")
+        None(): assert(false, "ok_string lost ok")
     match combinators::ok_string(Err("e")):
         Some(_): assert(false, "ok_string err became some")
-        None: assert(true, "ok_string err")
+        None(): assert(true, "ok_string err")
     match combinators::err_string(Err("e")):
         Some(v): assert(v == "e", "err_string err")
-        None: assert(false, "err_string lost err")
+        None(): assert(false, "err_string lost err")
     match combinators::err_string(Ok("v")):
         Some(_): assert(false, "err_string ok became some")
-        None: assert(true, "err_string ok")
+        None(): assert(true, "err_string ok")
     match combinators::transpose_string(Ok(Some("t"))):
         Some(inner):
             match inner:
                 Ok(v): assert(v == "t", "transpose_string ok some")
                 Err(_): assert(false, "transpose_string ok some err")
-        None: assert(false, "transpose_string ok some none")
+        None(): assert(false, "transpose_string ok some none")
     match combinators::transpose_string(Ok(None)):
         Some(_): assert(false, "transpose_string ok none became some")
-        None: assert(true, "transpose_string ok none")
+        None(): assert(true, "transpose_string ok none")
     match combinators::transpose_string(Err("e")):
         Some(inner):
             match inner:
                 Ok(_): assert(false, "transpose_string err ok")
                 Err(e): assert(e == "e", "transpose_string err message")
-        None: assert(false, "transpose_string err none")
+        None(): assert(false, "transpose_string err none")
     match combinators::collect_string([Ok("a"), Ok("b")]):
         Ok(xs):
             assert(xs.length == 2, "collect_string length")
@@ -155,28 +155,28 @@ main():
     assert(combinators::unwrap_or_else_bool(Err("e"), fallback_bool) == true, "unwrap_or_else_bool err")
     match combinators::ok_bool(Ok(false)):
         Some(v): assert(v == false, "ok_bool ok false")
-        None: assert(false, "ok_bool lost ok false")
+        None(): assert(false, "ok_bool lost ok false")
     match combinators::ok_bool(Err("e")):
         Some(_): assert(false, "ok_bool err became some")
-        None: assert(true, "ok_bool err")
+        None(): assert(true, "ok_bool err")
     match combinators::err_bool(Err("e")):
         Some(v): assert(v == "e", "err_bool err")
-        None: assert(false, "err_bool lost err")
+        None(): assert(false, "err_bool lost err")
     match combinators::transpose_bool(Ok(Some(false))):
         Some(inner):
             match inner:
                 Ok(v): assert(v == false, "transpose_bool ok some")
                 Err(_): assert(false, "transpose_bool ok some err")
-        None: assert(false, "transpose_bool ok some none")
+        None(): assert(false, "transpose_bool ok some none")
     match combinators::transpose_bool(Ok(None)):
         Some(_): assert(false, "transpose_bool ok none became some")
-        None: assert(true, "transpose_bool ok none")
+        None(): assert(true, "transpose_bool ok none")
     match combinators::transpose_bool(Err("e")):
         Some(inner):
             match inner:
                 Ok(_): assert(false, "transpose_bool err ok")
                 Err(e): assert(e == "e", "transpose_bool err message")
-        None: assert(false, "transpose_bool err none")
+        None(): assert(false, "transpose_bool err none")
     match combinators::collect_bool([Ok(true), Ok(false)]):
         Ok(xs):
             assert(xs.length == 2, "collect_bool length")

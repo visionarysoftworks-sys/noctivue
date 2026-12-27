@@ -90,7 +90,7 @@ fn scan_two(bytes: [Int], start: Int, b0: Int) -> Result<Step, error::Utf8Error>
         match continuation_error(bytes, start, 1):
             Some(e):
                 Err(e)
-            None:
+            None():
                 let b1 = bytes[start + 1]
                 let cp = (b0 - 192) * 64 + (b1 - 128)
                 if cp < 128:
@@ -107,11 +107,11 @@ fn scan_three(bytes: [Int], start: Int, b0: Int) -> Result<Step, error::Utf8Erro
         match continuation_error(bytes, start, 1):
             Some(e):
                 Err(e)
-            None:
+            None():
                 match continuation_error(bytes, start, 2):
                     Some(e):
                         Err(e)
-                    None:
+                    None():
                         let b1 = bytes[start + 1]
                         let b2 = bytes[start + 2]
                         let cp = (b0 - 224) * 4096 + (b1 - 128) * 64 + (b2 - 128)
@@ -133,15 +133,15 @@ fn scan_four(bytes: [Int], start: Int, b0: Int) -> Result<Step, error::Utf8Error
         match continuation_error(bytes, start, 1):
             Some(e):
                 Err(e)
-            None:
+            None():
                 match continuation_error(bytes, start, 2):
                     Some(e):
                         Err(e)
-                    None:
+                    None():
                         match continuation_error(bytes, start, 3):
                             Some(e):
                                 Err(e)
-                            None:
+                            None():
                                 let b1 = bytes[start + 1]
                                 let b2 = bytes[start + 2]
                                 let b3 = bytes[start + 3]

@@ -122,7 +122,7 @@ fn set_enabled_one(entry: item::ToolbarItem, target: Bool, value: Bool, id: Stri
         ItemUpdate { entry: unchanged, problem: "" }
     else:
         match entry.kind:
-            Button:
+            Button():
                 let replacement = item::ToolbarItem {
                     id: entry.id,
                     label: entry.label,
@@ -132,7 +132,7 @@ fn set_enabled_one(entry: item::ToolbarItem, target: Bool, value: Bool, id: Stri
                     group: entry.group,
                 }
                 ItemUpdate { entry: replacement, problem: "" }
-            Toggle:
+            Toggle():
                 let replacement = item::ToolbarItem {
                     id: entry.id,
                     label: entry.label,
@@ -142,7 +142,7 @@ fn set_enabled_one(entry: item::ToolbarItem, target: Bool, value: Bool, id: Stri
                     group: entry.group,
                 }
                 ItemUpdate { entry: replacement, problem: "" }
-            Separator:
+            Separator():
                 let unchanged = item::ToolbarItem {
                     id: entry.id,
                     label: entry.label,
@@ -155,7 +155,7 @@ fn set_enabled_one(entry: item::ToolbarItem, target: Bool, value: Bool, id: Stri
                     entry: unchanged,
                     problem: "toolbar separator `" + id + "` cannot be enabled or disabled",
                 }
-            Spacer:
+            Spacer():
                 let unchanged = item::ToolbarItem {
                     id: entry.id,
                     label: entry.label,
@@ -222,7 +222,7 @@ fn activate_one(entry: item::ToolbarItem, target: Bool, id: String) -> ItemUpdat
             }
         else:
             match entry.kind:
-                Button:
+                Button():
                     let replacement = item::ToolbarItem {
                         id: entry.id,
                         label: entry.label,
@@ -232,7 +232,7 @@ fn activate_one(entry: item::ToolbarItem, target: Bool, id: String) -> ItemUpdat
                         group: entry.group,
                     }
                     ItemUpdate { entry: replacement, problem: "" }
-                Toggle:
+                Toggle():
                     let replacement = item::ToolbarItem {
                         id: entry.id,
                         label: entry.label,
@@ -242,7 +242,7 @@ fn activate_one(entry: item::ToolbarItem, target: Bool, id: String) -> ItemUpdat
                         group: entry.group,
                     }
                     ItemUpdate { entry: replacement, problem: "" }
-                Separator:
+                Separator():
                     let unchanged = item::ToolbarItem {
                         id: entry.id,
                         label: entry.label,
@@ -255,7 +255,7 @@ fn activate_one(entry: item::ToolbarItem, target: Bool, id: String) -> ItemUpdat
                         entry: unchanged,
                         problem: "cannot activate a toolbar separator `" + id + "`",
                     }
-                Spacer:
+                Spacer():
                     let unchanged = item::ToolbarItem {
                         id: entry.id,
                         label: entry.label,
@@ -350,13 +350,13 @@ export fn validate_toolbar(toolbar: Toolbar) -> Result<Toolbar, String>:
             Ok(toolbar)
         else:
             match find_item(toolbar, toolbar.active_id):
-                None: Err("toolbar active id `{toolbar.active_id}` does not name an item")
+                None(): Err("toolbar active id `{toolbar.active_id}` does not name an item")
                 Some(active):
                     match active.kind:
-                        Button: Ok(toolbar)
-                        Toggle: Ok(toolbar)
-                        Separator: Err("toolbar active id `{toolbar.active_id}` names a separator")
-                        Spacer: Err("toolbar active id `{toolbar.active_id}` names a spacer")
+                        Button(): Ok(toolbar)
+                        Toggle(): Ok(toolbar)
+                        Separator(): Err("toolbar active id `{toolbar.active_id}` names a separator")
+                        Spacer(): Err("toolbar active id `{toolbar.active_id}` names a spacer")
 
 /// Stable one-line description for logs and exact assertions:
 /// `toolbar(items=2,active=save,overflow=on): save[button,...], print[...]`.

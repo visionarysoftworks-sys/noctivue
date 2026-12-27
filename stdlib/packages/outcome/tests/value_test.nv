@@ -27,16 +27,16 @@ fn main():
 
     match value::message(value::success(1)):
         Some(_): assert(false, "success has no message")
-        None: assert(true, "success has no message")
+        None(): assert(true, "success has no message")
     match value::message(value::failure(1, "boom")):
         Some(text): assert(text == "boom", "failure message")
-        None: assert(false, "failure has a message")
+        None(): assert(false, "failure has a message")
     match value::message(value::cancelled(1, "stop")):
         Some(text): assert(text == "stop", "cancelled message")
-        None: assert(false, "cancelled has a message")
+        None(): assert(false, "cancelled has a message")
     match value::message(value::partial(1, "mostly")):
         Some(text): assert(text == "mostly", "partial message")
-        None: assert(false, "partial has a message")
+        None(): assert(false, "partial has a message")
 
     assert(value::describe(value::success(9)) == "success: 9", "describe success")
     assert(value::describe(value::failure(2, "bad")) == "failure after 2: bad", "describe failure")

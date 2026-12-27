@@ -56,7 +56,7 @@ fn main():
             let root = node::root_of(doc)
             match node::attribute(root, "x"):
                 Some(found): assert(found == "&<", "attribute entity value")
-                None: panic("attribute entity missing")
+                None(): panic("attribute entity missing")
 
     // CDATA is literal text: no entity decoding inside.
     expect_text("<a><![CDATA[<b>&amp;]]></a>", "<b>&amp;", "cdata is literal")

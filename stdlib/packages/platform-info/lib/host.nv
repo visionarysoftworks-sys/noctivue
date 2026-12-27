@@ -89,9 +89,9 @@ fn detect_os(os_var: Option<String>, ostype_var: Option<String>) -> Result<Strin
             match os_from_hint(value):
                 Some(name):
                     Ok(name)
-                None:
+                None():
                     detect_os_from_ostype(ostype_var)
-        None:
+        None():
             detect_os_from_ostype(ostype_var)
 
 fn detect_os_from_ostype(ostype_var: Option<String>) -> Result<String, String>:
@@ -100,9 +100,9 @@ fn detect_os_from_ostype(ostype_var: Option<String>) -> Result<String, String>:
             match os_from_hint(value):
                 Some(name):
                     Ok(name)
-                None:
+                None():
                     Err("cannot determine the host platform: OS and OSTYPE are not recognized")
-        None:
+        None():
             Err("cannot determine the host platform: neither OS nor OSTYPE is set")
 
 /// Map an environment spelling to a modeled OS name.
@@ -126,21 +126,21 @@ fn detect_arch(os_name: String, input: EnvHints) -> String:
         match input.arch:
             Some(raw):
                 normalize_arch(raw)
-            None:
+            None():
                 "unknown"
     else:
         match input.hosttype:
             Some(raw):
                 normalize_arch(raw)
-            None:
+            None():
                 match input.machtype:
                     Some(raw):
                         arch_from_machtype(raw)
-                    None:
+                    None():
                         match input.arch:
                             Some(raw):
                                 normalize_arch(raw)
-                            None:
+                            None():
                                 "unknown"
 
 /// Normalize the arch spellings the documented variables use. Anything

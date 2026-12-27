@@ -34,25 +34,25 @@ fn main():
     let inline = query::value(parsed_from(["--name=noct"]), "name")
     match inline:
         Some(text): assert(text == "noct", "inline long value")
-        None: panic("inline long value is missing")
+        None(): panic("inline long value is missing")
 
     // Short option with a separate value.
     let short = query::value(parsed_from(["-n", "noct"]), "name")
     match short:
         Some(text): assert(text == "noct", "short separate value")
-        None: panic("short separate value is missing")
+        None(): panic("short separate value is missing")
 
     // Short option with an attached value.
     let attached = query::value(parsed_from(["-nnoct"]), "name")
     match attached:
         Some(text): assert(text == "noct", "short attached value")
-        None: panic("short attached value is missing")
+        None(): panic("short attached value is missing")
 
     // Short option with `=`.
     let equals = query::value(parsed_from(["-n=noct"]), "name")
     match equals:
         Some(text): assert(text == "noct", "short equals value")
-        None: panic("short equals value is missing")
+        None(): panic("short equals value is missing")
 
     // Repeats keep order; `value` returns the first.
     let repeated = parsed_from(["--name", "first", "--name", "second"])
@@ -60,7 +60,7 @@ fn main():
     let first = query::value(parsed_from(["--name", "first", "--name", "second"]), "name")
     match first:
         Some(text): assert(text == "first", "value returns the first occurrence")
-        None: panic("first value is missing")
+        None(): panic("first value is missing")
 
     // The `--` terminator turns the rest into positionals.
     let terminated = parsed_from(["--name", "x", "--", "-v"])
@@ -68,13 +68,13 @@ fn main():
     let after = query::positional(parsed_from(["--name", "x", "--", "-v"]), 0)
     match after:
         Some(text): assert(text == "-v", "post-terminator positional")
-        None: panic("post-terminator positional is missing")
+        None(): panic("post-terminator positional is missing")
 
     // A lone `-` is a positional.
     let dash = query::positional(parsed_from(["-"]), 0)
     match dash:
         Some(text): assert(text == "-", "lone dash is positional")
-        None: panic("lone dash is missing")
+        None(): panic("lone dash is missing")
 
     // Repeating a flag records every occurrence.
     let twice = parsed_from(["-v", "--verbose"])

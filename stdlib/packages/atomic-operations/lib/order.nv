@@ -25,10 +25,10 @@ export enum MemoryOrder:
 /// Stable lowercase name: `"relaxed"`, `"acquire"`, `"release"`, `"seq_cst"`.
 export fn order_name(mode: MemoryOrder) -> String:
     match mode:
-        Relaxed: "relaxed"
-        Acquire: "acquire"
-        Release: "release"
-        SeqCst: "seq_cst"
+        Relaxed(): "relaxed"
+        Acquire(): "acquire"
+        Release(): "release"
+        SeqCst(): "seq_cst"
 
 /// Strength rank, weakest first: `Relaxed` = 0, `Acquire` = 1,
 /// `Release` = 2, `SeqCst` = 3.
@@ -38,10 +38,10 @@ export fn order_name(mode: MemoryOrder) -> String:
 /// `SeqCst` is strictly stronger than both.
 export fn order_rank(mode: MemoryOrder) -> Int:
     match mode:
-        Relaxed: 0
-        Acquire: 1
-        Release: 2
-        SeqCst: 3
+        Relaxed(): 0
+        Acquire(): 1
+        Release(): 2
+        SeqCst(): 3
 
 /// The ordering every operation in this package behaves as: `SeqCst`.
 export fn default_order() -> MemoryOrder:

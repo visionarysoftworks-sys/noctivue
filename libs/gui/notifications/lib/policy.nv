@@ -21,10 +21,10 @@ export fn is_sticky_timeout(timeout_ms: Int) -> Bool:
 /// Success 4000, Warning 8000, Error 0 (sticky).
 export fn default_timeout_ms(value: severity::Severity) -> Int:
     match value:
-        Info: 5000
-        Success: 4000
-        Warning: 8000
-        Error: 0
+        Info(): 5000
+        Success(): 4000
+        Warning(): 8000
+        Error(): 0
 
 /// Validate and cap a requested timeout. A negative value is an error; `0`
 /// stays sticky; a positive value above [`max_timeout_ms`] is capped.

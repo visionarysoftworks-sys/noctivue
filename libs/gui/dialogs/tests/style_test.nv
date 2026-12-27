@@ -48,23 +48,23 @@ main():
         Some(entry):
             match tokens::token_text(entry):
                 Some(text): assert(text == "confirm", "kind token")
-                None: panic("kind token is text")
-        None: panic("expected dialog.kind")
+                None(): panic("kind token is text")
+        None(): panic("expected dialog.kind")
     match tokens::find(set, "dialog.open"):
         Some(entry):
             match tokens::token_number(entry):
                 Some(number): assert(number == 1, "open is 1")
-                None: panic("open token is a number")
-        None: panic("expected dialog.open")
+                None(): panic("open token is a number")
+        None(): panic("expected dialog.open")
     match tokens::find(set, "dialog.action.count"):
         Some(entry):
             match tokens::token_number(entry):
                 Some(number): assert(number == 1, "one action")
-                None: panic("count token is a number")
-        None: panic("expected dialog.action.count")
+                None(): panic("count token is a number")
+        None(): panic("expected dialog.action.count")
     match tokens::find(set, "dialog.focused.index"):
         Some(entry):
             match tokens::token_number(entry):
                 Some(number): assert(number == 0, "focused index")
-                None: panic("focused token is a number")
-        None: panic("expected dialog.focused.index")
+                None(): panic("focused token is a number")
+        None(): panic("expected dialog.focused.index")

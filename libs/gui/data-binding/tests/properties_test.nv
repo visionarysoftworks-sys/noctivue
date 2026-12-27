@@ -32,16 +32,16 @@ main():
     assert(widget_properties::property_count(props) == 4, "four properties")
     match widget_properties::property_text(props, widget_properties::Label):
         Some(text): assert(text == "Ada", "label text")
-        None: panic("label must exist")
+        None(): panic("label must exist")
     match widget_properties::property_flag(props, widget_properties::Enabled):
         Some(flag): assert(flag, "enabled flag")
-        None: panic("enabled must exist")
+        None(): panic("enabled must exist")
     match widget_properties::property_number(props, widget_properties::SelectedIndex):
         Some(number): assert(number == 3, "selected index")
-        None: panic("selected index must exist")
+        None(): panic("selected index must exist")
     match widget_properties::property_text(props, widget_properties::Custom):
         Some(text): assert(text == "ada", "unknown target is custom text")
-        None: panic("custom text must exist")
+        None(): panic("custom text must exist")
 
     // Reapplying replaces in place instead of growing the bag.
     table = expect_set_source(table, "model.name", "Grace")
@@ -49,14 +49,14 @@ main():
     assert(widget_properties::property_count(props) == 4, "reapply replaces in place")
     match widget_properties::property_text(props, widget_properties::Label):
         Some(text): assert(text == "Grace", "label updated")
-        None: panic("label must exist")
+        None(): panic("label must exist")
 
     // An invalid entry is skipped, so the widget keeps its last good value.
     table = expect_set_source(table, "model.name", "")
     props = properties::apply_to_properties(table, props)
     match widget_properties::property_text(props, widget_properties::Label):
         Some(text): assert(text == "Grace", "invalid entry keeps the last applied value")
-        None: panic("label must exist")
+        None(): panic("label must exist")
 
     // A typed target with undecodable text falls back to a custom property.
     let manual = binding::Binding {
@@ -72,7 +72,7 @@ main():
     let fallback = properties::apply_to_properties(manual_table, widget_properties::empty_properties())
     match widget_properties::find_custom(fallback, "enabled"):
         Some(_): assert(true, "unparseable typed text falls back to custom")
-        None: panic("fallback custom must exist")
+        None(): panic("fallback custom must exist")
 
     // Table order decides: later entries win for the same target.
     var ordered = bindings::empty_bindings()
@@ -83,4 +83,4 @@ main():
     let ordered_props = properties::apply_to_properties(ordered, widget_properties::empty_properties())
     match widget_properties::property_text(ordered_props, widget_properties::Label):
         Some(text): assert(text == "second", "later entry wins")
-        None: panic("label must exist")
+        None(): panic("label must exist")

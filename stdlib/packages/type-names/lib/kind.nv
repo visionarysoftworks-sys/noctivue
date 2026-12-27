@@ -52,17 +52,17 @@ export fn all_kinds() -> [TypeKind]:
 /// accepts and what `describe` starts with. They never change spelling.
 export fn kind_name(kind: TypeKind) -> String:
     match kind:
-        Int: "int"
-        Float: "float"
-        Bool: "bool"
-        String: "string"
-        Char: "char"
-        List: "list"
+        Int(): "int"
+        Float(): "float"
+        Bool(): "bool"
+        String(): "string"
+        Char(): "char"
+        List(): "list"
         Struct: "struct"
         Enum: "enum"
-        Function: "function"
-        Unit: "unit"
-        Unknown: "unknown"
+        Function(): "function"
+        Unit(): "unit"
+        Unknown(): "unknown"
 
 /// Parse a lowercase stable kind name.
 ///
@@ -111,32 +111,32 @@ export fn kind_from_name(name: String) -> Result<TypeKind, String>:
 /// declarations) and `Unknown` (it is not a type at all).
 export fn is_builtin_kind(kind: TypeKind) -> Bool:
     match kind:
-        Int: true
-        Float: true
-        Bool: true
-        String: true
-        Char: true
-        List: true
-        Function: true
-        Unit: true
+        Int(): true
+        Float(): true
+        Bool(): true
+        String(): true
+        Char(): true
+        List(): true
+        Function(): true
+        Unit(): true
         Struct: false
         Enum: false
-        Unknown: false
+        Unknown(): false
 
 /// Human-readable one-line description of the kind.
 export fn describe(kind: TypeKind) -> String:
     match kind:
-        Int: "Int - signed 64-bit integer"
-        Float: "Float - floating-point number"
-        Bool: "Bool - true or false"
-        String: "String - UTF-8 text"
-        Char: "Char - one Unicode scalar value"
-        List: "List - ordered sequence, spelled [T]"
+        Int(): "Int - signed 64-bit integer"
+        Float(): "Float - floating-point number"
+        Bool(): "Bool - true or false"
+        String(): "String - UTF-8 text"
+        Char(): "Char - one Unicode scalar value"
+        List(): "List - ordered sequence, spelled [T]"
         Struct: "Struct - named fields declared with struct"
         Enum: "Enum - one of a fixed set of variants"
-        Function: "Function - callable value, spelled (A) -> B"
-        Unit: "Unit - no value, spelled Unit or ()"
-        Unknown: "Unknown - not identifiable from the given text"
+        Function(): "Function - callable value, spelled (A) -> B"
+        Unit(): "Unit - no value, spelled Unit or ()"
+        Unknown(): "Unknown - not identifiable from the given text"
 
 /// Classify a type name or type expression by its text.
 ///
@@ -173,7 +173,7 @@ export fn kind_of_text(probe: String) -> TypeKind:
 /// declaration text such as `struct Widget`.
 export fn is_known(name: String) -> Bool:
     match kind_of_text(name):
-        Unknown: false
+        Unknown(): false
         _: true
 
 /// INTERNAL - classify a non-empty, trimmed spelling that is not an exact

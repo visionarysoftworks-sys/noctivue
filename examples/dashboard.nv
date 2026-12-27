@@ -9,11 +9,11 @@ import @json
 
 // ---- Data model (concise struct style) ----------------------------------
 
-RevenuePoint:
+RevenuePoint():
     date: String
     amount: Float
 
-User:
+User():
     id: Int
     name: String
     plan: String
@@ -40,7 +40,7 @@ const THEME_ACCENT: String = "#66fcf1"
 
 // ---- Root component: expanded style throughout ---------------------------
 
-Dashboard:
+Dashboard():
     state loading = false
     state error: Option<String> = None
     state revenue: [RevenuePoint] = []

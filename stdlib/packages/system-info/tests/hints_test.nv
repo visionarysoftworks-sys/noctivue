@@ -58,13 +58,13 @@ fn main():
 
     match hints::first_present(Some("primary"), Some("fallback")):
         Some(value): assert(value == "primary", "primary wins")
-        None: assert(false, "primary lost")
+        None(): assert(false, "primary lost")
     match hints::first_present(None, Some("fallback")):
         Some(value): assert(value == "fallback", "fallback used")
-        None: assert(false, "fallback lost")
+        None(): assert(false, "fallback lost")
     match hints::first_present(None, None):
         Some(_): assert(false, "both absent produced a value")
-        None: assert(true, "both absent")
+        None(): assert(true, "both absent")
 
     let names = hints::host_variable_names()
     assert(names.length > 0, "host variable names are listed")

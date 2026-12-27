@@ -13,7 +13,7 @@ fn find_user(id: Int) -> Option<String>:
 fn greet_user(id: Int) -> String:
     match find_user(id):
         Some(name): "Hello, {name}!"
-        None:       "User not found"
+        None():       "User not found"
 
 // Result usage — a function that can fail.
 fn parse_int(s: String) -> Result<Int, String>:

@@ -62,19 +62,19 @@ main():
     // Parsers are explicit and total.
     match binding::parse_flag("false"):
         Some(flag): assert(!flag, "false parses")
-        None: panic("false must parse")
+        None(): panic("false must parse")
     match binding::parse_flag("no"):
         Some(_): panic("no is not a flag")
-        None: assert(true, "no is refused")
+        None(): assert(true, "no is refused")
     match binding::parse_int("-17"):
         Some(number): assert(number == -17, "negative integer")
-        None: panic("-17 must parse")
+        None(): panic("-17 must parse")
     match binding::parse_int("1-2"):
         Some(_): panic("1-2 is not an integer")
-        None: assert(true, "bad integer refused")
+        None(): assert(true, "bad integer refused")
     match binding::parse_int(""):
         Some(_): panic("empty is not an integer")
-        None: assert(true, "empty integer refused")
+        None(): assert(true, "empty integer refused")
 
     // Target names classify into kinds; unknown names are text.
     assert(binding::target_kind("checked") == "flag", "checked is a flag")

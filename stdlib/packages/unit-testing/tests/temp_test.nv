@@ -35,10 +35,10 @@ fn test_invalid():
 fn test_name_problem():
     match temp::name_problem("ok/name"):
         Some(_): panic("a valid name must have no problem")
-        None: assert(true, "valid name")
+        None(): assert(true, "valid name")
     match temp::name_problem("bad//name"):
         Some(problem): assert(problem.length > 0, "invalid name has a message")
-        None: panic("an empty segment must be rejected")
+        None(): panic("an empty segment must be rejected")
 
 fn main():
     test_valid()

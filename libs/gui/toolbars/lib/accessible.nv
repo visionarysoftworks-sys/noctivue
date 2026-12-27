@@ -26,8 +26,8 @@ export enum ToolbarAccessibleRole:
 /// Stable role name: `button` or `generic`.
 export fn toolbar_role_name(value: ToolbarAccessibleRole) -> String:
     match value:
-        ToolbarRoleButton: "button"
-        ToolbarRoleGeneric: "generic"
+        ToolbarRoleButton(): "button"
+        ToolbarRoleGeneric(): "generic"
 
 /// A toolbar item as assistive technology sees it.
 ///
@@ -50,13 +50,13 @@ struct AccessibleTraits:
 
 fn traits_for(kind: item::ToolbarItemKind) -> AccessibleTraits:
     match kind:
-        Button:
+        Button():
             AccessibleTraits { role: ToolbarRoleButton, interactive: true, fallback: "button" }
-        Toggle:
+        Toggle():
             AccessibleTraits { role: ToolbarRoleButton, interactive: true, fallback: "toggle" }
-        Separator:
+        Separator():
             AccessibleTraits { role: ToolbarRoleGeneric, interactive: false, fallback: "separator" }
-        Spacer:
+        Spacer():
             AccessibleTraits { role: ToolbarRoleGeneric, interactive: false, fallback: "spacer" }
 
 /// The accessible role of an item kind: the button role for buttons and

@@ -22,8 +22,8 @@ export struct Theme:
 
 export fn mode_name(mode: ThemeMode) -> String:
     match mode:
-        Light: "light"
-        Dark: "dark"
+        Light(): "light"
+        Dark(): "dark"
 
 fn append_all(out: tokens::TokenSet, more: [tokens::Token]) -> tokens::TokenSet:
     var result = out

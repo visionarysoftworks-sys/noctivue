@@ -58,4 +58,4 @@ main():
         Err(e): assert(e == "unknown icon `missing`", "unknown icon error")
     match catalog::catalog_find(catalog_a, missing):
         Some(_): panic("find must return None")
-        None: assert(true, "find returns None")
+        None(): assert(true, "find returns None")

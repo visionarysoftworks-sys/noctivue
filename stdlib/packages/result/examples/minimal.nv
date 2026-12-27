@@ -43,4 +43,4 @@ main():
             match inner:
                 Ok(v): println("transpose: Ok({v}) inside Some")
                 Err(e): println("transpose: Err({e}) inside Some")
-        None: println("transpose: None")
+        None(): println("transpose: None")

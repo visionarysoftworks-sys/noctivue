@@ -22,7 +22,7 @@ export fn resolve_style(
     match style_token(props):
         Some(name):
             resolve::resolve(value, name)
-        None:
+        None():
             Err("no style-token property is set")
 
 /// Resolve the `StyleToken` property into a color.
@@ -33,7 +33,7 @@ export fn resolve_style_color(
     match style_token(props):
         Some(name):
             resolve::resolve_color(value, name)
-        None:
+        None():
             Err("no style-token property is set")
 
 /// Resolve the `StyleToken` property into a length.
@@ -44,7 +44,7 @@ export fn resolve_style_length(
     match style_token(props):
         Some(name):
             resolve::resolve_length(value, name)
-        None:
+        None():
             Err("no style-token property is set")
 
 /// Resolve any text property that holds a token name.
@@ -56,7 +56,7 @@ export fn resolve_property_color(
     match properties::property_text(props, key):
         Some(name):
             resolve::resolve_color(value, name)
-        None:
+        None():
             Err("property `{properties::key_name(key)}` has no token name")
 
 /// A light theme with explicit overrides applied (deterministic last-wins).

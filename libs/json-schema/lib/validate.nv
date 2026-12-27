@@ -183,7 +183,7 @@ fn validate_minimum(o: Option<Int>, n: Int, path: String, problems: [Violation])
                 list_append_builtin(problems, violation(path, "minimum", message))
             else:
                 problems
-        None:
+        None():
             problems
 
 /// INTERNAL - `maximum`.
@@ -195,7 +195,7 @@ fn validate_maximum(o: Option<Int>, n: Int, path: String, problems: [Violation])
                 list_append_builtin(problems, violation(path, "maximum", message))
             else:
                 problems
-        None:
+        None():
             problems
 
 /// INTERNAL - `min_length`.
@@ -207,7 +207,7 @@ fn validate_min_length(o: Option<Int>, n: Int, path: String, problems: [Violatio
                 list_append_builtin(problems, violation(path, "min_length", message))
             else:
                 problems
-        None:
+        None():
             problems
 
 /// INTERNAL - `max_length`.
@@ -219,7 +219,7 @@ fn validate_max_length(o: Option<Int>, n: Int, path: String, problems: [Violatio
                 list_append_builtin(problems, violation(path, "max_length", message))
             else:
                 problems
-        None:
+        None():
             problems
 
 /// INTERNAL - `min_items`.
@@ -231,7 +231,7 @@ fn validate_min_items(o: Option<Int>, n: Int, path: String, problems: [Violation
                 list_append_builtin(problems, violation(path, "min_items", message))
             else:
                 problems
-        None:
+        None():
             problems
 
 /// INTERNAL - `max_items`.
@@ -243,5 +243,5 @@ fn validate_max_items(o: Option<Int>, n: Int, path: String, problems: [Violation
                 list_append_builtin(problems, violation(path, "max_items", message))
             else:
                 problems
-        None:
+        None():
             problems

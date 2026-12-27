@@ -31,7 +31,7 @@ export fn snapshot_lines(arena: widget_composition::WidgetArena) -> [String]:
             Some(entry):
                 let line = widget_line(entry)
                 lines = list_append_builtin(lines, line)
-            None:
+            None():
                 lines = lines
     lines
 

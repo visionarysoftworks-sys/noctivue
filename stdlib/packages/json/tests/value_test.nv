@@ -9,7 +9,7 @@ fn expect_some(result: Option<value::Value>, wanted: String, label: String):
         Some(found):
             let rendered = value::stringify(found)
             assert(rendered == wanted, label + ": expected `" + wanted + "`, got `" + rendered + "`")
-        None:
+        None():
             panic(label + ": expected Some, got None")
 
 fn expect_none(result: Option<value::Value>, label: String):
@@ -17,7 +17,7 @@ fn expect_none(result: Option<value::Value>, label: String):
         Some(found):
             let rendered = value::stringify(found)
             panic(label + ": expected None, got `" + rendered + "`")
-        None:
+        None():
             assert(true, label)
 
 fn main():

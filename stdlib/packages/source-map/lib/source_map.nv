@@ -81,13 +81,13 @@ export fn lookup(map: SourceMap, generated_offset: Int) -> Option<Mapping>:
 export fn origin_of(map: SourceMap, generated_offset: Int) -> Option<Int>:
     match lookup(map, generated_offset):
         Some(entry): Some(entry.original_start + (generated_offset - entry.generated_start))
-        None: None
+        None(): None
 
 /// The original file for `generated_offset`, if a mapping contains it.
 export fn file_of(map: SourceMap, generated_offset: Int) -> Option<String>:
     match lookup(map, generated_offset):
         Some(entry): Some(entry.file)
-        None: None
+        None(): None
 
 /// All mappings, in sorted order (a fresh list owned by the caller).
 export fn entries(map: SourceMap) -> [Mapping]:

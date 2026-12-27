@@ -25,7 +25,7 @@ fn main():
                 Ok(root):
                     match access::get(root, tokens):
                         Some(found): println("tags[1] = " + value::stringify(found))
-                        None: println("tags[1] missing")
+                        None(): println("tags[1] missing")
 
     // Existence checks answer yes/no without keeping the value.
     match pointer::parse("/meta/stable"):
@@ -51,7 +51,7 @@ fn main():
     // Array indexes are decimal and have no leading zeros.
     match pointer::array_index("01"):
         Some(i): println("01 = {i}")
-        None: println("01 is not an array index")
+        None(): println("01 is not an array index")
 
     // Errors name the character offset of the offending escape.
     match pointer::parse("/ok/~2bad"):

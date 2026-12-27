@@ -5,7 +5,7 @@ fn probe(o: Option<Int>) -> Int:
     match o:
         Some(x):
             out = x
-        None:
+        None():
             out = 0 - 1
     out
 

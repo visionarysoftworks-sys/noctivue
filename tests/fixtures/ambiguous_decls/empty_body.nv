@@ -18,5 +18,5 @@
 // Expected classification: TO BE DETERMINED (Phase 0 exit criterion)
 // Expected golden: tests/golden/ambiguous_decls/empty_body.json
 
-Empty:
+Empty():
     // empty body — no fields, no statements

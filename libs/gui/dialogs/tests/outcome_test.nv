@@ -36,7 +36,7 @@ main():
             assert(!outcome::is_dismissed(accepted.result), "not dismissed")
             match outcome::accepted_action_id(accepted.result):
                 Some(id): assert(id == "save", "accepted id")
-                None: panic("expected an accepted id")
+                None(): panic("expected an accepted id")
         Err(e): panic("expected acceptance: {e}")
 
     // A closed dialog cannot be accepted or dismissed.
@@ -63,7 +63,7 @@ main():
             assert(!outcome::is_accepted(dismissed.result), "not accepted")
             match outcome::accepted_action_id(dismissed.result):
                 Some(_): panic("dismissal has no accepted id")
-                None: assert(true, "dismissal has no accepted id")
+                None(): assert(true, "dismissal has no accepted id")
         Err(e): panic("expected dismissal: {e}")
 
     let fixed = state::with_dismissible(empty_open, false)

@@ -27,10 +27,10 @@ export struct IconResolution:
 export fn resolve_tint(tint: request::IconTint, value: theme::Theme) -> Result<color::Color, String>:
     match request::tint_token(tint):
         Some(name): theme_resolve::resolve_color(value, name)
-        None:
+        None():
             match request::tint_color(tint):
                 Some(explicit): Ok(explicit)
-                None: Err("icon tint has neither a token nor a color")
+                None(): Err("icon tint has neither a token nor a color")
 
 /// Resolve one icon's definition from a catalog.
 export fn resolve_icon(icons: catalog::IconCatalog, id: names::IconId) -> Result<registry::IconDefinition, String>:

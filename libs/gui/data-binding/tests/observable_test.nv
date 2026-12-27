@@ -34,29 +34,29 @@ main():
     assert(observable::value_kind(text_o) == "text", "text source kind")
     match observable::value_text(text_o):
         Some(text): assert(text == "Ada", "text value")
-        None: panic("expected text")
+        None(): panic("expected text")
 
     let flag_o = expect_source(table, 2, 11)
     assert(observable::value_kind(flag_o) == "flag", "flag source kind")
     match observable::value_flag(flag_o):
         Some(flag): assert(flag, "flag value")
-        None: panic("expected flag")
+        None(): panic("expected flag")
 
     let number_o = expect_source(table, 3, 12)
     assert(observable::value_kind(number_o) == "number", "number source kind")
     match observable::value_number(number_o):
         Some(number): assert(number == 7, "number value")
-        None: panic("expected number")
+        None(): panic("expected number")
 
     // Each observable is an independent snapshot.
     table = expect_set_source(table, "model.name", "Grace")
     match observable::value_text(text_o):
         Some(text): assert(text == "Ada", "snapshot does not follow the table")
-        None: panic("expected text")
+        None(): panic("expected text")
     let fresh = expect_source(table, 1, 13)
     match observable::value_text(fresh):
         Some(text): assert(text == "Grace", "fresh snapshot sees the update")
-        None: panic("expected text")
+        None(): panic("expected text")
 
     // Explicit failures.
     match sources::observable_source(table, 99, 14):

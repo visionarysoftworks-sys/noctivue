@@ -18,10 +18,10 @@ fn main():
     println("layers: {count}")
     match chain::root_cause(document):
         Some(layer): println("root cause: {layer.message} ({layer.code})")
-        None: println("root cause: none")
+        None(): println("root cause: none")
     match chain::outermost(document):
         Some(layer): println("outermost: {layer.message} ({layer.code})")
-        None: println("outermost: none")
+        None(): println("outermost: none")
     println("render:")
     println(render::render(document))
     println("inline:")

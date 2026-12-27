@@ -127,7 +127,7 @@ export fn stem(path: path_core::Path) -> Option<path_core::Path>:
                     Err(_): None
             else:
                 Some(path_core::from_valid(name_text))
-        None:
+        None():
             None
 
 /// The final extension without its dot, or `None`.
@@ -143,7 +143,7 @@ export fn extension(path: path_core::Path) -> Option<String>:
                 None
             else:
                 Some(path_text::pt_slice_bytes(name_text, dot + 1, name_text.length))
-        None:
+        None():
             None
 
 /// Replace the final extension.

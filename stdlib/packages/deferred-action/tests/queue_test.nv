@@ -19,7 +19,7 @@ fn test_empty():
     assert(queue::labels(value).length == 0, "empty queue has no labels")
     match queue::peek(value):
         Some(_): panic("empty queue has nothing to peek")
-        None: assert(true, "empty queue peeks None")
+        None(): assert(true, "empty queue peeks None")
 
 fn test_push():
     let value = pushed(queue::empty(), "save", "saved")
@@ -47,11 +47,11 @@ fn test_peek():
         Some(action):
             assert(action.label == "third", "peek returns the newest label")
             assert(action.payload == "three", "peek returns the newest payload")
-        None: panic("peek on a non-empty queue must return an action")
+        None(): panic("peek on a non-empty queue must return an action")
     let one = pushed(queue::empty(), "only", "p")
     match queue::peek(one):
         Some(action): assert(action.label == "only", "single action peek")
-        None: panic("single action must peek")
+        None(): panic("single action must peek")
 
 fn main():
     test_empty()

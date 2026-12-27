@@ -20,8 +20,8 @@ export enum Politeness:
 
 export fn politeness_name(value: Politeness) -> String:
     match value:
-        Polite: "polite"
-        Assertive: "assertive"
+        Polite(): "polite"
+        Assertive(): "assertive"
 
 /// Warning and Error are assertive; Info and Success are polite.
 export fn politeness_for(value: notification::Notification) -> Politeness:

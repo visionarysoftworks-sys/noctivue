@@ -12,8 +12,8 @@ export enum Endian:
 /// Lowercase wire name: `little` or `big`.
 export fn endian_name(value: Endian) -> String:
     match value:
-        Little: "little"
-        Big: "big"
+        Little(): "little"
+        Big(): "big"
 
 /// Parse a lowercase wire name. Anything else is an error, never a default.
 export fn endian_from_name(name: String) -> Result<Endian, String>:

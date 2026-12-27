@@ -97,7 +97,7 @@ fn path_scan(text: String, end: Int) -> Result<PathTokens, String>:
                     match path_array_index(digits):
                         Some(_):
                             out = list_append_builtin(out, digits)
-                        None:
+                        None():
                             failed = true
                             message = "invalid array index '" + digits + "' at offset " + "{open}"
                 offset = offset + 1
@@ -240,7 +240,7 @@ export fn render(path: PathTokens) -> String:
             match path_array_index(token):
                 Some(_):
                     out = out + "[" + token + "]"
-                None:
+                None():
                     if first:
                         out = out + token
                     else:

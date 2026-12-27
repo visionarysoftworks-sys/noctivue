@@ -36,11 +36,11 @@ export fn initial_state() -> WindowState:
 
 export fn state_name(state: WindowState) -> String:
     match state:
-        Created: "created"
-        Shown: "shown"
-        Focused: "focused"
-        Hidden: "hidden"
-        Closed: "closed"
+        Created(): "created"
+        Shown(): "shown"
+        Focused(): "focused"
+        Hidden(): "hidden"
+        Closed(): "closed"
 
 export fn state_from_name(name: String) -> Result<WindowState, String>:
     if name == "created":
@@ -62,11 +62,11 @@ export fn state_from_name(name: String) -> Result<WindowState, String>:
 
 export fn action_name(action: WindowAction) -> String:
     match action:
-        Show: "show"
-        Focus: "focus"
-        Blur: "blur"
-        Hide: "hide"
-        Close: "close"
+        Show(): "show"
+        Focus(): "focus"
+        Blur(): "blur"
+        Hide(): "hide"
+        Close(): "close"
 
 export fn action_from_name(name: String) -> Result<WindowAction, String>:
     if name == "show":
@@ -89,14 +89,14 @@ export fn action_from_name(name: String) -> Result<WindowAction, String>:
 /// A window that has not been destroyed.
 export fn is_alive(state: WindowState) -> Bool:
     match state:
-        Closed: false
+        Closed(): false
         _: true
 
 /// A window the user can see (focused or merely shown).
 export fn is_visible(state: WindowState) -> Bool:
     match state:
-        Shown: true
-        Focused: true
+        Shown(): true
+        Focused(): true
         _: false
 
 fn illegal(state: WindowState, action: WindowAction) -> Result<WindowState, String>:
@@ -113,29 +113,29 @@ fn illegal(state: WindowState, action: WindowAction) -> Result<WindowState, Stri
 /// - Closed: none
 export fn apply_action(state: WindowState, action: WindowAction) -> Result<WindowState, String>:
     match state:
-        Created:
+        Created():
             match action:
-                Show: Ok(Shown)
-                Close: Ok(Closed)
+                Show(): Ok(Shown)
+                Close(): Ok(Closed)
                 _: illegal(state, action)
-        Shown:
+        Shown():
             match action:
-                Focus: Ok(Focused)
-                Hide: Ok(Hidden)
-                Close: Ok(Closed)
+                Focus(): Ok(Focused)
+                Hide(): Ok(Hidden)
+                Close(): Ok(Closed)
                 _: illegal(state, action)
-        Focused:
+        Focused():
             match action:
-                Blur: Ok(Shown)
-                Hide: Ok(Hidden)
-                Close: Ok(Closed)
+                Blur(): Ok(Shown)
+                Hide(): Ok(Hidden)
+                Close(): Ok(Closed)
                 _: illegal(state, action)
-        Hidden:
+        Hidden():
             match action:
-                Show: Ok(Shown)
-                Close: Ok(Closed)
+                Show(): Ok(Shown)
+                Close(): Ok(Closed)
                 _: illegal(state, action)
-        Closed:
+        Closed():
             illegal(state, action)
 
 export fn can_apply(state: WindowState, action: WindowAction) -> Bool:
@@ -146,8 +146,8 @@ export fn can_apply(state: WindowState, action: WindowAction) -> Bool:
 /// The legal actions from a state, in a fixed order.
 export fn allowed_actions(state: WindowState) -> [WindowAction]:
     match state:
-        Created: [Show, Close]
-        Shown: [Focus, Hide, Close]
-        Focused: [Blur, Hide, Close]
-        Hidden: [Show, Close]
-        Closed: []
+        Created(): [Show, Close]
+        Shown(): [Focus, Hide, Close]
+        Focused(): [Blur, Hide, Close]
+        Hidden(): [Show, Close]
+        Closed(): []

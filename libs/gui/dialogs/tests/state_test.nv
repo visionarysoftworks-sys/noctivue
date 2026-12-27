@@ -66,7 +66,7 @@ main():
     assert(state::find_action_index(with_save, "save") == 1, "save index")
     match state::focused_action_id(with_save):
         Some(id): assert(id == "save", "focused id")
-        None: panic("expected a focused action")
+        None(): panic("expected a focused action")
 
     // Open and close are explicit transitions.
     let opened = expect_dialog(state::open_dialog(with_save))

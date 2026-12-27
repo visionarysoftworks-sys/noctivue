@@ -104,7 +104,7 @@ fn main():
         Err(e):
             match parse_error::unsupported_kind(e):
                 Some(kind): assert(kind == "anchor", "kind: anchor")
-                None: panic("kind: missing")
+                None(): panic("kind: missing")
 
     // Round trip: parse -> render -> parse keeps the value.
     let source = "name: example\ncount: 3\nitems:\n  - one\n  - two\nnested:\n  flag: true\n  text: |\n    a\n    b"

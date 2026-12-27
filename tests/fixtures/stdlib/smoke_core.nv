@@ -26,7 +26,7 @@ main():
     assert_some(string_to_int("17"))
     match string_to_float("2.5"):
         Some(_): assert(true, "")
-        None: assert(false, "expected Some float")
+        None(): assert(false, "expected Some float")
     assert_int_eq(option_expect(string_to_int("17"), m), 17)
     assert_true(option_is_some(string_to_int("abc")) == false, "bad int is None")
 
@@ -59,10 +59,10 @@ main():
     // interpreter accepts "inf" and "nan" as float strings
     match string_to_float("inf"):
         Some(_): assert(true, "")
-        None: assert(false, "inf should parse as float")
+        None(): assert(false, "inf should parse as float")
     match string_to_float("nan"):
         Some(_): assert(true, "")
-        None: assert(false, "nan should parse as float")
+        None(): assert(false, "nan should parse as float")
 
     // option [+String, +Bool] twins (Option<Int>)
     assert_true(option_is_some(Some(3)), "some int")
@@ -160,10 +160,10 @@ main():
     assert_true(option_is_some(string_index_of("hello", "x")) == false, "index missing")
     match string_char_at("hello", 1):
         Some(c): assert_true(char_eq(c, 'e'), "char at 1")
-        None: assert(false, "char_at oob surprise")
+        None(): assert(false, "char_at oob surprise")
     match string_char_at("hello", 10):
         Some(_): assert(false, "char_at oob gave Some")
-        None: assert(true, "")
+        None(): assert(true, "")
 
     // [+String] string length
     assert_int_eq(string_len("hello"), 5)

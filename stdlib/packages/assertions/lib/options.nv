@@ -10,25 +10,25 @@ import messages
 export fn some_int_problem(context: String, value: Option<Int>, label: String) -> Option<String>:
     match value:
         Some(_): None
-        None: Some("{context} failed: {label} (expected Some, got None)")
+        None(): Some("{context} failed: {label} (expected Some, got None)")
 
 /// The problem with an absent Int, or `None` when it is `None`.
 export fn none_int_problem(context: String, value: Option<Int>, label: String) -> Option<String>:
     match value:
         Some(inner): Some("{context} failed: {label} (expected None, got Some({inner}))")
-        None: None
+        None(): None
 
 /// The problem with a present String, or `None` when it is `Some`.
 export fn some_string_problem(context: String, value: Option<String>, label: String) -> Option<String>:
     match value:
         Some(_): None
-        None: Some("{context} failed: {label} (expected Some, got None)")
+        None(): Some("{context} failed: {label} (expected Some, got None)")
 
 /// The problem with an absent String, or `None` when it is `None`.
 export fn none_string_problem(context: String, value: Option<String>, label: String) -> Option<String>:
     match value:
         Some(inner): Some("{context} failed: {label} (expected None, got Some(`{inner}`))")
-        None: None
+        None(): None
 
 /// Assert an Int option is `Some`; panic with the label otherwise.
 export fn assert_some_int(value: Option<Int>, label: String):

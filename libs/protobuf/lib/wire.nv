@@ -14,18 +14,18 @@ export enum WireType:
 /// The 3-bit code of `w`: 0, 1, 2 or 5.
 export fn wire_type_code(w: WireType) -> Int:
     match w:
-        Varint: 0
-        I64: 1
-        Len: 2
-        I32: 5
+        Varint(): 0
+        I64(): 1
+        Len(): 2
+        I32(): 5
 
 /// The canonical name of `w`: `varint`, `I64`, `len` or `I32`.
 export fn wire_type_name(w: WireType) -> String:
     match w:
-        Varint: "varint"
-        I64: "I64"
-        Len: "len"
-        I32: "I32"
+        Varint(): "varint"
+        I64(): "I64"
+        Len(): "len"
+        I32(): "I32"
 
 /// Validate a 3-bit wire code.
 ///

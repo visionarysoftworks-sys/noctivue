@@ -17,10 +17,10 @@ fn test_new():
     assert(deque::to_array(d) == [], "new has no elements")
     match deque::peek_front(d):
         Some(_): assert(false, "empty front peek")
-        None: assert(true, "empty front peek is None")
+        None(): assert(true, "empty front peek is None")
     match deque::peek_back(d):
         Some(_): assert(false, "empty back peek")
-        None: assert(true, "empty back peek is None")
+        None(): assert(true, "empty back peek is None")
     println("new: ok")
 
 fn test_from_array():
@@ -29,7 +29,7 @@ fn test_from_array():
     assert(deque::to_array(d) == [4, 5, 6], "from_array keeps the order")
     match deque::peek_front(d):
         Some(v): assert(v == 4, "first element is the front")
-        None: assert(false, "from_array front missing")
+        None(): assert(false, "from_array front missing")
     println("from_array: ok")
 
 fn test_push_order():
@@ -42,10 +42,10 @@ fn test_peek():
     let d = sample()
     match deque::peek_front(d):
         Some(v): assert(v == 1, "front is 1")
-        None: assert(false, "front missing")
+        None(): assert(false, "front missing")
     match deque::peek_back(d):
         Some(v): assert(v == 3, "back is 3")
-        None: assert(false, "back missing")
+        None(): assert(false, "back missing")
     println("peek: ok")
 
 fn test_pop_front():

@@ -44,7 +44,7 @@ export fn validate(v: value::Value) -> [String]:
 /// INTERNAL - [`validate`] with an accumulated path and problem list.
 export fn validate_at(v: value::Value, path: String, problems: [String]) -> [String]:
     match v:
-        Null: problems
+        Null(): problems
         Bool(_): problems
         Int(_): problems
         Float(x):

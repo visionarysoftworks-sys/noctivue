@@ -58,35 +58,35 @@ fn test_from_code():
 
     match status::code(status::from_code(42)):
         Some(exit_code): assert(exit_code == 42, "from_code keeps the code")
-        None: assert(false, "from_code(42) has a code")
+        None(): assert(false, "from_code(42) has a code")
     println("from_code: ok")
 
 fn test_code():
     match status::code(status::success()):
         Some(exit_code): assert(exit_code == 0, "success code is zero")
-        None: assert(false, "success has a code")
+        None(): assert(false, "success has a code")
 
     match status::code(expect_failure(7)):
         Some(exit_code): assert(exit_code == 7, "failure code")
-        None: assert(false, "failure has a code")
+        None(): assert(false, "failure has a code")
 
     match status::code(expect_signaled(9)):
         Some(_): assert(false, "signaled has no exit code")
-        None: assert(true, "signaled has no exit code")
+        None(): assert(true, "signaled has no exit code")
     println("code: ok")
 
 fn test_signal():
     match status::signal(expect_signaled(9)):
         Some(signal_number): assert(signal_number == 9, "signal number")
-        None: assert(false, "signaled has a signal")
+        None(): assert(false, "signaled has a signal")
 
     match status::signal(status::success()):
         Some(_): assert(false, "success has no signal")
-        None: assert(true, "success has no signal")
+        None(): assert(true, "success has no signal")
 
     match status::signal(expect_failure(1)):
         Some(_): assert(false, "failure has no signal")
-        None: assert(true, "failure has no signal")
+        None(): assert(true, "failure has no signal")
     println("signal: ok")
 
 fn test_equals():

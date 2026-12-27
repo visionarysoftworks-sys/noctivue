@@ -85,12 +85,12 @@ export fn all_features() -> [PlatformFeature]:
 
 export fn feature_name(feature: PlatformFeature) -> String:
     match feature:
-        FeaturePreedit: "preedit"
-        FeatureCommit: "commit"
-        FeatureSurroundingText: "surrounding_text"
-        FeatureCandidateWindow: "candidate_window"
-        FeatureCursorPosition: "cursor_position"
-        FeatureDeleteSurrounding: "delete_surrounding"
+        FeaturePreedit(): "preedit"
+        FeatureCommit(): "commit"
+        FeatureSurroundingText(): "surrounding_text"
+        FeatureCandidateWindow(): "candidate_window"
+        FeatureCursorPosition(): "cursor_position"
+        FeatureDeleteSurrounding(): "delete_surrounding"
 
 export fn feature_from_name(name: String) -> Result<PlatformFeature, String>:
     if name == "preedit":
@@ -115,12 +115,12 @@ export fn feature_from_name(name: String) -> Result<PlatformFeature, String>:
 
 export fn supports(caps: PlatformCapabilities, feature: PlatformFeature) -> Bool:
     match feature:
-        FeaturePreedit: caps.preedit
-        FeatureCommit: caps.commit
-        FeatureSurroundingText: caps.surrounding_text
-        FeatureCandidateWindow: caps.candidate_window
-        FeatureCursorPosition: caps.cursor_position
-        FeatureDeleteSurrounding: caps.delete_surrounding
+        FeaturePreedit(): caps.preedit
+        FeatureCommit(): caps.commit
+        FeatureSurroundingText(): caps.surrounding_text
+        FeatureCandidateWindow(): caps.candidate_window
+        FeatureCursorPosition(): caps.cursor_position
+        FeatureDeleteSurrounding(): caps.delete_surrounding
 
 /// `Ok(true)` when supported; otherwise an explicit unsupported error naming
 /// the feature.

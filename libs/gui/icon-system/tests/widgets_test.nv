@@ -47,10 +47,10 @@ main():
     assert(properties::property_name(props[5]) == "icon.optical-y", "sixth is optical y")
     match widgets::request_icon_name(props):
         Some(name): assert(name == "star", "name property")
-        None: panic("expected a name property")
+        None(): panic("expected a name property")
     match widgets::request_tint_token(props):
         Some(token): assert(token == "color.accent", "tint token property")
-        None: panic("expected a style token")
+        None(): panic("expected a style token")
     // An explicit color tint has no StyleToken property.
     let red = expect_rgb(255, 0, 0)
     let red_tint = request::color_tint(red); let red_request = expect_request(star, 12, red_tint)
@@ -58,7 +58,7 @@ main():
     assert(properties::property_count(red_props) == 5, "color tint has five properties")
     match widgets::request_tint_token(red_props):
         Some(_): panic("color tint has no style token")
-        None: assert(true, "color tint has no style token")
+        None(): assert(true, "color tint has no style token")
     match widgets::request_icon_name(red_props):
         Some(name): assert(name == "star", "color request name")
-        None: panic("expected a name property")
+        None(): panic("expected a name property")

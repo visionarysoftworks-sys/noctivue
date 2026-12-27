@@ -71,4 +71,4 @@ fn main():
     let flagged = item::with_checked(item::item("x", "X"), true)
     match item::checked_of([flagged], "x"):
         Some(value): assert(value, "with_checked sets the flag")
-        None: panic("expected the checked flag")
+        None(): panic("expected the checked flag")

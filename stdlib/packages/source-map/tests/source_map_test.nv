@@ -32,7 +32,7 @@ fn test_empty():
     assert(source_map::entries(map).length == 0, "empty entries")
     match source_map::lookup(map, 0):
         Some(_): panic("empty map must not resolve")
-        None: assert(true, "empty map returns None")
+        None(): assert(true, "empty map returns None")
 
 fn test_sorting():
     let map = build([make(20, 30, 200), make(0, 10, 100), make(10, 20, 150)])
@@ -41,7 +41,7 @@ fn test_sorting():
     assert(order[2] == 20, "sorted third")
     match source_map::lookup(map, 15):
         Some(entry): assert(entry.original_start == 150, "lookup finds the sorted middle")
-        None: panic("middle must resolve")
+        None(): panic("middle must resolve")
 
 fn test_overlap_rejection():
     let map = build([make(0, 10, 0)])
@@ -71,60 +71,60 @@ fn test_boundaries():
     let map = build([make(10, 20, 100)])
     match source_map::lookup(map, 9):
         Some(_): panic("before the range must miss")
-        None: assert(true, "before misses")
+        None(): assert(true, "before misses")
     match source_map::lookup(map, 10):
         Some(entry): assert(entry.original_start == 100, "start is inclusive")
-        None: panic("start must resolve")
+        None(): panic("start must resolve")
     match source_map::lookup(map, 19):
         Some(entry): assert(entry.original_start == 100, "last offset resolves")
-        None: panic("last offset must resolve")
+        None(): panic("last offset must resolve")
     match source_map::lookup(map, 20):
         Some(_): panic("end is exclusive")
-        None: assert(true, "end is exclusive")
+        None(): assert(true, "end is exclusive")
     match source_map::lookup(map, 21):
         Some(_): panic("after the range must miss")
-        None: assert(true, "after misses")
+        None(): assert(true, "after misses")
 
 fn test_gaps():
     let map = build([make(0, 5, 0), make(10, 15, 5)])
     match source_map::lookup(map, 7):
         Some(_): panic("a gap must return None")
-        None: assert(true, "gap returns None")
+        None(): assert(true, "gap returns None")
     match source_map::lookup(map, 5):
         Some(_): panic("touching the end of one range must miss")
-        None: assert(true, "range end is a gap")
+        None(): assert(true, "range end is a gap")
     match source_map::lookup(map, 10):
         Some(_): assert(true, "next range starts")
-        None: panic("next range must start at 10")
+        None(): panic("next range must start at 10")
 
 fn test_origin_and_file():
     let map = build([make(10, 20, 100)])
     match source_map::origin_of(map, 10):
         Some(origin): assert(origin == 100, "origin at start")
-        None: panic("origin at start must resolve")
+        None(): panic("origin at start must resolve")
     match source_map::origin_of(map, 15):
         Some(origin): assert(origin == 105, "origin is projected inside the mapping")
-        None: panic("origin in the middle must resolve")
+        None(): panic("origin in the middle must resolve")
     match source_map::origin_of(map, 20):
         Some(_): panic("origin past the end must miss")
-        None: assert(true, "origin past the end misses")
+        None(): assert(true, "origin past the end misses")
     match source_map::file_of(map, 12):
         Some(name): assert(name == "app.nv", "file at offset")
-        None: panic("file must resolve")
+        None(): panic("file must resolve")
     match source_map::file_of(map, 1):
         Some(_): panic("file before the mapping must miss")
-        None: assert(true, "file before misses")
+        None(): assert(true, "file before misses")
 
 fn test_empty_mapping():
     let map = build([make(5, 5, 0)])
     match source_map::lookup(map, 5):
         Some(_): panic("an empty mapping contains no offset")
-        None: assert(true, "empty mapping never matches")
+        None(): assert(true, "empty mapping never matches")
     let both = expect_added(map, make(5, 10, 3))
     assert(source_map::mapping_count(both) == 2, "empty does not block a real range")
     match source_map::lookup(both, 5):
         Some(entry): assert(entry.original_start == 3, "the non-empty mapping answers")
-        None: panic("non-empty mapping must answer")
+        None(): panic("non-empty mapping must answer")
 
 fn main():
     test_empty(); test_sorting(); test_overlap_rejection(); test_inverted_and_negative()

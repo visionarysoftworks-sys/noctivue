@@ -19,5 +19,5 @@ fn main():
                     assert(barrel::sink::sink_length(stored) == 1, "sink through the barrel")
                 Err(message):
                     panic(message)
-        None:
+        None():
             panic("info should parse")

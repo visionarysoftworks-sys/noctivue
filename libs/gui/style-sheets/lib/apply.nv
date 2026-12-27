@@ -123,23 +123,23 @@ fn number_key(name: String) -> Option<properties::PropertyKey>:
 fn flag_property(key: properties::PropertyKey, name: String, value: String) -> properties::Property:
     match parse_bool(value):
         Some(flag): properties::flag_property(key, flag)
-        None: properties::custom_text_property(name, value)
+        None(): properties::custom_text_property(name, value)
 
 fn number_property(key: properties::PropertyKey, name: String, value: String) -> properties::Property:
     match parse_integer(value):
         Some(number): properties::number_property(key, number)
-        None: properties::custom_text_property(name, value)
+        None(): properties::custom_text_property(name, value)
 
 fn mapped_property(value: declaration::Declaration) -> Option<properties::Property>:
     match text_key(value.key):
         Some(key): Some(properties::text_property(key, value.value))
-        None:
+        None():
             match flag_key(value.key):
                 Some(key): Some(flag_property(key, value.key, value.value))
-                None:
+                None():
                     match number_key(value.key):
                         Some(key): Some(number_property(key, value.key, value.value))
-                        None: None
+                        None(): None
 
 /// Apply declarations left to right over `props`, returning a new bag.
 export fn apply(
@@ -151,7 +151,7 @@ export fn apply(
         match mapped_property(d):
             Some(property):
                 out = properties::set_property(out, property)
-            None:
+            None():
                 let custom = properties::custom_text_property(d.key, d.value)
                 out = properties::set_property(out, custom)
     out

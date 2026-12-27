@@ -88,7 +88,7 @@ export fn assert_role_at(source: a11y_tree::AccessibilityTree, widget_key: Strin
         Err(message): Err("invalid widget id `{widget_key}`: " + message)
         Ok(id):
             match a11y_tree::find(source, id):
-                None: Err("no accessible node at `" + widget_key + "`")
+                None(): Err("no accessible node at `" + widget_key + "`")
                 Some(entry):
                     let actual = a11y_role::role_name(entry.role)
                     if actual == expected_role:

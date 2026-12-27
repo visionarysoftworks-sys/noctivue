@@ -26,11 +26,11 @@ fn main():
     let running_value3 = status::running()
     match status::code(running_value3):
         Some(_): assert(false, "running has no exit code")
-        None: assert(true, "running has no exit code")
+        None(): assert(true, "running has no exit code")
     let running_value4 = status::running()
     match status::signal(running_value4):
         Some(_): assert(false, "running has no signal")
-        None: assert(true, "running has no signal")
+        None(): assert(true, "running has no signal")
 
     // ── exited ─────────────────────────────────────────────────────────────
     let exited_value = exited_or_panic(0)
@@ -42,11 +42,11 @@ fn main():
     let exited_value3 = exited_or_panic(3)
     match status::code(exited_value3):
         Some(value): assert(value == 3, "exited keeps its code")
-        None: assert(false, "exited lost its code")
+        None(): assert(false, "exited lost its code")
     let exited_value4 = exited_or_panic(3)
     match status::signal(exited_value4):
         Some(_): assert(false, "exited has no signal")
-        None: assert(true, "exited has no signal")
+        None(): assert(true, "exited has no signal")
 
     // ── constructors validate ──────────────────────────────────────────────
     match status::exited(-1):
@@ -66,11 +66,11 @@ fn main():
     let signaled_value = signaled_or_panic(9)
     match status::signal(signaled_value):
         Some(value): assert(value == 9, "signaled keeps its signal")
-        None: assert(false, "signaled lost its signal")
+        None(): assert(false, "signaled lost its signal")
     let signaled_value2 = signaled_or_panic(9)
     match status::code(signaled_value2):
         Some(_): assert(false, "signaled has no exit code")
-        None: assert(true, "signaled has no exit code")
+        None(): assert(true, "signaled has no exit code")
     let signaled_value3 = signaled_or_panic(9)
     let signaled_terminal = status::is_terminal(signaled_value3)
     assert(signaled_terminal, "signaled is terminal")

@@ -56,7 +56,7 @@ export fn append_variable(vars: [[String]], name: String, value: Option<String>)
         Some(text):
             let pair = [name, text]
             list_append_builtin(vars, pair)
-        None:
+        None():
             vars
 
 /// Read the documented host variables into an explicit `Environment`.
@@ -74,7 +74,7 @@ export fn host_from_builtin() -> environment::Environment:
     match pwd:
         Some(text):
             directory = text
-        None:
+        None():
             directory = ""
     let env = environment::Environment { vars: vars, cwd: directory }
     env

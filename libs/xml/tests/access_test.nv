@@ -19,18 +19,18 @@ fn main():
         Some(hit):
             let text = node::text_of(hit)
             assert(text == "deep", "found b text")
-        None:
+        None():
             panic("b not found")
     let doc2 = parsed("<root><a/></root>")
     let root2 = node::root_of(doc2)
     match node::find(root2, "root"):
         Some(_): assert(true, "root finds itself")
-        None: panic("root should find itself")
+        None(): panic("root should find itself")
     let doc3 = parsed("<root><a/></root>")
     let root3 = node::root_of(doc3)
     match node::find(root3, "missing"):
         Some(_): panic("missing should not be found")
-        None: assert(true, "missing is None")
+        None(): assert(true, "missing is None")
 
     // children_named is direct children only.
     let doc4 = parsed("<r><a>1</a><b/><a>2</a></r>")
@@ -46,16 +46,16 @@ fn main():
     let root5 = node::root_of(doc5)
     match node::attribute(root5, "id"):
         Some(found): assert(found == "7", "id attribute")
-        None: panic("id missing")
+        None(): panic("id missing")
     let doc6 = parsed("<r id=\"7\"/>")
     let root6 = node::root_of(doc6)
     match node::attribute(root6, "nope"):
         Some(_): panic("absent attribute should be None")
-        None: assert(true, "absent attribute")
+        None(): assert(true, "absent attribute")
     let short = node::make_node("r")
     match node::attribute(short, "x"):
         Some(_): panic("no attributes at all")
-        None: assert(true, "empty attributes")
+        None(): assert(true, "empty attributes")
 
     // text_of concatenates the subtree in document order.
     let doc7 = parsed("<r>a<b>b</b>c</r>")

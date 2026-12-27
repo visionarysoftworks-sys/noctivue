@@ -17,21 +17,21 @@ export struct Track:
 export fn track_kind_name(track: Track) -> String:
     match track.kind:
         Fixed(_): "fixed"
-        Auto: "auto"
+        Auto(): "auto"
         Flex(_): "flex"
 
 /// Human-readable form: `fixed(12)`, `auto`, or `flex(2)`.
 export fn describe_track(track: Track) -> String:
     match track.kind:
         Fixed(value): "fixed({value})"
-        Auto: "auto"
+        Auto(): "auto"
         Flex(weight): "flex({weight})"
 
 /// Wrap a kind, validating its payload.
 export fn track(kind: TrackKind) -> Result<Track, String>:
     match kind:
         Fixed(value): fixed_track(value)
-        Auto: Ok(auto_track())
+        Auto(): Ok(auto_track())
         Flex(weight): flex_track(weight)
 
 /// A fixed track of `value` logical units.
@@ -55,25 +55,25 @@ export fn flex_track(weight: Int) -> Result<Track, String>:
 export fn valid_track(track: Track) -> Bool:
     match track.kind:
         Fixed(value): value >= 0
-        Auto: true
+        Auto(): true
         Flex(weight): weight > 0
 
 fn fixed_extent(track: Track) -> Int:
     match track.kind:
         Fixed(value): value
-        Auto: 0
+        Auto(): 0
         Flex(_): 0
 
 fn flex_weight(track: Track) -> Int:
     match track.kind:
         Fixed(_): 0
-        Auto: 0
+        Auto(): 0
         Flex(weight): weight
 
 fn is_auto(track: Track) -> Bool:
     match track.kind:
         Fixed(_): false
-        Auto: true
+        Auto(): true
         Flex(_): false
 
 /// Fixed extent of each track (0 for auto and flex tracks).

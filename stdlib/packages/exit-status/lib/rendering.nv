@@ -17,7 +17,7 @@ import status
 /// The machine-readable variant name: `success`, `failure` or `signaled`.
 export fn name(value: status::ExitStatus) -> String:
     match value:
-        Success: "success"
+        Success(): "success"
         Failure(_): "failure"
         Signaled(_): "signaled"
 
@@ -28,6 +28,6 @@ export fn name(value: status::ExitStatus) -> String:
 /// - `Signaled(signal)` -> `terminated by signal {signal}`
 export fn describe(value: status::ExitStatus) -> String:
     match value:
-        Success: "success"
+        Success(): "success"
         Failure(exit_code): "failure with exit code {exit_code}"
         Signaled(signal_number): "terminated by signal {signal_number}"

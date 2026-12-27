@@ -70,7 +70,7 @@ export fn scope_stack_depth(stack: ScopeStack) -> Int:
 
 export fn scope_is_modal(stack: ScopeStack) -> Bool:
     match active_scope(stack):
-        None: false
+        None(): false
         Some(entry): entry.modal
 
 /// True when `id` is outside the scope (and therefore isolated).
@@ -85,7 +85,7 @@ export fn enter_scope_in(stack: ScopeStack, arena: composition::WidgetArena, ent
         Err("cannot enter a scope for an unknown widget")
     else:
         match active_scope(stack):
-            None: Ok(enter_scope(stack, entry))
+            None(): Ok(enter_scope(stack, entry))
             Some(active):
                 if !scope_contains(active, entry.root):
                     Err("focus scope must be nested inside the active scope")
@@ -97,7 +97,7 @@ export fn enter_scope_in(stack: ScopeStack, arena: composition::WidgetArena, ent
 /// preserved by id when it is inside the scope, otherwise it is cleared.
 export fn ring_in_scope(ring_value: ring::FocusRing, stack: ScopeStack) -> ring::FocusRing:
     match active_scope(stack):
-        None: ring_value
+        None(): ring_value
         Some(entry):
             var ids: [identity::WidgetId] = []
             for id in ring::ring_order(ring_value):
@@ -105,7 +105,7 @@ export fn ring_in_scope(ring_value: ring::FocusRing, stack: ScopeStack) -> ring:
                     ids = list_append_builtin(ids, id)
             var index = 0 - 1
             match ring::ring_current(ring_value):
-                None:
+                None():
                     index = 0 - 1
                 Some(current):
                     index = order::order_index(ids, current)

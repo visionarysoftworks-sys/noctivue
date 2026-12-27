@@ -4,7 +4,7 @@
 //! Status: runnable M4 interpreter surface. The runtime owns process
 //! creation and captures stdout/stderr instead of exposing raw handles.
 
-ProcessOutput:
+ProcessOutput():
     status: Int
     stdout: String
     stderr: String

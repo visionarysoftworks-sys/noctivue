@@ -64,7 +64,7 @@ main():
     let target = expect_optional_string(hit::pointer_node(pointer, one, 100, 100))
     match target:
         Some(id): assert(id == "main", "hit")
-        None: panic("expected a hit")
+        None(): panic("expected a hit")
     let parts = expect_ints_smoke()
     assert(parts.length == 2, "share")
     let bag = bridge::node_properties(expect_node(node::dock_node("other", side::Left, 1, 0, true, ["t"], 0)))

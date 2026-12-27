@@ -22,7 +22,7 @@ fn main():
     println("depth: {count}")
     match trace::top(stack):
         Some(site_value): println("top: {site_value.function} at {site_value.location}")
-        None: println("top: none")
+        None(): println("top: none")
 
     println("trace:")
     println(render::render(stack))

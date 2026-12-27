@@ -12,17 +12,17 @@ fn main():
     println("length {count}")
     match map::get(m, "two"):
         Some(v): println("two = {v}")
-        None: println("two missing")
+        None(): println("two missing")
     match map::get(m, "three"):
         Some(v): println("three = {v}")
-        None: println("three missing")
+        None(): println("three missing")
     let stats = map::collisions(m)
     println("capacity {stats.capacity}, load {stats.load_percent}%")
     match map::remove(m, "one"):
         Some(removed):
             println("removed one = {removed.value}")
             m = removed.map
-        None: println("one missing")
+        None(): println("one missing")
     let left = map::length(m)
     println("entries left {left}")
     let cleared = map::clear(m)

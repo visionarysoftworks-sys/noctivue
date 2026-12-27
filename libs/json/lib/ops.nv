@@ -21,7 +21,7 @@ export fn merge(base: value::Value, overrides: value::Value) -> value::Value:
                         fields = ops_merge_field(fields, entry.key, entry.value)
                     Object(fields)
                 _: Object(over_fields)
-        Null: Null
+        Null(): Null
         Bool(b): Bool(b)
         Number(n): Number(n)
         String(s): String(s)

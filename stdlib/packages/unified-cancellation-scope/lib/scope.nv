@@ -114,7 +114,7 @@ export fn with_deadline(item: CancellationScope, tick: Int) -> Result<Cancellati
 export fn expired(item: CancellationScope, now: Int) -> Bool:
     match item.deadline:
         Some(at): now >= at
-        None: false
+        None(): false
 
 /// Deterministic one-line rendering, e.g.
 /// `Scope(1, cancelled, children=2, deadline=at 100, reason=shutdown)`.
@@ -134,7 +134,7 @@ export fn describe(item: CancellationScope) -> String:
 fn render_deadline(at: Option<Int>) -> String:
     match at:
         Some(tick): "at {tick}"
-        None: "none"
+        None(): "none"
 
 /// Internal: render a non-empty reason suffix.
 fn render_reason(why: String) -> String:

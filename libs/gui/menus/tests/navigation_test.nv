@@ -83,12 +83,12 @@ fn main():
     assert(menu::active_index(selected) == 1, "active index")
     match menu::active_item(selected):
         Some(entry): assert(entry.id == "open", "active item")
-        None: panic("expected an active item")
+        None(): panic("expected an active item")
     selected = menu::clear_active(selected)
     assert(active(selected) == "none", "clear_active")
     match menu::active_item(selected):
         Some(_): panic("expected no active item")
-        None: assert(true, "no active item")
+        None(): assert(true, "no active item")
 
     // set_active rejects unknown, separator, and disabled entries.
     let base = sample_menu()

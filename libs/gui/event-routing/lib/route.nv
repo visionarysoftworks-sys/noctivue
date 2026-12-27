@@ -87,10 +87,10 @@ export enum Disposition:
 
 export fn disposition_name(disposition: Disposition) -> String:
     match disposition:
-        Pass: "pass"
-        Stop: "stop"
-        Cancel: "cancel"
-        StopCancel: "stop-cancel"
+        Pass(): "pass"
+        Stop(): "stop"
+        Cancel(): "cancel"
+        StopCancel(): "stop-cancel"
 
 export fn disposition_from_name(name: String) -> Result<Disposition, String>:
     if name == "pass":
@@ -109,17 +109,17 @@ export fn disposition_from_name(name: String) -> Result<Disposition, String>:
 
 export fn disposition_stops(disposition: Disposition) -> Bool:
     match disposition:
-        Pass: false
-        Stop: true
-        Cancel: false
-        StopCancel: true
+        Pass(): false
+        Stop(): true
+        Cancel(): false
+        StopCancel(): true
 
 export fn disposition_cancels(disposition: Disposition) -> Bool:
     match disposition:
-        Pass: false
-        Stop: false
-        Cancel: true
-        StopCancel: true
+        Pass(): false
+        Stop(): false
+        Cancel(): true
+        StopCancel(): true
 
 /// A listener registered at one widget path for one phase. Registration order
 /// is delivery order within a step.

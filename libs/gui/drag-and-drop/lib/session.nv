@@ -101,13 +101,13 @@ export fn idle_session() -> DragSession:
 export fn session_has_effect(session: DragSession) -> Bool:
     match session.effect:
         Some(_): true
-        None: false
+        None(): false
 
 /// Effect name, or `none` when no effect was negotiated.
 export fn session_effect_text(session: DragSession) -> String:
     match session.effect:
         Some(negotiated): effect::effect_name(negotiated)
-        None: "none"
+        None(): "none"
 
 /// Re-check a hand-built session against the state table. Returns the session
 /// unchanged on success.
@@ -299,7 +299,7 @@ export fn drop(session: DragSession) -> Result<DropResult, String>:
                         effect: negotiated,
                     }
                     Ok(result)
-                None: Err("no drop effect was negotiated for the target")
+                None(): Err("no drop effect was negotiated for the target")
 
 /// Stable description of a completed drop:
 /// `drop(kind=text/plain target=canvas effect=copy)`.
@@ -399,7 +399,7 @@ export fn pointer_event(session: DragSession, event_value: event::Event) -> Resu
         Err("drag pointer events must be pointer input")
     else:
         match event::pointer_payload(event_value):
-            None: Err("pointer event has no payload")
+            None(): Err("pointer event has no payload")
             Some(pointer):
                 let action = event::pointer_action_name(pointer.action)
                 let x = pointer.x

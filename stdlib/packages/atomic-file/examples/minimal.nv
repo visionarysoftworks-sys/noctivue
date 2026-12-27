@@ -48,7 +48,7 @@ fn main():
     match cleanup_on_error(cleanup, failure):
         Some(path):
             println("would remove: {path}")
-        None:
+        None():
             println("nothing to remove")
 
     let can = can_replace()

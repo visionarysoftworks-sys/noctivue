@@ -22,11 +22,11 @@ export enum Effect:
 /// spelling used in manifests, logs and tests.
 export fn effect_name(value: Effect) -> String:
     match value:
-        Io: "io"
-        Network: "network"
-        Time: "time"
-        Random: "random"
-        Process: "process"
+        Io(): "io"
+        Network(): "network"
+        Time(): "time"
+        Random(): "random"
+        Process(): "process"
 
 /// True when `name` is one of the five canonical effect names.
 ///

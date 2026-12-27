@@ -34,14 +34,14 @@ export fn stage(b: Batch, next: value::StateValue) -> Batch:
 export fn staged_count(b: Batch) -> Int:
     match b.staged:
         Some(_): 1
-        None: 0
+        None(): 0
 
 /// Apply the staged value once. With nothing staged this is a no-op update.
 export fn commit(b: Batch) -> Result<observable::Update, String>:
     match b.staged:
         Some(next):
             observable::set(b.target, next)
-        None:
+        None():
             Ok(observable::unchanged(b.target))
 
 /// Discard the staged value and return the untouched observable.

@@ -21,12 +21,12 @@ fn binding_state(entry: binding::Binding) -> value::StateValue:
     if kind == "flag":
         match binding::parse_flag(text):
             Some(flag): value::flag_value(flag)
-            None: value::text_value(text)
+            None(): value::text_value(text)
     else:
         if kind == "number":
             match binding::parse_int(text):
                 Some(number): value::number_value(number)
-                None: value::text_value(text)
+                None(): value::text_value(text)
         else:
             value::text_value(text)
 
@@ -41,7 +41,7 @@ export fn observable_source(
     observable_id: Int,
 ) -> Result<observable::Observable, String>:
     match binding_table::find(bindings, id):
-        None: Err("binding id {id} was not found")
+        None(): Err("binding id {id} was not found")
         Some(entry):
             let state = binding_state(entry)
             observable::create(observable_id, state)

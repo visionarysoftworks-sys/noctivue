@@ -28,13 +28,13 @@ export struct DrawBatchKey:
 
 export fn phase_code(phase: FramePhase) -> Int:
     match phase:
-        FrameIdle: 0
-        FrameCollectingEvents: 1
-        FrameApplyingState: 2
-        FrameResolvingLayout: 3
-        FrameBuildingDrawList: 4
-        FrameDrawListBuilt: 5
-        FramePresented: 6
+        FrameIdle(): 0
+        FrameCollectingEvents(): 1
+        FrameApplyingState(): 2
+        FrameResolvingLayout(): 3
+        FrameBuildingDrawList(): 4
+        FrameDrawListBuilt(): 5
+        FramePresented(): 6
 
 export fn phase_is(phase: FramePhase, expected: FramePhase) -> Bool:
     phase_code(phase) == phase_code(expected)

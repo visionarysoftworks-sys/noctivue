@@ -17,10 +17,10 @@ export enum DropEffect:
 /// Stable lowercase name: `copy`, `move`, `link`, or `none`.
 export fn effect_name(drop_effect: DropEffect) -> String:
     match drop_effect:
-        Copy: "copy"
-        Move: "move"
-        Link: "link"
-        None: "none"
+        Copy(): "copy"
+        Move(): "move"
+        Link(): "link"
+        None(): "none"
 
 /// Parse a name. `none` yields `Option::None`, matching how absence is
 /// represented; unknown names also yield `None` and should be checked first
@@ -44,10 +44,10 @@ export fn effect_name_is_known(name: String) -> Bool:
 /// Preference rank: `Copy` 0, `Move` 1, `Link` 2, `None` 3.
 export fn effect_rank(drop_effect: DropEffect) -> Int:
     match drop_effect:
-        Copy: 0
-        Move: 1
-        Link: 2
-        None: 3
+        Copy(): 0
+        Move(): 1
+        Link(): 2
+        None(): 3
 
 /// The effect at a rank, or `None` outside `0..=2`.
 export fn effect_from_rank(rank: Int) -> Option<DropEffect>:
@@ -69,7 +69,7 @@ export fn standard_effects() -> [DropEffect]:
 /// A real effect is available; `None` is not.
 export fn effect_is_available(drop_effect: DropEffect) -> Bool:
     match drop_effect:
-        None: false
+        None(): false
         _: true
 
 /// Effect equality that also works for the unconstructible `None` variant.

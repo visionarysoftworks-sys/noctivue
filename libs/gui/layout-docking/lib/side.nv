@@ -16,11 +16,11 @@ export enum DockSide:
 /// Stable lowercase name: `left`, `right`, `top`, `bottom` or `center`.
 export fn side_name(side: DockSide) -> String:
     match side:
-        Left: "left"
-        Right: "right"
-        Top: "top"
-        Bottom: "bottom"
-        Center: "center"
+        Left(): "left"
+        Right(): "right"
+        Top(): "top"
+        Bottom(): "bottom"
+        Center(): "center"
 
 /// Parse a name produced by `side_name`; anything else is an error.
 export fn side_from_name(name: String) -> Result<DockSide, String>:
@@ -44,26 +44,26 @@ export fn side_from_name(name: String) -> Result<DockSide, String>:
 /// Left and Right docks measure their ratio along the horizontal axis.
 export fn side_is_horizontal(side: DockSide) -> Bool:
     match side:
-        Left: true
-        Right: true
-        Top: false
-        Bottom: false
-        Center: false
+        Left(): true
+        Right(): true
+        Top(): false
+        Bottom(): false
+        Center(): false
 
 /// Top and Bottom docks measure their ratio along the vertical axis.
 export fn side_is_vertical(side: DockSide) -> Bool:
     match side:
-        Top: true
-        Bottom: true
-        Left: false
-        Right: false
-        Center: false
+        Top(): true
+        Bottom(): true
+        Left(): false
+        Right(): false
+        Center(): false
 
 /// Canonical order: left, right, top, bottom, center.
 export fn side_rank(side: DockSide) -> Int:
     match side:
-        Left: 0
-        Right: 1
-        Top: 2
-        Bottom: 3
-        Center: 4
+        Left(): 0
+        Right(): 1
+        Top(): 2
+        Bottom(): 3
+        Center(): 4

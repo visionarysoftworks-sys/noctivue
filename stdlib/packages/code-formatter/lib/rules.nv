@@ -23,9 +23,9 @@ export enum FormatRule:
 /// `one-trailing-newline`.
 export fn rule_name(rule: FormatRule) -> String:
     match rule:
-        TrimTrailing: "trim-trailing"
-        NormalizeIndent: "normalize-indent"
-        OneTrailingNewline: "one-trailing-newline"
+        TrimTrailing(): "trim-trailing"
+        NormalizeIndent(): "normalize-indent"
+        OneTrailingNewline(): "one-trailing-newline"
 
 /// Parse a stable name back to a rule.
 export fn rule_from_name(name: String) -> Option<FormatRule>:

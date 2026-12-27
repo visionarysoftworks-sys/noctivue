@@ -50,7 +50,7 @@ fn expect_at(document: String, path: String, wanted: String, label: String):
                         Some(found):
                             let rendered = value::stringify(found)
                             assert(rendered == wanted, label + ": expected `" + wanted + "`, got `" + rendered + "`")
-                        None:
+                        None():
                             panic(label + ": expected Some for `" + path + "`")
 
 fn expect_missing(document: String, path: String, label: String):
@@ -66,7 +66,7 @@ fn expect_missing(document: String, path: String, label: String):
                         Some(found):
                             let rendered = value::stringify(found)
                             panic(label + ": expected None, got `" + rendered + "`")
-                        None:
+                        None():
                             assert(true, label)
 
 fn main():

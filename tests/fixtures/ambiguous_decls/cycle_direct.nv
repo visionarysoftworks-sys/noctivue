@@ -24,8 +24,8 @@
 // Expected: error E0010 "declaration classification cycle" (Ping and/or Pong)
 // Expected golden: tests/golden/ambiguous_decls/cycle_direct.json
 
-Ping:
+Ping():
     Pong()
 
-Pong:
+Pong():
     Ping()

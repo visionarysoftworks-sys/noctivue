@@ -247,7 +247,7 @@ export fn parse_escape(text: String, end: Int, backslash: Int) -> Result<TextSte
                                 Some(decoded):
                                     let step = TextStep { text: decoded, next: at + 1 }
                                     Ok(step)
-                                None:
+                                None():
                                     // JSON5 (like ES5) lets a non-escape
                                     // character stand for itself: `\/` is
                                     // `/` and `\q` is `q`. Digits are not

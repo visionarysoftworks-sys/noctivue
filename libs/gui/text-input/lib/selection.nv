@@ -19,27 +19,27 @@ export enum CaretMove:
 
 export fn caret_move_name(movement: CaretMove) -> String:
     match movement:
-        MoveLeft: "left"
-        MoveRight: "right"
-        MoveHome: "home"
-        MoveEnd: "end"
+        MoveLeft(): "left"
+        MoveRight(): "right"
+        MoveHome(): "home"
+        MoveEnd(): "end"
 
 fn target_offset(base: text_state::TextInputState, movement: CaretMove) -> Int:
     let length = ime_text::text_length(base.value)
     match movement:
-        MoveLeft:
+        MoveLeft():
             if base.caret > 0:
                 base.caret - 1
             else:
                 0
-        MoveRight:
+        MoveRight():
             if base.caret < length:
                 base.caret + 1
             else:
                 length
-        MoveHome:
+        MoveHome():
             0
-        MoveEnd:
+        MoveEnd():
             length
 
 /// The opposite selection edge from the caret, or the caret itself when the
@@ -61,13 +61,13 @@ export fn move_caret(current: text_state::TextInputState, movement: CaretMove) -
     var target = base.caret
     if base.selection_start != base.selection_end:
         match movement:
-            MoveLeft:
+            MoveLeft():
                 target = base.selection_start
-            MoveRight:
+            MoveRight():
                 target = base.selection_end
-            MoveHome:
+            MoveHome():
                 target = 0
-            MoveEnd:
+            MoveEnd():
                 target = length
     else:
         target = target_offset(base, movement)

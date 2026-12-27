@@ -34,8 +34,8 @@ export struct FontSpec:
 
 export fn is_system_source(source: AssetSource) -> Bool:
     match source:
-        System: true
-        Bundled: false
+        System(): true
+        Bundled(): false
 
 export fn empty_catalog() -> AssetCatalog:
     AssetCatalog { assets: [] }

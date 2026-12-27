@@ -55,7 +55,7 @@ fn translate_command_y(command: DrawCommand, offset: Int) -> DrawCommand:
             ImageCommand(image_id, rect(bounds.origin.x, bounds.origin.y + offset, bounds.width, bounds.height))
         PushClip(bounds):
             PushClip(rect(bounds.origin.x, bounds.origin.y + offset, bounds.width, bounds.height))
-        PopClip: PopClip
+        PopClip(): PopClip
         RoundRect(bounds, radius, color):
             RoundRect(rect(bounds.origin.x, bounds.origin.y + offset, bounds.width, bounds.height), radius, color)
         StrokeRect(bounds, radius, stroke, color):

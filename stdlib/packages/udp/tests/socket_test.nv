@@ -107,7 +107,7 @@ fn main():
     let addressless = socket::unavailable_socket()
     match socket::local_addr(addressless):
         Some(_): assert(false, "local_addr invented an address")
-        None: assert(true, "no local address")
+        None(): assert(true, "no local address")
 
     let described = socket::describe_socket(socket::unavailable_socket())
     assert(described.length > 0, "describe is not empty")

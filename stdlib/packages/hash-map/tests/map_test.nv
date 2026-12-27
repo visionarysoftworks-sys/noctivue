@@ -48,10 +48,10 @@ fn test_insert_and_get():
     assert(!map::is_empty(m), "not empty")
     match map::get(m, "beta"):
         Some(v): assert(v == 2, "beta is 2")
-        None: assert(false, "beta missing")
+        None(): assert(false, "beta missing")
     match map::get(m, "missing"):
         Some(_): assert(false, "missing key must be None")
-        None: assert(true, "missing key is None")
+        None(): assert(true, "missing key is None")
     println("insert/get: ok")
 
 fn test_insert_replaces():
@@ -60,7 +60,7 @@ fn test_insert_replaces():
     assert(map::length(m) == 3, "replace keeps the length")
     match map::get(m, "beta"):
         Some(v): assert(v == 20, "replacement wins")
-        None: assert(false, "beta lost")
+        None(): assert(false, "beta lost")
     println("insert replaces: ok")
 
 fn test_contains_key():
@@ -77,10 +77,10 @@ fn test_remove():
             assert(map::length(removed.map) == 2, "remove shortens the map")
             assert(!map::contains_key(removed.map, "beta"), "removed key is gone")
             assert(map::contains_key(removed.map, "alpha"), "other keys survive")
-        None: assert(false, "remove of a present key")
+        None(): assert(false, "remove of a present key")
     match map::remove(filled(), "missing"):
         Some(_): assert(false, "remove of a missing key must be None")
-        None: assert(true, "remove of a missing key is None")
+        None(): assert(true, "remove of a missing key is None")
     println("remove: ok")
 
 fn test_empty_key():
@@ -89,7 +89,7 @@ fn test_empty_key():
     assert(map::length(m) == 1, "the empty key is a key")
     match map::get(m, ""):
         Some(v): assert(v == 42, "the empty key reads back")
-        None: assert(false, "the empty key was lost")
+        None(): assert(false, "the empty key was lost")
     println("empty key: ok")
 
 fn test_growth():
@@ -109,7 +109,7 @@ fn test_growth():
             Some(v):
                 if v != j:
                     all_found = false
-            None:
+            None():
                 all_found = false
         j = j + 1
     assert(all_found, "every entry reads back after growth")
@@ -126,7 +126,7 @@ fn test_remove_after_growth():
         Some(removed):
             m = removed.map
             assert(removed.value == 17, "the right value was removed")
-        None: assert(false, "key17 was present")
+        None(): assert(false, "key17 was present")
     assert(map::length(m) == 39, "one entry removed")
     assert(!map::contains_key(m, "key17"), "key17 is gone")
     assert(map::contains_key(m, "key16") && map::contains_key(m, "key18"), "neighbours survive")
@@ -177,7 +177,7 @@ fn test_values_are_persistent():
     assert(map::length(original) == 3, "the input is unchanged")
     match map::remove(original, "alpha"):
         Some(removed): assert(map::length(removed.map) == 2, "the removed copy is smaller")
-        None: assert(false, "alpha was present")
+        None(): assert(false, "alpha was present")
     assert(map::length(original) == 3, "remove leaves the input unchanged")
     println("persistent values: ok")
 

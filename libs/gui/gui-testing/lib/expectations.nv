@@ -21,7 +21,7 @@ fn locate(driver: harness::Harness, widget_key: String) -> Result<widget_composi
         Ok(id):
             match widget_composition::record(driver.arena, id):
                 Some(entry): Ok(entry)
-                None:
+                None():
                     let summary = snapshot::snapshot(driver)
                     Err("expected widget `" + widget_key + "` to exist; arena:\n" + summary)
 
@@ -61,7 +61,7 @@ export fn expect_property(driver: harness::Harness, widget_key: String, name: St
         Err(message): Err(message)
         Ok(entry):
             match find_named(entry.properties, name):
-                None:
+                None():
                     let names = property_names_text(entry.properties)
                     Err("widget `" + widget_key + "` has no property `" + name + "`; properties: [" + names + "]")
                 Some(property):
@@ -84,7 +84,7 @@ export fn expect_role(driver: harness::Harness, widget_key: String, expected_rol
                 Err(message): Err("cannot project the arena: " + message)
                 Ok(tree):
                     match a11y_tree::find(tree, entry.id):
-                        None: Err("widget `" + widget_key + "` is missing from the accessibility projection")
+                        None(): Err("widget `" + widget_key + "` is missing from the accessibility projection")
                         Some(accessible):
                             let actual = a11y_role::role_name(accessible.role)
                             if actual == expected_role:

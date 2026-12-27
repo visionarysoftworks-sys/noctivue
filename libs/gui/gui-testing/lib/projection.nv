@@ -26,7 +26,7 @@ export fn project_arena(arena: widget_composition::WidgetArena) -> Result<a11y_t
     var current = a11y_tree::empty_tree()
     for id in widget_composition::preorder(arena):
         match widget_composition::record(arena, id):
-            None:
+            None():
                 let key = identity::id_key(id)
                 return Err("widget `{key}` disappeared during projection")
             Some(entry):
@@ -44,4 +44,4 @@ export fn project_arena(arena: widget_composition::WidgetArena) -> Result<a11y_t
 fn text_of(props: [properties::Property], key: properties::PropertyKey) -> String:
     match properties::property_text(props, key):
         Some(text): text
-        None: ""
+        None(): ""

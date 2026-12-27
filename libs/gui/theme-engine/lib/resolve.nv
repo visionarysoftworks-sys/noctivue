@@ -14,7 +14,7 @@ import tokens
 export fn resolve(value: theme::Theme, name: String) -> Result<tokens::Token, String>:
     match tokens::find(value.tokens, name):
         Some(token): Ok(token)
-        None: Err("theme `{value.name}` has no token `{name}`")
+        None(): Err("theme `{value.name}` has no token `{name}`")
 
 fn wrong_kind(name: String, token: tokens::Token, expected: String) -> String:
     let actual = tokens::token_kind(token)
@@ -26,7 +26,7 @@ export fn resolve_color(value: theme::Theme, name: String) -> Result<color::Colo
         Ok(token):
             match tokens::token_color(token):
                 Some(c): Ok(c)
-                None: Err(wrong_kind(name, token, "color"))
+                None(): Err(wrong_kind(name, token, "color"))
 
 export fn resolve_length(value: theme::Theme, name: String) -> Result<Int, String>:
     match resolve(value, name):
@@ -34,7 +34,7 @@ export fn resolve_length(value: theme::Theme, name: String) -> Result<Int, Strin
         Ok(token):
             match tokens::token_length(token):
                 Some(length): Ok(length)
-                None: Err(wrong_kind(name, token, "length"))
+                None(): Err(wrong_kind(name, token, "length"))
 
 export fn resolve_number(value: theme::Theme, name: String) -> Result<Int, String>:
     match resolve(value, name):
@@ -42,7 +42,7 @@ export fn resolve_number(value: theme::Theme, name: String) -> Result<Int, Strin
         Ok(token):
             match tokens::token_number(token):
                 Some(number): Ok(number)
-                None: Err(wrong_kind(name, token, "number"))
+                None(): Err(wrong_kind(name, token, "number"))
 
 export fn resolve_text(value: theme::Theme, name: String) -> Result<String, String>:
     match resolve(value, name):
@@ -50,7 +50,7 @@ export fn resolve_text(value: theme::Theme, name: String) -> Result<String, Stri
         Ok(token):
             match tokens::token_text(token):
                 Some(text): Ok(text)
-                None: Err(wrong_kind(name, token, "text"))
+                None(): Err(wrong_kind(name, token, "text"))
 
 /// State-aware lookup: `base.hovered` etc. `Normal`, or a missing
 /// state-specific token, falls back to the base token.
@@ -62,7 +62,7 @@ export fn resolve_state(
     let specific = state::state_token_name(base, interaction)
     match tokens::find(value.tokens, specific):
         Some(token): Ok(token)
-        None: resolve(value, base)
+        None(): resolve(value, base)
 
 export fn resolve_state_color(
     value: theme::Theme,
@@ -74,7 +74,7 @@ export fn resolve_state_color(
         Ok(token):
             match tokens::token_color(token):
                 Some(c): Ok(c)
-                None: Err(wrong_kind(token.name, token, "color"))
+                None(): Err(wrong_kind(token.name, token, "color"))
 
 /// Apply overrides in order (last wins), then resolve the final value.
 export fn resolve_with(

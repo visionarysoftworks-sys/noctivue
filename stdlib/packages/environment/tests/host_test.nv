@@ -27,14 +27,14 @@ fn main():
     match expected_dir:
         Some(value):
             assert(environment::current_dir(env) == value, "PWD becomes cwd")
-        None:
+        None():
             assert(environment::current_dir(env) == "", "absent PWD is unknown, not guessed")
 
     let home = host::host_home_dir()
     match home:
         Some(path):
             assert(path.length > 0, "home path is non-empty when reported")
-        None:
+        None():
             assert(true, "no home directory variable is set")
 
     // Write-back: a unique key is applied and observable through the host.
@@ -46,7 +46,7 @@ fn main():
     assert(applied == 1, "only well-formed, valid pairs are applied")
     match env_get_builtin("NOCTIVUE_ENVIRONMENT_TEST_KEY"):
         Some(value): assert(value == "applied", "applied value is readable")
-        None: assert(false, "applied value missing")
+        None(): assert(false, "applied value missing")
 
     let empty_count = host::apply(environment::empty())
     assert(empty_count == 0, "empty environment applies nothing")

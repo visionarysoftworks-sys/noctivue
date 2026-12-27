@@ -15,7 +15,7 @@ fn main():
         Ok(next):
             match main::environment::get(next, "K"):
                 Some(value): assert(value == "V", "get through the barrel")
-                None: assert(false, "barrel set lost the value")
+                None(): assert(false, "barrel set lost the value")
         Err(e):
             panic("barrel set: {e}")
 

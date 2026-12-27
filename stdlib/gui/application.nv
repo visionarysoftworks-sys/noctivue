@@ -140,39 +140,39 @@ fn render_widget_list(widgets: [widget_api::Widget], width: Int, height: Int, ba
 
 fn native_role_for_widget(widget: widget_api::Widget) -> accessibility_api::NativeRole:
     match widget.kind:
-        PasswordField: accessibility_api::PasswordInput
+        PasswordField(): accessibility_api::PasswordInput
         _:
             match widget.role:
-                GenericControl: accessibility_api::GenericControl
-                StaticText: accessibility_api::StaticText
-                HeadingRole: accessibility_api::Heading
-                EditableText: accessibility_api::EditableText
-                PushButton: accessibility_api::PushButton
-                Link: accessibility_api::Link
-                CheckBoxRole: accessibility_api::CheckBox
-                RadioButtonRole: accessibility_api::RadioButton
-                SwitchRole: accessibility_api::Switch
-                SliderRole: accessibility_api::Slider
-                ComboBox: accessibility_api::ComboBox
-                ListRole: accessibility_api::List
-                ListItemRole: accessibility_api::ListItem
-                Table: accessibility_api::Table
-                ColumnHeader: accessibility_api::ColumnHeader
-                TabRole: accessibility_api::Tab
-                MenuItemRole: accessibility_api::MenuItem
-                DialogRole: accessibility_api::Dialog
-                AlertRole: accessibility_api::Alert
-                ProgressIndicator: accessibility_api::ProgressIndicator
-                ImageRole: accessibility_api::Image
+                GenericControl(): accessibility_api::GenericControl
+                StaticText(): accessibility_api::StaticText
+                HeadingRole(): accessibility_api::Heading
+                EditableText(): accessibility_api::EditableText
+                PushButton(): accessibility_api::PushButton
+                Link(): accessibility_api::Link
+                CheckBoxRole(): accessibility_api::CheckBox
+                RadioButtonRole(): accessibility_api::RadioButton
+                SwitchRole(): accessibility_api::Switch
+                SliderRole(): accessibility_api::Slider
+                ComboBox(): accessibility_api::ComboBox
+                ListRole(): accessibility_api::List
+                ListItemRole(): accessibility_api::ListItem
+                Table(): accessibility_api::Table
+                ColumnHeader(): accessibility_api::ColumnHeader
+                TabRole(): accessibility_api::Tab
+                MenuItemRole(): accessibility_api::MenuItem
+                DialogRole(): accessibility_api::Dialog
+                AlertRole(): accessibility_api::Alert
+                ProgressIndicator(): accessibility_api::ProgressIndicator
+                ImageRole(): accessibility_api::Image
 
 fn register_widget_accessibility(control_id: Int, parent_id: Int, widget: widget_api::Widget) -> Int32:
     var checked: Option<Bool> = None; var status: Int32 = 0
     match widget.role:
-        CheckBoxRole:
+        CheckBoxRole():
             checked = Some(widget.state.checked)
-        RadioButtonRole:
+        RadioButtonRole():
             checked = Some(widget.state.checked)
-        SwitchRole:
+        SwitchRole():
             checked = Some(widget.state.checked)
         _:
             checked = None
@@ -194,10 +194,10 @@ fn register_widget_accessibility(control_id: Int, parent_id: Int, widget: widget
         status
     else:
         match widget.kind:
-            PasswordField: status
+            PasswordField(): status
             _:
                 match widget.role:
-                    EditableText:
+                    EditableText():
                         accessibility_api::set_native_node_value(1, control_id, widget.state.value)
                     _:
                         status
@@ -241,7 +241,7 @@ fn run_retained_loop(tree: retained_api::RetainedTree, width: Int, height: Int, 
                 failure = error; running = false
             Ok(next):
                 match next:
-                    None:
+                    None():
                         running = true
                     Some(event):
                         match dispatch_retained_event(event, current_tree, on_event):
@@ -249,7 +249,7 @@ fn run_retained_loop(tree: retained_api::RetainedTree, width: Int, height: Int, 
                                 failure = error; running = false
                             Ok(updated):
                                 match updated:
-                                    None:
+                                    None():
                                         running = false
                                     Some(updated_tree):
                                         let dimensions = dimensions_after_event(event, current_width, current_height)
@@ -286,7 +286,7 @@ fn event_requires_repaint(event: GuiEvent) -> Bool:
         Window(window_event):
             match window_event:
                 ScaleChanged(_): true
-                AnimationFrame: true
+                AnimationFrame(): true
                 _: false
         _:
             false
@@ -300,7 +300,7 @@ fn run_handler_loop(widgets: [widget_api::Widget], width: Int, height: Int, back
                 failure = error; running = false
             Ok(next):
                 match next:
-                    None:
+                    None():
                         running = true
                     Some(event):
                         match dispatch_event(event, current_widgets, on_event):
@@ -308,7 +308,7 @@ fn run_handler_loop(widgets: [widget_api::Widget], width: Int, height: Int, back
                                 failure = error; running = false
                             Ok(updated):
                                 match updated:
-                                    None:
+                                    None():
                                         running = false
                                     Some(updated_widgets):
                                         current_widgets = updated_widgets
@@ -333,7 +333,7 @@ fn wait_until_closed() -> Result<Bool, String>:
                 failure = error; running = false
             Ok(next):
                 match next:
-                    None:
+                    None():
                         running = true
                     Some(event):
                         if should_close(event):

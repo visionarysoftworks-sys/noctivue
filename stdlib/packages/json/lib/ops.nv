@@ -68,7 +68,7 @@ export fn merge(base: value::Value, overrides: value::Value) -> value::Value:
                         fields = ops_merge_field(fields, entry.key, entry.value)
                     Object(fields)
                 _: Object(over_fields)
-        Null: Null
+        Null(): Null
         Bool(b): Bool(b)
         Number(n): Number(n)
         String(s): String(s)
@@ -163,7 +163,7 @@ export fn ops_set_at(v: value::Value, parts: [String], i: Int, next: value::Valu
                             Ok(updated):
                                 let rebuilt = ops_replace_item(items, index, updated)
                                 Ok(Array(rebuilt))
-        Null: ops_scalar_error(token, i)
+        Null(): ops_scalar_error(token, i)
         Bool(_): ops_scalar_error(token, i)
         Number(_): ops_scalar_error(token, i)
         String(_): ops_scalar_error(token, i)
@@ -209,7 +209,7 @@ export fn ops_remove_at(v: value::Value, parts: [String], i: Int) -> Result<valu
                             Ok(updated):
                                 let rebuilt = ops_replace_item(items, index, updated)
                                 Ok(Array(rebuilt))
-        Null: ops_scalar_error(token, i)
+        Null(): ops_scalar_error(token, i)
         Bool(_): ops_scalar_error(token, i)
         Number(_): ops_scalar_error(token, i)
         String(_): ops_scalar_error(token, i)

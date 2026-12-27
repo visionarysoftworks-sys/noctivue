@@ -17,8 +17,8 @@ export enum HandoffOutcome:
 
 export fn outcome_name(outcome: HandoffOutcome) -> String:
     match outcome:
-        HandoffFocusMoved: "focus-moved"
-        HandoffComposed: "composed"
+        HandoffFocusMoved(): "focus-moved"
+        HandoffComposed(): "composed"
 
 export struct Handoff:
     ring: ring::FocusRing

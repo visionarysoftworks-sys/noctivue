@@ -84,7 +84,7 @@ export fn current_items(menu: Menu) -> [item::MenuItem]:
     var level = menu.items
     for segment in menu.path:
         match item::find_in_level(level, segment):
-            None:
+            None():
                 level = []
             Some(entry):
                 if item::kind_name(entry.kind) == "submenu":
@@ -106,7 +106,7 @@ export fn active_index(menu: Menu) -> Int:
 
 fn entry_is_focusable(items: [item::MenuItem], id: String) -> Bool:
     match item::find_in_level(items, id):
-        None: false
+        None(): false
         Some(entry): item::is_focusable(entry)
 
 /// Open the menu at the root level. The active entry is kept when it is still
@@ -202,7 +202,7 @@ export fn set_active(menu: Menu, id: String) -> Result<Menu, String>:
         Err("menu active id must not be empty")
     else:
         match item::find_in_level(current_items(menu), id):
-            None: Err("no menu item `{id}` at the current level")
+            None(): Err("no menu item `{id}` at the current level")
             Some(entry):
                 if item::kind_name(entry.kind) == "separator":
                     Err("menu separator `{id}` cannot be active")
@@ -217,7 +217,7 @@ export fn set_active(menu: Menu, id: String) -> Result<Menu, String>:
 /// entry must be an enabled submenu with children.
 export fn navigate_into(menu: Menu) -> Result<Menu, String>:
     match active_item(menu):
-        None: Err("cannot open a submenu without an active menu item")
+        None(): Err("cannot open a submenu without an active menu item")
         Some(entry):
             let id = entry.id
             if item::kind_name(entry.kind) != "submenu":
@@ -257,7 +257,7 @@ export fn activate(menu: Menu, id: String) -> Result<MenuEvent, String>:
         Ok(Closed)
     else:
         match item::find_in_level(current_items(menu), id):
-            None: Err("no menu item `{id}` at the current level")
+            None(): Err("no menu item `{id}` at the current level")
             Some(entry):
                 let kind = item::kind_name(entry.kind)
                 if kind == "separator":
@@ -277,7 +277,7 @@ export fn activate(menu: Menu, id: String) -> Result<MenuEvent, String>:
 export fn apply_event(menu: Menu, outcome: MenuEvent) -> Result<Menu, String>:
     match outcome:
         Invoked(_): Ok(close_menu(menu))
-        Closed:
+        Closed():
             if menu.path.length == 0:
                 Ok(close_menu(menu))
             else:
@@ -292,7 +292,7 @@ export fn menu_event_name(outcome: MenuEvent) -> String:
     match outcome:
         Invoked(id): "invoked:" + id
         SubmenuOpened(id): "submenu-opened:" + id
-        Closed: "closed"
+        Closed(): "closed"
 
 /// Toggle the checked flag of `id` anywhere in the tree. Only enabled plain
 /// items are checkable; separators, submenus, disabled entries, and unknown ids
@@ -302,7 +302,7 @@ export fn toggle_checked(menu: Menu, id: String) -> Result<Menu, String>:
         Err("menu item id must not be empty")
     else:
         match item::find_item(menu.items, id):
-            None: Err("no menu item `{id}` in this menu")
+            None(): Err("no menu item `{id}` in this menu")
             Some(entry):
                 if item::kind_name(entry.kind) != "item":
                     Err("menu entry `{id}` is not a checkable item")
@@ -340,7 +340,7 @@ fn toggle_in(items: [item::MenuItem], target: String) -> [item::MenuItem]:
 /// True when `id` exists and its checked flag is raised.
 export fn is_checked(menu: Menu, id: String) -> Bool:
     match item::checked_of(menu.items, id):
-        None: false
+        None(): false
         Some(value): value
 
 /// Deterministic multi-line description for logs and exact test assertions:

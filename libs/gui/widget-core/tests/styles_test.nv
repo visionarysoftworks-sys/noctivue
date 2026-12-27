@@ -41,7 +41,7 @@ fn main():
                 Ok(token):
                     match tokens::token_color(token):
                         Some(expected): assert(color::color_eq(resolved, expected), "same color")
-                        None: panic("color token has no color")
+                        None(): panic("color token has no color")
                 Err(e): panic("lookup failed: {e}")
         Err(e): panic("expected color: {e}")
 

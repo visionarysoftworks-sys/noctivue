@@ -16,9 +16,9 @@ export fn phase_copy(value: Phase) -> Phase:
 
 export fn phase_name(phase_value: Phase) -> String:
     match phase_value:
-        Capture: "capture"
-        Target: "target"
-        Bubble: "bubble"
+        Capture(): "capture"
+        Target(): "target"
+        Bubble(): "bubble"
 
 export fn phase_from_name(name: String) -> Result<Phase, String>:
     if name == "capture":
@@ -35,9 +35,9 @@ export fn phase_from_name(name: String) -> Result<Phase, String>:
 /// Total order of delivery: capture first, then target, then bubble.
 export fn phase_rank(phase_value: Phase) -> Int:
     match phase_value:
-        Capture: 0
-        Target: 1
-        Bubble: 2
+        Capture(): 0
+        Target(): 1
+        Bubble(): 2
 
 export fn phase_eq(a: Phase, b: Phase) -> Bool:
     phase_rank(a) == phase_rank(b)

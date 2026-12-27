@@ -18,10 +18,10 @@ export enum FocusRejection:
 
 export fn rejection_name(rejection: FocusRejection) -> String:
     match rejection:
-        Unknown: "unknown"
-        Disabled: "disabled"
-        Hidden: "hidden"
-        NotFocusable: "not-focusable"
+        Unknown(): "unknown"
+        Disabled(): "disabled"
+        Hidden(): "hidden"
+        NotFocusable(): "not-focusable"
 
 /// Stable message for logs and error values: `cannot focus widget `/0/1`: hidden`.
 export fn rejection_message(rejection: FocusRejection, id: identity::WidgetId) -> String:
@@ -32,7 +32,7 @@ export fn rejection_message(rejection: FocusRejection, id: identity::WidgetId) -
 /// The widget's flags when it may take focus, otherwise the typed reason.
 export fn focus_eligibility(arena: composition::WidgetArena, id: identity::WidgetId) -> Result<state::WidgetFlags, FocusRejection>:
     match composition::record(arena, id):
-        None: Err(Unknown)
+        None(): Err(Unknown)
         Some(record):
             if !record.flags.enabled:
                 Err(Disabled)
@@ -68,7 +68,7 @@ export fn transfer(arena: composition::WidgetArena, from: Option<identity::Widge
 
 fn blur_if_focused(arena: composition::WidgetArena, id: identity::WidgetId) -> composition::WidgetArena:
     match composition::flags_of(arena, id):
-        None: arena
+        None(): arena
         Some(flags):
             if flags.focused:
                 match composition::set_flags(arena, id, state::blur(flags)):
@@ -95,7 +95,7 @@ export fn focus_widget(arena: composition::WidgetArena, id: identity::WidgetId) 
         Ok(_):
             let cleared = blur_all(arena)
             match composition::flags_of(cleared, id):
-                None: Err("cannot focus an unknown widget")
+                None(): Err("cannot focus an unknown widget")
                 Some(flags):
                     match state::focus(flags):
                         Err(e): Err(e)

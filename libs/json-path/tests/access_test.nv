@@ -25,7 +25,7 @@ fn expect_text(result: Option<value::Value>, wanted: String, label: String):
         Some(found):
             let rendered = value::stringify(found)
             assert(rendered == wanted, label + ": expected `" + wanted + "`, got `" + rendered + "`")
-        None:
+        None():
             panic(label + ": expected Some, got None")
 
 fn expect_none(result: Option<value::Value>, label: String):
@@ -33,7 +33,7 @@ fn expect_none(result: Option<value::Value>, label: String):
         Some(found):
             let rendered = value::stringify(found)
             panic(label + ": expected None, got `" + rendered + "`")
-        None:
+        None():
             assert(true, label)
 
 fn main():
@@ -68,8 +68,8 @@ fn main():
         Some(found):
             match value::get(found, "name"):
                 Some(name): assert(value::stringify(name) == "\"ada\"", "bare star picked the first field")
-                None: panic("bare star picked a field without a name")
-        None:
+                None(): panic("bare star picked a field without a name")
+        None():
             panic("bare star found nothing")
 
     println("access: ok")

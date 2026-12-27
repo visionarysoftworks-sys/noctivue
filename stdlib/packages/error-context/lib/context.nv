@@ -156,7 +156,7 @@ export fn validate(ctx: ErrorContext) -> Result<ErrorContext, String>:
         else:
             match metadata_error(ctx.metadata):
                 Some(metadata_problem): Err(metadata_problem)
-                None: Ok(ctx)
+                None(): Ok(ctx)
 
 /// INTERNAL - the first metadata problem, or None when every entry is a
 /// 2-element pair with a non-empty key. Exported only because the linker

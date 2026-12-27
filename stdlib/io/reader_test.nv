@@ -21,55 +21,55 @@ fn test_chars():
     let first = reader::read_char(r); let rest = first.rest
     match first.value:
         Some(c): assert(c == 'λ', "first char")
-        None: assert(false, "expected first char")
+        None(): assert(false, "expected first char")
     r = rest; assert(reader::position(r) == 1, "position advances by one char")
     assert(reader::remaining(r) == 1, "one char remains"); let second = reader::read_char(r)
     let rest2 = second.rest
     match second.value:
         Some(c): assert(c == 'a', "second char")
-        None: assert(false, "expected second char")
+        None(): assert(false, "expected second char")
     let third = reader::read_char(rest2); let rest3 = third.rest
     match third.value:
         Some(_): assert(false, "expected end of input")
-        None: assert(true, "end has no char")
+        None(): assert(true, "end has no char")
     assert(reader::eof(rest3), "char reader reached eof")
 
 fn test_lines():
     let r = reader::new("one\ntwo\r\n\nlast"); let l1 = reader::read_line(r); let rest = l1.rest
     match l1.value:
         Some(line): assert(line == "one", "first line")
-        None: assert(false, "expected first line")
+        None(): assert(false, "expected first line")
     let l2 = reader::read_line(rest); let rest2 = l2.rest
     match l2.value:
         Some(line): assert(line == "two", "CRLF drops both newline chars")
-        None: assert(false, "expected second line")
+        None(): assert(false, "expected second line")
     let l3 = reader::read_line(rest2); let rest3 = l3.rest
     match l3.value:
         Some(line): assert(line == "", "empty line")
-        None: assert(false, "expected empty line")
+        None(): assert(false, "expected empty line")
     let l4 = reader::read_line(rest3); let rest4 = l4.rest
     match l4.value:
         Some(line): assert(line == "last", "final line without newline")
-        None: assert(false, "expected final line")
+        None(): assert(false, "expected final line")
     let l5 = reader::read_line(rest4); let rest5 = l5.rest
     match l5.value:
         Some(_): assert(false, "expected end of input")
-        None: assert(true, "end has no line")
+        None(): assert(true, "end has no line")
     assert(reader::eof(rest5), "line reader reached eof")
 
 fn test_words():
     let r = reader::new("  hello\tworld\n"); let w1 = reader::read_word(r); let rest = w1.rest
     match w1.value:
         Some(word): assert(word == "hello", "first word")
-        None: assert(false, "expected first word")
+        None(): assert(false, "expected first word")
     let w2 = reader::read_word(rest); let rest2 = w2.rest
     match w2.value:
         Some(word): assert(word == "world", "second word")
-        None: assert(false, "expected second word")
+        None(): assert(false, "expected second word")
     let w3 = reader::read_word(rest2); let rest3 = w3.rest
     match w3.value:
         Some(_): assert(false, "expected no word")
-        None: assert(true, "only whitespace left")
+        None(): assert(true, "only whitespace left")
     assert(reader::eof(rest3), "word reader reached eof")
 
 fn test_while():

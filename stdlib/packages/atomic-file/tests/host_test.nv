@@ -65,12 +65,12 @@ fn main():
     let replace_failure = error::atomic_error(error::stage_replace(), "no rename")
     match host::cleanup_on_error(cleanup_plan, replace_failure):
         Some(path): assert(path == "out.txt.tmp", "replace failure points at the temp file")
-        None: assert(false, "replace failure should ask for cleanup")
+        None(): assert(false, "replace failure should ask for cleanup")
 
     let validate_plan = plan::write_plan("out.txt", [1])
     let validate_failure = error::atomic_error(error::stage_validate(), "bad plan")
     match host::cleanup_on_error(validate_plan, validate_failure):
         Some(path): assert(false, "validation failure must not ask for cleanup: {path}")
-        None: assert(true, "validation failure leaves no temp file")
+        None(): assert(true, "validation failure leaves no temp file")
 
     println("atomic host: ok")

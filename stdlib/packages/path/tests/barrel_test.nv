@@ -24,7 +24,7 @@ fn main():
             let name = main::path_ops::file_name(value)
             match name:
                 Some(found): assert(found.text == "b.txt", "nested file_name")
-                None: assert(false, "nested file_name absent")
+                None(): assert(false, "nested file_name absent")
         Err(e):
             assert(false, "nested new failed: {e}")
 

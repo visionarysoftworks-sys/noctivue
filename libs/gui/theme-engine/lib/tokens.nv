@@ -67,12 +67,12 @@ export fn find(set: TokenSet, name: String) -> Option<Token>:
 export fn lookup(set: TokenSet, name: String) -> Result<Token, String>:
     match find(set, name):
         Some(token): Ok(token)
-        None: Err("theme token `{name}` is not defined")
+        None(): Err("theme token `{name}` is not defined")
 
 export fn has(set: TokenSet, name: String) -> Bool:
     match find(set, name):
         Some(_): true
-        None: false
+        None(): false
 
 /// The color payload, or `None` when the token holds another kind of value.
 export fn token_color(token: Token) -> Option<color::Color>:

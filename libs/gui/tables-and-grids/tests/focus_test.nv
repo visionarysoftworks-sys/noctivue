@@ -57,7 +57,7 @@ fn main():
     assert(ring::ring_count(ring_value) == 3, "ring count")
     match ring::ring_current(ring_value):
         Some(_): panic("fresh ring has no current row")
-        None: assert(true, "fresh ring is empty")
+        None(): assert(true, "fresh ring is empty")
     match focus::focused_row_id(value, ring_value):
         Ok(_): panic("empty ring must fail")
         Err(e): assert(e.length > 0, "empty ring message")

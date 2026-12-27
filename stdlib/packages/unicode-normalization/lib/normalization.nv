@@ -89,7 +89,7 @@ export fn compose(text: String) -> String:
                 Some(composite):
                     out[starter_index] = composite
                     composed = true
-                None:
+                None():
                     composed = false
         if !composed:
             if current == 0:

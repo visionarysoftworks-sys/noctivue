@@ -76,10 +76,10 @@ fn main():
     assert(composition::find_index(arena, child_of(root_id, 9)) < 0, "unknown index")
     match composition::role_of(arena, button):
         Some(role): assert(semantics::role_name(role) == "button", "button role")
-        None: panic("button role must exist")
+        None(): panic("button role must exist")
     match composition::flags_of(arena, button):
         Some(flags): assert(flags.focusable, "button focusable")
-        None: panic("button flags must exist")
+        None(): panic("button flags must exist")
 
     // Duplicate and unknown-parent insertion fail closed.
     var duplicate_rejected = false
@@ -113,8 +113,8 @@ fn main():
         Some(found):
             match properties::property_text(found.properties, properties::Label):
                 Some(text): assert(text == "Go", "property set")
-                None: panic("label must exist")
-        None: panic("button must exist")
+                None(): panic("label must exist")
+        None(): panic("button must exist")
 
     // Removing a subtree removes its descendants.
     arena = expect_remove(arena, button)

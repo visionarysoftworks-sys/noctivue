@@ -55,11 +55,11 @@ fn test_violation_of():
     let failed = checks::check("invariant", false, "n >= 0")
     match checks::violation_of(failed):
         Some(details): assert(details == "[invariant] n >= 0", "violation details")
-        None: panic("a failed check must have a violation")
+        None(): panic("a failed check must have a violation")
     let passed = checks::check("invariant", true, "n >= 0")
     match checks::violation_of(passed):
         Some(_): panic("a passing check must have no violation")
-        None: assert(true, "no violation")
+        None(): assert(true, "no violation")
 
 fn test_failure_report():
     let empty: [checks::ContractCheck] = []

@@ -121,19 +121,19 @@ export fn clamp_byte(v: Int) -> Int:
 export fn color_params(base: Int, c: Color) -> String:
     match c.index:
         Some(v): "{base};5;{v}"
-        None: "{base};2;{c.r};{c.g};{c.b}"
+        None(): "{base};2;{c.r};{c.g};{c.b}"
 
 /// INTERNAL — SGR parameters for a foreground color, or `""` for none.
 export fn fg_params(c: Option<Color>) -> String:
     match c:
         Some(col): color_params(38, col)
-        None: ""
+        None(): ""
 
 /// INTERNAL — SGR parameters for a background color, or `""` for none.
 export fn bg_params(c: Option<Color>) -> String:
     match c:
         Some(col): color_params(48, col)
-        None: ""
+        None(): ""
 
 // ── construction ────────────────────────────────────────────────────────────
 /// Build a `Style` from all six fields. Every `with_*` function funnels
@@ -413,8 +413,8 @@ export fn resolve_color(c: Color) -> Color:
         Some(i):
             match palette_rgb(i):
                 Some(rgb): rgb
-                None: color(0, 0, 0)
-        None: c
+                None(): color(0, 0, 0)
+        None(): c
 
 // ── rendering ───────────────────────────────────────────────────────────────
 /// The SGR escape prefix for `s`, or `""` when `s` is [`plain`]. A style

@@ -19,12 +19,12 @@ fn expect_feed(value: Result<recognizer::RecognizerResult, String>) -> recognize
 fn expect_scale(value: Option<Int>) -> Int:
     match value:
         Some(found): found
-        None: panic("expected a pinch scale")
+        None(): panic("expected a pinch scale")
 
 fn expect_span(value: Option<Int>) -> Int:
     match value:
         Some(found): found
-        None: panic("expected a pinch span")
+        None(): panic("expected a pinch span")
 
 main():
     let settings = config::default_config()

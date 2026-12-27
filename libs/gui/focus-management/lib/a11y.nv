@@ -41,14 +41,14 @@ export fn focused_node(
 ) -> Option<node::AccessibleNode>:
     match ring::ring_current(ring_value):
         Some(id): tree::find(source, id)
-        None: None
+        None(): None
 
 /// The focused node's accessible name, or an empty string when nothing is
 /// focused or it is not in the tree.
 export fn focused_name(source: tree::AccessibilityTree, ring_value: ring::FocusRing) -> String:
     match focused_node(source, ring_value):
         Some(entry): node::accessible_name(entry)
-        None: ""
+        None(): ""
 
 /// Pre-order accessibility lines with `*` marking the focused node.
 export fn focus_lines(
@@ -64,7 +64,7 @@ export fn focus_lines(
                     marker = "* "
                 let line = marker + snapshot::node_line(entry)
                 out = list_append_builtin(out, line)
-            None:
+            None():
                 out = out
     out
 
@@ -81,4 +81,4 @@ export fn focus_snapshot(source: tree::AccessibilityTree, ring_value: ring::Focu
 fn is_current(ring_value: ring::FocusRing, id: identity::WidgetId) -> Bool:
     match ring::ring_current(ring_value):
         Some(current): identity::id_eq(current, id)
-        None: false
+        None(): false

@@ -24,13 +24,13 @@ fn main():
     assert(observable::value_summary(o) == "text:hello", "initial summary")
     match observable::value_text(o):
         Some(text): assert(text == "hello", "initial text")
-        None: panic("expected text")
+        None(): panic("expected text")
 
     // Same variant, equal value: no change.
     let same_text = expect_set(o, value::text_value("hello"))
     match same_text.change:
         Some(_): panic("equal text must not change")
-        None: assert(true, "equal text is a no-op")
+        None(): assert(true, "equal text is a no-op")
     assert(observable::version(same_text.observable) == 0, "equal text keeps version")
 
     // Same variant, different value: exactly one change.
@@ -39,7 +39,7 @@ fn main():
         Some(change):
             assert(change.old_summary == "text:hello", "text old")
             assert(change.new_summary == "text:world", "text new")
-        None: panic("different text must change")
+        None(): panic("different text must change")
     assert(observable::version(text_update.observable) == 1, "text change bumps once")
 
     // One change: one version bump and one recorded change.
@@ -49,20 +49,20 @@ fn main():
             assert(change.version == 1, "change version")
             assert(change.old_summary == "text:hello", "change old")
             assert(change.new_summary == "number:3", "change new")
-        None: panic("expected a change")
+        None(): panic("expected a change")
     assert(first.notifications.length == 0, "no subscribers, no notifications")
     let changed = first.observable
     assert(observable::version(changed) == 1, "version bumped once")
     assert(observable::value_kind(changed) == "number", "new kind")
     match observable::value_number(changed):
         Some(number): assert(number == 3, "new number")
-        None: panic("expected number")
+        None(): panic("expected number")
 
     // Equal value: no change, no version bump.
     let second = expect_set(changed, value::number_value(3))
     match second.change:
         Some(_): panic("equal value must not change")
-        None: assert(true, "equal value is a no-op")
+        None(): assert(true, "equal value is a no-op")
     assert(second.notifications.length == 0, "no notification for a no-op")
     let unchanged = second.observable
     assert(observable::version(unchanged) == 1, "no-op keeps version")
@@ -72,17 +72,17 @@ fn main():
     assert(observable::version(third.observable) == 2, "kind switch bumps once")
     match observable::value_flag(third.observable):
         Some(flag): assert(flag, "flag value")
-        None: panic("expected flag")
+        None(): panic("expected flag")
 
     // Flag equality follows the same rule as text.
     let same_flag = expect_set(third.observable, value::flag_value(true))
     match same_flag.change:
         Some(_): panic("equal flag must not change")
-        None: assert(true, "equal flag is a no-op")
+        None(): assert(true, "equal flag is a no-op")
     let other_flag = expect_set(third.observable, value::flag_value(false))
     match other_flag.change:
         Some(_): assert(true, "different flag changes")
-        None: panic("different flag must change")
+        None(): panic("different flag must change")
 
     // Invalid input is an error, never a silent default.
     match observable::create(-1, value::flag_value(false)):

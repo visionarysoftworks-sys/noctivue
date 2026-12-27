@@ -85,9 +85,9 @@ fn log_level() -> LogLevel:
             match log_level_parse(name):
                 Some(level):
                     level
-                None:
+                None():
                     Info
-        None:
+        None():
             Info
 
 /// True when a message at `level` would be emitted.
@@ -105,7 +105,7 @@ fn log_emit(level: LogLevel, message: String) -> Unit:
                     println("[{tag}] {message}")
                 _:
                     log_emit_builtin(tag, message)
-        None:
+        None():
             log_emit_builtin(tag, message)
 
 /// Emit at TRACE if enabled.

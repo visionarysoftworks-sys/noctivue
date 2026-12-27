@@ -50,7 +50,7 @@ export fn to_accessible_node(value: Table, id: identity::WidgetId, row_id: Strin
 /// column title, value = the column description.
 export fn column_accessible_node(value: Table, id: identity::WidgetId, column_key: String) -> Result<node::AccessibleNode, String>:
     match table::find_column(value, column_key):
-        None: Err("unknown column `{column_key}`")
+        None(): Err("unknown column `{column_key}`")
         Some(entry):
             let accessible_role = role::RoleColumnHeader
             let name = entry.title
@@ -73,7 +73,7 @@ fn first_cell_name(entry: row::Row) -> String:
 /// focused when active.
 export fn row_accessible_node(value: Table, id: identity::WidgetId, row_id: String) -> Result<node::AccessibleNode, String>:
     match table::find_row(value, row_id):
-        None: Err("unknown row `{row_id}`")
+        None(): Err("unknown row `{row_id}`")
         Some(entry):
             let accessible_role = role::RoleListItem
             let name = first_cell_name(entry)

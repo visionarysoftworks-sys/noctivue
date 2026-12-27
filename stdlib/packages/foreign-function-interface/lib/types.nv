@@ -46,68 +46,68 @@ export fn ctype_struct() -> CType:
 /// The C spelling of a type, for diagnostics.
 export fn describe_ctype(value: CType) -> String:
     match value:
-        CInt: "int"
-        CLong: "long"
-        CPointer: "pointer"
-        CString: "string"
-        CStruct: "struct"
+        CInt(): "int"
+        CLong(): "long"
+        CPointer(): "pointer"
+        CString(): "string"
+        CStruct(): "struct"
 
 /// True for `CPointer` only.
 export fn is_pointer(value: CType) -> Bool:
     match value:
-        CInt: false
-        CLong: false
-        CPointer: true
-        CString: false
-        CStruct: false
+        CInt(): false
+        CLong(): false
+        CPointer(): true
+        CString(): false
+        CStruct(): false
 
 /// True for types that carry an address (`CPointer` and `CString`).
 export fn is_address(value: CType) -> Bool:
     match value:
-        CInt: false
-        CLong: false
-        CPointer: true
-        CString: true
-        CStruct: false
+        CInt(): false
+        CLong(): false
+        CPointer(): true
+        CString(): true
+        CStruct(): false
 
 /// Structural equality. Enums are move-only, so both values are consumed;
 /// build fresh values when a comparison must be repeated.
 export fn equals_ctype(a: CType, b: CType) -> Bool:
     match a:
-        CInt:
+        CInt():
             match b:
-                CInt: true
-                CLong: false
-                CPointer: false
-                CString: false
-                CStruct: false
-        CLong:
+                CInt(): true
+                CLong(): false
+                CPointer(): false
+                CString(): false
+                CStruct(): false
+        CLong():
             match b:
-                CInt: false
-                CLong: true
-                CPointer: false
-                CString: false
-                CStruct: false
-        CPointer:
+                CInt(): false
+                CLong(): true
+                CPointer(): false
+                CString(): false
+                CStruct(): false
+        CPointer():
             match b:
-                CInt: false
-                CLong: false
-                CPointer: true
-                CString: false
-                CStruct: false
-        CString:
+                CInt(): false
+                CLong(): false
+                CPointer(): true
+                CString(): false
+                CStruct(): false
+        CString():
             match b:
-                CInt: false
-                CLong: false
-                CPointer: false
-                CString: true
-                CStruct: false
-        CStruct:
+                CInt(): false
+                CLong(): false
+                CPointer(): false
+                CString(): true
+                CStruct(): false
+        CStruct():
             match b:
-                CInt: false
-                CLong: false
-                CPointer: false
-                CString: false
-                CStruct: true
+                CInt(): false
+                CLong(): false
+                CPointer(): false
+                CString(): false
+                CStruct(): true
 
 export *

@@ -21,25 +21,25 @@ export struct DialogOutcome:
 export fn result_name(value: DialogResult) -> String:
     match value:
         Accepted(id): "accepted:{id}"
-        Dismissed: "dismissed"
+        Dismissed(): "dismissed"
 
 /// The accepted action id, or `None` for a dismissal.
 export fn accepted_action_id(value: DialogResult) -> Option<String>:
     match value:
         Accepted(id): Some(id)
-        Dismissed: None
+        Dismissed(): None
 
 /// True when the result carries an accepted action id.
 export fn is_accepted(value: DialogResult) -> Bool:
     match value:
         Accepted(_): true
-        Dismissed: false
+        Dismissed(): false
 
 /// True when the result is a plain dismissal.
 export fn is_dismissed(value: DialogResult) -> Bool:
     match value:
         Accepted(_): false
-        Dismissed: true
+        Dismissed(): true
 
 /// Accept the focused action. The dialog must be open and have a focused,
 /// enabled action; the returned state is closed.
@@ -48,7 +48,7 @@ export fn activate(dialog_state: state::DialogState) -> Result<DialogOutcome, St
         Err("dialog is not open")
     else:
         match state::focused_action(dialog_state):
-            None: Err("dialog has no focused action")
+            None(): Err("dialog has no focused action")
             Some(chosen):
                 if !chosen.enabled:
                     Err("focused dialog action is disabled")

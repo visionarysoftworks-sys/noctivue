@@ -19,15 +19,15 @@ fn main():
     println("after overwrite length {ring_buffer::length(buffer)}")
     match ring_buffer::oldest(buffer):
         Some(v): println("oldest {v}")
-        None: println("oldest none")
+        None(): println("oldest none")
     match ring_buffer::newest(buffer):
         Some(v): println("newest {v}")
-        None: println("newest none")
+        None(): println("newest none")
     match ring_buffer::pop(buffer):
         Some(popped):
             println("popped {popped.value}")
             buffer = popped.buffer
-        None: println("empty")
+        None(): println("empty")
     match ring_buffer::new(0):
         Ok(_): println("unexpected success")
         Err(e): println("expected error: {e}")

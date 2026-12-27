@@ -64,9 +64,9 @@ export fn catalog_find(catalog: IconCatalog, id: names::IconId) -> Option<regist
 export fn catalog_lookup(catalog: IconCatalog, id: names::IconId) -> Result<registry::IconDefinition, String>:
     match catalog_find(catalog, id):
         Some(definition): Ok(definition)
-        None: Err("unknown icon `{id.name}`")
+        None(): Err("unknown icon `{id.name}`")
 
 export fn catalog_has(catalog: IconCatalog, id: names::IconId) -> Bool:
     match catalog_find(catalog, id):
         Some(_): true
-        None: false
+        None(): false

@@ -119,10 +119,10 @@ main():
     assert_none(string_index_of("hello", "z"))
     match string_char_at("hey", 1):
         Some(c): assert_true(char_eq(c, 'e'), "char at 1")
-        None: assert(false, "char_at oob surprise")
+        None(): assert(false, "char_at oob surprise")
     match string_char_at("hey", 9):
         Some(_): assert(false, "char_at oob gave Some")
-        None: assert(true, "")
+        None(): assert(true, "")
 
     // format
     assert_string_eq(format_bool(true), "true")

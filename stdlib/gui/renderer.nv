@@ -99,7 +99,7 @@ fn build_widget_commands(widget: Widget, position: Point) -> Result<[DrawCommand
 )
     var failed = false; var failure: String = ""
     match widget.role:
-        ProgressIndicator:
+        ProgressIndicator():
             match range_fill_width(widget):
                 Err(error):
                     failure = error; failed = true
@@ -113,7 +113,7 @@ fn build_widget_commands(widget: Widget, position: Point) -> Result<[DrawCommand
     foreground,
 ),
 )
-        SliderRole:
+        SliderRole():
             match range_fill_width(widget):
                 Err(error):
                     failure = error; failed = true
@@ -137,7 +137,7 @@ fn build_widget_commands(widget: Widget, position: Point) -> Result<[DrawCommand
     commands,
     FillRect(rect(thumb_x, thumb_y, thumb_width, thumb_height), foreground),
 )
-        SwitchRole:
+        SwitchRole():
             let track_width = min_int(26, widget.bounds.width)
             let track_height = min_int(16, widget.bounds.height)
             let knob_width = min_int(8, track_width); let knob_height = min_int(8, track_height)
@@ -180,25 +180,25 @@ fn text_position(widget: Widget) -> Result<Point, String>:
 
 fn is_text_role(role: AccessibilityRole) -> Bool:
     match role:
-        StaticText: true
-        HeadingRole: true
+        StaticText(): true
+        HeadingRole(): true
         _: false
 
 fn is_toggle_role(role: AccessibilityRole) -> Bool:
     match role:
-        CheckBoxRole: true
-        RadioButtonRole: true
-        SwitchRole: true
+        CheckBoxRole(): true
+        RadioButtonRole(): true
+        SwitchRole(): true
         _: false
 
 fn is_switch_role(role: AccessibilityRole) -> Bool:
     match role:
-        SwitchRole: true
+        SwitchRole(): true
         _: false
 
 fn is_tab_role(role: AccessibilityRole) -> Bool:
     match role:
-        TabRole: true
+        TabRole(): true
         _: false
 
 fn display_text(widget: Widget) -> String:
@@ -218,7 +218,7 @@ fn display_text(widget: Widget) -> String:
 
 fn is_editable_role(role: AccessibilityRole) -> Bool:
     match role:
-        EditableText: true
+        EditableText(): true
         _: false
 
 fn field_display(widget: Widget, value: String, placeholder: String) -> String:

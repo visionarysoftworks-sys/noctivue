@@ -19,17 +19,17 @@ export fn property_state(
         Some(text):
             let state = reactive_value::text_value(text)
             Ok(state)
-        None:
+        None():
             match properties::property_flag(props, key):
                 Some(flag):
                     let state = reactive_value::flag_value(flag)
                     Ok(state)
-                None:
+                None():
                     match properties::property_number(props, key):
                         Some(number):
                             let state = reactive_value::number_value(number)
                             Ok(state)
-                        None:
+                        None():
                             if properties::has_property(props, key):
                                 Err("property `{properties::key_name(key)}` is not a reactive scalar")
                             else:
@@ -67,17 +67,17 @@ export fn write_back(
             Some(text):
                 let property = properties::text_property(key, text)
                 Ok(properties::set_property(props, property))
-            None:
+            None():
                 match reactive_value::as_flag(next):
                     Some(flag):
                         let property = properties::flag_property(key, flag)
                         Ok(properties::set_property(props, property))
-                    None:
+                    None():
                         match reactive_value::as_number(next):
                             Some(number):
                                 let property = properties::number_property(key, number)
                                 Ok(properties::set_property(props, property))
-                            None:
+                            None():
                                 Err("reactive value has no scalar form")
 
 /// Write a text-only custom property back by name.
@@ -90,7 +90,7 @@ export fn write_back_custom(
         Some(text):
             let property = properties::custom_text_property(name, text)
             Ok(properties::set_property(props, property))
-        None:
+        None():
             Err("custom properties are text-only")
 
 /// Build a text value without importing the reactive value module (keeps

@@ -16,7 +16,7 @@ fn main():
                 Some(v):
                     assert(v.name == "barrel", "violation name through the barrel")
                     assert(main::violations::line(v) == "barrel: invariant does not hold", "nested line")
-                None:
+                None():
                     panic("a failed invariant was not reported")
         Err(e):
             panic("constructor failed: {e}")

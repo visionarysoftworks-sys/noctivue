@@ -47,7 +47,7 @@ fn with_flags(arena: composition::WidgetArena, id: identity::WidgetId, flags: st
 fn current_key(value: ring::FocusRing) -> String:
     match ring::ring_current(value):
         Some(id): identity::id_key(id)
-        None: "none"
+        None(): "none"
 
 main():
     let arena = build()

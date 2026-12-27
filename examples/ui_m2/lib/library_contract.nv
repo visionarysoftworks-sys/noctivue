@@ -375,7 +375,7 @@ main():
             match gui_events.pointer_button(event):
                 Some(button):
                     assert(gui_events.pointer_button_name(button) == "primary", "native pointer button identity should be preserved")
-                None:
+                None():
                     assert(false, "pointer-down event should preserve its button identity")
         Err(message):
             assert(false, "pointer event decoding failed: {message}")
@@ -384,7 +384,7 @@ main():
             match gui_events.pointer_button(event):
                 Some(button):
                     assert(gui_events.pointer_button_name(button) == "middle", "middle-button releases should retain their button identity")
-                None:
+                None():
                     assert(false, "pointer-up event should preserve its button identity")
         Err(message):
             assert(false, "middle-button event decoding failed: {message}")
@@ -414,7 +414,7 @@ main():
             match gui_events.activated_control_id(event):
                 Some(id):
                     assert(id == 7, "native control activation should preserve its id")
-                None:
+                None():
                     assert(false, "control activation should expose its id")
         Err(message):
             assert(false, "control event decoding failed: {message}")
@@ -423,7 +423,7 @@ main():
             match gui_events.changed_control_id(event):
                 Some(id):
                     assert(id == 8, "native text changes should identify their control")
-                None:
+                None():
                     assert(false, "text change should expose its control id")
         Err(message):
             assert(false, "text change decoding failed: {message}")
@@ -486,22 +486,22 @@ main():
     match controls.tab_focus(focus_targets, 1, false):
         Some(id):
             assert(id == 3, "Tab should skip disabled controls")
-        None:
+        None():
             assert(false, "Tab should find the next focusable control")
     match controls.tab_focus(focus_targets, 3, false):
         Some(id):
             assert(id == 1, "Tab should wrap to the first focusable control")
-        None:
+        None():
             assert(false, "Tab should wrap when a later focus target does not exist")
     match controls.tab_focus(focus_targets, 1, true):
         Some(id):
             assert(id == 3, "Shift-Tab should wrap to the last focusable control")
-        None:
+        None():
             assert(false, "Shift-Tab should wrap when no earlier focus target exists")
     match controls.tab_focus([], 0, false):
         Some(_):
             assert(false, "focus traversal should return no target for an empty tree")
-        None:
+        None():
             assert(true, "empty focus traversal should be explicit")
     let toggle_start = controls.control_toggle(bounds, true, false)
     let toggle_down = controls.control_toggle_event(toggle_start, PointerDown(20, 20, gui_events::primary_pointer_button()))
@@ -703,7 +703,7 @@ main():
     match assets.find(catalog, "noct-sans"):
         Some(_):
             font_found = true
-        None:
+        None():
             font_found = false
     assert(font_found, "registered font lookup should succeed")
     match assets.bundled_asset(Image, "unsafe", "images/../secret.png", "Unsafe"):

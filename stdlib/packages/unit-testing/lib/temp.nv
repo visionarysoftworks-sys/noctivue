@@ -81,6 +81,6 @@ export fn name_problem(name: String) -> Option<String>:
 export fn temporary_directory(name: String) -> Result<String, String>:
     match name_problem(name):
         Some(problem): Err(problem)
-        None:
+        None():
             let path = temporary_base() + "/" + name
             Ok(path)

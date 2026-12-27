@@ -175,13 +175,13 @@ export fn describe(op: PatchOp) -> String:
             match from:
                 Some(f):
                     name + " " + path + " from " + f + " value " + rendered
-                None:
+                None():
                     name + " " + path + " value " + rendered
-        None:
+        None():
             match from:
                 Some(f):
                     name + " " + path + " from " + f
-                None:
+                None():
                     name + " " + path
 
 /// Apply `ops` to `document` in order.
@@ -263,13 +263,13 @@ fn patch_do_value(document: value::Value, target: pointer::Pointer, payload: Opt
                         Err(patch_label(name, path_text) + e)
                     Ok(updated):
                         Ok(updated)
-        None:
+        None():
             Err(patch_label(name, path_text) + "missing `value`")
 
 /// INTERNAL - `test`: compare the target with the expected value.
 fn patch_do_test(document: value::Value, target: pointer::Pointer, payload: Option<value::Value>, name: String, path_text: String) -> Result<value::Value, String>:
     match payload:
-        None:
+        None():
             Err(patch_label(name, path_text) + "missing `value`")
         Some(expected):
             match patch_get_at(document, target.tokens, 0):
@@ -286,7 +286,7 @@ fn patch_do_test(document: value::Value, target: pointer::Pointer, payload: Opti
 /// INTERNAL - `move`: remove `from`, then add at the target.
 fn patch_do_move(document: value::Value, target: pointer::Pointer, from: Option<String>, name: String, path_text: String) -> Result<value::Value, String>:
     match from:
-        None:
+        None():
             Err(patch_label(name, path_text) + "missing `from`")
         Some(from_text):
             match pointer::parse(from_text):
@@ -316,7 +316,7 @@ fn patch_do_move(document: value::Value, target: pointer::Pointer, from: Option<
 /// INTERNAL - `copy`: duplicate the `from` subtree at the target.
 fn patch_do_copy(document: value::Value, target: pointer::Pointer, from: Option<String>, name: String, path_text: String) -> Result<value::Value, String>:
     match from:
-        None:
+        None():
             Err(patch_label(name, path_text) + "missing `from`")
         Some(from_text):
             match pointer::parse(from_text):
@@ -447,7 +447,7 @@ fn patch_get_at(current: value::Value, tokens: [String], i: Int) -> Result<value
                             Err(patch_array_range(at, items.length))
                         else:
                             patch_get_at(items[at], tokens, i + 1)
-                    None:
+                    None():
                         Err(patch_bad_index(token))
             _:
                 Err("cannot walk into a non-container with token \"" + token + "\"")
@@ -493,7 +493,7 @@ fn patch_add_at(current: value::Value, tokens: [String], i: Int, new_value: valu
                                     let out = patch_array_insert(items, at, new_value)
                                     let built = value::array(out)
                                     Ok(built)
-                            None:
+                            None():
                                 Err(patch_bad_index(token))
                 else:
                     match pointer::array_index(token):
@@ -509,7 +509,7 @@ fn patch_add_at(current: value::Value, tokens: [String], i: Int, new_value: valu
                                         let out = patch_array_replace(items, at, updated)
                                         let built = value::array(out)
                                         Ok(built)
-                        None:
+                        None():
                             Err(patch_bad_index(token))
             _:
                 Err("cannot add under a non-container")
@@ -555,7 +555,7 @@ fn patch_replace_at(current: value::Value, tokens: [String], i: Int, new_value: 
                                         let out = patch_array_replace(items, at, updated)
                                         let built = value::array(out)
                                         Ok(built)
-                    None:
+                    None():
                         Err(patch_bad_index(token))
             _:
                 Err("cannot replace inside a non-container")
@@ -601,7 +601,7 @@ fn patch_remove_at(current: value::Value, tokens: [String], i: Int) -> Result<va
                                         let out = patch_array_replace(items, at, updated)
                                         let built = value::array(out)
                                         Ok(built)
-                    None:
+                    None():
                         Err(patch_bad_index(token))
             _:
                 Err("cannot remove from a non-container")

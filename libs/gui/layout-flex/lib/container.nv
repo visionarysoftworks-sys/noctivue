@@ -17,11 +17,11 @@ export enum Justify:
 
 export fn justify_name(value: Justify) -> String:
     match value:
-        JustifyStart: "start"
-        JustifyCenter: "center"
-        JustifyEnd: "end"
-        JustifySpaceBetween: "space-between"
-        JustifySpaceAround: "space-around"
+        JustifyStart(): "start"
+        JustifyCenter(): "center"
+        JustifyEnd(): "end"
+        JustifySpaceBetween(): "space-between"
+        JustifySpaceAround(): "space-around"
 
 export enum CrossAlign:
     CrossStart()
@@ -31,10 +31,10 @@ export enum CrossAlign:
 
 export fn cross_name(value: CrossAlign) -> String:
     match value:
-        CrossStart: "start"
-        CrossCenter: "center"
-        CrossEnd: "end"
-        CrossStretch: "stretch"
+        CrossStart(): "start"
+        CrossCenter(): "center"
+        CrossEnd(): "end"
+        CrossStretch(): "stretch"
 
 export struct Alignment:
     justify: Justify

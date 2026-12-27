@@ -38,7 +38,7 @@ fn main():
     let o = expect_observable(observers::observable_for(props, properties::Label, 1))
     match observable::value_text(o):
         Some(text): assert(text == "idle", "initial value")
-        None: panic("expected text")
+        None(): panic("expected text")
 
     // No change: syncing the same value notifies nobody.
     let same = expect_update(observers::sync_observable(o, props, properties::Label))
@@ -72,7 +72,7 @@ fn main():
         Ok(rewritten):
             match properties::property_text(rewritten, properties::Label):
                 Some(text): assert(text == "rewritten", "written back")
-                None: panic("label missing after write-back")
+                None(): panic("label missing after write-back")
         Err(e): panic("expected write-back: {e}")
     match observers::write_back(props, properties::Custom, next):
         Ok(_): panic("custom key must need write_back_custom")

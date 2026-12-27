@@ -26,9 +26,9 @@ fn main():
                                 names = buffer::append_line(names, name)
                             Err(e):
                                 out = writer::write_line(out, "skip: {e}")
-                    None:
+                    None():
                         out = writer::write_line(out, "skip: empty line")
-            None:
+            None():
                 out = writer::write_line(out, "done")
     out = writer::write_text(out, "names in buffer order:"); out = writer::write_line(out, "")
     out = writer::write_text(out, buffer::contents(names))

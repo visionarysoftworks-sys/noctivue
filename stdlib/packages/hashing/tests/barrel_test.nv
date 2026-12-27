@@ -12,7 +12,7 @@ fn main():
         Some(algo):
             let digest = barrel::hash::hash_hex(algo, [])
             assert(digest == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "sha256 through the barrel")
-        None:
+        None():
             panic("sha256 should parse")
 
     assert(barrel::hex::to_hex([255]) == "ff", "hex through the barrel")

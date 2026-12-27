@@ -13,9 +13,9 @@ export enum FileDialogMode:
 /// Stable mode name: `open-file`, `save-file`, or `open-folder`.
 export fn mode_name(value: FileDialogMode) -> String:
     match value:
-        OpenFile: "open-file"
-        SaveFile: "save-file"
-        OpenFolder: "open-folder"
+        OpenFile(): "open-file"
+        SaveFile(): "save-file"
+        OpenFolder(): "open-folder"
 
 /// Parse a mode name; unknown names are an error.
 export fn mode_from_name(name: String) -> Result<FileDialogMode, String>:

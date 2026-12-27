@@ -37,7 +37,7 @@ fn tab_text(value: layout::DockLayout, id: String) -> String:
 fn match_one(value: layout::DockLayout, id: String) -> node::DockNode:
     match layout::find_node(value, id):
         Some(entry): entry
-        None: panic("missing node {id}")
+        None(): panic("missing node {id}")
 
 fn active_of(value: layout::DockLayout, id: String) -> Int:
     let entry = match_one(value, id)

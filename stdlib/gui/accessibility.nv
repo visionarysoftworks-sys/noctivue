@@ -144,7 +144,7 @@ export fn set_native_widget(window_id: Int, control_id: Int32, role: NativeRole,
                 checked_code = 1
             else:
                 checked_code = 0
-        None:
+        None():
             checked_code = -1
     unsafe:
         let name_cstr = noctivue_rt_string_to_cstr(name)
@@ -177,7 +177,7 @@ export fn set_native_tree_widget(window_id: Int, control_id: Int, parent_id: Int
                 checked_code = 1
             else:
                 checked_code = 0
-        None:
+        None():
             checked_code = -1
     unsafe:
         let name_cstr = noctivue_rt_string_to_cstr(name)

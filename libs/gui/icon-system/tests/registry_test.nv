@@ -59,7 +59,7 @@ main():
         Err(e): assert(e == "unknown icon `missing`", "unknown icon error")
     match registry::find(icons, missing):
         Some(_): panic("find must return None")
-        None: assert(true, "find returns None")
+        None(): assert(true, "find returns None")
     assert(!registry::has(icons, missing), "missing is not present")
     assert(registry::has(icons, star), "star is present")
     // Sources compare structurally.

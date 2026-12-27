@@ -54,12 +54,12 @@ main():
     match queue::find(q, 1):
         Some(item):
             assert(item.title == "A", "found item")
-        None:
+        None():
             panic("id 1 should exist")
     match queue::find(q, 99):
         Some(_):
             panic("unknown id must not exist")
-        None:
+        None():
             assert(true, "unknown id is absent")
 
     // Dedupe: identical title and message is a no-op; the first wins and no
@@ -70,7 +70,7 @@ main():
     match queue::find(q, 1):
         Some(item):
             assert(item.severity == severity::Info, "first notification wins")
-        None:
+        None():
             panic("original should remain")
 
     // The same title with a different message is not a duplicate.
@@ -155,11 +155,11 @@ main():
     match queue::highest(wide):
         Some(item):
             assert(item.severity == severity::Error, "highest is error")
-        None:
+        None():
             panic("queue is not empty")
     let blank = empty(1)
     match queue::highest(blank):
         Some(_):
             panic("empty queue has no highest")
-        None:
+        None():
             assert(true, "empty queue has no highest")

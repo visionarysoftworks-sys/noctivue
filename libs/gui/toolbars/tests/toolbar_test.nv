@@ -22,7 +22,7 @@ fn expect_error(value: Result<toolbar::Toolbar, String>) -> String:
 fn enabled_of(value: toolbar::Toolbar, id: String) -> Bool:
     match toolbar::find_item(value, id):
         Some(found): found.enabled
-        None: panic("missing item")
+        None(): panic("missing item")
 
 fn sample() -> toolbar::Toolbar:
     var bar = toolbar::empty_toolbar()
@@ -41,7 +41,7 @@ main():
     assert(toolbar::describe(empty) == "toolbar(items=0,active=none,overflow=on)", "empty describe")
     let nothing = toolbar::active_item(empty)
     match nothing:
-        None: assert(true, "no active item")
+        None(): assert(true, "no active item")
         Some(_): panic("empty toolbar has an active item")
 
     // Ordered insertion.
@@ -117,7 +117,7 @@ main():
     let fresh = sample()
     match toolbar::find_item(fresh, "bold"):
         Some(found): assert(found.id == "bold", "found bold")
-        None: panic("bold should be present")
+        None(): panic("bold should be present")
     match toolbar::find_item(fresh, "ghost"):
         Some(_): panic("ghost should be absent")
-        None: assert(true, "ghost is absent")
+        None(): assert(true, "ghost is absent")

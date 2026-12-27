@@ -119,11 +119,11 @@ fn main():
     let addressless = stream::unavailable_stream()
     match stream::local_addr(addressless):
         Some(_): assert(false, "local_addr invented an address")
-        None: assert(true, "no local address")
+        None(): assert(true, "no local address")
     let peerless = stream::unavailable_stream()
     match stream::peer_addr(peerless):
         Some(_): assert(false, "peer_addr invented an address")
-        None: assert(true, "no peer address")
+        None(): assert(true, "no peer address")
 
     let described = stream::describe_stream(stream::unavailable_stream())
     assert(described.length > 0, "describe is not empty")

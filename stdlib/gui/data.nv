@@ -20,8 +20,8 @@ export struct PageSlice:
 
 fn direction_code(direction: SortDirection) -> Int:
     match direction:
-        Ascending: 0
-        Descending: 1
+        Ascending(): 0
+        Descending(): 1
 
 export fn sort_state(column: String) -> SortState:
     SortState { column: column, direction: Ascending }

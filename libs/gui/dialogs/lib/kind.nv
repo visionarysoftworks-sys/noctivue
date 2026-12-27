@@ -14,11 +14,11 @@ export enum DialogKind:
 /// Stable lowercase name: `info`, `warning`, `error`, `confirm`, `custom`.
 export fn kind_name(kind_value: DialogKind) -> String:
     match kind_value:
-        Info: "info"
-        Warning: "warning"
-        Error: "error"
-        Confirm: "confirm"
-        Custom: "custom"
+        Info(): "info"
+        Warning(): "warning"
+        Error(): "error"
+        Confirm(): "confirm"
+        Custom(): "custom"
 
 /// Parse a name produced by [`kind_name`]. Unknown names are an error that
 /// quotes the input.

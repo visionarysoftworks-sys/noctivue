@@ -22,7 +22,7 @@ fn series_word(count: Int) -> String:
 fn int_text(value: Option<Int>) -> String:
     match value:
         Some(number): "{number}"
-        None: "?"
+        None(): "?"
 
 /// Per-series accessible text: name, point count, minimum, maximum and last
 /// value. A hand-built empty series reads `name: no points`.

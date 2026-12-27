@@ -41,9 +41,9 @@ fn main():
 
     match value::to_option_int(value::some_int(5)):
         Some(number): println("to_option_int: some {number}")
-        None: println("to_option_int: none")
+        None(): println("to_option_int: none")
 
     match value::some_string("hello"):
-        Nothing: println("match: nothing")
+        Nothing(): println("match: nothing")
         SomeInt(number): println("match: int {number}")
         SomeString(text): println("match: string {text}")

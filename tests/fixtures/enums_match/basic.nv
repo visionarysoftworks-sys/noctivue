@@ -25,8 +25,8 @@ fn area(shape: Shape) -> Float:
 // match with a wildcard catch-all arm.
 fn direction_label(d: Direction) -> String:
     match d:
-        North: "up"
-        South: "down"
+        North(): "up"
+        South(): "down"
         _:     "sideways"
 
 // match with a guard condition.
@@ -44,4 +44,4 @@ enum Maybe:
 fn unwrap_or(m: Maybe, default: Int) -> Int:
     match m:
         Just(v):  v
-        Nothing:  default
+        Nothing():  default

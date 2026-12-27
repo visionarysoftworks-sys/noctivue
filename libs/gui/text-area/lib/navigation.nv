@@ -26,14 +26,14 @@ export enum CaretMove:
 
 export fn caret_move_name(movement: CaretMove) -> String:
     match movement:
-        MoveLeft: "left"
-        MoveRight: "right"
-        MoveUp: "up"
-        MoveDown: "down"
-        MoveLineStart: "line-start"
-        MoveLineEnd: "line-end"
-        MoveDocumentStart: "document-start"
-        MoveDocumentEnd: "document-end"
+        MoveLeft(): "left"
+        MoveRight(): "right"
+        MoveUp(): "up"
+        MoveDown(): "down"
+        MoveLineStart(): "line-start"
+        MoveLineEnd(): "line-end"
+        MoveDocumentStart(): "document-start"
+        MoveDocumentEnd(): "document-end"
         MovePageUp(_): "page-up"
         MovePageDown(_): "page-down"
 
@@ -47,27 +47,27 @@ fn target_offset(base: area_state::TextAreaState, movement: CaretMove) -> Int:
     let line = lines::line_index_of(value, caret)
     let column = caret - lines::line_start(value, line)
     match movement:
-        MoveLeft:
+        MoveLeft():
             if caret > 0:
                 caret - 1
             else:
                 0
-        MoveRight:
+        MoveRight():
             if caret < length:
                 caret + 1
             else:
                 length
-        MoveUp:
+        MoveUp():
             lines::line_offset(value, line - 1, column)
-        MoveDown:
+        MoveDown():
             lines::line_offset(value, line + 1, column)
-        MoveLineStart:
+        MoveLineStart():
             lines::line_start(value, line)
-        MoveLineEnd:
+        MoveLineEnd():
             lines::line_end(value, line)
-        MoveDocumentStart:
+        MoveDocumentStart():
             0
-        MoveDocumentEnd:
+        MoveDocumentEnd():
             length
         MovePageUp(page):
             var step = page
@@ -98,9 +98,9 @@ export fn move_caret(current: area_state::TextAreaState, movement: CaretMove) ->
     var target = base.caret
     if base.selection_start != base.selection_end:
         match movement:
-            MoveLeft:
+            MoveLeft():
                 target = base.selection_start
-            MoveRight:
+            MoveRight():
                 target = base.selection_end
             _:
                 target = target_offset(base, movement)

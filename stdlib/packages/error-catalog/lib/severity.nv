@@ -17,10 +17,10 @@ export enum Severity:
 /// This is the stable spelling used in catalogs, reports and tests.
 export fn severity_name(value: Severity) -> String:
     match value:
-        Error: "error"
-        Warning: "warning"
-        Note: "note"
-        Help: "help"
+        Error(): "error"
+        Warning(): "warning"
+        Note(): "note"
+        Help(): "help"
 
 /// Numeric urgency: `Help` 0, `Note` 1, `Warning` 2, `Error` 3.
 ///
@@ -29,7 +29,7 @@ export fn severity_name(value: Severity) -> String:
 /// stable; the exact numbers are part of the contract (tests pin them).
 export fn severity_rank(value: Severity) -> Int:
     match value:
-        Error: 3
-        Warning: 2
-        Note: 1
-        Help: 0
+        Error(): 3
+        Warning(): 2
+        Note(): 1
+        Help(): 0

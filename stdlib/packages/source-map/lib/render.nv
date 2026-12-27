@@ -70,4 +70,4 @@ export fn parse_line(line: String) -> Result<Mapping, String>:
 export fn parse_offset_field(part: String, label: String, line: String) -> Result<Int, String>:
     match to_int(part):
         Some(value): Ok(value)
-        None: Err("invalid {label} in mapping line: {line}")
+        None(): Err("invalid {label} in mapping line: {line}")

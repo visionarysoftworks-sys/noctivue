@@ -381,7 +381,11 @@ impl Cx {
                     span: self.span.clone(),
                 },
                 MatchArm {
-                    pattern: Pattern::Ident("None".to_string(), self.span.clone()),
+                    pattern: Pattern::Variant(
+                        "None".to_string(),
+                        Vec::new(),
+                        self.span.clone(),
+                    ),
                     guard: None,
                     body: MatchBody::Block(Block {
                         stmts: none_body,
@@ -539,7 +543,11 @@ fn build_to_json(tname: &str, fields: &[(String, FieldKind)], span: &Span) -> Fu
                             span: cx.span.clone(),
                         },
                         MatchArm {
-                            pattern: Pattern::Ident("None".to_string(), cx.span.clone()),
+                            pattern: Pattern::Variant(
+                                "None".to_string(),
+                                Vec::new(),
+                                cx.span.clone(),
+                            ),
                             guard: None,
                             body: MatchBody::Block(Block {
                                 stmts: vec![pair_none],

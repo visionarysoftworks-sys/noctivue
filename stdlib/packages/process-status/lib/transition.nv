@@ -24,9 +24,9 @@ import status
 /// pair is an `Err`, including a terminal state transitioning to itself.
 export fn transition(current: status::ProcessStatus, next: status::ProcessStatus) -> Result<status::ProcessStatus, String>:
     match current:
-        Running:
+        Running():
             match next:
-                Running:
+                Running():
                     Err("cannot transition from running to running: a running process can only become terminal")
                 Exited(exit_code):
                     Ok(Exited(exit_code))

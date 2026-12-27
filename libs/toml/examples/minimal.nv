@@ -36,7 +36,7 @@ fn main():
                     match dm::as_int(v):
                         Ok(n): println("max_connections: {n}")
                         Err(e): println("not an int: " + e)
-                None:
+                None():
                     println("max_connections: missing")
 
     // Errors carry a line, an offset in that line, and a named code.

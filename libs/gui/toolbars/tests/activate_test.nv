@@ -27,7 +27,7 @@ fn expect_event_error(value: Result<toolbar::ToolbarEvent, String>) -> String:
 fn toggled_of(value: toolbar::Toolbar, id: String) -> Bool:
     match toolbar::find_item(value, id):
         Some(found): found.toggled
-        None: panic("missing item")
+        None(): panic("missing item")
 
 fn sample() -> toolbar::Toolbar:
     var bar = toolbar::empty_toolbar()
@@ -95,8 +95,8 @@ main():
     let active_bar = active.toolbar
     match toolbar::active_item(active_bar):
         Some(found): assert(found.id == "bold", "active item is bold")
-        None: panic("expected an active item")
+        None(): panic("expected an active item")
     let cleared = toolbar::clear_active(active_bar)
     match toolbar::active_item(cleared):
         Some(_): panic("cleared toolbar has no active item")
-        None: assert(true, "cleared")
+        None(): assert(true, "cleared")

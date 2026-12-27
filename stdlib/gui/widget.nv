@@ -763,7 +763,7 @@ export fn with_style(widget: Widget, style: design::WidgetStyle) -> Widget:
 
 fn is_image_role(role: AccessibilityRole) -> Bool:
     match role:
-        ImageRole: true
+        ImageRole(): true
         _: false
 
 export fn with_image(widget: Widget, image_id: Int32) -> Result<Widget, String>:
@@ -808,27 +808,27 @@ export fn accessibility_role(widget: Widget) -> AccessibilityRole:
 
 export fn accessibility_role_name(role: AccessibilityRole) -> String:
     match role:
-        GenericControl: "GenericControl"
-        StaticText: "StaticText"
-        HeadingRole: "Heading"
-        EditableText: "EditableText"
-        PushButton: "PushButton"
-        Link: "Link"
-        CheckBoxRole: "CheckBox"
-        RadioButtonRole: "RadioButton"
-        SwitchRole: "Switch"
-        SliderRole: "Slider"
-        ComboBox: "ComboBox"
-        ListRole: "List"
-        ListItemRole: "ListItem"
-        Table: "Table"
-        ColumnHeader: "ColumnHeader"
-        TabRole: "Tab"
-        MenuItemRole: "MenuItem"
-        DialogRole: "Dialog"
-        AlertRole: "Alert"
-        ProgressIndicator: "ProgressIndicator"
-        ImageRole: "Image"
+        GenericControl(): "GenericControl"
+        StaticText(): "StaticText"
+        HeadingRole(): "Heading"
+        EditableText(): "EditableText"
+        PushButton(): "PushButton"
+        Link(): "Link"
+        CheckBoxRole(): "CheckBox"
+        RadioButtonRole(): "RadioButton"
+        SwitchRole(): "Switch"
+        SliderRole(): "Slider"
+        ComboBox(): "ComboBox"
+        ListRole(): "List"
+        ListItemRole(): "ListItem"
+        Table(): "Table"
+        ColumnHeader(): "ColumnHeader"
+        TabRole(): "Tab"
+        MenuItemRole(): "MenuItem"
+        DialogRole(): "Dialog"
+        AlertRole(): "Alert"
+        ProgressIndicator(): "ProgressIndicator"
+        ImageRole(): "Image"
 
 export fn is_focusable(widget: Widget) -> Bool:
     widget.enabled && widget.state.visible && widget.focusable

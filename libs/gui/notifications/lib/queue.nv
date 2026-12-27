@@ -54,7 +54,7 @@ export fn find(value: NotificationQueue, id: Int) -> Option<notification::Notifi
 export fn contains(value: NotificationQueue, id: Int) -> Bool:
     match find(value, id):
         Some(_): true
-        None: false
+        None(): false
 
 /// Drop every notification but keep the id counter and capacity.
 export fn clear(value: NotificationQueue) -> NotificationQueue:

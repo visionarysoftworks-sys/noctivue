@@ -30,7 +30,7 @@ fn describe_widget(arena: composition::WidgetArena, id: identity::WidgetId):
             let role = semantics::role_name(found.role)
             let flags = state::describe(found.flags)
             println("{key} {role} [{flags}]")
-        None:
+        None():
             println("missing record")
 
 fn focus_button(arena: composition::WidgetArena, id: identity::WidgetId):
@@ -41,7 +41,7 @@ fn focus_button(arena: composition::WidgetArena, id: identity::WidgetId):
                     println("button focused: {state::describe(focused)}")
                 Err(e):
                     println("button cannot focus: {e}")
-        None:
+        None():
             println("button missing")
 
 fn main():

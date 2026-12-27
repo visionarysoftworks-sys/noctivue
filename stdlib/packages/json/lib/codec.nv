@@ -27,7 +27,7 @@ export fn encode_int(n: Int) -> value::Value:
 export fn decode_int(v: value::Value) -> Result<Int, String>:
     match v:
         Number(n): Ok(n)
-        Null: Err("expected number, got null")
+        Null(): Err("expected number, got null")
         Bool(_): Err("expected number, got bool")
         String(_): Err("expected number, got string")
         Array(_): Err("expected number, got array")
@@ -41,7 +41,7 @@ export fn encode_bool(b: Bool) -> value::Value:
 export fn decode_bool(v: value::Value) -> Result<Bool, String>:
     match v:
         Bool(b): Ok(b)
-        Null: Err("expected bool, got null")
+        Null(): Err("expected bool, got null")
         Number(_): Err("expected bool, got number")
         String(_): Err("expected bool, got string")
         Array(_): Err("expected bool, got array")
@@ -55,7 +55,7 @@ export fn encode_string(s: String) -> value::Value:
 export fn decode_string(v: value::Value) -> Result<String, String>:
     match v:
         String(s): Ok(s)
-        Null: Err("expected string, got null")
+        Null(): Err("expected string, got null")
         Bool(_): Err("expected string, got bool")
         Number(_): Err("expected string, got number")
         Array(_): Err("expected string, got array")
@@ -89,7 +89,7 @@ export fn decode_int_list(v: value::Value) -> Result<[Int], String>:
                 Err(failure)
             else:
                 Ok(out)
-        Null: Err("expected array of ints, got null")
+        Null(): Err("expected array of ints, got null")
         Bool(_): Err("expected array of ints, got bool")
         Number(_): Err("expected array of ints, got number")
         String(_): Err("expected array of ints, got string")
@@ -119,7 +119,7 @@ export fn decode_result(v: value::Value) -> Result<Int, String>:
         Object(fields):
             let parts = codec_scan_result(fields)
             codec_decode_parts(parts)
-        Null: Err("malformed result object: expected object, got null")
+        Null(): Err("malformed result object: expected object, got null")
         Bool(_): Err("malformed result object: expected object, got bool")
         Number(_): Err("malformed result object: expected object, got number")
         String(_): Err("malformed result object: expected object, got string")

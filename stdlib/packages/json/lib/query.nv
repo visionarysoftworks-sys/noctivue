@@ -11,7 +11,7 @@ import value
 /// True for the JSON null value.
 export fn is_null(v: value::Value) -> Bool:
     match v:
-        Null: true
+        Null(): true
         _: false
 
 /// True for a JSON boolean.

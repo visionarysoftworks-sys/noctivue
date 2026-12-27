@@ -29,19 +29,19 @@ fn main():
     let file = path("work/notes.tar.gz")
     match parent(file):
         Some(value): println("parent: {value.text}")
-        None: println("parent: none")
+        None(): println("parent: none")
     let name = path("work/notes.tar.gz")
     match file_name(name):
         Some(value): println("file: {value.text}")
-        None: println("file: none")
+        None(): println("file: none")
     let stem_path = path("work/notes.tar.gz")
     match stem(stem_path):
         Some(value): println("stem: {value.text}")
-        None: println("stem: none")
+        None(): println("stem: none")
     let ext_path = path("work/notes.tar.gz")
     match extension(ext_path):
         Some(value): println("extension: {value}")
-        None: println("extension: none")
+        None(): println("extension: none")
 
     let messy = path("a/./b/../c")
     let clean = normalize(messy)

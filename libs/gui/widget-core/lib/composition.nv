@@ -70,7 +70,7 @@ export fn insert(
     flags: state::WidgetFlags,
 ) -> Result<WidgetArena, String>:
     match parent:
-        None:
+        None():
             if slot != 0:
                 Err("the root widget must use slot 0")
             else:
@@ -166,7 +166,7 @@ export fn remove_subtree(arena: WidgetArena, id: identity::WidgetId) -> Result<W
 
 export fn set_properties(arena: WidgetArena, id: identity::WidgetId, props: [properties::Property]) -> Result<WidgetArena, String>:
     match record(arena, id):
-        None: Err("cannot update an unknown widget")
+        None(): Err("cannot update an unknown widget")
         Some(existing):
             let replacement = WidgetRecord { id: existing.id, role: existing.role, properties: props, flags: existing.flags }
             let records = replace_record(arena.records, id, replacement)
@@ -174,13 +174,13 @@ export fn set_properties(arena: WidgetArena, id: identity::WidgetId, props: [pro
 
 export fn set_property(arena: WidgetArena, id: identity::WidgetId, property: properties::Property) -> Result<WidgetArena, String>:
     match record(arena, id):
-        None: Err("cannot update an unknown widget")
+        None(): Err("cannot update an unknown widget")
         Some(existing):
             set_properties(arena, id, properties::set_property(existing.properties, property))
 
 export fn set_flags(arena: WidgetArena, id: identity::WidgetId, flags: state::WidgetFlags) -> Result<WidgetArena, String>:
     match record(arena, id):
-        None: Err("cannot update an unknown widget")
+        None(): Err("cannot update an unknown widget")
         Some(existing):
             let replacement = WidgetRecord { id: existing.id, role: existing.role, properties: existing.properties, flags: flags }
             let records = replace_record(arena.records, id, replacement)
@@ -189,12 +189,12 @@ export fn set_flags(arena: WidgetArena, id: identity::WidgetId, flags: state::Wi
 export fn role_of(arena: WidgetArena, id: identity::WidgetId) -> Option<semantics::SemanticRole>:
     match record(arena, id):
         Some(existing): Some(existing.role)
-        None: None
+        None(): None
 
 export fn flags_of(arena: WidgetArena, id: identity::WidgetId) -> Option<state::WidgetFlags>:
     match record(arena, id):
         Some(existing): Some(existing.flags)
-        None: None
+        None(): None
 
 /// Every structural and state problem in the arena, in deterministic order.
 export fn validate(arena: WidgetArena) -> [String]:
@@ -208,7 +208,7 @@ export fn validate(arena: WidgetArena) -> [String]:
                 Some(parent):
                     if !contains(arena, parent):
                         problems = list_append_builtin(problems, "widget `{identity::id_key(record.id)}` has a missing parent")
-                None:
+                None():
                     problems = list_append_builtin(problems, "widget `{identity::id_key(record.id)}` has no parent but is not the root")
         if record.flags.focused && !(record.flags.enabled && record.flags.visible && record.flags.focusable):
             problems = list_append_builtin(problems, "widget `{identity::id_key(record.id)}` is focused but not enabled, visible and focusable")

@@ -144,7 +144,7 @@ export fn render_template(code: String, template: String, args: [String]) -> Res
 /// [`render_template`].
 export fn render(catalog: ErrorCatalog, code: String, args: [String]) -> Result<String, String>:
     match lookup(catalog, code):
-        None:
+        None():
             Err("unknown error code `{code}`")
         Some(definition):
             render_template(code, definition.template, args)

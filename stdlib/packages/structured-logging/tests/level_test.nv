@@ -19,11 +19,11 @@ fn main():
     let parsed = level::level_from_name("warn")
     match parsed:
         Some(found): assert(found == level::Warn, "warn parses")
-        None: panic("warn should parse")
+        None(): panic("warn should parse")
     let unknown = level::level_from_name("WARN")
     match unknown:
         Some(_): panic("names are case-sensitive")
-        None: assert(true, "uppercase is not a level name")
+        None(): assert(true, "uppercase is not a level name")
 
     assert(level::at_least(level::Error, level::Info), "error is at least info")
     assert(level::at_least(level::Info, level::Info), "a level is at least itself")

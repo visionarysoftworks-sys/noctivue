@@ -16,7 +16,7 @@ import state
 /// errors.
 export fn handle_key(dialog_state: state::DialogState, event_value: event::Event) -> Result<state::DialogState, String>:
     match event::key_payload(event_value):
-        None: Ok(dialog_state)
+        None(): Ok(dialog_state)
         Some(key):
             if key.action != event::KeyDown:
                 Ok(dialog_state)

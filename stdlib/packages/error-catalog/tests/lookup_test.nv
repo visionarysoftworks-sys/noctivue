@@ -16,12 +16,12 @@ fn book_with_two() -> catalog::ErrorCatalog:
 fn has_code(book: catalog::ErrorCatalog, code: String) -> Bool:
     match catalog::lookup(book, code):
         Some(_): true
-        None: false
+        None(): false
 
 fn has_name(book: catalog::ErrorCatalog, name: String) -> Bool:
     match catalog::lookup_name(book, name):
         Some(_): true
-        None: false
+        None(): false
 
 fn test_by_code():
     let book = book_with_two()
@@ -32,7 +32,7 @@ fn test_by_code():
             assert(found.template == "type mismatch", "template field")
             let kind = severity::severity_name(found.severity)
             assert(kind == "error", "severity field")
-        None: panic("E0200 should be found")
+        None(): panic("E0200 should be found")
 
 fn test_by_name():
     let book = book_with_two()
@@ -41,7 +41,7 @@ fn test_by_name():
             assert(found.code == "W0101", "code of the named entry")
             let kind = severity::severity_name(found.severity)
             assert(kind == "warning", "severity of the named entry")
-        None: panic("private_item_used should be found")
+        None(): panic("private_item_used should be found")
 
 fn test_missing():
     let book = book_with_two()
@@ -57,7 +57,7 @@ fn test_first_match_wins():
     let book = catalog::ErrorCatalog { entries: [first, second] }
     match catalog::lookup(book, "E0200"):
         Some(found): assert(found.name == "first_name", "first duplicate wins")
-        None: panic("duplicate catalog should still match")
+        None(): panic("duplicate catalog should still match")
 
 fn test_repeated_lookups():
     let book = book_with_two()

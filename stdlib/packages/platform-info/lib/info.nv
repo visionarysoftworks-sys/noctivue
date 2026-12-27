@@ -154,15 +154,15 @@ export fn validate(info: PlatformInfo) -> Result<PlatformInfo, String>:
     match check_os(info):
         Some(message):
             return Err(message)
-        None:
+        None():
             match check_family(info):
                 Some(message):
                     return Err(message)
-                None:
+                None():
                     match check_layout(info):
                         Some(message):
                             Err(message)
-                        None:
+                        None():
                             Ok(info)
 
 fn check_os(info: PlatformInfo) -> Option<String>:

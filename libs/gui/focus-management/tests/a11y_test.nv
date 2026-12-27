@@ -48,7 +48,7 @@ fn main():
     // The current ring entry is the focused node.
     match a11y::focused_node(source, ring_value):
         Some(entry): assert(node::accessible_name(entry) == "First", "focused name")
-        None: panic("expected a focused node")
+        None(): panic("expected a focused node")
     assert(a11y::focused_name(source, ring_value) == "First", "focused name helper")
 
     // Snapshot lines: one per node, marker only on the focused one.

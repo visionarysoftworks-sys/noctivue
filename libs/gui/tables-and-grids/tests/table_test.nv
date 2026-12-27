@@ -51,16 +51,16 @@ fn main():
 
     match table::find_column(value, "name"):
         Some(found): assert(found.key == "name", "found column")
-        None: panic("expected a column")
+        None(): panic("expected a column")
     match table::find_column(value, "ghost"):
         Some(_): panic("absent column must be None")
-        None: assert(true, "absent column is None")
+        None(): assert(true, "absent column is None")
     match table::find_row(value, "b"):
         Some(found): assert(found.id == "b", "found row")
-        None: panic("expected a row")
+        None(): panic("expected a row")
     match table::find_row(value, "z"):
         Some(_): panic("absent row must be None")
-        None: assert(true, "absent row is None")
+        None(): assert(true, "absent row is None")
 
     match table::column_at(value, 3):
         Ok(_): panic("out-of-range column must fail")

@@ -58,7 +58,7 @@ fn apply_key(base: text_state::TextInputState, payload: event::KeyEvent) -> text
                     selection::extend_caret(base, movement)
                 else:
                     selection::move_caret(base, movement)
-            None:
+            None():
                 edit_key(base, payload.key)
 
 /// Reduce one event into the next input state. Only keyboard events are
@@ -71,7 +71,7 @@ export fn key_event(
         Err("text input is disabled")
     else:
         match event::key_payload(event_value):
-            None: Err("event is not a keyboard event")
+            None(): Err("event is not a keyboard event")
             Some(payload):
                 if payload.action == event::KeyUp:
                     Ok(current)

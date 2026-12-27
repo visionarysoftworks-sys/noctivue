@@ -11,7 +11,7 @@ fn main():
     let fresh = reader::new(f.contents); let word = reader::read_word(fresh)
     match word.value:
         Some(w1): assert(w1 == "alpha", "flush contents start with the first word")
-        None: assert(false, "flush contents should not be empty")
+        None(): assert(false, "flush contents should not be empty")
     assert(writer::is_empty(f.writer), "flush leaves an empty writer")
     println("roundtrip_test: ok")
 
@@ -19,5 +19,5 @@ fn expect_line(r: reader::Reader, want: String) -> reader::Reader:
     let step = reader::read_line(r); let rest = step.rest
     match step.value:
         Some(line): assert(line == want, "expected {want}, got {line}")
-        None: assert(false, "expected {want}, got end of input")
+        None(): assert(false, "expected {want}, got end of input")
     rest

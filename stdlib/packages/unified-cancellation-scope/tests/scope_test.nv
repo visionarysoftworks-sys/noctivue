@@ -53,7 +53,7 @@ fn main():
     match at:
         Some(tick):
             assert(tick == 100, "deadline tick")
-        None:
+        None():
             panic("deadline was not stored")
 
     assert(!scope::expired(root, 99), "before the deadline")

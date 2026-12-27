@@ -38,7 +38,7 @@ fn two_actions() -> state::DialogState:
 fn focus_id(dialog_value: state::DialogState) -> String:
     match state::focused_action_id(dialog_value):
         Some(id): id
-        None: "none"
+        None(): "none"
 
 main():
     let opened = expect_dialog(state::open_dialog(two_actions()))

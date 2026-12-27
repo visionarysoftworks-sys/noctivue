@@ -17,7 +17,7 @@ fn config_or(name: String, default: String) -> String:
     match env_get(name):
         Some(value):
             value
-        None:
+        None():
             default
 
 /// Read a required variable (missing names the variable in the error).
@@ -25,5 +25,5 @@ fn config_require(name: String) -> Result<String, String>:
     match env_get(name):
         Some(value):
             Ok(value)
-        None:
+        None():
             Err("required configuration {name} is not set")

@@ -35,13 +35,13 @@ fn main():
     let props = properties::apply_to_properties(form, widget_properties::empty_properties())
     match widget_properties::property_text(props, widget_properties::Label):
         Some(text): println("label: {text}")
-        None: println("label: <missing>")
+        None(): println("label: <missing>")
     match widget_properties::property_number(props, widget_properties::SelectedIndex):
         Some(number): println("selected index: {number}")
-        None: println("selected index: <missing>")
+        None(): println("selected index: <missing>")
     match widget_properties::property_text(props, widget_properties::Placeholder):
         Some(text): println("placeholder: {text}")
-        None: println("placeholder: <missing>")
+        None(): println("placeholder: <missing>")
 
     println(bindings::describe(form))
 

@@ -15,10 +15,10 @@ export enum Severity:
 /// Lowercase stable name: `error`, `warning`, `note` or `help`.
 export fn severity_name(value: Severity) -> String:
     match value:
-        Error: "error"
-        Warning: "warning"
-        Note: "note"
-        Help: "help"
+        Error(): "error"
+        Warning(): "warning"
+        Note(): "note"
+        Help(): "help"
 
 /// Sorting rank: `Error` 3, `Warning` 2, `Note` 1, `Help` 0.
 ///
@@ -27,10 +27,10 @@ export fn severity_name(value: Severity) -> String:
 /// gaps in a future release but never change relative order.
 export fn severity_rank(value: Severity) -> Int:
     match value:
-        Error: 3
-        Warning: 2
-        Note: 1
-        Help: 0
+        Error(): 3
+        Warning(): 2
+        Note(): 1
+        Help(): 0
 
 /// Parse a lowercase severity name.
 ///

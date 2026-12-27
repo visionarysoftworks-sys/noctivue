@@ -68,15 +68,15 @@ export fn parse_count(hint: Option<String>, label: String) -> Result<Int, String
         Some(text):
             match to_int(text):
                 Some(value): Ok(value)
-                None: Err("{label} hint is not an integer: {text}")
-        None:
+                None(): Err("{label} hint is not an integer: {text}")
+        None():
             Ok(0)
 
 /// INTERNAL - an absent text hint becomes `""`; present text is kept.
 export fn parse_text(hint: Option<String>) -> String:
     match hint:
         Some(text): text
-        None: ""
+        None(): ""
 
 /// Decide the system info from injected hints.
 ///
@@ -131,6 +131,6 @@ export fn from_hints() -> Result<system_info::SystemInfo, String>:
 export fn first_present(primary: Option<String>, fallback: Option<String>) -> Option<String>:
     match primary:
         Some(value): Some(value)
-        None: fallback
+        None(): fallback
 
 export *

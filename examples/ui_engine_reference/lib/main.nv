@@ -39,13 +39,13 @@ fn build_widgets(width: Int) -> [Widget]:
     let breakpoints = responsive.default_breakpoints()
     var columns = 2
     match responsive.screen_size(width, breakpoints):
-        Compact:
+        Compact():
             columns = 2
-        Medium:
+        Medium():
             columns = 3
-        Wide:
+        Wide():
             columns = 4
-        ExtraWide:
+        ExtraWide():
             columns = 6
     var widgets: [Widget] = [controller()]
 
@@ -149,7 +149,7 @@ fn reposition(widgets: [Widget], controller_state: Widget, old_offset: Int, new_
                                     moved = ui.widget.with_bounds(moved, ui.canvas.rect(widget.bounds.origin.x, sticky_y + 9, widget.bounds.width, widget.bounds.height))
                                 var visible = y >= 72 && y < viewport_height
                                 match widget.kind:
-                                    ListItemKind:
+                                    ListItemKind():
                                         let item_index = widget.state.selected_index
                                         visible = visible && item_index >= visible_rows.first && item_index < visible_rows.end
                                     _:
@@ -181,7 +181,7 @@ fn on_event(event: GuiEvent, widgets: [Widget]) -> Result<[Widget], String>:
                             new_offset = clamp_scroll(controller_state.state.minimum + controller_state.state.maximum - y)
                     PointerUp(x, y, button):
                         controller_state.state.focused = false
-                    PointerCancelled:
+                    PointerCancelled():
                         controller_state.state.focused = false
                     _:
                         new_offset = old_offset

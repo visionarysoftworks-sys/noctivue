@@ -42,16 +42,16 @@ fn test_get():
     let list = sample()
     match array_list::get(list, 0):
         Some(value): assert(value == 10, "first element")
-        None: assert(false, "first element missing")
+        None(): assert(false, "first element missing")
     match array_list::get(list, 2):
         Some(value): assert(value == 30, "last element")
-        None: assert(false, "last element missing")
+        None(): assert(false, "last element missing")
     match array_list::get(list, 3):
         Some(_): assert(false, "past the end is not present")
-        None: assert(true, "past the end is None")
+        None(): assert(true, "past the end is None")
     match array_list::get(list, -1):
         Some(_): assert(false, "negative index is not present")
-        None: assert(true, "negative index is None")
+        None(): assert(true, "negative index is None")
     println("get: ok")
 
 fn test_set():
@@ -107,10 +107,10 @@ fn test_pop():
             assert(popped.value == 30, "pop returns the last element")
             assert(array_list::to_array(popped.list) == [10, 20], "pop shortens the list")
             assert(array_list::capacity(popped.list) == array_list::capacity(list), "pop keeps capacity")
-        None: assert(false, "pop on a non-empty list")
+        None(): assert(false, "pop on a non-empty list")
     match array_list::pop(array_list::new()):
         Some(_): assert(false, "pop on empty must be None")
-        None: assert(true, "pop on empty is None")
+        None(): assert(true, "pop on empty is None")
     println("pop: ok")
 
 fn test_slice():

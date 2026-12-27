@@ -67,18 +67,18 @@ export fn find(registry: IconRegistry, id: names::IconId) -> Option<IconDefiniti
 export fn lookup(registry: IconRegistry, id: names::IconId) -> Result<IconDefinition, String>:
     match find(registry, id):
         Some(definition): Ok(definition)
-        None: Err("unknown icon `{id.name}`")
+        None(): Err("unknown icon `{id.name}`")
 
 export fn has(registry: IconRegistry, id: names::IconId) -> Bool:
     match find(registry, id):
         Some(_): true
-        None: false
+        None(): false
 
 /// Register one definition. Names are unique: the second registration fails.
 export fn register(registry: IconRegistry, definition: IconDefinition) -> Result<IconRegistry, String>:
     match find(registry, definition.id):
         Some(_): Err("duplicate icon `{definition.id.name}`")
-        None:
+        None():
             let entries = list_append_builtin(registry.entries, definition)
             let updated = IconRegistry { entries: entries }; Ok(updated)
 

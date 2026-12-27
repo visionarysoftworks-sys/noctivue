@@ -154,7 +154,7 @@ fn main():
     assert(!item::contains_item(flat, "missing"), "missing contains")
     match item::checked_of(flat, "recent-1"):
         Some(value): assert(!value, "unchecked by default")
-        None: panic("expected a checked flag")
+        None(): panic("expected a checked flag")
     match item::enabled_of(flat, "missing"):
         Some(_): panic("missing entry has no enabled flag")
-        None: assert(true, "missing entry")
+        None(): assert(true, "missing entry")

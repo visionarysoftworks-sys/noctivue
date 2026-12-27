@@ -13,7 +13,7 @@ fn main():
     match main::eq_int_problem("assert_eq_int", 1, 2, "answer"):
         Some(problem):
             assert(problem == "assert_eq_int failed: answer (expected 2, got 1)", "flat problem predicate")
-        None: assert(false, "the barrel must expose the problem predicates")
+        None(): assert(false, "the barrel must expose the problem predicates")
     let pkg = main::api::package_name()
     assert(pkg == "assertions", "package name through the barrel")
     let caps = main::api::capabilities(); let count = main::api::capability_count()

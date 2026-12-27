@@ -83,7 +83,7 @@ fn find_in(nodes: [Node], name: String, i: Int) -> Option<Node>:
         let child = nodes[i]
         match find(child, name):
             Some(hit): Some(hit)
-            None: find_in(nodes, name, i + 1)
+            None(): find_in(nodes, name, i + 1)
 
 /// All character data in the subtree, in document order.
 ///

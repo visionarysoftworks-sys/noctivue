@@ -193,7 +193,7 @@ export fn lifecycle_event(kind: LifecycleKind) -> Event:
 
 fn pointer_action_is_wheel(action: PointerAction) -> Bool:
     match action:
-        Wheel: true
+        Wheel(): true
         _: false
 
 /// Re-check a normalized event. Hand-built values that skip a constructor are
@@ -239,11 +239,11 @@ export fn event_kind(event_value: Event) -> EventKind:
 
 export fn event_kind_name(kind: EventKind) -> String:
     match kind:
-        Pointer: "pointer"
-        Keyboard: "keyboard"
-        Text: "text"
-        Resize: "resize"
-        Lifecycle: "lifecycle"
+        Pointer(): "pointer"
+        Keyboard(): "keyboard"
+        Text(): "text"
+        Resize(): "resize"
+        Lifecycle(): "lifecycle"
 
 export fn event_kind_from_name(name: String) -> Result<EventKind, String>:
     if name == "pointer":
@@ -265,11 +265,11 @@ export fn event_kind_from_name(name: String) -> Result<EventKind, String>:
 
 export fn pointer_button_name(button: PointerButton) -> String:
     match button:
-        Primary: "primary"
-        Secondary: "secondary"
-        Middle: "middle"
-        Back: "back"
-        Forward: "forward"
+        Primary(): "primary"
+        Secondary(): "secondary"
+        Middle(): "middle"
+        Back(): "back"
+        Forward(): "forward"
 
 export fn pointer_button_from_name(name: String) -> Result<PointerButton, String>:
     if name == "primary":
@@ -291,31 +291,31 @@ export fn pointer_button_from_name(name: String) -> Result<PointerButton, String
 
 export fn pointer_action_name(action: PointerAction) -> String:
     match action:
-        Moved: "moved"
-        Pressed: "pressed"
-        Released: "released"
-        Cancelled: "cancelled"
-        Wheel: "wheel"
+        Moved(): "moved"
+        Pressed(): "pressed"
+        Released(): "released"
+        Cancelled(): "cancelled"
+        Wheel(): "wheel"
 
 export fn key_action_name(action: KeyAction) -> String:
     match action:
-        KeyDown: "down"
-        KeyRepeat: "repeat"
-        KeyUp: "up"
+        KeyDown(): "down"
+        KeyRepeat(): "repeat"
+        KeyUp(): "up"
 
 export fn text_kind_name(kind: TextKind) -> String:
     match kind:
-        Commit: "commit"
-        Preedit: "preedit"
+        Commit(): "commit"
+        Preedit(): "preedit"
 
 export fn lifecycle_kind_name(kind: LifecycleKind) -> String:
     match kind:
-        WindowOpened: "window_opened"
-        WindowClosed: "window_closed"
-        WindowFocused: "window_focused"
-        WindowBlurred: "window_blurred"
-        WidgetAttached: "widget_attached"
-        WidgetDetached: "widget_detached"
+        WindowOpened(): "window_opened"
+        WindowClosed(): "window_closed"
+        WindowFocused(): "window_focused"
+        WindowBlurred(): "window_blurred"
+        WidgetAttached(): "widget_attached"
+        WidgetDetached(): "widget_detached"
 
 export fn lifecycle_kind_from_name(name: String) -> Result<LifecycleKind, String>:
     if name == "window_opened":
@@ -365,23 +365,23 @@ fn pointer_describe(pointer: PointerEvent) -> String:
     let button = pointer_button_name(pointer.button)
     let delta = "{pointer.wheel_delta}"
     match pointer.action:
-        Moved: "pointer.moved(" + position + ")"
-        Pressed: "pointer.pressed(" + position + "," + button + ")"
-        Released: "pointer.released(" + position + "," + button + ")"
-        Cancelled: "pointer.cancelled"
-        Wheel: "pointer.wheel(" + position + "," + delta + ")"
+        Moved(): "pointer.moved(" + position + ")"
+        Pressed(): "pointer.pressed(" + position + "," + button + ")"
+        Released(): "pointer.released(" + position + "," + button + ")"
+        Cancelled(): "pointer.cancelled"
+        Wheel(): "pointer.wheel(" + position + "," + delta + ")"
 
 fn key_describe(key: KeyEvent) -> String:
     let mods = modifiers_describe(key.modifiers)
     match key.action:
-        KeyDown: "key.down(" + key.key + "," + mods + ")"
-        KeyRepeat: "key.repeat(" + key.key + "," + mods + ")"
-        KeyUp: "key.up(" + key.key + "," + mods + ")"
+        KeyDown(): "key.down(" + key.key + "," + mods + ")"
+        KeyRepeat(): "key.repeat(" + key.key + "," + mods + ")"
+        KeyUp(): "key.up(" + key.key + "," + mods + ")"
 
 fn text_describe(text: TextEvent) -> String:
     match text.kind:
-        Commit: "text.commit(" + text.text + ")"
-        Preedit: "text.preedit(" + text.text + ")"
+        Commit(): "text.commit(" + text.text + ")"
+        Preedit(): "text.preedit(" + text.text + ")"
 
 fn resize_describe(resize: ResizeEvent) -> String:
     let width = "{resize.width}"

@@ -21,10 +21,10 @@ export struct MappedInput:
 
 export fn outcome_name(outcome: InputOutcome) -> String:
     match outcome:
-        InputUnchanged: "unchanged"
-        InputUpdated: "updated"
-        InputCommitted: "committed"
-        InputCancelled: "cancelled"
+        InputUnchanged(): "unchanged"
+        InputUpdated(): "updated"
+        InputCommitted(): "committed"
+        InputCancelled(): "cancelled"
 
 export fn outcome_from_name(name: String) -> Result<InputOutcome, String>:
     if name == "unchanged":
@@ -48,7 +48,7 @@ fn mapped(session: composition::CompositionSession, outcome: InputOutcome) -> Ma
 /// `Commit` inserts the text at the caret (requires `Commit`).
 export fn apply_text(session: composition::CompositionSession, caps: capabilities::PlatformCapabilities, event_value: event::Event) -> Result<MappedInput, String>:
     match event::text_payload(event_value):
-        None: Err("event has no text payload")
+        None(): Err("event has no text payload")
         Some(payload):
             match composition::validate(session):
                 Err(e): Err(e)
@@ -91,7 +91,7 @@ fn move_by(session: composition::CompositionSession, delta: Int) -> Result<Mappe
 /// every other key leaves the session unchanged.
 export fn apply_key(session: composition::CompositionSession, event_value: event::Event) -> Result<MappedInput, String>:
     match event::key_payload(event_value):
-        None: Err("event has no keyboard payload")
+        None(): Err("event has no keyboard payload")
         Some(payload):
             if payload.action == event::KeyUp:
                 Ok(mapped(session, InputUnchanged))
@@ -135,7 +135,7 @@ export fn apply(session: composition::CompositionSession, caps: capabilities::Pl
         else:
             if event::event_is_lifecycle(event_value):
                 match event::lifecycle_payload(event_value):
-                    None: Err("event has no lifecycle payload")
+                    None(): Err("event has no lifecycle payload")
                     Some(payload):
                         if payload.kind == event::WindowBlurred || payload.kind == event::WindowClosed:
                             Ok(mapped(composition::cancel(session), InputCancelled))

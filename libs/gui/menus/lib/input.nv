@@ -42,7 +42,7 @@ fn is_activation_key(key: String) -> Bool:
 
 fn tab_direction(event_value: event::Event) -> String:
     match traversal::traversal_direction(event_value):
-        None: ""
+        None(): ""
         Some(direction): traversal::direction_name(direction)
 
 /// Handle one normalized event, reporting the menu event it raised. See the
@@ -56,7 +56,7 @@ export fn handle_key_event(current: menu::Menu, event_value: event::Event) -> Re
             Ok(key_outcome(menu::navigate_previous(current)))
         else:
             match event::key_payload(event_value):
-                None: Ok(key_outcome(current))
+                None(): Ok(key_outcome(current))
                 Some(key):
                     if event::key_action_name(key.action) == "up":
                         Ok(key_outcome(current))

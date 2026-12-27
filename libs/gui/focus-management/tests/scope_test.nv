@@ -38,7 +38,7 @@ fn build() -> composition::WidgetArena:
 fn current_key(value: ring::FocusRing) -> String:
     match ring::ring_current(value):
         Some(id): identity::id_key(id)
-        None: "none"
+        None(): "none"
 
 fn expect_ring(result: Result<ring::FocusRing, String>) -> ring::FocusRing:
     match result:
@@ -55,7 +55,7 @@ main():
     assert(scope::scope_stack_depth(empty) == 0, "empty stack depth")
     match scope::active_scope(empty):
         Some(_): panic("empty stack has no active scope")
-        None: assert(true, "empty stack has no active scope")
+        None(): assert(true, "empty stack has no active scope")
     match scope::exit_scope(empty):
         Ok(_): panic("cannot exit an empty stack")
         Err(e): assert(e == "cannot exit an empty focus scope stack", "empty exit message")
@@ -71,7 +71,7 @@ main():
             assert(scope::scope_contains(entry, panel), "scope contains its root")
             assert(scope::scope_isolates(entry, root), "scope isolates the outside")
             assert(scope::scope_depth(entry) == 1, "scope depth")
-        None: panic("expected an active scope")
+        None(): panic("expected an active scope")
 
     // Ring isolation filters the order and preserves the current entry by id.
     let target = child(panel, 1)

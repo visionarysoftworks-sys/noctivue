@@ -16,7 +16,7 @@ fn main():
                             match dm::as_text(host):
                                 Ok(text): assert(text == "localhost", "host text")
                                 Err(e): panic(e)
-                        None: panic("missing host")
+                        None(): panic("missing host")
                     match query::get(server, "ports"):
                         Some(ports):
                             match query::index(ports, 1):
@@ -24,24 +24,24 @@ fn main():
                                     match dm::as_int(item):
                                         Ok(n): assert(n == 443, "second port")
                                         Err(e): panic(e)
-                                None: panic("missing port 1")
+                                None(): panic("missing port 1")
                             match query::index(ports, 9):
                                 Some(_): panic("out-of-range index must be None")
-                                None: assert(true, "out of range")
-                        None: panic("missing ports")
-                None: panic("missing server")
+                                None(): assert(true, "out of range")
+                        None(): panic("missing ports")
+                None(): panic("missing server")
 
             // Missing keys and wrong kinds are None, never errors.
             match query::get(doc, "missing"):
                 Some(_): panic("missing key must be None")
-                None: assert(true, "missing key")
+                None(): assert(true, "missing key")
             let text = dm::text_value("scalar")
             match query::index(text, 0):
                 Some(_): panic("index on text must be None")
-                None: assert(true, "wrong kind index")
+                None(): assert(true, "wrong kind index")
             match query::get(dm::array_value([]), "k"):
                 Some(_): panic("get on array must be None")
-                None: assert(true, "wrong kind get")
+                None(): assert(true, "wrong kind get")
         Err(e):
             panic(e.message)
     println("query: ok")

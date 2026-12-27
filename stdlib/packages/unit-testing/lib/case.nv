@@ -60,7 +60,7 @@ export fn skip_problem(name: String, reason: String) -> Option<String>:
 export fn skip(name: String, reason: String) -> TestCase:
     match skip_problem(name, reason):
         Some(problem): panic(problem)
-        None:
+        None():
             let marked = skip_marker() + name + ": " + reason
             let item = TestCase { name: marked, passed: true }
             item

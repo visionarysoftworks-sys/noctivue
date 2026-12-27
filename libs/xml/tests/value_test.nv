@@ -19,7 +19,7 @@ fn text_field(source: String, key: String) -> String:
     let root = node::root_of(doc)
     let projected = value_bridge::to_value(root)
     match value::get(projected, key):
-        None:
+        None():
             panic("missing field " + key)
         Some(inner):
             match value::as_text(inner):
@@ -35,7 +35,7 @@ fn main():
     let root = node::root_of(doc)
     let projected = value_bridge::to_value(root)
     match value::get(projected, "attributes"):
-        None: panic("attributes missing")
+        None(): panic("attributes missing")
         Some(attributes):
             match value::as_array(attributes):
                 Err(e): panic("attributes: " + e)
@@ -60,7 +60,7 @@ fn main():
     let root2 = node::root_of(doc2)
     let projected2 = value_bridge::to_value(root2)
     match value::get(projected2, "children"):
-        None: panic("children missing")
+        None(): panic("children missing")
         Some(children):
             match value::as_array(children):
                 Err(e): panic("children: " + e)
@@ -68,7 +68,7 @@ fn main():
                     assert(items.length == 1, "one child")
                     let only = items[0]
                     match value::get(only, "name"):
-                        None: panic("child name missing")
+                        None(): panic("child name missing")
                         Some(inner):
                             match value::as_text(inner):
                                 Ok(found): assert(found == "q", "child name")

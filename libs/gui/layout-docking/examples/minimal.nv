@@ -53,7 +53,7 @@ fn main():
         Ok(target):
             match target:
                 Some(id): println("pointer hits {id}")
-                None: println("pointer hits nothing")
+                None(): println("pointer hits nothing")
         Err(e): panic(e)
 
     let resized = expect_layout(ratio::resize_by(dock, side::Left, 0 - 40, 960))

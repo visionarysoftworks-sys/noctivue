@@ -20,7 +20,7 @@ export fn key_event(
     event_value: event::Event,
 ) -> Result<button::ButtonState, String>:
     match event::key_payload(event_value):
-        None: Ok(current)
+        None(): Ok(current)
         Some(payload):
             if !button::is_activation_key(payload.key):
                 Ok(current)
@@ -47,7 +47,7 @@ export fn focus_event(
     arena: composition::WidgetArena,
 ) -> Result<button::ButtonState, String>:
     match ring::ring_current(ring_value):
-        None: button::with_focused(current, false)
+        None(): button::with_focused(current, false)
         Some(id):
             match transfer::focus_eligibility(arena, id):
                 Err(reason): Err(transfer::rejection_message(reason, id))

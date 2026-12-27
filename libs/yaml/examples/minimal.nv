@@ -36,7 +36,7 @@ fn main():
                     match dm::as_text(v):
                         Ok(text): println("name: " + text)
                         Err(e): println("not text: " + e)
-                None:
+                None():
                     println("name: missing")
 
     // Sequence index on a fresh parse.
@@ -51,9 +51,9 @@ fn main():
                             match dm::as_text(v):
                                 Ok(text): println("second tag: " + text)
                                 Err(e): println("not text: " + e)
-                        None:
+                        None():
                             println("second tag: missing")
-                None:
+                None():
                     println("tags: missing")
 
     // Errors carry a line, a column, and a named code.

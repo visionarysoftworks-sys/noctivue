@@ -23,9 +23,9 @@ export enum BindingMode:
 /// Stable display name: `one-way`, `two-way`, or `one-time`.
 export fn mode_name(mode: BindingMode) -> String:
     match mode:
-        OneWay: "one-way"
-        TwoWay: "two-way"
-        OneTime: "one-time"
+        OneWay(): "one-way"
+        TwoWay(): "two-way"
+        OneTime(): "one-time"
 
 /// One view-model edge between a source path and a target path.
 ///
@@ -172,14 +172,14 @@ export fn validate_value(entry: Binding, value: String) -> Result<Binding, Strin
             match parse_flag(value):
                 Some(_):
                     problem = ""
-                None:
+                None():
                     problem = "binding {entry.id}: target '{entry.target}' expects true or false"
         else:
             if kind == "number":
                 match parse_int(value):
                     Some(_):
                         problem = ""
-                    None:
+                    None():
                         problem = "binding {entry.id}: target '{entry.target}' expects an integer"
     if problem != "":
         Err(problem)

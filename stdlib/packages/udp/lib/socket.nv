@@ -71,7 +71,7 @@ export fn send_to(socket: UdpSocket, bytes: [Int], target: address::UdpAddress) 
         Ok(_):
             match datagram_problem(bytes):
                 Some(failure): Err(failure)
-                None:
+                None():
                     if socket.state == state_closed():
                         Err(error::udp_error(error::stage_state(), "send_to on a closed socket"))
                     else:

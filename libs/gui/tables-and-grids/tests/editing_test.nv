@@ -74,7 +74,7 @@ fn main():
     let resized = expect_table(editing::resize_column(value, "name", 24))
     match table::find_column(resized, "name"):
         Some(entry_value): assert(entry_value.width == 24, "width changed")
-        None: panic("column vanished")
+        None(): panic("column vanished")
     match editing::resize_column(value, "name", 0):
         Ok(_): panic("zero width must fail")
         Err(e): assert(e == "column `name` width must be positive", "zero width message: {e}")

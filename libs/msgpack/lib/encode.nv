@@ -36,7 +36,7 @@ export fn encode(v: value::Value) -> [Int]:
 /// Encode `v`, or name the first reason it cannot be encoded.
 export fn try_encode(v: value::Value) -> Result<[Int], String>:
     match v:
-        Null: Ok([0xc0])
+        Null(): Ok([0xc0])
         Bool(b):
             if b:
                 Ok([0xc3])

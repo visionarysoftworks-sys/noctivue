@@ -26,10 +26,10 @@ enum Direction:
 
 describe_dir(dir: Direction) -> String:
     match dir:
-        North: "Going up"
-        South: "Going down"
-        East: "Going right"
-        West: "Going left"
+        North(): "Going up"
+        South(): "Going down"
+        East(): "Going right"
+        West(): "Going left"
 
 // ─── Option type and ? operator ───
 find_user(id: Int) -> Option<User>:

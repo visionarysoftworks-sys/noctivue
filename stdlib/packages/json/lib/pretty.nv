@@ -37,7 +37,7 @@ export fn pretty_pad(level: Int, width: Int) -> String:
 /// INTERNAL - render at a nesting `level`.
 export fn pretty_render(v: value::Value, level: Int, width: Int) -> String:
     match v:
-        Null: "null"
+        Null(): "null"
         Bool(b):
             if b:
                 "true"

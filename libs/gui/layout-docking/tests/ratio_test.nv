@@ -34,7 +34,7 @@ fn expect_int(result: Result<Int, String>) -> Int:
 fn ratio_of(value: layout::DockLayout, id: String) -> Int:
     match layout::find_node(value, id):
         Some(entry): entry.ratio
-        None: panic("missing node {id}")
+        None(): panic("missing node {id}")
 
 fn total_of(value: layout::DockLayout, side_value: side::DockSide) -> Int:
     expect_int(ratio::side_ratio_total(value, side_value))

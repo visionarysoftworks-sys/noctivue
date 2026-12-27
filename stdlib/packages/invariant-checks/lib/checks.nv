@@ -19,7 +19,7 @@ export fn check_all(values: [invariants::Invariant]) -> [violations::Violation]:
         match found:
             Some(v):
                 out = list_append_builtin(out, v)
-            None:
+            None():
                 let nothing = 0
         i = i + 1
     out

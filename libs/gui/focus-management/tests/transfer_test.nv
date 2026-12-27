@@ -40,7 +40,7 @@ fn with_flags(arena: composition::WidgetArena, id: identity::WidgetId, flags: st
 fn focused(arena: composition::WidgetArena, id: identity::WidgetId) -> Bool:
     match composition::flags_of(arena, id):
         Some(flags): flags.focused
-        None: false
+        None(): false
 
 main():
     let arena = build()
@@ -81,7 +81,7 @@ main():
             assert(identity::id_eq(change.to, second), "transfer target")
             match change.from:
                 Some(id): assert(identity::id_eq(id, first), "transfer source")
-                None: panic("transfer source must be present")
+                None(): panic("transfer source must be present")
     match transfer::transfer(arena, None, root):
         Ok(_): panic("transfer to the root must be rejected")
         Err(reason): assert(transfer::rejection_name(reason) == "not-focusable", "transfer rejection")

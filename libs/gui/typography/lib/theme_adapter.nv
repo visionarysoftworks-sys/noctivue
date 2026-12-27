@@ -35,7 +35,7 @@ export fn role_from_token(name: String) -> Option<String>:
 export fn role_from_style_token(props: [properties::Property]) -> Option<String>:
     match properties::property_text(props, properties::StyleToken):
         Some(name): role_from_token(name)
-        None: None
+        None(): None
 
 /// The theme's `TypeStyle` for a role: family, size, weight, and line height
 /// resolved together.
@@ -69,4 +69,4 @@ export fn font_request_from_properties(
 ) -> Result<font::FontRequest, String>:
     match role_from_style_token(props):
         Some(role): font_request_from_theme(value, role)
-        None: font_request_from_theme(value, default_role())
+        None(): font_request_from_theme(value, default_role())

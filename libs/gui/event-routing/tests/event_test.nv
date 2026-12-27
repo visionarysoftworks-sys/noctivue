@@ -60,10 +60,10 @@ main():
             assert(payload.wheel_delta == 0 - 3, "wheel delta")
             let action = event::pointer_action_name(payload.action)
             assert(action == "wheel", "wheel action")
-        None: panic("expected pointer payload")
+        None(): panic("expected pointer payload")
     match event::pointer_payload(event::lifecycle_event(event::WindowOpened)):
         Some(_): panic("lifecycle has no pointer payload")
-        None: assert(true, "lifecycle has no pointer payload")
+        None(): assert(true, "lifecycle has no pointer payload")
 
     let buttons = [event::Primary, event::Secondary, event::Middle, event::Back, event::Forward]
     for button in buttons:
@@ -91,7 +91,7 @@ main():
             assert(!payload.modifiers.control, "control not set")
             let action = event::key_action_name(payload.action)
             assert(action == "down", "key down action")
-        None: panic("expected key payload")
+        None(): panic("expected key payload")
 
     // Text: commit and preedit share one shape and keep the exact text.
     let commit = expect_event(event::text_commit("hello"))
@@ -104,7 +104,7 @@ main():
             assert(payload.text == "hello", "text stored")
             let kind_name = event::text_kind_name(payload.kind)
             assert(kind_name == "commit", "text kind")
-        None: panic("expected text payload")
+        None(): panic("expected text payload")
 
     // Resize: logical size plus DPI.
     let resized = expect_event(event::resize_event(800, 600, 96))
@@ -116,7 +116,7 @@ main():
             assert(payload.width == 800, "resize width")
             assert(payload.height == 600, "resize height")
             assert(payload.dpi == 96, "resize dpi")
-        None: panic("expected resize payload")
+        None(): panic("expected resize payload")
     assert(event::default_dpi() == 96, "default dpi")
     assert(event::min_dpi() == 48, "min dpi")
     assert(event::max_dpi() == 768, "max dpi")
@@ -137,7 +137,7 @@ main():
             Some(payload):
                 let payload_name = event::lifecycle_kind_name(payload.kind)
                 assert(payload_name == kind_name, "lifecycle payload")
-            None: panic("expected lifecycle payload")
+            None(): panic("expected lifecycle payload")
 
     // Kind names round-trip for all five families.
     let kinds = [event::Pointer, event::Keyboard, event::Text, event::Resize, event::Lifecycle]
@@ -147,10 +147,10 @@ main():
     // Cross-family payload accessors return None, never a wrong payload.
     match event::key_payload(moved):
         Some(_): panic("pointer has no key payload")
-        None: assert(true, "pointer has no key payload")
+        None(): assert(true, "pointer has no key payload")
     match event::text_payload(moved):
         Some(_): panic("pointer has no text payload")
-        None: assert(true, "pointer has no text payload")
+        None(): assert(true, "pointer has no text payload")
     match event::resize_payload(moved):
         Some(_): panic("pointer has no resize payload")
-        None: assert(true, "pointer has no resize payload")
+        None(): assert(true, "pointer has no resize payload")

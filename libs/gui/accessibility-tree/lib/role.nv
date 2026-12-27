@@ -61,27 +61,27 @@ export fn all_roles() -> [AccessibleRole]:
 /// Stable kebab-case name; identical to widget-core's `semantics::role_name`.
 export fn role_name(value: AccessibleRole) -> String:
     match value:
-        RoleGeneric: "generic"
-        RoleButton: "button"
-        RoleLink: "link"
-        RoleCheckBox: "checkbox"
-        RoleRadioButton: "radio"
-        RoleSwitch: "switch"
-        RoleSlider: "slider"
-        RoleComboBox: "combobox"
-        RoleTextInput: "text-input"
-        RoleStaticText: "static-text"
-        RoleHeading: "heading"
-        RoleList: "list"
-        RoleListItem: "list-item"
-        RoleTable: "table"
-        RoleColumnHeader: "column-header"
-        RoleTab: "tab"
-        RoleMenuItem: "menu-item"
-        RoleDialog: "dialog"
-        RoleAlert: "alert"
-        RoleProgress: "progress"
-        RoleImage: "image"
+        RoleGeneric(): "generic"
+        RoleButton(): "button"
+        RoleLink(): "link"
+        RoleCheckBox(): "checkbox"
+        RoleRadioButton(): "radio"
+        RoleSwitch(): "switch"
+        RoleSlider(): "slider"
+        RoleComboBox(): "combobox"
+        RoleTextInput(): "text-input"
+        RoleStaticText(): "static-text"
+        RoleHeading(): "heading"
+        RoleList(): "list"
+        RoleListItem(): "list-item"
+        RoleTable(): "table"
+        RoleColumnHeader(): "column-header"
+        RoleTab(): "tab"
+        RoleMenuItem(): "menu-item"
+        RoleDialog(): "dialog"
+        RoleAlert(): "alert"
+        RoleProgress(): "progress"
+        RoleImage(): "image"
 
 export fn role_from_name(name: String) -> Result<AccessibleRole, String>:
     if name == "generic":
@@ -152,23 +152,23 @@ export fn role_from_name(name: String) -> Result<AccessibleRole, String>:
 /// Roles a user can operate, mirroring widget-core's semantic trait.
 export fn role_is_interactive(value: AccessibleRole) -> Bool:
     match value:
-        RoleButton: true
-        RoleLink: true
-        RoleCheckBox: true
-        RoleRadioButton: true
-        RoleSwitch: true
-        RoleSlider: true
-        RoleComboBox: true
-        RoleTextInput: true
-        RoleTab: true
-        RoleMenuItem: true
+        RoleButton(): true
+        RoleLink(): true
+        RoleCheckBox(): true
+        RoleRadioButton(): true
+        RoleSwitch(): true
+        RoleSlider(): true
+        RoleComboBox(): true
+        RoleTextInput(): true
+        RoleTab(): true
+        RoleMenuItem(): true
         _: false
 
 /// Roles that group other nodes.
 export fn role_is_container(value: AccessibleRole) -> Bool:
     match value:
-        RoleGeneric: true
-        RoleList: true
-        RoleTable: true
-        RoleDialog: true
+        RoleGeneric(): true
+        RoleList(): true
+        RoleTable(): true
+        RoleDialog(): true
         _: false

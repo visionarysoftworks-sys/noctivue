@@ -1,4 +1,4 @@
-//! Derive mechanism tests — Phase 5/M4 (ADR-018).
+﻿//! Derive mechanism tests â€” Phase 5/M4 (ADR-018).
 //!
 //! `derive Serialize for T:` / `derive Deserialize for T:` expand in
 //! the resolver to `to_json_<T>` / `from_json_<T>` plus a marker
@@ -142,7 +142,7 @@ fn main():
     match back.nick:
         Some(_):
             assert(false, "nick should be None")
-        None:
+        None():
             assert(true, "")
     match list_len_string(back.tags):
         2:
@@ -155,7 +155,7 @@ fn main():
     match back2.nick:
         Some(n):
             assert_string_eq(n, "bobby")
-        None:
+        None():
             assert(false, "nick should be Some")
 "#
         .to_string(),
@@ -210,12 +210,12 @@ fn main():
                     match back.gift:
                         Some(g):
                             assert_string_eq(g.city, "Berlin")
-                        None:
+                        None():
                             assert(false, "gift should be Some")
                     match back.notes:
                         Some(n):
                             assert_int_eq(list_len_string(n), 1)
-                        None:
+                        None():
                             assert(false, "notes should be Some")
                 Err(e):
                     assert(false, "decode failed")
@@ -391,3 +391,4 @@ fn derive_scope_requirements_are_loud() {
         "expected E0328 (missing JsonDoc), got: {codes:?}"
     );
 }
+

@@ -64,7 +64,7 @@ export fn render_object(fields: [dm::Field], path: [String], is_array_element: B
                                 draft = RenderState { text: draft.text, need_header: draft.need_header, failed: true, failure: e }
                     else:
                         draft = emit_entry(draft, path, is_array_element, is_root, key, dm::array_value(items))
-                Null:
+                Null():
                     draft = emit_entry(draft, path, is_array_element, is_root, key, dm::null_value())
                 Bool(b):
                     draft = emit_entry(draft, path, is_array_element, is_root, key, dm::bool_value(b))
@@ -140,7 +140,7 @@ export fn render_array_tables(items: [dm::Value], parent: [String], key: String)
 /// INTERNAL - inline TOML for a scalar or an array of inlines.
 export fn render_inline(value: dm::Value) -> Result<String, String>:
     match value:
-        Null:
+        Null():
             Err("unsupported_null: TOML has no null value")
         Bool(b):
             if b:

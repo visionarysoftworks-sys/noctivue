@@ -2012,22 +2012,9 @@ impl<'s> TypeChecker<'s> {
         match pat {
             ast::Pattern::Wildcard(_) => TypedPattern::Wildcard,
             ast::Pattern::Ident(name, span) => {
-                if let Some(payload_tys) = self.variant_payload_tys(name, scrutinee_ty) {
-                    if payload_tys.is_empty() {
-                        TypedPattern::Variant(name.clone(), Vec::new())
-                    } else {
-                        self.sink.emit(
-                            Diagnostic::error(format!(
-                                "variant `{name}` requires {} payload pattern(s)",
-                                payload_tys.len()
-                            ))
-                            .with_span(span.clone(), "payload pattern is missing")
-                            .with_code("E0200"),
-                        );
-                        TypedPattern::Wildcard
-                    }
-                } else if self.is_enum_type(scrutinee_ty)
+                if self.is_enum_type(scrutinee_ty)
                     && name.chars().next().map(char::is_uppercase).unwrap_or(false)
+                    && self.variant_payload_tys(name, scrutinee_ty).is_none()
                 {
                     self.sink.emit(
                         Diagnostic::error(format!(
@@ -2038,6 +2025,9 @@ impl<'s> TypeChecker<'s> {
                     );
                     TypedPattern::Wildcard
                 } else {
+                    // A bare identifier always binds the whole scrutinee.
+                    // Enum variants must use `Variant()` / `Variant(x)` so
+                    // a variant test cannot be confused with a catch-all.
                     env.bind(name.clone(), scrutinee_ty.clone());
                     TypedPattern::Ident(name.clone())
                 }

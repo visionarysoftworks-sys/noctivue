@@ -19,11 +19,11 @@
 // Expected: error E0010 "declaration classification cycle"
 // Expected golden: tests/golden/ambiguous_decls/cycle_indirect.json
 
-Apple:
+Apple():
     Banana()
 
-Banana:
+Banana():
     Cherry()
 
-Cherry:
+Cherry():
     Apple()

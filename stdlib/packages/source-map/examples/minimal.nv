@@ -20,13 +20,13 @@ fn main():
     map = add(map, make(20, 30, 300, "src/main.nv"))
     match source_map::origin_of(map, 5):
         Some(origin): println("origin of 5: {origin}")
-        None: println("origin of 5: none")
+        None(): println("origin of 5: none")
     match source_map::file_of(map, 25):
         Some(name): println("file of 25: {name}")
-        None: println("file of 25: none")
+        None(): println("file of 25: none")
     match source_map::origin_of(map, 15):
         Some(origin): println("origin of 15: {origin}")
-        None: println("origin of 15: none")
+        None(): println("origin of 15: none")
     println("rendered:"); println(render::render(map))
     // Chain: generated -> middle (map above) -> original (inner below).
     var inner = source_map::empty_map()
@@ -35,6 +35,6 @@ fn main():
         Ok(composed):
             match source_map::origin_of(composed, 5):
                 Some(origin): println("composed origin of 5: {origin}")
-                None: println("composed origin of 5: none")
+                None(): println("composed origin of 5: none")
         Err(e):
             println("compose error: {e}")

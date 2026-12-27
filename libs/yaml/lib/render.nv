@@ -24,7 +24,7 @@ export fn render(value: dm::Value) -> Result<String, String>:
                 Ok("[]\n")
             else:
                 render_sequence(items, 0)
-        Null:
+        Null():
             Ok("null\n")
         Bool(b):
             if b:
@@ -64,7 +64,7 @@ export fn render_mapping(fields: [dm::Field], indent: Int) -> Result<String, Str
                             out = out + prefix + "\n" + body
                         Err(e):
                             return Err(e)
-            Null:
+            Null():
                 out = out + prefix + " null\n"
             Bool(b):
                 if b:
@@ -106,7 +106,7 @@ export fn render_sequence(items: [dm::Value], indent: Int) -> Result<String, Str
                             out = out + prefix + "\n" + body
                         Err(e):
                             return Err(e)
-            Null:
+            Null():
                 out = out + prefix + " null\n"
             Bool(b):
                 if b:

@@ -12,7 +12,7 @@ import queue
 /// id counter and capacity; every other event returns the queue unchanged.
 export fn apply_event(value: queue::NotificationQueue, event_value: routing::Event) -> queue::NotificationQueue:
     match routing::lifecycle_payload(event_value):
-        None: value
+        None(): value
         Some(payload):
             if payload.kind == routing::WindowClosed:
                 queue::clear(value)

@@ -20,13 +20,13 @@ fn assert_string_eq(a: String, b: String):
 fn assert_some(o: Option<Int>):
     match o:
         Some(_): assert(true, "")
-        None: assert(false, "expected Some, found None")
+        None(): assert(false, "expected Some, found None")
 
 /// Assert the option is None.
 fn assert_none(o: Option<Int>):
     match o:
         Some(_): assert(false, "expected None, found Some")
-        None: assert(true, "")
+        None(): assert(true, "")
 
 /// Assert the result is Ok.
 fn assert_ok(r: Result<Int, String>):
@@ -60,13 +60,13 @@ fn assert_int_ne(a: Int, b: Int):
 fn assert_some_string(o: Option<String>):
     match o:
         Some(_): assert(true, "")
-        None: assert(false, "expected Some, found None")
+        None(): assert(false, "expected Some, found None")
 
 /// Assert the Bool option holds a value.
 fn assert_some_bool(o: Option<Bool>):
     match o:
         Some(_): assert(true, "")
-        None: assert(false, "expected Some, found None")
+        None(): assert(false, "expected Some, found None")
 
 /// Assert the String result is Ok.
 fn assert_ok_string(r: Result<String, String>):

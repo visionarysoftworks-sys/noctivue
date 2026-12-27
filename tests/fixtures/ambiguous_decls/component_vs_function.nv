@@ -27,8 +27,8 @@
 loading_screen() -> Screen:
     Screen()
 
-Screen:
+Screen():
     id: Int
 
-Splash:
+Splash():
     loading_screen()

@@ -21,10 +21,10 @@ export enum Mark:
 /// Canonical lowercase name: `bold`, `italic`, `underline`, or `code`.
 export fn mark_name(value: Mark) -> String:
     match value:
-        Bold: "bold"
-        Italic: "italic"
-        Underline: "underline"
-        Code: "code"
+        Bold(): "bold"
+        Italic(): "italic"
+        Underline(): "underline"
+        Code(): "code"
 
 /// Parse a canonical mark name. Unknown names are rejected with the list of
 /// valid ones.

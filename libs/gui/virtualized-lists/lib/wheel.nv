@@ -18,7 +18,7 @@ export fn wheel_delta(event_value: event::Event) -> Result<Int, String>:
                 Ok(pointer.wheel_delta)
             else:
                 Err("event is not a pointer wheel event")
-        None:
+        None():
             Err("event is not a pointer event")
 
 /// Map a wheel event onto scroll state: one wheel unit moves `step` pixels,

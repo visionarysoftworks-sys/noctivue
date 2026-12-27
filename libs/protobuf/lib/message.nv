@@ -98,7 +98,7 @@ export fn encode_field(f: field::WireField) -> Result<[Int], String>:
         Ok(number):
             let w = f.wire
             match w:
-                Varint:
+                Varint():
                     let n = f.int_value
                     if n < 0:
                         Err("encode_field: negative varint value {n}; encode it with zigzag_encode first")
@@ -107,7 +107,7 @@ export fn encode_field(f: field::WireField) -> Result<[Int], String>:
                         let payload = varint::encode_varint(n)
                         out = append_all(out, payload)
                         Ok(out)
-                Len:
+                Len():
                     match encode_ascii(f.text_value):
                         Err(e): Err("encode_field: " + e)
                         Ok(text_bytes):
@@ -116,8 +116,8 @@ export fn encode_field(f: field::WireField) -> Result<[Int], String>:
                             out = append_all(out, head)
                             out = append_all(out, text_bytes)
                             Ok(out)
-                I64: Err("encode_field: wire type I64 is not supported; use varint or len")
-                I32: Err("encode_field: wire type I32 is not supported; use varint or len")
+                I64(): Err("encode_field: wire type I64 is not supported; use varint or len")
+                I32(): Err("encode_field: wire type I32 is not supported; use varint or len")
 
 /// Encode a sequence of fields into one message body.
 export fn encode_message(fields: [field::WireField]) -> Result<[Int], String>:
@@ -210,7 +210,7 @@ export fn decode_message(bytes: [Int]) -> Result<[field::WireField], error::Erro
                                 failure_message = e
                             Ok(w):
                                 match w:
-                                    Varint:
+                                    Varint():
                                         match varint::decode_varint(bytes, position):
                                             Err(e):
                                                 failed = true
@@ -220,7 +220,7 @@ export fn decode_message(bytes: [Int]) -> Result<[field::WireField], error::Erro
                                                 let entry = field::WireField { number: field_number, wire: wire::Varint, int_value: value_step.value, text_value: "" }
                                                 fields = list_append_builtin(fields, entry)
                                                 position = value_step.next
-                                    Len:
+                                    Len():
                                         match varint::decode_varint(bytes, position):
                                             Err(e):
                                                 failed = true
@@ -244,7 +244,7 @@ export fn decode_message(bytes: [Int]) -> Result<[field::WireField], error::Erro
                                                             let entry = field::WireField { number: field_number, wire: wire::Len, int_value: count, text_value: text }
                                                             fields = list_append_builtin(fields, entry)
                                                             position = start + count
-                                    I64:
+                                    I64():
                                         match read_i64_le(bytes, position):
                                             Err(e):
                                                 failed = true
@@ -254,7 +254,7 @@ export fn decode_message(bytes: [Int]) -> Result<[field::WireField], error::Erro
                                                 let entry = field::WireField { number: field_number, wire: wire::I64, int_value: n, text_value: "" }
                                                 fields = list_append_builtin(fields, entry)
                                                 position = position + 8
-                                    I32:
+                                    I32():
                                         match read_i32_le(bytes, position):
                                             Err(e):
                                                 failed = true

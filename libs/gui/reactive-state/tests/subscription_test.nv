@@ -73,7 +73,7 @@ fn main():
     match update.change:
         Some(change):
             assert(subscription::change_eq(change, change), "change equals itself")
-        None: panic("expected a change")
+        None(): panic("expected a change")
     o = update.observable
     assert(observable::version(o) == 1, "one version per change")
 

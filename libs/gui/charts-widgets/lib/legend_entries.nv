@@ -45,7 +45,7 @@ export fn color_token_for(index: Int) -> String:
 fn theme_has(value: theme::Theme, name: String) -> Bool:
     match tokens::find(value.tokens, name):
         Some(_): true
-        None: false
+        None(): false
 
 /// One entry per series, in series order. A preferred token the theme does
 /// not define falls back to `color.foreground`; a renderer resolves the token

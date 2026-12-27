@@ -36,7 +36,7 @@ fn main():
         Ok(root):
             match value::get(root, "name"):
                 Some(name): println("name: " + value::stringify(name))
-                None: println("name: missing")
+                None(): println("name: missing")
 
     match parser::parse(document()):
         Err(e):
@@ -46,8 +46,8 @@ fn main():
                 Some(tags):
                     match value::index(tags, 0):
                         Some(first): println("first tag: " + value::stringify(first))
-                        None: println("first tag: missing")
-                None: println("tags: missing")
+                        None(): println("first tag: missing")
+                None(): println("tags: missing")
 
     // A hand-built value renders and validates.
     let entry = value::field("ok", value::bool_value(true))
@@ -92,7 +92,7 @@ fn main():
                 Ok(parts):
                     match pointer::get_pointer(root, parts):
                         Some(found): println("pointer /tags/1: " + value::stringify(found))
-                        None: println("pointer /tags/1: missing")
+                        None(): println("pointer /tags/1: missing")
 
     // Immutable edit: set a field, then merge and render canonically.
     match parser::parse("\{\"a\":1\}"):

@@ -70,7 +70,7 @@ fn apply_entry(
                     Some(flag):
                         let prop = widget_properties::flag_property(key, flag)
                         widget_properties::set_property(props, prop)
-                    None:
+                    None():
                         let prop = widget_properties::custom_text_property(target, text)
                         widget_properties::set_property(props, prop)
             else:
@@ -79,13 +79,13 @@ fn apply_entry(
                         Some(number):
                             let prop = widget_properties::number_property(key, number)
                             widget_properties::set_property(props, prop)
-                        None:
+                        None():
                             let prop = widget_properties::custom_text_property(target, text)
                             widget_properties::set_property(props, prop)
                 else:
                     let prop = widget_properties::text_property(key, text)
                     widget_properties::set_property(props, prop)
-        None:
+        None():
             let prop = widget_properties::custom_text_property(target, text)
             widget_properties::set_property(props, prop)
 

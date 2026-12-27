@@ -35,10 +35,10 @@ main():
     // Lifecycle kind -> action.
     match event_map::action_for_lifecycle(event::WindowOpened):
         Some(action): assert(action == lifecycle::Show, "opened is show")
-        None: panic("opened must map")
+        None(): panic("opened must map")
     match event_map::action_for_lifecycle(event::WidgetAttached):
         Some(_): panic("widget attach has no window action")
-        None: assert(true, "widget attach ignored")
+        None(): assert(true, "widget attach ignored")
 
     // Lifecycle events drive the same state machine.
     let opened = event::lifecycle_event(event::WindowOpened)

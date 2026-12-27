@@ -42,21 +42,21 @@ export fn none_string() -> Maybe:
 /// True for both present forms.
 export fn is_some(value: Maybe) -> Bool:
     match value:
-        Nothing: false
+        Nothing(): false
         SomeInt(_): true
         SomeString(_): true
 
 /// True only for `Nothing`.
 export fn is_none(value: Maybe) -> Bool:
     match value:
-        Nothing: true
+        Nothing(): true
         SomeInt(_): false
         SomeString(_): false
 
 /// Which payload is present: `nothing`, `int`, or `string`.
 export fn kind(value: Maybe) -> String:
     match value:
-        Nothing: "nothing"
+        Nothing(): "nothing"
         SomeInt(_): "int"
         SomeString(_): "string"
 
@@ -77,13 +77,13 @@ export fn to_option_string(value: Maybe) -> Option<String>:
 export fn from_option_int(value: Option<Int>) -> Maybe:
     match value:
         Some(inner): SomeInt(inner)
-        None: Nothing
+        None(): Nothing
 
 /// Lift an `Option<String>` into `Maybe`.
 export fn from_option_string(value: Option<String>) -> Maybe:
     match value:
         Some(inner): SomeString(inner)
-        None: Nothing
+        None(): Nothing
 
 /// Treat `sentinel` as absent: equal values become `Nothing`, anything else
 /// is a present `Int`.
@@ -118,6 +118,6 @@ export fn to_sentinel_string(value: Maybe, sentinel: String) -> String:
 /// Canonical text: `nothing`, `some int <n>`, or `some string <text>`.
 export fn describe(value: Maybe) -> String:
     match value:
-        Nothing: "nothing"
+        Nothing(): "nothing"
         SomeInt(inner): "some int {inner}"
         SomeString(inner): "some string {inner}"

@@ -88,7 +88,7 @@ fn apply_key(
                     Ok(navigation::extend_caret(base, movement))
                 else:
                     Ok(navigation::move_caret(base, movement))
-            None:
+            None():
                 edit_key(base, payload.key)
 
 /// Reduce one event into the next area state, using the default page size.
@@ -105,7 +105,7 @@ export fn key_event_with_page(
         Err("text area is disabled")
     else:
         match event::key_payload(event_value):
-            None: Err("event is not a keyboard event")
+            None(): Err("event is not a keyboard event")
             Some(payload):
                 if payload.action == event::KeyUp:
                     Ok(current)

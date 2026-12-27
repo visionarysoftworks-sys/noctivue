@@ -14,7 +14,7 @@ import properties
 fn number_or(props: [properties::Property], key: properties::PropertyKey, fallback: Int) -> Int:
     match properties::property_number(props, key):
         Some(number): number
-        None: fallback
+        None(): fallback
 
 /// Closed min/max range from the property bag, validated.
 export fn constraints_from_properties(

@@ -32,10 +32,10 @@ export struct ToolbarItem:
 /// Stable kebab-case name: `button`, `toggle`, `separator`, or `spacer`.
 export fn kind_name(kind: ToolbarItemKind) -> String:
     match kind:
-        Button: "button"
-        Toggle: "toggle"
-        Separator: "separator"
-        Spacer: "spacer"
+        Button(): "button"
+        Toggle(): "toggle"
+        Separator(): "separator"
+        Spacer(): "spacer"
 
 /// Parse a kind name. Rejects anything [`kind_name`] does not produce.
 export fn kind_from_name(name: String) -> Result<ToolbarItemKind, String>:
@@ -56,10 +56,10 @@ export fn kind_from_name(name: String) -> Result<ToolbarItemKind, String>:
 /// True for items a user can activate (buttons and toggles).
 export fn kind_is_interactive(kind: ToolbarItemKind) -> Bool:
     match kind:
-        Button: true
-        Toggle: true
-        Separator: false
-        Spacer: false
+        Button(): true
+        Toggle(): true
+        Separator(): false
+        Spacer(): false
 
 /// Structural kind equality. Enums carry no `==`, so the stable names are
 /// compared instead.
@@ -92,7 +92,7 @@ export fn validate_item(entry: ToolbarItem) -> Result<ToolbarItem, String>:
             Err("toolbar item id `more` is reserved for the overflow indicator")
         else:
             match entry_kind:
-                Button:
+                Button():
                     if entry_label == "":
                         Err("toolbar button `{entry_id}` must have a label")
                     else:
@@ -108,7 +108,7 @@ export fn validate_item(entry: ToolbarItem) -> Result<ToolbarItem, String>:
                                 group: entry_group,
                             }
                             Ok(validated)
-                Toggle:
+                Toggle():
                     if entry_label == "":
                         Err("toolbar toggle `{entry_id}` must have a label")
                     else:
@@ -121,7 +121,7 @@ export fn validate_item(entry: ToolbarItem) -> Result<ToolbarItem, String>:
                             group: entry_group,
                         }
                         Ok(validated)
-                Separator:
+                Separator():
                     validate_static(
                         entry_id,
                         entry_label,
@@ -131,7 +131,7 @@ export fn validate_item(entry: ToolbarItem) -> Result<ToolbarItem, String>:
                         entry_group,
                         "separator",
                     )
-                Spacer:
+                Spacer():
                     validate_static(
                         entry_id,
                         entry_label,

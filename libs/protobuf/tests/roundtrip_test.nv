@@ -72,6 +72,6 @@ fn main():
                                 Err(e): panic("decode: " + error::describe(e))
                         Err(e): panic("encode_field: " + e)
                 Err(e): panic("as_text: " + e)
-        None: panic("name missing")
+        None(): panic("name missing")
 
     println("roundtrip: ok")

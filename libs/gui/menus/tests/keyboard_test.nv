@@ -62,7 +62,7 @@ fn active(value: menu::Menu) -> String:
 fn event_name(value: input::KeyOutcome) -> String:
     match value.outcome:
         Some(found): menu::menu_event_name(found)
-        None: "none"
+        None(): "none"
 
 fn main():
     // Arrow navigation.

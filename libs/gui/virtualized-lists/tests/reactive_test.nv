@@ -43,15 +43,15 @@ main():
     let update = expect_update(reactive::publish_offset(published, moved))
     match reactive::updated_offset(update):
         Some(offset): assert(offset == 25, "updated offset")
-        None: panic("offset update must carry a number")
+        None(): panic("offset update must carry a number")
     match update.change:
         Some(change): assert(change.version == 1, "offset change version")
-        None: panic("a real move must produce a change")
+        None(): panic("a real move must produce a change")
 
     let unchanged = expect_update(reactive::publish_offset(update.observable, moved))
     match unchanged.change:
         Some(_): panic("an equal offset must not produce a change")
-        None: assert(true, "equal offset is quiet")
+        None(): assert(true, "equal offset is quiet")
 
     // Selection publication.
     let empty = selection::empty_selection()
@@ -62,4 +62,4 @@ main():
     let changed = expect_update(reactive::publish_selection(watching, one))
     match reactive::updated_selection(changed):
         Some(text): assert(text == "selected=[1] anchor=1 active=1 keys=[b]", "updated selection text")
-        None: panic("selection update must carry text")
+        None(): panic("selection update must carry text")

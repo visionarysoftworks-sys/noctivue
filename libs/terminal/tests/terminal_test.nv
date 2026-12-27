@@ -65,13 +65,13 @@ fn check_color_clamping_and_names():
     assert(c.b == 10, "in-range component is untouched")
     match c.index:
         Some(_): assert(false, "an RGB color must not carry a palette index")
-        None: assert(true, "color() leaves the palette index None")
+        None(): assert(true, "color() leaves the palette index None")
     match style.color_named("red"):
         Some(named): assert(named.r == 205 && named.g == 49, "named red is canonical RGB")
-        None: assert(false, "red is a known name")
+        None(): assert(false, "red is a known name")
     match style.color_named("chartreuse"):
         Some(_): assert(false, "unknown name must not resolve")
-        None: assert(true, "unknown name is None")
+        None(): assert(true, "unknown name is None")
 
 // ── the 256-color palette ───────────────────────────────────────────────────
 fn check_palette_sgr_form():
@@ -99,10 +99,10 @@ fn check_palette_index_clamping():
     // usually arithmetic, and a total function is worth more than an Err.
     match style.color_palette(300).index:
         Some(v): assert(v == 255, "a high palette index clamps to 255")
-        None: assert(false, "color_palette always sets an index")
+        None(): assert(false, "color_palette always sets an index")
     match style.color_palette(0 - 1).index:
         Some(v): assert(v == 0, "a low palette index clamps to 0")
-        None: assert(false, "color_palette always sets an index")
+        None(): assert(false, "color_palette always sets an index")
     assert(palette_rgb_is_none(style.palette_rgb(256)), "palette_rgb rejects 256")
     assert(palette_rgb_is_none(style.palette_rgb(0 - 1)), "palette_rgb rejects -1")
 
@@ -110,7 +110,7 @@ fn check_palette_index_clamping():
 fn palette_rgb_is_none(v: Option<Color>) -> Bool:
     match v:
         Some(_): false
-        None: true
+        None(): true
 
 /// INTERNAL-ish: assert `palette_rgb(i)` is exactly (r, g, b).
 fn check_rgb(pairs: [Int], want: [Int]):
@@ -119,7 +119,7 @@ fn check_rgb(pairs: [Int], want: [Int]):
     c.r == want[0] && c.g == want[1] && c.b == want[2],
     "palette_rgb({pairs[0]}) is {want[0]},{want[1]},{want[2]}: {c.r},{c.g},{c.b}",
 )
-        None: assert(false, "palette_rgb({pairs[0]}) must be Some")
+        None(): assert(false, "palette_rgb({pairs[0]}) must be Some")
 
 fn check_palette_system_slots():
     // 0-15 are the xterm reference system colors.
@@ -156,14 +156,14 @@ fn check_palette_names_and_resolve():
         Some(c):
             match c.index:
                 Some(v): assert(v == 1, "named red is palette slot 1")
-                None: assert(false, "a palette color carries an index")
-        None: assert(false, "red is a known palette name")
+                None(): assert(false, "a palette color carries an index")
+        None(): assert(false, "red is a known palette name")
     match style.color_named_palette("bright_white"):
         Some(c):
             match c.index:
                 Some(v): assert(v == 15, "bright_white is palette slot 15")
-                None: assert(false, "a palette color carries an index")
-        None: assert(false, "bright_white is a known palette name")
+                None(): assert(false, "a palette color carries an index")
+        None(): assert(false, "bright_white is a known palette name")
     assert(palette_rgb_is_none(style.color_named_palette("chartreuse")), "unknown palette name is None")
     // resolve_color collapses the tagged union onto the RGB side.
     let resolved: Color = style.resolve_color(style.color_palette(1))
@@ -179,7 +179,7 @@ fn check_palette_names_and_resolve():
 fn palette_index_is_none(v: Option<Int>) -> Bool:
     match v:
         Some(_): false
-        None: true
+        None(): true
 
 // ── OSC 8 hyperlinks ────────────────────────────────────────────────────────
 fn check_osc8_composition():

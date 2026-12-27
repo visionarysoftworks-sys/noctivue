@@ -62,7 +62,7 @@ fn complete_task(state: AppState, id: String) -> AppState:
             let updated = Task { id: t.id, title: t.title, description: t.description, priority: t.priority, status: Done, created_at: t.created_at }
             let new_tasks = state.tasks.filter(|t2| t2.id != id)
             add_task(AppState { tasks: new_tasks }, updated)
-        None:
+        None():
             state
 
 fn start_task(state: AppState, id: String) -> AppState:
@@ -72,7 +72,7 @@ fn start_task(state: AppState, id: String) -> AppState:
             let updated = Task { id: t.id, title: t.title, description: t.description, priority: t.priority, status: InProgress, created_at: t.created_at }
             let new_tasks = state.tasks.filter(|t2| t2.id != id)
             add_task(AppState { tasks: new_tasks }, updated)
-        None:
+        None():
             state
 
 fn filter_tasks(tasks: [Task], status: Status) -> [Task]:
@@ -83,21 +83,21 @@ fn sort_by_priority(tasks: [Task]) -> [Task]:
 
 fn priority_rank(p: Priority) -> Int:
     match p:
-        High: 3
-        Medium: 2
-        Low: 1
+        High(): 3
+        Medium(): 2
+        Low(): 1
 
 // ─── Display ───
 
 fn task_to_string(task: Task) -> String:
     let status_icon = match task.status:
-        Todo: "[ ]"
-        InProgress: "[~]"
-        Done: "[x]"
+        Todo(): "[ ]"
+        InProgress(): "[~]"
+        Done(): "[x]"
     let priority_icon = match task.priority:
-        High: "!!"
-        Medium: "!"
-        Low: ""
+        High(): "!!"
+        Medium(): "!"
+        Low(): ""
     status_icon + " " + priority_icon + " " + task.title
 
 fn print_tasks(tasks: [Task]) -> Unit:
@@ -148,7 +148,7 @@ fn run_command(state: AppState, args: [String]) -> AppState:
             let status_filter = if args.length >= 2: parse_status(args[1]) else: None
             let tasks = match status_filter:
                 Some(s): filter_tasks(state.tasks, s)
-                None: state.tasks
+                None(): state.tasks
             let sorted = sort_by_priority(tasks)
             print("--- Tasks ---")
             print_tasks(sorted)

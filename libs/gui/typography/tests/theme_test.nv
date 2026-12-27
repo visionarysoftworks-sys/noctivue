@@ -53,13 +53,13 @@ main():
     // Role parsing.
     match theme_adapter::role_from_token("typography.title.weight"):
         Some(role): assert(role == "title", "role parsed")
-        None: panic("role must parse")
+        None(): panic("role must parse")
     match theme_adapter::role_from_token("spacing.md"):
         Some(_): panic("spacing is not typography")
-        None: assert(true, "non-typography token")
+        None(): assert(true, "non-typography token")
     match theme_adapter::role_from_token("typography"):
         Some(_): panic("bare prefix is not a role")
-        None: assert(true, "bare prefix")
+        None(): assert(true, "bare prefix")
 
     // A wrong token kind is an error from the theme engine, not a default.
     let wrong = theme::with_override(light, tokens::text_token("typography.body.weight", "heavy"))

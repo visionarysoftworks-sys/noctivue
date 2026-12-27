@@ -31,13 +31,13 @@ fn test_definition_fields():
             assert(found.name == "type_mismatch", "E0200 name")
             let kind = severity::severity_name(found.severity)
             assert(kind == "error", "E0200 severity")
-        None: panic("E0200 must be in the default catalog")
+        None(): panic("E0200 must be in the default catalog")
     match catalog::lookup_name(book, "private_item_used"):
         Some(found):
             assert(found.code == "W0101", "W0101 code")
             let kind = severity::severity_name(found.severity)
             assert(kind == "warning", "W0101 is a warning")
-        None: panic("private_item_used must be in the default catalog")
+        None(): panic("private_item_used must be in the default catalog")
 
 fn test_render_compiler_messages():
     let book = defaults::default_catalog()

@@ -34,21 +34,21 @@ export struct Property:
 
 export fn key_name(key: PropertyKey) -> String:
     match key:
-        Name: "name"
-        Label: "label"
-        Value: "value"
-        Placeholder: "placeholder"
-        Enabled: "enabled"
-        Visible: "visible"
-        Focusable: "focusable"
-        Checked: "checked"
-        Expanded: "expanded"
-        SelectedIndex: "selected-index"
-        Minimum: "minimum"
-        Maximum: "maximum"
-        RangeValue: "range-value"
-        StyleToken: "style-token"
-        Custom: "custom"
+        Name(): "name"
+        Label(): "label"
+        Value(): "value"
+        Placeholder(): "placeholder"
+        Enabled(): "enabled"
+        Visible(): "visible"
+        Focusable(): "focusable"
+        Checked(): "checked"
+        Expanded(): "expanded"
+        SelectedIndex(): "selected-index"
+        Minimum(): "minimum"
+        Maximum(): "maximum"
+        RangeValue(): "range-value"
+        StyleToken(): "style-token"
+        Custom(): "custom"
 
 /// Display name: the custom name for `Custom`, otherwise [`key_name`].
 export fn property_name(property: Property) -> String:
@@ -153,7 +153,7 @@ export fn find_custom(properties: [Property], name: String) -> Option<Property>:
 export fn has_property(properties: [Property], key: PropertyKey) -> Bool:
     match find_property(properties, key):
         Some(_): true
-        None: false
+        None(): false
 
 export fn property_text(properties: [Property], key: PropertyKey) -> Option<String>:
     match find_property(properties, key):
@@ -161,7 +161,7 @@ export fn property_text(properties: [Property], key: PropertyKey) -> Option<Stri
             match property.value:
                 TextValue(text): Some(text)
                 _: None
-        None: None
+        None(): None
 
 export fn property_flag(properties: [Property], key: PropertyKey) -> Option<Bool>:
     match find_property(properties, key):
@@ -169,7 +169,7 @@ export fn property_flag(properties: [Property], key: PropertyKey) -> Option<Bool
             match property.value:
                 FlagValue(flag): Some(flag)
                 _: None
-        None: None
+        None(): None
 
 export fn property_number(properties: [Property], key: PropertyKey) -> Option<Int>:
     match find_property(properties, key):
@@ -177,7 +177,7 @@ export fn property_number(properties: [Property], key: PropertyKey) -> Option<In
             match property.value:
                 NumberValue(number): Some(number)
                 _: None
-        None: None
+        None(): None
 
 export fn property_identity(properties: [Property], key: PropertyKey) -> Option<identity::WidgetId>:
     match find_property(properties, key):
@@ -185,7 +185,7 @@ export fn property_identity(properties: [Property], key: PropertyKey) -> Option<
             match property.value:
                 IdentityValue(id): Some(id)
                 _: None
-        None: None
+        None(): None
 
 /// Apply `overrides` left to right. Later entries win; untouched entries keep
 /// their original position, new ones append in override order.

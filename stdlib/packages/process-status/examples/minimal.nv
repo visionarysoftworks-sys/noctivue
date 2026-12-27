@@ -31,12 +31,12 @@ fn main():
     let code_value = exited_or_panic(7)
     match status::code(code_value):
         Some(code): println("code: {code}")
-        None: println("code: none")
+        None(): println("code: none")
 
     let signal_value = exited_or_panic(7)
     match status::signal(signal_value):
         Some(signal): println("signal: {signal}")
-        None: println("signal: none")
+        None(): println("signal: none")
 
     // running -> terminal is the only legal transition
     let current = status::running()

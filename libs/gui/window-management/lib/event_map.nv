@@ -42,7 +42,7 @@ export fn action_for_lifecycle(kind: event::LifecycleKind) -> Option<lifecycle::
 export fn apply_lifecycle_kind(state: lifecycle::WindowState, kind: event::LifecycleKind) -> Result<lifecycle::WindowState, String>:
     match action_for_lifecycle(kind):
         Some(action): lifecycle::apply_action(state, action)
-        None:
+        None():
             if kind == event::WidgetAttached || kind == event::WidgetDetached:
                 Ok(state)
             else:
@@ -51,7 +51,7 @@ export fn apply_lifecycle_kind(state: lifecycle::WindowState, kind: event::Lifec
 export fn apply_lifecycle_event(state: lifecycle::WindowState, event_value: event::Event) -> Result<lifecycle::WindowState, String>:
     match event::lifecycle_payload(event_value):
         Some(payload): apply_lifecycle_kind(state, payload.kind)
-        None: Err("event has no lifecycle payload")
+        None(): Err("event has no lifecycle payload")
 
 /// Apply a resize event: physical pixels -> logical size at the event DPI,
 /// clamped into the configured limits, and the window scale is updated.
@@ -60,7 +60,7 @@ export fn apply_resize_event(value: config::WindowConfig, event_value: event::Ev
         Err(error): Err(error)
         Ok(valid):
             match event::resize_payload(valid):
-                None: Err("event has no resize payload")
+                None(): Err("event has no resize payload")
                 Some(payload):
                     match scale::validate_dpi(payload.dpi):
                         Err(error): Err(error)

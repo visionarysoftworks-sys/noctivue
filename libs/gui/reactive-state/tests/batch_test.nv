@@ -58,7 +58,7 @@ fn main():
             assert(change.old_summary == "number:0", "batch old")
             assert(change.new_summary == "number:3", "batch new")
             assert(change.version == 1, "batch version")
-        None: panic("expected a batched change")
+        None(): panic("expected a batched change")
     o = update.observable
     assert(observable::version(o) == 1, "one version for the batch")
 
@@ -68,7 +68,7 @@ fn main():
     let noop = expect_commit(same)
     match noop.change:
         Some(_): panic("same value must not change")
-        None: assert(true, "same value is a no-op")
+        None(): assert(true, "same value is a no-op")
     assert(noop.notifications.length == 0, "no-op commits notify nobody")
     o = noop.observable
     assert(observable::version(o) == 1, "no-op keeps version")
@@ -80,13 +80,13 @@ fn main():
     assert(observable::version(restored) == 1, "rollback keeps version")
     match observable::value_number(restored):
         Some(number): assert(number == 3, "rollback keeps value")
-        None: panic("expected number")
+        None(): panic("expected number")
 
     // An empty commit is an explicit no-op update.
     let empty = expect_commit(expect_begin(o))
     match empty.change:
         Some(_): panic("empty batch must not change")
-        None: assert(true, "empty batch is a no-op")
+        None(): assert(true, "empty batch is a no-op")
     assert(empty.notifications.length == 0, "empty batch notifies nobody")
 
     // Disposed observables cannot start a batch.

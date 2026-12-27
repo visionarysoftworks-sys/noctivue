@@ -15,7 +15,7 @@ fn expect_set(value: Result<model::SeriesSet, String>, label: String) -> model::
 fn expect_int(value: Option<Int>, label: String) -> Int:
     match value:
         Some(number): number
-        None: panic("{label}: expected a value")
+        None(): panic("{label}: expected a value")
 
 main():
     // Kinds.
@@ -82,10 +82,10 @@ main():
     assert(model::all_x_values(set).length == 4, "all x values")
     match model::find_series(set, "other"):
         Some(found): assert(found.name == "other", "find series")
-        None: panic("expected to find `other`")
+        None(): panic("expected to find `other`")
     match model::find_series(set, "missing"):
         Some(_): panic("missing series must not be found")
-        None: assert(true, "missing series")
+        None(): assert(true, "missing series")
 
     match model::series_set([]):
         Ok(_): panic("empty set must be rejected")

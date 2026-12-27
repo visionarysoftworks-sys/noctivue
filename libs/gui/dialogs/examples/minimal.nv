@@ -56,13 +56,13 @@ fn main():
     let tabbed = expect_dialog(input::handle_key(opened, key("Tab")))
     match state::focused_action_id(tabbed):
         Some(id): println("tab focus: {id}")
-        None: println("tab focus: none")
+        None(): println("tab focus: none")
 
     let edited = expect_dialog(state::set_action_enabled(tabbed, "discard", false))
     let skipped = expect_dialog(input::handle_key(edited, key("Tab")))
     match state::focused_action_id(skipped):
         Some(id): println("after disable, tab focus: {id}")
-        None: println("after disable, tab focus: none")
+        None(): println("after disable, tab focus: none")
 
     let summary = describe::describe(skipped)
     println("state: {summary}")

@@ -18,13 +18,13 @@ fn main():
     // so a failing case can be inspected, logged, or reported safely.
     match integers::eq_int_problem("assert_eq_int", 1, 2, "answer"):
         Some(problem): println("would panic: {problem}")
-        None: println("no problem")
+        None(): println("no problem")
     match strings::contains_problem("abc", "z"):
         Some(problem): println("would panic: {problem}")
-        None: println("no problem")
+        None(): println("no problem")
     match options::none_int_problem("assert_none_int", Some(3), "absent"):
         Some(problem): println("would panic: {problem}")
-        None: println("no problem")
+        None(): println("no problem")
     match messages::range_problem(5, 1):
         Some(problem): println("invalid input: {problem}")
-        None: println("range ok")
+        None(): println("range ok")

@@ -15,7 +15,7 @@ export fn update_widgets(widgets: [widget_api::Widget], event: GuiEvent) -> [wid
                     update_pointer_interaction(widgets, x, y, true, false, false, events_api::pointer_button_code(button) == 1)
                 PointerUp(x, y, button):
                     update_pointer_interaction(widgets, x, y, false, true, false, events_api::pointer_button_code(button) == 1)
-                PointerCancelled:
+                PointerCancelled():
                     update_pointer_interaction(widgets, 0, 0, false, false, true, false)
                 KeyDown(key):
                     update_keyboard_interaction(widgets, key, true, false)
@@ -85,14 +85,14 @@ fn update_keyboard_interaction(widgets: [widget_api::Widget], key: String, key_d
 
 fn is_checkable_role(role: widget_api::AccessibilityRole) -> Bool:
     match role:
-        CheckBoxRole: true
-        RadioButtonRole: true
-        SwitchRole: true
+        CheckBoxRole(): true
+        RadioButtonRole(): true
+        SwitchRole(): true
         _: false
 
 fn is_radio_button_role(role: widget_api::AccessibilityRole) -> Bool:
     match role:
-        RadioButtonRole: true
+        RadioButtonRole(): true
         _: false
 
 fn point_inside(bounds: canvas::Rect, x: Int, y: Int) -> Bool:

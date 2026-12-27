@@ -40,7 +40,7 @@ fn app_port() -> Int:
 fn val_after(body: String, key: String) -> Option<String>:
     match string_index_of(body, key):
         Some(at): substr_to_amp(body, at + key.length)
-        None: None
+        None(): None
 
 fn substr_to_amp(s: String, from: Int) -> Option<String>:
     if from < 0:
@@ -80,7 +80,7 @@ fn items_create(body: String) -> String:
     sleep_builtin(1)
     match val_after(body, "name="):
         Some(name): create_row(name)
-        None: "err: missing name"
+        None(): "err: missing name"
 
 fn create_row(name: String) -> String:
     match pool_open(db_path(), 3):
@@ -133,12 +133,12 @@ fn items_update(body: String) -> String:
     sleep_builtin(1)
     match val_after(body, "id="):
         Some(id): update_name(id, body)
-        None: "err: missing id"
+        None(): "err: missing id"
 
 fn update_name(id: String, body: String) -> String:
     match val_after(body, "name="):
         Some(name): run_update(id, name)
-        None: "err: missing name"
+        None(): "err: missing name"
 
 fn run_update(id: String, name: String) -> String:
     match pool_open(db_path(), 3):
@@ -159,7 +159,7 @@ fn items_delete(body: String) -> String:
     sleep_builtin(1)
     match val_after(body, "id="):
         Some(id): run_delete(id)
-        None: "err: missing id"
+        None(): "err: missing id"
 
 fn run_delete(id: String) -> String:
     match pool_open(db_path(), 3):
@@ -202,7 +202,7 @@ fn export_trace(span: Span) -> String:
             match span_export(span, endpoint):
                 Ok(_): ""
                 Err(e): "OTLP span export failed: {e}"
-        None: ""
+        None(): ""
 
 fn poolcheck(body: String) -> String:
     match pool_open(db_path(), 1):

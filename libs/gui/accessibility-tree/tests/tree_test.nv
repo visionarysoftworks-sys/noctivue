@@ -24,7 +24,7 @@ main():
     assert(tree::validate(source).length == 0, "empty tree is valid")
     match tree::root(source):
         Some(_): panic("empty tree has no root")
-        None: assert(true, "no root")
+        None(): assert(true, "no root")
 
     source = expect_insert(source, node::simple_node(root_id, role::RoleGeneric, "App"))
     source = expect_insert(source, node::simple_node(child_of(root_id, 0), role::RoleButton, "Refresh"))
@@ -51,16 +51,16 @@ main():
 
     match tree::parent_of(source, nested):
         Some(parent): assert(identity::id_eq(parent, child_of(root_id, 0)), "nested parent")
-        None: panic("nested node must have a parent")
+        None(): panic("nested node must have a parent")
     match tree::parent_of(source, root_id):
         Some(_): panic("root has no parent")
-        None: assert(true, "root parent is none")
+        None(): assert(true, "root parent is none")
     match tree::root(source):
         Some(found): assert(identity::id_eq(found, root_id), "root found")
-        None: panic("root must exist")
+        None(): panic("root must exist")
     match tree::find(source, nested):
         Some(entry): assert(role::role_name(entry.role) == "static-text", "found nested role")
-        None: panic("nested node must exist")
+        None(): panic("nested node must exist")
 
     // Duplicate insertion fails closed.
     var duplicate_rejected = false
@@ -101,7 +101,7 @@ main():
             assert(node::accessible_name(entry) == "Renamed", "updated name")
             assert(entry.states.focusable, "updated state")
             assert(role::role_name(entry.role) == "static-text", "role kept")
-        None:
+        None():
             panic("updated node must exist")
 
     assert(tree::count_role(source, role::RoleButton) == 1, "one button")

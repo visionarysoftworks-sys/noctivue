@@ -161,7 +161,7 @@ export fn get(map: HashMap, key: String) -> Option<Int>:
 export fn contains_key(map: HashMap, key: String) -> Bool:
     match get(map, key):
         Some(_): true
-        None: false
+        None(): false
 
 /// Remove `key`, returning its value and the shortened map.
 export fn remove(map: HashMap, key: String) -> Option<Removed>:

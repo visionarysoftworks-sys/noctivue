@@ -60,32 +60,32 @@ main():
     // ok / err converts
     match combinators::ok_int(Ok(6)):
         Some(v): assert(v == 6, "ok convert ok")
-        None: assert(false, "ok convert lost ok")
+        None(): assert(false, "ok convert lost ok")
     match combinators::ok_int(Err("e")):
         Some(_): assert(false, "ok convert err became some")
-        None: assert(true, "ok convert err")
+        None(): assert(true, "ok convert err")
     match combinators::err_int(Ok(6)):
         Some(_): assert(false, "err convert ok became some")
-        None: assert(true, "err convert ok")
+        None(): assert(true, "err convert ok")
     match combinators::err_int(Err("e")):
         Some(v): assert(v == "e", "err convert err")
-        None: assert(false, "err convert lost err")
+        None(): assert(false, "err convert lost err")
     // transpose
     match combinators::transpose_int(Ok(Some(5))):
         Some(inner):
             match inner:
                 Ok(v): assert(v == 5, "transpose ok some")
                 Err(_): assert(false, "transpose ok some err")
-        None: assert(false, "transpose ok some none")
+        None(): assert(false, "transpose ok some none")
     match combinators::transpose_int(Ok(None)):
         Some(_): assert(false, "transpose ok none became some")
-        None: assert(true, "transpose ok none")
+        None(): assert(true, "transpose ok none")
     match combinators::transpose_int(Err("e")):
         Some(inner):
             match inner:
                 Ok(_): assert(false, "transpose err ok")
                 Err(e): assert(e == "e", "transpose err message")
-        None: assert(false, "transpose err none")
+        None(): assert(false, "transpose err none")
     // collect: first error wins
     match combinators::collect_int([Ok(1), Ok(2), Ok(3)]):
         Ok(xs):

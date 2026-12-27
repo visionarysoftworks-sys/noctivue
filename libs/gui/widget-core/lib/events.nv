@@ -34,7 +34,7 @@ export fn pointer_flags(
                             Ok(state::blur(released))
                         else:
                             Ok(flags)
-        None:
+        None():
             Err("event has no pointer payload")
 
 /// Enter or space activates the focused widget; Tab blurs it; other keys leave
@@ -56,7 +56,7 @@ export fn keyboard_flags(
                         Ok(flags)
             else:
                 Ok(flags)
-        None:
+        None():
             Err("event has no keyboard payload")
 
 /// A window blur drops transient focus/hover/press for this widget.
@@ -72,7 +72,7 @@ export fn lifecycle_flags(
                 Ok(state::blur(released))
             else:
                 Ok(flags)
-        None:
+        None():
             Err("event has no lifecycle payload")
 
 /// Apply whichever family the event belongs to. Text and resize events leave

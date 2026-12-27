@@ -70,5 +70,5 @@ fn main():
         Some(entry):
             let line = snapshot::widget_line(entry)
             assert(line == "  /0 button flags=[enabled,visible] props=[label=\"Go\"]", "widget line")
-        None:
+        None():
             panic("button must exist")

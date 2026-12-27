@@ -19,16 +19,16 @@ main():
     assert(!hints::has_hint(bag, properties::Label), "label absent")
     match hints::text_hint(bag, properties::Name):
         Some(text): assert(text == "Demo", "text hint")
-        None: panic("expected name hint")
+        None(): panic("expected name hint")
     match hints::flag_hint(bag, properties::Visible):
         Some(flag): assert(flag, "flag hint")
-        None: panic("expected visible hint")
+        None(): panic("expected visible hint")
     match hints::number_hint(bag, properties::StyleToken):
         Some(number): assert(number == 7, "number hint")
-        None: panic("expected style hint")
+        None(): panic("expected style hint")
     match hints::find_hint(bag, properties::Name):
         Some(found): assert(properties::property_name(found) == "name", "found hint")
-        None: panic("expected found hint")
+        None(): panic("expected found hint")
 
     // Names keep first-seen order.
     let names = hints::hint_names(bag)
@@ -51,4 +51,4 @@ main():
     assert(hints::hint_count(merged) == 5, "merge appends one")
     match hints::text_hint(merged, properties::Name):
         Some(text): assert(text == "Changed", "merge overrides")
-        None: panic("expected merged name")
+        None(): panic("expected merged name")

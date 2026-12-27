@@ -20,7 +20,7 @@ fn main():
     assert(mutex::describe(cell) == "Mutex(unlocked)", "describe unlocked")
     match mutex::owner_of(cell):
         Some(_): panic("an unlocked mutex has no owner")
-        None: assert(true, "no owner while unlocked")
+        None(): assert(true, "no owner while unlocked")
 
     let acquired = expect_locked(cell, 7)
     let held = acquired.mutex
@@ -28,7 +28,7 @@ fn main():
     assert(mutex::describe(held) == "Mutex(locked by 7)", "describe locked")
     match mutex::owner_of(held):
         Some(owner): assert(owner == 7, "the owner is recorded")
-        None: panic("a locked mutex has an owner")
+        None(): panic("a locked mutex has an owner")
 
     match mutex::lock(held, 8):
         Ok(_): panic("a double lock must fail")

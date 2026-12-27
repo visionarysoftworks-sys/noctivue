@@ -71,7 +71,7 @@ main():
             match notification::remaining_ms(value, 999999):
                 Some(_):
                     panic("sticky has no remaining time")
-                None:
+                None():
                     assert(true, "sticky has no remaining time")
         Err(error):
             panic("sticky timeout is valid: {error}")
@@ -84,17 +84,17 @@ main():
     match notification::remaining_ms(hand, 100):
         Some(value):
             assert(value == 5000, "full timeout remaining")
-        None:
+        None():
             panic("timed notification has remaining time")
     match notification::remaining_ms(hand, 2600):
         Some(value):
             assert(value == 2500, "half remaining")
-        None:
+        None():
             panic("timed notification has remaining time")
     match notification::remaining_ms(hand, 99999):
         Some(value):
             assert(value == 0, "remaining clamps at zero")
-        None:
+        None():
             panic("timed notification has remaining time")
 
     let twin = notification::with_severity(hand, severity::Error)

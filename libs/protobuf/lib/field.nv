@@ -43,10 +43,10 @@ export fn field_int(f: WireField) -> Result<Int, String>:
     let n = f.int_value
     let w = f.wire
     match w:
-        Varint: Ok(n)
-        I64: Ok(n)
-        I32: Ok(n)
-        Len: Err("field {number}: wire type len carries text, not an int")
+        Varint(): Ok(n)
+        I64(): Ok(n)
+        I32(): Ok(n)
+        Len(): Err("field {number}: wire type len carries text, not an int")
 
 /// The text payload of a len field; every other wire type is an error.
 export fn field_text(f: WireField) -> Result<String, String>:
@@ -54,7 +54,7 @@ export fn field_text(f: WireField) -> Result<String, String>:
     let text = f.text_value
     let w = f.wire
     match w:
-        Len: Ok(text)
-        Varint: Err("field {number}: wire type varint carries an int, not text")
-        I64: Err("field {number}: wire type I64 carries an int, not text")
-        I32: Err("field {number}: wire type I32 carries an int, not text")
+        Len(): Ok(text)
+        Varint(): Err("field {number}: wire type varint carries an int, not text")
+        I64(): Err("field {number}: wire type I64 carries an int, not text")
+        I32(): Err("field {number}: wire type I32 carries an int, not text")

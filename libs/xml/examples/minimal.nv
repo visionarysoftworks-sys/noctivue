@@ -30,7 +30,7 @@ fn main():
                 let book = books[i]
                 match node::attribute(book, "id"):
                     Some(id): println("book id: " + id)
-                    None: println("book without id")
+                    None(): println("book without id")
                 i = i + 1
 
     match parser::parse(source()):
@@ -41,7 +41,7 @@ fn main():
             match node::find(root, "title"):
                 Some(title):
                     println("first title: " + node::text_of(title))
-                None:
+                None():
                     println("no title")
 
     match parser::parse(source()):

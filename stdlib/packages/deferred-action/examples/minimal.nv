@@ -17,7 +17,7 @@ fn main():
     println(queue::describe(deferred))
     match queue::peek(deferred):
         Some(action): println("next: {action.label}")
-        None: println("next: none")
+        None(): println("next: none")
     match queue::cancel(deferred, "flush-log"):
         Ok(next):
             deferred = next

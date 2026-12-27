@@ -23,14 +23,14 @@ fn expect_some(actual: Option<Int>, expected: Int, label: String):
     match actual:
         Some(value):
             assert(value == expected, label)
-        None:
+        None():
             assert(false, label)
 
 fn expect_none(actual: Option<Int>, label: String):
     match actual:
         Some(_):
             assert(false, label)
-        None:
+        None():
             assert(true, label)
 
 main():

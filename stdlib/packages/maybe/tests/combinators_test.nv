@@ -26,26 +26,26 @@ fn main():
         SomeInt(number): assert(number == 8, "map_int maps a present int")
         _: assert(false, "map_int lost a present int")
     match combinators::map_int(double, value::some_string("x")):
-        Nothing: assert(true, "map_int drops a present string")
+        Nothing(): assert(true, "map_int drops a present string")
         _: assert(false, "map_int must drop a present string")
     match combinators::map_string(exclaim, value::some_string("hi")):
         SomeString(text): assert(text == "hi!", "map_string maps a present string")
         _: assert(false, "map_string lost a present string")
     match combinators::map_string(exclaim, value::some_int(1)):
-        Nothing: assert(true, "map_string drops a present int")
+        Nothing(): assert(true, "map_string drops a present int")
         _: assert(false, "map_string must drop a present int")
 
     match combinators::and_then_int(positive_int, value::some_int(3)):
         SomeInt(number): assert(number == 3, "and_then_int keeps a positive int")
         _: assert(false, "and_then_int lost a positive int")
     match combinators::and_then_int(positive_int, value::some_int(0)):
-        Nothing: assert(true, "and_then_int can reject")
+        Nothing(): assert(true, "and_then_int can reject")
         _: assert(false, "and_then_int must reject a non-positive int")
     match combinators::and_then_string(non_empty_string, value::some_string("ok")):
         SomeString(text): assert(text == "ok", "and_then_string keeps a non-empty string")
         _: assert(false, "and_then_string lost a non-empty string")
     match combinators::and_then_string(non_empty_string, value::some_string("")):
-        Nothing: assert(true, "and_then_string can reject")
+        Nothing(): assert(true, "and_then_string can reject")
         _: assert(false, "and_then_string must reject an empty string")
 
     match combinators::or_else(value::none_int(), value::some_int(3)):

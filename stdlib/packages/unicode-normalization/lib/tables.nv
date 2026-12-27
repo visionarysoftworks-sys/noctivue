@@ -237,7 +237,7 @@ export fn decompose(cs: String, compatibility: Bool) -> Result<String, String>:
     match lookup_source(canonical, cs):
         Some(row):
             Ok(row.decomposed)
-        None:
+        None():
             let compat = compatibility_mappings()
             match lookup_source(compat, cs):
                 Some(row):
@@ -246,7 +246,7 @@ export fn decompose(cs: String, compatibility: Bool) -> Result<String, String>:
                     else:
                         // A compatibility-only character is canonically stable.
                         Ok(cs)
-                None:
+                None():
                     if is_stable(cs):
                         Ok(cs)
                     else:
@@ -262,5 +262,5 @@ export fn compose_pair(starter: String, mark: String) -> Option<String>:
     match lookup_decomposed(canonical, key):
         Some(row):
             Some(row.source)
-        None:
+        None():
             None

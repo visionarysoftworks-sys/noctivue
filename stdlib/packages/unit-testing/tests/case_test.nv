@@ -36,16 +36,16 @@ fn test_skip():
 fn test_skip_problem():
     match case::skip_problem("", "reason"):
         Some(problem): assert(problem.length > 0, "empty skip name")
-        None: panic("empty skip name must be rejected")
+        None(): panic("empty skip name must be rejected")
     match case::skip_problem("name", ""):
         Some(problem): assert(problem.length > 0, "empty skip reason")
-        None: panic("empty skip reason must be rejected")
+        None(): panic("empty skip reason must be rejected")
     match case::skip_problem("[skip] name", "reason"):
         Some(problem): assert(problem.length > 0, "nested skip marker")
-        None: panic("a nested skip marker must be rejected")
+        None(): panic("a nested skip marker must be rejected")
     match case::skip_problem("name", "reason"):
         Some(_): panic("a valid skip must have no problem")
-        None: assert(true, "a valid skip")
+        None(): assert(true, "a valid skip")
 
 fn main():
     test_test_case()

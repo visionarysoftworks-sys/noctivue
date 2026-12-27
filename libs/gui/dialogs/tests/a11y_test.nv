@@ -66,7 +66,7 @@ main():
     assert(tree::node_count(source) == 3, "dialog plus two actions")
     match tree::root(source):
         Some(found): assert(identity::id_eq(found, dialog_id), "root is the dialog id")
-        None: panic("expected a tree root")
+        None(): panic("expected a tree root")
     let first_id = expect_id(identity::child_id(dialog_id, 0))
     let second_id = expect_id(identity::child_id(dialog_id, 1))
     match tree::find(source, first_id):
@@ -76,9 +76,9 @@ main():
             assert(child.value == "primary", "action kind is the value")
             assert(child.states.enabled, "enabled action")
             assert(child.states.focused, "focused action")
-        None: panic("expected the first action node")
+        None(): panic("expected the first action node")
     match tree::find(source, second_id):
         Some(child):
             assert(!child.states.enabled, "disabled action")
             assert(!child.states.focused, "disabled action is not focused")
-        None: panic("expected the second action node")
+        None(): panic("expected the second action node")

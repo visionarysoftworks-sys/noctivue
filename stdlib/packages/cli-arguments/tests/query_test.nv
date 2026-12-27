@@ -21,15 +21,15 @@ fn main():
     assert(!query::flag(parsed_from([]), "verbose"), "absent flag is false")
     match query::value(parsed_from([]), "name"):
         Some(_): panic("absent value must be None")
-        None: assert(true, "absent value is None")
+        None(): assert(true, "absent value is None")
 
     // Out-of-range and negative positionals are None.
     match query::positional(parsed_from([]), 0):
         Some(_): panic("missing positional must be None")
-        None: assert(true, "missing positional is None")
+        None(): assert(true, "missing positional is None")
     match query::positional(parsed_from(["a"]), -1):
         Some(_): panic("negative index must be None")
-        None: assert(true, "negative index is None")
+        None(): assert(true, "negative index is None")
 
     // Counts reflect what was actually parsed.
     let counts = parsed_from(["-v", "a", "b"])

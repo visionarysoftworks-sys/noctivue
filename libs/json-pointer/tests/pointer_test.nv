@@ -59,51 +59,51 @@ fn main():
         Ok(tokens):
             match pointer::token_at(tokens, 0):
                 Some(first): assert(first == "a", "token_at 0")
-                None: panic("token_at 0 missing")
+                None(): panic("token_at 0 missing")
         Err(e):
             panic("token_at input failed: " + e)
     match pointer::parse("/a/b"):
         Ok(tokens):
             match pointer::token_at(tokens, 2):
                 Some(_): panic("token_at past end should be None")
-                None: assert(true, "token_at past end")
+                None(): assert(true, "token_at past end")
         Err(e):
             panic("token_at input failed: " + e)
     match pointer::parse("/a/b"):
         Ok(tokens):
             match pointer::token_at(tokens, 0 - 1):
                 Some(_): panic("token_at negative should be None")
-                None: assert(true, "token_at negative")
+                None(): assert(true, "token_at negative")
         Err(e):
             panic("token_at input failed: " + e)
 
     // Array index rules: decimal, no leading zero, no `-`, bounded length.
     match pointer::array_index("0"):
         Some(i): assert(i == 0, "index 0")
-        None: panic("index 0 rejected")
+        None(): panic("index 0 rejected")
     match pointer::array_index("12"):
         Some(i): assert(i == 12, "index 12")
-        None: panic("index 12 rejected")
+        None(): panic("index 12 rejected")
     match pointer::array_index("999999999999999999"):
         Some(_): assert(true, "18 digits accepted")
-        None: panic("18 digits rejected")
+        None(): panic("18 digits rejected")
     match pointer::array_index("1234567890123456789"):
         Some(_): panic("19 digits should be rejected")
-        None: assert(true, "19 digits rejected")
+        None(): assert(true, "19 digits rejected")
     match pointer::array_index("01"):
         Some(_): panic("leading zero should be rejected")
-        None: assert(true, "leading zero rejected")
+        None(): assert(true, "leading zero rejected")
     match pointer::array_index(""):
         Some(_): panic("empty token should be rejected")
-        None: assert(true, "empty token rejected")
+        None(): assert(true, "empty token rejected")
     match pointer::array_index("-"):
         Some(_): panic("dash should be rejected")
-        None: assert(true, "dash rejected")
+        None(): assert(true, "dash rejected")
     match pointer::array_index("1a"):
         Some(_): panic("non-digit should be rejected")
-        None: assert(true, "non-digit rejected")
+        None(): assert(true, "non-digit rejected")
     match pointer::array_index("-1"):
         Some(_): panic("negative should be rejected")
-        None: assert(true, "negative rejected")
+        None(): assert(true, "negative rejected")
 
     println("pointer: ok")

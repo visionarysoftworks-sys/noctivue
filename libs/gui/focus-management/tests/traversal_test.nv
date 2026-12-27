@@ -46,12 +46,12 @@ fn build() -> composition::WidgetArena:
 fn current_key(value: ring::FocusRing) -> String:
     match ring::ring_current(value):
         Some(id): identity::id_key(id)
-        None: "none"
+        None(): "none"
 
 fn describe_direction(value: event::Event) -> String:
     match traversal::traversal_direction(value):
         Some(direction): traversal::direction_name(direction)
-        None: "none"
+        None(): "none"
 
 main():
     let arena = build()

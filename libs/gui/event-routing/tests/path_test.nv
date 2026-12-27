@@ -28,16 +28,16 @@ fn main():
 
     match path::path_parent(c):
         Some(p): assert(path::path_eq(p, a), "parent of /0/3 is /0")
-        None: panic("expected a parent")
+        None(): panic("expected a parent")
     match path::path_slot(c):
         Some(s): assert(s == 3, "slot of /0/3")
-        None: panic("expected a slot")
+        None(): panic("expected a slot")
     match path::path_parent(root):
         Some(_): panic("root has no parent")
-        None: assert(true, "root has no parent")
+        None(): assert(true, "root has no parent")
     match path::path_slot(root):
         Some(_): panic("root has no slot")
-        None: assert(true, "root has no slot")
+        None(): assert(true, "root has no slot")
 
     assert(!path::path_eq(a, b), "different paths differ")
     assert(path::path_eq(a, expect_child(root, 0)), "same path same value")

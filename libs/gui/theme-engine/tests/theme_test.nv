@@ -72,7 +72,7 @@ main():
         Ok(token):
             match tokens::token_color(token):
                 Some(c): assert(color::color_eq(c, blue), "resolve_with last wins")
-                None: panic("expected color token")
+                None(): panic("expected color token")
         Err(e): panic("resolve_with: {e}")
 
     assert(theme::theme_token_count(twice) == theme::theme_token_count(light) + 2, "override count")
@@ -80,10 +80,10 @@ main():
     // find_token agrees with resolve.
     match theme::find_token(light, "spacing.md"):
         Some(_): assert(true, "find token")
-        None: panic("expected spacing token")
+        None(): panic("expected spacing token")
     match theme::find_token(light, "nope"):
         Some(_): panic("expected no token")
-        None: assert(true, "find missing")
+        None(): assert(true, "find missing")
 
     let renamed = theme::renamed(light, "brand")
     assert(renamed.name == "brand", "renamed")

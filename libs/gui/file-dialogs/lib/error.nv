@@ -41,10 +41,10 @@ export fn platform_error(message: String) -> FileDialogError:
 /// Stable kind name: `unsupported`, `cancelled`, `invalid`, or `platform`.
 export fn error_kind_name(kind: FileDialogErrorKind) -> String:
     match kind:
-        DialogUnsupported: "unsupported"
-        DialogCancelled: "cancelled"
-        DialogInvalid: "invalid"
-        DialogPlatform: "platform"
+        DialogUnsupported(): "unsupported"
+        DialogCancelled(): "cancelled"
+        DialogInvalid(): "invalid"
+        DialogPlatform(): "platform"
 
 /// Stable one-line description: `unsupported: no picker on this platform`.
 export fn describe_error(value: FileDialogError) -> String:

@@ -19,20 +19,20 @@ export enum Level:
 /// Canonical lowercase name: `trace`, `debug`, `info`, `warn`, `error`.
 export fn level_name(level: Level) -> String:
     match level:
-        Trace: "trace"
-        Debug: "debug"
-        Info: "info"
-        Warn: "warn"
-        Error: "error"
+        Trace(): "trace"
+        Debug(): "debug"
+        Info(): "info"
+        Warn(): "warn"
+        Error(): "error"
 
 /// Severity order, `0` (trace) to `4` (error).
 export fn level_rank(level: Level) -> Int:
     match level:
-        Trace: 0
-        Debug: 1
-        Info: 2
-        Warn: 3
-        Error: 4
+        Trace(): 0
+        Debug(): 1
+        Info(): 2
+        Warn(): 3
+        Error(): 4
 
 /// Parse a lowercase name back into a level.
 ///

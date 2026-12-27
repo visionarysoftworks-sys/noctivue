@@ -542,7 +542,7 @@ fn render_draw_commands_with_damage(commands: [canvas::DrawCommand], width: Int,
                             status = push_clip(area.origin.x, area.origin.y, area.width, area.height)
                             if status == 0:
                                 clip_depth = clip_depth + 1
-                    PopClip:
+                    PopClip():
                         if clip_depth <= 0:
                             status = -1
                         else:
@@ -579,15 +579,15 @@ fn render_draw_commands_with_damage(commands: [canvas::DrawCommand], width: Int,
 
 fn role_has_surface(role: widget_api::AccessibilityRole) -> Bool:
     match role:
-        StaticText: false
-        HeadingRole: false
+        StaticText(): false
+        HeadingRole(): false
         _: true
 
 fn role_is_toggle(role: widget_api::AccessibilityRole) -> Bool:
     match role:
-        CheckBoxRole: true
-        RadioButtonRole: true
-        SwitchRole: true
+        CheckBoxRole(): true
+        RadioButtonRole(): true
+        SwitchRole(): true
         _: false
 
 export fn poll_event() -> Result<Option<events_api::GuiEvent>, String>:
@@ -619,7 +619,7 @@ export fn wait_event() -> Result<Option<events_api::GuiEvent>, String>:
         Ok(next):
             match next:
                 Some(event): Ok(Some(event))
-                None:
+                None():
                     var status: Int32 = 0
                     unsafe:
                         status = noctivue_gui_wait_message()
@@ -637,7 +637,7 @@ export fn wait_event_timeout(timeout_ms: Int) -> Result<Option<events_api::GuiEv
             Ok(result):
                 match result:
                     Some(event): Ok(Some(event))
-                    None:
+                    None():
                         var status: Int32 = 0
                         unsafe:
                             status = noctivue_gui_wait_message_timeout(timeout_ms)

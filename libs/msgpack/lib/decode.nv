@@ -41,7 +41,7 @@ export struct LengthStep:
 export fn decode(bytes: [Int]) -> Result<value::Value, decode_error::DecodeError>:
     match check_bytes(bytes):
         Some(e): Err(e)
-        None:
+        None():
             match decode_item(bytes, 0):
                 Err(e): Err(e)
                 Ok(step):

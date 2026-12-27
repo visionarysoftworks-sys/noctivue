@@ -16,12 +16,12 @@ fn main():
             Some(rule):
                 let back = rules::rule_name(rule)
                 assert(back == names[i], "round trip of {names[i]}")
-            None: panic("known name must parse: {names[i]}")
+            None(): panic("known name must parse: {names[i]}")
         i = i + 1
 
     // Unknown names are quiet.
     match rules::rule_from_name("no-such-rule"):
         Some(_): panic("unknown name must be None")
-        None: assert(true, "unknown name is None")
+        None(): assert(true, "unknown name is None")
 
     println("rules tests passed")

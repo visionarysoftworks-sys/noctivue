@@ -27,7 +27,7 @@ fn expect_unbind(table: bindings::Bindings, id: Int) -> bindings::Bindings:
 fn expect_find(table: bindings::Bindings, id: Int) -> binding::Binding:
     match bindings::find(table, id):
         Some(entry): entry
-        None: panic("expected binding {id}")
+        None(): panic("expected binding {id}")
 
 main():
     var table = bindings::empty_bindings()

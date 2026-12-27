@@ -172,7 +172,7 @@ export fn home_dir(env: Environment) -> Option<String>:
     match home:
         Some(path):
             Some(path)
-        None:
+        None():
             non_empty(get(env, "USERPROFILE"))
 
 /// INTERNAL - collapse `Some("")` to `None`.
@@ -186,7 +186,7 @@ export fn non_empty(value: Option<String>) -> Option<String>:
                 None
             else:
                 Some(text)
-        None:
+        None():
             None
 
 /// An independent copy of `env`.

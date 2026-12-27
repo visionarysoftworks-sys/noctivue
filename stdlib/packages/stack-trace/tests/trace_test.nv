@@ -26,7 +26,7 @@ fn test_empty():
     assert(trace::depth(value) == 0, "fresh trace is empty")
     match trace::top(value):
         Some(_): assert(false, "empty trace has no top")
-        None: assert(true, "empty trace has no top")
+        None(): assert(true, "empty trace has no top")
     assert(!trace::contains(value, ""), "empty trace contains nothing")
     match trace::pop(value):
         Ok(_): assert(false, "pop on empty succeeds")
@@ -41,7 +41,7 @@ fn test_order():
     assert(value.entries[2].function == "parse_value", "last is stored at the end")
     match trace::top(value):
         Some(site_value): assert(site_value.function == "parse_value", "top is the innermost")
-        None: assert(false, "built trace lost its top")
+        None(): assert(false, "built trace lost its top")
     println("order: ok")
 
 fn test_push():
@@ -53,7 +53,7 @@ fn test_push():
     assert(second.entries[0].function == "main", "first pushed stays at the bottom")
     match trace::top(second):
         Some(site_value): assert(site_value.function == "work", "push becomes the new top")
-        None: assert(false, "pushed trace lost its top")
+        None(): assert(false, "pushed trace lost its top")
     println("push: ok")
 
 fn test_pop():
@@ -64,7 +64,7 @@ fn test_pop():
             assert(trace::depth(result.trace) == 2, "pop shortens by one")
             match trace::top(result.trace):
                 Some(site_value): assert(site_value.function == "load_config", "new top after pop")
-                None: assert(false, "popped trace lost its top")
+                None(): assert(false, "popped trace lost its top")
         Err(e): panic("pop failed: {e}")
     println("pop: ok")
 

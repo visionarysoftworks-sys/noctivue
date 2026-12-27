@@ -29,7 +29,7 @@ export fn snapshot_lines(source: tree::AccessibilityTree) -> [String]:
             Some(entry):
                 let line = node_line(entry)
                 lines = list_append_builtin(lines, line)
-            None:
+            None():
                 lines = lines
     lines
 

@@ -13,8 +13,8 @@ export enum ChartKind:
 /// Stable lowercase name: `line` or `bar`.
 export fn kind_name(kind: ChartKind) -> String:
     match kind:
-        Line: "line"
-        Bar: "bar"
+        Line(): "line"
+        Bar(): "bar"
 
 /// Parse [`kind_name`] back into a kind.
 export fn kind_from_name(name: String) -> Result<ChartKind, String>:
@@ -173,7 +173,7 @@ export fn max_y(value: DataSeries) -> Option<Int>:
 export fn last_y(value: DataSeries) -> Option<Int>:
     match last_point(value):
         Some(item): Some(item.y)
-        None: None
+        None(): None
 
 /// Number of series in a set.
 export fn series_count(value: SeriesSet) -> Int:

@@ -170,7 +170,7 @@ fn describe_option(parts: [String], o: Option<Int>, name: String) -> [String]:
     match o:
         Some(n):
             list_append_builtin(parts, name + ": " + "{n}")
-        None:
+        None():
             parts
 
 /// A compact, deterministic summary of `schema`.
@@ -587,7 +587,7 @@ fn range_non_negative(o: Option<Int>, name: String) -> String:
                 name + " must not be negative"
             else:
                 ""
-        None: ""
+        None(): ""
 
 /// INTERNAL - `low_name` must not exceed `high_name`.
 fn range_order(low: Option<Int>, high: Option<Int>, low_name: String, high_name: String) -> String:
@@ -599,5 +599,5 @@ fn range_order(low: Option<Int>, high: Option<Int>, low_name: String, high_name:
                         low_name + " is greater than " + high_name
                     else:
                         ""
-                None: ""
-        None: ""
+                None(): ""
+        None(): ""

@@ -60,13 +60,13 @@ fn main():
 )
     match text::text_char_at("ab", 1):
         Some(value): assert(value == 'b', "char at index")
-        None: panic("expected a character")
+        None(): panic("expected a character")
     match text::text_char_at("ab", 2):
         Some(_): panic("out-of-range char must be None")
-        None: assert(true, "out-of-range char is None")
+        None(): assert(true, "out-of-range char is None")
     match text::text_char_at("ab", -1):
         Some(_): panic("negative char must be None")
-        None: assert(true, "negative char is None")
+        None(): assert(true, "negative char is None")
     // Ranges are ordered and half-open.
     let span = expect_range(range::range(2, 5))
     assert(span.start == 2, "span start"); assert(span.end == 5, "span end")

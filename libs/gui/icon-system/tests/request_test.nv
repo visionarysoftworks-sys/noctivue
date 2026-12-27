@@ -49,17 +49,17 @@ main():
     assert(request::describe_tint(accent) == "token:color.accent", "token description")
     match request::tint_token(accent):
         Some(name): assert(name == "color.accent", "token name")
-        None: panic("expected a token tint")
+        None(): panic("expected a token tint")
     match request::tint_color(accent):
         Some(_): panic("token tint has no color")
-        None: assert(true, "token tint has no color")
+        None(): assert(true, "token tint has no color")
     // Explicit color tint.
     let red = expect_rgb(255, 0, 0)
     let red_tint = request::color_tint(red)
     assert(request::describe_tint(red_tint) == "color:#ff0000", "color description")
     match request::tint_color(red_tint):
         Some(value): assert(color::color_eq(value, red), "color payload")
-        None: panic("expected a color tint")
+        None(): panic("expected a color tint")
     assert(request::tint_eq(accent, expect_tint("color.accent")), "equal tints")
     assert(!request::tint_eq(accent, red_tint), "different tints")
     // Request construction validates size and defaults optical to centered.

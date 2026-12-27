@@ -32,11 +32,11 @@ fn main():
 
     match status::code(status::success()):
         Some(exit_code): println("success code: {exit_code}")
-        None: println("success code: none")
+        None(): println("success code: none")
 
     match status::code(expect_signaled(9)):
         Some(exit_code): println("signaled code: {exit_code}")
-        None: println("signaled code: none")
+        None(): println("signaled code: none")
 
     let same = status::equals(expect_failure(3), expect_failure(3))
     let different = status::equals(expect_failure(3), expect_signaled(3))

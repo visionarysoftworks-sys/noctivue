@@ -10,11 +10,11 @@
 
 // ---- Data model (concise struct style) ----------------------------------
 
-RevenuePoint:
+RevenuePoint():
     date: String
     amount: Float
 
-User:
+User():
     id: Int
     name: String
     plan: String
@@ -43,7 +43,7 @@ fn find_user(id: Int) -> Option<User>:
 fn format_user(id: Int) -> String:
     match find_user(id):
         Some(u): "Hello, {u.name}!"
-        None:    "Unknown user"
+        None():    "Unknown user"
 
 // ---- Entry point --------------------------------------------------------
 

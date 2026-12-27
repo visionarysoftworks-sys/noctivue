@@ -25,7 +25,7 @@ fn main():
                 Ok(root):
                     match access::get(root, selected):
                         Some(found): println("roles[1] = " + value::stringify(found))
-                        None: println("roles[1] missing")
+                        None(): println("roles[1] missing")
 
     // A wildcard takes the first match in document order.
     match path::parse_path("items[*].id"):
@@ -38,7 +38,7 @@ fn main():
                 Ok(root):
                     match access::first_match(root, selected):
                         Some(found): println("first item id = " + value::stringify(found))
-                        None: println("no item")
+                        None(): println("no item")
 
     // render is the canonical text for the tokens.
     match path::parse_path("user.0"):

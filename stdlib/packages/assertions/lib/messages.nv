@@ -32,4 +32,4 @@ export fn range_problem(minimum: Int, maximum: Int) -> Option<String>:
 export fn require_valid(problem: Option<String>):
     match problem:
         Some(text): panic(text)
-        None:
+        None():

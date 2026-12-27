@@ -28,7 +28,7 @@ Address:
     city: String
     zip: String
 
-Person:
+Person():
     name: String
     age: Int
     address: Address

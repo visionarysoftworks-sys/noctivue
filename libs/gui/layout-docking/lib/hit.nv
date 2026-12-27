@@ -17,7 +17,7 @@ export fn pointer_region(
     available_height: Int,
 ) -> Result<Option<regions::DockRegion>, String>:
     match event::pointer_payload(event_value):
-        None:
+        None():
             let nothing: Option<regions::DockRegion> = None
             Ok(nothing)
         Some(pointer):
@@ -36,7 +36,7 @@ export fn pointer_node(
         Err(error): Err(error)
         Ok(region):
             match region:
-                None:
+                None():
                     let nothing: Option<String> = None
                     Ok(nothing)
                 Some(value):

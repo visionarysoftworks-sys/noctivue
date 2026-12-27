@@ -12,9 +12,9 @@ export enum Align:
 /// Stable lower-case name: `left`, `center`, or `right`.
 export fn align_name(value: Align) -> String:
     match value:
-        Left: "left"
-        Center: "center"
-        Right: "right"
+        Left(): "left"
+        Center(): "center"
+        Right(): "right"
 
 /// Parse a name produced by [`align_name`]. Unknown names are errors.
 export fn align_from_name(name: String) -> Result<Align, String>:

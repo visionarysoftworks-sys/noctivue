@@ -48,7 +48,7 @@ export fn and_then_string(f: (String) -> value::Maybe, maybe_value: value::Maybe
 /// Both arguments are evaluated before the call.
 export fn or_else(first: value::Maybe, second: value::Maybe) -> value::Maybe:
     match first:
-        Nothing: second
+        Nothing(): second
         SomeInt(inner): SomeInt(inner)
         SomeString(inner): SomeString(inner)
 

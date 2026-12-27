@@ -16,11 +16,11 @@ export enum InteractionState:
 
 export fn state_name(interaction: InteractionState) -> String:
     match interaction:
-        Normal: "normal"
-        Hovered: "hovered"
-        Pressed: "pressed"
-        Disabled: "disabled"
-        Focused: "focused"
+        Normal(): "normal"
+        Hovered(): "hovered"
+        Pressed(): "pressed"
+        Disabled(): "disabled"
+        Focused(): "focused"
 
 /// All states in the fixed order used for iteration and tests.
 export fn all_states() -> [InteractionState]:
@@ -29,11 +29,11 @@ export fn all_states() -> [InteractionState]:
 /// Token-name suffix: `Normal` has none, the others are `.hovered` etc.
 export fn state_suffix(interaction: InteractionState) -> String:
     match interaction:
-        Normal: ""
-        Hovered: ".hovered"
-        Pressed: ".pressed"
-        Disabled: ".disabled"
-        Focused: ".focused"
+        Normal(): ""
+        Hovered(): ".hovered"
+        Pressed(): ".pressed"
+        Disabled(): ".disabled"
+        Focused(): ".focused"
 
 /// `base` for `Normal`, otherwise `base.<state>`.
 export fn state_token_name(base: String, interaction: InteractionState) -> String:
@@ -68,11 +68,11 @@ export fn state_layer(
 
 export fn layer_color(layer: StateLayer, interaction: InteractionState) -> color::Color:
     match interaction:
-        Normal: layer.normal
-        Hovered: layer.hovered
-        Pressed: layer.pressed
-        Disabled: layer.disabled
-        Focused: layer.focused
+        Normal(): layer.normal
+        Hovered(): layer.hovered
+        Pressed(): layer.pressed
+        Disabled(): layer.disabled
+        Focused(): layer.focused
 
 /// The four non-normal state tokens; the base name itself is the normal value.
 export fn layer_tokens(layer: StateLayer) -> [tokens::Token]:

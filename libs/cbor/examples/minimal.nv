@@ -28,7 +28,7 @@ fn main():
                     match value::as_text(found):
                         Ok(text): println("name: " + text)
                         Err(e): println("name error: " + e)
-                None: println("name: missing")
+                None(): println("name: missing")
         Err(e): println("decode error: " + decode_error::describe(e))
 
     // A truncated array reports the offset where decoding stopped.

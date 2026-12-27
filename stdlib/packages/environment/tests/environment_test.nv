@@ -35,10 +35,10 @@ fn test_get():
     let env = sample()
     match environment::get(env, "PATH"):
         Some(value): assert(value == "/bin", "PATH value")
-        None: assert(false, "PATH missing")
+        None(): assert(false, "PATH missing")
     match environment::get(env, "MISSING"):
         Some(_): assert(false, "missing key present")
-        None: assert(true, "missing key absent")
+        None(): assert(true, "missing key absent")
 
     let duplicate = environment::Environment {
         vars: [["K", "first"], ["K", "second"]],
@@ -46,12 +46,12 @@ fn test_get():
     }
     match environment::get(duplicate, "K"):
         Some(value): assert(value == "first", "first duplicate wins")
-        None: assert(false, "duplicate missing")
+        None(): assert(false, "duplicate missing")
 
     let malformed = environment::Environment { vars: [["K"], ["K", "ok"]], cwd: "" }
     match environment::get(malformed, "K"):
         Some(value): assert(value == "ok", "malformed pair skipped")
-        None: assert(false, "well-formed pair missing")
+        None(): assert(false, "well-formed pair missing")
     println("get: ok")
 
 fn test_set():
@@ -61,7 +61,7 @@ fn test_set():
             assert(environment::variable_count(next) == 3, "replace keeps count")
             match environment::get(next, "MODE"):
                 Some(value): assert(value == "release", "MODE replaced")
-                None: assert(false, "MODE lost")
+                None(): assert(false, "MODE lost")
             assert(environment::current_dir(next) == "/work", "cwd preserved")
         Err(e): panic("set existing failed: {e}")
 
@@ -71,7 +71,7 @@ fn test_set():
             assert(environment::variable_count(next) == 4, "append grows")
             match environment::get(next, "NEW"):
                 Some(value): assert(value == "value", "NEW appended")
-                None: assert(false, "NEW lost")
+                None(): assert(false, "NEW lost")
         Err(e): panic("set new failed: {e}")
 
     let env3 = sample()
@@ -90,10 +90,10 @@ fn test_remove():
             assert(environment::variable_count(next) == 1, "all K removed")
             match environment::get(next, "K"):
                 Some(_): assert(false, "K survived")
-                None: assert(true, "K removed")
+                None(): assert(true, "K removed")
             match environment::get(next, "J"):
                 Some(value): assert(value == "keep", "J kept")
-                None: assert(false, "J lost")
+                None(): assert(false, "J lost")
             assert(environment::current_dir(next) == "/x", "cwd preserved")
         Err(e): panic("remove failed: {e}")
 
@@ -139,7 +139,7 @@ fn test_home_dir():
     }
     match environment::home_dir(both):
         Some(path): assert(path == "/home/first", "HOME wins")
-        None: assert(false, "HOME missing")
+        None(): assert(false, "HOME missing")
 
     let windows = environment::Environment {
         vars: [["USERPROFILE", "C:/Users/second"]],
@@ -147,17 +147,17 @@ fn test_home_dir():
     }
     match environment::home_dir(windows):
         Some(path): assert(path == "C:/Users/second", "USERPROFILE fallback")
-        None: assert(false, "USERPROFILE missing")
+        None(): assert(false, "USERPROFILE missing")
 
     let empty_value = environment::Environment { vars: [["HOME", ""]], cwd: "" }
     match environment::home_dir(empty_value):
         Some(_): assert(false, "empty HOME treated as a path")
-        None: assert(true, "empty HOME is absent")
+        None(): assert(true, "empty HOME is absent")
 
     let none = environment::Environment { vars: [], cwd: "" }
     match environment::home_dir(none):
         Some(_): assert(false, "home invented")
-        None: assert(true, "no home")
+        None(): assert(true, "no home")
     println("home_dir: ok")
 
 fn test_snapshot_restore():
@@ -170,7 +170,7 @@ fn test_snapshot_restore():
             assert(!environment::equal(changed, env), "changed differs")
             match environment::get(env, "MODE"):
                 Some(value): assert(value == "test", "source untouched")
-                None: assert(false, "source MODE lost")
+                None(): assert(false, "source MODE lost")
         Err(e): panic("set on snapshot failed: {e}")
 
     let env2 = sample()

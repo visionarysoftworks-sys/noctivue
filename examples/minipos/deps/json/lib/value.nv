@@ -70,7 +70,7 @@ export fn field(key: String, value: Value) -> Field:
 /// Variant name: `null`, `bool`, `number`, `string`, `array` or `object`.
 export fn kind_name(value: Value) -> String:
     match value:
-        Null: "null"
+        Null(): "null"
         Bool(_): "bool"
         Number(_): "number"
         String(_): "string"
@@ -84,9 +84,9 @@ export fn kind_name(value: Value) -> String:
 /// Enums are move-only, so both inputs are consumed.
 export fn equals(a: Value, b: Value) -> Bool:
     match a:
-        Null:
+        Null():
             match b:
-                Null: true
+                Null(): true
                 _: false
         Bool(a_value):
             match b:
@@ -179,7 +179,7 @@ export fn index(value: Value, i: Int) -> Option<Value>:
 /// parser produces, so `parse(stringify(v))` equals `v`.
 export fn stringify(value: Value) -> String:
     match value:
-        Null: "null"
+        Null(): "null"
         Bool(b):
             if b:
                 "true"
@@ -247,7 +247,7 @@ export fn validate(value: Value) -> [String]:
 /// INTERNAL - [`validate`] with an accumulated path and problem list.
 export fn validate_at(value: Value, path: String, problems: [String]) -> [String]:
     match value:
-        Null: problems
+        Null(): problems
         Bool(_): problems
         Number(_): problems
         String(_): problems

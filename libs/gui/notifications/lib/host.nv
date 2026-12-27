@@ -22,12 +22,12 @@ export fn all_placements() -> [Placement]:
 
 export fn placement_name(value: Placement) -> String:
     match value:
-        TopStart: "top-start"
-        TopCenter: "top-center"
-        TopEnd: "top-end"
-        BottomStart: "bottom-start"
-        BottomCenter: "bottom-center"
-        BottomEnd: "bottom-end"
+        TopStart(): "top-start"
+        TopCenter(): "top-center"
+        TopEnd(): "top-end"
+        BottomStart(): "bottom-start"
+        BottomCenter(): "bottom-center"
+        BottomEnd(): "bottom-end"
 
 export fn placement_from_name(name: String) -> Result<Placement, String>:
     if name == "top-start":
@@ -52,20 +52,20 @@ export fn placement_from_name(name: String) -> Result<Placement, String>:
 
 export fn placement_is_top(value: Placement) -> Bool:
     match value:
-        TopStart: true
-        TopCenter: true
-        TopEnd: true
+        TopStart(): true
+        TopCenter(): true
+        TopEnd(): true
         _: false
 
 /// Horizontal alignment name: `start`, `center`, or `end`.
 export fn placement_alignment(value: Placement) -> String:
     match value:
-        TopStart: "start"
-        BottomStart: "start"
-        TopCenter: "center"
-        BottomCenter: "center"
-        TopEnd: "end"
-        BottomEnd: "end"
+        TopStart(): "start"
+        BottomStart(): "start"
+        TopCenter(): "center"
+        BottomCenter(): "center"
+        TopEnd(): "end"
+        BottomEnd(): "end"
 
 /// A stack configuration: anchor plus per-item metrics.
 export struct ToastStack:

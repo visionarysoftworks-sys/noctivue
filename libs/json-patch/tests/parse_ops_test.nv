@@ -42,28 +42,28 @@ fn main():
             match ops[0].value:
                 Some(v):
                     assert(value::stringify(v) == "1", "add value")
-                None:
+                None():
                     panic("add value missing")
             match ops[0].from:
                 Some(_): panic("add must not keep from")
-                None: assert(true, "add from normalized away")
+                None(): assert(true, "add from normalized away")
             match ops[1].value:
                 Some(_): panic("remove must not keep value")
-                None: assert(true, "remove value normalized away")
+                None(): assert(true, "remove value normalized away")
             match ops[3].from:
                 Some(f):
                     assert(f == "/a", "move from")
-                None:
+                None():
                     panic("move from missing")
             match ops[4].from:
                 Some(f):
                     assert(f == "/b", "copy from")
-                None:
+                None():
                     panic("copy from missing")
             match ops[5].value:
                 Some(v):
                     assert(value::stringify(v) == "null", "test null value is present")
-                None:
+                None():
                     panic("test value missing")
 
     // Empty patch array is valid.

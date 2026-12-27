@@ -177,25 +177,25 @@ main():
     assert(!regions::region_contains(center_region, 160, 450), "bottom edge is exclusive")
     match regions::region_at(placed, 10, 10):
         Some(hit): assert(hit.node_id == "left", "hit left")
-        None: panic("expected the left region")
+        None(): panic("expected the left region")
     match regions::region_at(placed, 200, 200):
         Some(hit): assert(hit.node_id == "center", "hit center")
-        None: panic("expected the center region")
+        None(): panic("expected the center region")
     match regions::region_at(placed, 700, 10):
         Some(hit): assert(hit.node_id == "right", "hit right")
-        None: panic("expected the right region")
+        None(): panic("expected the right region")
     match regions::region_at(placed, 400, 10):
         Some(hit): assert(hit.node_id == "top", "hit top")
-        None: panic("expected the top region")
+        None(): panic("expected the top region")
     match regions::region_at(placed, 400, 590):
         Some(hit): assert(hit.node_id == "bottom", "hit bottom")
-        None: panic("expected the bottom region")
+        None(): panic("expected the bottom region")
     match regions::region_at(placed, 0 - 5, 0):
         Some(_): panic("negative point must miss")
-        None: assert(true, "negative point misses")
+        None(): assert(true, "negative point misses")
     match regions::region_at(placed, 800, 600):
         Some(_): panic("exclusive edge must miss")
-        None: assert(true, "exclusive edge misses")
+        None(): assert(true, "exclusive edge misses")
 
     let rect = regions::region_rect(center_region)
     assert(rect.origin.x == 160, "rect x")

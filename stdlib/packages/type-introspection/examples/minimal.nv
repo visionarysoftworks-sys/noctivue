@@ -30,7 +30,7 @@ fn main():
     println("has x: {has_x}")
     match query::field_type(p, "y"):
         Some(kind): println("type of y: {kind}")
-        None: println("type of y: missing")
+        None(): println("type of y: missing")
     let struct_arity = query::match_arity(p, 2)
     println("Point matches 2 fields: {struct_arity}")
 

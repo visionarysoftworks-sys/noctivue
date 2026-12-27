@@ -24,10 +24,10 @@ fn main():
     println("deque [{join_ints(deque::to_array(d))}]")
     match deque::peek_front(d):
         Some(v): println("front {v}")
-        None: println("front none")
+        None(): println("front none")
     match deque::peek_back(d):
         Some(v): println("back {v}")
-        None: println("back none")
+        None(): println("back none")
     match deque::pop_front(d):
         Ok(popped):
             println("popped front {popped.value}")

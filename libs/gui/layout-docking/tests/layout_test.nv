@@ -36,7 +36,7 @@ main():
     assert(!layout::has_node(blank, "a"), "empty has no a")
     match layout::focused_node(blank):
         Some(_): panic("empty layout has no focused node")
-        None: assert(true, "empty focus is none")
+        None(): assert(true, "empty focus is none")
 
     let b_node = make("b", 100)
     let a_node = make("a", 200)
@@ -49,13 +49,13 @@ main():
     assert(layout::has_node(added_a, "a"), "has a")
     match layout::node_index(added_a, "b"):
         Some(index): assert(index == 1, "b is second")
-        None: panic("b must have an index")
+        None(): panic("b must have an index")
     match layout::find_node(added_a, "a"):
         Some(found): assert(found.id == "a", "found a")
-        None: panic("a must be found")
+        None(): panic("a must be found")
     match layout::find_node(added_a, "ghost"):
         Some(_): panic("ghost must not be found")
-        None: assert(true, "missing node is none")
+        None(): assert(true, "missing node is none")
 
     expect_layout_err(layout::add_node(added_a, make("a", 50)), "duplicate id")
 

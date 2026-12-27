@@ -29,7 +29,7 @@ fn actions_text(entries: [action::DialogAction]) -> String:
 fn focus_text(dialog_state: state::DialogState) -> String:
     match state::focused_action_id(dialog_state):
         Some(id): id
-        None: "none"
+        None(): "none"
 
 /// Field-complete description for logs and exact test assertions:
 /// `dialog[info] open dismissible focus=ok actions=[ok(primary,enabled)] "Title": Message`.

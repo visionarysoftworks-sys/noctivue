@@ -13,7 +13,7 @@ fn is_even(x: Int) -> Bool:
 fn describe(o: Option<Int>) -> String:
     match o:
         Some(v): "Some({v})"
-        None: "None"
+        None(): "None"
 
 main():
     let some = Some(21); let mapped_some = combinators::map_int(double, some)
@@ -29,7 +29,7 @@ main():
     let zipped = combinators::zip_int(Some(2), Some(5))
     match zipped:
         Some(p): println("zip: {p.first} + {p.second}")
-        None: println("zip: None")
+        None(): println("zip: None")
     let flat = combinators::flatten_int(Some(Some(9))); let flat_text = describe(flat)
     println("flatten: {flat_text}"); let items = combinators::to_list_int(Some(7))
     println("to_list length: {items.length}")

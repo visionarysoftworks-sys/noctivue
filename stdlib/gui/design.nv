@@ -54,16 +54,16 @@ export struct WidgetStyle:
 
 fn emphasis_code(emphasis: Emphasis) -> Int:
     match emphasis:
-        Primary: 0
-        Secondary: 1
-        Quiet: 2
-        Destructive: 3
+        Primary(): 0
+        Secondary(): 1
+        Quiet(): 2
+        Destructive(): 3
 
 fn density_code(density: Density) -> Int:
     match density:
-        CompactDensity: 0
-        ComfortableDensity: 1
-        SpaciousDensity: 2
+        CompactDensity(): 0
+        ComfortableDensity(): 1
+        SpaciousDensity(): 2
 
 export fn light_tokens() -> DesignTokens:
     DesignTokens {

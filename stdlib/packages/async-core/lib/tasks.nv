@@ -45,50 +45,50 @@ export fn cancelled() -> TaskState:
 /// True only for `Pending`.
 export fn is_pending(state_value: TaskState) -> Bool:
     match state_value:
-        Pending: true
-        Running: false
-        Done: false
-        Cancelled: false
+        Pending(): true
+        Running(): false
+        Done(): false
+        Cancelled(): false
 
 /// True only for `Running`.
 export fn is_running(state_value: TaskState) -> Bool:
     match state_value:
-        Pending: false
-        Running: true
-        Done: false
-        Cancelled: false
+        Pending(): false
+        Running(): true
+        Done(): false
+        Cancelled(): false
 
 /// True only for `Done`.
 export fn is_done(state_value: TaskState) -> Bool:
     match state_value:
-        Pending: false
-        Running: false
-        Done: true
-        Cancelled: false
+        Pending(): false
+        Running(): false
+        Done(): true
+        Cancelled(): false
 
 /// True only for `Cancelled`.
 export fn is_cancelled_state(state_value: TaskState) -> Bool:
     match state_value:
-        Pending: false
-        Running: false
-        Done: false
-        Cancelled: true
+        Pending(): false
+        Running(): false
+        Done(): false
+        Cancelled(): true
 
 /// True for `Done` and `Cancelled`: a terminal task never changes again.
 export fn is_terminal(state_value: TaskState) -> Bool:
     match state_value:
-        Pending: false
-        Running: false
-        Done: true
-        Cancelled: true
+        Pending(): false
+        Running(): false
+        Done(): true
+        Cancelled(): true
 
 /// Stable lowercase name: `"pending"`, `"running"`, `"done"`, `"cancelled"`.
 export fn task_state_name(state_value: TaskState) -> String:
     match state_value:
-        Pending: "pending"
-        Running: "running"
-        Done: "done"
-        Cancelled: "cancelled"
+        Pending(): "pending"
+        Running(): "running"
+        Done(): "done"
+        Cancelled(): "cancelled"
 
 /// The inverse of `task_state_name`.
 ///
@@ -110,10 +110,10 @@ export fn state_from_name(name: String) -> TaskState:
 /// Ordinal of the state: pending 0, running 1, done 2, cancelled 3.
 export fn task_state_rank(state_value: TaskState) -> Int:
     match state_value:
-        Pending: 0
-        Running: 1
-        Done: 2
-        Cancelled: 3
+        Pending(): 0
+        Running(): 1
+        Done(): 2
+        Cancelled(): 3
 
 /// A pending task with `id` that will yield `result`.
 export fn new_task(id: Int, result: Int) -> Task:

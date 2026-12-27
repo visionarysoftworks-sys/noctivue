@@ -19,43 +19,43 @@ fn check_parent(input: String, want: String):
     let path = p(input)
     match path_ops::parent(path):
         Some(value): assert(value.text == want, "parent({input}) = {value.text}, want {want}")
-        None: assert(false, "parent({input}) unexpectedly absent")
+        None(): assert(false, "parent({input}) unexpectedly absent")
 
 fn check_no_parent(input: String):
     let path = p(input)
     match path_ops::parent(path):
         Some(value): assert(false, "parent({input}) unexpectedly {value.text}")
-        None: assert(true, "no parent")
+        None(): assert(true, "no parent")
 
 fn check_file_name(input: String, want: String):
     let path = p(input)
     match path_ops::file_name(path):
         Some(value): assert(value.text == want, "file_name({input}) = {value.text}, want {want}")
-        None: assert(false, "file_name({input}) unexpectedly absent")
+        None(): assert(false, "file_name({input}) unexpectedly absent")
 
 fn check_no_file_name(input: String):
     let path = p(input)
     match path_ops::file_name(path):
         Some(value): assert(false, "file_name({input}) unexpectedly {value.text}")
-        None: assert(true, "no file name")
+        None(): assert(true, "no file name")
 
 fn check_stem(input: String, want: String):
     let path = p(input)
     match path_ops::stem(path):
         Some(value): assert(value.text == want, "stem({input}) = {value.text}, want {want}")
-        None: assert(false, "stem({input}) unexpectedly absent")
+        None(): assert(false, "stem({input}) unexpectedly absent")
 
 fn check_extension(input: String, want: String):
     let path = p(input)
     match path_ops::extension(path):
         Some(value): assert(value == want, "extension({input}) = {value}, want {want}")
-        None: assert(false, "extension({input}) unexpectedly absent")
+        None(): assert(false, "extension({input}) unexpectedly absent")
 
 fn check_no_extension(input: String):
     let path = p(input)
     match path_ops::extension(path):
         Some(value): assert(false, "extension({input}) unexpectedly {value}")
-        None: assert(true, "no extension")
+        None(): assert(true, "no extension")
 
 fn check_with_extension(input: String, extension: String, want: String):
     let path = p(input)

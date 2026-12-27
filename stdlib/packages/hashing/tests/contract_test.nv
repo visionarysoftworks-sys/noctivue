@@ -21,11 +21,11 @@ fn main():
     let parsed = algorithm::algorithm_from_name("sha256")
     match parsed:
         Some(found): assert(found == algorithm::Sha256, "parse sha256")
-        None: panic("sha256 should parse")
+        None(): panic("sha256 should parse")
     let unknown = algorithm::algorithm_from_name("md5")
     match unknown:
         Some(_): panic("md5 is not supported")
-        None: assert(true, "unknown name is None")
+        None(): assert(true, "unknown name is None")
 
     // Digest sizes: 32 bytes for SHA-256, 8 for FNV-1a 64.
     assert(hash::hash(algorithm::Sha256, []).length == 32, "sha256 digest is 32 bytes")

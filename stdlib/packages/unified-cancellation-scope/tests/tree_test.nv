@@ -52,7 +52,7 @@ fn main():
     assert(tree::child_ids(disposed).length == 0, "no child ids after dispose")
     assert(disposed.id == root.id, "dispose keeps identity")
     match disposed.deadline:
-        None: assert(true, "dispose keeps the empty deadline")
+        None(): assert(true, "dispose keeps the empty deadline")
         Some(_): panic("dispose must not invent a deadline")
 
     println("tree tests passed")

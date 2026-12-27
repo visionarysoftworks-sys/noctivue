@@ -14,7 +14,7 @@ fn test_examples():
         match catalog::lookup_name_text(text):
             Some(name):
                 assert(name.length > 0, "name of {text} is not empty")
-            None:
+            None():
                 assert(false, "no name for known example {text}")
         match code::parse(text):
             Ok(_):
@@ -32,23 +32,23 @@ fn test_lookup():
     match catalog::lookup_name_text("E0200"):
         Some(name):
             assert(name == "typecheck: type mismatch", "E0200 is a type mismatch")
-        None:
+        None():
             assert(false, "E0200 is in the catalog")
     match catalog::lookup_name_text("E0310"):
         Some(name):
             assert(name == "borrowck: use after move", "E0310 is use after move")
-        None:
+        None():
             assert(false, "E0310 is in the catalog")
     match catalog::lookup_name_text("not a code"):
         Some(_):
             assert(false, "garbage has no name")
-        None:
+        None():
             assert(true, "garbage is rejected")
     let unknown = code::ErrorCode { domain: "user", number: 3000 }
     match catalog::lookup_name(unknown):
         Some(_):
             assert(false, "E3000 is not in the catalog")
-        None:
+        None():
             assert(true, "unknown code has no name")
     println("lookup: ok")
 

@@ -11,7 +11,7 @@ fn expect_rgb(red: Int, green: Int, blue: Int) -> color::Color:
 fn expect_color_token(token: tokens::Token) -> color::Color:
     match tokens::token_color(token):
         Some(value): value
-        None: panic("expected a color token")
+        None(): panic("expected a color token")
 
 main():
     let accent = expect_rgb(40, 110, 220)
@@ -40,7 +40,7 @@ main():
         Err(e): assert(e == "theme token `color.missing` is not defined", "missing token message")
     match tokens::find(set, "color.missing"):
         Some(_): panic("find must return None")
-        None: assert(true, "find returns None")
+        None(): assert(true, "find returns None")
 
     // Kind accessors reject the wrong payload type.
     match tokens::lookup(set, "spacing.md"):
@@ -48,17 +48,17 @@ main():
             assert(tokens::token_kind(token) == "length", "length kind")
             match tokens::token_color(token):
                 Some(_): panic("length token is not a color")
-                None: assert(true, "length token has no color")
+                None(): assert(true, "length token has no color")
             match tokens::token_length(token):
                 Some(value): assert(value == 12, "length payload")
-                None: panic("expected a length")
+                None(): panic("expected a length")
         Err(e): panic("expected spacing: {e}")
     match tokens::lookup(set, "typography.body.family"):
         Ok(token):
             assert(tokens::token_kind(token) == "text", "text kind")
             match tokens::token_text(token):
                 Some(value): assert(value == "system-ui", "text payload")
-                None: panic("expected text")
+                None(): panic("expected text")
         Err(e): panic("expected family: {e}")
 
     // Last wins, deterministically: the same override always shadows.

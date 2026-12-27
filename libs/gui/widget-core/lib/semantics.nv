@@ -30,62 +30,62 @@ export enum SemanticRole:
 
 export fn role_name(role: SemanticRole) -> String:
     match role:
-        Generic: "generic"
-        Button: "button"
-        Link: "link"
-        CheckBox: "checkbox"
-        RadioButton: "radio"
-        Switch: "switch"
-        Slider: "slider"
-        ComboBox: "combobox"
-        TextInput: "text-input"
-        StaticText: "static-text"
-        Heading: "heading"
-        List: "list"
-        ListItem: "list-item"
-        Table: "table"
-        ColumnHeader: "column-header"
-        Tab: "tab"
-        MenuItem: "menu-item"
-        Dialog: "dialog"
-        Alert: "alert"
-        Progress: "progress"
-        Image: "image"
+        Generic(): "generic"
+        Button(): "button"
+        Link(): "link"
+        CheckBox(): "checkbox"
+        RadioButton(): "radio"
+        Switch(): "switch"
+        Slider(): "slider"
+        ComboBox(): "combobox"
+        TextInput(): "text-input"
+        StaticText(): "static-text"
+        Heading(): "heading"
+        List(): "list"
+        ListItem(): "list-item"
+        Table(): "table"
+        ColumnHeader(): "column-header"
+        Tab(): "tab"
+        MenuItem(): "menu-item"
+        Dialog(): "dialog"
+        Alert(): "alert"
+        Progress(): "progress"
+        Image(): "image"
 
 /// Roles a user can operate, not just read.
 export fn role_is_interactive(role: SemanticRole) -> Bool:
     match role:
-        Button: true
-        Link: true
-        CheckBox: true
-        RadioButton: true
-        Switch: true
-        Slider: true
-        ComboBox: true
-        TextInput: true
-        Tab: true
-        MenuItem: true
+        Button(): true
+        Link(): true
+        CheckBox(): true
+        RadioButton(): true
+        Switch(): true
+        Slider(): true
+        ComboBox(): true
+        TextInput(): true
+        Tab(): true
+        MenuItem(): true
         _: false
 
 /// Roles that carry a user-facing value in addition to a name.
 export fn role_is_value_bearing(role: SemanticRole) -> Bool:
     match role:
-        CheckBox: true
-        RadioButton: true
-        Switch: true
-        Slider: true
-        ComboBox: true
-        TextInput: true
-        Progress: true
+        CheckBox(): true
+        RadioButton(): true
+        Switch(): true
+        Slider(): true
+        ComboBox(): true
+        TextInput(): true
+        Progress(): true
         _: false
 
 /// Roles that group other widgets.
 export fn role_is_container(role: SemanticRole) -> Bool:
     match role:
-        Generic: true
-        List: true
-        Table: true
-        Dialog: true
+        Generic(): true
+        List(): true
+        Table(): true
+        Dialog(): true
         _: false
 
 export fn role_from_name(name: String) -> Result<SemanticRole, String>:

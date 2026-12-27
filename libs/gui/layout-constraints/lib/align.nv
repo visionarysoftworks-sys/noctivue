@@ -16,9 +16,9 @@ export enum Align:
 
 export fn align_name(value: Align) -> String:
     match value:
-        Start: "start"
-        Center: "center"
-        End: "end"
+        Start(): "start"
+        Center(): "center"
+        End(): "end"
 
 /// Offset of `extent` inside `available` for one axis.
 export fn align_offset(available: Int, extent: Int, value: Align) -> Result<Int, String>:
@@ -32,9 +32,9 @@ export fn align_offset(available: Int, extent: Int, value: Align) -> Result<Int,
                 Err("extent does not fit in available space")
             else:
                 match value:
-                    Start: Ok(0)
-                    Center: Ok((available - extent) / 2)
-                    End: Ok(available - extent)
+                    Start(): Ok(0)
+                    Center(): Ok((available - extent) / 2)
+                    End(): Ok(available - extent)
 
 /// Place a child size inside `area` with independent axis alignment.
 export fn place(area: geometry::Rect, child: geometry::Size, horizontal: Align, vertical: Align) -> Result<geometry::Rect, String>:

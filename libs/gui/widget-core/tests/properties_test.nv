@@ -19,22 +19,22 @@ main():
     assert(names[0] == "label", "label stays first")
     match properties::property_text(props, properties::Label):
         Some(text): assert(text == "Cancel", "replaced text")
-        None: panic("label must exist")
+        None(): panic("label must exist")
 
     // Typed accessors refuse the wrong kind.
     match properties::property_flag(props, properties::Label):
         Some(_): panic("label is not a flag")
-        None: assert(true, "label is not a flag")
+        None(): assert(true, "label is not a flag")
     match properties::property_number(props, properties::SelectedIndex):
         Some(number): assert(number == 2, "selected index")
-        None: panic("selected index must exist")
+        None(): panic("selected index must exist")
 
     // Identity values compare structurally.
     let id = identity::root_id()
     props = properties::set_property(props, properties::identity_property(properties::Name, id))
     match properties::property_identity(props, properties::Name):
         Some(found): assert(identity::id_eq(found, id), "identity round trip")
-        None: panic("identity must exist")
+        None(): panic("identity must exist")
 
     // Custom properties are keyed by name.
     props = properties::set_property(props, properties::custom_text_property("tooltip", "hi"))
@@ -45,7 +45,7 @@ main():
             match custom.value:
                 TextValue(text): assert(text == "bye", "custom replaced")
                 _: panic("custom must be text")
-        None: panic("custom must exist")
+        None(): panic("custom must exist")
 
     // Removal and merge.
     let removed = properties::remove_property(props, properties::Enabled)

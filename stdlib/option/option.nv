@@ -9,7 +9,7 @@
 fn option_is_some(o: Option<Int>) -> Bool:
     match o:
         Some(_): true
-        None: false
+        None(): false
 
 /// Return true when `o` is empty.
 fn option_is_none(o: Option<Int>) -> Bool:
@@ -19,7 +19,7 @@ fn option_is_none(o: Option<Int>) -> Bool:
 fn option_is_some_string(o: Option<String>) -> Bool:
     match o:
         Some(_): true
-        None: false
+        None(): false
 
 /// Return true when the String option is empty.
 fn option_is_none_string(o: Option<String>) -> Bool:
@@ -29,7 +29,7 @@ fn option_is_none_string(o: Option<String>) -> Bool:
 fn option_is_some_bool(o: Option<Bool>) -> Bool:
     match o:
         Some(_): true
-        None: false
+        None(): false
 
 /// Return true when the Bool option is empty.
 fn option_is_none_bool(o: Option<Bool>) -> Bool:
@@ -39,7 +39,7 @@ fn option_is_none_bool(o: Option<Bool>) -> Bool:
 fn option_is_some_float(o: Option<Float>) -> Bool:
     match o:
         Some(_): true
-        None: false
+        None(): false
 
 /// Return true when the Float option is empty.
 fn option_is_none_float(o: Option<Float>) -> Bool:
@@ -49,7 +49,7 @@ fn option_is_none_float(o: Option<Float>) -> Bool:
 fn option_is_some_char(o: Option<Char>) -> Bool:
     match o:
         Some(_): true
-        None: false
+        None(): false
 
 /// Return true when the Char option is empty.
 fn option_is_none_char(o: Option<Char>) -> Bool:
@@ -63,103 +63,103 @@ fn option_unwrap_or(o: Option<Int>, fallback: Int) -> Int:
 fn option_unwrap_or_string(o: Option<String>, fallback: String) -> String:
     match o:
         Some(v): v
-        None: fallback
+        None(): fallback
 
 /// Return the contained Bool, or `fallback` when `o` is None.
 fn option_unwrap_or_bool(o: Option<Bool>, fallback: Bool) -> Bool:
     match o:
         Some(v): v
-        None: fallback
+        None(): fallback
 
 /// Return the contained Float, or `fallback` when `o` is None.
 fn option_unwrap_or_float(o: Option<Float>, fallback: Float) -> Float:
     match o:
         Some(v): v
-        None: fallback
+        None(): fallback
 
 /// Return the contained Char, or `fallback` when `o` is None.
 fn option_unwrap_or_char(o: Option<Char>, fallback: Char) -> Char:
     match o:
         Some(v): v
-        None: fallback
+        None(): fallback
 
 /// Return the contained Int; panic with `msg` when `o` is None.
 fn option_expect(o: Option<Int>, msg: String) -> Int:
     match o:
         Some(v): v
-        None: panic(msg)
+        None(): panic(msg)
 
 /// Return the contained String; panic with `msg` when `o` is None.
 fn option_expect_string(o: Option<String>, msg: String) -> String:
     match o:
         Some(v): v
-        None: panic(msg)
+        None(): panic(msg)
 
 /// Return the contained Bool; panic with `msg` when `o` is None.
 fn option_expect_bool(o: Option<Bool>, msg: String) -> Bool:
     match o:
         Some(v): v
-        None: panic(msg)
+        None(): panic(msg)
 
 /// Return the contained Float; panic with `msg` when `o` is None.
 fn option_expect_float(o: Option<Float>, msg: String) -> Float:
     match o:
         Some(v): v
-        None: panic(msg)
+        None(): panic(msg)
 
 /// Return the contained Char; panic with `msg` when `o` is None.
 fn option_expect_char(o: Option<Char>, msg: String) -> Char:
     match o:
         Some(v): v
-        None: panic(msg)
+        None(): panic(msg)
 
 /// Apply `f` to the contained Int, preserving None unchanged.
 fn option_map_int(f: (Int) -> Int, o: Option<Int>) -> Option<Int>:
     match o:
         Some(v): Some(f(v))
-        None: None
+        None(): None
 
 /// Apply `f` to the contained String, preserving None unchanged.
 fn option_map_string(f: (String) -> String, o: Option<String>) -> Option<String>:
     match o:
         Some(v): Some(f(v))
-        None: None
+        None(): None
 
 /// Apply `f` to the contained Bool, preserving None unchanged.
 fn option_map_bool(f: (Bool) -> Bool, o: Option<Bool>) -> Option<Bool>:
     match o:
         Some(v): Some(f(v))
-        None: None
+        None(): None
 
 /// Apply `f` to the contained Float, preserving None unchanged.
 fn option_map_float(f: (Float) -> Float, o: Option<Float>) -> Option<Float>:
     match o:
         Some(v): Some(f(v))
-        None: None
+        None(): None
 
 /// Apply `f` to the contained Char, preserving None unchanged.
 fn option_map_char(f: (Char) -> Char, o: Option<Char>) -> Option<Char>:
     match o:
         Some(v): Some(f(v))
-        None: None
+        None(): None
 
 /// Apply `f` to a present Int and return its optional result; None stays None.
 fn option_and_then_int(f: (Int) -> Option<Int>, o: Option<Int>) -> Option<Int>:
     match o:
         Some(v): f(v)
-        None: None
+        None(): None
 
 /// Apply `f` to a present Float and return its optional result; None stays None.
 fn option_and_then_float(f: (Float) -> Option<Float>, o: Option<Float>) -> Option<Float>:
     match o:
         Some(v): f(v)
-        None: None
+        None(): None
 
 /// Apply `f` to a present Char and return its optional result; None stays None.
 fn option_and_then_char(f: (Char) -> Option<Char>, o: Option<Char>) -> Option<Char>:
     match o:
         Some(v): f(v)
-        None: None
+        None(): None
 
 /// Keep the Int only when it is present and `predicate` accepts it.
 fn option_filter_int(predicate: (Int) -> Bool, o: Option<Int>) -> Option<Int>:
@@ -169,7 +169,7 @@ fn option_filter_int(predicate: (Int) -> Bool, o: Option<Int>) -> Option<Int>:
                 Some(v)
             else:
                 None
-        None: None
+        None(): None
 
 /// Keep the Float only when it is present and `predicate` accepts it.
 fn option_filter_float(predicate: (Float) -> Bool, o: Option<Float>) -> Option<Float>:
@@ -179,7 +179,7 @@ fn option_filter_float(predicate: (Float) -> Bool, o: Option<Float>) -> Option<F
                 Some(v)
             else:
                 None
-        None: None
+        None(): None
 
 /// Keep the Char only when it is present and `predicate` accepts it.
 fn option_filter_char(predicate: (Char) -> Bool, o: Option<Char>) -> Option<Char>:
@@ -189,7 +189,7 @@ fn option_filter_char(predicate: (Char) -> Bool, o: Option<Char>) -> Option<Char
                 Some(v)
             else:
                 None
-        None: None
+        None(): None
 
 /// Return `a` when present, otherwise `b`.
 ///
@@ -197,7 +197,7 @@ fn option_filter_char(predicate: (Char) -> Bool, o: Option<Char>) -> Option<Char
 fn option_or_float(a: Option<Float>, b: Option<Float>) -> Option<Float>:
     match a:
         Some(_): a
-        None: b
+        None(): b
 
 /// Return `a` when present, otherwise `b`.
 ///
@@ -205,7 +205,7 @@ fn option_or_float(a: Option<Float>, b: Option<Float>) -> Option<Float>:
 fn option_or_char(a: Option<Char>, b: Option<Char>) -> Option<Char>:
     match a:
         Some(_): a
-        None: b
+        None(): b
 
 /// Return `b` when `a` is present, otherwise None.
 ///
@@ -213,7 +213,7 @@ fn option_or_char(a: Option<Char>, b: Option<Char>) -> Option<Char>:
 fn option_and_float(a: Option<Float>, b: Option<Float>) -> Option<Float>:
     match a:
         Some(_): b
-        None: None
+        None(): None
 
 /// Return `b` when `a` is present, otherwise None.
 ///
@@ -221,19 +221,19 @@ fn option_and_float(a: Option<Float>, b: Option<Float>) -> Option<Float>:
 fn option_and_char(a: Option<Char>, b: Option<Char>) -> Option<Char>:
     match a:
         Some(_): b
-        None: None
+        None(): None
 
 /// Remove one `Option` nesting level: Some(Some(v)) becomes Some(v).
 fn option_flatten_float(o: Option<Option<Float>>) -> Option<Float>:
     match o:
         Some(inner): inner
-        None: None
+        None(): None
 
 /// Remove one `Option` nesting level: Some(Some(v)) becomes Some(v).
 fn option_flatten_char(o: Option<Option<Char>>) -> Option<Char>:
     match o:
         Some(inner): inner
-        None: None
+        None(): None
 
 /// Return `a` when present, otherwise `b`.
 ///
@@ -242,7 +242,7 @@ fn option_flatten_char(o: Option<Option<Char>>) -> Option<Char>:
 fn option_or(a: Option<Int>, b: Option<Int>) -> Option<Int>:
     match a:
         Some(_): a
-        None: b
+        None(): b
 
 /// Return `b` when `a` is present, otherwise None.
 ///
@@ -250,40 +250,40 @@ fn option_or(a: Option<Int>, b: Option<Int>) -> Option<Int>:
 fn option_and(a: Option<Int>, b: Option<Int>) -> Option<Int>:
     match a:
         Some(_): b
-        None: None
+        None(): None
 
 /// Remove one `Option` nesting level: Some(Some(v)) becomes Some(v).
 fn option_flatten(o: Option<Option<Int>>) -> Option<Int>:
     match o:
         Some(inner): inner
-        None: None
+        None(): None
 
 /// Return true only when `o` is Some(value) and its Int equals `v`.
 fn option_contains(o: Option<Int>, v: Int) -> Bool:
     match o:
         Some(x): x == v
-        None: false
+        None(): false
 
 /// Return true only when `o` is Some(value) and its String equals `v`.
 fn option_contains_string(o: Option<String>, v: String) -> Bool:
     match o:
         Some(x): x == v
-        None: false
+        None(): false
 
 /// Return true only when `o` is Some(value) and its Bool equals `v`.
 fn option_contains_bool(o: Option<Bool>, v: Bool) -> Bool:
     match o:
         Some(x): x == v
-        None: false
+        None(): false
 
 /// Return true only when `o` is Some(value) and its Float equals `v`.
 fn option_contains_float(o: Option<Float>, v: Float) -> Bool:
     match o:
         Some(x): x == v
-        None: false
+        None(): false
 
 /// Return true only when `o` is Some(value) and its Char equals `v`.
 fn option_contains_char(o: Option<Char>, v: Char) -> Bool:
     match o:
         Some(x): x == v
-        None: false
+        None(): false

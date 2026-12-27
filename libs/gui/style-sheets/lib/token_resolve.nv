@@ -71,16 +71,16 @@ fn render_token(token: tokens::Token) -> String:
     match tokens::token_color(token):
         Some(value):
             color::to_hex(value)
-        None:
+        None():
             match tokens::token_length(token):
                 Some(length): "{length}"
-                None:
+                None():
                     match tokens::token_number(token):
                         Some(number): "{number}"
-                        None:
+                        None():
                             match tokens::token_text(token):
                                 Some(text): text
-                                None: ""
+                                None(): ""
 
 /// Resolve every token-looking declaration value against `value`.
 export fn resolve_tokens(

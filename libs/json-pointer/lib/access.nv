@@ -34,7 +34,7 @@ fn access_from(value: value::Value, items: [String], i: Int) -> Option<value::Va
         let token = items[i]
         match access_step(value, token):
             Some(next): access_from(next, items, i + 1)
-            None: None
+            None(): None
 
 /// Whether [`get`] would return `Some`.
 ///
@@ -43,7 +43,7 @@ fn access_from(value: value::Value, items: [String], i: Int) -> Option<value::Va
 export fn exists(value: value::Value, tokens: pointer::PointerTokens) -> Bool:
     match get(value, tokens):
         Some(_): true
-        None: false
+        None(): false
 
 /// INTERNAL - one token against one value.
 ///
@@ -58,6 +58,6 @@ fn access_step(value: value::Value, token: String) -> Option<value::Value>:
         // `value::index` function and the call becomes an Int call.
         match pointer::array_index(token):
             Some(position): value::index(value, position)
-            None: None
+            None(): None
     else:
         value::get(value, token)

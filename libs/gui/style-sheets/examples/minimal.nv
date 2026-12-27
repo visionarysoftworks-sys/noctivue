@@ -42,6 +42,6 @@ fn main():
             let props = apply::apply([], resolved)
             match properties::property_text(props, properties::Label):
                 Some(text): println("label: {text}")
-                None: println("label: (none)")
+                None(): println("label: (none)")
         Err(e):
             println("resolution failed: {e}")

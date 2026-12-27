@@ -162,7 +162,7 @@ export fn close_tab(entry_layout: layout::DockLayout, id: String, index: Int) ->
 /// Name of the active tab of node `id`.
 export fn active_tab_name(entry_layout: layout::DockLayout, id: String) -> Result<String, String>:
     match layout::find_node(entry_layout, id):
-        None: Err("dock node `{id}` does not exist")
+        None(): Err("dock node `{id}` does not exist")
         Some(entry):
             if entry.active_tab < 0 || entry.active_tab >= entry.tabs.length:
                 Err("dock node `{id}` has an out-of-range active tab")

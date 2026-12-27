@@ -36,7 +36,7 @@ fn path_from(value: value::Value, items: [String], i: Int) -> Option<value::Valu
         let token = items[i]
         match path_step(value, token):
             Some(next): path_from(next, items, i + 1)
-            None: None
+            None(): None
 
 /// INTERNAL - one token against one value.
 fn path_step(value: value::Value, token: String) -> Option<value::Value>:
@@ -45,7 +45,7 @@ fn path_step(value: value::Value, token: String) -> Option<value::Value>:
         // `value::index` function.
         match path::path_array_index(token):
             Some(position): value::index(value, position)
-            None: None
+            None(): None
     else:
         value::get(value, token)
 
@@ -60,7 +60,7 @@ fn first_from(value: value::Value, items: [String], i: Int) -> Option<value::Val
         else:
             match path_step(value, token):
                 Some(next): first_from(next, items, i + 1)
-                None: None
+                None(): None
 
 /// INTERNAL - try every child of `value` for a wildcard at `i`.
 fn first_wildcard(value: value::Value, items: [String], i: Int) -> Option<value::Value>:
@@ -84,7 +84,7 @@ fn first_in_fields(fields: [value::Field], items: [String], i: Int) -> Option<va
             Some(hit):
                 found = Some(hit)
                 searching = false
-            None:
+            None():
                 searching = true
         position = position + 1
     found
@@ -100,7 +100,7 @@ fn first_in_items(elements: [value::Value], items: [String], i: Int) -> Option<v
             Some(hit):
                 found = Some(hit)
                 searching = false
-            None:
+            None():
                 searching = true
         position = position + 1
     found

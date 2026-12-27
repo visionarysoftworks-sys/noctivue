@@ -39,9 +39,9 @@ export fn menu_entry(id: String, label: String, kind: MenuItemKind, enabled: Boo
 /// Stable lower-case kind name: `item`, `separator`, or `submenu`.
 export fn kind_name(kind: MenuItemKind) -> String:
     match kind:
-        Item: "item"
-        Separator: "separator"
-        Submenu: "submenu"
+        Item(): "item"
+        Separator(): "separator"
+        Submenu(): "submenu"
 
 /// Parse a kind name produced by [`kind_name`]; unknown names are errors.
 export fn kind_from_name(name: String) -> Result<MenuItemKind, String>:
@@ -139,7 +139,7 @@ export fn find_item(items: [MenuItem], id: String) -> Option<MenuItem>:
 /// True when `id` occurs anywhere in the subtree.
 export fn contains_item(items: [MenuItem], id: String) -> Bool:
     match find_item(items, id):
-        None: false
+        None(): false
         Some(_): true
 
 /// Index of `id` in this level, or -1. An empty id never identifies an entry
@@ -200,13 +200,13 @@ export fn last_focusable(items: [MenuItem]) -> String:
 /// Checked flag of `id`, or `None` when it is absent.
 export fn checked_of(items: [MenuItem], id: String) -> Option<Bool>:
     match find_item(items, id):
-        None: None
+        None(): None
         Some(entry): Some(entry.checked)
 
 /// Enabled flag of `id`, or `None` when it is absent.
 export fn enabled_of(items: [MenuItem], id: String) -> Option<Bool>:
     match find_item(items, id):
-        None: None
+        None(): None
         Some(entry): Some(entry.enabled)
 
 fn id_in(ids: [String], id: String) -> Bool:

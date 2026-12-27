@@ -63,5 +63,5 @@ fn main():
             let role = accessible::accessible_role_name(node)
             let states = accessible::accessible_states(node)
             println("a11y: name={node.name} role={role} states=[{states}]")
-        None:
+        None():
             panic("bold should be present")

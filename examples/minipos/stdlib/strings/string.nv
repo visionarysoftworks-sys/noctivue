@@ -131,7 +131,7 @@ fn string_last_index_of(s: String, needle: String) -> Option<Int>:
 fn string_contains(s: String, needle: String) -> Bool:
     match string_index_of(s, needle):
         Some(_): true
-        None: false
+        None(): false
 
 /// Return whether `needle` occurs in `s`, ignoring ASCII letter case.
 /// Non-ASCII characters are compared exactly; the empty needle matches.
@@ -160,4 +160,4 @@ export fn string_contains_ascii_case_insensitive(s: String, needle: String) -> B
 fn ascii_lower(value: Char) -> Char:
     match string_index_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "{value}"):
         Some(index): "abcdefghijklmnopqrstuvwxyz"[index]
-        None: value
+        None(): value

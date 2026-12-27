@@ -36,12 +36,12 @@ export fn neutral_scale() -> Int:
 /// `pinch`, `cancelled`.
 export fn gesture_name(kind: Gesture) -> String:
     match kind:
-        GestureTap: "tap"
-        GestureTapHold: "tap_hold"
-        GestureLongPress: "long_press"
-        GesturePan: "pan"
-        GesturePinch: "pinch"
-        GestureCancelled: "cancelled"
+        GestureTap(): "tap"
+        GestureTapHold(): "tap_hold"
+        GestureLongPress(): "long_press"
+        GesturePan(): "pan"
+        GesturePinch(): "pinch"
+        GestureCancelled(): "cancelled"
 
 /// Parse a stable gesture name. Unknown names are an error.
 export fn gesture_from_name(name: String) -> Result<Gesture, String>:

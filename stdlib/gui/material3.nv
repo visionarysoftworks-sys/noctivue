@@ -235,13 +235,13 @@ export fn with_font_scale(theme: Theme, font_scale_percent: Int) -> Result<Theme
 
 export fn button_style(base: design::WidgetStyle, theme: Theme, variant: ButtonVariant) -> design::WidgetStyle:
     match variant:
-        FilledButton:
+        FilledButton():
             styled(base, theme, theme.colors.primary, theme.colors.on_primary, theme.colors.primary, theme.shapes.full, 1, design::Primary)
-        TonalButton:
+        TonalButton():
             styled(base, theme, theme.colors.secondary_container, theme.colors.foreground, transparent_color(), theme.shapes.full, 0, design::Secondary)
-        OutlinedButton:
+        OutlinedButton():
             styled(base, theme, theme.colors.surface, theme.colors.primary, theme.colors.outline_strong, theme.shapes.full, 0, design::Secondary)
-        TextButton:
+        TextButton():
             styled(base, theme, theme.colors.surface, theme.colors.primary, theme.colors.surface, theme.shapes.full, 0, design::Quiet)
 
 export fn styled_button(widget: widget_api::Widget, theme: Theme, variant: ButtonVariant) -> widget_api::Widget:

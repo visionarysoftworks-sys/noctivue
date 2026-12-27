@@ -52,11 +52,11 @@ export fn event_name(event: GuiEvent) -> String:
 
 fn window_event_name(event: WindowEvent) -> String:
     match event:
-        Opened: "window.opened"
-        Closed: "window.closed"
+        Opened(): "window.opened"
+        Closed(): "window.closed"
         Resized(size): "window.resized"
         ScaleChanged(dpi): "window.scale_changed"
-        AnimationFrame: "window.animation_frame"
+        AnimationFrame(): "window.animation_frame"
 
 fn input_event_name(event: InputEvent) -> String:
     match event:
@@ -68,7 +68,7 @@ fn input_event_name(event: InputEvent) -> String:
         PointerMoved(x, y): "input.pointer_moved"
         PointerDown(x, y, button): "input.pointer_down"
         PointerUp(x, y, button): "input.pointer_up"
-        PointerCancelled: "input.pointer_cancelled"
+        PointerCancelled(): "input.pointer_cancelled"
         PointerWheel(x, y, delta): "input.pointer_wheel"
 
 export fn decode_native_event(kind: Int, first: Int, second: Int, third: Int, text: String) -> Result<GuiEvent, String>:
@@ -113,7 +113,7 @@ fn decode_pointer_button(button_id: Int) -> Result<PointerButton, String>:
 
 export fn window_event_is_closed(event: WindowEvent) -> Bool:
     match event:
-        Closed: true
+        Closed(): true
         _: false
 
 export fn is_closed(event: GuiEvent) -> Bool:
@@ -138,15 +138,15 @@ export fn pointer_button(event: GuiEvent) -> Option<PointerButton>:
 
 export fn pointer_button_name(button: PointerButton) -> String:
     match button:
-        PointerPrimary: "primary"
-        PointerSecondary: "secondary"
-        PointerMiddle: "middle"
+        PointerPrimary(): "primary"
+        PointerSecondary(): "secondary"
+        PointerMiddle(): "middle"
 
 export fn pointer_button_code(button: PointerButton) -> Int:
     match button:
-        PointerPrimary: 1
-        PointerSecondary: 2
-        PointerMiddle: 3
+        PointerPrimary(): 1
+        PointerSecondary(): 2
+        PointerMiddle(): 3
 
 export fn primary_pointer_button() -> PointerButton:
     PointerPrimary

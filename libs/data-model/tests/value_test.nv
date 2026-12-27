@@ -26,7 +26,7 @@ fn expect_some_int(result: Option<value::Value>, wanted: Int, label: String):
             match value::as_int(found):
                 Ok(n): assert(n == wanted, label)
                 Err(e): assert(false, label + ": " + e)
-        None: assert(false, label + ": expected Some, got None")
+        None(): assert(false, label + ": expected Some, got None")
 
 fn expect_some_text(result: Option<value::Value>, wanted: String, label: String):
     match result:
@@ -34,12 +34,12 @@ fn expect_some_text(result: Option<value::Value>, wanted: String, label: String)
             match value::as_text(found):
                 Ok(s): assert(s == wanted, label)
                 Err(e): assert(false, label + ": " + e)
-        None: assert(false, label + ": expected Some, got None")
+        None(): assert(false, label + ": expected Some, got None")
 
 fn expect_none(result: Option<value::Value>, label: String):
     match result:
         Some(_): assert(false, label + ": expected None")
-        None: assert(true, label)
+        None(): assert(true, label)
 
 fn main():
     // Kind names for every constructor.

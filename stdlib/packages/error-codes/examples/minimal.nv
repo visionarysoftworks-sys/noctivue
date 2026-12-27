@@ -14,7 +14,7 @@ fn show(text: String):
             println("{shown}: domain {name}, number {number}")
             match catalog::lookup_name(candidate):
                 Some(label): println("  known: {label}")
-                None: println("  known: not in the catalog")
+                None(): println("  known: not in the catalog")
         Err(e):
             println("rejected {text}: {e}")
 

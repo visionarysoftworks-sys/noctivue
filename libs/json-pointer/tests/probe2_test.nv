@@ -17,7 +17,7 @@ fn main():
             match step(root, "a"):
                 Some(found):
                     assert(value::stringify(found) == "1", "probe 2 value")
-                None:
+                None():
                     println("probe 2: missing")
         Err(e):
             println("probe 2 failed to parse: {e.message}")

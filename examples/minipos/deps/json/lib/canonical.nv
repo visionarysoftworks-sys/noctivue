@@ -15,7 +15,7 @@ import value
 /// Canonical compact JSON for `v`.
 export fn canonical(v: value::Value) -> String:
     match v:
-        Null: "null"
+        Null(): "null"
         Bool(b):
             if b:
                 "true"

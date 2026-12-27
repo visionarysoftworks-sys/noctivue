@@ -13,7 +13,7 @@ fn main():
                     assert(has_field(one, "x"), "flat has_field")
                     match field_type(one, "x"):
                         Some(kind): assert(kind == "Int", "flat field_type")
-                        None: assert(false, "flat field_type lost the field")
+                        None(): assert(false, "flat field_type lost the field")
                     let names = field_names(one)
                     assert(names.length == 1, "flat field_names")
                     assert(match_arity(one, 1), "flat match_arity")

@@ -18,28 +18,28 @@ export fn all_severities() -> [Severity]:
 /// Stable lowercase name: `info`, `success`, `warning`, `error`.
 export fn severity_name(value: Severity) -> String:
     match value:
-        Info: "info"
-        Success: "success"
-        Warning: "warning"
-        Error: "error"
+        Info(): "info"
+        Success(): "success"
+        Warning(): "warning"
+        Error(): "error"
 
 /// Human-readable label for announcements and logs: `Information`,
 /// `Success`, `Warning`, `Error`.
 export fn severity_label(value: Severity) -> String:
     match value:
-        Info: "Information"
-        Success: "Success"
-        Warning: "Warning"
-        Error: "Error"
+        Info(): "Information"
+        Success(): "Success"
+        Warning(): "Warning"
+        Error(): "Error"
 
 /// Order rank: `Info` 0, `Success` 1, `Warning` 2, `Error` 3. Higher is more
 /// urgent.
 export fn severity_rank(value: Severity) -> Int:
     match value:
-        Info: 0
-        Success: 1
-        Warning: 2
-        Error: 3
+        Info(): 0
+        Success(): 1
+        Warning(): 2
+        Error(): 3
 
 /// Parse a name produced by [`severity_name`]; unknown names are an error.
 export fn severity_from_name(name: String) -> Result<Severity, String>:

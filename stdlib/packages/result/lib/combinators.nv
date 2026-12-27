@@ -170,7 +170,7 @@ export fn transpose_int(r: Result<Option<Int>, String>) -> Option<Result<Int, St
         Ok(inner):
             match inner:
                 Some(v): Some(Ok(v))
-                None: None
+                None(): None
         Err(e): Some(Err(e))
 
 /// Turn Result<Option<String>, String> into Option<Result<String, String>>.
@@ -179,7 +179,7 @@ export fn transpose_string(r: Result<Option<String>, String>) -> Option<Result<S
         Ok(inner):
             match inner:
                 Some(v): Some(Ok(v))
-                None: None
+                None(): None
         Err(e): Some(Err(e))
 
 /// Turn Result<Option<Bool>, String> into Option<Result<Bool, String>>.
@@ -188,7 +188,7 @@ export fn transpose_bool(r: Result<Option<Bool>, String>) -> Option<Result<Bool,
         Ok(inner):
             match inner:
                 Some(v): Some(Ok(v))
-                None: None
+                None(): None
         Err(e): Some(Err(e))
 
 // ── collect ────────────────────────────────────────────────────────────────
