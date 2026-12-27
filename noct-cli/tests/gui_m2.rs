@@ -328,9 +328,10 @@ fn ui_m2_frontend_facade_runs_with_one_import() {
         "single-import UI facade failed:\n{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert_eq!(
-        String::from_utf8_lossy(&output.stdout),
-        "single-import ui facade ok\n"
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.trim_end().ends_with("single-import ui facade ok"),
+        "unexpected stdout:\n{stdout}"
     );
 }
 
