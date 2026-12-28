@@ -17,6 +17,25 @@ fn main():
             assert(id == 7 && value == "Updated", "accessibility value changes preserve the control and text")
         _:
             assert(false, "accessibility value change event is decoded")
+    match events_api::decode_native_event(28, 7, 0, 0, ""):
+        Ok(ControlValueChanged(id, value)):
+            assert(id == 7 && value == "false", "unchecked native values are serialized as false")
+        _:
+            assert(false, "unchecked control value event is decoded")
+    match events_api::decode_native_event(28, 7, 1, 0, ""):
+        Ok(ControlValueChanged(id, value)):
+            assert(id == 7 && value == "true", "checked native values are serialized as true")
+        _:
+            assert(false, "checked control value event is decoded")
+    match events_api::decode_native_event(28, 7, 2, 0, ""):
+        Err(_):
+            assert(true, "invalid native checked state is rejected")
+        _:
+            assert(false, "invalid native checked state should not be accepted")
+    assert(
+        events_api::changed_control_id(ControlValueChanged(7, "false")) == Some(7),
+        "value changes expose the affected control id",
+    )
     match events_api::decode_native_event(27, 7, 0, 0, ""):
         Ok(ControlFocused(id)):
             assert(id == 7, "accessibility focus actions identify the focused control")

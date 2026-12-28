@@ -126,9 +126,16 @@ async function main() {
     assert.equal(await archived.evaluate((element) => element === document.activeElement), true);
     await page.keyboard.press("Space");
     await page.waitForFunction(
-      () => document.querySelector("#status").textContent === "Noctivue received control.changed.",
+      () => document.querySelector("#status").textContent ===
+        "Noctivue synchronized control.value_changed: false.",
     );
     assert.equal(await archived.isChecked(), false, "Space should toggle the native checkbox state");
+    await page.keyboard.press("Space");
+    await page.waitForFunction(
+      () => document.querySelector("#status").textContent ===
+        "Noctivue synchronized control.value_changed: true.",
+    );
+    assert.equal(await archived.isChecked(), true, "Noctivue should send the updated state back to the host");
     await page.setViewportSize({ width: 375, height: 812 });
     assert.equal(
       await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth),

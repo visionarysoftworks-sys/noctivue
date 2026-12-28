@@ -10,8 +10,10 @@ mappings, explicit accessible names, visible checkbox label association, and
 initial checked-state rendering. DOM button clicks and checkbox changes are
 translated through the existing `GuiEvent` decoder; the Playwright test verifies
 Enter and Space keyboard activation, checkbox toggling, and delivery of
-`ControlActivated` and `ControlChanged` events to Noctivue. Changed control
-values are not yet synchronized back into the Noctivue widget model.
+`ControlActivated` and `ControlValueChanged` events to Noctivue. The checkbox's
+current checked value is decoded, applied to the Noctivue widget state, and
+serialized back to the DOM host; persistence across application reloads remains
+outside this example's scope.
 
 Build the browser module from the repository root:
 

@@ -1,7 +1,6 @@
 import gui::canvas as canvas
 import gui::events as events
 import gui::widget as widget
-import gui::widget_interaction as interaction
 import gui::web as web
 
 extern "C" fn noctivue_dom_create_dashboard(title: String, subtitle: String) -> Int32
@@ -15,6 +14,7 @@ extern "C" fn noctivue_dom_create_semantic_widget(
     input_type: String,
     checked: Int32,
 ) -> Int32
+extern "C" fn noctivue_dom_set_semantic_widget_checked(id: Int32, checked: Int32) -> Int32
 extern "C" fn noctivue_dom_set_status(text: String) -> Int32
 
 fn dashboard_metrics() -> [widget::Widget]:
@@ -24,8 +24,7 @@ fn dashboard_metrics() -> [widget::Widget]:
     let orders = widget.with_value(widget.card(canvas.rect(0, 0, 1, 1), "Orders"), "1,392")
     [revenue, active_users, conversion, orders]
 
-fn app_widgets() -> [widget::Widget]:
-    let metrics = dashboard_metrics()
+fn app_controls() -> [widget::Widget]:
     let refresh = widget.with_accessible_name(
         widget.button(canvas.rect(0, 0, 160, 40), "Refresh snapshot"),
         "Refresh dashboard snapshot",
@@ -34,7 +33,7 @@ fn app_widgets() -> [widget::Widget]:
         widget.check_box(canvas.rect(0, 0, 240, 40), "Include archived metrics"),
         true,
     )
-    [metrics[0], metrics[1], metrics[2], metrics[3], refresh, archived]
+    [refresh, archived]
 
 fn render_metric(id: Int32, metric: widget::Widget, detail: String) -> Int32:
     var status: Int32 = -1
@@ -60,6 +59,22 @@ fn render_semantic_widget(id: Int32, item: widget::Widget) -> Int32:
         )
     status
 
+fn synchronize_checkbox(id: Int32, value: String) -> Int32:
+    let controls = app_controls()
+    let archived = widget.with_checked(controls[1], value == "true")
+    var checked: Int32 = 0
+    if archived.state.checked:
+        checked = 1
+    var status: Int32 = -1
+    unsafe:
+        status = noctivue_dom_set_semantic_widget_checked(id, checked)
+    if status == 0:
+        unsafe:
+            status = noctivue_dom_set_status(
+                "Noctivue synchronized control.value_changed: {value}.",
+            )
+    status
+
 extern "C" export fn browser_event(kind: Int, first: Int, second: Int, third: Int) -> Int32:
     match events::decode_native_event(kind, first, second, third, ""):
         Err(_):
@@ -68,7 +83,6 @@ extern "C" export fn browser_event(kind: Int, first: Int, second: Int, third: In
         Ok(event):
             match event:
                 ControlActivated(id):
-                    let _updated_widgets = interaction::update_widgets(app_widgets(), event)
                     if id != 1:
                         let status: Int32 = -1
                         status
@@ -90,20 +104,19 @@ extern "C" export fn browser_event(kind: Int, first: Int, second: Int, third: In
                                 "Noctivue received {events::event_name(event)}.",
                             )
                         status
+                ControlValueChanged(id, value):
+                    if id != 2 || (value != "true" && value != "false"):
+                        let status: Int32 = -1
+                        status
+                    else:
+                        synchronize_checkbox(id as Int32, value)
                 _:
                     let status: Int32 = -1
                     status
 
 main():
     let metrics = dashboard_metrics()
-    let refresh = widget.with_accessible_name(
-        widget.button(canvas.rect(0, 0, 160, 40), "Refresh snapshot"),
-        "Refresh dashboard snapshot",
-    )
-    let archived = widget.with_checked(
-        widget.check_box(canvas.rect(0, 0, 240, 40), "Include archived metrics"),
-        true,
-    )
+    let controls = app_controls()
     var status: Int32 = 0
     unsafe:
         status = noctivue_dom_create_dashboard(
@@ -120,10 +133,10 @@ main():
         status = render_metric(4, metrics[3], "-2.1% vs prior period")
     if status == 0:
         unsafe:
-            status = render_semantic_widget(1, refresh)
+            status = render_semantic_widget(1, controls[0])
     if status == 0:
         unsafe:
-            status = render_semantic_widget(2, archived)
+            status = render_semantic_widget(2, controls[1])
     if status == 0:
         unsafe:
             status = noctivue_dom_set_status("Dashboard ready. Snapshot loaded.")
