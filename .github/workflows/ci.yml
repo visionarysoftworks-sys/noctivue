@@ -191,8 +191,8 @@ jobs:
       # (d) UI dogfooding gate — exercise the package through the CLI and
       # run a real import-aware application against the package manifest.
       - name: UI package tests
-        working-directory: libs/ui
-        run: cargo run --manifest-path ../../Cargo.toml -p noct-cli -- test
+        working-directory: stdlib/packages/ui
+        run: cargo run --manifest-path ../../../Cargo.toml -p noct-cli -- test
 
       - name: UI demo
         working-directory: examples/ui_demo

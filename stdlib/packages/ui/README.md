@@ -1,6 +1,6 @@
 # `@ui`
 
-`libs/ui` is the user-facing facade over `stdlib/gui`; it contains no
+`stdlib/packages/ui` is the user-facing facade over `stdlib/gui`; it contains no
 independent widget, state, or renderer implementation. Import the package
 once and keep related APIs discoverable under namespaces:
 

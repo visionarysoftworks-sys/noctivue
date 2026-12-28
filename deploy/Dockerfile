@@ -5,7 +5,7 @@ FROM rust:1.98-bookworm AS builder
 WORKDIR /build
 COPY . .
 RUN cargo build --release -p noct-cli \
-    && mkdir -p /stage/bin /stage/lib /stage/app \
+    && mkdir -p /stage/bin /stage/lib/noctivue /stage/app \
     && cp target/release/noct /stage/bin/noct \
     && cp -R stdlib /stage/lib/noctivue/stdlib \
     && cp -R examples/reference-crud/. /stage/app/
