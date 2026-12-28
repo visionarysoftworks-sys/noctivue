@@ -804,9 +804,13 @@ fn lowers_bitwise_and_pointer_integer_casts_on_native_backends() {
 fn inverted(value: Int8) -> Int8:
     ~value
 
+fn char_at(value: String, index: Int) -> Char:
+    value[index]
+
 main():
     let bits = ((13 & 7) | (8 ^ 3)) + ((1 << 3) + ((-16) >> 2)) + (~0)
-    print("{bits}|{inverted(0)}")
+    let selected = char_at("Aé🙂", 2)
+    print("{bits}|{inverted(0)}|{selected}")
 "#,
     )
     .expect("write bitwise and cast fixture");
@@ -826,7 +830,7 @@ main():
         "interpreter failed:\n{}",
         String::from_utf8_lossy(&interpreted.stderr)
     );
-    assert_eq!(interpreted.stdout, b"18|-1");
+    assert_eq!(interpreted.stdout, "18|-1|🙂".as_bytes());
     assert_eq!(vm.status.code(), interpreted.status.code());
     assert_eq!(vm.stdout, interpreted.stdout);
 

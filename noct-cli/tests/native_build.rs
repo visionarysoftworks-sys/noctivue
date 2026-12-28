@@ -473,6 +473,21 @@ fn native_list_append_builtin_preserves_the_source_list() {
 }
 
 #[test]
+fn native_unicode_string_index_is_character_based() {
+    let output = build_and_run(
+        "native_unicode_string_index",
+        "fn char_at(value: String, index: Int) -> Char:\n    value[index]\n\nmain():\n    let selected = char_at(\"Aé🙂\", 2)\n    print(\"{selected}\")\n",
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "native Unicode string indexing failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.stdout, "🙂".as_bytes());
+}
+
+#[test]
 fn freestanding_object_emits_without_runtime_imports() {
     let _guard = BUILD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (src, _) = write_case(

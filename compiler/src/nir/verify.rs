@@ -613,4 +613,59 @@ mod tests {
         let error = verify_function(&function).expect_err("unknown result type must be rejected");
         assert!(error.contains("ListIndex"), "{error}");
     }
+
+    #[test]
+    fn rejects_list_index_with_non_integer_index() {
+        let list_ty = Ty::List(Box::new(Ty::Int));
+        let (mut function, mut entry) =
+            function_with_params(vec![list_ty.clone(), Ty::Bool], Ty::Int);
+        entry.params = vec![
+            (ValueId(0), NirTy::native(list_ty)),
+            (ValueId(1), NirTy::native(Ty::Bool)),
+        ];
+        entry.add_instr(Instr::ListIndex {
+            dst: ValueId(2),
+            src: ValueId(0),
+            index: ValueId(1),
+            ty: NirTy::native(Ty::Int),
+        });
+        entry.set_terminator(Instr::Return {
+            val: Some(ValueId(2)),
+        });
+        function.add_block(entry);
+
+        let error = verify_function(&function).expect_err("non-Int indices must be rejected");
+        assert!(
+            error.contains("indexes with `Bool`, expected `Int`"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn rejects_list_index_with_mismatched_result_type() {
+        let list_ty = Ty::List(Box::new(Ty::Int));
+        let (mut function, mut entry) =
+            function_with_params(vec![list_ty.clone(), Ty::Int], Ty::String);
+        entry.params = vec![
+            (ValueId(0), NirTy::native(list_ty)),
+            (ValueId(1), NirTy::native(Ty::Int)),
+        ];
+        entry.add_instr(Instr::ListIndex {
+            dst: ValueId(2),
+            src: ValueId(0),
+            index: ValueId(1),
+            ty: NirTy::native(Ty::String),
+        });
+        entry.set_terminator(Instr::Return {
+            val: Some(ValueId(2)),
+        });
+        function.add_block(entry);
+
+        let error =
+            verify_function(&function).expect_err("incorrect result types must be rejected");
+        assert!(
+            error.contains("ListIndex result is `String`, expected `Int`"),
+            "{error}"
+        );
+    }
 }

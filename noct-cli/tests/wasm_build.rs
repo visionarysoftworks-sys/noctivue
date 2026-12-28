@@ -80,6 +80,42 @@ WebAssembly.instantiate(fs.readFileSync(process.argv[1]))
 }
 
 #[test]
+fn wasm_rejects_unicode_scalar_string_indexing_loudly() {
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    let dir =
+        std::env::temp_dir().join(format!("noctivue-wasm-rejection-{}-{id}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("create test directory");
+    let source = dir.join("unicode-index.nv");
+    let wasm = dir.join("unicode-index.wasm");
+    std::fs::write(
+        &source,
+        "main():\n    let text = \"Aé🙂\"\n    let selected = text[2]\n",
+    )
+    .expect("write Unicode string-index fixture");
+
+    let build = Command::new(PathBuf::from(env!("CARGO_BIN_EXE_noct")))
+        .arg("build")
+        .arg(&source)
+        .arg(format!("--emit-wasm={}", wasm.display()))
+        .output()
+        .expect("run noct WASM rejection build");
+
+    assert_eq!(
+        build.status.code(),
+        Some(1),
+        "WASM build accepted Unicode scalar string indexing"
+    );
+    assert!(
+        String::from_utf8_lossy(&build.stderr)
+            .contains("WASM string indexing is not supported"),
+        "WASM build returned an unexpected rejection:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    assert!(!wasm.exists(), "rejected WASM build left an artifact behind");
+    std::fs::remove_dir_all(dir).expect("remove test directory");
+}
+
+#[test]
 fn wasm_execution_matches_interpreter_and_vm_for_supported_values() {
     let node_available = Command::new("node")
         .arg("--version")

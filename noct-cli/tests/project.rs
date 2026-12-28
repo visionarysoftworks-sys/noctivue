@@ -187,6 +187,43 @@ fn project_test_empty_tests_dir_warns() {
     cleanup(&shop);
 }
 
+#[test]
+fn project_run_resolves_nested_and_sdk_imports() {
+    let shop = scratch_project();
+    std::fs::create_dir_all(shop.join("lib/math")).expect("math module dir");
+    std::fs::write(
+        shop.join("lib/math/ops.nv"),
+        "export fn add(a: Int, b: Int) -> Int:\n    a + b\n",
+    )
+    .expect("write nested module");
+    std::fs::write(
+        shop.join("lib/main.nv"),
+        "import math::ops\nimport @date as d\n\nmain():\n    println(\"{ops::add(2, 3)}\")\n    println(\"{d::is_leap_year(2024)}\")\n",
+    )
+    .expect("write entry module");
+    let manifest = std::fs::read_to_string(shop.join("nestpkg.nvpm")).expect("read manifest");
+
+    let out = run_cli_in(&shop, &["run"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "nested project and SDK imports should run without manifest dependencies. stdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "5\ntrue\n",
+        "both imported namespaces should be callable"
+    );
+    assert_eq!(
+        std::fs::read_to_string(shop.join("nestpkg.nvpm")).expect("reread manifest"),
+        manifest,
+        "SDK imports must not edit the project manifest"
+    );
+    cleanup(&shop);
+}
+
 // ── `noct build --frozen` (reproducible builds) ─────────────────────────────
 
 #[test]
