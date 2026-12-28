@@ -14,6 +14,7 @@ extern "C" fn noctivue_dom_create_semantic_widget(
     input_type: String,
     checked: Int32,
 ) -> Int32
+extern "C" fn noctivue_dom_get_semantic_widget_checked(id: Int32, default_checked: Int32) -> Int32
 extern "C" fn noctivue_dom_set_semantic_widget_checked(id: Int32, checked: Int32) -> Int32
 extern "C" fn noctivue_dom_set_status(text: String) -> Int32
 
@@ -24,14 +25,14 @@ fn dashboard_metrics() -> [widget::Widget]:
     let orders = widget.with_value(widget.card(canvas.rect(0, 0, 1, 1), "Orders"), "1,392")
     [revenue, active_users, conversion, orders]
 
-fn app_controls() -> [widget::Widget]:
+fn app_controls(archived_checked: Bool) -> [widget::Widget]:
     let refresh = widget.with_accessible_name(
         widget.button(canvas.rect(0, 0, 160, 40), "Refresh snapshot"),
         "Refresh dashboard snapshot",
     )
     let archived = widget.with_checked(
         widget.check_box(canvas.rect(0, 0, 240, 40), "Include archived metrics"),
-        true,
+        archived_checked,
     )
     [refresh, archived]
 
@@ -60,8 +61,8 @@ fn render_semantic_widget(id: Int32, item: widget::Widget) -> Int32:
     status
 
 fn synchronize_checkbox(id: Int32, value: String) -> Int32:
-    let controls = app_controls()
-    let archived = widget.with_checked(controls[1], value == "true")
+    let controls = app_controls(value == "true")
+    let archived = controls[1]
     var checked: Int32 = 0
     if archived.state.checked:
         checked = 1
@@ -116,7 +117,12 @@ extern "C" export fn browser_event(kind: Int, first: Int, second: Int, third: In
 
 main():
     let metrics = dashboard_metrics()
-    let controls = app_controls()
+    var archived_checked: Bool = true
+    unsafe:
+        let restored_checked: Int32 = noctivue_dom_get_semantic_widget_checked(2, 1)
+        if restored_checked == 0:
+            archived_checked = false
+    let controls = app_controls(archived_checked)
     var status: Int32 = 0
     unsafe:
         status = noctivue_dom_create_dashboard(

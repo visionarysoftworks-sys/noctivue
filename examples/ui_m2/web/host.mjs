@@ -119,6 +119,18 @@ function createBrowserHost(root, status, documentRef) {
     return 0;
   }
 
+  function getSemanticWidgetChecked(id, defaultChecked) {
+    if (!Number.isInteger(id) || id < 1 ||
+        !Number.isInteger(defaultChecked) || (defaultChecked !== 0 && defaultChecked !== 1)) {
+      return -1;
+    }
+    const stored = documentRef.defaultView.localStorage.getItem(`noctivue.control.${id}.checked`);
+    if (stored === null) return defaultChecked;
+    if (stored === "true") return 1;
+    if (stored === "false") return 0;
+    throw new Error(`Invalid persisted checkbox state for control ${id}`);
+  }
+
   function setSemanticWidgetChecked(id, checked) {
     if (!Number.isInteger(id) || id < 1 ||
         !Number.isInteger(checked) || (checked !== 0 && checked !== 1)) {
@@ -128,6 +140,10 @@ function createBrowserHost(root, status, documentRef) {
     if (!element || (element.type !== "checkbox" && element.type !== "radio")) {
       return -1;
     }
+    documentRef.defaultView.localStorage.setItem(
+      `noctivue.control.${id}.checked`,
+      checked === 1 ? "true" : "false",
+    );
     element.checked = checked === 1;
     return 0;
   }
@@ -189,6 +205,7 @@ function createBrowserHost(root, status, documentRef) {
       noctivue_dom_create_dashboard: createDashboard,
       noctivue_dom_create_metric: createMetric,
       noctivue_dom_create_semantic_widget: createSemanticWidget,
+      noctivue_dom_get_semantic_widget_checked: getSemanticWidgetChecked,
       noctivue_dom_set_semantic_widget_checked: setSemanticWidgetChecked,
       noctivue_dom_set_status: (handle) => {
         status.textContent = readString(handle);

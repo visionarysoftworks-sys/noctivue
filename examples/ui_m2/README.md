@@ -12,8 +12,10 @@ translated through the existing `GuiEvent` decoder; the Playwright test verifies
 Enter and Space keyboard activation, checkbox toggling, and delivery of
 `ControlActivated` and `ControlValueChanged` events to Noctivue. The checkbox's
 current checked value is decoded, applied to the Noctivue widget state, and
-serialized back to the DOM host; persistence across application reloads remains
-outside this example's scope.
+serialized back to the DOM host. Its value is persisted in browser-local
+storage and restored into widget state when the dashboard starts. This
+persistence is local to the browser profile and is not synchronized across
+devices.
 The page follows the system light/dark preference, and browser acceptance checks
 minimum 4.5:1 contrast for primary text, metric detail text, and button labels
 in both schemes.
