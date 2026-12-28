@@ -4209,7 +4209,7 @@ mod tests {
     use super::*;
     use windows_sys::Win32::Graphics::Gdi::{
         CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, GetDC, GetObjectW, GetPixel,
-        ReleaseDC, SelectObject, BITMAP, HBITMAP,
+        ReleaseDC, SelectObject, BITMAP, HBITMAP, LOGFONTW,
     };
 
     #[test]
@@ -4713,6 +4713,55 @@ mod tests {
                 "invalid font metrics must return an explicit error"
             );
         }
+        *window_state().lock().unwrap() = None;
+    }
+
+    #[test]
+    fn font_creation_preserves_requested_weight_and_italic_style() {
+        let _serial = WINDOW_TEST_LOCK.lock().unwrap();
+        *window_state().lock().unwrap() = Some(test_window_state());
+
+        unsafe {
+            let family = b"Arial\0";
+            let regular_id = noctivue_gui_font_create(family.as_ptr(), 14, 400, 0);
+            let bold_italic_id = noctivue_gui_font_create(family.as_ptr(), 14, 700, 1);
+            assert!(regular_id > 0);
+            assert!(bold_italic_id > 0);
+
+            let log_font = |id| {
+                let handle = window_state()
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .unwrap()
+                    .fonts
+                    .get(&id)
+                    .unwrap()
+                    .handle as HGDIOBJ;
+                let mut details: LOGFONTW = std::mem::zeroed();
+                assert_eq!(
+                    GetObjectW(
+                        handle,
+                        std::mem::size_of::<LOGFONTW>() as i32,
+                        (&mut details as *mut LOGFONTW).cast(),
+                    ),
+                    std::mem::size_of::<LOGFONTW>() as i32
+                );
+                details
+            };
+
+            let regular = log_font(regular_id);
+            assert_eq!(regular.lfWeight, 400);
+            assert_eq!(regular.lfItalic, 0);
+
+            let bold_italic = log_font(bold_italic_id);
+            assert_eq!(bold_italic.lfWeight, 700);
+            assert_eq!(bold_italic.lfItalic, 1);
+
+            assert_eq!(noctivue_gui_font_release(regular_id), 0);
+            assert_eq!(noctivue_gui_font_release(bold_italic_id), 0);
+        }
+
         *window_state().lock().unwrap() = None;
     }
 
