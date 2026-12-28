@@ -183,6 +183,31 @@ async function main() {
         "Noctivue synchronized control.value_changed: true.",
     );
     assert.equal(await archived.isChecked(), true, "Noctivue should send the updated state back to the host");
+    assert.equal(
+      await page.evaluate(() => localStorage.getItem("noctivue.control.2.checked")),
+      "true",
+    );
+    await archived.focus();
+    await page.keyboard.press("Space");
+    await page.waitForFunction(
+      () => document.querySelector("#status").textContent ===
+        "Noctivue synchronized control.value_changed: false.",
+    );
+    assert.equal(await archived.isChecked(), false);
+    await page.reload();
+    const restoredArchived = page.getByRole("checkbox", { name: "Include archived metrics" });
+    await restoredArchived.waitFor();
+    assert.equal(await restoredArchived.isChecked(), false, "unchecked state should persist across reloads");
+    await restoredArchived.focus();
+    await page.keyboard.press("Space");
+    await page.waitForFunction(
+      () => document.querySelector("#status").textContent ===
+        "Noctivue synchronized control.value_changed: true.",
+    );
+    await page.reload();
+    const restoredChecked = page.getByRole("checkbox", { name: "Include archived metrics" });
+    await restoredChecked.waitFor();
+    assert.equal(await restoredChecked.isChecked(), true, "checked state should persist across reloads");
     await page.setViewportSize({ width: 375, height: 812 });
     assert.equal(
       await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth),
