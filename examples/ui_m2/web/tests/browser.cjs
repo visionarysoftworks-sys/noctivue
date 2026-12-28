@@ -16,7 +16,9 @@ async function main() {
   const wasmPath = process.argv[2];
   assert.ok(wasmPath, "provide the compiled UI-M2 browser module");
   const wasm = fs.readFileSync(path.resolve(wasmPath));
-  const webRoot = path.resolve(__dirname, "..");
+  const webRoot = process.argv[3]
+    ? path.resolve(process.argv[3])
+    : path.resolve(__dirname, "..");
   const iconFiles = new Map([
     ["/icons/favicon.ico", ["icons/favicon.ico", "image/vnd.microsoft.icon"]],
     ["/icons/favicon-32x32.png", ["icons/favicon-32x32.png", "image/png"]],
