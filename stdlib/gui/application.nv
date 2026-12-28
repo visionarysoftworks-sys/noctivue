@@ -138,32 +138,32 @@ fn render_widget_list(widgets: [widget_api::Widget], width: Int, height: Int, ba
     else:
         windows_api::render_draw_commands(commands, width, height, background)
 
-fn native_role_for_widget(widget: widget_api::Widget) -> accessibility_api::NativeRole:
+fn native_role_code_for_widget(widget: widget_api::Widget) -> Int32:
     match widget.kind:
-        PasswordField(): accessibility_api::PasswordInput
+        PasswordField(): 21 as Int32
         _:
             match widget.role:
-                GenericControl(): accessibility_api::GenericControl
-                StaticText(): accessibility_api::StaticText
-                HeadingRole(): accessibility_api::Heading
-                EditableText(): accessibility_api::EditableText
-                PushButton(): accessibility_api::PushButton
-                Link(): accessibility_api::Link
-                CheckBoxRole(): accessibility_api::CheckBox
-                RadioButtonRole(): accessibility_api::RadioButton
-                SwitchRole(): accessibility_api::Switch
-                SliderRole(): accessibility_api::Slider
-                ComboBox(): accessibility_api::ComboBox
-                ListRole(): accessibility_api::List
-                ListItemRole(): accessibility_api::ListItem
-                Table(): accessibility_api::Table
-                ColumnHeader(): accessibility_api::ColumnHeader
-                TabRole(): accessibility_api::Tab
-                MenuItemRole(): accessibility_api::MenuItem
-                DialogRole(): accessibility_api::Dialog
-                AlertRole(): accessibility_api::Alert
-                ProgressIndicator(): accessibility_api::ProgressIndicator
-                ImageRole(): accessibility_api::Image
+                GenericControl(): 0 as Int32
+                StaticText(): 1 as Int32
+                HeadingRole(): 2 as Int32
+                EditableText(): 3 as Int32
+                PushButton(): 4 as Int32
+                Link(): 5 as Int32
+                CheckBoxRole(): 6 as Int32
+                RadioButtonRole(): 7 as Int32
+                SwitchRole(): 8 as Int32
+                SliderRole(): 9 as Int32
+                ComboBox(): 10 as Int32
+                ListRole(): 11 as Int32
+                ListItemRole(): 12 as Int32
+                Table(): 13 as Int32
+                ColumnHeader(): 14 as Int32
+                TabRole(): 15 as Int32
+                MenuItemRole(): 16 as Int32
+                DialogRole(): 17 as Int32
+                AlertRole(): 18 as Int32
+                ProgressIndicator(): 19 as Int32
+                ImageRole(): 20 as Int32
 
 fn register_widget_accessibility(control_id: Int, parent_id: Int, widget: widget_api::Widget) -> Int32:
     var checked: Option<Bool> = None; var status: Int32 = 0
@@ -176,11 +176,11 @@ fn register_widget_accessibility(control_id: Int, parent_id: Int, widget: widget
             checked = Some(widget.state.checked)
         _:
             checked = None
-    status = accessibility_api::set_native_tree_widget(
+    status = accessibility_api::set_native_tree_widget_with_role_code(
     1,
     control_id,
     parent_id,
-    native_role_for_widget(widget),
+    native_role_code_for_widget(widget),
     widget_api::accessibility_name(widget),
     widget.bounds.origin.x,
     widget.bounds.origin.y,

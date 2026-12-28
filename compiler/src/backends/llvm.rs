@@ -343,7 +343,30 @@ impl<'a> Emitter<'a> {
         self.emit_repr_c_type_declarations()?;
         self.emit_string_globals();
         self.emit_runtime_declarations();
+        let mut extern_signatures = HashMap::<String, String>::new();
         for function in &self.module.functions {
+            if function.is_extern {
+                let symbol = self.functions[&function.id].clone();
+                let params = function
+                    .sig
+                    .params
+                    .iter()
+                    .map(|ty| llvm_ty(&ty.inner))
+                    .collect::<Result<Vec<_>, _>>()?
+                    .join(", ");
+                let ret = llvm_return_type(&function.sig.ret.inner)?;
+                let signature = format!("{ret}({params})");
+                if let Some(previous) = extern_signatures.get(&symbol) {
+                    if previous != &signature {
+                        return Err(llvm_error(format!(
+                            "external symbol `{}` has conflicting signatures",
+                            function.name
+                        )));
+                    }
+                    continue;
+                }
+                extern_signatures.insert(symbol, signature);
+            }
             self.emit_function(function)?;
         }
         Ok(self.output)
@@ -1555,13 +1578,18 @@ impl<'a> FunctionEmitter<'a> {
                 )))
             }
         };
-        if self.types.get(&value_id) != Some(value_ty) {
-            return Err(llvm_error(format!(
-                "fallible constructor payload does not match `{ty}`"
-            )));
-        }
+        let actual_ty = self.types.get(&value_id).ok_or_else(|| {
+            llvm_error(format!(
+                "fallible constructor payload {value_id} has no inferred type"
+            ))
+        })?;
+        let payload_ty = merge_phi_types(actual_ty, value_ty).ok_or_else(|| {
+            llvm_error(format!(
+                "fallible constructor payload `{actual_ty}` is incompatible with expected `{value_ty}` for `{ty}`"
+            ))
+        })?;
         let (_, value) = self.load(value_id)?;
-        let packed = self.encode_i64(value_ty, &value)?;
+        let packed = self.encode_i64(&payload_ty, &value)?;
         let object = self.allocate(16);
         let pointer = self.pointer(&object);
         self.store_at(&pointer, 0, "i64", &tag.to_string());

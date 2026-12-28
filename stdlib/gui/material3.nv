@@ -64,7 +64,7 @@ export struct TypographyScale:
     label: Int
     font_scale_percent: Int
 
-export struct Theme:
+export struct Material3Theme:
     colors: ColorScheme
     shapes: ShapeScale
     spacing_xs: Int
@@ -82,8 +82,8 @@ export struct FontSet:
     button: Int32
     label: Int32
 
-export fn light_theme() -> Theme:
-    Theme {
+export fn light_theme() -> Material3Theme:
+    Material3Theme {
         colors: ColorScheme {
             background: canvas.rgb(243, 239, 247),
             background_grid: canvas::Color { red: 103, green: 80, blue: 164, alpha: 23 },
@@ -137,8 +137,8 @@ export fn light_theme() -> Theme:
         },
     }
 
-export fn dark_theme() -> Theme:
-    Theme {
+export fn dark_theme() -> Material3Theme:
+    Material3Theme {
         colors: ColorScheme {
             background: canvas.rgb(20, 18, 24),
             background_grid: canvas::Color { red: 208, green: 188, blue: 255, alpha: 28 },
@@ -192,7 +192,7 @@ export fn dark_theme() -> Theme:
         },
     }
 
-export fn with_font_scale(theme: Theme, font_scale_percent: Int) -> Result<Theme, String>:
+export fn with_font_scale(theme: Material3Theme, font_scale_percent: Int) -> Result<Material3Theme, String>:
     if font_scale_percent < 85 || font_scale_percent > 130:
         Err("Material 3 font scale must be between 85 and 130 percent")
     else:
@@ -214,7 +214,7 @@ export fn with_font_scale(theme: Theme, font_scale_percent: Int) -> Result<Theme
                                                 match geometry.checked_multiply(theme.typography.button, font_scale_percent):
                                                     Err(error): Err(error)
                                                     Ok(button_scaled):
-                                                        Ok(Theme {
+                                                        Ok(Material3Theme {
                                                             colors: theme.colors,
                                                             shapes: theme.shapes,
                                                             spacing_xs: theme.spacing_xs,
@@ -233,7 +233,7 @@ export fn with_font_scale(theme: Theme, font_scale_percent: Int) -> Result<Theme
                                                             },
                                                         })
 
-export fn button_style(base: design::WidgetStyle, theme: Theme, variant: ButtonVariant) -> design::WidgetStyle:
+export fn button_style(base: design::WidgetStyle, theme: Material3Theme, variant: ButtonVariant) -> design::WidgetStyle:
     match variant:
         FilledButton():
             styled(base, theme, theme.colors.primary, theme.colors.on_primary, theme.colors.primary, theme.shapes.full, 1, design::Primary)
@@ -244,10 +244,10 @@ export fn button_style(base: design::WidgetStyle, theme: Theme, variant: ButtonV
         TextButton():
             styled(base, theme, theme.colors.surface, theme.colors.primary, theme.colors.surface, theme.shapes.full, 0, design::Quiet)
 
-export fn styled_button(widget: widget_api::Widget, theme: Theme, variant: ButtonVariant) -> widget_api::Widget:
+export fn styled_button(widget: widget_api::Widget, theme: Material3Theme, variant: ButtonVariant) -> widget_api::Widget:
     widget_api.with_style(widget, button_style(widget.style, theme, variant))
 
-export fn card_style(base: design::WidgetStyle, theme: Theme) -> design::WidgetStyle:
+export fn card_style(base: design::WidgetStyle, theme: Material3Theme) -> design::WidgetStyle:
     styled(base, theme, theme.colors.surface, theme.colors.foreground, theme.colors.outline, theme.shapes.large, 1, design::Secondary)
 
 export fn with_text_size(widget: widget_api::Widget, text_size: Int) -> widget_api::Widget:
@@ -265,7 +265,7 @@ export fn with_text_size(widget: widget_api::Widget, text_size: Int) -> widget_a
         font_family: style.font_family,
     })
 
-export fn create_font_set(theme: Theme) -> Result<FontSet, String>:
+export fn create_font_set(theme: Material3Theme) -> Result<FontSet, String>:
     var acquired: [Int32] = []
     var failure = ""
     var display: Int32 = 0
@@ -400,7 +400,7 @@ fn release_font_ids(font_ids: [Int32]) -> Int32:
             failure = status
     failure
 
-fn styled(base: design::WidgetStyle, theme: Theme, background: canvas::Color, foreground: canvas::Color, border: canvas::Color, corner_radius: Int, elevation: Int, emphasis: design::Emphasis) -> design::WidgetStyle:
+fn styled(base: design::WidgetStyle, theme: Material3Theme, background: canvas::Color, foreground: canvas::Color, border: canvas::Color, corner_radius: Int, elevation: Int, emphasis: design::Emphasis) -> design::WidgetStyle:
     design::WidgetStyle {
         background: background,
         foreground: foreground,

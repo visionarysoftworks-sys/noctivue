@@ -68,16 +68,16 @@ export fn motion_enabled(spec: MotionSpec, prefs: MotionPreferences) -> Bool:
 
 export fn easing_code(easing: Easing) -> Int32:
     match easing:
-        Linear(): 0
-        EaseIn(): 1
-        EaseOut(): 2
-        EaseInOut(): 3
+        Linear(): 0 as Int32
+        EaseIn(): 1 as Int32
+        EaseOut(): 2 as Int32
+        EaseInOut(): 3 as Int32
 
 export fn reduced_motion_code(prefs: MotionPreferences) -> Int32:
     if prefs.reduced_motion:
-        1
+        1 as Int32
     else:
-        0
+        0 as Int32
 
 export fn animate(from: Float, to: Float, spec: MotionSpec, prefs: MotionPreferences) -> Result<Animation, String>:
     var id: Int32 = -1

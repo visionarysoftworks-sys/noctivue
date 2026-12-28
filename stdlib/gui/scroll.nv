@@ -59,11 +59,11 @@ export enum ScrollProfile:
 
 fn scroll_profile_code(profile: ScrollProfile) -> Int32:
     match profile:
-        Default(): 0
-        Apple(): 1
-        Android(): 2
-        Windows(): 3
-        Linux(): 4
+        Default(): 0 as Int32
+        Apple(): 1 as Int32
+        Android(): 2 as Int32
+        Windows(): 3 as Int32
+        Linux(): 4 as Int32
 
 export fn create_scroll_view(content_extent: Float, viewport_extent: Float) -> Result<ScrollView, String>:
     var id: Int32 = -1

@@ -41,6 +41,37 @@ fn emits_scalar_calls_and_control_flow_as_llvm_ir() {
 }
 
 #[test]
+fn emits_result_with_empty_list_payload() {
+    let module = lower(
+        "fn empty_items() -> Result<[Int], String>:\n    Ok([])\n\nmain():\n    let result = empty_items()\n",
+    );
+    let ir = emit_llvm_ir(&module, &BackendOptions::default())
+        .expect("emit LLVM IR for Result with an empty list payload");
+
+    assert!(ir.contains("define internal i64 @empty_items()"));
+}
+
+#[test]
+fn deduplicates_identical_external_function_declarations() {
+    let mut module = lower(
+        "extern \"C\" fn external_value(value: Int) -> Int\n\nmain():\n    unsafe:\n        let value = external_value(1)\n",
+    );
+    let mut duplicate = module
+        .functions
+        .iter()
+        .find(|function| function.is_extern)
+        .expect("external function")
+        .clone();
+    duplicate.id = compiler::nir::types::FuncId(u32::MAX);
+    module.functions.push(duplicate);
+
+    let ir = emit_llvm_ir(&module, &BackendOptions::default())
+        .expect("emit LLVM IR with repeated external declarations");
+
+    assert_eq!(ir.matches("declare i64 @external_value(i64)").count(), 1);
+}
+
+#[test]
 fn emits_unicode_string_index_runtime_call() {
     let module = lower(
         "fn char_at(value: String, index: Int) -> Char:\n    value[index]\n\nmain():\n    let selected = char_at(\"Aé🙂\", 2)\n",
@@ -322,13 +353,13 @@ fn lowers_question_mark_propagation() {
 }
 
 #[test]
-#[test]
 fn emits_sizeof_and_alignof_as_llvm_constants() {
     let module = lower("main() -> Int:\n    sizeof(1) + alignof(1)\n");
     let ir =
         emit_llvm_ir(&module, &BackendOptions::default()).expect("emit LLVM layout intrinsics");
     assert!(ir.contains("store i64 8"));
 }
+#[test]
 fn emits_a_native_object_when_clang_is_available() {
     if !clang_available() {
         assert!(

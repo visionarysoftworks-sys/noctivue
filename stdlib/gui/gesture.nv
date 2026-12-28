@@ -77,39 +77,39 @@ export enum GestureOption:
 
 fn profile_code(profile: GestureProfile) -> Int32:
     match profile:
-        Default(): 0
-        Apple(): 1
-        Android(): 2
-        Windows(): 3
-        Linux(): 4
+        Default(): 0 as Int32
+        Apple(): 1 as Int32
+        Android(): 2 as Int32
+        Windows(): 3 as Int32
+        Linux(): 4 as Int32
 
 fn phase_code(phase: PointerPhase) -> Int32:
     match phase:
-        Down(): 0
-        Move(): 1
-        Up(): 2
-        Cancel(): 3
+        Down(): 0 as Int32
+        Move(): 1 as Int32
+        Up(): 2 as Int32
+        Cancel(): 3 as Int32
 
 fn pointer_kind_code(kind: PointerKind) -> Int32:
     match kind:
-        Touch(): 0
-        Mouse(): 1
-        Pen(): 2
+        Touch(): 0 as Int32
+        Mouse(): 1 as Int32
+        Pen(): 2 as Int32
 
 fn option_code(option: GestureOption) -> Int32:
     match option:
-        TouchSlop(): 0
-        MouseSlop(): 1
-        LongPressMilliseconds(): 2
-        DoubleTapMilliseconds(): 3
-        DoubleTapSlop(): 4
-        MinimumFlingVelocity(): 5
-        MaximumFlingVelocity(): 6
-        VelocityWindowMilliseconds(): 7
-        PinchSlop(): 8
-        RotationSlop(): 9
-        RotationEnabled(): 10
-        WaitForDoubleTap(): 11
+        TouchSlop(): 0 as Int32
+        MouseSlop(): 1 as Int32
+        LongPressMilliseconds(): 2 as Int32
+        DoubleTapMilliseconds(): 3 as Int32
+        DoubleTapSlop(): 4 as Int32
+        MinimumFlingVelocity(): 5 as Int32
+        MaximumFlingVelocity(): 6 as Int32
+        VelocityWindowMilliseconds(): 7 as Int32
+        PinchSlop(): 8 as Int32
+        RotationSlop(): 9 as Int32
+        RotationEnabled(): 10 as Int32
+        WaitForDoubleTap(): 11 as Int32
 
 export fn gesture_kind(event: GestureEvent) -> GestureKind:
     match event.code:

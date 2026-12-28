@@ -6,18 +6,18 @@ import gui::material3 as material3
 import gui::responsive as responsive
 import gui::widget_interaction as widget_interaction
 
-fn make_panel(bounds: Rect, name: String, theme: material3::Theme) -> Widget:
+fn make_panel(bounds: Rect, name: String, theme: material3::Material3Theme) -> Widget:
     let base = ui.widget.panel(bounds)
     let styled = ui.widget.with_style(base, material3.card_style(base.style, theme))
     ui.widget.with_accessible_name(styled, name)
 
-fn m3_button(bounds: Rect, label: String, theme: material3::Theme, variant: material3::ButtonVariant) -> Widget:
+fn m3_button(bounds: Rect, label: String, theme: material3::Material3Theme, variant: material3::ButtonVariant) -> Widget:
     material3.styled_button(ui.widget.button(bounds, label), theme, variant)
 
 fn make_heading(bounds: Rect, text: String, size: Int) -> Widget:
     material3.with_text_size(ui.widget.heading(bounds, text), size)
 
-fn append_metric(widgets: [Widget], viewport_width: Int, columns: Int, index: Int, title: String, value: String, theme: material3::Theme) -> [Widget]:
+fn append_metric(widgets: [Widget], viewport_width: Int, columns: Int, index: Int, title: String, value: String, theme: material3::Material3Theme) -> [Widget]:
     let horizontal_gap = 12
     let content_width = viewport_width - 32
     let cell_width = (content_width - horizontal_gap * (columns - 1)) / columns
@@ -219,7 +219,7 @@ fn release_after_failure(fonts: material3::FontSet, failure: String) -> Result<B
         Err(cleanup_error):
             Err("{failure}; {cleanup_error}")
 
-fn launch_app(theme: material3::Theme, widgets: [Widget], fonts: material3::FontSet) -> Result<Bool, String>:
+fn launch_app(theme: material3::Material3Theme, widgets: [Widget], fonts: material3::FontSet) -> Result<Bool, String>:
     match material3.apply_typography(widgets, fonts):
         Err(error):
             release_after_failure(fonts, error)

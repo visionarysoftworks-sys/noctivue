@@ -165,6 +165,9 @@ export fn set_native_widget(window_id: Int, control_id: Int32, role: NativeRole,
     status
 
 export fn set_native_tree_widget(window_id: Int, control_id: Int, parent_id: Int, role: NativeRole, name: String, x: Int, y: Int, width: Int, height: Int, disabled: Bool, checked: Option<Bool>, selected: Bool) -> Int32:
+    set_native_tree_widget_with_role_code(window_id, control_id, parent_id, native_role_code(role), name, x, y, width, height, disabled, checked, selected)
+
+export fn set_native_tree_widget_with_role_code(window_id: Int, control_id: Int, parent_id: Int, role_code: Int32, name: String, x: Int, y: Int, width: Int, height: Int, disabled: Bool, checked: Option<Bool>, selected: Bool) -> Int32:
     var status: Int32 = -1; var checked_code: Int32 = -1; var disabled_code: Int32 = 0
     var selected_code: Int32 = 0
     if disabled:
@@ -185,7 +188,7 @@ export fn set_native_tree_widget(window_id: Int, control_id: Int, parent_id: Int
     window_id,
     control_id,
     parent_id,
-    native_role_code(role),
+    role_code,
     name_cstr,
     x,
     y,
