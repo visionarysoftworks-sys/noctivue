@@ -50,7 +50,7 @@ fn browser_renders_dashboard_values_from_wasm_exports() {
 
 #[test]
 #[ignore = "requires npm ci and Playwright Chromium; run explicitly in browser-enabled CI"]
-fn ui_m2_browser_dashboard_renders_and_supports_keyboard_refresh() {
+fn ui_m2_browser_dashboard_renders_accessible_controls_and_supports_keyboard_events() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .expect("workspace root")

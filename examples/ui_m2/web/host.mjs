@@ -119,8 +119,17 @@ function createBrowserHost(root, status, documentRef) {
     return 0;
   }
 
-  function createSemanticWidget(id, tagHandle, roleHandle, nameHandle, labelHandle, inputTypeHandle) {
-    if (!Number.isInteger(id) || id < 0) {
+  function createSemanticWidget(
+    id,
+    tagHandle,
+    roleHandle,
+    nameHandle,
+    labelHandle,
+    inputTypeHandle,
+    checked,
+  ) {
+    if (!Number.isInteger(id) || id < 0 || !Number.isInteger(checked) ||
+        (checked !== 0 && checked !== 1)) {
       return -1;
     }
     const tag = readString(tagHandle);
@@ -140,11 +149,24 @@ function createBrowserHost(root, status, documentRef) {
     if (name !== "") element.setAttribute("aria-label", name);
     if (tag === "input") element.type = inputType;
     if (tag === "button") element.type = "button";
+    if (tag === "input" && (inputType === "checkbox" || inputType === "radio")) {
+      element.checked = checked === 1;
+    }
     if (tag !== "input" && tag !== "img") element.textContent = label;
     if (tag === "button") {
       element.addEventListener("click", () => dispatchNoctivueEvent(5, id, 0, 0));
     }
-    root.querySelector(".dashboard-actions").append(element);
+    let renderedElement = element;
+    if (tag === "input" && label !== "") {
+      const labelElement = documentRef.createElement("label");
+      labelElement.className = "dashboard-control";
+      labelElement.append(element, documentRef.createTextNode(label));
+      renderedElement = labelElement;
+    }
+    if (tag === "input" && (inputType === "checkbox" || inputType === "radio")) {
+      element.addEventListener("change", () => dispatchNoctivueEvent(6, id, 0, 0));
+    }
+    root.querySelector(".dashboard-actions").append(renderedElement);
     return 0;
   }
 
