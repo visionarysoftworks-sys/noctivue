@@ -12,6 +12,49 @@ const { chromium } = require(path.resolve(
   "playwright",
 ));
 
+function relativeLuminance(color) {
+  const channels = color.match(/^rgba?\((\d+),\s*(\d+),\s*(\d+)\)$/);
+  assert.ok(channels, `expected an opaque RGB color, received ${color}`);
+  const weights = [0.2126, 0.7152, 0.0722];
+  return channels.slice(1).map(Number).reduce((sum, channel, index) => {
+    const linear = channel / 255;
+    const adjusted = linear <= 0.04045 ? linear / 12.92 : ((linear + 0.055) / 1.055) ** 2.4;
+    return sum + adjusted * weights[index];
+  }, 0);
+}
+
+function contrastRatio(foreground, background) {
+  const values = [
+    relativeLuminance(foreground),
+    relativeLuminance(background),
+  ].sort((a, b) => b - a);
+  return (values[0] + 0.05) / (values[1] + 0.05);
+}
+
+async function verifyThemeContrast(page, colorScheme) {
+  await page.emulateMedia({ colorScheme });
+  const colors = await page.evaluate(() => {
+    const root = getComputedStyle(document.documentElement);
+    const pageSurface = getComputedStyle(document.querySelector(".page"));
+    const detail = getComputedStyle(document.querySelector(".metric-card p"));
+    const button = getComputedStyle(document.querySelector("button"));
+    return {
+      scheme: root.colorScheme,
+      background: root.backgroundColor,
+      foreground: root.color,
+      surface: pageSurface.backgroundColor,
+      detail: detail.color,
+      buttonBackground: button.backgroundColor,
+      buttonForeground: button.color,
+    };
+  });
+  assert.equal(colors.scheme, colorScheme);
+  assert.ok(contrastRatio(colors.foreground, colors.background) >= 4.5);
+  assert.ok(contrastRatio(colors.detail, colors.surface) >= 4.5);
+  assert.ok(contrastRatio(colors.buttonForeground, colors.buttonBackground) >= 4.5);
+  return colors;
+}
+
 async function main() {
   const wasmPath = process.argv[2];
   assert.ok(wasmPath, "provide the compiled UI-M2 browser module");
@@ -103,6 +146,10 @@ async function main() {
     assert.equal(await archived.evaluate((element) => element.type), "checkbox");
     assert.equal(await archived.isChecked(), true, "checked widget state should be rendered");
     assert.equal(await archived.evaluate((element) => element.labels.length), 1);
+    const lightTheme = await verifyThemeContrast(page, "light");
+    const darkTheme = await verifyThemeContrast(page, "dark");
+    assert.notEqual(darkTheme.background, lightTheme.background);
+    await page.emulateMedia({ colorScheme: "light" });
     assert.deepEqual(await page.locator(".metric-card h2").allTextContents(), [
       "Revenue",
       "Active users",

@@ -14,6 +14,9 @@ Enter and Space keyboard activation, checkbox toggling, and delivery of
 current checked value is decoded, applied to the Noctivue widget state, and
 serialized back to the DOM host; persistence across application reloads remains
 outside this example's scope.
+The page follows the system light/dark preference, and browser acceptance checks
+minimum 4.5:1 contrast for primary text, metric detail text, and button labels
+in both schemes.
 
 Build the browser module from the repository root:
 
