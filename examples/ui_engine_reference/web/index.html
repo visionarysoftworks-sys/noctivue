@@ -1,0 +1,1726 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Android UI Engine Visual Reference Testbench</title>
+<style>
+  :root {
+    --font-sans: "Roboto", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    --font-scale: 1;
+
+    /* Material 3 Light Tokens */
+    --bg: #f3eff7;
+    --bg-grid: rgba(103, 80, 164, 0.09);
+    --surface: #fffbfe;
+    --surface-subtle: #f3edf7;
+    --surface-elevated: #ece6f0;
+    --border: #cac4d0;
+    --border-strong: #79747e;
+    --text: #1d1b20;
+    --text-muted: #49454f;
+    --text-subtle: #625b71;
+
+    --accent: #6750a4;
+    --accent-hover: #523d8c;
+    --accent-soft: #eaddff;
+    --accent-on-soft: #21005d;
+    --accent-text: #ffffff;
+
+    --secondary: #625b71;
+    --secondary-soft: #e8def8;
+    --success: #1b6d38;
+    --success-soft: #d4f5dd;
+    --warning: #8a5300;
+    --warning-soft: #ffedd5;
+    --danger: #b3261e;
+    --danger-hover: #8c1d18;
+    --danger-soft: #f9dedc;
+
+    --shadow-0: none;
+    --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.12), 0 1px 3px 1px rgba(0, 0, 0, 0.06);
+    --shadow-2: 0 2px 6px 2px rgba(0, 0, 0, 0.09), 0 1px 2px rgba(0, 0, 0, 0.14);
+    --shadow-3: 0 6px 14px 4px rgba(0, 0, 0, 0.12), 0 2px 4px rgba(0, 0, 0, 0.16);
+
+    --radius: 16px;
+    --focus-ring: 0 0 0 3px rgba(103, 80, 164, 0.35);
+    --header-bg: rgba(255, 251, 254, 0.9);
+    --backdrop: rgba(29, 27, 32, 0.48);
+    --code-bg: #141218;
+    --code-text: #e6e0e9;
+    --ripple-color: rgba(103, 80, 164, 0.22);
+  }
+
+  [data-theme="dark"] {
+    /* Material 3 Dark Tokens */
+    --bg: #141218;
+    --bg-grid: rgba(208, 188, 255, 0.11);
+    --surface: #1d1b20;
+    --surface-subtle: #2b2930;
+    --surface-elevated: #36343b;
+    --border: #49454f;
+    --border-strong: #938f99;
+    --text: #e6e0e9;
+    --text-muted: #cac4d0;
+    --text-subtle: #b6b0bd;
+
+    --accent: #d0bcff;
+    --accent-hover: #eaddff;
+    --accent-soft: #4f378b;
+    --accent-on-soft: #eaddff;
+    --accent-text: #381e72;
+
+    --secondary: #ccc2dc;
+    --secondary-soft: #4a4458;
+    --success: #7bd88f;
+    --success-soft: rgba(27, 109, 56, 0.32);
+    --warning: #fbbf24;
+    --warning-soft: rgba(138, 83, 0, 0.32);
+    --danger: #f2b8b5;
+    --danger-hover: #f9dedc;
+    --danger-soft: #8c1d18;
+
+    --shadow-1: 0 1px 3px rgba(0, 0, 0, 0.45);
+    --shadow-2: 0 4px 12px rgba(0, 0, 0, 0.52);
+    --shadow-3: 0 12px 28px rgba(0, 0, 0, 0.65);
+
+    --focus-ring: 0 0 0 3px rgba(208, 188, 255, 0.45);
+    --header-bg: rgba(29, 27, 32, 0.9);
+    --backdrop: rgba(0, 0, 0, 0.68);
+    --code-bg: #0c0a0f;
+    --code-text: #e6e0e9;
+    --ripple-color: rgba(208, 188, 255, 0.28);
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    font-family: var(--font-sans);
+    background-color: var(--bg);
+    color: var(--text);
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+    transition: background-color 0.2s ease, color 0.2s ease;
+    overflow-x: hidden;
+  }
+
+  /* 8dp Layout Grid Overlay (Android Layout Inspector style) */
+  body.show-grid::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 900;
+    background-image:
+      linear-gradient(to right, var(--bg-grid) 1px, transparent 1px),
+      linear-gradient(to bottom, var(--bg-grid) 1px, transparent 1px);
+    background-size: 8px 8px;
+  }
+
+  /* Show Layout Bounds Overlay (Developer Options style) */
+  body.show-boxes * {
+    outline: 1px solid rgba(217, 48, 37, 0.45) !important;
+    outline-offset: -1px;
+  }
+  body.show-boxes .card,
+  body.show-boxes .flex-stage,
+  body.show-boxes .pad-surface {
+    outline: 1.5px solid rgba(26, 115, 232, 0.85) !important;
+    background-image: linear-gradient(45deg, rgba(26, 115, 232, 0.04) 25%, transparent 25%, transparent 50%, rgba(26, 115, 232, 0.04) 50%, rgba(26, 115, 232, 0.04) 75%, transparent 75%, transparent);
+    background-size: 16px 16px;
+  }
+  body.show-boxes .layout-node {
+    outline: 1.5px solid rgba(24, 128, 56, 0.9) !important;
+  }
+
+  /* Top App Bar */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 100;
+    background: var(--header-bg);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border);
+  }
+  .topbar-inner {
+    max-width: 1360px;
+    margin: 0 auto;
+    padding: 10px 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+  .brand-mark {
+    width: 32px;
+    height: 32px;
+    border-radius: 10px;
+    background: var(--accent);
+    color: var(--accent-text);
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    box-shadow: var(--shadow-1);
+  }
+  .brand-title {
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    white-space: nowrap;
+  }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    font-family: var(--font-mono);
+    background: var(--accent-soft);
+    color: var(--accent-on-soft);
+    white-space: nowrap;
+  }
+  .badge-neutral {
+    background: var(--surface-subtle);
+    color: var(--text-muted);
+    border: 1px solid var(--border);
+  }
+  .nav-links {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    flex-wrap: wrap;
+  }
+  .nav-links a {
+    text-decoration: none;
+    color: var(--text-muted);
+    font-size: 13px;
+    font-weight: 500;
+    padding: 5px 10px;
+    border-radius: 999px;
+    transition: background-color 0.15s, color 0.15s;
+  }
+  .nav-links a:hover, .nav-links a:focus-visible {
+    background: var(--surface-subtle);
+    color: var(--text);
+    outline: none;
+  }
+  .toolbar-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  /* Optional Phone Frame Wrapper */
+  .frame-outer {
+    max-width: 1360px;
+    margin: 0 auto;
+    padding: 18px 16px 56px;
+    transition: max-width 0.25s ease;
+  }
+  body.phone-mode .frame-outer {
+    max-width: 440px;
+    padding: 18px 10px 40px;
+  }
+  .android-chrome-top, .android-chrome-bottom {
+    display: none;
+  }
+  body.phone-mode .shell-frame {
+    border: 8px solid #1f1e24;
+    border-radius: 36px;
+    background: var(--bg);
+    box-shadow: 0 22px 50px rgba(0, 0, 0, 0.28);
+    overflow: hidden;
+  }
+  body.phone-mode .android-chrome-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 20px 6px;
+    font-size: 12px;
+    font-weight: 600;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    position: relative;
+  }
+  .cutout-pill {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: #141218;
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+  }
+  body.phone-mode .android-chrome-bottom {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 10px 0 8px;
+    background: var(--surface);
+    border-top: 1px solid var(--border);
+  }
+  .nav-pill {
+    width: 108px;
+    height: 4px;
+    border-radius: 999px;
+    background: var(--text-subtle);
+    opacity: 0.65;
+  }
+
+  .shell {
+    padding: 18px 0 0;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+  }
+  body.phone-mode .shell {
+    padding: 14px 12px 18px;
+    gap: 16px;
+  }
+
+  /* Telemetry Summary Strip */
+  .metrics-strip {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+    gap: 10px;
+  }
+  body.phone-mode .metrics-strip {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .metric-pill {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    box-shadow: var(--shadow-1);
+  }
+  .metric-label {
+    font-size: 10.5px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-subtle);
+  }
+  .metric-val {
+    font-family: var(--font-mono);
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--text);
+  }
+
+  /* Android Density & Font Scale Control Bar */
+  .density-bar {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 10px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px 18px;
+    flex-wrap: wrap;
+    box-shadow: var(--shadow-1);
+  }
+
+  /* Sections & Grids */
+  section { scroll-margin-top: 76px; }
+  .section-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 10px;
+    flex-wrap: wrap;
+  }
+  .section-head h2 {
+    margin: 0;
+    font-size: 16.5px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .section-head p {
+    margin: 0;
+    font-size: 12.5px;
+    color: var(--text-subtle);
+  }
+  .section-num {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--accent-on-soft);
+    background: var(--accent-soft);
+    padding: 2px 7px;
+    border-radius: 999px;
+  }
+
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+  }
+  .grid-3 {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+  }
+  @media (max-width: 980px) {
+    .grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (max-width: 720px) {
+    .grid-2, .grid-3 { grid-template-columns: 1fr; }
+    .nav-links { display: none; }
+  }
+  body.phone-mode .grid-2,
+  body.phone-mode .grid-3 {
+    grid-template-columns: 1fr;
+  }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 15px;
+    box-shadow: var(--shadow-1);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+    transition: border-color 0.15s, background-color 0.2s, border-radius 0.15s;
+  }
+  .card-title {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--text);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .card-sub {
+    font-size: 11.5px;
+    color: var(--text-subtle);
+    font-weight: 500;
+  }
+
+  /* Material 3 Buttons + Ripple */
+  .btn {
+    position: relative;
+    overflow: hidden;
+    appearance: none;
+    font-family: var(--font-sans);
+    font-size: 13px;
+    font-weight: 600;
+    padding: 8px 14px;
+    border-radius: 999px;
+    border: 1px solid var(--border-strong);
+    background: transparent;
+    color: var(--accent);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    line-height: 1.2;
+    transition: background-color 0.15s, border-color 0.15s, box-shadow 0.15s, color 0.15s;
+    white-space: nowrap;
+  }
+  .btn:hover:not(:disabled) { background: var(--surface-subtle); }
+  .btn:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+  .btn:disabled { opacity: 0.42; cursor: not-allowed; }
+  .btn-sm { padding: 6px 11px; font-size: 12px; }
+  .btn-primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-text);
+  }
+  .btn-primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); box-shadow: var(--shadow-1); }
+  .btn-tonal {
+    background: var(--secondary-soft);
+    border-color: transparent;
+    color: var(--text);
+  }
+  .btn-tonal:hover:not(:disabled) { filter: brightness(0.96); }
+  .btn-danger {
+    background: var(--danger);
+    border-color: var(--danger);
+    color: var(--accent-text);
+  }
+  .btn-ghost {
+    border-color: transparent;
+    color: var(--text-muted);
+  }
+  .btn-active {
+    background: var(--accent-soft);
+    color: var(--accent-on-soft);
+    border-color: var(--accent);
+  }
+  .ripple-wave {
+    position: absolute;
+    border-radius: 50%;
+    transform: scale(0);
+    background: var(--ripple-color);
+    animation: rippleAnim 0.48s ease-out;
+    pointer-events: none;
+  }
+  .btn-primary .ripple-wave,
+  .btn-danger .ripple-wave,
+  .fab .ripple-wave {
+    background: rgba(255, 255, 255, 0.35);
+  }
+  @keyframes rippleAnim {
+    to { transform: scale(4); opacity: 0; }
+  }
+
+  .fab {
+    position: relative;
+    overflow: hidden;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    border: none;
+    background: var(--accent-soft);
+    color: var(--accent-on-soft);
+    padding: 11px 16px;
+    border-radius: 16px;
+    font-size: 13px;
+    font-weight: 700;
+    box-shadow: var(--shadow-2);
+    cursor: pointer;
+    transition: box-shadow 0.15s, transform 0.1s;
+  }
+  .fab:hover { box-shadow: var(--shadow-3); }
+  .fab:active { transform: scale(0.97); }
+  .fab-icon {
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    justify-content: center;
+    font-size: 20px;
+  }
+
+  .spinner {
+    width: 13px;
+    height: 13px;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    animation: spin 0.7s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .row-wrap {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+
+  /* Controls Bar */
+  .ctrl-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 14px;
+    align-items: flex-end;
+    padding: 12px;
+    background: var(--surface-subtle);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+  }
+  .ctrl-group {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 110px;
+  }
+  .ctrl-label {
+    font-size: 10.5px;
+    font-weight: 700;
+    color: var(--text-subtle);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .ctrl-val { font-family: var(--font-mono); color: var(--text); }
+
+  select, .input {
+    font-family: var(--font-sans);
+    font-size: 13px;
+    padding: 8px 11px;
+    border-radius: 8px;
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    color: var(--text);
+    width: 100%;
+    transition: border-color 0.15s, box-shadow 0.15s;
+  }
+  select:focus, .input:focus {
+    outline: none;
+    border-color: var(--accent);
+    box-shadow: var(--focus-ring);
+  }
+  .input-valid { border-color: var(--success); }
+  .input-error { border-color: var(--danger); }
+
+  input[type="range"] {
+    accent-color: var(--accent);
+    cursor: pointer;
+    width: 100%;
+  }
+
+  /* Layout Stage */
+  .flex-stage {
+    min-height: 190px;
+    border: 1.5px dashed var(--border-strong);
+    border-radius: 12px;
+    background: var(--surface-subtle);
+    display: flex;
+    flex-direction: row;
+    justify-content: flex-start;
+    align-items: stretch;
+    gap: 12px;
+    padding: 16px;
+    position: relative;
+    overflow: hidden;
+  }
+  .flex-stage.mode-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .flex-stage.mode-box {
+    display: block;
+    position: relative;
+  }
+  .layout-node {
+    background: var(--surface);
+    border: 1.5px solid var(--accent);
+    border-radius: 12px;
+    padding: 12px;
+    min-width: 78px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    gap: 2px;
+    cursor: pointer;
+    user-select: none;
+    box-shadow: var(--shadow-1);
+    transition: background-color 0.15s, transform 0.12s;
+  }
+  .layout-node:hover { background: var(--accent-soft); }
+  .layout-node.expanded {
+    flex-grow: 2;
+    grid-column: span 2;
+    background: var(--accent-soft);
+  }
+  .node-idx { font-weight: 700; font-size: 13px; color: var(--accent); }
+  .node-dim { font-family: var(--font-mono); font-size: 10px; color: var(--text-subtle); }
+
+  .code-bar {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    background: var(--code-bg);
+    color: var(--code-text);
+    padding: 9px 12px;
+    border-radius: 10px;
+    overflow-x: auto;
+    white-space: nowrap;
+  }
+
+  /* Material Chips */
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 5px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--border-strong);
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 0.15s, border-color 0.15s, color 0.15s;
+  }
+  .chip.selected {
+    background: var(--secondary-soft);
+    border-color: transparent;
+    color: var(--text);
+  }
+
+  /* Form Fields */
+  .field { display: flex; flex-direction: column; gap: 4px; }
+  .field-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-muted);
+    display: flex;
+    justify-content: space-between;
+  }
+  .field-hint { font-size: 11px; color: var(--text-subtle); }
+  .field-err { font-size: 11px; color: var(--danger); font-weight: 600; }
+
+  .input-group { position: relative; display: flex; align-items: center; }
+  .input-group .input { padding-right: 54px; }
+  .input-affix {
+    position: absolute;
+    right: 6px;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--accent);
+    background: transparent;
+    border: none;
+    padding: 4px 7px;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+
+  .stepper {
+    display: inline-flex;
+    align-items: center;
+    border: 1px solid var(--border-strong);
+    border-radius: 999px;
+    overflow: hidden;
+  }
+  .stepper button {
+    border: none;
+    background: var(--surface-subtle);
+    color: var(--text);
+    width: 34px;
+    height: 32px;
+    cursor: pointer;
+    font-size: 16px;
+    font-weight: 600;
+  }
+  .stepper span { min-width: 40px; text-align: center; font-family: var(--font-mono); font-size: 13px; font-weight: 700; }
+
+  /* Checkboxes & Material 3 Switch */
+  .check-row { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; user-select: none; }
+  .check-row input { width: 17px; height: 17px; accent-color: var(--accent); cursor: pointer; margin: 0; }
+  .check-children {
+    margin-left: 22px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 6px;
+    border-left: 2px solid var(--border);
+    padding-left: 10px;
+  }
+
+  .switch-row { display: flex; align-items: center; justify-content: space-between; font-size: 13px; }
+  .switch {
+    position: relative;
+    width: 48px;
+    height: 28px;
+    background: var(--surface-elevated);
+    border: 2px solid var(--border-strong);
+    border-radius: 999px;
+    cursor: pointer;
+    transition: background-color 0.2s, border-color 0.2s;
+    padding: 0;
+    flex-shrink: 0;
+  }
+  .switch::after {
+    content: "";
+    position: absolute;
+    top: 4px;
+    left: 4px;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: var(--border-strong);
+    transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1), background-color 0.2s, width 0.15s, height 0.15s, top 0.15s;
+  }
+  .switch[aria-checked="true"] {
+    background: var(--accent);
+    border-color: var(--accent);
+  }
+  .switch[aria-checked="true"]::after {
+    width: 20px;
+    height: 20px;
+    top: 2px;
+    background: var(--accent-text);
+    transform: translateX(20px);
+  }
+
+  /* Segmented Button (M3) */
+  .segmented {
+    display: inline-flex;
+    border: 1px solid var(--border-strong);
+    border-radius: 999px;
+    overflow: hidden;
+  }
+  .segmented button {
+    border: none;
+    border-right: 1px solid var(--border-strong);
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 12px;
+    font-weight: 600;
+    padding: 6px 12px;
+    cursor: pointer;
+  }
+  .segmented button:last-child { border-right: none; }
+  .segmented button.active {
+    background: var(--secondary-soft);
+    color: var(--text);
+  }
+
+  /* Progress */
+  .progress-track {
+    width: 100%;
+    height: 6px;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    overflow: hidden;
+  }
+  .progress-fill {
+    height: 100%;
+    background: var(--accent);
+    border-radius: 999px;
+    transition: width 0.2s ease;
+  }
+
+  /* Tabs & Accordion */
+  .tabs-bar { display: flex; border-bottom: 1px solid var(--border); gap: 16px; }
+  .tab-btn {
+    border: none;
+    background: transparent;
+    color: var(--text-subtle);
+    font-size: 13px;
+    font-weight: 600;
+    padding: 6px 4px 10px;
+    cursor: pointer;
+    position: relative;
+  }
+  .tab-btn.active { color: var(--accent); }
+  .tab-btn.active::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 3px;
+    background: var(--accent);
+    border-radius: 3px 3px 0 0;
+  }
+  .tab-panel { font-size: 12.5px; color: var(--text-muted); padding-top: 4px; min-height: 44px; }
+
+  .accordion-item { border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+  .accordion-trigger {
+    width: 100%;
+    background: var(--surface-subtle);
+    border: none;
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 600;
+    padding: 10px 12px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    cursor: pointer;
+  }
+  .accordion-body { max-height: 0; overflow: hidden; transition: max-height 0.24s ease; }
+  .accordion-body-inner { padding: 10px 12px; font-size: 12.5px; color: var(--text-muted); border-top: 1px solid var(--border); }
+
+  /* Tooltip */
+  .tooltip-wrap { position: relative; display: inline-flex; }
+  .tooltip-box {
+    position: absolute;
+    left: 50%;
+    bottom: calc(100% + 7px);
+    transform: translateX(-50%) scale(0.95);
+    background: var(--code-bg);
+    color: #fff;
+    font-size: 11px;
+    padding: 5px 8px;
+    border-radius: 6px;
+    white-space: nowrap;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.14s, transform 0.14s;
+    z-index: 40;
+  }
+  .tooltip-wrap:hover .tooltip-box, .tooltip-wrap:focus-within .tooltip-box {
+    opacity: 1;
+    transform: translateX(-50%) scale(1);
+  }
+
+  /* Typography Ramp */
+  .type-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 7px 0;
+    border-bottom: 1px solid var(--border);
+    overflow: hidden;
+  }
+  .type-row:last-child { border-bottom: none; }
+  .type-sample { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .type-spec { font-family: var(--font-mono); font-size: 10.5px; color: var(--text-subtle); flex-shrink: 0; }
+
+  /* Swatches */
+  .swatch-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(105px, 1fr)); gap: 8px; }
+  .swatch { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+  .swatch-color { height: 34px; border-bottom: 1px solid var(--border); }
+  .swatch-meta { padding: 5px 8px; display: flex; flex-direction: column; }
+  .swatch-name { font-size: 11px; font-weight: 700; }
+  .swatch-hex { font-family: var(--font-mono); font-size: 10px; color: var(--text-subtle); }
+
+  /* Elevation & Alpha */
+  .elevation-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .elev-tile {
+    height: 58px;
+    background: var(--surface-elevated);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    display: grid;
+    place-items: center;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+  .alpha-stage {
+    height: 58px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background-image:
+      linear-gradient(45deg, rgba(148, 163, 184, 0.25) 25%, transparent 25%),
+      linear-gradient(-45deg, rgba(148, 163, 184, 0.25) 25%, transparent 25%),
+      linear-gradient(45deg, transparent 75%, rgba(148, 163, 184, 0.25) 75%),
+      linear-gradient(-45deg, transparent 75%, rgba(148, 163, 184, 0.25) 75%);
+    background-size: 16px 16px;
+    background-position: 0 0, 0 8px, 8px -8px, -8px 0px;
+    display: flex;
+    align-items: center;
+    padding: 0 12px;
+    gap: 8px;
+    overflow-x: auto;
+  }
+  .alpha-chip {
+    min-width: 60px;
+    height: 36px;
+    border-radius: 8px;
+    display: grid;
+    place-items: center;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 700;
+    color: #fff;
+  }
+
+  /* Scrollbox */
+  .scrollbox {
+    height: 145px;
+    overflow-y: auto;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--surface-subtle);
+  }
+  .scrollbox-sticky {
+    position: sticky;
+    top: 0;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    padding: 7px 12px;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--text-subtle);
+    display: flex;
+    justify-content: space-between;
+  }
+  .scrollbox-row {
+    padding: 8px 12px;
+    font-size: 12px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .truncate { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* Canvas */
+  .canvas-box {
+    position: relative;
+    height: 165px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: #141218;
+    overflow: hidden;
+  }
+  #motionCanvas { width: 100%; height: 100%; display: block; }
+  .fps-overlay {
+    position: absolute;
+    top: 8px;
+    left: 10px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 700;
+    color: #d0bcff;
+    background: rgba(20, 18, 24, 0.78);
+    padding: 3px 8px;
+    border-radius: 6px;
+    pointer-events: none;
+  }
+
+  /* Easing Track */
+  .track {
+    position: relative;
+    height: 24px;
+    background: var(--surface-subtle);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+  }
+  .track-label {
+    position: absolute;
+    left: 10px;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--text-subtle);
+    pointer-events: none;
+    z-index: 1;
+  }
+  .track-puck {
+    width: 19px;
+    height: 19px;
+    border-radius: 50%;
+    background: var(--accent);
+    margin-left: 2px;
+    transform: translateX(0);
+    will-change: transform;
+  }
+
+  /* Transform Box */
+  .transform-stage {
+    height: 118px;
+    border: 1.5px dashed var(--border-strong);
+    border-radius: 12px;
+    background: var(--surface-subtle);
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+  }
+  .transform-target {
+    width: 76px;
+    height: 48px;
+    background: var(--accent);
+    color: var(--accent-text);
+    border-radius: 12px;
+    display: grid;
+    place-items: center;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 700;
+    box-shadow: var(--shadow-2);
+  }
+
+  /* Touch / Pointer Pad */
+  .pad-surface {
+    position: relative;
+    height: 185px;
+    border: 1.5px solid var(--border-strong);
+    border-radius: 12px;
+    background: var(--surface-subtle);
+    background-image:
+      linear-gradient(to right, var(--border) 1px, transparent 1px),
+      linear-gradient(to bottom, var(--border) 1px, transparent 1px);
+    background-size: 24px 24px;
+    cursor: crosshair;
+    overflow: hidden;
+    user-select: none;
+    touch-action: none;
+  }
+  .pad-cross-x, .pad-cross-y {
+    position: absolute;
+    background: rgba(103, 80, 164, 0.48);
+    pointer-events: none;
+  }
+  .pad-cross-x { left: 0; right: 0; height: 1px; top: 50%; }
+  .pad-cross-y { top: 0; bottom: 0; width: 1px; left: 50%; }
+  .pad-dot {
+    position: absolute;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: var(--accent);
+    border: 2px solid #fff;
+    box-shadow: var(--shadow-1);
+    transform: translate(-50%, -50%);
+    left: 50%;
+    top: 50%;
+    pointer-events: none;
+  }
+  .pad-hud {
+    position: absolute;
+    bottom: 8px;
+    left: 8px;
+    right: 8px;
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--text);
+    background: var(--header-bg);
+    padding: 4px 8px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    pointer-events: none;
+  }
+
+  /* Event Log */
+  .event-log {
+    height: 185px;
+    overflow-y: auto;
+    background: var(--code-bg);
+    color: var(--code-text);
+    border-radius: 12px;
+    padding: 8px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .log-entry {
+    display: grid;
+    grid-template-columns: 58px 66px 1fr;
+    gap: 8px;
+    padding: 2px 4px;
+    border-radius: 4px;
+  }
+  .log-time { color: #938f99; }
+  .log-kind { font-weight: 700; text-transform: uppercase; font-size: 9.5px; }
+  .kind-touch { color: #d0bcff; }
+  .kind-click { color: #7cacf8; }
+  .kind-input { color: #7bd88f; }
+  .kind-key { color: #fbbf24; }
+  .kind-state { color: #6dd5fa; }
+
+  /* AlertDialog & Modal Bottom Sheet */
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: var(--backdrop);
+    backdrop-filter: blur(3px);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    z-index: 1000;
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 28px;
+    max-width: 390px;
+    width: 100%;
+    padding: 24px;
+    box-shadow: var(--shadow-3);
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    animation: dialogIn 0.16s ease-out;
+  }
+  @keyframes dialogIn {
+    from { opacity: 0; transform: scale(0.95); }
+    to { opacity: 1; transform: scale(1); }
+  }
+
+  .sheet-backdrop {
+    position: fixed;
+    inset: 0;
+    background: var(--backdrop);
+    display: none;
+    align-items: flex-end;
+    justify-content: center;
+    z-index: 1000;
+  }
+  .sheet-backdrop.open { display: flex; }
+  .sheet-panel {
+    background: var(--surface);
+    border-top: 1px solid var(--border);
+    border-radius: 28px 28px 0 0;
+    width: 100%;
+    max-width: 520px;
+    padding: 12px 20px 26px;
+    box-shadow: var(--shadow-3);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    animation: sheetUp 0.22s cubic-bezier(0.2, 0, 0, 1);
+  }
+  .sheet-handle {
+    width: 36px;
+    height: 4px;
+    border-radius: 999px;
+    background: var(--border-strong);
+    margin: 0 auto 4px;
+  }
+  @keyframes sheetUp {
+    from { transform: translateY(100%); }
+    to { transform: translateY(0); }
+  }
+
+  /* Android Snackbar Stack */
+  .toast-stack {
+    position: fixed;
+    bottom: 18px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    z-index: 1100;
+    width: min(420px, calc(100vw - 28px));
+  }
+  .toast {
+    background: #322f35;
+    color: #f5eff7;
+    padding: 12px 16px;
+    border-radius: 8px;
+    box-shadow: var(--shadow-3);
+    font-size: 13px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    animation: snackIn 0.18s ease-out;
+  }
+  .toast-action {
+    border: none;
+    background: transparent;
+    color: #d0bcff;
+    font-weight: 700;
+    font-size: 12.5px;
+    cursor: pointer;
+    padding: 2px 6px;
+  }
+  @keyframes snackIn {
+    from { opacity: 0; transform: translateY(14px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M17.6 9.48l1.84-3.18c.16-.31.04-.69-.26-.85a.637.637 0 0 0-.83.22l-1.88 3.24a11.46 11.46 0 0 0-8.94 0L5.65 5.67a.643.643 0 0 0-.87-.2c-.28.18-.37.54-.22.83L6.4 9.48A10.78 10.78 0 0 0 1 18h22a10.78 10.78 0 0 0-5.4-8.52zM7 15.25a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5zm10 0a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5z"/>
+        </svg>
+      </div>
+      <span class="brand-title">Android UI Engine Reference</span>
+      <span class="badge">M3</span>
+    </div>
+
+    <nav class="nav-links" aria-label="Sections">
+      <a href="#layout">Layout</a>
+      <a href="#widgets">Widgets</a>
+      <a href="#typography">Type &amp; Tokens</a>
+      <a href="#motion">Motion</a>
+      <a href="#events">Touch</a>
+    </nav>
+
+    <div class="toolbar-actions">
+      <button id="btnPhone" class="btn btn-sm" type="button" aria-pressed="false">Phone Frame</button>
+      <button id="btnBoxes" class="btn btn-sm" type="button" aria-pressed="false">Layout Bounds</button>
+      <button id="btnGrid" class="btn btn-sm" type="button" aria-pressed="false">8dp Grid</button>
+      <button id="btnTheme" class="btn btn-sm" type="button">Dark Theme</button>
+      <button id="btnReset" class="btn btn-sm btn-ghost" type="button">Reset</button>
+    </div>
+  </div>
+</header>
+
+<div class="frame-outer">
+  <div class="shell-frame">
+    <!-- Simulated Android System Status Bar (visible in Phone Frame mode) -->
+    <div class="android-chrome-top">
+      <span>9:41</span>
+      <div class="cutout-pill" aria-hidden="true"></div>
+      <span style="font-family:var(--font-mono);font-size:11px;">5G ▮▮▮ 94%</span>
+    </div>
+
+    <main class="shell">
+      <!-- Live Android Density & Font Scale Calibration Bar -->
+      <div class="density-bar">
+        <div class="row-wrap">
+          <label class="ctrl-label" for="densitySel" style="margin:0;">Density Bucket</label>
+          <select id="densitySel" style="width:auto;padding:5px 10px;">
+            <option value="1">mdpi (1.0x · 160 dpi)</option>
+            <option value="1.5">hdpi (1.5x · 240 dpi)</option>
+            <option value="2">xhdpi (2.0x · 320 dpi)</option>
+            <option value="3" selected>xxhdpi (3.0x · 480 dpi)</option>
+            <option value="4">xxxhdpi (4.0x · 640 dpi)</option>
+          </select>
+        </div>
+        <div class="row-wrap" style="min-width:190px;">
+          <label class="ctrl-label" for="fontScaleSlider" style="margin:0;white-space:nowrap;">fontScale <span class="ctrl-val" id="fontScaleVal">1.00x</span></label>
+          <input id="fontScaleSlider" type="range" min="0.85" max="1.3" step="0.05" value="1" style="width:110px;" />
+        </div>
+        <span class="badge badge-neutral" id="unitConvBadge">16dp = 48px · 16sp = 48px</span>
+      </div>
+
+      <!-- Telemetry Summary Strip -->
+      <div class="metrics-strip">
+        <div class="metric-pill">
+          <span class="metric-label">Viewport (dp)</span>
+          <span class="metric-val" id="statViewport">0 × 0 dp</span>
+        </div>
+        <div class="metric-pill">
+          <span class="metric-label">Window Class</span>
+          <span class="metric-val" id="statWinClass">Expanded</span>
+        </div>
+        <div class="metric-pill">
+          <span class="metric-label">Sim Density</span>
+          <span class="metric-val" id="statDensity">3.0x xxhdpi</span>
+        </div>
+        <div class="metric-pill">
+          <span class="metric-label">Theme Token</span>
+          <span class="metric-val" id="statTheme">light</span>
+        </div>
+        <div class="metric-pill">
+          <span class="metric-label">Touch/Events</span>
+          <span class="metric-val" id="statEvents">0</span>
+        </div>
+        <div class="metric-pill">
+          <span class="metric-label">Choreographer</span>
+          <span class="metric-val" id="statFps">-- fps</span>
+        </div>
+      </div>
+
+      <!-- 01: Compose / View Layout Sandbox -->
+      <section id="layout">
+        <div class="section-head">
+          <h2><span class="section-num">01</span> Layout &amp; Measure/Pass Sandbox</h2>
+          <p>Test Row, Column, FlowRow, Box overlay, and LazyGrid with dp gaps and padding.</p>
+        </div>
+
+        <div class="card">
+          <div class="ctrl-bar">
+            <div class="ctrl-group">
+              <label class="ctrl-label" for="layoutMode">Composable</label>
+              <select id="layoutMode">
+                <option value="row">Row</option>
+                <option value="col">Column</option>
+                <option value="wrap">FlowRow (Wrap)</option>
+                <option value="grid">LazyVerticalGrid (3)</option>
+                <option value="box">Box (Overlay Stack)</option>
+              </select>
+            </div>
+            <div class="ctrl-group">
+              <label class="ctrl-label" for="layoutJustify">Arrangement</label>
+              <select id="layoutJustify">
+                <option value="flex-start">Start</option>
+                <option value="center">Center</option>
+                <option value="flex-end">End</option>
+                <option value="space-between">SpaceBetween</option>
+                <option value="space-evenly">SpaceEvenly</option>
+              </select>
+            </div>
+            <div class="ctrl-group">
+              <label class="ctrl-label" for="layoutAlign">Alignment</label>
+              <select id="layoutAlign">
+                <option value="stretch">Stretch</option>
+                <option value="flex-start">Top / Start</option>
+                <option value="center">Center</option>
+                <option value="flex-end">Bottom / End</option>
+              </select>
+            </div>
+            <div class="ctrl-group">
+              <label class="ctrl-label" for="layoutGap">spacedBy <span class="ctrl-val" id="layoutGapVal">12dp</span></label>
+              <input type="range" id="layoutGap" min="0" max="32" value="12" />
+            </div>
+            <div class="ctrl-group">
+              <label class="ctrl-label" for="layoutPad">padding <span class="ctrl-val" id="layoutPadVal">16dp</span></label>
+              <input type="range" id="layoutPad" min="0" max="36" value="16" />
+            </div>
+            <div class="row-wrap" style="margin-left:auto;">
+              <button id="btnAddNode" class="btn btn-sm btn-primary" type="button">+ Item</button>
+              <button id="btnRemoveNode" class="btn btn-sm" type="button">− Item</button>
+            </div>
+          </div>
+
+          <div id="flexStage" class="flex-stage" role="region" aria-label="Android layout stage"></div>
+
+          <div class="row-wrap" style="justify-content:space-between;">
+            <div class="code-bar" id="layoutCssOut" style="flex:1;">Row(Modifier.padding(16.dp), Arrangement.spacedBy(12.dp))</div>
+            <span class="badge badge-neutral" id="stageDimBadge">-- × -- dp</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- 02: Material 3 Widgets & Overlays -->
+      <section id="widgets">
+        <div class="section-head">
+          <h2><span class="section-num">02</span> Material 3 Components &amp; Overlays</h2>
+          <p>Tap any button for ink ripple feedback. Test chips, FABs, Bottom Sheets, and Snackbars.</p>
+        </div>
+
+        <div class="grid-3">
+          <!-- Actions, FAB & OutlinedTextField -->
+          <div class="card">
+            <div class="card-title">Buttons, FAB &amp; TextField <span class="card-sub">ripple</span></div>
+            <div class="row-wrap">
+              <button id="btnDemoPrimary" class="btn btn-primary ripple" type="button">Filled</button>
+              <button id="btnDemoTonal" class="btn btn-tonal ripple" type="button">Tonal</button>
+              <button id="btnDemoOutline" class="btn ripple" type="button">Outlined</button>
+              <button id="btnDemoGhost" class="btn btn-ghost ripple" type="button">Text</button>
+              <button id="btnDemoDanger" class="btn btn-danger ripple" type="button">Error</button>
+              <button class="btn" type="button" disabled>Disabled</button>
+              <button id="btnDemoLoading" class="btn btn-sm ripple" type="button">Load State</button>
+            </div>
+
+            <div class="row-wrap">
+              <button id="btnFabIcon" class="fab fab-icon ripple" type="button" aria-label="Floating action button">+</button>
+              <button id="btnFabExt" class="fab ripple" type="button">+ Extended FAB</button>
+            </div>
+
+            <div class="field">
+              <label class="field-label" for="inputText">
+                <span>OutlinedTextField</span>
+                <span id="charCount" class="ctrl-val">0 / 24</span>
+              </label>
+              <input id="inputText" class="input" type="text" maxlength="24" placeholder="Enter label (min 4 chars)..." />
+              <span id="inputHint" class="field-hint">Tests IME input, focus border, and error state.</span>
+            </div>
+
+            <div class="row-wrap" style="justify-content:space-between;">
+              <span class="field-label">Quantity Stepper</span>
+              <div class="stepper">
+                <button id="stepDec" type="button" aria-label="Decrement">−</button>
+                <span id="stepVal">3</span>
+                <button id="stepInc" type="button" aria-label="Increment">+</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Selection & Chips -->
+          <div class="card">
+            <div class="card-title">Selection &amp; Chips <span class="card-sub">M3 state</span></div>
+            <div class="row-wrap" id="chipGroup">
+              <button type="button" class="chip selected" data-chip="Filter">✓ Filter</button>
+              <button type="button" class="chip" data-chip="Assist">Assist</button>
+              <button type="button" class="chip" data-chip="Input">Input ×</button>
+            </div>
+
+            <div>
+              <label class="check-row">
+                <input type="checkbox" id="chkAll" />
+                <strong>TriStateCheckbox (Parent)</strong>
+              </label>
+              <div class="check-children">
+                <label class="check-row"><input type="checkbox" class="chk-child" checked /> Edge-to-edge insets</label>
+                <label class="check-row"><input type="checkbox" class="chk-child" /> Predictive back</label>
+                <label class="check-row"><input type="checkbox" class="chk-child" checked /> Dynamic color</label>
+              </div>
+            </div>
+
+            <div class="switch-row">
+              <span>Material 3 Switch (120Hz)</span>
+              <button id="swVsync" class="switch" type="button" role="switch" aria-checked="true" aria-label="Toggle 120Hz"></button>
+            </div>
+
+            <div class="field">
+              <span class="field-label">SingleChoiceSegmentedButton</span>
+              <div class="segmented" role="tablist">
+                <button type="button" class="seg-btn active" data-seg="Phone">Phone</button>
+                <button type="button" class="seg-btn" data-seg="Fold">Fold</button>
+                <button type="button" class="seg-btn" data-seg="Tablet">Tablet</button>
+              </div>
+            </div>
+
+            <div class="field">
+              <label class="field-label" for="progSlider">
+                <span>Slider ↔ LinearProgress</span>
+                <span id="progVal" class="ctrl-val">64%</span>
+              </label>
+              <input id="progSlider" type="range" min="0" max="100" value="64" />
+              <div class="progress-track" role="progressbar" aria-valuenow="64" aria-valuemin="0" aria-valuemax="100" id="progBar">
+                <div class="progress-fill" id="progFill" style="width:64%;"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Overlays, Sheet, Dialog, Tabs -->
+          <div class="card">
+            <div class="card-title">Overlays &amp; Sheets <span class="card-sub">surfaces</span></div>
+            <div class="row-wrap">
+              <button id="btnOpenModal" class="btn btn-primary btn-sm ripple" type="button">AlertDialog</button>
+              <button id="btnOpenSheet" class="btn btn-tonal btn-sm ripple" type="button">BottomSheet</button>
+              <button id="btnSnackbar" class="btn btn-sm ripple" type="button">Snackbar</button>
+              <div class="tooltip-wrap">
+                <button class="btn btn-sm ripple" type="button">Tooltip</button>
+                <div class="tooltip-box">Plain Tooltip (M3)</div>
+              </div>
+            </div>
+
+            <div>
+              <div class="tabs-bar" role="tablist">
+                <button class="tab-btn active" type="button" data-tab="insets">Insets</button>
+                <button class="tab-btn" type="button" data-tab="render">Canvas</button>
+                <button class="tab-btn" type="button" data-tab="a11y">TalkBack</button>
+              </div>
+              <div class="tab-panel" id="tabPanel">
+                System bar insets protect interactive elements from status bars, display cutouts, and gesture navigation bars.
+              </div>
+            </div>
+
+            <div class="accordion-item">
+              <button class="accordion-trigger" id="accTrigger" type="button" aria-expanded="false">
+                <span>Expandable Surface Card</span>
+                <span id="accChevron">▾</span>
+              </button>
+              <div class="accordion-body" id="accBody">
+                <div class="accordion-body-inner">
+                  Exercises <code>animateContentSize()</code> height interpolation, clip bounds, and touch invalidation.
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 03: Typography (sp), Color Tokens & Surfaces -->
+      <section id="typography">
+        <div class="section-head">
+          <h2><span class="section-num">03</span> Material Type Scale (sp), Tokens &amp; Lists</h2>
+          <p>Adjust fontScale above to verify sp text scaling, Unicode shaping, shadows, and LazyColumn scroll.</p>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-title">Type Scale (scales with fontScale) <span class="card-sub">editable</span></div>
+            <input id="typeInput" class="input" type="text" value="Ångström — Café → 日本語 123.45" aria-label="Custom typography preview text" />
+            <div id="typeRamp">
+              <div class="type-row">
+                <span class="type-sample" data-sp="28" style="font-size:28px;font-weight:700;letter-spacing:-0.02em;line-height:1.15;">Ångström — Café → 日本語 123.45</span>
+                <span class="type-spec" data-sp-label="28">28sp · 700</span>
+              </div>
+              <div class="type-row">
+                <span class="type-sample" data-sp="22" style="font-size:22px;font-weight:600;line-height:1.25;">Ångström — Café → 日本語 123.45</span>
+                <span class="type-spec" data-sp-label="22">22sp · 600</span>
+              </div>
+              <div class="type-row">
+                <span class="type-sample" data-sp="16" style="font-size:16px;font-weight:500;line-height:1.4;">Ångström — Café → 日本語 123.45</span>
+                <span class="type-spec" data-sp-label="16">16sp · 500</span>
+              </div>
+              <div class="type-row">
+                <span class="type-sample" data-sp="14" style="font-size:14px;color:var(--text-muted);line-height:1.4;">Ångström — Café → 日本語 123.45</span>
+                <span class="type-spec" data-sp-label="14">14sp · 400</span>
+              </div>
+              <div class="type-row">
+                <span class="type-sample" data-sp="11" style="font-size:11px;font-weight:600;letter-spacing:0.04em;color:var(--text-subtle);">Ångström — Café → 日本語 123.45</span>
+                <span class="type-spec" data-sp-label="11">11sp · 600</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-title">
+              <span>Elevation, Corner Shape &amp; Alpha</span>
+              <span class="ctrl-val" id="radiusVal">16dp</span>
+            </div>
+            <input id="radiusSlider" type="range" min="0" max="28" value="16" aria-label="Corner radius slider" />
+            <div class="elevation-row">
+              <div class="elev-tile" style="box-shadow:var(--shadow-0);">0.dp</div>
+              <div class="elev-tile" style="box-shadow:var(--shadow-1);">1.dp</div>
+              <div class="elev-tile" style="box-shadow:var(--shadow-2);">3.dp</div>
+              <div class="elev-tile" style="box-shadow:var(--shadow-3);">6.dp</div>
+            </div>
+            <div class="alpha-stage">
+              <div class="alpha-chip" style="background:rgba(103,80,164,1);">100%</div>
+              <div class="alpha-chip" style="background:rgba(103,80,164,0.65);">65%</div>
+              <div class="alpha-chip" style="background:rgba(27,109,56,0.78);">78%</div>
+              <div class="alpha-chip" style="background:rgba(179,38,30,0.55);">55%</div>
+              <div class="alpha-chip" style="background:rgba(29,27,32,0.45);backdrop-filter:blur(6px);">blur</div>
+            </div>
+            <div class="swatch-grid" id="swatchGrid"></div>
+          </div>
+        </div>
+
+        <div class="card" style="margin-top:14px;">
+          <div class="card-title">LazyColumn &amp; StickyHeader Clip Test <span class="badge badge-neutral" id="scrollPct">0%</span></div>
+          <div class="scrollbox" id="scrollBox">
+            <div class="scrollbox-sticky">
+              <span>stickyHeader { ... }</span>
+              <span>verticalScroll</span>
+            </div>
+            <div id="scrollRows"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 04: Motion, Choreographer & Transforms -->
+      <section id="motion">
+        <div class="section-head">
+          <h2><span class="section-num">04</span> Motion, Choreographer &amp; Transforms</h2>
+          <p>Validate 60Hz/120Hz frame pacing, Material 3 easing specs, and 2D graphicsLayer matrices.</p>
+        </div>
+
+        <div class="grid-3">
+          <div class="card">
+            <div class="card-title">
+              <span>Canvas VSync Loop</span>
+              <button id="btnAnimToggle" class="btn btn-sm" type="button" data-running="true">Pause</button>
+            </div>
+            <div class="canvas-box">
+              <canvas id="motionCanvas"></canvas>
+              <div class="fps-overlay" id="canvasHud">60 fps · 16.6 ms</div>
+            </div>
+            <div class="ctrl-group">
+              <label class="ctrl-label" for="animSpeed">Velocity <span class="ctrl-val" id="animSpeedVal">1.0x</span></label>
+              <input id="animSpeed" type="range" min="0.2" max="2.5" step="0.1" value="1.0" />
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-title">
+              <span>M3 Easing Curves</span>
+              <button id="btnRace" class="btn btn-sm btn-primary ripple" type="button">Animate</button>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:8px;" id="raceTracks">
+              <div class="track"><span class="track-label">LinearEasing</span><div class="track-puck" data-ease="linear"></div></div>
+              <div class="track"><span class="track-label">FastOutLinearIn</span><div class="track-puck" data-ease="cubic-bezier(0.4, 0, 1, 1)"></div></div>
+              <div class="track"><span class="track-label">LinearOutSlowIn</span><div class="track-puck" data-ease="cubic-bezier(0, 0, 0.2, 1)"></div></div>
+              <div class="track"><span class="track-label">FastOutSlowIn</span><div class="track-puck" data-ease="cubic-bezier(0.4, 0, 0.2, 1)"></div></div>
+              <div class="track"><span class="track-label">Emphasized</span><div class="track-puck" data-ease="cubic-bezier(0.2, 0, 0, 1)"></div></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-title">
+              <span>graphicsLayer Matrix</span>
+              <button id="btnResetXform" class="btn btn-sm btn-ghost" type="button">Reset</button>
+            </div>
+            <div class="transform-stage">
+              <div class="transform-target" id="xformTarget">VIEW</div>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:6px;">
+              <label class="ctrl-label">rotationZ <span class="ctrl-val" id="rotVal">0°</span></label>
+              <input id="xformRot" type="range" min="-180" max="180" value="0" />
+              <label class="ctrl-label">scaleX/Y <span class="ctrl-val" id="scaleVal">1.00</span></label>
+              <input id="xformScale" type="range" min="0.5" max="1.6" step="0.05" value="1" />
+              <label class="ctrl-label">skewX <span class="ctrl-val" id="skewVal">0°</span></label>
+              <input id="xformSkew" type="range" min="-35" max="35" value="0" />
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 05: Touch MotionEvent & Telemetry -->
+      <section id="events">
+        <div class="section-head">
+          <h2><span class="section-num">05</span> MotionEvent Touch Pad &amp; Back Dispatch</h2>
+          <p>Inspect ACTION_DOWN/MOVE/UP coordinates in dp &amp; px, drag deltas, and system Back gestures.</p>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-title">
+              <span>PointerInput Pad</span>
+              <button id="btnSimBack" class="btn btn-sm ripple" type="button">Simulate Back</button>
+            </div>
+            <div class="pad-surface" id="pointerPad" tabindex="0" aria-label="Touch MotionEvent pad">
+              <div class="pad-cross-x" id="padCrossX"></div>
+              <div class="pad-cross-y" id="padCrossY"></div>
+              <div class="pad-dot" id="padDot"></div>
+              <div class="pad-hud">
+                <span id="padCoords">x: --dp, y: --dp</span>
+                <span id="padState">IDLE</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-title">
+              <span>Input / Event Log</span>
+              <div class="row-wrap">
+                <button id="btnLogPause" class="btn btn-sm" type="button">Pause</button>
+                <button id="btnLogClear" class="btn btn-sm btn-ghost" type="button">Clear</button>
+              </div>
+            </div>
+            <div class="event-log" id="eventLog" role="log" aria-live="polite"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Simulated Android Gesture Nav Bar (visible in Phone Frame mode) -->
+    <div class="android-chrome-bottom">
+      <div class="nav-pill" aria-hidden="true"></div>
+    </div>
+  </div>
+</div>
+
+<!-- Material 3 AlertDialog -->
+<div class="modal-backdrop" id="modalBackdrop" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+  <div class="modal-card">
+    <h3 id="modalTitle" style="margin:0;font-size:19px;">AlertDialog Surface</h3>
+    <p style="margin:0;font-size:13.5px;color:var(--text-muted);">
+      Tests Material 3 dialog elevation, scrim dim layer, <code>onDismissRequest</code> tap-outside dismissal, and hardware Back/Escape key handling.
+    </p>
+    <div class="row-wrap" style="justify-content:flex-end;">
+      <button id="btnCloseModal" class="btn btn-ghost btn-sm ripple" type="button">Dismiss</button>
+      <button id="btnConfirmModal" class="btn btn-primary btn-sm ripple" type="button">Confirm</button>
+    </div>
+  </div>
+</div>
+
+<!-- Material 3 ModalBottomSheet -->
+<div class="sheet-backdrop" id="sheetBackdrop" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+  <div class="sheet-panel">
+    <div class="sheet-handle" aria-hidden="true"></div>
+    <div class="card-title">
+      <span id="sheetTitle" style="font-size:16px;">ModalBottomSheet</span>
+      <button id="btnCloseSheet" class="btn btn-sm btn-ghost" type="button">Close</button>
+    </div>
+    <p style="margin:0;font-size:13px;color:var(--text-muted);">
+      Slide-up sheet anchored to the bottom navigation inset. Tap the scrim or press Escape/Back to dismiss.
+    </p>
+    <div class="row-wrap">
+      <button class="btn btn-tonal btn-sm ripple" id="sheetOpt1" type="button">Share Layout Spec</button>
+      <button class="btn btn-sm ripple" id="sheetOpt2" type="button">Copy Density Config</button>
+    </div>
+  </div>
+</div>
+
+<!-- Snackbar Container -->
+<div class="toast-stack" id="toastStack" aria-live="polite"></div>
+
+<script type="module">
+  import { mountNoctivue } from "./host.mjs";
+  const response = await fetch("../../../target/ui-engine-reference.wasm", { cache: "no-store" });
+  if (!response.ok) throw new Error(`Could not load Noctivue UI Engine WASM: ${response.status}`);
+  await mountNoctivue(await response.arrayBuffer());
+</script>
+</body>
+</html>

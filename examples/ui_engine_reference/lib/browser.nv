@@ -1,0 +1,662 @@
+import gui::events as events
+
+extern "C" fn noctivue_dom_bind_controls() -> Int32
+extern "C" fn noctivue_dom_get_value(id: String) -> Int32
+extern "C" fn noctivue_dom_get_flag(id: String, name: String) -> Int32
+extern "C" fn noctivue_dom_set_text(id: String, value: String) -> Int32
+extern "C" fn noctivue_dom_set_value(id: String, value: Int32) -> Int32
+extern "C" fn noctivue_dom_set_flag(id: String, name: String, enabled: Int32) -> Int32
+extern "C" fn noctivue_dom_set_attribute(id: String, name: String, value: String) -> Int32
+extern "C" fn noctivue_dom_set_style(id: String, name: String, value: String) -> Int32
+extern "C" fn noctivue_dom_set_body_class(name: String, enabled: Int32) -> Int32
+extern "C" fn noctivue_dom_render_layout_nodes(count: Int32) -> Int32
+extern "C" fn noctivue_dom_create_scroll_row(index: Int32) -> Int32
+extern "C" fn noctivue_dom_measure_layout() -> Int32
+extern "C" fn noctivue_dom_render_swatches() -> Int32
+extern "C" fn noctivue_dom_log_event(kind: String, message: String) -> Int32
+extern "C" fn noctivue_dom_clear_log() -> Int32
+extern "C" fn noctivue_dom_show_snackbar(message: String, action: String) -> Int32
+extern "C" fn noctivue_dom_animate_tracks(forward: Int32) -> Int32
+extern "C" fn noctivue_dom_draw_pointer(x: Int32, y: Int32) -> Int32
+extern "C" fn noctivue_dom_sync_type_preview() -> Int32
+
+fn get_value(id: String) -> Int:
+    var value: Int32 = 0
+    unsafe:
+        value = noctivue_dom_get_value(id)
+    value as Int
+
+fn has_flag(id: String, name: String) -> Bool:
+    var value: Int32 = 0
+    unsafe:
+        value = noctivue_dom_get_flag(id, name)
+    value != 0
+
+fn set_text_value(id: String, value: String) -> Int32:
+    var status: Int32 = -1
+    unsafe:
+        status = noctivue_dom_set_text(id, value)
+    status
+
+fn set_input_value(id: String, value: Int) -> Int32:
+    var status: Int32 = -1
+    unsafe:
+        status = noctivue_dom_set_value(id, value as Int32)
+    status
+
+fn set_flag(id: String, name: String, enabled: Bool) -> Int32:
+    var value: Int32 = 0
+    var status: Int32 = -1
+    if enabled:
+        value = 1
+    unsafe:
+        status = noctivue_dom_set_flag(id, name, value)
+    status
+
+fn set_attribute(id: String, name: String, value: String) -> Int32:
+    var status: Int32 = -1
+    unsafe:
+        status = noctivue_dom_set_attribute(id, name, value)
+    status
+
+fn set_style(id: String, name: String, value: String) -> Int32:
+    var status: Int32 = -1
+    unsafe:
+        status = noctivue_dom_set_style(id, name, value)
+    status
+
+fn set_body_class(name: String, enabled: Bool) -> Int32:
+    var value: Int32 = 0
+    var status: Int32 = -1
+    if enabled:
+        value = 1
+    unsafe:
+        status = noctivue_dom_set_body_class(name, value)
+    status
+
+fn log_event(kind: String, message: String) -> Int32:
+    var status: Int32 = -1
+    unsafe:
+        status = noctivue_dom_log_event(kind, message)
+    status
+
+fn show_snackbar(message: String, action: String) -> Int32:
+    var status: Int32 = -1
+    unsafe:
+        status = noctivue_dom_show_snackbar(message, action)
+    status
+
+fn render_layout_nodes(count: Int) -> Int32:
+    var status: Int32 = -1
+    unsafe:
+        status = noctivue_dom_render_layout_nodes(count as Int32)
+    status
+
+fn measure_layout() -> Int32:
+    var status: Int32 = -1
+    unsafe:
+        status = noctivue_dom_measure_layout()
+    status
+
+fn render_swatches() -> Int32:
+    var status: Int32 = -1
+    unsafe:
+        status = noctivue_dom_render_swatches()
+    status
+
+fn animate_tracks(forward: Int) -> Int32:
+    var status: Int32 = -1
+    unsafe:
+        status = noctivue_dom_animate_tracks(forward as Int32)
+    status
+
+fn draw_pointer(x: Int, y: Int) -> Int32:
+    var status: Int32 = -1
+    unsafe:
+        status = noctivue_dom_draw_pointer(x as Int32, y as Int32)
+    status
+
+fn sync_type_preview() -> Int32:
+    var status: Int32 = -1
+    unsafe:
+        status = noctivue_dom_sync_type_preview()
+    status
+
+fn clear_log() -> Int32:
+    var status: Int32 = -1
+    unsafe:
+        status = noctivue_dom_clear_log()
+    status
+
+fn bind_controls() -> Int32:
+    var status: Int32 = -1
+    unsafe:
+        status = noctivue_dom_bind_controls()
+    status
+
+fn create_scroll_row(index: Int) -> Int32:
+    var status: Int32 = -1
+    unsafe:
+        status = noctivue_dom_create_scroll_row(index as Int32)
+    status
+
+fn hundredths(value: Int) -> String:
+    let whole = value / 100
+    let fraction = value % 100
+    if fraction < 10:
+        "{whole}.0{fraction}"
+    else:
+        "{whole}.{fraction}"
+
+fn density_label(value: Int) -> String:
+    match value:
+        100: "1.0x mdpi"
+        150: "1.5x hdpi"
+        200: "2.0x xhdpi"
+        300: "3.0x xxhdpi"
+        400: "4.0x xxxhdpi"
+        _: "{hundredths(value)}x custom"
+
+fn update_metrics(view_width: Int, view_height: Int):
+    var width = view_width
+    var height = view_height
+    if has_flag("body", "class:phone-mode"):
+        width = 412
+        height = 915
+    if width < 1:
+        width = get_value("windowWidth")
+    if height < 1:
+        height = get_value("windowHeight")
+    var window_class = "Expanded"
+    if width < 600:
+        window_class = "Compact"
+    elif width < 840:
+        window_class = "Medium"
+    let density = get_value("densitySel")
+    let font_scale = get_value("fontScaleSlider")
+    let density_px = (16 * density + 50) / 100
+    let scaled_px = (16 * density * font_scale + 5000) / 10000
+    set_text_value("statViewport", "{width} × {height} dp")
+    set_text_value("statWinClass", window_class)
+    set_text_value("statDensity", density_label(density))
+    set_text_value("unitConvBadge", "16dp = {density_px}px · 16sp = {scaled_px}px")
+    set_text_value("fontScaleVal", "{hundredths(font_scale)}x")
+
+fn update_type_scale():
+    let font_scale = get_value("fontScaleSlider")
+    for size in [28, 22, 16, 14, 11]:
+        let pixel_size = (size * font_scale + 50) / 100
+        set_style("typeSample{size}", "fontSize", "{pixel_size}px")
+
+fn update_layout():
+    let mode = get_value("layoutMode")
+    let justify_index = get_value("layoutJustify")
+    let align_index = get_value("layoutAlign")
+    let gap = get_value("layoutGap")
+    let padding = get_value("layoutPad")
+    var justify = "flex-start"
+    match justify_index:
+        1:
+            justify = "center"
+        2:
+            justify = "flex-end"
+        3:
+            justify = "space-between"
+        4:
+            justify = "space-evenly"
+        _:
+            justify = "flex-start"
+    var align = "stretch"
+    match align_index:
+        1:
+            align = "flex-start"
+        2:
+            align = "center"
+        3:
+            align = "flex-end"
+        _:
+            align = "stretch"
+
+    set_flag("flexStage", "class:mode-grid", mode == 3)
+    set_flag("flexStage", "class:mode-box", mode == 4)
+    set_style("flexStage", "gap", "{gap}px")
+    set_style("flexStage", "padding", "{padding}px")
+    if mode == 3 || mode == 4:
+        set_style("flexStage", "flexDirection", "")
+        set_style("flexStage", "flexWrap", "")
+    else:
+        if mode == 1:
+            set_style("flexStage", "flexDirection", "column")
+        else:
+            set_style("flexStage", "flexDirection", "row")
+        if mode == 2:
+            set_style("flexStage", "flexWrap", "wrap")
+        else:
+            set_style("flexStage", "flexWrap", "nowrap")
+        set_style("flexStage", "justifyContent", justify)
+        set_style("flexStage", "alignItems", align)
+
+    let count = get_value("layoutNodeCount")
+    var code = "Row(Modifier.padding({padding}.dp), Arrangement.spacedBy({gap}.dp))"
+    match mode:
+        1:
+            code = "Column(Modifier.padding({padding}.dp), Arrangement.spacedBy({gap}.dp))"
+        2:
+            code = "FlowRow(Modifier.padding({padding}.dp), Arrangement.spacedBy({gap}.dp))"
+        3:
+            code = "LazyVerticalGrid(columns = Fixed(3), contentPadding = {padding}.dp, spacing = {gap}.dp)"
+        4:
+            code = "Box(Modifier.padding({padding}.dp)) · {count} stacked layers"
+        _:
+            code = "Row(Modifier.padding({padding}.dp), Arrangement.spacedBy({gap}.dp))"
+    set_text_value("layoutCssOut", code)
+    set_text_value("layoutGapVal", "{gap}dp")
+    set_text_value("layoutPadVal", "{padding}dp")
+
+    for index in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]:
+        if index <= count:
+            if mode == 4:
+                set_style("layoutNode{index}", "position", "absolute")
+                set_style("layoutNode{index}", "left", "{padding + (index - 1) * 24}px")
+                set_style("layoutNode{index}", "top", "{padding + (index - 1) * 18}px")
+                set_style("layoutNode{index}", "zIndex", "{index}")
+            else:
+                set_style("layoutNode{index}", "position", "")
+                set_style("layoutNode{index}", "left", "")
+                set_style("layoutNode{index}", "top", "")
+                set_style("layoutNode{index}", "zIndex", "")
+    measure_layout()
+
+fn apply_theme(dark: Bool):
+    if dark:
+        set_attribute("html", "data-theme", "dark")
+        set_text_value("btnTheme", "Light Theme")
+        set_text_value("statTheme", "dark")
+    else:
+        set_attribute("html", "data-theme", "light")
+        set_text_value("btnTheme", "Dark Theme")
+        set_text_value("statTheme", "light")
+    render_swatches()
+    if dark:
+        log_event("state", "MaterialTheme → dark")
+    else:
+        log_event("state", "MaterialTheme → light")
+
+fn update_transform():
+    let rotation = get_value("xformRot")
+    let scale = get_value("xformScale")
+    let skew = get_value("xformSkew")
+    set_text_value("rotVal", "{rotation}°")
+    set_text_value("scaleVal", hundredths(scale))
+    set_text_value("skewVal", "{skew}°")
+    set_style("xformTarget", "transform", "rotate({rotation}deg) scale({hundredths(scale)}) skewX({skew}deg)")
+
+fn sync_parent_checkbox():
+    var checked_count = 0
+    if has_flag("child0", "checked"):
+        checked_count = checked_count + 1
+    if has_flag("child1", "checked"):
+        checked_count = checked_count + 1
+    if has_flag("child2", "checked"):
+        checked_count = checked_count + 1
+    set_flag("chkAll", "checked", checked_count == 3)
+    set_flag("chkAll", "indeterminate", checked_count > 0 && checked_count < 3)
+
+fn update_text_input(length: Int):
+    set_text_value("charCount", "{length} / 24")
+    set_flag("inputText", "class:input-valid", length >= 4)
+    set_flag("inputText", "class:input-error", length > 0 && length < 4)
+    if length == 0:
+        set_flag("inputHint", "class:field-hint", true)
+        set_flag("inputHint", "class:field-err", false)
+        set_text_value("inputHint", "Tests IME input, focus border, and error state.")
+    elif length < 4:
+        set_flag("inputHint", "class:field-hint", false)
+        set_flag("inputHint", "class:field-err", true)
+        set_text_value("inputHint", "Minimum 4 characters required.")
+    else:
+        set_flag("inputHint", "class:field-hint", true)
+        set_flag("inputHint", "class:field-err", false)
+        set_text_value("inputHint", "Valid input.")
+
+fn handle_back():
+    if has_flag("modalBackdrop", "class:open"):
+        set_flag("modalBackdrop", "class:open", false)
+        log_event("key", "BACK → closed AlertDialog")
+    elif has_flag("sheetBackdrop", "class:open"):
+        set_flag("sheetBackdrop", "class:open", false)
+        log_event("key", "BACK → closed BottomSheet")
+    else:
+        show_snackbar("OnBackPressedDispatcher invoked", "")
+        log_event("key", "KEYCODE_BACK dispatched")
+
+fn handle_click(id: Int) -> Int32:
+    if id >= 1201 && id <= 1210:
+        let index = id - 1200
+        let node = "layoutNode{index}"
+        let expanded = !has_flag(node, "class:expanded")
+        set_flag(node, "class:expanded", expanded)
+        log_event("click", "Item {index} weight/span → {expanded}")
+    else:
+        match id:
+            1:
+                let active = !has_flag("btnPhone", "aria-pressed")
+                set_flag("btnPhone", "aria-pressed", active)
+                set_flag("btnPhone", "class:btn-active", active)
+                set_body_class("phone-mode", active)
+                update_metrics(get_value("windowWidth"), get_value("windowHeight"))
+                log_event("click", "Phone Frame → {active}")
+            2:
+                let active = !has_flag("btnBoxes", "aria-pressed")
+                set_flag("btnBoxes", "aria-pressed", active)
+                set_flag("btnBoxes", "class:btn-active", active)
+                set_body_class("show-boxes", active)
+                log_event("click", "Layout Bounds → {active}")
+            3:
+                let active = !has_flag("btnGrid", "aria-pressed")
+                set_flag("btnGrid", "aria-pressed", active)
+                set_flag("btnGrid", "class:btn-active", active)
+                set_body_class("show-grid", active)
+                log_event("click", "8dp Grid → {active}")
+            4: apply_theme(!has_flag("html", "theme-dark"))
+            5: reset_testbench()
+            25:
+                var count = get_value("layoutNodeCount")
+                if count < 10:
+                    count = count + 1
+                    render_layout_nodes(count)
+                    update_layout()
+                    log_event("click", "add item → {count}")
+            26:
+                var count = get_value("layoutNodeCount")
+                if count > 1:
+                    count = count - 1
+                    render_layout_nodes(count)
+                    update_layout()
+                    log_event("click", "remove item → {count}")
+            30: log_event("click", "Filled button tapped")
+            31: log_event("click", "Tonal button tapped")
+            32: log_event("click", "Outlined button tapped")
+            33: log_event("click", "Text button tapped")
+            34: log_event("click", "Error button tapped")
+            35: toggle_loading()
+            36: log_event("click", "Floating action button tapped")
+            37: log_event("click", "Extended FAB tapped")
+            41:
+                let value = get_value("stepVal") - 1
+                set_text_value("stepVal", "{value}")
+                log_event("click", "stepper → {value}")
+            42:
+                let value = get_value("stepVal") + 1
+                set_text_value("stepVal", "{value}")
+                log_event("click", "stepper → {value}")
+            43: toggle_chip("Filter")
+            44: toggle_chip("Assist")
+            45: toggle_chip("Input")
+            50:
+                let enabled = !has_flag("swVsync", "aria-checked")
+                set_flag("swVsync", "aria-checked", enabled)
+                log_event("state", "120Hz switch → {enabled}")
+            51: select_segment("Phone")
+            52: select_segment("Fold")
+            53: select_segment("Tablet")
+            55: select_tab("insets")
+            56: select_tab("render")
+            57: select_tab("a11y")
+            58: toggle_accordion()
+            59:
+                set_flag("modalBackdrop", "class:open", true)
+                log_event("state", "AlertDialog open")
+            60:
+                set_flag("sheetBackdrop", "class:open", true)
+                log_event("state", "BottomSheet open")
+            61: show_snackbar("Recomposition finished in 2.4ms", "UNDO")
+            62: set_flag("modalBackdrop", "class:open", false)
+            63:
+                set_flag("modalBackdrop", "class:open", false)
+                show_snackbar("Dialog confirmed", "UNDO")
+            64: set_flag("sheetBackdrop", "class:open", false)
+            65:
+                set_flag("sheetBackdrop", "class:open", false)
+                show_snackbar("Layout spec shared", "OK")
+            66:
+                set_flag("sheetBackdrop", "class:open", false)
+                show_snackbar("Density configuration copied", "OK")
+            67: handle_back()
+            68: toggle_log_pause()
+            69:
+                clear_log()
+            73: toggle_animation()
+            75: toggle_easing_race()
+            76: reset_transform()
+            _:
+                let status: Int32 = -1
+                status
+    0
+
+fn toggle_loading():
+    let loading = !has_flag("btnDemoLoading", "class:loading")
+    set_flag("btnDemoLoading", "class:loading", loading)
+    if loading:
+        set_text_value("btnDemoLoading", "Loading")
+    else:
+        set_text_value("btnDemoLoading", "Load State")
+    log_event("state", "loading → {loading}")
+
+fn toggle_chip(name: String):
+    let id = "chip:{name}"
+    let selected = !has_flag(id, "class:selected")
+    set_flag(id, "class:selected", selected)
+    log_event("click", "chip({name}) → {selected}")
+
+fn select_segment(name: String):
+    for item in ["Phone", "Fold", "Tablet"]:
+        set_flag("segment:{item}", "class:active", item == name)
+    log_event("click", "segmented → {name}")
+
+fn select_tab(name: String):
+    for item in ["insets", "render", "a11y"]:
+        set_flag("tab:{item}", "class:active", item == name)
+    if name == "insets":
+        set_text_value("tabPanel", "System bar insets protect interactive elements from status bars, display cutouts, and gesture navigation bars.")
+    elif name == "render":
+        set_text_value("tabPanel", "Skia/Canvas pass records rounded rects, shadows, clipPaths, and alpha-blended layers per frame.")
+    else:
+        set_text_value("tabPanel", "TalkBack semantics exposes contentDescription, Role, stateDescription, and focus traversal order.")
+    log_event("click", "Tab → {name}")
+
+fn toggle_accordion():
+    let open = !has_flag("accTrigger", "aria-expanded")
+    set_flag("accTrigger", "aria-expanded", open)
+    if open:
+        set_text_value("accChevron", "▴")
+        let height = get_value("accBodyHeight")
+        set_style("accBody", "maxHeight", "{height}px")
+    else:
+        set_text_value("accChevron", "▾")
+        set_style("accBody", "maxHeight", "0px")
+
+fn toggle_log_pause():
+    let paused = !has_flag("btnLogPause", "class:btn-active")
+    set_flag("btnLogPause", "class:btn-active", paused)
+    if paused:
+        set_text_value("btnLogPause", "Resume")
+    else:
+        set_text_value("btnLogPause", "Pause")
+
+fn toggle_animation():
+    let running = !has_flag("btnAnimToggle", "data-running")
+    set_flag("btnAnimToggle", "data-running", running)
+    if running:
+        set_text_value("btnAnimToggle", "Pause")
+    else:
+        set_text_value("btnAnimToggle", "Play")
+
+fn toggle_easing_race():
+    let forward = !has_flag("btnRace", "aria-pressed")
+    set_flag("btnRace", "aria-pressed", forward)
+    var value: Int = 0
+    if forward:
+        value = 1
+    animate_tracks(value)
+    if forward:
+        log_event("click", "M3 easing race → end")
+    else:
+        log_event("click", "M3 easing race → start")
+
+fn reset_transform():
+    set_input_value("xformRot", 0)
+    set_input_value("xformScale", 100)
+    set_input_value("xformSkew", 0)
+    update_transform()
+
+fn reset_testbench():
+    apply_theme(false)
+    set_body_class("phone-mode", false)
+    set_body_class("show-boxes", false)
+    set_body_class("show-grid", false)
+    set_flag("btnPhone", "aria-pressed", false)
+    set_flag("btnBoxes", "aria-pressed", false)
+    set_flag("btnGrid", "aria-pressed", false)
+    set_flag("btnPhone", "class:btn-active", false)
+    set_flag("btnBoxes", "class:btn-active", false)
+    set_flag("btnGrid", "class:btn-active", false)
+    set_input_value("densitySel", 300)
+    set_input_value("fontScaleSlider", 100)
+    set_input_value("layoutMode", 0)
+    set_input_value("layoutGap", 12)
+    set_input_value("layoutPad", 16)
+    render_layout_nodes(5)
+    update_layout()
+    update_type_scale()
+    set_input_value("radiusSlider", 16)
+    set_style("html", "--radius", "16px")
+    set_text_value("radiusVal", "16dp")
+    reset_transform()
+    update_metrics(get_value("windowWidth"), get_value("windowHeight"))
+    show_snackbar("Android testbench reset to defaults", "OK")
+
+fn handle_change(id: Int, value: Int) -> Int32:
+    match id:
+        10:
+            update_metrics(get_value("windowWidth"), get_value("windowHeight"))
+            log_event("state", "density → {hundredths(value)}x")
+        11:
+            set_text_value("fontScaleVal", "{hundredths(value)}x")
+            update_type_scale()
+            update_metrics(get_value("windowWidth"), get_value("windowHeight"))
+        20: update_layout()
+        21: update_layout()
+        22: update_layout()
+        23: update_layout()
+        24: update_layout()
+        40:
+            update_text_input(value)
+            log_event("input", "TextField len={value}")
+        54:
+            set_text_value("progVal", "{value}%")
+            set_style("progFill", "width", "{value}%")
+            set_attribute("progBar", "aria-valuenow", "{value}")
+        70:
+            sync_type_preview()
+        71:
+            set_style("html", "--radius", "{value}px")
+            set_text_value("radiusVal", "{value}dp")
+        72: set_text_value("scrollPct", "{value}%")
+        74: set_text_value("animSpeedVal", "{hundredths(value)}x")
+        77: update_transform()
+        78: update_transform()
+        79: update_transform()
+        _:
+            let status: Int32 = -1
+            status
+    0
+
+fn handle_value_change(id: Int, value: String) -> Int32:
+    let checked = value == "true"
+    match id:
+        46:
+            for child in ["child0", "child1", "child2"]:
+                set_flag(child, "checked", checked)
+            sync_parent_checkbox()
+            log_event("state", "TriStateCheckbox → {checked}")
+        47:
+            sync_parent_checkbox()
+            log_event("state", "checkbox[0] → {checked}")
+        48:
+            sync_parent_checkbox()
+            log_event("state", "checkbox[1] → {checked}")
+        49:
+            sync_parent_checkbox()
+            log_event("state", "checkbox[2] → {checked}")
+        _:
+            let status: Int32 = -1
+            status
+    0
+
+fn handle_pointer(input: events::InputEvent) -> Int32:
+    match input:
+        PointerMoved(x, y):
+            let status = draw_pointer(x, y)
+            if has_flag("pointerPad", "data-dragging"):
+                let density = get_value("densitySel")
+                let x_dp = (x * 100 + density / 2) / density
+                let y_dp = (y * 100 + density / 2) / density
+                set_text_value("padCoords", "{x_dp},{y_dp}dp ({x}px,{y}px)")
+                set_text_value("padState", "ACTION_MOVE")
+            else:
+                set_text_value("padCoords", "{x}px, {y}px")
+                set_text_value("padState", "HOVER")
+            status
+        PointerDown(x, y, button):
+            let status = draw_pointer(x, y)
+            set_flag("pointerPad", "data-dragging", true)
+            let density = get_value("densitySel")
+            let x_dp = (x * 100 + density / 2) / density
+            let y_dp = (y * 100 + density / 2) / density
+            set_text_value("padCoords", "{x_dp},{y_dp}dp ({x}px,{y}px)")
+            set_text_value("padState", "ACTION_DOWN")
+            log_event("touch", "ACTION_DOWN ({x_dp}dp, {y_dp}dp)")
+            status
+        PointerUp(x, y, button):
+            set_flag("pointerPad", "data-dragging", false)
+            set_text_value("padState", "ACTION_UP")
+            log_event("touch", "ACTION_UP")
+            0 as Int32
+        PointerCancelled():
+            set_flag("pointerPad", "data-dragging", false)
+            set_text_value("padState", "CANCELLED")
+            log_event("touch", "ACTION_CANCEL")
+            0 as Int32
+        _:
+            0 as Int32
+
+extern "C" export fn browser_event(kind: Int, first: Int, second: Int, third: Int) -> Int32:
+    if kind == 3:
+        update_metrics(first, second)
+        0 as Int32
+    else:
+        match events::decode_native_event(kind, first, second, third, ""):
+            Err(_):
+                -1 as Int32
+            Ok(event):
+                match event:
+                    ControlActivated(id): handle_click(id)
+                    ControlChanged(id): handle_change(id, second)
+                    ControlValueChanged(id, value): handle_value_change(id, value)
+                    Input(input): handle_pointer(input)
+                    _:
+                        -1 as Int32
+
+main():
+    bind_controls()
+    render_layout_nodes(5)
+    render_swatches()
+    for index in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]:
+        create_scroll_row(index)
+    update_layout()
+    update_type_scale()
+    update_transform()
+    sync_parent_checkbox()
+    update_metrics(get_value("windowWidth"), get_value("windowHeight"))
+    log_event("state", "Android M3 UI Engine Reference ready")

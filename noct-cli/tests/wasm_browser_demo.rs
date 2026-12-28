@@ -210,3 +210,60 @@ fn ui_m2_browser_dashboard_renders_accessible_controls_and_supports_keyboard_eve
     );
     cleanup.expect("remove test directory");
 }
+
+#[test]
+#[ignore = "requires npm ci and Playwright Chromium; run explicitly in browser-enabled CI"]
+fn ui_engine_reference_testbench_runs_in_browser() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("workspace root")
+        .to_path_buf();
+    let source = root
+        .join("examples")
+        .join("ui_engine_reference")
+        .join("lib")
+        .join("browser.nv");
+    let browser_test = root
+        .join("examples")
+        .join("ui_engine_reference")
+        .join("web")
+        .join("tests")
+        .join("browser.cjs");
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!(
+        "noctivue-ui-engine-reference-{}-{id}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).expect("create test directory");
+    let wasm = dir.join("ui-engine-reference.wasm");
+
+    let build = Command::new(PathBuf::from(env!("CARGO_BIN_EXE_noct")))
+        .arg("build")
+        .arg(&source)
+        .arg("--backend")
+        .arg("wasm")
+        .arg(format!("--emit-wasm={}", wasm.display()))
+        .current_dir(&root)
+        .output()
+        .expect("run UI Engine reference WASM build");
+    assert!(
+        build.status.success(),
+        "UI Engine reference WASM build failed:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+
+    let browser = Command::new("node")
+        .arg(&browser_test)
+        .arg(&wasm)
+        .current_dir(&root)
+        .output()
+        .expect("run UI Engine reference Playwright test");
+    let cleanup = std::fs::remove_dir_all(&dir);
+    assert!(
+        browser.status.success(),
+        "UI Engine reference browser failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&browser.stdout),
+        String::from_utf8_lossy(&browser.stderr)
+    );
+    cleanup.expect("remove test directory");
+}
