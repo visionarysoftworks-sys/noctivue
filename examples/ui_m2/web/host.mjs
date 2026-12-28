@@ -119,6 +119,19 @@ function createBrowserHost(root, status, documentRef) {
     return 0;
   }
 
+  function setSemanticWidgetChecked(id, checked) {
+    if (!Number.isInteger(id) || id < 1 ||
+        !Number.isInteger(checked) || (checked !== 0 && checked !== 1)) {
+      return -1;
+    }
+    const element = documentRef.getElementById(`noctivue-control-${id}`);
+    if (!element || (element.type !== "checkbox" && element.type !== "radio")) {
+      return -1;
+    }
+    element.checked = checked === 1;
+    return 0;
+  }
+
   function createSemanticWidget(
     id,
     tagHandle,
@@ -164,7 +177,8 @@ function createBrowserHost(root, status, documentRef) {
       renderedElement = labelElement;
     }
     if (tag === "input" && (inputType === "checkbox" || inputType === "radio")) {
-      element.addEventListener("change", () => dispatchNoctivueEvent(6, id, 0, 0));
+      element.addEventListener("change", () =>
+        dispatchNoctivueEvent(28, id, element.checked ? 1 : 0, 0));
     }
     root.querySelector(".dashboard-actions").append(renderedElement);
     return 0;
@@ -175,6 +189,7 @@ function createBrowserHost(root, status, documentRef) {
       noctivue_dom_create_dashboard: createDashboard,
       noctivue_dom_create_metric: createMetric,
       noctivue_dom_create_semantic_widget: createSemanticWidget,
+      noctivue_dom_set_semantic_widget_checked: setSemanticWidgetChecked,
       noctivue_dom_set_status: (handle) => {
         status.textContent = readString(handle);
         return 0;

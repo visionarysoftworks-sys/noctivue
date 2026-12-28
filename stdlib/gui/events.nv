@@ -92,7 +92,14 @@ export fn decode_native_event(kind: Int, first: Int, second: Int, third: Int, te
         25: Ok(Window(AnimationFrame))
         26: Ok(ControlValueChanged(first, text))
         27: Ok(ControlFocused(first))
+        28: decode_checked_control_change(first, second)
         _: Err("unknown native GUI event kind")
+
+fn decode_checked_control_change(id: Int, checked: Int) -> Result<GuiEvent, String>:
+    match checked:
+        0: Ok(ControlValueChanged(id, "false"))
+        1: Ok(ControlValueChanged(id, "true"))
+        _: Err("invalid native checked state")
 
 fn decode_pointer_down(x: Int, y: Int, button_id: Int) -> Result<GuiEvent, String>:
     match decode_pointer_button(button_id):
@@ -129,6 +136,7 @@ export fn activated_control_id(event: GuiEvent) -> Option<Int>:
 export fn changed_control_id(event: GuiEvent) -> Option<Int>:
     match event:
         ControlChanged(id): Some(id)
+        ControlValueChanged(id, value): Some(id)
         _: None
 
 export fn pointer_button(event: GuiEvent) -> Option<PointerButton>:
